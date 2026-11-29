@@ -6,7 +6,7 @@ validates a value with the rebuilt class and brings it back into the caller's cl
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal, Optional, get_origin
 from uuid import UUID
 
 import pytest
@@ -22,6 +22,27 @@ from pipelex.language.contract_facts import ValueFormat, format_sample, text_mat
 from pipelex.system.registries.class_registry_access import get_class_registry
 
 _DOMAIN = "text_format_rebuild"
+
+# Containers whose items rebuild as formatted or patterned texts, at any depth.
+_CONTAINERS: list[Any] = [
+    list[datetime],
+    list[UUID],
+    list[HttpUrl],
+    set[Annotated[str, Field(pattern=r"^[A-Z]{3}$")]],
+    dict[str, UUID],
+    tuple[datetime, datetime],
+    tuple[UUID, ...],
+    Annotated[list[datetime], Field(min_length=2)],
+    Annotated[list[datetime], Field(max_length=0)],
+    list[datetime] | None,
+    list[list[datetime]],
+    list[dict[str, UUID | None]],
+    dict[Literal["start", "end"], datetime],
+    list[datetime | None],
+    dict[str, list[datetime]],
+    tuple[UUID, int],
+    Optional[Annotated[list[datetime], Field(min_length=2)]],  # ruff: ignore[non-pep604-annotation-optional] - an Annotated alias takes no `|`
+]
 
 
 def _structure_class(*, structure: dict[str, dict[str, Any]]) -> type[BaseModel]:
@@ -155,21 +176,7 @@ class TestSchemaToModelTextFormats:
         assert result.model_dump() == {"label": "Fair", "site": "https://mthds.org/fair"}
         assert _across_the_boundary(original=original, values={}).model_dump() == {"label": None, "site": None}
 
-    @pytest.mark.parametrize(
-        "annotation",
-        [
-            list[datetime],
-            list[UUID],
-            list[HttpUrl],
-            set[Annotated[str, Field(pattern=r"^[A-Z]{3}$")]],
-            dict[str, UUID],
-            tuple[datetime, datetime],
-            tuple[UUID, ...],
-            Annotated[list[datetime], Field(min_length=2)],
-            list[datetime] | None,
-        ],
-        ids=str,
-    )
+    @pytest.mark.parametrize("annotation", _CONTAINERS, ids=str)
     def test_the_dry_run_mock_of_a_rebuilt_container_of_formatted_text_is_valid(self, annotation: Any) -> None:
         """Items rebuilt as formatted or patterned texts are mocked with values their facts accept, inside any container."""
         original = create_model(f"Container{uuid.uuid4().hex}", value=(annotation, ...))
@@ -178,6 +185,9 @@ class TestSchemaToModelTextFormats:
         raw_obj = build_mock_object(rebuilt)
 
         assert revalidate_leaf_object(raw_obj, object_class=original, is_mock_built=True, dump_mode="json").model_dump()["value"] is not None
+        assert original.model_validate(raw_obj.model_dump(mode="json")) is not None
+        if get_origin(annotation) is not Literal and "min_length=2" in str(annotation):
+            assert len(raw_obj.model_dump()["value"]) == 2
 
     @pytest.mark.parametrize("pattern", [r"^\p{L}+$", r"^(?<code>[A-Z]{3})$"], ids=["unicode class", "named group"])
     def test_a_pattern_only_pydantic_reads_still_rebuilds(self, pattern: str) -> None:
@@ -188,3 +198,13 @@ class TestSchemaToModelTextFormats:
         assert rebuilt.model_validate({"value": "ABC"}).model_dump() == {"value": "ABC"}
         with pytest.raises(ValidationError):
             rebuilt.model_validate({"value": "12"})
+
+    def test_the_dry_run_mock_of_a_rebuilt_patterned_text_keeps_its_authored_examples(self) -> None:
+        """A rebuilt patterned text carries no examples in its facts, so its authored examples still feed the mock."""
+        original = create_model(
+            f"Exampled{uuid.uuid4().hex}",
+            code=(Annotated[str, Field(pattern=r"^[A-Z]{3}-\d{2}$", examples=["ABC-12"])], ...),
+        )
+        rebuilt = _rebuilt(original=original)
+
+        assert build_mock_object(rebuilt).model_dump() == {"code": "ABC-12"}
