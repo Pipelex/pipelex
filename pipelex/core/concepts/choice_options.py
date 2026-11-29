@@ -153,6 +153,11 @@ def parse_choices(*, raw: Any) -> Any:
         if isinstance(raw_option, str):
             options.append(raw_option)
             continue
+        if isinstance(raw_option, ChoiceOptionTable):
+            # An option this parse built already, met again when a validated blueprint is validated anew, as a serialization
+            # round trip does: kajson rebuilds each nested option before the blueprint that holds it. It is read back as the
+            # table it was written as, so it is held to the same rules and normal form as an authored one.
+            raw_option = raw_option.model_dump(mode="json")
         if not isinstance(raw_option, dict):
             msg = f"an option of 'choices' must be a string or an option table, got {raw_option!r}"
             raise _malformed(message=msg)
