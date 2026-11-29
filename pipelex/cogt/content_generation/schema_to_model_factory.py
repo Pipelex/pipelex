@@ -22,17 +22,22 @@ pydantic emits for the classes pipelex builds and ships:
   `discriminator` as a discriminated union;
 - an inline string, integer or boolean `enum` or `const` as a `Literal`, and an enumeration in `$defs` as an `Enum`
   class of that name whose members are its values;
-- `string` (with the formats `date`, `date-time`, `time`, `duration`, `uuid`, `uuid1`, `uuid3`, `uuid4`, `uuid5`,
-  `binary`, with its length, and `uri`, and `email` when `email-validator` is installed), `integer`, `number`,
-  `boolean` and `null`;
+- `string` (with the formats `date`, `time`, `duration`, `uuid1`, `uuid3`, `uuid4`, `uuid5` and `binary`, with its
+  length, as their Python types), `integer`, `number`, `boolean` and `null`;
+- a text stating a `pattern` or one of the standard's text formats (`email`, `uri`, `date-time`, `uuid`, `hostname`,
+  `ipv4`, `ipv6`), rebuilt as the projection builds a text field stating them (`constrained_annotation`): a `str`, kept
+  as written, its lengths pydantic's, its pattern and format asserted by a validator with the standard's judgment and
+  restated in the schema, and its facts in its metadata for the dry run's mock factory. pydantic writes the same schema
+  for `datetime`, `UUID`, `AnyUrl` and `HttpUrl`, so a value one of those accepts is kept too, and the caller's class
+  decides on the way back. No format needs `email-validator`;
 - the pair pydantic writes for a `Decimal`, a number or a string of digits, as a `Decimal`, with its `max_digits`,
   `decimal_places` and bounds;
 - arrays, with `uniqueItems` as a set, and `prefixItems` of a fixed length as a tuple;
 - on a property, `title`, `description`, `examples`, `default`, `deprecated` and the dry-run mock factory's
-  `mock_format` hint, and a `title` on any other type, such as a list's item type;
+  `mock_format` hint, and a `title` or `examples` on any other type, such as a list's item type or the arm of a field
+  that may hold nothing;
 - the constraints `exclusiveMinimum`, `minimum`, `exclusiveMaximum`, `maximum`, `multipleOf`,
-  `minLength`, `maxLength`, `pattern`, `minItems` and `maxItems` as the matching `Field` arguments, wherever a type
-  sits.
+  `minLength`, `maxLength`, `minItems` and `maxItems` as the matching `Field` arguments, wherever a type sits.
 
 A property whose name cannot be a field name, a Python keyword, a name that is no identifier or one led by an
 underscore, is a field the builder names itself, `field_<n>`, under the property's name as its alias. A property the
@@ -55,12 +60,12 @@ spelled, so no text of the schema is ever evaluated.
 """
 
 import hashlib
-import importlib.util
 import json
 import keyword
 import re
 import threading
 from collections import OrderedDict
+from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import Enum
@@ -74,14 +79,13 @@ from pydantic import (
     UUID3,
     UUID4,
     UUID5,
+    AfterValidator,
     AnyUrl,
     BaseModel,
     ConfigDict,
-    EmailStr,
     Field,
     PydanticUserError,
     TypeAdapter,
-    UrlConstraints,
     ValidationError,
     create_model,
 )
@@ -89,6 +93,15 @@ from pydantic.fields import FieldInfo
 from pydantic_core import SchemaError
 
 from pipelex.cogt.content_generation.exceptions import UnsupportedSchemaError
+from pipelex.core.concepts.contract_fact_projection import ContractFactsMetadata
+from pipelex.language.contract_facts import (
+    ContractFactKey,
+    ValueFormat,
+    constraint_break_message,
+    pattern_compile_error,
+    shown_value,
+    text_matches_format,
+)
 
 _LOCAL_REF_PREFIX = "#/$defs/"
 # A forward reference the builder writes for a cycle: underscore-led, so no field name can shadow it.
@@ -109,23 +122,30 @@ _LITERAL_KEYS = frozenset({"type"})
 _DISCRIMINATED_UNION_KEYS = frozenset({"oneOf", "discriminator"})
 _DISCRIMINATOR_KEYS = frozenset({"propertyName", "mapping"})
 
-# `EmailStr` needs `email-validator`, an optional dependency: without it an email field is refused as an unknown format.
-_IS_EMAIL_SUPPORTED = importlib.util.find_spec("email_validator") is not None
+# The string formats that are no text format of the standard, each the Python type pydantic writes it for.
 _FORMAT_TYPES: dict[str, Any] = {
     "date": date,
-    "date-time": datetime,
     "time": time,
     "duration": timedelta,
-    "uuid": UUID,
     "uuid1": UUID1,
     "uuid3": UUID3,
     "uuid4": UUID4,
     "uuid5": UUID5,
-    **({"email": EmailStr} if _IS_EMAIL_SUPPORTED else {}),
+}
+# The standard's text formats (`ValueFormat`), each of which rebuilds as a text, kept as written.
+_TEXT_FORMATS = frozenset(ValueFormat)
+# A text format pydantic also writes for a Python type, `datetime`, `UUID`, `AnyUrl` and `HttpUrl`, which accepts values
+# the standard's judgment refuses, such as a date-time with no offset. The schema cannot tell which class it came from, so
+# a value either accepts is kept: the caller's class validates it on the way back and decides.
+_FORMAT_TWINS: dict[ValueFormat, TypeAdapter[Any]] = {
+    ValueFormat.DATE_TIME: TypeAdapter(datetime),
+    ValueFormat.UUID: TypeAdapter(UUID),
+    ValueFormat.URI: TypeAdapter(AnyUrl),
 }
 _LITERAL_VALUE_TYPES: dict[type[Any], str] = {str: "string", int: "integer", bool: "boolean"}
 _NUMERIC_CONSTRAINTS = {"exclusiveMinimum": "gt", "minimum": "ge", "exclusiveMaximum": "lt", "maximum": "le", "multipleOf": "multiple_of"}
 _LENGTH_CONSTRAINTS = {"minLength": "min_length", "maxLength": "max_length"}
+_LENGTH_FACT_KEYS = {"minLength": ContractFactKey.MIN_LENGTH, "maxLength": ContractFactKey.MAX_LENGTH}
 _ITEM_CONSTRAINTS = {"minItems": "min_length", "maxItems": "max_length"}
 _PROPERTY_COUNT_CONSTRAINTS = {"minProperties": "min_length", "maxProperties": "max_length"}
 
@@ -273,6 +293,39 @@ def _is_number(*, value: Any) -> bool:
 
 def _is_count(*, value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _text_assertion(*, pattern: str | None, text_format: ValueFormat | None) -> Callable[[str], str]:
+    """The validator of a rebuilt text: its pattern, then its format, or the format's twin type (`_FORMAT_TWINS`)."""
+
+    def assert_text(  # kw-only: ignore (pydantic calls an AfterValidator positionally)
+        value: str,
+    ) -> str:
+        if pattern is not None:
+            message = constraint_break_message(value=value, facts={ContractFactKey.PATTERN: pattern})
+            if message is not None:
+                raise ValueError(message)
+        if (
+            text_format is not None
+            and not text_matches_format(text=value, text_format=text_format)
+            and not _twin_accepts(text_format=text_format, value=value)
+        ):
+            message = f"{shown_value(value=value)} is not well-formed as {text_format}"
+            raise ValueError(message)
+        return value
+
+    return assert_text
+
+
+def _twin_accepts(*, text_format: ValueFormat, value: str) -> bool:
+    twin = _FORMAT_TWINS.get(text_format)
+    if twin is None:
+        return False
+    try:
+        twin.validate_python(value)
+    except ValidationError:
+        return False
+    return True
 
 
 class _SchemaModelBuilder:
@@ -527,6 +580,14 @@ class _SchemaModelBuilder:
                 raise _refuse(path=f"{path}/title", reason="the title is not a string")
             untitled_node = {key: value for key, value in type_node.items() if key != "title"}
             return Annotated[self._annotation(node=untitled_node, path=path), Field(title=title)]
+        if "examples" in type_node:
+            # Examples on a type that is no property's, such as the arm of a field that may hold nothing, where the
+            # projection's `Field` writes a constrained field's examples.
+            examples = type_node["examples"]
+            if not isinstance(examples, list):
+                raise _refuse(path=f"{path}/examples", reason="the examples are a list")
+            unexampled_node = {key: value for key, value in type_node.items() if key != "examples"}
+            return Annotated[self._annotation(node=unexampled_node, path=path), Field(examples=cast("list[Any]", examples))]
         if "$ref" in type_node:
             _refuse_unknown_keys(node=type_node, allowed=frozenset({"$ref"}), path=path)
             return self._reference(ref=type_node["$ref"], path=f"{path}/$ref")
@@ -665,26 +726,57 @@ class _SchemaModelBuilder:
     def _string(self, *, node: dict[str, Any], path: str) -> Any:
         _refuse_unknown_keys(node=node, allowed=_STRING_KEYS, path=path)
         string_format = node.get("format")
-        if string_format is None:
+        if string_format is not None and not isinstance(string_format, str):
+            raise _refuse(path=f"{path}/format", reason="a format is a string")
+        if string_format is None and "pattern" not in node:
             return self._constrained(base=str, node=node, keys=_STRING_KEYS, path=path)
+        if string_format is None or string_format in _TEXT_FORMATS:
+            return self._asserted_text(node=node, text_format=string_format, path=path)
         if string_format in _FORMAT_TYPES:
             _refuse_unknown_keys(node=node, allowed=frozenset({"type", "format"}), path=path)
             return _FORMAT_TYPES[string_format]
         if string_format == "binary":
             # pydantic writes the length constraints of `bytes` beside its format.
             return self._constrained(base=bytes, node=node, keys=_BINARY_KEYS, path=path)
-        if string_format == "uri":
-            # pydantic writes a URL as a string of at least one character, and its length cap when it has one.
-            _refuse_unknown_keys(node=node, allowed=frozenset({"type", "format", "minLength", "maxLength"}), path=path)
-            if node.get("minLength") != 1:
-                raise _refuse(path=f"{path}/minLength", reason="a URL is at least one character long")
-            max_length = node.get("maxLength")
-            if max_length is None:
-                return AnyUrl
-            if not _is_count(value=max_length):
-                raise _refuse(path=f"{path}/maxLength", reason="a length is a count")
-            return Annotated[AnyUrl, UrlConstraints(max_length=max_length)]
         raise _refuse(path=f"{path}/format", reason=f"the format {string_format!r} is not supported")
+
+    def _asserted_text(self, *, node: dict[str, Any], text_format: str | None, path: str) -> Any:
+        """A text with a `pattern` or a format of the standard, built as the projection builds a text field stating them.
+
+        The lengths are pydantic's own; the pattern and the format are asserted by a validator with the judgment the
+        projection's validator applies (`constraint_break_message`), and restated in the schema. The pattern is searched
+        with the engine the projection searches it with, which reads constructs pydantic's own `pattern` cannot, such as a
+        look-ahead or a back-reference. The value stays the text it was, never a `datetime`, a `UUID` or a URL, and the
+        facts ride the annotation's metadata, so the dry run's mock factory makes a value that honours them.
+        """
+        facts: dict[str, Any] = {}
+        lengths: dict[str, Any] = {}
+        for key, argument in _LENGTH_CONSTRAINTS.items():
+            if key in node:
+                if not _is_count(value=node[key]):
+                    raise _refuse(path=f"{path}/{key}", reason="a length is a count")
+                lengths[argument] = node[key]
+                facts[_LENGTH_FACT_KEYS[key]] = node[key]
+        stated_keywords: dict[str, Any] = {}
+        pattern = node.get("pattern")
+        if pattern is not None:
+            if not isinstance(pattern, str):
+                raise _refuse(path=f"{path}/pattern", reason="a pattern is a string")
+            compile_error = pattern_compile_error(pattern=pattern)
+            if compile_error is not None:
+                raise _refuse(path=f"{path}/pattern", reason=f"the pattern does not compile: {compile_error}")
+            facts[ContractFactKey.PATTERN] = pattern
+            stated_keywords["pattern"] = pattern
+        if text_format is not None:
+            facts[ContractFactKey.FORMAT] = text_format
+            stated_keywords["format"] = text_format
+        return Annotated[
+            str,
+            Field(**lengths),
+            AfterValidator(_text_assertion(pattern=pattern, text_format=ValueFormat(text_format) if text_format is not None else None)),
+            Field(json_schema_extra=stated_keywords),
+            ContractFactsMetadata(facts=facts),
+        ]
 
     def _constrained(self, *, base: Any, node: dict[str, Any], keys: frozenset[str], path: str) -> Any:
         _refuse_unknown_keys(node=node, allowed=keys, path=path)
@@ -699,10 +791,6 @@ class _SchemaModelBuilder:
                 if not _is_count(value=node[key]):
                     raise _refuse(path=f"{path}/{key}", reason="a length is a count")
                 constraints[argument] = node[key]
-        if "pattern" in node:
-            if not isinstance(node["pattern"], str):
-                raise _refuse(path=f"{path}/pattern", reason="a pattern is a string")
-            constraints["pattern"] = node["pattern"]
         if not constraints:
             return base
         return Annotated[base, Field(**constraints)]
