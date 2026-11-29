@@ -51,10 +51,10 @@ def _response(output: list[ResponseOutputItem]) -> Response:
     )
 
 
-def function_call_response() -> Response:
-    return _response(
-        [ResponseFunctionToolCall(type="function_call", call_id="call_test", name="DummySchema", arguments=json.dumps({"text": "answer"}))]
-    )
+def function_call_response(*, name: str = "DummySchema", arguments: dict[str, Any] | None = None) -> Response:
+    """A function call to the tool `name`, answering `arguments` (`DummySchema`'s `{"text": "answer"}` by default)."""
+    answered = arguments if arguments is not None else {"text": "answer"}
+    return _response([ResponseFunctionToolCall(type="function_call", call_id="call_test", name=name, arguments=json.dumps(answered))])
 
 
 def text_response() -> Response:
