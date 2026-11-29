@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Option tables in `choices` survive a round trip**: a bundle whose `choices` hold option tables now passes the runtime's serialization of a run, so a hosted run of such a method starts instead of failing before inference as an unexpected error. A blueprint validated again with the options it already built, as the Temporal worker does when it decodes a run, reads them as the tables they were written as, held to the same rules.
+
 ## [v0.122.0] - 2026-11-28
 
 ### Added
@@ -27,6 +33,7 @@
 ### Fixed
 
 - **A template failing on a value with a `ValueError` reports a render failure**: a method template whose filter or string method refuses the value it is given, such as `wordwrap(0)` or `'{:d}'.format('a')`, in a `PipeCompose`, a prompt or any other template a method writes, fails as `pipe.template_render_failed` naming the class and the line, never the value, where the raw `ValueError` escaped the render as an unexpected error.
+
 ## [v0.121.1] - 2026-11-28
 
 ### Fixed
