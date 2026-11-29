@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.122.3] - 2026-11-29
+
+### Fixed
+
+- **A text field stating `format = "uri"` generates on OpenAI models**: a structured output with such a field no longer fails on every OpenAI model, hosted ones included, with OpenAI's HTTP 400 `invalid_json_schema`, since OpenAI's strict structured outputs accept only some formats. The schema the OpenAI Responses worker sends leaves out a format OpenAI refuses and names it in the field's description instead, while the field's own validator still checks the value the model writes, so a value that is not a URI is re-asked or refused as before; every other format of the standard, and every format sent to the other providers, is sent as it was.
+
 ## [v0.122.2] - 2026-11-29
 
 ### Fixed
