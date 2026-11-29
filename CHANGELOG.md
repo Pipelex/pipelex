@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Output fields stating a format, a pattern or examples rebuild on a worker**: a structured output whose text field states any `format` of the standard (`email`, `uri`, `date-time`, `uuid`, `hostname`, `ipv4`, `ipv6`) or a `pattern` pydantic's own engine cannot read, such as a look-ahead or a back-reference, or whose field that may hold nothing states `examples`, now runs on a worker instead of failing before inference because its class could not be rebuilt from its schema. The rebuilt field stays text, kept as written, with its pattern and format asserted as the projection asserts them, so a timestamp or a UUID in a text field is no longer rewritten into another form, and an email field no longer needs `email-validator` installed; a `datetime`, `UUID` or URL field still accepts what its own type accepts.
+
 ## [v0.122.1] - 2026-11-29
 
 ### Fixed

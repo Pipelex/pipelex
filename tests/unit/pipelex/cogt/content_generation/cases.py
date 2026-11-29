@@ -228,6 +228,15 @@ class MoreFormats(StructuredContent):
     version_5: UUID5
 
 
+class TwinFormats(StructuredContent):
+    """The Python types pydantic writes a text format of the standard for, which rebuild as text that each still accepts."""
+
+    at: datetime
+    identifier: UUID
+    link: AnyUrl
+    web: HttpUrl | None = None
+
+
 class DeprecatedFields(StructuredContent):
     """Deprecated fields, with a message and without, which the schema writes as `deprecated`."""
 
@@ -330,7 +339,7 @@ class SchemaRebuildCases:
             "its own field name",
         ),
         ("discriminator on an anyOf", _object(x={"anyOf": [{"type": "string"}], "discriminator": {"propertyName": "kind"}}), "discriminator"),
-        ("unknown string format", _object(x={"type": "string", "format": "ipv4"}), "format 'ipv4'"),
+        ("unknown string format", _object(x={"type": "string", "format": "phone"}), "format 'phone'"),
         ("unknown type", _object(x={"type": "decimal"}), "type 'decimal'"),
         ("list of types", _object(x={"type": ["string", "null"]}), "type ['string', 'null']"),
         ("tuple without a fixed length", _object(x={"type": "array", "prefixItems": [{"type": "string"}]}), "least and most items"),
@@ -338,11 +347,6 @@ class SchemaRebuildCases:
             "tuple with a variadic tail",
             _object(x={"type": "array", "prefixItems": [{"type": "string"}], "items": {"type": "integer"}, "minItems": 1}),
             "['items']",
-        ),
-        (
-            "number beside a string that is no decimal's",
-            _object(x={"anyOf": [{"type": "number"}, {"type": "string", "pattern": "^(?!x)[0-9]+$"}]}),
-            "did not build into a class",
         ),
         ("enumeration of floats", _object(x={"enum": [1.5, 2.5]}), "strings, integers or booleans"),
         ("enumeration whose type is not its values'", _object(x={"enum": ["a"], "type": "integer"}), "declared type"),
@@ -364,10 +368,17 @@ class SchemaRebuildCases:
         ("JSON string", _object(x={"type": "string", "contentMediaType": "application/json", "contentSchema": {}}), "contentMediaType"),
         ("binary with a pattern", _object(x={"type": "string", "format": "binary", "pattern": "^a"}), "pattern"),
         ("title that is not a string", _object(x={"type": "array", "items": {"type": "string", "title": 1}}), "the title is not a string"),
-        ("URL without its minimum length", _object(x={"type": "string", "format": "uri"}), "at least one character"),
         ("constraint on a boolean", _object(x={"type": "boolean", "minimum": 1}), "minimum"),
         ("bound that is not a number", _object(x={"type": "integer", "minimum": "1"}), "a bound is a number"),
         ("pattern that does not compile", _object(x={"type": "string", "pattern": "("}), "did not build into a class"),
+        (
+            "pattern beside a format that does not compile",
+            _object(x={"type": "string", "format": "uri", "pattern": "("}),
+            "did not build into a class",
+        ),
+        ("pattern that is not a string", _object(x={"type": "string", "pattern": 1}), "a pattern is a string"),
+        ("format that is not a string", _object(x={"type": "string", "format": ["uri"]}), "a format is a string"),
+        ("examples on a type that are no list", _object(x={"anyOf": [{"type": "string", "examples": "a"}, {"type": "null"}]}), "examples are a list"),
         (
             "definition that is not an object",
             {**_object(x={"$ref": "#/$defs/Str"}), "$defs": {"Str": {"type": "string"}}},
@@ -399,6 +410,7 @@ class SchemaRebuildCases:
         SetDefaults,
         PlainDefaults,
         MoreFormats,
+        TwinFormats,
         DeprecatedFields,
         TitledTypes,
         BoundedDicts,
@@ -438,6 +450,17 @@ class SchemaRebuildCases:
                 "version_3": "6fa459ea-ee8a-3ca4-894e-db77e160355e",
                 "version_4": "12345678-1234-4678-9234-567812345678",
                 "version_5": "886313e1-3b8a-5372-9b90-0c9aee199e5d",
+            },
+        ),
+        (TwinFormats, {"at": "2026-01-01T09:00:00+02:00", "identifier": "12345678-1234-5678-1234-567812345678", "link": "https://example.com/a"}),
+        # A date-time with no offset and a UUID with no hyphens break the standard's formats, and `datetime` and `UUID` accept them.
+        (
+            TwinFormats,
+            {
+                "at": "2026-01-01T09:00:00",
+                "identifier": "12345678123456781234567812345678",
+                "link": "https://example.com",
+                "web": "https://example.com",
             },
         ),
         (DeprecatedFields, {"current": "now", "legacy": "then", "older": "before"}),
@@ -482,6 +505,38 @@ class SchemaRebuildCases:
                     "json": _field(type="text"),
                     "schema": _field(type="text", default_value="kept"),
                     "model_year": _field(type="integer"),
+                },
+            ),
+        ),
+        (
+            "Contact",
+            ConceptBlueprint(
+                description="Text fields stating each format of the standard, and patterns pydantic's own engine cannot read",
+                structure={
+                    "email": _field(type="text", format="email", required=True),
+                    "site": _field(type="text", format="uri", required=True),
+                    "short_site": _field(type="text", format="uri", min_length=1, max_length=40),
+                    "seen_at": _field(type="text", format="date-time"),
+                    "identifier": _field(type="text", format="uuid"),
+                    "host": _field(type="text", format="hostname"),
+                    "address_v4": _field(type="text", format="ipv4"),
+                    "address_v6": _field(type="text", format="ipv6"),
+                    "work_email": _field(type="text", format="email", pattern=r"@example\.com$"),
+                    "code": _field(type="text", pattern=r"^(?!x)[a-z]+$", max_length=8),
+                    "pair": _field(type="text", pattern=r"^(\w)\1$"),
+                },
+            ),
+        ),
+        (
+            "Sampled",
+            ConceptBlueprint(
+                description="Fields that may hold nothing, with examples, which the schema writes on the arm that holds a value",
+                structure={
+                    "label": _field(type="text", examples=["Market day"]),
+                    "count": _field(type="integer", minimum=0, examples=[3]),
+                    "ratio": _field(type="number", examples=[0.5]),
+                    "when": _field(type="date", examples=[date(2026, 7, 7)]),
+                    "site": _field(type="text", format="uri", examples=["https://mthds.org/"]),
                 },
             ),
         ),

@@ -1,7 +1,6 @@
 """Unit tests for SchemaToModelFactory: rebuilding BaseModel classes from JSON schemas with create_model."""
 
 import copy
-import importlib.util
 import threading
 import uuid
 from decimal import Decimal
@@ -462,20 +461,6 @@ class TestSchemaToModel:
         first_class = result_class.model_fields["first"].annotation
         assert isinstance(first_class, type)
         assert first_class.__name__ in schema["$defs"]
-
-    def test_an_email_rebuilds_only_where_email_validator_is_installed(self) -> None:
-        """An email field needs `email-validator`, an optional dependency, without which its format is refused."""
-        schema = {
-            "title": f"Mail_{uuid.uuid4().hex}",
-            "type": "object",
-            "properties": {"to": {"format": "email", "title": "To", "type": "string"}},
-            "required": ["to"],
-        }
-        if importlib.util.find_spec("email_validator") is None:
-            with pytest.raises(UnsupportedSchemaError, match="format 'email'"):
-                SchemaToModelFactory.make_from_json_schema(schema, class_name="Mail")
-        else:
-            assert SchemaToModelFactory.make_from_json_schema(schema, class_name="Mail").model_json_schema() == schema
 
     def test_nested_model_reconstruction(self) -> None:
         """A nested model rebuilds as a new class of the same name, with the same schema."""
