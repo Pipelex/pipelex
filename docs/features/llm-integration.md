@@ -18,6 +18,8 @@ Two approaches for structured outputs:
 - **Two-step** — Generate text first, then parse into a structured concept. More reliable for complex schemas.
 - **Direct JSON** — Generate structured JSON directly from the LLM using provider-native structured output features.
 
+The schema a provider is shown is the structure's own JSON Schema, adapted only where the provider refuses part of it. OpenAI's strict structured outputs, which the OpenAI Responses worker uses, accept the string formats `date-time`, `time`, `date`, `duration`, `email`, `hostname`, `ipv4`, `ipv6` and `uuid`, and refuse a request stating any other: the schema sent to OpenAI leaves such a format out, `uri` among them, and names it in the field's description, while the structure's validators still check the value the model writes (`pipelex/providers/openai/openai_strict_schema.py`). Anthropic's structured outputs accept `uri` too, Gemini's schema allows any format, and the tool modes of the other providers send no strict schema, so they are shown every format as it is.
+
 See [`PipeStructure`](../building-methods/pipes/pipe-operators/PipeStructure.md) for direct text-to-structure conversion, [`PipeLLM`](../building-methods/pipes/pipe-operators/PipeLLM.md) for direct JSON generation, and [Build-time Elaboration](../under-the-hood/build-time-elaboration.md) for how `structuring_method = "preliminary_text"` is rewritten into a two-step sequence at load time.
 
 ## Vision Language Models

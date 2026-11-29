@@ -109,6 +109,8 @@ refines = "Number"
 unit = "EUR"
 ```
 
+A `format` is checked by the runtime on the value a model writes, whatever the model. It is also stated in the schema the model is shown, except where the provider refuses it: OpenAI's strict structured outputs accept every format of the standard but `uri`, so a `uri` field is shown to an OpenAI model with the format named in its description instead, and its value is checked all the same.
+
 A fact that does not apply where it is written, two facts that contradict each other (an empty range, `minimum` beside `exclusive_minimum`, `min_length` above `max_length`), a pattern that does not compile, an unknown unit, format or aggregate, and an example or a default that breaks the field's constraints are all refused with the error type `contract_fact_invalid`, whose parameters name the `fact`, the `reason` and the `field_path`.
 
 A pattern runs against values a caller sends, so the runtime keeps it from holding a run:

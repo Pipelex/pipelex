@@ -33,6 +33,7 @@ from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.config import get_config
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
+from pipelex.providers.openai.openai_strict_schema import openai_strict_schema_class
 from pipelex.system.telemetry.otel_constants import InferenceOutputType
 
 if TYPE_CHECKING:
@@ -251,10 +252,13 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
         # `max_retries` refuses the AsyncRetrying below; the cast is for mypy alone
         responses_helper = cast("AsyncResponse", self.instructor_for_objects.responses)  # pyright: ignore[reportUnnecessaryCast]
         attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens)
+        # instructor's RESPONSES_TOOLS mode sends the schema strict, and OpenAI refuses some formats there, such as `uri`:
+        # the class handed over writes its schema without them, while its validators still check the value written.
+        strict_schema = openai_strict_schema_class(schema=schema)
         try:
             result_object, completion = await responses_helper.create_with_completion(
                 input=cast("list[ChatCompletionMessageParam]", input_items),
-                response_model=schema,
+                response_model=strict_schema,
                 # instructor's retry is confined to schema re-ask: this validation-only AsyncRetrying
                 # re-asks on a malformed/invalid output but never retries a transport error, which ends the
                 # loop and comes out wrapped, for the except clause below to unwrap — transport retry is the
