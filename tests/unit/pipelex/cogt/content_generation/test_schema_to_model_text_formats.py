@@ -6,10 +6,11 @@ validates a value with the rebuilt class and brings it back into the caller's cl
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
+from uuid import UUID
 
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, HttpUrl, ValidationError, create_model
 
 from pipelex.cogt.content_generation.dry_mock import build_mock_object
 from pipelex.cogt.content_generation.object_revalidation import revalidate_leaf_object
@@ -153,3 +154,37 @@ class TestSchemaToModelTextFormats:
 
         assert result.model_dump() == {"label": "Fair", "site": "https://mthds.org/fair"}
         assert _across_the_boundary(original=original, values={}).model_dump() == {"label": None, "site": None}
+
+    @pytest.mark.parametrize(
+        "annotation",
+        [
+            list[datetime],
+            list[UUID],
+            list[HttpUrl],
+            set[Annotated[str, Field(pattern=r"^[A-Z]{3}$")]],
+            dict[str, UUID],
+            tuple[datetime, datetime],
+            tuple[UUID, ...],
+            Annotated[list[datetime], Field(min_length=2)],
+            list[datetime] | None,
+        ],
+        ids=str,
+    )
+    def test_the_dry_run_mock_of_a_rebuilt_container_of_formatted_text_is_valid(self, annotation: Any) -> None:
+        """Items rebuilt as formatted or patterned texts are mocked with values their facts accept, inside any container."""
+        original = create_model(f"Container{uuid.uuid4().hex}", value=(annotation, ...))
+        rebuilt = _rebuilt(original=original)
+
+        raw_obj = build_mock_object(rebuilt)
+
+        assert revalidate_leaf_object(raw_obj, object_class=original, is_mock_built=True, dump_mode="json").model_dump()["value"] is not None
+
+    @pytest.mark.parametrize("pattern", [r"^\p{L}+$", r"^(?<code>[A-Z]{3})$"], ids=["unicode class", "named group"])
+    def test_a_pattern_only_pydantic_reads_still_rebuilds(self, pattern: str) -> None:
+        """A Python class's pattern that the standard's engines refuse is searched by pydantic's engine, as in the original class."""
+        original = create_model(f"Patterned{uuid.uuid4().hex}", value=(Annotated[str, Field(pattern=pattern)], ...))
+        rebuilt = _rebuilt(original=original)
+
+        assert rebuilt.model_validate({"value": "ABC"}).model_dump() == {"value": "ABC"}
+        with pytest.raises(ValidationError):
+            rebuilt.model_validate({"value": "12"})

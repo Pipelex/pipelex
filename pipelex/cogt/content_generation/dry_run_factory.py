@@ -5,7 +5,7 @@ import types
 import typing
 from collections.abc import Callable
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Union, get_args, get_origin
+from typing import TYPE_CHECKING, Any, Union, cast, get_args, get_origin
 
 from polyfactory.factories.pydantic_factory import ModelFactory
 from polyfactory.fields import Ignore, PostGenerated, Use
@@ -220,7 +220,7 @@ class DryRunFactory:
         # examples and the format of its contract facts sit on the union's annotated arm, not on the field itself.
         arm_infos = [
             metadata
-            for arm in get_args(field_info.annotation)
+            for arm in _union_arms(annotation=field_info.annotation)
             if get_origin(arm) is typing.Annotated
             for metadata in get_args(arm)[1:]
             if isinstance(metadata, FieldInfo)
@@ -240,7 +240,7 @@ class DryRunFactory:
         providers: dict[str, Callable[[], Any]] = {}
         for field_name, field_info in object_class.model_fields.items():
             sites: list[tuple[Any, dict[str, Any] | None]] = [(field_info.annotation, contract_facts_of(metadata=field_info.metadata))]
-            for arm in get_args(field_info.annotation):
+            for arm in _union_arms(annotation=field_info.annotation):
                 if get_origin(arm) is typing.Annotated:
                     arm_args = get_args(arm)
                     sites.append((arm_args[0], contract_facts_of(metadata=arm_args[1:])))
@@ -250,6 +250,13 @@ class DryRunFactory:
                 provider = mock_provider(annotation=annotation, facts=facts)
                 if provider is not None:
                     providers[field_name] = provider
+                    break
+            if field_name in providers:
+                continue
+            for container in (field_info.annotation, *_union_arms(annotation=field_info.annotation)):
+                container_provider = _container_provider(annotation=container, metadata=field_info.metadata)
+                if container_provider is not None:
+                    providers[field_name] = container_provider
                     break
         return providers
 
@@ -606,3 +613,67 @@ class DryRunFactory:
         )
 
         return dry_run_factory
+
+
+def _union_arms(*, annotation: Any) -> tuple[Any, ...]:
+    """The arms of a union annotation, `X | None` included, or nothing for any other annotation, a container's above all."""
+    if get_origin(annotation) in {Union, types.UnionType}:
+        return get_args(annotation)
+    return ()
+
+
+def _item_provider(*, annotation: Any) -> Callable[[], Any] | None:
+    """A provider for one item of a container whose items carry contract facts, such as a list of formatted texts."""
+    if get_origin(annotation) is not typing.Annotated:
+        return None
+    annotation_args = get_args(annotation)
+    facts = contract_facts_of(metadata=annotation_args[1:])
+    if facts is None:
+        return None
+    return mock_provider(annotation=annotation_args[0], facts=facts)
+
+
+def _container_provider(*, annotation: Any, metadata: list[Any]) -> Callable[[], Any] | None:
+    """A provider for a list, a set, a tuple or a dictionary whose items carry contract facts, or `None` for any other field.
+
+    Polyfactory fills such items with values the facts' validator refuses, as it does for a class rebuilt from the schema of
+    a `list[datetime]` or a `list[UUID]`, whose items rebuild as formatted texts. The container holds the fewest items its
+    own least length allows, one at least.
+    """
+    container_metadata = list(metadata)
+    if get_origin(annotation) is typing.Annotated:
+        annotation_args = get_args(annotation)
+        annotation = annotation_args[0]
+        container_metadata.extend(annotation_args[1:])
+    origin = get_origin(annotation)
+    item_args = get_args(annotation)
+    least_items = max([1, *(getattr(item, "min_length", None) or 0 for item in container_metadata)])
+    if origin in {list, set, frozenset} and len(item_args) == 1:
+        item_provider = _item_provider(annotation=item_args[0])
+        if item_provider is None:
+            return None
+        container_type = cast("Callable[[list[Any]], Any]", origin)
+        provide_item: Callable[[], Any] = item_provider
+        return lambda: container_type([provide_item() for _ in range(least_items)])
+    if origin is tuple and len(item_args) == 2 and item_args[1] is Ellipsis:
+        item_provider = _item_provider(annotation=item_args[0])
+        if item_provider is None:
+            return None
+        provide_element: Callable[[], Any] = item_provider
+        return lambda: tuple(provide_element() for _ in range(least_items))
+    if origin is tuple and item_args:
+        # A tuple of a fixed length is provided only when each of its elements carries facts.
+        element_providers: list[Callable[[], Any]] = []
+        for item_arg in item_args:
+            element_provider = _item_provider(annotation=item_arg)
+            if element_provider is None:
+                return None
+            element_providers.append(element_provider)
+        return lambda: tuple(element_provider() for element_provider in element_providers)
+    if origin is dict and len(item_args) == 2 and get_origin(item_args[0]) is not typing.Literal:
+        value_provider = _item_provider(annotation=item_args[1])
+        if value_provider is None:
+            return None
+        provide_value: Callable[[], Any] = value_provider
+        return lambda: {f"key_{index_item}": provide_value() for index_item in range(least_items)}
+    return None

@@ -750,29 +750,34 @@ class _SchemaModelBuilder:
         facts ride the annotation's metadata, so the dry run's mock factory makes a value that honours them.
         """
         facts: dict[str, Any] = {}
-        lengths: dict[str, Any] = {}
+        native_constraints: dict[str, Any] = {}
         for key, argument in _LENGTH_CONSTRAINTS.items():
             if key in node:
                 if not _is_count(value=node[key]):
                     raise _refuse(path=f"{path}/{key}", reason="a length is a count")
-                lengths[argument] = node[key]
+                native_constraints[argument] = node[key]
                 facts[_LENGTH_FACT_KEYS[key]] = node[key]
         stated_keywords: dict[str, Any] = {}
         pattern = node.get("pattern")
         if pattern is not None:
             if not isinstance(pattern, str):
                 raise _refuse(path=f"{path}/pattern", reason="a pattern is a string")
-            compile_error = pattern_compile_error(pattern=pattern)
-            if compile_error is not None:
-                raise _refuse(path=f"{path}/pattern", reason=f"the pattern does not compile: {compile_error}")
-            facts[ContractFactKey.PATTERN] = pattern
-            stated_keywords["pattern"] = pattern
+            if pattern_compile_error(pattern=pattern) is None:
+                facts[ContractFactKey.PATTERN] = pattern
+                stated_keywords["pattern"] = pattern
+            else:
+                # A pattern the standard's engines refuse, such as `\p{L}` or a `(?<name>…)` group, was written by a Python
+                # class's own `Field(pattern=...)`, never by the projection, so pydantic's engine searches it, as it did there.
+                native_constraints["pattern"] = pattern
+                pattern = None
+        if pattern is None and text_format is None:
+            return Annotated[str, Field(**native_constraints)]
         if text_format is not None:
             facts[ContractFactKey.FORMAT] = text_format
             stated_keywords["format"] = text_format
         return Annotated[
             str,
-            Field(**lengths),
+            Field(**native_constraints),
             AfterValidator(_text_assertion(pattern=pattern, text_format=ValueFormat(text_format) if text_format is not None else None)),
             Field(json_schema_extra=stated_keywords),
             ContractFactsMetadata(facts=facts),
