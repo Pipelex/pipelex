@@ -94,7 +94,13 @@ The `size` parameter carries a size intent that stays portable when you switch t
 - **A size tier** (`"1k"`, `"2k"`, `"4k"`): "produce this pixel class at my chosen `aspect_ratio`". A tier promises a pixel *class*, not identical dimensions across providers — `size = "2k"` at 16:9 yields 2752×1536 on `nano-banana-2` (Google's published grid) and 3072×1728 on `gpt-image-2` (computed from OpenAI's constraints). Both are 2K-class images; that is the abstraction. The `"0.5k"` tier token is reserved and currently rejected by every model.
 - **An exact pixel size** (`"2048x1152"`): "produce exactly these pixels". Deterministic everywhere it runs. Because an exact size implies its own ratio, combining it with `aspect_ratio` is a blueprint validation error. On tier-grid models (Gemini), an exact size runs only if it exactly matches a cell of the model's published grid — a near-miss is a validation error suggesting the nearest valid cells, never a silent snap.
 
-On Gemini, the width and height a generated image carries are the image's own, read from the file Gemini returned, so they are true even where its image departs from its published grid, as it does at 1K for the banner ratios: it returns 512×2064 for 1:4, 2064×512 for 4:1, 352×2928 for 1:8 and 2928×352 for 8:1, and those are the cells an exact size names to get them.
+On Gemini, the width and height a generated image carries are the image's own, read from the file Gemini returned, so they are true even where its image departs from its published grid, as it does for the banner ratios, and those returned sizes are the cells an exact size names to get them:
+
+| Size | 1:4 | 4:1 | 1:8 | 8:1 |
+|------|-----|-----|-----|-----|
+| 1K | 512×2064 | 2064×512 | 352×2928 | 2928×352 |
+| 2K | 1024×4128 | 4128×1024 | 704×5856 | 5856×704 |
+| 4K | 2048×8256 | 8256×2048 | 1408×11712 | 11712×1408 |
 
 When `size` is unset, no size intent is sent: Gemini-routed jobs omit the `image_size` parameter entirely, and OpenAI models fall back to their fixed 1K-class preset for the chosen aspect ratio. Either way you stay at the provider's default resolution and cost — Pipelex never silently upgrades.
 
