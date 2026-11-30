@@ -3,6 +3,7 @@ from typing_extensions import override
 
 from pipelex import log
 from pipelex.cogt.exceptions import JudgmentCapabilityError
+from pipelex.cogt.image.prompt_image import PromptImage, PromptImageUri
 from pipelex.cogt.image.prompt_image_utils import load_prompt_images_bytes
 from pipelex.cogt.inference.error_classification import extract_typesafe_metadata
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily
@@ -14,9 +15,17 @@ from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict, TokenCategory
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.providers.typesafe.typesafe_error_classification import classify_typesafe_error
-from pipelex.providers.typesafe.typesafe_translation import from_typesafe_response, to_typesafe_evidence, to_typesafe_questions
+from pipelex.providers.typesafe.typesafe_translation import (
+    TYPESAFE_IMAGE_MAX_BYTES,
+    TYPESAFE_REQUEST_MAX_BYTES,
+    TypesafeImageFile,
+    from_typesafe_response,
+    to_typesafe_evidence,
+    to_typesafe_questions,
+)
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.system.telemetry.otel_constants import GenAISpanAttr
+from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
 
 
 class TypesafeJudgmentWorker(JudgmentWorkerAbstract):
@@ -58,8 +67,8 @@ class TypesafeJudgmentWorker(JudgmentWorkerAbstract):
                 f"{len(judgment_prompt.documents)} for model '{self.inference_model.name}': its spec must not declare that it reads documents."
             )
             raise JudgmentCapabilityError(msg).with_error_code(PipelexErrorCode.CONFIG_INVALID)
-        images_bytes = await load_prompt_images_bytes(prompt_images=judgment_prompt.images) if judgment_prompt.images else []
-        evidence = to_typesafe_evidence(text=judgment_prompt.text, images=images_bytes)
+        image_files = await _load_image_files(prompt_images=judgment_prompt.images)
+        evidence = to_typesafe_evidence(text=judgment_prompt.text, images=image_files, model_name=self.inference_model.name)
         typesafe_questions = to_typesafe_questions(questions=judgment_job.questions)
         try:
             if evidence.assets:
@@ -153,3 +162,24 @@ class TypesafeJudgmentWorker(JudgmentWorkerAbstract):
         if response.usage.output_tokens is not None:
             nb_tokens_by_category[TokenCategory.OUTPUT] = response.usage.output_tokens
         judgment_tokens_usage.nb_tokens_by_category = nb_tokens_by_category
+
+
+async def _load_image_files(*, prompt_images: list[PromptImage]) -> list[TypesafeImageFile]:
+    """Load a prompt's images for the request, never holding much more than one request's worth of them.
+
+    Each file is read under the per-image limit, so one past it is refused by its size rather than read whole,
+    and the images are read a bounded number at a time until their bytes pass the per-request limit: the ones
+    read by then already make the request one the translation refuses, so the rest are never read.
+    """
+    image_files: list[TypesafeImageFile] = []
+    nb_bytes_read = 0
+    for chunk_start in range(0, len(prompt_images), MAX_CONCURRENT_URI_READS):
+        chunk = prompt_images[chunk_start : chunk_start + MAX_CONCURRENT_URI_READS]
+        chunk_bytes = await load_prompt_images_bytes(prompt_images=chunk, max_bytes=TYPESAFE_IMAGE_MAX_BYTES)
+        for prompt_image, image_bytes in zip(chunk, chunk_bytes, strict=True):
+            input_name = prompt_image.input_name if isinstance(prompt_image, PromptImageUri) else None
+            image_files.append(TypesafeImageFile(data=image_bytes, input_name=input_name))
+            nb_bytes_read += len(image_bytes)
+        if nb_bytes_read > TYPESAFE_REQUEST_MAX_BYTES:
+            break
+    return image_files

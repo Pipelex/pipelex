@@ -782,6 +782,16 @@ class PromptImageFormatError(CogtError):
     error_category = InferenceErrorCategory.CONTENT
 
 
+class PromptImageTooLargeError(CogtError):
+    """A prompt image whose file is larger than the backend that would send it takes, refused before it is read whole.
+
+    The image is the caller's file, so it is ``input.too_large``, naming the input it came from when it came from one.
+    """
+
+    error_code = CoreCode.INPUT_TOO_LARGE
+    error_category = InferenceErrorCategory.CONTENT
+
+
 class PromptDocumentFactoryError(CogtError):
     """A prompt document with none of a URI, base64 data or bytes: an invariant of ours."""
 

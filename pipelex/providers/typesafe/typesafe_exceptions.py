@@ -48,12 +48,12 @@ class TypesafeImageUnsupportedError(TypesafeError):
     Jev reads still PNG and JPEG images between fixed pixel and byte limits, and the API refuses anything else
     with a bare ``400`` or ``413`` that names no image. The image is the caller's file and changes from run to
     run, so each refusal is an input error, raised before any request with the limit it broke: a format it does
-    not read is ``input.file_type_unsupported``, a file that does not decode is ``input.file_unreadable``, an
-    image smaller than the smallest it reads is ``input.invalid``, and one past a size or byte limit, the
-    request's included, is ``input.too_large``. The raise site chooses.
+    not read is ``input.file_type_unsupported``, a file that does not decode or an image smaller than the
+    smallest it reads is ``input.file_unreadable``, its ``reason`` saying which, and one past a size or byte
+    limit, the request's included, is ``input.too_large``. The raise site chooses.
     """
 
     error_code = ErrorCodeSet(
         default=CoreCode.INPUT_TOO_LARGE,
-        others=(CoreCode.INPUT_FILE_TYPE_UNSUPPORTED, CoreCode.INPUT_FILE_UNREADABLE, CoreCode.INPUT_INVALID),
+        others=(CoreCode.INPUT_FILE_TYPE_UNSUPPORTED, CoreCode.INPUT_FILE_UNREADABLE),
     )

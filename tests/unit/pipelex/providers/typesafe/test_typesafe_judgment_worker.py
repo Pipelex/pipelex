@@ -12,7 +12,7 @@ from typing_extensions import override
 
 from pipelex.cogt.document.prompt_document import PromptDocument, PromptDocumentUri
 from pipelex.cogt.exceptions import JudgmentCapabilityError, JudgmentModelNotFoundError
-from pipelex.cogt.image.prompt_image import PromptImage, PromptImageBinary
+from pipelex.cogt.image.prompt_image import PromptImage, PromptImageBinary, PromptImageUri
 from pipelex.cogt.inference.inference_job_abstract import InferenceJobAbstract
 from pipelex.cogt.judgment.judgment_job import JudgmentJob
 from pipelex.cogt.judgment.judgment_job_factory import JudgmentJobFactory
@@ -25,7 +25,12 @@ from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.cogt.usage.token_category import TokenCategory
 from pipelex.providers.typesafe.typesafe_exceptions import TypesafeImageUnsupportedError
 from pipelex.providers.typesafe.typesafe_judgment_worker import TypesafeJudgmentWorker
-from pipelex.providers.typesafe.typesafe_translation import TYPESAFE_DANGER_ZONE_IMAGES_HEADER, typesafe_asset_key
+from pipelex.providers.typesafe.typesafe_translation import (
+    TYPESAFE_DANGER_ZONE_IMAGES_HEADER,
+    TYPESAFE_IMAGE_MAX_BYTES,
+    TYPESAFE_REQUEST_MAX_BYTES,
+    typesafe_asset_key,
+)
 from pipelex.reporting.reporting_protocol import ReportingNoOp
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from tests.unit.pipelex.cogt.judgment.cases import described_levels
@@ -202,6 +207,30 @@ class TestTypesafeJudgmentWorker:
         assert exc_info.value.backend_name == "typesafe"
         client.system_one.assert_not_called()
         assert delegate.reported == [job]
+
+    async def test_images_stop_being_read_once_they_pass_the_request_limit(self, mocker: MockerFixture) -> None:
+        """A prompt holding far more than one request's worth of images has only its first chunk read, and is refused."""
+        chunk_size = 4
+        mocker.patch("pipelex.providers.typesafe.typesafe_judgment_worker.MAX_CONCURRENT_URI_READS", chunk_size)
+        heavy_image = encode_test_image(width=400, height=300, padding=TYPESAFE_REQUEST_MAX_BYTES // (chunk_size - 1))
+
+        def _read_heavy_images(*, prompt_images: list[PromptImage], max_bytes: int | None) -> list[bytes]:
+            assert max_bytes == TYPESAFE_IMAGE_MAX_BYTES, "Each file is read under the per-image limit"
+            return [heavy_image for _ in prompt_images]
+
+        loader = mocker.patch("pipelex.providers.typesafe.typesafe_judgment_worker.load_prompt_images_bytes", side_effect=_read_heavy_images)
+        client = mocker.Mock(spec=AsyncTypeSafeClient)
+        client.system_one = mocker.AsyncMock(return_value=load_recorded_response(TypesafeCases.USAGE_ONE_QUESTION))
+        worker = TypesafeJudgmentWorker(sdk_instance=cast("AsyncTypeSafeClient", client), inference_model=_model(inputs=["text", "images"]))
+        images: list[PromptImage] = [
+            PromptImageUri(uri=f"pipelex-storage://s/photo-{index}.png", input_name=f"photos[{index}]") for index in range(20)
+        ]
+
+        with pytest.raises(TypesafeImageUnsupportedError, match="32 MiB"):
+            await worker.judge(_job_with_files(text="Many photos", images=images))
+
+        loader.assert_awaited_once()
+        client.system_one.assert_not_called()
 
     async def test_one_request_carries_the_whole_job_and_its_usage_is_recorded(self, mocker: MockerFixture) -> None:
         """The job goes out as a single request under the pinned model id, and the billed tokens land on the report."""

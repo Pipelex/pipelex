@@ -23,8 +23,10 @@ vendor's worker, so a second judgment backend is free to accept what this one wi
 """
 
 import io
+import json
 import warnings
 from collections.abc import Sequence
+from enum import StrEnum
 from typing import Any, assert_never
 
 from mthds.protocol.problem.registry import CoreCode
@@ -105,6 +107,32 @@ _TYPESAFE_IMAGE_FORMATS = frozenset({"PNG", "JPEG", "MPO"})
 
 _MIB = 1024 * 1024
 
+# What a request carries besides its state and its image files: the questions, the model, the map of
+# assets and the multipart framing. The questions' text is bounded by the model's context, well under
+# this allowance, so a request the check accepts stays under the vendor's limit whatever it asks.
+_TYPESAFE_REQUEST_ALLOWANCE_BYTES = _MIB
+
+# The kind of file every image is read as, the `file_type` of `input.file_unreadable`, as run setup names it.
+_IMAGE_FILE_TYPE = "image"
+
+
+class TypesafeImageUnreadableReason(StrEnum):
+    """Why Jev cannot read an image of a format it reads, the `reason` of `input.file_unreadable`."""
+
+    # The file does not decode: truncated, damaged, or not the format its signature claims.
+    UNDECODABLE = "undecodable"
+    # The image decodes, and is smaller on one side than the smallest image Jev reads.
+    TOO_SMALL = "too_small"
+
+
+class TypesafeImageFile(BaseModel):
+    """One image of a judgment's prompt, as its file bytes and the input it came from, when it came from one."""
+
+    model_config = ConfigDict(frozen=True)
+
+    data: bytes
+    input_name: str | None = None
+
 
 class TypesafeEvidence(BaseModel):
     """What a judgment's prompt becomes on this wire: the state, the assets it references and the headers they need."""
@@ -121,71 +149,103 @@ def typesafe_asset_key(*, image_number: int) -> str:
     return f"<pipelex-image-{image_number}>"
 
 
-def to_typesafe_evidence(*, text: str, images: Sequence[bytes]) -> TypesafeEvidence:
+def to_typesafe_evidence(*, text: str, images: Sequence[TypesafeImageFile], model_name: str) -> TypesafeEvidence:
     """Lay a prompt's text and its images out as the vendor's state and assets, refusing an image Jev does not read.
 
-    ``images`` holds each image's file bytes, in the prompt's order, so that the n-th is the one its text
-    calls `[Image n]`. With no image the state is the text alone and no header is sent, so a text judgment's
-    request is unchanged by this backend learning images.
+    ``images`` holds the prompt's images in its order, so that the n-th is the one its text calls `[Image n]`.
+    With no image the state is the text alone and no header is sent, so a text judgment's request is unchanged
+    by this backend learning images. A refusal names the image by its token for the operator, and gives the
+    caller the input it came from and the limit it breaks, which are the parameters its code renders from.
     """
     if not images:
         return TypesafeEvidence(state=text, assets={}, headers={})
-    assets: dict[str, TypesafeImage] = {}
-    reference_lines: list[str] = []
-    for image_number, image_bytes in enumerate(images, start=1):
-        _check_image_is_read(image_number=image_number, image_bytes=image_bytes)
-        asset_key = typesafe_asset_key(image_number=image_number)
-        assets[asset_key] = TypesafeImage(image_bytes)
-        reference_lines.append(f"{_image_token(image_number=image_number)}: {asset_key}")
+    reference_lines = [
+        f"{_image_token(image_number=image_number)}: {typesafe_asset_key(image_number=image_number)}" for image_number in range(1, len(images) + 1)
+    ]
     state = text + "\n\n" + "\n".join(reference_lines)
-    request_bytes = len(state.encode("utf-8")) + sum(len(image_bytes) for image_bytes in images)
-    if request_bytes > TYPESAFE_REQUEST_MAX_BYTES:
-        msg = (
-            f"This judgment's {len(images)} images and text weigh {request_bytes:,} bytes together, past the "
-            f"{_describe_bytes(nb_bytes=TYPESAFE_REQUEST_MAX_BYTES)} per request that TypeSafe Jev reads"
-        )
-        raise _image_refusal(
-            msg=msg,
-            error_code=CoreCode.INPUT_TOO_LARGE,
-            remedy=f"Send fewer or lighter images, under {_describe_bytes(nb_bytes=TYPESAFE_REQUEST_MAX_BYTES)} in all.",
-        ).with_params(limit=TYPESAFE_REQUEST_MAX_BYTES, size=request_bytes)
+    # The state travels as a JSON string, escapes included, in the request's first part.
+    request_bytes = len(json.dumps(state).encode("utf-8")) + _TYPESAFE_REQUEST_ALLOWANCE_BYTES
+    assets: dict[str, TypesafeImage] = {}
+    for image_number, image in enumerate(images, start=1):
+        _check_image_is_read(image_number=image_number, image=image, model_name=model_name)
+        request_bytes += len(image.data)
+        if request_bytes > TYPESAFE_REQUEST_MAX_BYTES:
+            msg = (
+                f"This judgment's images and text reach {request_bytes:,} bytes at {_image_token(image_number=image_number)}, "
+                f"past the {_describe_bytes(nb_bytes=TYPESAFE_REQUEST_MAX_BYTES)} per request that TypeSafe Jev reads"
+            )
+            raise _image_refusal(
+                msg=msg,
+                error_code=CoreCode.INPUT_TOO_LARGE,
+                remedy=f"Send fewer or lighter images, under {_describe_bytes(nb_bytes=TYPESAFE_REQUEST_MAX_BYTES)} in all.",
+            ).with_params(**_input_param(image=image), limit=TYPESAFE_REQUEST_MAX_BYTES, size=request_bytes)
+        assets[typesafe_asset_key(image_number=image_number)] = TypesafeImage(image.data)
     return TypesafeEvidence(state=state, assets=assets, headers={TYPESAFE_DANGER_ZONE_IMAGES_HEADER: "true"})
 
 
-def _check_image_is_read(*, image_number: int, image_bytes: bytes) -> None:
-    """Refuse an image Jev does not read, naming it by its token and naming the limit it breaks."""
+def _check_image_is_read(*, image_number: int, image: TypesafeImageFile, model_name: str) -> None:
+    """Refuse an image Jev does not read, naming it by its token and naming the limit it breaks.
+
+    The header is read first, which is cheap whatever the file holds, and the pixels are decoded only
+    once the size is known to be within Jev's limits, which bounds what decoding can cost.
+    """
     image_token = _image_token(image_number=image_number)
-    if len(image_bytes) > TYPESAFE_IMAGE_MAX_BYTES:
+    input_param = _input_param(image=image)
+    nb_bytes = len(image.data)
+    if nb_bytes > TYPESAFE_IMAGE_MAX_BYTES:
         msg = (
-            f"Judgment image {image_token} weighs {len(image_bytes):,} bytes, past the "
+            f"Judgment image {image_token} weighs {nb_bytes:,} bytes, past the "
             f"{_describe_bytes(nb_bytes=TYPESAFE_IMAGE_MAX_BYTES)} per image that TypeSafe Jev reads"
         )
         raise _image_refusal(
             msg=msg,
             error_code=CoreCode.INPUT_TOO_LARGE,
             remedy=f"Send a lighter image, under {_describe_bytes(nb_bytes=TYPESAFE_IMAGE_MAX_BYTES)}.",
-        ).with_params(limit=TYPESAFE_IMAGE_MAX_BYTES, size=len(image_bytes))
+        ).with_params(**input_param, limit=TYPESAFE_IMAGE_MAX_BYTES, size=nb_bytes)
+    undecodable_msg = f"Judgment image {image_token} cannot be read as an image: TypeSafe Jev reads undamaged PNG or JPEG files"
     try:
         # An image past Pillow's decompression-bomb threshold is far past Jev's limits too; it is refused
         # below as too large, so Pillow's warning about it would only be noise.
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", PILImage.DecompressionBombWarning)
-            with PILImage.open(io.BytesIO(image_bytes)) as pil_image:
+            with PILImage.open(io.BytesIO(image.data)) as pil_image:
                 image_format = pil_image.format
                 width, height = pil_image.size
                 is_animated = bool(getattr(pil_image, "is_animated", False)) and image_format == "PNG"
+                _check_image_format_and_size(
+                    image_token=image_token,
+                    input_param=input_param,
+                    model_name=model_name,
+                    image_format=image_format,
+                    is_animated=is_animated,
+                    width=width,
+                    height=height,
+                )
+                # Only the header has been read so far: a file cut short or damaged past it fails here.
+                pil_image.load()
     except PILImage.DecompressionBombError as exc:
         msg = f"Judgment image {image_token} is far larger than the {TYPESAFE_IMAGE_MAX_SIDE_PX} px per side that TypeSafe Jev reads"
-        raise _image_refusal(msg=msg, error_code=CoreCode.INPUT_TOO_LARGE, remedy=_resize_remedy()).with_params(
-            limit=TYPESAFE_IMAGE_MAX_SIDE_PX
-        ) from exc
-    except (UnidentifiedImageError, OSError) as exc:
-        msg = f"Judgment image {image_token} cannot be read as an image: TypeSafe Jev reads PNG or JPEG files"
+        raise _image_refusal(msg=msg, error_code=CoreCode.INPUT_TOO_LARGE, remedy=_resize_remedy()).with_params(**input_param) from exc
+    # Pillow reports a file it cannot identify, a truncated one and a malformed chunk as these three.
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise _image_refusal(
-            msg=msg,
+            msg=undecodable_msg,
             error_code=CoreCode.INPUT_FILE_UNREADABLE,
             remedy="Send the image as an undamaged PNG or JPEG file.",
-        ) from exc
+        ).with_params(**input_param, file_type=_IMAGE_FILE_TYPE, reason=TypesafeImageUnreadableReason.UNDECODABLE) from exc
+
+
+def _check_image_format_and_size(
+    *,
+    image_token: str,
+    input_param: dict[str, str],
+    model_name: str,
+    image_format: str | None,
+    is_animated: bool,
+    width: int,
+    height: int,
+) -> None:
+    """Refuse an image whose header says Jev does not read it: another format, an animation, a size outside its limits."""
     if image_format not in _TYPESAFE_IMAGE_FORMATS or is_animated:
         described_format = f"an animated {image_format}" if is_animated else (image_format or "of an unknown format")
         msg = f"Judgment image {image_token} is {described_format}, and TypeSafe Jev reads still PNG or JPEG images only"
@@ -193,21 +253,28 @@ def _check_image_is_read(*, image_number: int, image_bytes: bytes) -> None:
             msg=msg,
             error_code=CoreCode.INPUT_FILE_TYPE_UNSUPPORTED,
             remedy="Convert the image to a still PNG or JPEG.",
-        ).with_params(format=(image_format or "unknown").lower())
+        ).with_params(**input_param, format="apng" if is_animated else (image_format or "unknown").lower(), model=model_name)
     if min(width, height) < TYPESAFE_IMAGE_MIN_SIDE_PX:
         msg = (
             f"Judgment image {image_token} is {width}×{height} px, smaller than the {TYPESAFE_IMAGE_MIN_SIDE_PX} px per side "
             "that TypeSafe Jev reads at the least"
         )
-        raise _image_refusal(msg=msg, error_code=CoreCode.INPUT_INVALID, remedy=_resize_remedy())
+        raise _image_refusal(msg=msg, error_code=CoreCode.INPUT_FILE_UNREADABLE, remedy=_resize_remedy()).with_params(
+            **input_param, file_type=_IMAGE_FILE_TYPE, reason=TypesafeImageUnreadableReason.TOO_SMALL
+        )
     if max(width, height) > TYPESAFE_IMAGE_MAX_SIDE_PX:
         msg = (
             f"Judgment image {image_token} is {width}×{height} px, larger than the {TYPESAFE_IMAGE_MAX_SIDE_PX} px per side "
             "that TypeSafe Jev reads at the most"
         )
         raise _image_refusal(msg=msg, error_code=CoreCode.INPUT_TOO_LARGE, remedy=_resize_remedy()).with_params(
-            limit=TYPESAFE_IMAGE_MAX_SIDE_PX, size=max(width, height)
+            **input_param, limit=TYPESAFE_IMAGE_MAX_SIDE_PX, size=max(width, height)
         )
+
+
+def _input_param(*, image: TypesafeImageFile) -> dict[str, str]:
+    """The `input` parameter of a refusal, when the image came from an input: an image a filter registered names none."""
+    return {"input": image.input_name} if image.input_name is not None else {}
 
 
 def _image_token(*, image_number: int) -> str:

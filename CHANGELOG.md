@@ -4,7 +4,7 @@
 
 ### Added
 
-- **TypeSafe judges images, and `jev-1.14.0`**: the TypeSafe backend sends the PNG and JPEG images a judgment's prompt presents to Jev as files beside its text, opting into the feature with the danger-zone header TypeSafe requires while it does not call images production-ready, and declares `jev-1.14.0` beside `jev-1.13.0`, both reading text and images at $0.042 per million input tokens. An image Jev does not read, of another format, animated, outside 280 to 1568 pixels per side, past 16 MiB, or past 32 MiB with the rest of the request, is refused before any request with an error naming the image and the limit. `@default-judgment` and `@default-judgment-vision` do not move, so a step names a Jev version to judge images with TypeSafe; run `pipelex update` to bring the model into an installed configuration.
+- **TypeSafe judges images, and `jev-1.14.0`**: the TypeSafe backend sends the PNG and JPEG images a judgment's prompt presents to Jev as files beside its text, opting into the feature with the danger-zone header TypeSafe requires while it does not call images production-ready, and declares `jev-1.14.0` beside `jev-1.13.0`, both reading text and images at $0.042 per million input tokens. An image Jev does not read, of another format, animated, damaged or cut short, outside 280 to 1568 pixels per side, past 16 MiB, or past 32 MiB with the rest of the request, is refused before any request with an error naming the image and the limit. `@default-judgment` and `@default-judgment-vision` do not move, so a step names a Jev version to judge images with TypeSafe; run `pipelex update` to bring the model into an installed configuration.
 
 ### Changed
 

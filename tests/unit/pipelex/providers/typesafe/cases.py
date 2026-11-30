@@ -23,6 +23,7 @@ from typing import Any, ClassVar, NamedTuple, cast
 import typesafe_sdk
 from httpx2 import Headers
 from PIL import Image as PILImage
+from PIL import PngImagePlugin
 from pydantic import BaseModel, ConfigDict
 from typesafe_sdk import SystemOneResponse, TypeSafeAPIError, TypeSafeAPITimeoutError, TypeSafeError
 
@@ -222,4 +223,13 @@ def encode_animated_png(*, width: int, height: int) -> bytes:
     first_frame = PILImage.new("RGB", (width, height), color=(200, 30, 30))
     second_frame = PILImage.new("RGB", (width, height), color=(30, 30, 200))
     first_frame.save(buffer, format="PNG", save_all=True, append_images=[second_frame])
+    return buffer.getvalue()
+
+
+def encode_png_with_oversized_text_chunk(*, width: int, height: int) -> bytes:
+    """A PNG whose compressed text chunk expands past what Pillow reads, which makes Pillow refuse the file with a ValueError."""
+    text_info = PngImagePlugin.PngInfo()
+    text_info.add_text("comment", "a" * (PngImagePlugin.MAX_TEXT_CHUNK * 2), zip=True)
+    buffer = io.BytesIO()
+    PILImage.new("RGB", (width, height), color=(200, 30, 30)).save(buffer, format="PNG", pnginfo=text_info)
     return buffer.getvalue()

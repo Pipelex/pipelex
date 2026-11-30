@@ -9,6 +9,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pipelex.cogt.exceptions import PromptImageTooLargeError
 from pipelex.cogt.image.prompt_image import (
     PromptImage,
     PromptImageBase64,
@@ -195,10 +196,17 @@ async def prepare_prompt_image_as_base64(prompt_image: PromptImage) -> PreparedF
                     )
 
 
-async def load_prompt_image_bytes(*, prompt_image: PromptImage) -> bytes:
+async def load_prompt_image_bytes(*, prompt_image: PromptImage, max_bytes: int | None = None) -> bytes:
     """Load a prompt image's file bytes, whatever form it is held in, fetching an HTTP URL and reading the storage.
 
     For a backend that takes an image as its raw file, such as a multipart upload, and checks the file itself.
+    ``max_bytes`` is the largest file that backend takes: a stored object or a local file past it is refused by its
+    size before any of it is read, and an HTTP fetch stops reading one past it, so an image the backend would
+    refuse anyway never sits whole in memory. An image already held as bytes or base64 is returned as it is.
+
+    Raises:
+        PromptImageTooLargeError: A stored object or a local file is past ``max_bytes``.
+        RemoteFileTooLargeError: An HTTP image is past ``max_bytes``, or past the runtime's fetch cap.
     """
     match prompt_image:
         case PromptImageBase64():
@@ -209,18 +217,35 @@ async def load_prompt_image_bytes(*, prompt_image: PromptImage) -> bytes:
             match prompt_image.resolved:
                 case ResolvedHttpUrl() as resolved_uri:
                     with fetching_for_input(input_name=prompt_image.input_name):
-                        return await fetch_file_from_url_httpx(url=resolved_uri.url)
+                        return await fetch_file_from_url_httpx(url=resolved_uri.url, max_bytes=max_bytes)
                 case ResolvedLocalPath() as resolved_uri:
-                    return await load_binary_async(Path(resolved_uri.path))
+                    local_path = Path(resolved_uri.path)
+                    if max_bytes is not None:
+                        _check_image_size(prompt_image=prompt_image, size=local_path.stat().st_size, max_bytes=max_bytes)
+                    return await load_binary_async(local_path)
                 case ResolvedPipelexStorage() as resolved_uri:
-                    return await get_storage_provider().load(uri=resolved_uri.storage_uri)
+                    storage = get_storage_provider()
+                    if max_bytes is not None:
+                        _check_image_size(prompt_image=prompt_image, size=await storage.load_size(uri=resolved_uri.storage_uri), max_bytes=max_bytes)
+                    return await storage.load(uri=resolved_uri.storage_uri)
                 case ResolvedBase64DataUrl() as resolved_uri:
                     return base64.b64decode(resolved_uri.base64_data)
 
 
-async def load_prompt_images_bytes(*, prompt_images: list[PromptImage]) -> list[bytes]:
-    """Load several prompt images' file bytes, a bounded number at a time, in the order given."""
+async def load_prompt_images_bytes(*, prompt_images: list[PromptImage], max_bytes: int | None = None) -> list[bytes]:
+    """Load several prompt images' file bytes, a bounded number at a time, in the order given, each under ``max_bytes``."""
     load_factories: list[Callable[[], Awaitable[bytes]]] = [
-        partial(load_prompt_image_bytes, prompt_image=prompt_image) for prompt_image in prompt_images
+        partial(load_prompt_image_bytes, prompt_image=prompt_image, max_bytes=max_bytes) for prompt_image in prompt_images
     ]
     return await gather_bounded(load_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
+
+
+def _check_image_size(*, prompt_image: PromptImageUri, size: int, max_bytes: int) -> None:
+    if size <= max_bytes:
+        return
+    described_input = f"'{prompt_image.input_name}'" if prompt_image.input_name else "of the prompt"
+    msg = f"The image {described_input} weighs {size:,} bytes, past the {max_bytes:,} bytes the model it is sent to takes"
+    error = PromptImageTooLargeError(msg)
+    if prompt_image.input_name is not None:
+        error = error.with_params(input=prompt_image.input_name)
+    raise error.with_params(limit=max_bytes, size=size)
