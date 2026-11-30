@@ -52,6 +52,18 @@ class InputRefusalNamingCases:
             ),
         ),
         (
+            # Python's decoder refuses a character outside ASCII with a ValueError, not a binascii.Error.
+            "a_data_url_whose_payload_holds_a_character_outside_ascii",
+            FileInputRefusalCase(
+                native_concept_code=NativeConceptCode.DOCUMENT,
+                input_name="documents",
+                refused_url="data:application/pdf;base64,JVBERi0é",
+                read_scope=None,
+                expected_code="input.file_unreadable",
+                expected_params={"input": "documents", "file_type": "document", "reason": "invalid_base64"},
+            ),
+        ),
+        (
             "a_local_path_that_cannot_be_read",
             FileInputRefusalCase(
                 native_concept_code=NativeConceptCode.DOCUMENT,

@@ -1,4 +1,5 @@
 import pytest
+from pytest_mock import MockerFixture
 
 from pipelex.cogt.model_backends.backend import InferenceBackend
 from pipelex.providers.typesafe.typesafe_client_factory import make_typesafe_client
@@ -13,3 +14,13 @@ class TestTypesafeClientFactory:
 
         with pytest.raises(TypesafeError, match="no API key"):
             make_typesafe_client(backend=backend)
+
+    def test_request_compression_is_off_whatever_the_interpreter(self, mocker: MockerFixture) -> None:
+        """The SDK compresses by default wherever zstd is available, which would make the wire depend on the Python running it."""
+        client_class = mocker.patch("pipelex.providers.typesafe.typesafe_client_factory.AsyncTypeSafeClient")
+        backend = InferenceBackend(name="typesafe", endpoint=None, api_key="not-a-real-key")
+
+        make_typesafe_client(backend=backend)
+
+        client_class.assert_called_once()
+        assert client_class.call_args.kwargs["compression"] is False

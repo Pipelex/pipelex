@@ -20,6 +20,18 @@ def judgment_model_reading_files() -> Iterator[None]:
 
 
 @pytest.fixture
+def text_only_judgment_model() -> Iterator[None]:
+    """The judgment model, for one test, as a backend that reads text alone would declare it."""
+    judgment_specs = get_model_deck().inference_models.root[ModelType.JUDGMENT]
+    booted_spec = judgment_specs[PipeJudgeLoadCases.JUDGMENT_MODEL]
+    judgment_specs[PipeJudgeLoadCases.JUDGMENT_MODEL] = booted_spec.model_copy(update={"inputs": ["text"]})
+    try:
+        yield
+    finally:
+        judgment_specs[PipeJudgeLoadCases.JUDGMENT_MODEL] = booted_spec
+
+
+@pytest.fixture
 def no_judgment_default() -> Iterator[None]:
     """A deck that names no default judgment model, which is the kit's own state, made explicit for one test."""
     model_deck = get_model_deck()

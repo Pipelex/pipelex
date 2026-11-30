@@ -1,4 +1,5 @@
 import pytest
+from pydantic import BaseModel
 
 from pipelex.tools.jinja2.image_registry import ImageRegistry
 
@@ -124,3 +125,96 @@ class TestImageRegistry:
             registry.register_image(MockImageContent(url=url))
 
         assert len(registry.images) == expected_count, f"Failed for {topic}"
+
+    def test_an_image_registered_within_a_block_records_the_input_it_came_from(self) -> None:
+        registry = ImageRegistry()
+
+        with registry.registering_from(input_name="photo"):
+            index = registry.register_image(MockImageContent(url="https://example.com/a.png"))
+        outside_index = registry.register_image(MockImageContent(url="https://example.com/b.png"))
+
+        assert registry.input_name_of(index=index) == "photo"
+        assert registry.input_name_of(index=outside_index) is None
+
+    def test_an_image_registered_again_keeps_the_first_input(self) -> None:
+        registry = ImageRegistry()
+
+        with registry.registering_from(input_name="photo"):
+            index = registry.register_image(MockImageContent(url="https://example.com/a.png"))
+        with registry.registering_from(input_name="album"):
+            again = registry.register_image(MockImageContent(url="https://example.com/a.png"))
+
+        assert again == index
+        assert registry.input_name_of(index=index) == "photo"
+
+    def test_a_nested_block_restores_the_outer_input(self) -> None:
+        registry = ImageRegistry()
+
+        with registry.registering_from(input_name="report"):
+            with registry.registering_from(input_name=None):
+                unnamed = registry.register_image(MockImageContent(url="https://example.com/a.png"))
+            named = registry.register_image(MockImageContent(url="https://example.com/b.png"))
+
+        assert registry.input_name_of(index=unnamed) is None
+        assert registry.input_name_of(index=named) == "report"
+
+
+class _Image(BaseModel):
+    url: str
+
+
+class _Page(BaseModel):
+    title: str
+    view: _Image
+
+
+class _Wrapper:
+    """Holds its content in a slot, as a template's wrapper of a stuff does."""
+
+    __slots__ = ("_held",)
+
+    def __init__(self, held: object) -> None:
+        self._held = held
+
+
+class TestImageRegistryInputIndex:
+    def test_an_image_held_by_an_input_names_it(self) -> None:
+        registry = ImageRegistry()
+        page = _Page(title="p", view=_Image(url="u-page"))
+        registry.index_inputs(variables={"page": _Wrapper(page), "album": [_Image(url="u-1"), {"second": _Image(url="u-2")}]})
+
+        indices = [registry.register_image(image) for image in (page.view, _Image(url="u-2"), _Image(url="u-none"))]
+
+        assert [registry.input_name_of(index=index) for index in indices] == ["page", "album", None]
+
+    def test_an_image_two_inputs_hold_names_the_first(self) -> None:
+        registry = ImageRegistry()
+        shared = _Image(url="u-shared")
+        registry.index_inputs(variables={"first": [shared], "second": [shared]})
+
+        assert registry.input_name_of(index=registry.register_image(shared)) == "first"
+
+    def test_the_input_the_filter_names_wins_over_the_one_holding_it(self) -> None:
+        registry = ImageRegistry()
+        image = _Image(url="u")
+        registry.index_inputs(variables={"holder": [image]})
+
+        with registry.registering_from(input_name="exact"):
+            index = registry.register_image(image)
+
+        assert registry.input_name_of(index=index) == "exact"
+
+    def test_a_cycle_is_walked_once(self) -> None:
+        registry = ImageRegistry()
+        looped: list[object] = [_Image(url="u-loop")]
+        looped.append(looped)
+        registry.index_inputs(variables={"looped": looped})
+
+        assert registry.input_name_of(index=registry.register_image(_Image(url="u-loop"))) == "looped"
+
+    def test_the_inputs_are_indexed_once_per_render(self) -> None:
+        registry = ImageRegistry()
+        registry.index_inputs(variables={"first": [_Image(url="u")]})
+        registry.index_inputs(variables={"second": [_Image(url="u")]})
+
+        assert registry.input_name_of(index=registry.register_image(_Image(url="u"))) == "first"

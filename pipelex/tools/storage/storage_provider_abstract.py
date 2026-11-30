@@ -27,6 +27,18 @@ class StoredData(NamedTuple):
     mime_type: str | None = None
 
 
+class CappedStoredData(NamedTuple):
+    """What a read under a cap found: the object, or, for one past the cap, how large the provider could tell it is.
+
+    ``stored`` is ``None`` for an object past the cap. ``size`` is then its size when the provider sized it or read it
+    whole, and the bytes read when it stopped reading one past the cap, which ``is_size_exact`` tells apart.
+    """
+
+    stored: StoredData | None
+    size: int
+    is_size_exact: bool = True
+
+
 class StorageProviderAbstract(ABC):
     """Abstract base class for storage providers.
 
@@ -160,6 +172,47 @@ class StorageProviderAbstract(ABC):
         stored_data = await self._load_with_metadata(key)
         return stored_data.data[:nb_bytes]
 
+    async def load_with_metadata_capped(self, uri: str, *, max_bytes: int) -> CappedStoredData:
+        """Load an object with its MIME type unless it is past ``max_bytes``, holding as little of one past it as the provider allows.
+
+        A provider that sizes an object without reading it, by overriding ``_load_size``, has one past the cap refused
+        unread. One that reads a byte range, by overriding ``_load_head``, has it read only to one byte past the cap; the
+        type it recorded is then not read, and an object within the cap is returned without one. One that does neither,
+        an external storage plugin written to the required methods alone, can only read the object whole, which it does
+        once, and an object past the cap is dropped once read.
+
+        Args:
+            uri: Full URI including PIPELEX_STORAGE_SCHEME prefix.
+            max_bytes: The most bytes the caller takes.
+
+        Returns:
+            The object and its size, or, past the cap, no object and the size the provider could tell.
+        """
+        # Each read goes through its public method, which a provider wrapping another's reads may override; the hooks
+        # a provider overrides say only which of the reads is cheap.
+        stored: StoredData
+        if self._overrides(hook_name="_load_size"):
+            size = await self.load_size(uri)
+            if size > max_bytes:
+                return CappedStoredData(stored=None, size=size)
+            stored = await self.load_with_metadata(uri)
+        elif self._overrides(hook_name="_load_head"):
+            head = await self.load_head(uri, nb_bytes=max_bytes + 1)
+            if len(head) > max_bytes:
+                return CappedStoredData(stored=None, size=len(head), is_size_exact=False)
+            stored = StoredData(data=head)
+        else:
+            stored = await self.load_with_metadata(uri)
+        # The size a provider reports can be less than what it serves, and an object can grow between the two reads.
+        if len(stored.data) > max_bytes:
+            return CappedStoredData(stored=None, size=len(stored.data))
+        return CappedStoredData(stored=stored, size=len(stored.data))
+
+    @classmethod
+    def _overrides(cls, *, hook_name: str) -> bool:
+        """Whether this provider replaces the default of one of the hooks, which says what it can read cheaply."""
+        return getattr(cls, hook_name) is not getattr(StorageProviderAbstract, hook_name)
+
     async def load_size(self, uri: str) -> int:
         """The size of a stored object in bytes, read without its bytes where the provider can.
 
@@ -177,7 +230,7 @@ class StorageProviderAbstract(ABC):
 
         This default loads the whole object and measures it, so a provider that cannot read an object's
         metadata alone, an external storage plugin included, keeps working unchanged. A provider that can
-        overrides it, and a caller bounding what it reads relies on that override.
+        overrides it, and `load_with_metadata_capped` then refuses an object past its cap unread.
 
         Args:
             key: Storage key (without scheme prefix).
