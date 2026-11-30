@@ -21,6 +21,7 @@ from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.interpreter_plugins.builtins import BUILTIN_PLUGINS
+from pipelex.plugins.exceptions import InferenceBackendRegistrationError
 from pipelex.plugins.inference_backend_registry import InferenceBackendRegistry, InferenceFamily, ReasoningLevelVocabulary
 from pipelex.plugins.registrar import PluginRegistrar
 from pipelex.providers.google.google_config import GoogleThinkingLevel
@@ -160,20 +161,30 @@ class TestReasoningLevelVocabularies:
             "a level the worker of its sdk 'google' has no word for: its levels are ['minimal', 'low', 'medium', 'high', 'xhigh']"
         )
 
+    @pytest.mark.parametrize("llm_only_kwarg", ["reasoning_levels", "check_llm_request"])
+    def test_an_llm_setting_given_to_another_family_is_refused(self, mocker: MockerFixture, llm_only_kwarg: str) -> None:
+        """Another family's backend has no use for it, so it would be dropped without a word."""
+        registrar = PluginRegistrar(config=cast("PipelexConfig", SimpleNamespace()))
+        llm_only_value: Any = (
+            ReasoningLevelVocabulary(levels=frozenset({"low"}), thinking_mode=ThinkingMode.ADAPTIVE)
+            if llm_only_kwarg == "reasoning_levels"
+            else mocker.MagicMock()
+        )
+        with pytest.raises(InferenceBackendRegistrationError, match=f"passes `{llm_only_kwarg}`, which only an LLM backend takes"):
+            registrar.add_inference_backend(
+                family=InferenceFamily.IMG_GEN, sdk="some_img_gen", make_worker=mocker.MagicMock(), **{llm_only_kwarg: llm_only_value}
+            )
+        assert (InferenceFamily.IMG_GEN, "some_img_gen") not in registrar.inference_backends
+
     def test_the_levels_outlive_a_family_swap(self, mocker: MockerFixture) -> None:
         registrar = PluginRegistrar(config=cast("PipelexConfig", SimpleNamespace()))
         vocabulary = ReasoningLevelVocabulary(levels=frozenset({"low", "high"}), thinking_mode=ThinkingMode.ADAPTIVE)
         registrar.add_inference_backend(family=InferenceFamily.LLM, sdk="some_llm", make_worker=mocker.MagicMock(), reasoning_levels=vocabulary)
-        registrar.add_inference_backend(
-            family=InferenceFamily.IMG_GEN, sdk="some_img_gen", make_worker=mocker.MagicMock(), reasoning_levels=vocabulary
-        )
         assert registrar.llm_reasoning_levels == {"some_llm": vocabulary}
         registry = InferenceBackendRegistry(registrar.inference_backends, llm_reasoning_levels=registrar.llm_reasoning_levels)
         swapped = registry.with_family(family=InferenceFamily.LLM, backends={})
         assert swapped.lookup_llm_reasoning_levels(sdk="some_llm") == vocabulary
 
-
-class TestTheBootRefusesAnUnreadDeclaration:
     def test_the_boot_reports_the_refusal_as_the_backend_library_s(self) -> None:
         spec = _make_spec(sdk="anthropic", reasoning_levels=["low", "high"])
         with pytest.raises(PipelexSetupError) as exc_info:

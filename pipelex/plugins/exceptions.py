@@ -101,6 +101,12 @@ class DuplicateServiceErrorCodeError(PluginError):
         super().__init__(message)
 
 
+class InferenceBackendRegistrationError(PluginError):
+    """A plugin registered an inference backend with a setting its family has no use for."""
+
+    error_code = PipelexErrorCode.PLUGIN_BROKEN
+
+
 class ReservedServiceErrorCodeError(PluginError):
     """A plugin contributed a service error code the runtime classifies itself."""
 

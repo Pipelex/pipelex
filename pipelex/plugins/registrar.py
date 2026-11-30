@@ -28,6 +28,7 @@ from pipelex.plugins.exceptions import (
     DuplicateServiceErrorCodeError,
     DuplicateStorageProviderError,
     HubSlotAlreadyClaimedError,
+    InferenceBackendRegistrationError,
     PluginErrorCodeNotRegisteredError,
     PluginLayerViolationError,
     ReservedServiceErrorCodeError,
@@ -262,6 +263,14 @@ class PluginRegistrar:
         another thinking mode, whose worker would ignore the declaration, and one declaring a level the sdk's worker
         has no word for.
         """
+        if family != InferenceFamily.LLM:
+            for llm_only_kwarg, llm_only_value in (("check_llm_request", check_llm_request), ("reasoning_levels", reasoning_levels)):
+                if llm_only_value is not None:
+                    msg = (
+                        f"Plugin '{self._active.name}' registers the {family} backend '{sdk}' and passes `{llm_only_kwarg}`, "
+                        "which only an LLM backend takes"
+                    )
+                    raise InferenceBackendRegistrationError(msg)
         self._add(
             store=self.inference_backends,
             sources=self._inference_sources,
