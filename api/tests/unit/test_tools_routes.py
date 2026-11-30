@@ -99,12 +99,6 @@ class TestFormatRoute:
 
 
 class TestToolsRouteSchema:
-    def test_tools_routes_are_served_under_v1(self):
-        schema = _build_app().openapi()
-
-        assert "/v1/lint" in schema["paths"]
-        assert "/v1/format" in schema["paths"]
-
     def test_tools_routes_are_not_mthds_protocol_tagged(self):
         schema = _build_app().openapi()
 

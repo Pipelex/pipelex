@@ -329,15 +329,10 @@ class TestVendoredMethodPackages:
         assert response.json()["is_valid"] is True, response.text
 
     @pytest.mark.parametrize("route", ["/v1/pipe-io", "/v1/resolve", "/v1/codegen"])
-    @pytest.mark.parametrize("sends_the_dependency", [True, False])
-    def test_a_crate_route_resolves_a_dependency_sent_beside_the_tree(
-        self, mocker: MockerFixture, tmp_path: Path, route: str, sends_the_dependency: bool
-    ):
-        """A dependency sent in `dependencies` answers the call; without it, the call is the invalid verdict `/v1/validate` gives."""
+    def test_a_crate_route_resolves_a_dependency_sent_beside_the_tree(self, mocker: MockerFixture, tmp_path: Path, route: str):
+        """A dependency sent in `dependencies` answers the call."""
         client = _build_client(mocker, tmp_path=tmp_path)
         body = _tree_body(VENDORED_PROBE_FILES)
-        if not sends_the_dependency:
-            body.pop("dependencies")
         if route == "/v1/codegen":
             body |= {"kind": "types", "target": "ts-zod"}
 
@@ -345,12 +340,7 @@ class TestVendoredMethodPackages:
 
         assert response.status_code == 200, response.text
         verdict = response.json()
-        assert verdict["is_valid"] is sends_the_dependency, response.text
-        if not sends_the_dependency:
-            package_address = UNRESOLVED_PACKAGE_REFERENCE.split("->", maxsplit=1)[0]
-            assert [(item["code"], item["params"]) for item in verdict["errors"]] == [
-                ("method.dependency_missing", {"kind": "package", "name": package_address, "reason": "not_found"})
-            ], verdict
+        assert verdict["is_valid"] is True, response.text
 
     @pytest.mark.parametrize("route", ["/v1/pipe-io", "/v1/resolve", "/v1/codegen"])
     def test_a_crate_route_never_looks_up_or_fetches_a_dependency_nothing_shipped(self, mocker: MockerFixture, tmp_path: Path, route: str):

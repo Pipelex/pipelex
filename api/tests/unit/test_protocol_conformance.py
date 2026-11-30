@@ -4,8 +4,9 @@ Pipelex authors both the MTHDS Protocol spec (`mthds-protocol.openapi.yaml` in
 the mthds repo) and this reference implementation, so this suite is the
 mechanism that prevents first-party spec drift (master plan, eng review):
 
-- The five protocol routes answer under `/v1/{execute,start,validate,models,version}`
-  with the spec's status codes; no `/api/v1` mount or alias remains.
+- The five protocol routes are served under `/v1/{execute,start,validate,models,version}`
+  and no `/api/v1` mount or alias remains; `/execute` answers 200 here, and the successful
+  answers of `/validate` and `/models` are checked in `test_validate_and_models_routes`.
 - `RunRequest` anyOf rule: a body with neither `pipe_code` nor `mthds_contents`
   is rejected with 422.
 - `GET /version` is public (no auth) and returns the `VersionInfo` shape.
@@ -133,13 +134,6 @@ class TestProtocolConformance:
         assert body["implementation"] == "pipelex-api"
         assert body["implementation_version"]
         assert body["runtime_version"]
-
-    def test_validate_and_models_answer_200(self, mocker: MockerFixture):
-        client = _build_protocol_client(mocker)
-        validate_response = client.post("/v1/validate", json={"mthds_contents": [VALID_MTHDS]})
-        assert validate_response.status_code == 200, validate_response.text
-        models_response = client.get("/v1/models")
-        assert models_response.status_code == 200, models_response.text
 
     def test_execute_answers_200(self, mocker: MockerFixture):
         client = _build_protocol_client(mocker)
