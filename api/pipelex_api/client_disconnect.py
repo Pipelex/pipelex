@@ -19,7 +19,6 @@ The read-only tooling routes that load a method, `/pipe-io`, `/resolve` and `/co
 """
 
 import asyncio
-import contextlib
 from collections.abc import Coroutine
 from typing import Any, TypeVar
 
@@ -35,9 +34,10 @@ async def _until_client_disconnects(*, request: Request) -> None:
 
     Called once the request's body has been read in full: an ASGI server then has nothing left to deliver on `receive`
     but `http.disconnect`, which it delivers when the client goes away, or once the response is complete, which cannot
-    happen while the route is still at work. A receive that answers anything else, such as the terminator the body-size
-    middleware repeats for an over-limit body, cannot tell a disconnect, so the watch then waits until it is cancelled
-    rather than read it again in a loop.
+    happen while the route is still at work. A receive in front of the server can answer otherwise: the body-size
+    middleware repeats its terminator for an over-limit body, and Starlette's `BaseHTTPMiddleware`, which reads that
+    terminator after the body, raises `RuntimeError` instead. Neither tells a disconnect, so the watch then waits until
+    it is cancelled, or ends in that error, and `abandon_when_client_disconnects` lets the work run to its end.
     """
     message = await request.receive()
     if message["type"] == "http.disconnect":
@@ -46,9 +46,33 @@ async def _until_client_disconnects(*, request: Request) -> None:
 
 
 def _drop_outcome(task: "asyncio.Task[Any]") -> None:
-    """Retrieve the outcome of abandoned work, so asyncio never logs its error as never retrieved."""
+    """Retrieve the outcome of a task nobody awaits, so asyncio never logs its error as never retrieved."""
     if not task.cancelled():
         task.exception()
+
+
+def _watch_saw_disconnect(watch_task: "asyncio.Task[None]") -> bool:
+    """Whether the watch, done, ended because the client disconnected, rather than in an error that cannot tell."""
+    if watch_task.cancelled():
+        return False
+    return watch_task.exception() is None
+
+
+async def _cancel_and_wait(task: "asyncio.Task[Any]") -> bool:
+    """Cancel `task` and wait until it has ended, its outcome dropped; return whether this wait was itself cancelled.
+
+    The work's own cleanup must finish before anything after it runs, so a cancellation of the wait is remembered and
+    the wait goes on: the caller re-raises it once the task has ended.
+    """
+    task.cancel()
+    task.add_done_callback(_drop_outcome)
+    wait_cancelled = False
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            wait_cancelled = True
+    return wait_cancelled
 
 
 async def abandon_when_client_disconnects(*, request: Request, work: Coroutine[Any, Any, _T]) -> _T:
@@ -56,7 +80,8 @@ async def abandon_when_client_disconnects(*, request: Request, work: Coroutine[A
 
     The request's body is read in full first (a body already read is not read again), so the watch on the connection
     takes nothing the route needs. The work runs as a task of its own, in a copy of the caller's context, as any task
-    does: what it sets in a context variable stays in that copy, and its result or error is this call's.
+    does: what it sets in a context variable stays in that copy, and its result or error is this call's. A watch that
+    cannot tell a disconnect, because the receive it reads raised, leaves the work to run to its end, as without a watch.
 
     When the client disconnects before the work is done, the work is cancelled and awaited until it has ended, which is
     at once for a method load still waiting for a thread, and once its call returns for one already running. What it
@@ -71,21 +96,19 @@ async def abandon_when_client_disconnects(*, request: Request, work: Coroutine[A
     watch_task = asyncio.ensure_future(_until_client_disconnects(request=request))
     try:
         await asyncio.wait({work_task, watch_task}, return_when=asyncio.FIRST_COMPLETED)
+        client_left = not work_task.done() and _watch_saw_disconnect(watch_task)
+        if not work_task.done() and not client_left:
+            await asyncio.wait({work_task})
     except asyncio.CancelledError:
         watch_task.cancel()
-        work_task.cancel()
-        work_task.add_done_callback(_drop_outcome)
-        while not work_task.done():
-            # The work's own cleanup must finish before the cancellation goes through; a repeated one changes nothing.
-            with contextlib.suppress(asyncio.CancelledError):
-                await asyncio.wait({work_task})
+        watch_task.add_done_callback(_drop_outcome)
+        await _cancel_and_wait(work_task)
         raise
-    if work_task.done():
+    if not client_left:
         watch_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await watch_task
+        watch_task.add_done_callback(_drop_outcome)
+        await asyncio.wait({watch_task})
         return work_task.result()
-    work_task.cancel()
-    work_task.add_done_callback(_drop_outcome)
-    await asyncio.wait({work_task})
+    if await _cancel_and_wait(work_task):
+        raise asyncio.CancelledError
     raise ClientLeftError

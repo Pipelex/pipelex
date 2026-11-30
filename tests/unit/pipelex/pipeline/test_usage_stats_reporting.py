@@ -109,6 +109,13 @@ def _generate_raising(*, error: BaseException) -> None:
         raise error
 
 
+def _generate_withdrawn_raising(*, error: BaseException) -> None:
+    """A generation abandoned because its caller left: withdrawn, then left by the error that ended it."""
+    with CodeGenerationReport(artifact=UsageStatsCodegenArtifact.TYPES) as report:
+        report.withdraw()
+        raise error
+
+
 def _answered_refusal(*, status: int, body: str) -> ApiResponseError:
     """A refusal a server answered with `body`, with the problem the MTHDS client reads from it, inferred from the status if the body names none."""
     reading = read_answer(status=status, body=body, headers={}, creates_run=False)
@@ -406,6 +413,12 @@ class TestUsageStatsReporting:
         ]
         assert (generated[0]["bundle_pipes"], generated[0]["bundle_concepts"]) == (2, 1)
         assert usage_stats_codegen_target(target="kotlin") == UsageStatsCodegenTarget.OTHER
+
+    def test_a_withdrawn_generation_records_nothing(self, mocker: MockerFixture) -> None:
+        recorded = _recorded_events(mocker)
+        with pytest.raises(OSError, match=_SECRET_MESSAGE):
+            _generate_withdrawn_raising(error=OSError(_SECRET_MESSAGE))
+        assert recorded == []
 
     def test_nothing_is_built_while_statistics_are_off(self, mocker: MockerFixture) -> None:
         record = mocker.patch("pipelex.pipeline.usage_stats_reporting.record_usage_stats_event")

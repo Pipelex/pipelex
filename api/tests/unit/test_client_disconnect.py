@@ -61,6 +61,20 @@ async def _repeating_terminator() -> Message:
     return {"type": "http.request", "body": b"", "more_body": False}
 
 
+class _RaisingPastTheBody:
+    """A receive that delivers the body, then raises, as Starlette's `BaseHTTPMiddleware` does for a repeated terminator."""
+
+    def __init__(self) -> None:
+        self._body_sent = False
+
+    async def receive(self) -> Message:
+        if not self._body_sent:
+            self._body_sent = True
+            return {"type": "http.request", "body": _BODY, "more_body": False}
+        msg = "Unexpected message received: http.request"
+        raise RuntimeError(msg)
+
+
 def _held_call(*, started: threading.Event, release: threading.Event) -> str:
     """A blocking call that signals it started, then holds its thread until released."""
     started.set()
@@ -142,6 +156,50 @@ class TestClientDisconnect:
         assert not answered.done()
         work_may_finish.set()
         assert await asyncio.wait_for(answered, timeout=_SIGNAL_TIMEOUT_SECONDS) == "the answer"
+
+    async def test_a_receive_that_raises_lets_the_work_finish_and_answer(self) -> None:
+        loop = asyncio.get_running_loop()
+        unhandled: list[dict[str, object]] = []
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
+        work_may_finish = asyncio.Event()
+
+        async def _work() -> str:
+            await work_may_finish.wait()
+            return "the answer"
+
+        try:
+            answered = asyncio.ensure_future(
+                abandon_when_client_disconnects(request=Request(_PIPE_IO_SCOPE, _RaisingPastTheBody().receive), work=_work())
+            )
+            await asyncio.sleep(_SETTLE_SECONDS)
+            assert not answered.done(), "a watch that failed was taken for a disconnect"
+            work_may_finish.set()
+            assert await asyncio.wait_for(answered, timeout=_SIGNAL_TIMEOUT_SECONDS) == "the answer"
+        finally:
+            loop.set_exception_handler(previous_handler)
+        assert not unhandled, "the watch's error was left unretrieved"
+
+    async def test_cancelling_an_abandoned_request_waits_for_its_running_load(self) -> None:
+        pool = WorkerThreads(name="pipelex-test-disconnect", max_workers=1)
+        started = threading.Event()
+        release = threading.Event()
+        connection = _Connection()
+        abandoned = asyncio.ensure_future(
+            abandon_when_client_disconnects(request=connection.request(), work=pool.run(_held_call, started=started, release=release))
+        )
+        try:
+            assert await asyncio.to_thread(started.wait, _SIGNAL_TIMEOUT_SECONDS), "the call never started"
+            connection.leave()
+            await asyncio.sleep(_SETTLE_SECONDS)
+            # The request is now waiting for its abandoned call; a cancellation of it must still wait for that call.
+            abandoned.cancel()
+            await asyncio.sleep(_SETTLE_SECONDS)
+            assert not abandoned.done(), "the cancellation went through while the call was still running"
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(abandoned, timeout=_SIGNAL_TIMEOUT_SECONDS)
 
     async def test_cancelling_the_request_cancels_its_work(self) -> None:
         connection = _Connection()

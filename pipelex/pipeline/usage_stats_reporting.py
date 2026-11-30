@@ -570,7 +570,7 @@ class CodeGenerationReport:
     A context manager around the generation, the load of its library included. It succeeded unless an exception leaves
     the block, or unless the block declared the outcome first: a surface that answers a failure without raising, an
     API's invalid verdict, declares it failed, and one that leaves by an exception after a generation with nothing to
-    generate declares it succeeded.
+    generate declares it succeeded. A generation abandoned because its caller left is withdrawn and records nothing.
     """
 
     def __init__(self, *, artifact: UsageStatsCodegenArtifact, target: UsageStatsCodegenTarget | None = None) -> None:
@@ -580,6 +580,7 @@ class CodeGenerationReport:
         self._pipes = 0
         self._concepts = 0
         self._declared_outcome: UsageStatsCodegenOutcome | None = None
+        self._withdrawn = False
 
     @property
     def artifact(self) -> UsageStatsCodegenArtifact:
@@ -596,7 +597,7 @@ class CodeGenerationReport:
         exc_value: BaseException | None,
         exc_traceback: TracebackType | None,
     ) -> None:
-        if not usage_stats_are_enabled():
+        if self._withdrawn or not usage_stats_are_enabled():
             return
         try:
             self._record(exc_value=exc_value)
@@ -635,3 +636,7 @@ class CodeGenerationReport:
 
     def declare_succeeded(self) -> None:
         self._declared_outcome = UsageStatsCodegenOutcome.SUCCEEDED
+
+    def withdraw(self) -> None:
+        """Record nothing for this generation: its caller left before the answer, so it neither succeeded nor failed."""
+        self._withdrawn = True
