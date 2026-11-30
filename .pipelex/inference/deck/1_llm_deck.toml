@@ -24,8 +24,8 @@
 
 # `default_temperature` is the temperature paired with a model named outside a preset — an alias, a
 # waterfall or a bare handle written straight into a pipe, and the `for_text` / `for_object` choices
-# below. Every model this deck resolves to fixes its temperature at 1, so any other value here would
-# be overridden by the worker and warned about on every single call.
+# below. Every model the default ladder resolves to fixes its temperature at 1, so any other value here
+# would be overridden by the worker and warned about on every single call.
 
 [llm.choice_defaults]
 default_temperature = 1
@@ -36,34 +36,41 @@ for_object = "@default-general"
 # LLM Aliases
 ####################################################################################################
 #
-# The ladder runs over the GPT-5.6 range and nothing else: luna is the cheap tier, terra the
-# intermediate one that carries most of the deck, and sol the premium tier. Read an alias as the job
-# it names rather than as a model: repointing a tier is a one-line change here, and every preset
-# that goes through an alias follows. The four that name a handle outright — `retrieval-cheap`,
-# `retrieval-premium`, `engineering-code-cheap` and `engineering-code-cheaper` — do not, and have to
-# be repointed with it.
+# The ladder runs over the GPT-6 range and nothing else: GPT-6 Luna is the cheap tier, GPT-6.1 Terra
+# the intermediate one that carries most of the deck, GPT-6.2 Sol the premium tier, and GPT-6.2 Astra
+# the best GPT model. Read an alias as the job it names rather than as a model: repointing a tier is a
+# one-line change here, and every preset that goes through an alias follows. The four that name a
+# handle outright — `retrieval-cheap`, `retrieval-premium`, `engineering-code-cheap` and
+# `engineering-code-cheaper` — do not, and have to be repointed with it.
+#
+# The GPT-6.2 models refuse the reasoning efforts `none` and `minimal`, and the backend file declares
+# which efforts each model accepts, so a preset naming an effort is clamped to one the model takes.
+#
+# `best-gemini` names Google's most expensive model and no preset uses it: it is there for a pipe that
+# asks for Gemini by name, and it needs a Google key.
 
 [llm.aliases]
-best-gpt = "gpt-5.6-sol"
+best-gpt = "gpt-6.2-astra"
+best-gemini = "gemini-4-carbon"
 
 # Default aliases (first choice from waterfalls)
-default-general = "gpt-5.6-terra"
-default-premium = "gpt-5.6-sol"
-default-premium-vision = "gpt-5.6-sol"
-default-premium-structured = "gpt-5.6-sol"
-default-large-context-code = "gpt-5.6-terra"
-default-large-context-text = "gpt-5.6-terra"
-default-small = "gpt-5.6-luna"
-default-small-structured = "gpt-5.6-luna"
-default-small-vision = "gpt-5.6-luna"
-default-small-creative = "gpt-5.6-luna"
+default-general = "gpt-6.1-terra"
+default-premium = "gpt-6.2-sol"
+default-premium-vision = "gpt-6.2-sol"
+default-premium-structured = "gpt-6.2-sol"
+default-large-context-code = "gpt-6.1-terra"
+default-large-context-text = "gpt-6.1-terra"
+default-small = "gpt-6-luna"
+default-small-structured = "gpt-6-luna"
+default-small-vision = "gpt-6-luna"
+default-small-creative = "gpt-6-luna"
 
 ####################################################################################################
 # LLM Presets
 ####################################################################################################
 
-# Every preset here carries temperature = 1, because every model this deck resolves to — the whole
-# GPT-5.6 range — fixes its temperature at 1. Declaring anything else would be
+# Every preset here carries temperature = 1, because every model the presets resolve to — the GPT-6
+# range — fixes its temperature at 1. Declaring anything else would be
 # overridden by the worker and warned about on every single call, so the deck states the value the
 # model will actually use. Presets are therefore distinguished by their model tier and their
 # reasoning effort, not by temperature. If a tier ever moves to a model that accepts a temperature,
@@ -79,14 +86,14 @@ writing-creative-cheap = { model = "@default-small-creative", temperature = 1, d
 
 # Retrieval
 retrieval = { model = "@default-large-context-text", temperature = 1, description = "Data retrieval from large text corpora" }
-retrieval-cheap = { model = "gpt-5.6-luna", temperature = 1, description = "Cheap data retrieval from large text corpora" }
-retrieval-premium = { model = "gpt-5.6-terra", temperature = 1, reasoning_effort = "high", description = "Premium data retrieval with highest accuracy" }
+retrieval-cheap = { model = "gpt-6-luna", temperature = 1, description = "Cheap data retrieval from large text corpora" }
+retrieval-premium = { model = "gpt-6.1-terra", temperature = 1, reasoning_effort = "high", description = "Premium data retrieval with highest accuracy" }
 
 # Engineering
 engineering-structured = { model = "@default-premium-structured", temperature = 1, description = "Structured engineering output (JSON, schemas)" }
 engineering-code = { model = "@default-premium", temperature = 1, description = "Code generation and analysis" }
-engineering-code-cheap = { model = "gpt-5.6-terra", temperature = 1, description = "Cheap code generation and analysis" }
-engineering-code-cheaper = { model = "gpt-5.6-luna", temperature = 1, description = "Cheapest code generation and analysis" }
+engineering-code-cheap = { model = "gpt-6.1-terra", temperature = 1, description = "Cheap code generation and analysis" }
+engineering-code-cheaper = { model = "gpt-6-luna", temperature = 1, description = "Cheapest code generation and analysis" }
 engineering-codebase-analysis = { model = "@default-large-context-code", temperature = 1, description = "Large codebase analysis" }
 
 # Vision

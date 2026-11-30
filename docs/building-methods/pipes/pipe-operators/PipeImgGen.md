@@ -60,10 +60,15 @@ PipeImgGen uses the unified inference backend system to manage image generation 
 
 Common image generation model handles:
 
-- `default-general`: General-purpose image generation model (alias for gpt-image-2)
-- `default-premium`: Premium image generation model (alias for gpt-image-2)
-- `default-small`: Small, fast image generation model (alias for gpt-image-2.5-flare, which takes a transparent background and an output format but no input fidelity)
-- `best-gpt`: Best OpenAI image generation model (alias for gpt-image-2)
+- `default-general`: General-purpose image generation model (alias for gpt-image-2.6-sunburst)
+- `default-premium`: Premium image generation model (alias for gpt-image-2.6-sunburst; its presets ask for a higher quality)
+- `default-fast`: Fast image generation model, for quick iteration (alias for gpt-image-2.6-flare)
+- `default-editing`: Image model for work from input images, used by the `edit-image` preset (alias for gpt-image-2.6-sunburst)
+- `default-small`: Cheapest image generation model (alias for gpt-image-2.5-flare)
+- `best-gpt`: Best OpenAI image generation model (alias for gpt-image-2.6-sunburst)
+- `best-gemini`: Best Google image generation model, which needs a Google key (alias for nano-banana-2.1)
+
+The GPT Image 2.5 and 2.6 models take a transparent background, an output format and a compression level, but no input fidelity.
 
 Image generation presets are defined in your model deck configuration and can include parameters like `quality`, `guidance_scale`, and `safety_tolerance`.
 

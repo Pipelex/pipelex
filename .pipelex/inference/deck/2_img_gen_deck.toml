@@ -29,12 +29,21 @@ choice_default = "$gen-image"
 ####################################################################################################
 # Image Generation Aliases
 ####################################################################################################
+#
+# OpenAI prices its Sunburst and Flare image models alike, so the aliases say what the caller wants
+# rather than a price tier: Sunburst for detailed work and editing precision, Flare for fast iteration.
+# `default-general` and `default-premium` name the same model, the presets that use them setting the
+# quality apart. `default-small` stays on GPT Image 2.5 Flare, which Azure OpenAI serves as well as
+# OpenAI, where the 2.6 generation is OpenAI's alone.
 
 [img_gen.aliases]
-best-gpt = "gpt-image-2"
+best-gpt = "gpt-image-2.6-sunburst"
+best-gemini = "nano-banana-2.1"
 
-default-general = "gpt-image-2"
-default-premium = "gpt-image-2"
+default-general = "gpt-image-2.6-sunburst"
+default-premium = "gpt-image-2.6-sunburst"
+default-fast = "gpt-image-2.6-flare"
+default-editing = "gpt-image-2.6-sunburst"
 default-small = "gpt-image-2.5-flare"
 
 ####################################################################################################
@@ -45,12 +54,15 @@ default-small = "gpt-image-2.5-flare"
 
 # General purpose
 gen-image = { model = "@default-general", quality = "medium", description = "Standard image generation" }
-gen-image-fast = { model = "@default-small", quality = "low", description = "Fast image generation with lower quality" }
+gen-image-fast = { model = "@default-fast", quality = "low", description = "Fast image generation with lower quality" }
 gen-image-high-quality = { model = "@default-premium", quality = "high", description = "High-quality image generation" }
+
+# Editing
+edit-image = { model = "@default-editing", quality = "medium", description = "Image editing from input images" }
 
 # Testing
 gen-image-testing = { model = "@default-small", quality = "low", description = "Testing preset for image generation" }
-gen-image-testing-img2img = { model = "@default-premium", description = "Testing preset for image-to-image" }
+gen-image-testing-img2img = { model = "@default-editing", description = "Testing preset for image-to-image" }
 synthesize-photo = { model = "@default-small", quality = "low", description = "Synthesize realistic photos for testing" }
 synthesize-ui = { model = "@default-premium", description = "Synthesize UI screenshots for testing" }
 synthesize-chart = { model = "@default-premium", description = "Synthesize charts and graphs for testing" }
