@@ -6,6 +6,11 @@
 # TypeSafe's System One answers closed-form questions — yes/no, choice, rating —
 # over some material, and returns the probability behind each verdict.
 #
+# Jev reads still PNG and JPEG images as well as text, a feature TypeSafe still
+# calls its danger zone: the format and limits may change between releases.
+# An image must lie between 280 and 1568 px per side and weigh at most 16 MiB,
+# with 32 MiB per request; Pipelex refuses one outside these before sending it.
+#
 # Documentation: https://docs.pipelex.com
 # Support: https://go.pipelex.com/discord
 #
@@ -36,6 +41,12 @@ thinking_mode = "none"
 
 ["jev-1.13.0"]
 model_id = "jev-1.13.0"
-inputs = ["text"]
+inputs = ["text", "images"]
+outputs = ["judgments"]
+costs = { input = 0.042, output = 0 }
+
+["jev-1.14.0"]
+model_id = "jev-1.14.0"
+inputs = ["text", "images"]
 outputs = ["judgments"]
 costs = { input = 0.042, output = 0 }

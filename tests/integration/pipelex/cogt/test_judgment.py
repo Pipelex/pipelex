@@ -99,6 +99,34 @@ class TestJudgment:
         assert usage.inference_model_id.startswith("jev-")
         assert usage.inference_model_id != "jev-latest", "The deck pins a versioned id"
 
+    async def test_an_image_is_read(self, judgment_combo: ModelCombo, job_metadata: JobMetadata) -> None:
+        """A judgment over a picture alone, answered yes for what it shows and no for what it does not."""
+        inference_model = _inference_model(judgment_combo)
+        if not inference_model.is_vision_supported:
+            pytest.skip(f"Judgment model '{inference_model.name}' does not read images")
+        worker = JudgmentWorkerFactory.make_judgment_worker(inference_model)
+        job = JudgmentJobFactory.make_judgment_job(
+            prompt=JudgmentTestCases.IMAGE_PROMPT,
+            questions=JudgmentTestCases.IMAGE_QUESTIONS,
+            judgment_setting=JudgmentSetting(model=judgment_combo.handle),
+            job_metadata=job_metadata,
+        )
+
+        answers = await worker.judge(job)
+        pretty_print(answers, title="Judgment answers (an image)")
+
+        shows_tower = answers["shows_tower"]
+        shows_cat = answers["shows_cat"]
+        assert isinstance(shows_tower, YesNoAnswer)
+        assert isinstance(shows_cat, YesNoAnswer)
+        assert shows_tower.probability is not None
+        assert shows_cat.probability is not None
+        assert shows_tower.probability > 0.5, "The photo shows the Eiffel Tower"
+        assert shows_cat.probability < 0.5, "The photo shows no cat"
+        usage = job.job_report.judgment_tokens_usage
+        assert usage is not None
+        assert usage.nb_tokens_by_category.get(TokenCategory.INPUT, 0) > 0
+
     async def test_an_unknown_model_is_a_missing_model(self, judgment_combo: ModelCombo, job_metadata: JobMetadata) -> None:
         """A model id this API does not serve comes back as a 400 and is rendered as the family's model-not-found error."""
         inference_model = _inference_model(judgment_combo).model_copy(update={"model_id": "jev-does-not-exist"})

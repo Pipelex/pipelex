@@ -151,7 +151,7 @@ dev = [
   "types-regex>=2024.11.6.20241221",
 ]
 typesafe = [
-  "typesafe-sdk>=0.7.0",
+  "typesafe-sdk>=0.7.5",
 ]
 
 [project.scripts]

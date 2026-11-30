@@ -82,6 +82,7 @@ class TestPipeJudgeLoadRefusals:
         assert "'unknown_model'" in report
         assert "'model_type': 'judgment'" in report
 
+    @pytest.mark.usefixtures("text_only_judgment_model")
     @pytest.mark.parametrize(
         ("inputs", "file_kind"),
         [

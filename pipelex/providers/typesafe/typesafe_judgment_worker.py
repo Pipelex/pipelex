@@ -3,6 +3,7 @@ from typing_extensions import override
 
 from pipelex import log
 from pipelex.cogt.exceptions import JudgmentCapabilityError
+from pipelex.cogt.image.prompt_image_utils import load_prompt_images_bytes
 from pipelex.cogt.inference.error_classification import extract_typesafe_metadata
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily
 from pipelex.cogt.inference.error_render import render_inference_error
@@ -13,7 +14,7 @@ from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict, TokenCategory
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.providers.typesafe.typesafe_error_classification import classify_typesafe_error
-from pipelex.providers.typesafe.typesafe_translation import from_typesafe_response, to_typesafe_questions
+from pipelex.providers.typesafe.typesafe_translation import from_typesafe_response, to_typesafe_evidence, to_typesafe_questions
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.system.telemetry.otel_constants import GenAISpanAttr
 
@@ -26,6 +27,8 @@ class TypesafeJudgmentWorker(JudgmentWorkerAbstract):
     in 0.27 s against 0.66 s. The state is paid for once, so a caller that asks everything it wants
     to know in one job is rewarded for it. The state is the job's rendered prompt, sent as a string:
     the campaign's spike found a JSON object state and the same object as a string answered alike.
+    The prompt's images go out as assets the state references, with the danger-zone header TypeSafe
+    requires for them, and an image Jev does not read is refused before the request, naming the limit.
     This backend never refuses a question, so it returns an answer for every one.
     """
 
@@ -45,24 +48,37 @@ class TypesafeJudgmentWorker(JudgmentWorkerAbstract):
         judgment_job: JudgmentJob,
     ) -> dict[str, JudgmentOutcome]:
         judgment_prompt = judgment_job.prompt
-        if judgment_prompt.images or judgment_prompt.documents:
-            # System One judges text and takes no file, so a request built from this job would drop the
-            # files and the verdict would be given over less than was asked. The kit's spec says the
-            # model reads text alone, which refuses files before this; a spec that claims more is
+        if judgment_prompt.documents:
+            # System One takes images and no document, so a request built from this job would drop the
+            # documents and the verdict would be given over less than was asked. The kit's spec says the
+            # model reads text and images, which refuses documents before this; a spec that claims more is
             # refused here rather than believed.
             msg = (
-                f"TypeSafe judges text alone, and this judgment's prompt presents files for model '{self.inference_model.name}': "
-                "its spec must not declare that it reads images or documents."
+                f"TypeSafe judges text and images and takes no document, and this judgment's prompt presents "
+                f"{len(judgment_prompt.documents)} for model '{self.inference_model.name}': its spec must not declare that it reads documents."
             )
             raise JudgmentCapabilityError(msg).with_error_code(PipelexErrorCode.CONFIG_INVALID)
+        images_bytes = await load_prompt_images_bytes(prompt_images=judgment_prompt.images) if judgment_prompt.images else []
+        evidence = to_typesafe_evidence(text=judgment_prompt.text, images=images_bytes)
         typesafe_questions = to_typesafe_questions(questions=judgment_job.questions)
         try:
-            # The SDK types its state as a recursive JSON alias that pyright cannot resolve to the end.
-            response = await self._typesafe_client.system_one(  # pyright: ignore[reportUnknownMemberType]
-                judgment_prompt.text,
-                typesafe_questions,
-                model=self.inference_model.model_id,
-            )
+            if evidence.assets:
+                # The SDK sends a request with assets as multipart/form-data, the JSON body first and each image
+                # as a part of its own, which is the form TypeSafe recommends for images.
+                response = await self._typesafe_client.system_one(  # pyright: ignore[reportUnknownMemberType]
+                    evidence.state,
+                    typesafe_questions,
+                    model=self.inference_model.model_id,
+                    assets=evidence.assets,
+                    extra_headers=evidence.headers,
+                )
+            else:
+                # The SDK types its state as a recursive JSON alias that pyright cannot resolve to the end.
+                response = await self._typesafe_client.system_one(  # pyright: ignore[reportUnknownMemberType]
+                    evidence.state,
+                    typesafe_questions,
+                    model=self.inference_model.model_id,
+                )
         except TypeSafeError as sdk_exc:
             # The whole vendor family in one arm, on purpose. ``TypeSafeError`` is the SDK's base
             # class: its API subclasses carry a status and a body, and the bare class is the SDK

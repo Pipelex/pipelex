@@ -193,3 +193,34 @@ async def prepare_prompt_image_as_base64(prompt_image: PromptImage) -> PreparedF
                         base64_data=base64_data,
                         file_type=detect_file_type_from_base64(base64_data),
                     )
+
+
+async def load_prompt_image_bytes(*, prompt_image: PromptImage) -> bytes:
+    """Load a prompt image's file bytes, whatever form it is held in, fetching an HTTP URL and reading the storage.
+
+    For a backend that takes an image as its raw file, such as a multipart upload, and checks the file itself.
+    """
+    match prompt_image:
+        case PromptImageBase64():
+            return prompt_image.get_decoded_bytes()
+        case PromptImageBinary():
+            return prompt_image.raw_bytes
+        case PromptImageUri():
+            match prompt_image.resolved:
+                case ResolvedHttpUrl() as resolved_uri:
+                    with fetching_for_input(input_name=prompt_image.input_name):
+                        return await fetch_file_from_url_httpx(url=resolved_uri.url)
+                case ResolvedLocalPath() as resolved_uri:
+                    return await load_binary_async(Path(resolved_uri.path))
+                case ResolvedPipelexStorage() as resolved_uri:
+                    return await get_storage_provider().load(uri=resolved_uri.storage_uri)
+                case ResolvedBase64DataUrl() as resolved_uri:
+                    return base64.b64decode(resolved_uri.base64_data)
+
+
+async def load_prompt_images_bytes(*, prompt_images: list[PromptImage]) -> list[bytes]:
+    """Load several prompt images' file bytes, a bounded number at a time, in the order given."""
+    load_factories: list[Callable[[], Awaitable[bytes]]] = [
+        partial(load_prompt_image_bytes, prompt_image=prompt_image) for prompt_image in prompt_images
+    ]
+    return await gather_bounded(load_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
