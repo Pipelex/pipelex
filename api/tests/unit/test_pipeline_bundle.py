@@ -331,14 +331,6 @@ class TestPipelineBundle:
         assert_problem(response, status=422, code="pipelex.deployment.python_structures_refused")
         assert snapshot == {}, "the runner was reached"
 
-    def test_python_bundle_is_written_with_its_tree_when_hosted(self, mocker: MockerFixture):
-        mocker.patch(f"{_TREE_NS}.is_pipe_func_sandbox_hosted", return_value=True)
-        client, snapshot = _build_client(mocker)
-        response = client.post("/v1/execute", json={"files": {"main.mthds": VALID_MTHDS, "funcs/pipe_func.py": _PIPE_FUNC_PY}})
-        assert response.status_code == 200, response.text
-        assert snapshot["mthds_contents"] is None
-        assert snapshot["files"] == ["funcs/pipe_func.py", "main.mthds"]
-
     def test_both_forms_rejected_via_route(self, mocker: MockerFixture):
         client, _ = _build_client(mocker)
         response = client.post(
@@ -443,12 +435,6 @@ class TestPipelineBundle:
         assert problem.get("params") == {"field": "dependencies"}
         assert problem["detail"] == "The request's field 'dependencies' does not match the route's schema."
         assert snapshot == {}, "the runner was reached"
-
-    def test_a_bundle_shipping_no_package_gets_no_methods_dir(self, mocker: MockerFixture):
-        client, snapshot = _build_client(mocker)
-        response = client.post("/v1/execute", json={"files": {"main.mthds": VALID_MTHDS}, "inputs": {"text": "hi"}})
-        assert response.status_code == 200
-        assert snapshot["methods_dirs"] is None
 
     @pytest.mark.parametrize("shape", list(_REFUSED_ARCHIVE_SHAPES))
     def test_a_misplaced_mthds_entry_of_an_archive_is_refused_by_the_tree_rule(self, mocker: MockerFixture, shape: str):

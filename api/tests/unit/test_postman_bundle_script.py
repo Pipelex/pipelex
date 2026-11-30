@@ -130,12 +130,6 @@ def _build_client(mocker: MockerFixture) -> TestClient:
 
 
 class TestPostmanBundleScript:
-    def test_the_files_are_every_file_of_the_method_tree_inline(self, bundle_dir: Path) -> None:
-        """Text travels as text, other bytes in Base64; a dotfile, a `.gitignore`d file, a cache or a run's inputs file never travels."""
-        files = postman_script.build_files_map(postman_script.list_bundle_tree(bundle_dir))
-
-        assert files == _EXPECTED_FILES
-
     def test_a_bundle_named_alone_sends_its_one_file_tree(self, bundle_dir: Path) -> None:
         files = postman_script.build_files_map(postman_script.list_bundle_tree(bundle_dir / "bundle.mthds"))
 

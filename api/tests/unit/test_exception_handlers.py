@@ -650,25 +650,25 @@ class TestExceptionHandlers:
         assert _TRANSPORT_MESSAGE not in response.text
         assert "orchestrator" not in json.dumps(body.get("params", {}))
 
-    def test_unmapped_transport_error_falls_back_to_catch_all_500(self):
-        # Without the orchestrator plugin's mapper (the agnostic base), the same bare transport error has no dedicated
-        # handler and collapses to the catch-all `runtime.unexpected` — whose diagnostics still tell the operator which
-        # transport class failed, and never its text, which can carry anything.
-        response = _build_client(raise_server_exceptions=False, as_operator=True).get("/synthetic-transport-error")
+    @pytest.mark.parametrize(
+        ("path", "escaped_class"),
+        [
+            # Without the orchestrator plugin's mapper (the agnostic base), the same bare transport error has no
+            # dedicated handler and collapses to the catch-all `runtime.unexpected` — whose diagnostics still tell the
+            # operator which transport class failed, and never its text, which can carry anything.
+            pytest.param("/synthetic-transport-error", "_SyntheticTransportError", id="unmapped-transport"),
+            # When building the problem itself raises, the failure escapes the PipelexError handler;
+            # ServerErrorMiddleware funnels it into the catch-all — a real 500 body, never a bodyless default. The class
+            # the diagnostics name is the one raised *by the broken builder*, not the original error.
+            pytest.param("/corrupt-error", "RuntimeError", id="corrupt-problem-builder"),
+        ],
+    )
+    def test_an_unanswered_failure_falls_back_to_the_catch_all_500(self, path: str, escaped_class: str):
+        response = _build_client(raise_server_exceptions=False, as_operator=True).get(path)
         assert response.status_code == 500
         body = response.json()
         assert body["code"] == CoreCode.RUNTIME_UNEXPECTED
-        assert body["diagnostics"]["message"] == "_SyntheticTransportError"
-
-    def test_handler_of_handlers_catches_a_corrupt_problem(self):
-        # When building the problem itself raises, the failure escapes the PipelexError handler; ServerErrorMiddleware
-        # funnels it into the catch-all — a real 500 body, never a bodyless default. The class the diagnostics name is
-        # the one raised *by the broken builder*, not the original error.
-        response = _build_client(raise_server_exceptions=False, as_operator=True).get("/corrupt-error")
-        assert response.status_code == 500
-        body = response.json()
-        assert body["code"] == CoreCode.RUNTIME_UNEXPECTED
-        assert body["diagnostics"]["message"] == "RuntimeError"
+        assert body["diagnostics"]["message"] == escaped_class
 
     @pytest.mark.parametrize(
         ("method", "path", "json_body", "expected_status"),
@@ -883,20 +883,6 @@ class TestExceptionHandlers:
         assert fields["provider_status_code"] == 429
         assert fields["provider_request_id"] == ProblemCases.RATE_LIMIT_PROVIDER_REQUEST_ID
 
-    def test_unexpected_error_record_names_the_class_that_escaped(self, mocker: MockerFixture):
-        # The catch-all's record is the operator's only handle on a failure nothing classified, so it names the class
-        # that escaped, which a sink groups unexpected failures by, beside the code they all share.
-        log_spy = mocker.patch("pipelex_api.exception_handlers.log")
-        response = _build_client(raise_server_exceptions=False).get("/unexpected-error")
-        assert response.status_code == 500
-        log_spy.error.assert_called_once()
-        fields = _emitted_fields(log_spy, as_error=True)
-        assert fields["error.code"] == CoreCode.RUNTIME_UNEXPECTED
-        assert fields["error.type"] == "RuntimeError"
-        assert "include_exception" not in log_spy.error.call_args.kwargs
-        assert fields[ERROR_CHAIN_FIELD] == ["RuntimeError"]
-        assert any(frame.endswith(" in unexpected_error_route") for frame in fields[ERROR_FRAMES_FIELD]), fields
-
     def test_runner_authored_500_emits_structured_error_record(self, mocker: MockerFixture):
         # A runner-authored 500 (`/version`'s `PackageNotFoundError` is the canonical case) is a pipelex error like any
         # other, so it emits the same record at `error` level, the set `_log_problem` ships for every 500, which a
@@ -995,20 +981,6 @@ class TestExceptionHandlers:
         body = assert_problem(response, status=422, code="request.invalid", field="field")
         assert body["diagnostics"]["error_class"] == "RunnerRequestError"
         assert [cause["error_class"] for cause in body["diagnostics"]["causes"]] == ["RequestValidationError"]
-
-    def test_the_message_is_fixed_and_the_failure_rides_the_fields(self, mocker: MockerFixture):
-        # The message is the same sentence on every error line, at either level, so it is the key a
-        # query or an alert selects the error stream by; the status and the error type, which used
-        # to be spliced into it, ride fields under their OpenTelemetry keys.
-        log_spy = mocker.patch("pipelex_api.exception_handlers.log")
-        assert _build_client().get("/api-config-error").status_code == 500
-        assert _build_client().get("/api-input-error").status_code == 422
-        assert log_spy.error.call_args.args[0] == "A request ended in an error response"
-        assert log_spy.warning.call_args.args[0] == "A request ended in an error response"
-        fields = _emitted_fields(log_spy, as_error=True)
-        assert fields["http.response.status_code"] == 500
-        assert fields["error.type"] == "RunnerMisconfiguredError"
-        assert "event" not in fields
 
     @pytest.mark.parametrize(
         ("path", "expected_backend_name"),

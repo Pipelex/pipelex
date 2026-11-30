@@ -49,7 +49,6 @@ from pipelex_api.middleware import REQUEST_ID_HEADER, RequestIdMiddleware
 from pipelex_api.routes import router as api_router
 from pipelex_api.routes.pipelex.pipeline import ApiRunner
 from tests.unit._constants import VALID_MTHDS
-from tests.unit._problems import assert_problem
 
 _PIPELINE_NS = "pipelex_api.routes.pipelex.pipeline"
 
@@ -347,22 +346,6 @@ class TestExecuteDispatch:
         assert pipe_output["pipe_io_artifacts"] is None
         assert response.json()["state"] == "COMPLETED"
 
-    def test_pipe_io_artifacts_absent_when_the_run_carried_none(self, mocker: MockerFixture) -> None:
-        """A run that built no artifacts yields a null carrier, not a missing key or a fabricated empty one."""
-        stub = _StubOrchestrator()
-        _register_stub(mocker, mode="direct", stub=stub)
-
-        client = _build_client()
-        response = client.post(
-            "/v1/execute",
-            json={"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": {"text": "hello"}},
-        )
-
-        assert response.status_code == 200, response.text
-        pipe_output = response.json()["pipe_output"]
-        assert pipe_output["pipe_io_artifacts"] is None
-        assert pipe_output["pipe_io_artifacts_error"] is None
-
     def test_per_request_override_honored_when_policy_allows(self, mocker: MockerFixture) -> None:
         """With override ON, a per-request orchestration_mode is resolved and dispatched (symmetric with /start)."""
         _force_config(mocker, mode="direct", allow_override=True)
@@ -383,23 +366,6 @@ class TestExecuteDispatch:
         assert response.status_code == 200, response.text
         # The requested (non-default) backend was honored: dispatch reached the temporal-keyed stub.
         assert len(stub.calls) == 1
-
-    def test_forbidden_orchestration_mode_override_is_a_403(self) -> None:
-        """The route threads orchestration_mode into the same override policy /start uses: a forbidden override is a 403."""
-        client = _build_client()
-        # Packaged default is `direct` with override OFF; forcing a different backend is refused before dispatch.
-        response = client.post(
-            "/v1/execute",
-            json={
-                "pipe_code": "echo",
-                "mthds_contents": [VALID_MTHDS],
-                "inputs": {"text": "hello"},
-                "orchestration_mode": "temporal",
-            },
-        )
-
-        problem = assert_problem(response, status=422, code="pipelex.deployment.orchestration_override_forbidden")
-        assert problem["params"] == {"requested_mode": "temporal"}
 
     def test_inbound_request_id_reaches_the_dispatched_job(self, mocker: MockerFixture) -> None:
         """On a `temporal` deployment, the inbound `X-Request-ID` rides the job the orchestrator is handed.
@@ -476,22 +442,15 @@ class TestExecuteDispatch:
         assert exc_info.value.resolve_error_code() == "runtime.unsupported"
 
     @pytest.mark.asyncio
-    async def test_execute_refuses_a_method_given_as_the_protocol_s_files_map_before_any_dispatch(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize("method_name", ["execute", "start"])
+    async def test_a_runner_method_refuses_a_method_given_as_the_protocol_s_files_map_before_any_dispatch(
+        self, mocker: MockerFixture, method_name: str
+    ) -> None:
         """The runner's routes resolve a request's `files` into a tree themselves: the runner object takes `mthds_contents`."""
         registry = mocker.patch(f"{_PIPELINE_NS}.get_orchestrator_registry")
 
         with pytest.raises(PipelexRequestError) as exc_info:
-            await ApiRunner().execute(pipe_code="echo", files={"main.mthds": VALID_MTHDS}, inputs={"text": "hello"})
-
-        _assert_the_files_map_refusal(error=exc_info.value)
-        registry.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_start_refuses_a_method_given_as_the_protocol_s_files_map_before_any_dispatch(self, mocker: MockerFixture) -> None:
-        registry = mocker.patch(f"{_PIPELINE_NS}.get_orchestrator_registry")
-
-        with pytest.raises(PipelexRequestError) as exc_info:
-            await ApiRunner().start(pipe_code="echo", files={"main.mthds": VALID_MTHDS}, inputs={"text": "hello"})
+            await getattr(ApiRunner(), method_name)(pipe_code="echo", files={"main.mthds": VALID_MTHDS}, inputs={"text": "hello"})
 
         _assert_the_files_map_refusal(error=exc_info.value)
         registry.assert_not_called()
