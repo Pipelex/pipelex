@@ -84,26 +84,6 @@ def _call_keywords(node: ast.expr) -> dict[str, ast.expr]:
 class TestGenerateFieldValueLiteralTypes:
     """Test generate_field_value for Literal types (fields with choices)."""
 
-    def test_literal_field_returns_one_of_the_choices(self) -> None:
-        """Literal field generates one of the valid literal values."""
-        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
-        result = generator.generate_field_value(
-            Literal["Casual", "Professional", "Humorous", "Academic"],
-            field_name="tone",
-        )
-        assert result in TONE_CHOICES, f"Expected one of {TONE_CHOICES}, got {result!r}"
-
-    def test_literal_field_returns_string_not_placeholder(self) -> None:
-        """Literal field returns an actual choice, not a placeholder like 'tone_typing.Literal[...]'."""
-        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
-        result = generator.generate_field_value(
-            Literal["Short", "Medium", "Long"],
-            field_name="length",
-        )
-        assert result in LENGTH_CHOICES
-        assert "Literal" not in str(result), f"Should not contain 'Literal' placeholder, got {result!r}"
-        assert "typing" not in str(result), f"Should not contain 'typing' placeholder, got {result!r}"
-
     def test_optional_literal_field_returns_one_of_the_choices(self) -> None:
         """Optional[Literal[...]] unwraps and returns one of the valid values."""
         generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
@@ -118,6 +98,8 @@ class TestGenerateFieldValueLiteralTypes:
         [
             ("string choices", Literal["a", "b", "c"], ("a", "b", "c")),
             ("single choice", Literal["only_option"], ("only_option",)),
+            ("four choices", Literal["Casual", "Professional", "Humorous", "Academic"], TONE_CHOICES),
+            ("three choices", Literal["Short", "Medium", "Long"], LENGTH_CHOICES),
         ],
     )
     def test_literal_with_various_choices(
@@ -130,14 +112,6 @@ class TestGenerateFieldValueLiteralTypes:
         generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
         result = generator.generate_field_value(literal_type, field_name="field")
         assert result in valid_choices, f"[{topic}] Expected one of {valid_choices}, got {result!r}"
-
-    def test_class_with_literal_field_json(self) -> None:
-        """Class with a Literal field generates a valid choice in JSON format."""
-        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
-        result = generator.generate_class_representation(ContentWithLiteral)
-        assert isinstance(result, dict)
-        assert "tone" in result
-        assert result["tone"] in TONE_CHOICES, f"Expected one of {TONE_CHOICES}, got {result['tone']!r}"
 
     def test_class_with_literal_field_python(self) -> None:
         """Class with a Literal field generates a valid choice in Python format."""

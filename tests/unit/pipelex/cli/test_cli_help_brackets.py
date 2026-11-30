@@ -8,7 +8,6 @@ bracketed lowercase word such as `[run]` or `[str]` as a style tag: one that nam
 from __future__ import annotations
 
 import inspect
-import logging
 from typing import TYPE_CHECKING
 
 import click
@@ -63,13 +62,6 @@ def _help_texts(*, command: click.Command, path: str) -> Iterator[tuple[str, str
 
 
 class TestCliHelpBrackets:
-    @pytest.fixture(autouse=True)
-    def _restore_logging_cutoff(self) -> Iterator[None]:
-        """Restore the process-global `logging.disable` threshold that the agent CLI's app callback arms."""
-        original_disable = logging.root.manager.disable
-        yield
-        logging.disable(original_disable)
-
     @pytest.mark.parametrize(
         ("app", "args", "expected_phrases"),
         [

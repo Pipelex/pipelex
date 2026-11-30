@@ -93,8 +93,21 @@ class TestTracebackFlagInExecuteRunInnerExcepts:
         traceback_calls = [call for call in mock_console.print.call_args_list if call[0] and isinstance(call[0][0], Traceback)]
         assert len(traceback_calls) >= 1, "Expected at least one Traceback print call"
 
-    def test_bundle_file_not_found_prints_traceback(self, mocker: MockerFixture) -> None:
-        """FileNotFoundError for bundle in _execute_run prints traceback when --traceback is active."""
+    @pytest.mark.parametrize(
+        ("pipe_code", "bundle_path", "inputs"),
+        [
+            pytest.param(None, "/nonexistent/path/to/bundle.mthds", None, id="bundle_file_not_found"),
+            pytest.param("test-pipe", None, "{invalid json!!!", id="json_decode_error"),
+        ],
+    )
+    def test_an_input_failure_prints_traceback(
+        self,
+        pipe_code: str | None,
+        bundle_path: str | None,
+        inputs: str | None,
+        mocker: MockerFixture,
+    ) -> None:
+        """A missing bundle file or inline inputs that are not JSON prints a traceback when --traceback is active."""
         mock_console = mocker.MagicMock()
         mocker.patch("pipelex.cli.commands.run._run_core.get_error_console", return_value=mock_console)
 
@@ -102,9 +115,9 @@ class TestTracebackFlagInExecuteRunInnerExcepts:
         with ctx, pytest.raises(typer.Exit):
             _run_async(
                 _execute_run(
-                    pipe_code=None,
-                    bundle_path="/nonexistent/path/to/bundle.mthds",
-                    inputs=None,
+                    pipe_code=pipe_code,
+                    bundle_path=bundle_path,
+                    inputs=inputs,
                     save_working_memory=False,
                     working_memory_path=None,
                     save_main_stuff=False,
@@ -120,36 +133,7 @@ class TestTracebackFlagInExecuteRunInnerExcepts:
             )
 
         traceback_calls = [call for call in mock_console.print.call_args_list if call[0] and isinstance(call[0][0], Traceback)]
-        assert len(traceback_calls) >= 1, "Expected at least one Traceback print call for bundle FileNotFoundError"
-
-    def test_json_decode_error_prints_traceback(self, mocker: MockerFixture) -> None:
-        """json.JSONDecodeError for inline inputs prints traceback when --traceback is active."""
-        mock_console = mocker.MagicMock()
-        mocker.patch("pipelex.cli.commands.run._run_core.get_error_console", return_value=mock_console)
-
-        ctx = click.Context(click.Command("run"), obj={"traceback": True})
-        with ctx, pytest.raises(typer.Exit):
-            _run_async(
-                _execute_run(
-                    pipe_code="test-pipe",
-                    bundle_path=None,
-                    inputs="{invalid json!!!",
-                    save_working_memory=False,
-                    working_memory_path=None,
-                    save_main_stuff=False,
-                    no_pretty_print=True,
-                    graph=None,
-                    graph_full_data=None,
-                    output_dir=OUTPUT_DIR,
-                    dry_run=False,
-                    mock_usage=False,
-                    mock_inputs=False,
-                    library_dir=None,
-                )
-            )
-
-        traceback_calls = [call for call in mock_console.print.call_args_list if call[0] and isinstance(call[0][0], Traceback)]
-        assert len(traceback_calls) >= 1, "Expected at least one Traceback print call for JSONDecodeError"
+        assert len(traceback_calls) >= 1, "Expected at least one Traceback print call"
 
     def test_no_traceback_when_flag_absent(self, mocker: MockerFixture) -> None:
         """FileNotFoundError for bundle does NOT print traceback when --traceback is False."""

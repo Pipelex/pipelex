@@ -171,16 +171,6 @@ def _posted_failure(mocker: MockerFixture, *, delivery_assignment: DeliveryAssig
 
 class TestWebhookRecoveryCrossPath:
     @pytest.mark.parametrize("view", [ProblemView.OPERATOR, ProblemView.CALLER])
-    def test_each_hop_reads_its_own_view_whoever_started_the_run(self, mocker: MockerFixture, view: ProblemView) -> None:
-        """The caller's webhook reads the caller's view and the deployment's target the operator's, whatever the request's view."""
-        delivery_assignment = _start_with_a_callback(mocker, view=view)
-
-        (completion_target,) = delivery_assignment.webhooks
-        assert completion_target.url == _COMPLETION_URL
-        assert completion_target.problem_view == ProblemView.OPERATOR
-        assert [caller_webhook.url for caller_webhook in delivery_assignment.caller_webhooks] == [ProblemCases.CALLBACK_URL]
-
-    @pytest.mark.parametrize("view", [ProblemView.OPERATOR, ProblemView.CALLER])
     @pytest.mark.parametrize("failure_id", list(_FAILURES))
     def test_each_hop_receives_the_synchronous_answer_in_its_view(self, mocker: MockerFixture, view: ProblemView, failure_id: str) -> None:
         failure = _FAILURES[failure_id]

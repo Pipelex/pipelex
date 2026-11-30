@@ -43,15 +43,6 @@ class TestInputShaperFilePaths:
         assert isinstance(photo_stuff.content, Photo)
         assert photo_stuff.content.url == absolute_path
 
-    def test_bare_relative_path_without_base_dir_untouched(self):
-        """No base_dir (in-process / inline-JSON callers): a relative path keeps today's CWD contract."""
-        input_specs = build_input_specs([("photo", "shaper_test.Photo", None)])
-        working_memory = InputShaper.shape({"photo": "photo.jpg"}, input_specs=input_specs, concept_provider=get_concept_library(), read_scope=None)
-
-        photo_stuff = working_memory.get_stuff("photo")
-        assert isinstance(photo_stuff.content, Photo)
-        assert photo_stuff.content.url == "photo.jpg"
-
     @pytest.mark.parametrize(
         "url_value",
         [

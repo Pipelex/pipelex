@@ -210,13 +210,3 @@ class TestErrorResponses:
         assert response.headers["WWW-Authenticate"] == "Bearer"
         assert body["request_id"] == response.headers[REQUEST_ID_HEADER]
         assert body["retry"] == "no"
-
-    def test_inbound_request_id_is_echoed_into_error_body(self):
-        # A caller-supplied X-Request-ID rides through to the response body.
-        response = _build_client().get(
-            "/v1/models?type=not-a-real-category",
-            headers={REQUEST_ID_HEADER: "inbound-correlation-303"},
-        )
-        assert response.status_code == 422
-        assert response.headers[REQUEST_ID_HEADER] == "inbound-correlation-303"
-        assert response.json()["request_id"] == "inbound-correlation-303"

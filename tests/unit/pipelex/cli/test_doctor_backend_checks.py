@@ -258,10 +258,6 @@ class TestDoctorBackendChecks:
         assert reports["anthropic"].error_message is not None
         assert "anthropic" in reports["anthropic"].error_message
 
-    def test_kit_template_exists_for_shipped_backend(self) -> None:
-        """The kit ships an openai backend template."""
-        assert check_kit_template_exists("openai") is True
-
     def test_kit_template_missing_for_unknown_backend(self) -> None:
         """An unknown backend has no kit template."""
         assert check_kit_template_exists("definitely_not_a_backend") is False

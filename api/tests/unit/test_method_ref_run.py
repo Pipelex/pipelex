@@ -4,7 +4,7 @@ The pipeline runner is mocked (as in `test_pipeline_bundle`) and the clone cache
 with a local git repository (`install_method_package` in conftest), so these pin the API
 layer's contract: the fetched package is read from its commit's git objects as a method tree,
 written as the run's one library directory, the caller's own; the entry pipe defaults to the
-manifest's `main_pipe` (a request `pipe_code` overrides); provenance `{address, tag,
+manifest's `main_pipe` (`test_pipeline_bundle` checks that a request `pipe_code` overrides it); provenance `{address, tag,
 commit_sha, tree_digest, display_name}` lands on the response; the exclusivity rules 422; the
 execution-locus gate refuses Python where it must; and each resolution failure maps to its
 distinct code + status as RFC 7807 `problem+json`, the status being the code's.
@@ -167,13 +167,6 @@ class TestMethodRefRun:
         assert record_fields["package_address"] == STUB_METHOD_ADDRESS
         assert record_fields["fetched_tag"] == expected_tag
         assert record_fields["commit_sha"] == STUB_METHOD_COMMIT_SHA
-
-    def test_request_pipe_code_overrides_manifest_main_pipe(self, mocker: MockerFixture, install_method_package: Callable[..., Path]):
-        install_method_package(files={"documents.mthds": VALID_MTHDS})
-        client, snapshot = _build_client(mocker)
-        response = client.post("/v1/execute", json={"method_ref": _METHOD_REF, "pipe_code": "smoke.echo", "inputs": {"text": "hi"}})
-        assert response.status_code == 200, response.text
-        assert snapshot["pipe_code"] == "smoke.echo"
 
     def test_start_carries_provenance_on_the_ack(self, mocker: MockerFixture, install_method_package: Callable[..., Path]):
         install_method_package(files={"documents.mthds": VALID_MTHDS})

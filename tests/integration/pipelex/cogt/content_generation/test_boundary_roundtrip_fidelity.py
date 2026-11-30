@@ -70,27 +70,22 @@ def _cross_the_boundary(original: type[BaseModel], *, values: dict[str, Any]) ->
 
 
 class TestBoundaryRoundtripFidelity:
-    def test_a_shadowing_property_comes_back_under_its_own_name(self) -> None:
-        """A field named like a pydantic v1 method keeps its name through the rebuild, so it comes back under it."""
+    @pytest.mark.parametrize("dump_mode", ["python", "json"])
+    def test_a_shadowing_property_comes_back_under_its_own_name(self, dump_mode: Literal["json", "python"]) -> None:
+        """A field named like a pydantic v1 method keeps its name through the rebuild, so it comes back under it.
+
+        The distributed arm dumps in json mode, so the fix has to hold in either dump mode.
+        """
         values = {"construct": "a", "copy": "b", "json": "c", "schema": "d"}
         raw_obj = _cross_the_boundary(ShadowingNames, values=values)
         assert list(type(raw_obj).model_fields) == ["construct", "copy", "json", "schema"]
 
-        result = revalidate_leaf_object(raw_obj, object_class=ShadowingNames, is_mock_built=False)
+        result = revalidate_leaf_object(raw_obj, object_class=ShadowingNames, is_mock_built=False, dump_mode=dump_mode)
 
         assert result.construct == "a"
         assert result.copy == "b"
         assert result.json == "c"
         assert result.schema == "d"
-
-    @pytest.mark.parametrize("dump_mode", ["python", "json"])
-    def test_the_shadowing_property_survives_in_either_dump_mode(self, dump_mode: Literal["json", "python"]) -> None:
-        """The distributed arm dumps in json mode, so the fix has to hold there too."""
-        raw_obj = _cross_the_boundary(ShadowingNames, values={"construct": "a", "copy": "b", "json": "c", "schema": "d"})
-
-        result = revalidate_leaf_object(raw_obj, object_class=ShadowingNames, is_mock_built=False, dump_mode=dump_mode)
-
-        assert result.construct == "a"
 
     def test_a_plain_alias_round_trips(self) -> None:
         """The rebuilt field is named after the alias, which the original validates by — asserted rather than assumed."""

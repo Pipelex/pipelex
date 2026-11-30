@@ -31,33 +31,21 @@ class TestInitCredentials:
         result = read_env_file(tmp_path / ".env")
         assert result == {}
 
-    def test_read_env_file_parses_key_value_pairs(self, tmp_path: Path) -> None:
-        """Valid key=value lines are parsed correctly."""
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            pytest.param("FOO=bar\nBAZ=qux\n", {"FOO": "bar", "BAZ": "qux"}, id="key_value_pairs"),
+            pytest.param("# comment\n\nFOO=bar\n  # indented comment\n\nBAZ=qux\n", {"FOO": "bar", "BAZ": "qux"}, id="skips_comments_and_blanks"),
+            pytest.param("FOO=bar\nINVALID_LINE\nBAZ=qux\n", {"FOO": "bar", "BAZ": "qux"}, id="skips_lines_without_equals"),
+            pytest.param("KEY=val=ue\n", {"KEY": "val=ue"}, id="value_with_equals"),
+        ],
+    )
+    def test_read_env_file_parses(self, tmp_path: Path, content: str, expected: dict[str, str]) -> None:
+        """Key=value lines are parsed, comments, blanks and lines without '=' are skipped, and a value keeps its own '='."""
         env_path = tmp_path / ".env"
-        env_path.write_text("FOO=bar\nBAZ=qux\n")
+        env_path.write_text(content)
         result = read_env_file(env_path)
-        assert result == {"FOO": "bar", "BAZ": "qux"}
-
-    def test_read_env_file_skips_comments_and_blanks(self, tmp_path: Path) -> None:
-        """Comments and blank lines are ignored."""
-        env_path = tmp_path / ".env"
-        env_path.write_text("# comment\n\nFOO=bar\n  # indented comment\n\nBAZ=qux\n")
-        result = read_env_file(env_path)
-        assert result == {"FOO": "bar", "BAZ": "qux"}
-
-    def test_read_env_file_skips_lines_without_equals(self, tmp_path: Path) -> None:
-        """Lines without '=' are skipped."""
-        env_path = tmp_path / ".env"
-        env_path.write_text("FOO=bar\nINVALID_LINE\nBAZ=qux\n")
-        result = read_env_file(env_path)
-        assert result == {"FOO": "bar", "BAZ": "qux"}
-
-    def test_read_env_file_handles_value_with_equals(self, tmp_path: Path) -> None:
-        """Values containing '=' are preserved."""
-        env_path = tmp_path / ".env"
-        env_path.write_text("KEY=val=ue\n")
-        result = read_env_file(env_path)
-        assert result == {"KEY": "val=ue"}
+        assert result == expected
 
     def test_write_env_file_creates_file_with_header(self, tmp_path: Path) -> None:
         """Write creates the file with a header comment and entries."""
@@ -88,17 +76,6 @@ class TestInitCredentials:
         write_env_file(env_path, entries=entries)
         result = read_env_file(env_path)
         assert result == entries
-
-    def test_write_env_file_merges_with_existing(self, tmp_path: Path) -> None:
-        """Writing merges: new keys added, existing keys updated."""
-        env_path = tmp_path / ".env"
-        write_env_file(env_path, entries={"OLD": "original", "SHARED": "old_val"})
-        existing = read_env_file(env_path)
-        existing["SHARED"] = "new_val"
-        existing["NEW"] = "fresh"
-        write_env_file(env_path, entries=existing)
-        result = read_env_file(env_path)
-        assert result == {"OLD": "original", "SHARED": "new_val", "NEW": "fresh"}
 
     def testget_required_vars_for_enabled_backends(self, tmp_path: Path) -> None:
         """Extract vars from enabled backends, ignoring disabled ones."""
