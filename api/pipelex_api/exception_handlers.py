@@ -59,6 +59,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from pipelex_api.disconnect_exceptions import ClientLeftError
 from pipelex_api.exceptions import RunnerAuthError, RunnerRequestError
 from pipelex_api.middleware import request_id_of
 from pipelex_api.problem_document import problem_json_response, problem_status
@@ -522,6 +523,24 @@ async def handle_client_disconnect(request: Request, exc: Exception) -> Response
     return await handle_pipelex_error(request, _standing_in_for(refusal, original=exc))
 
 
+# The status of the answer to a request whose client left before it was ready: nginx's "client closed request". The
+# server never sends it, since the connection is gone; it only keeps the request's own records honest.
+CLIENT_LEFT_STATUS = 499
+
+
+async def handle_client_left(request: Request, exc: Exception) -> Response:
+    """Answer a request whose work was abandoned because its client disconnected, and record it once at `info`.
+
+    `pipelex_api.client_disconnect.abandon_when_client_disconnects` raises `ClientLeftError` once the work it cancelled
+    has ended. Nobody is left to read an answer and nobody has a fault to fix, so the answer is an empty response the
+    server drops, and the record says only which route let its work go.
+    """
+    log.info(
+        "A request's work was dropped because its client disconnected", fields={"url.path": request.url.path, ERROR_TYPE_FIELD: type(exc).__name__}
+    )
+    return Response(status_code=CLIENT_LEFT_STATUS)
+
+
 # The reason a body the framework refused to read is malformed, for a refusal no check of the runner's own made first.
 _BODY_UNREADABLE_REASON = "unreadable"
 
@@ -779,7 +798,9 @@ def register_exception_handlers(
     Resolution is most-specific-first: a FastAPI `RequestValidationError` (automatic
     request-body / parameter validation) → `handle_request_validation_error`; a
     Starlette `ClientDisconnect` (the client left mid-upload) →
-    `handle_client_disconnect`; a Starlette `HTTPException` (a path no route
+    `handle_client_disconnect`; a `ClientLeftError` (the client left while the
+    route's work was under way, `pipelex_api.client_disconnect`) → `handle_client_left`;
+    a Starlette `HTTPException` (a path no route
     serves, a method a route does not accept) → `handle_http_exception`; a
     `PipelexError` (including an orchestrator plugin's `PipelexError`-derived
     workflow failure) → `handle_pipelex_error`; a bare orchestrator-SDK transport
@@ -809,6 +830,7 @@ def register_exception_handlers(
     """
     app.add_exception_handler(RequestValidationError, handle_request_validation_error)
     app.add_exception_handler(ClientDisconnect, handle_client_disconnect)
+    app.add_exception_handler(ClientLeftError, handle_client_left)
     app.add_exception_handler(StarletteHTTPException, handle_http_exception)
     app.add_exception_handler(PipelexError, handle_pipelex_error)
     for exc_type, mapper in (http_error_mappers or {}).items():

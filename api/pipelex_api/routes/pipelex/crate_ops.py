@@ -19,7 +19,8 @@ rides that same static core: it reads the selected pipe's *declared* IO with no 
 
 Writing the tree, loading it, projecting the crate and tearing the library down are blocking work, so they run in one
 worker thread (`project_resolved_method`), never on the event loop: a slow resolution never stalls the server's other
-requests, and the current library, a context variable, is bound, read and cleared in that one thread's context.
+requests, and the current library, a context variable, is bound, read and cleared in that one thread's context. A
+request whose client disconnects before its answer is ready has its work abandoned (`pipelex_api.client_disconnect`).
 """
 
 from collections.abc import Callable
@@ -44,6 +45,7 @@ from pipelex.pipeline.resolve_bundle import resolve_crate_from_method_dir
 from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 from pydantic import BaseModel, Field
 
+from pipelex_api.client_disconnect import abandon_when_client_disconnects
 from pipelex_api.exceptions import RunnerRequestError
 from pipelex_api.method_tree_request import RequestMethod, WrittenMethod, manifest_of, written_method
 from pipelex_api.routes.pipelex.method_selection import select_request_method
@@ -179,7 +181,8 @@ async def project_resolved_method(
 
     Raises (as problem documents): a 422 `request.unsupported` for a registry-form `method_ref`; the refusals of
     `select_request_method`; the address-form fetch and location failures (`MethodRefError` subclasses); and whatever
-    `project` raises, such as a selection refusal.
+    `project` raises, such as a selection refusal; and `ClientLeftError` when the client disconnects before the answer
+    is ready, the work then abandoned (`pipelex_api.client_disconnect`).
     """
     if request_data.method_ref is not None and not looks_like_method_ref(request_data.method_ref):
         msg = (
@@ -192,6 +195,20 @@ async def project_resolved_method(
             .with_error_code(CoreCode.REQUEST_UNSUPPORTED)
             .with_params(reason=REGISTRY_FORM_METHOD_REF_REASON)
         )
+    # A caller that leaves before the answer is ready takes its work with it: a load still waiting for a thread of the
+    # method-load pool is withdrawn, so a burst of requests whose callers gave up leaves no backlog behind it.
+    return await abandon_when_client_disconnects(
+        request=request, work=_select_and_project(request=request, request_data=request_data, project=project)
+    )
+
+
+async def _select_and_project(
+    *,
+    request: Request,
+    request_data: MethodTreeRequest,
+    project: Callable[[ResolvedMethod], ProjectionT],
+) -> ProjectionT | ValidateBundleError:
+    """Read the method the request names, then resolve and project it in a thread of the method-load pool."""
     selected = await select_request_method(
         request=request, method_ref=request_data.method_ref, resources=request_data.resources, read_scope=request_data.read_scope
     )
