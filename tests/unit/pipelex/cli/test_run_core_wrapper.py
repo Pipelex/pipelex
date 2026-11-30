@@ -97,9 +97,11 @@ class TestExecuteRunWrapper:
         ],
     )
     def test_the_boot_asks_for_inference_only_on_a_live_run(self, dry_run: bool, needs_inference: bool, wrapper_mocks: dict[str, Any]) -> None:
-        """A live run needs credentials: the boot asks for inference."""
-        # `--dry-run` makes no inference call, so it must not demand credentials — the same boot
-        # `pipelex-agent run --dry-run` uses: keyless, every run forced to DRY.
+        """A live run needs credentials, so the boot asks for inference; a dry run does not.
+
+        `--dry-run` makes no inference call, so it must not demand credentials — the same boot
+        `pipelex-agent run --dry-run` uses: keyless, every run forced to DRY.
+        """
         _call_execute_run(dry_run=dry_run)
 
         make_kwargs = wrapper_mocks["make_pipelex"].call_args.kwargs
