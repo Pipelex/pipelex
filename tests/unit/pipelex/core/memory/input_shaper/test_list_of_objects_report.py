@@ -18,8 +18,9 @@ from tests.unit.pipelex.core.memory.input_shaper.data import ShaperRecord, build
 LIST_OF_OBJECTS: list[dict[str, Any]] = [{"a": 1}, {"b": 2}]
 
 # (concept_ref, multiplicity, expected: the content it shapes into, or the error class it raises)
-# The plural declarations the bottom-up fallback refuses are asserted, with their whole refusal, by
-# test_fallback_refusal.py's test_a_list_of_objects_is_refused_naming_the_input, so they are not repeated here.
+# The declarations the bottom-up fallback refuses, native.Dynamic in both forms and the plural containers,
+# are asserted with their whole refusal by test_fallback_refusal.py's test_a_list_of_objects_is_refused_naming_the_input,
+# so they are not repeated here.
 REPORT_CASES: list[tuple[str, VariableMultiplicity | None, StuffContent | type[InputShapingError]]] = [
     ("native.Anything", True, ListContent(items=[JSONContent(json_obj={"a": 1}), JSONContent(json_obj={"b": 2})])),
     ("native.JSON", True, ListContent(items=[JSONContent(json_obj={"a": 1}), JSONContent(json_obj={"b": 2})])),

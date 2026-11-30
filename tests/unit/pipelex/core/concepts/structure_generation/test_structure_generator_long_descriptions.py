@@ -8,7 +8,7 @@ from tests.unit.pipelex.core.concepts.structure_generation.statement_probe impor
 @pytest.mark.usefixtures("clear_statements_run")
 class TestStructureGeneratorLongDescriptions:
     @pytest.mark.parametrize(
-        "long_description",
+        "description",
         [
             pytest.param(
                 "First paragraph of a long field description that runs past the wrapping width on its own line.\n\n"
@@ -45,17 +45,17 @@ and more!""",
             pytest.param("Unicode characters: café, naïve, 日本語, emoji 🎉", id="unicode"),
         ],
     )
-    def test_long_field_description_reads_back_exactly(self, long_description: str):
+    def test_field_description_reads_back_exactly(self, description: str):
         """A field description, long or holding what a string literal would escape, reads back exactly.
 
         It is the field's description and its schema description, character for character.
         """
         blueprint = {
-            "notes": ConceptStructureBlueprint(description=long_description, type=ConceptStructureBlueprintFieldType.TEXT, required=True),
+            "notes": ConceptStructureBlueprint(description=description, type=ConceptStructureBlueprintFieldType.TEXT, required=True),
         }
 
         generated_class = StructureGenerator().generate_from_structure_blueprint(class_name="Annotated", structure_blueprint=blueprint)
 
         assert STATEMENTS_RUN == []
-        assert generated_class.model_fields["notes"].description == long_description
-        assert generated_class.model_json_schema()["properties"]["notes"]["description"] == long_description
+        assert generated_class.model_fields["notes"].description == description
+        assert generated_class.model_json_schema()["properties"]["notes"]["description"] == description
