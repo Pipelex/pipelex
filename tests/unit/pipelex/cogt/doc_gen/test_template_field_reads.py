@@ -10,7 +10,7 @@ def _reads(*paths: str) -> TemplateFieldReads:
     return TemplateFieldReads(paths=frozenset(paths))
 
 
-class TestFieldPathSegments:
+class TestTemplateFieldReads:
     @pytest.mark.parametrize(
         ("path", "expected"),
         [
@@ -28,8 +28,6 @@ class TestFieldPathSegments:
     def test_what_is_not_a_field_path_has_no_segments(self, path: str) -> None:
         assert field_path_segments(path=path) is None
 
-
-class TestTemplateFieldReads:
     def test_a_malformed_path_is_refused(self) -> None:
         with pytest.raises(ValidationError, match=r"field paths: 'InvoiceCustomerName '\. "):
             _reads("invoice.number", "InvoiceCustomerName ")
@@ -37,8 +35,6 @@ class TestTemplateFieldReads:
     def test_no_path_is_a_template_reading_nothing(self) -> None:
         assert _reads().paths == frozenset()
 
-
-class TestUncoveredFieldPaths:
     @pytest.mark.parametrize(
         ("required", "reads", "expected"),
         [
@@ -59,8 +55,6 @@ class TestUncoveredFieldPaths:
     def test_coverage(self, required: list[str], reads: TemplateFieldReads, expected: list[str]) -> None:
         assert uncovered_field_paths(required=required, reads=reads) == expected
 
-
-class TestDefaultWorker:
     def test_a_worker_says_nothing_of_what_a_template_reads_by_default(self, mocker: MockerFixture) -> None:
         """The default leaves the coverage unknown, so an engine that does not report never lets a bound file print."""
         worker = mocker.MagicMock(spec=DocGenWorkerAbstract)

@@ -39,6 +39,7 @@ from pipelex.interpreter_hub import get_pipes
 from pipelex.pipe_operators.doc_gen.pipe_doc_gen import PipeDocGen
 from pipelex.runtime_hub import get_report_delegate
 from pipelex.system.template_bindings import TemplateBinding, TemplateBindingCheck, TemplateBindingVerdict, find_template_binding
+from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.filetype_utils import describe_file_format
 
 
@@ -196,7 +197,7 @@ async def _read_own_template(*, pipe_doc_gen: PipeDocGen, read_scope: str | None
     except MethodFileUnavailableError as exc:
         log.warning(
             "Run setup could not read the template file of a step naming a role",
-            fields={"pipe_ref": pipe_doc_gen.pipe_ref, "error_message": exc.message},
+            fields={"pipe_ref": pipe_doc_gen.pipe_ref, **error_fields(exc=exc)},
         )
         return None
 
@@ -253,7 +254,7 @@ async def _field_reads(*, pipe_doc_gen: PipeDocGen, worker: DocGenWorkerAbstract
         # fails leaves the coverage unknown, which leaves the step on its fallback rather than failing the run.
         log.warning(
             "A template's field report failed at run setup, so its coverage is unknown",
-            fields={"pipe_ref": pipe_doc_gen.pipe_ref, "error_type": type(exc).__name__, "error_message": str(exc)},
+            fields={"pipe_ref": pipe_doc_gen.pipe_ref, **error_fields(exc=exc, validated_type=TemplateFieldReads)},
         )
         return None
 
@@ -267,7 +268,7 @@ def _check_failed_finding(*, pipe_doc_gen: PipeDocGen, exc: Exception) -> Templa
     """The finding of a check that failed on a bound file, the failure's own words going to the operator's log alone."""
     log.warning(
         "A template check failed on a bound template, which was skipped",
-        fields={"pipe_ref": pipe_doc_gen.pipe_ref, "error_type": type(exc).__name__, "error_message": str(exc)},
+        fields={"pipe_ref": pipe_doc_gen.pipe_ref, **error_fields(exc=exc)},
     )
     return _error_finding(message=_CHECK_FAILED_FINDING)
 

@@ -226,17 +226,6 @@ class TestPipeDocGenTemplateRole:
         assert job.template == _KIT_DOCX
         assert len(stub_engines.check_requests) == 1
 
-
-@pytest.mark.usefixtures("held_kit_files")
-@pytest.mark.asyncio(loop_scope="class")
-class TestPipeDocGenTemplateRoleCoverage:
-    """A bound file the checker finds no error in prints only when it reads what the step's own template reads.
-
-    The engine reports the field paths each template reads (`read_template_fields`): the bound file must read every path
-    the step's `template_file` reads, or a path under it, and a step with no `template_file`, which falls back to the
-    auto-layout of its inputs, needs every input read. An engine that reports nothing leaves the coverage unknown.
-    """
-
     @pytest.mark.parametrize(
         ("kit_reads", "expected_reason", "expected_finding"),
         [
