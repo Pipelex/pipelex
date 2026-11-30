@@ -38,7 +38,7 @@ A model spec declares nothing about how its prompts are formatted: templating st
 
 ## 2. Find the footprint from the nearest sibling
 
-The nearest sibling is the model the new one succeeds or sits beside: `claude-4.8-opus` for a new Opus, `gpt-5.5` for the next GPT, `gemini-3.5-flash` for the next Flash. Every place the sibling appears is a place the new model probably belongs:
+The nearest sibling is the model the new one succeeds or sits beside: `claude-4.8-opus` for a new Opus, `gpt-5.5` for the next GPT, `gemini-3.8-flash` for the next Flash. Every place the sibling appears is a place the new model probably belongs:
 
 ```bash
 grep -rnF -e '"<sibling>"' -e '[<sibling>]' -e '[<sibling>.' .pipelex/inference .pipelex-dev/test_profiles.toml tests

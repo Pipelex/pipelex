@@ -295,15 +295,15 @@ A reasoning setting drops the temperature too on some SDKs, whatever the constra
 A model that thinks on a token budget (`thinking_mode = "manual"` on the `anthropic`, `bedrock_anthropic` and `google` SDKs) may declare the range of budgets its provider accepts, as two valued constraints, both inclusive and both optional:
 
 ```toml
-# google.toml
-["gemini-2.5-flash-lite"]
-model_id = "gemini-2.5-flash-lite"
-valued_constraints = { min_thinking_budget = 512, max_thinking_budget = 24576 }
+# bedrock.toml
+[claude-4-sonnet]
+model_id = "us.anthropic.claude-sonnet-4-20250514-v1:0"
+valued_constraints = { min_thinking_budget = 1024 }
 ```
 
-A budget resolved from a reasoning effort, or set explicitly, is held within that range, and a `max_tokens` too small to hold the minimum beside the quarter kept for the answer is refused before the call is sent. The kit's Anthropic models declare Anthropic's minimum of 1,024 tokens, and its Gemini 2.5 models declare their ranges; a model that declares neither gets its budget fitted inside `max_tokens` alone.
+A budget resolved from a reasoning effort, or set explicitly, is held within that range, and a `max_tokens` too small to hold the minimum beside the quarter kept for the answer is refused before the call is sent. The kit's Anthropic models declare Anthropic's minimum of 1,024 tokens; a model that declares neither bound gets its budget fitted inside `max_tokens` alone.
 
-On the `google` SDK, a reasoning effort of `none` is sent as a thinking budget of 0, which turns thinking off. A Gemini model that always thinks refuses that budget, so it lists the `thinking_cannot_be_disabled` constraint, and `none` on it is refused before the call is sent. The kit declares it on Gemini 2.5 Pro, Gemini 3.1 Pro and the `-latest` aliases that currently resolve to a model that always thinks:
+On the `google` SDK, a reasoning effort of `none` is sent as a thinking budget of 0, which turns thinking off. A Gemini model that always thinks refuses that budget or ignores it, so it lists the `thinking_cannot_be_disabled` constraint, and `none` on it is refused before the call is sent. The kit declares it on Gemini 3.1 Pro, Gemini 3.5 Flash-Lite, Gemini 3.8 Flash, Gemini 4 Hydrogen, Gemini 4 Neon and the `-latest` aliases, which currently resolve to models that always think:
 
 ```toml
 # google.toml
@@ -317,8 +317,8 @@ listed_constraints = ["thinking_cannot_be_disabled"]
 A model whose provider accepts only part of the reasoning scale declares the levels it takes as the `reasoning_levels` valued constraint, a list of words of the scale `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, each at most once:
 
 ```toml
-# google.toml: a model refusing thinking level minimal
-["my-gemini-model"]
+# google.toml: Gemini 4 Hydrogen refuses thinking level minimal and accepts xhigh
+["gemini-4-hydrogen"]
 valued_constraints = { reasoning_levels = ["low", "medium", "high", "xhigh"] }
 ```
 
@@ -656,7 +656,7 @@ for_object = "@my-custom-alias"
 # Add custom waterfalls - lists of models tried in order
 [llm.waterfalls]
 premium-llm = ["claude-4.5-opus", "gemini-3.1-pro", "gpt-5.4"]
-small-llm = ["gemini-2.5-flash-lite", "gpt-4o-mini", "claude-3-haiku"]
+small-llm = ["gemini-3.5-flash-lite", "gpt-4o-mini", "claude-3-haiku"]
 ```
 
 **For Extract** (`.pipelex/inference/deck/x_custom_extract_deck.toml`):
@@ -670,7 +670,7 @@ When using waterfalls in `.mthds` files, prefix them with `~`:
 
 ```toml
 model = "~premium-llm"    # Will try claude-4.5-opus, then gemini-3.1-pro, then gpt-5.4
-model = "~small-llm"      # Will try gemini-2.5-flash-lite, then gpt-4o-mini, etc.
+model = "~small-llm"      # Will try gemini-3.5-flash-lite, then gpt-4o-mini, etc.
 ```
 
 ### Adding New Backends

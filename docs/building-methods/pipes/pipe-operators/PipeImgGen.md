@@ -111,6 +111,7 @@ Per-model support:
 | `nano-banana` (Gemini 2.5 Flash Image) | `1k` | matching grid cells only |
 | `nano-banana-pro` (Gemini 3 Pro Image) | `1k`, `2k`, `4k` | matching grid cells only |
 | `nano-banana-2` (Gemini 3.1 Flash Image) | `1k`, `2k`, `4k` (all ratios incl. banners) | matching grid cells only |
+| `nano-banana-2.1` (Gemini Nano Banana 2.1) | `1k`, `2k`, `4k` (all ratios incl. banners) | matching grid cells only |
 | `nano-banana-2-lite` (Gemini 3.1 Flash Lite) | `1k` | matching grid cells only |
 | `gpt-image-2`, `gpt-image-2.5-sunburst` / `-flare`, `gpt-image-2.6-sunburst` / `-flare` | `1k`, `2k` | arbitrary within OpenAI's constraints (multiples of 16, ≤ 3:1 ratio, 0.65–8.29 MP) |
 | `gpt-image-1-mini` / `-1.5` (legacy, Azure OpenAI only) | `1k` | the fixed OpenAI sizes only |

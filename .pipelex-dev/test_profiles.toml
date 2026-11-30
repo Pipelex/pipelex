@@ -91,13 +91,16 @@ deepseek = [
 
 # --- Google Models (Gemini) ---
 google = [
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
-  "gemini-2.5-pro",
   "gemini-3.0-flash",
   "gemini-3.1-flash-lite",
   "gemini-3.1-pro",
-  "gemini-3.5-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.6-flash",
+  "gemini-3.8-flash",
+  "gemini-4-carbon",
+  "gemini-4-argon",
+  "gemini-4-neon",
+  "gemini-4-hydrogen",
   "gemini-pro-latest",
   "gemini-flash-latest",
   "gemini-flash-lite-latest",
@@ -238,7 +241,13 @@ openai = [
 ]
 
 # --- Google Models ---
-google = ["nano-banana", "nano-banana-pro", "nano-banana-2"]
+google = [
+  "nano-banana",
+  "nano-banana-pro",
+  "nano-banana-2",
+  "nano-banana-2.1",
+  "nano-banana-2-lite",
+]
 
 # --- Qwen Models ---
 qwen = ["qwen-image"]
@@ -299,7 +308,7 @@ llm_models = [
   "claude-4.5-haiku",
   "gpt-6-luna",
   "linkup",
-  "gemini-2.5-flash-lite",
+  "gemini-3.5-flash-lite",
 ]
 img_gen_models = ["gpt-image-2.5-flare"]
 extract_models = ["@from_pdf", "linkup-fetch"]
@@ -330,7 +339,7 @@ backends = ["anthropic", "openai", "google", "mistral", "linkup", "internal"]
 llm_models = [
   "claude-4.5-haiku",
   "gpt-6-luna",
-  "gemini-2.5-flash-lite",
+  "gemini-3.5-flash-lite",
   "mistral-large",
 ]
 img_gen_models = ["gpt-image-2.5-flare", "nano-banana"]
@@ -368,7 +377,7 @@ judgment_models = []
 [profiles.all_backends]
 description = "Test select models across all backends"
 backends = ["@all"]
-llm_models = ["claude-4.5-haiku", "gpt-6-luna", "gemini-2.5-flash-lite"]
+llm_models = ["claude-4.5-haiku", "gpt-6-luna", "gemini-3.5-flash-lite"]
 img_gen_models = ["gpt-image-2.5-flare"]
 extract_models = ["@from_pdf"]
 search_models = ["@linkup"]

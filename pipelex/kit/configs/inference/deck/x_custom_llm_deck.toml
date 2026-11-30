@@ -54,19 +54,19 @@ for_object = "disabled"
 #     "gpt-5.4",
 #     "grok-4-fast-reasoning",
 # ]
-# large-context-llm-text = ["gemini-2.5-flash", "claude-4.5-sonnet"]
+# large-context-llm-text = ["gemini-3.5-flash-lite", "claude-4.5-sonnet"]
 # small-llm = [
-#     "gemini-2.5-flash-lite",
+#     "gemini-3.5-flash-lite",
 #     "gpt-4o-mini",
 #     "claude-3-haiku",
 #     "phi-4",
 #     "grok-3-mini",
 # ]
 # small-llm-structured = [
-#     "gemini-2.5-flash-lite",
+#     "gemini-3.5-flash-lite",
 #     "gpt-4o-mini",
 #     "claude-3-haiku",
 # ]
-# small-llm-vision = ["gemini-2.5-flash-lite", "gpt-4o-mini", "claude-3-haiku"]
-# small-llm-creative = ["gemini-2.5-flash-lite", "gpt-4o-mini", "claude-3-haiku"]
+# small-llm-vision = ["gemini-3.5-flash-lite", "gpt-4o-mini", "claude-3-haiku"]
+# small-llm-creative = ["gemini-3.5-flash-lite", "gpt-4o-mini", "claude-3-haiku"]
 ####################################################################################################
