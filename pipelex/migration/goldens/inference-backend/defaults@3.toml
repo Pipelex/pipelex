@@ -79,7 +79,11 @@ x-portkey-provider = "@openai"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 15.0, output = 60.0 }
-valued_constraints = { fixed_temperature = 1 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "low",
+  "medium",
+  "high",
+] }
 sdk = "portkey_responses"
 structure_method = "instructor/openai_responses_tools"
 thinking_mode = "manual"
@@ -89,7 +93,11 @@ x-portkey-provider = "@openai"
 inputs = ["text"]
 outputs = ["text", "structured"]
 costs = { input = 1.1, output = 4.4 }
-valued_constraints = { fixed_temperature = 1 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "low",
+  "medium",
+  "high",
+] }
 sdk = "portkey_responses"
 structure_method = "instructor/openai_responses_tools"
 thinking_mode = "manual"
@@ -173,7 +181,14 @@ x-portkey-provider = "@openai"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 1.25, output = 10.0 }
-valued_constraints = { fixed_temperature = 1 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 sdk = "portkey_responses"
 structure_method = "instructor/openai_responses_tools"
 thinking_mode = "manual"
@@ -197,6 +212,14 @@ inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 max_prompt_images = 100
 costs = { input = 3.0, output = 15.0 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 x-portkey-provider = "@anthropic"
 
@@ -207,6 +230,14 @@ inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 max_prompt_images = 100
 costs = { input = 3.0, output = 15.0 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 x-portkey-provider = "@anthropic"
 
@@ -217,6 +248,14 @@ inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 max_prompt_images = 100
 costs = { input = 3.0, output = 15.0 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 x-portkey-provider = "@anthropic"
 
@@ -227,6 +266,14 @@ inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 max_prompt_images = 100
 costs = { input = 3.0, output = 15.0 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 x-portkey-provider = "@anthropic"
 
@@ -237,6 +284,14 @@ inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 max_prompt_images = 100
 costs = { input = 3.0, output = 15.0 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 x-portkey-provider = "@anthropic"
 
@@ -247,6 +302,14 @@ inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 max_prompt_images = 100
 costs = { input = 1.0, output = 5.0 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 x-portkey-provider = "@anthropic"
 
@@ -257,6 +320,14 @@ inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 max_prompt_images = 100
 costs = { input = 5.0, output = 25.0 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 x-portkey-provider = "@anthropic"
 
@@ -277,6 +348,14 @@ inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 max_prompt_images = 3000
 costs = { input = 1.25, output = 10.0 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 x-portkey-provider = "@google"
 
@@ -285,6 +364,14 @@ model_id = "gemini-2.5-flash"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 0.30, output = 2.50 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 x-portkey-provider = "@google"
 
@@ -293,6 +380,14 @@ model_id = "gemini-2.5-flash-lite"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 0.10, output = 0.40 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 x-portkey-provider = "@google"
 

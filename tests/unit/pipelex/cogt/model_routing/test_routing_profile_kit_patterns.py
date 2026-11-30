@@ -22,6 +22,11 @@ def _kit_routing_profiles() -> list[RoutingProfile]:
     ]
 
 
+def _kit_backend_model_names(*, backend_name: str) -> set[str]:
+    backend_text = (get_kit_configs_dir() / "inference" / "backends" / f"{backend_name}.toml").read_text(encoding="utf-8")
+    return {model_name for model_name in tomllib.loads(backend_text) if model_name != "defaults"}
+
+
 class TestRoutingProfileKitPatterns:
     def test_no_kit_pattern_route_is_shadowed_by_an_earlier_one(self) -> None:
         shadowed: list[str] = []
@@ -36,8 +41,11 @@ class TestRoutingProfileKitPatterns:
         assert not shadowed, shadowed
 
     def test_the_pattern_example_routes_the_openai_only_models_to_openai(self) -> None:
+        """Every model `openai` declares and `azure_openai` does not is carved out of the example's `gpt-*` route."""
         (profile,) = [profile for profile in _kit_routing_profiles() if profile.name == "example_routing_using_patterns"]
-        for model_name in ("gpt-5.5-pro", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"):
+        openai_only_models = sorted(_kit_backend_model_names(backend_name="openai") - _kit_backend_model_names(backend_name="azure_openai"))
+        assert openai_only_models, "the kit declares no model on openai alone, so this test checks nothing"
+        for model_name in openai_only_models:
             match = profile.get_backend_match_for_model(enabled_backends=["openai", "azure_openai", "openrouter"], model_name=model_name)
             assert match is not None
             assert match.backend_name == "openai", match

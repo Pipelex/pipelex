@@ -7,6 +7,8 @@ parameter values that real users would reasonably try.
 
 from __future__ import annotations
 
+import tomllib
+
 import pytest
 
 from pipelex.cogt.img_gen.img_gen_job_components import (
@@ -15,8 +17,10 @@ from pipelex.cogt.img_gen.img_gen_job_components import (
     ImgGenJobParams,
     InputFidelity,
 )
+from pipelex.cogt.img_gen.img_gen_model_rules import ImgGenArgTopic, ImgGenModelRules
 from pipelex.cogt.img_gen.img_gen_param_support import ImgGenParamSupport
 from pipelex.cogt.model_backends.model_type import ModelType
+from pipelex.kit.paths import get_kit_configs_dir
 from pipelex.runtime_hub import get_model_deck
 from pipelex.tools.misc.image_utils import ImageFormat
 
@@ -81,6 +85,15 @@ class TestImgGenParamSupportIntegration:
             model_name=spec.name,
         )
         assert check.is_supported is False
+
+    @pytest.mark.parametrize("model_name", ["gpt-image-1-mini", "gpt-image-1.5", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare"])
+    def test_azure_gpt_image_models_refuse_webp(self, model_name: str) -> None:
+        """Azure OpenAI's image API takes png and jpeg only, so its models refuse WebP when the pipe is validated."""
+        backend_text = (get_kit_configs_dir() / "inference" / "backends" / "azure_openai.toml").read_text(encoding="utf-8")
+        rules_table: dict[str, str] = tomllib.loads(backend_text)[model_name]["rules"]
+        rules: ImgGenModelRules = {ImgGenArgTopic(topic): taxonomy for topic, taxonomy in rules_table.items()}
+        assert ImgGenParamSupport.check_output_format(rules=rules, output_format=ImageFormat.WEBP).is_supported is False
+        assert ImgGenParamSupport.check_output_format(rules=rules, output_format=ImageFormat.PNG).is_supported is True
 
     @pytest.mark.parametrize(
         "model_handle",

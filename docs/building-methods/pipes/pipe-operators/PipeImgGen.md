@@ -84,7 +84,7 @@ A prompt or an input image a model's safety filter blocks fails the pipe with th
 | `size`                  | string          | Portable size intent: either a **size tier** (`"1k"`, `"2k"`, `"4k"`) or an **exact pixel size** like `"2048x1152"`. A tier composes with `aspect_ratio`; an exact size implies its own ratio, so setting both an exact `size` and `aspect_ratio` is a validation error. When unset, the model's provider default applies. See [Image size and portability](#image-size-and-portability). | No       |
 | `seed`                  | integer or "auto" | A seed for the random number generator to ensure reproducibility. `"auto"` uses a random seed.                                | No       |
 | `background`            | string          | Optional background setting when supported by the selected provider.                                                          | No       |
-| `output_format`         | string          | Optional output image format when supported by the selected provider.                                                         | No       |
+| `output_format`         | string          | Optional output image format when supported by the selected provider. Azure OpenAI's GPT Image models take png and jpeg only. | No       |
 | `is_raw`                | boolean         | Request a raw generation mode when supported by the selected provider.                                                        | No       |
 
 ### Image size and portability

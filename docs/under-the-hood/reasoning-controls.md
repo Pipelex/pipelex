@@ -356,7 +356,7 @@ The levels are the ones sent to the provider, after the `effort_to_level_map`, s
 
 The worker clamps the level the effort maps to onto the declared levels, on the OpenAI SDKs and on the `google` SDK in adaptive mode, a Gemini model in manual mode being sent a budget rather than a level: a level the model accepts is sent as it is, a level below the lowest accepted one goes up to it, a level above the highest goes down to it, and a level inside the range that the model skips goes up to the next one it accepts. So `minimal` reaches the Gemini model above as `low` and `max` reaches it as `high`, and `none` reaches the OpenAI model as `low`. A request is never refused for its level and never sent a level the model refuses.
 
-A model that declares no `reasoning_levels` is held to its provider's `default_reasoning_levels` in `pipelex.toml`. OpenAI's leaves out `minimal`, which no GPT model from 5.1 on accepts, so the gpt-5 models that take it declare their own levels; Google's is the levels every Gemini model was sent before models declared their own:
+A model that declares no `reasoning_levels` is held to its provider's `default_reasoning_levels` in `pipelex.toml`. OpenAI's leaves out `minimal`, which no GPT model from 5.1 on accepts, and every model the kit sends an OpenAI effort declares its own levels, so the default reaches only a model a project declares; Google's is the levels every Gemini model was sent before models declared their own:
 
 ```toml
 [inference.llm.openai]

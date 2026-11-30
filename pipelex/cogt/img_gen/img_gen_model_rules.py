@@ -179,15 +179,17 @@ class OutputFormatTaxonomy(StrEnum):
     - SDXL: uses `format`, supports png/jpeg only
     - FLUX_1: uses `output_format`, supports png/jpeg only
     - FLUX_2: uses `output_format`, supports png/jpeg/webp
-    - GPT_IMAGE_LEGACY: uses `output_format`, supports png/jpeg/webp (gpt-image-1 / -1-mini / -1.5,
-      and gpt-image-2.5 / -2.6, which take it again; Azure takes png and jpeg only).
-      gpt-image-2 ignores `output_format` and uses `OutputFormatTaxonomy.UNAVAILABLE` instead.
+    - GPT_IMAGE_LEGACY: uses `output_format`, supports png/jpeg/webp (gpt-image-1 / -1-mini / -1.5 and
+      gpt-image-2.5 / -2.6 on OpenAI). gpt-image-2 ignores `output_format` and uses
+      `OutputFormatTaxonomy.UNAVAILABLE` instead.
+    - AZURE_GPT_IMAGE: uses `output_format`, supports png/jpeg only, as Azure OpenAI's image API refuses webp
     """
 
     SDXL = "sdxl"
     FLUX_1 = "flux_1"
     FLUX_2 = "flux_2"
     GPT_IMAGE_LEGACY = "gpt_image_legacy"
+    AZURE_GPT_IMAGE = "azure_gpt_image"
     UNAVAILABLE = "unavailable"
 
 

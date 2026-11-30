@@ -20,6 +20,9 @@ from pipelex.providers.openai.openai_completions_llm_worker import OpenAIComplet
 from pipelex.providers.openai.openai_responses_llm_worker import OpenAIResponsesLLMWorker
 from tests.helpers.reasoning_levels import GPT_6_2_LEVELS, completions_effort, make_llm_spec, responses_effort
 
+# The SDKs whose workers send a manual model an OpenAI reasoning effort, held to its `reasoning_levels`
+OPENAI_EFFORT_SDKS = frozenset({"openai", "azure_openai", "openai_responses", "azure_openai_responses", "portkey_completions", "portkey_responses"})
+
 
 def _kit_portkey_levels(*, model_name: str) -> list[str]:
     backend_text = (get_kit_configs_dir() / "inference" / "backends" / "portkey.toml").read_text(encoding="utf-8")
@@ -88,6 +91,24 @@ class TestOpenAIReasoningLevels:
             sdk="portkey_responses", thinking_mode=ThinkingMode.MANUAL, reasoning_levels=_kit_portkey_levels(model_name=model_name)
         )
         assert responses_effort(inference_model=inference_model, effort=effort) == expected_effort
+
+    def test_every_kit_model_sent_an_openai_effort_declares_its_levels(self) -> None:
+        """No shipped model relies on `default_reasoning_levels`, so a change to the default moves no shipped model."""
+        undeclared: list[str] = []
+        for backend_file in (get_kit_configs_dir() / "inference" / "backends").iterdir():
+            if not backend_file.name.endswith(".toml"):
+                continue
+            backend: dict[str, Any] = tomllib.loads(backend_file.read_text(encoding="utf-8"))
+            defaults: dict[str, Any] = backend.get("defaults", {})
+            for model_name, model_table in backend.items():
+                if model_name == "defaults" or model_table.get("model_type", defaults.get("model_type", "llm")) != "llm":
+                    continue
+                sdk = model_table.get("sdk", defaults.get("sdk"))
+                thinking_mode = model_table.get("thinking_mode", defaults.get("thinking_mode"))
+                valued_constraints = {**defaults.get("valued_constraints", {}), **model_table.get("valued_constraints", {})}
+                if sdk in OPENAI_EFFORT_SDKS and thinking_mode == "manual" and "reasoning_levels" not in valued_constraints:
+                    undeclared.append(f"{backend_file.name}: {model_name}")
+        assert not undeclared, undeclared
 
     def test_the_load_time_checks_pass_a_clamped_effort(self) -> None:
         """`none` on gpt-6.2 is not refused: it is sent as `low`, so neither API's check refuses the setting."""
