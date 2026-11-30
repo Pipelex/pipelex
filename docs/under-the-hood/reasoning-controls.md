@@ -85,7 +85,7 @@ model = { model = "gemini-3.1-pro", temperature = 0.3, reasoning_effort = "minim
 
 ```toml
 # Adaptive: effort "max" -> ThinkingLevel.XHIGH, since gemini-4-hydrogen accepts xhigh
-model = { model = "gemini-4-hydrogen", reasoning_effort = "max" }
+model = { model = "gemini-4-hydrogen", temperature = 0.3, reasoning_effort = "max" }
 ```
 
 **GPT-5.4 — manual mode**
