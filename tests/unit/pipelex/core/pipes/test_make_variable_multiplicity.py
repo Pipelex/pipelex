@@ -20,3 +20,5 @@ class TestMakeVariableMultiplicity:
         """Test make_variable_multiplicity with all parameter combinations."""
         result = make_variable_multiplicity(nb_items=nb_items, multiple_items=multiple_items)
         assert result == expected_result, f"Failed case: {description}"
+        # `True == 1`, so equality alone cannot tell `[]` from a fixed count of one
+        assert type(result) is type(expected_result), f"Failed case: {description}"

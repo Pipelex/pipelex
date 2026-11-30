@@ -22,8 +22,8 @@ class SimpleData(StructuredContent):
     value: int
 
 
-class TestDepthParameterPropagation:
-    """Test that depth parameter is properly propagated through nested structures."""
+class TestRenderDepthLimit:
+    """Test that rendering at the depth limit falls back instead of drawing a table."""
 
     def test_depth_at_limit_triggers_fallback(self, capsys: CaptureFixture[str]):
         """Test that rendering at MAX_RENDER_DEPTH triggers JSON fallback."""

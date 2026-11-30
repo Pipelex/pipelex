@@ -63,8 +63,9 @@ class TestDateContentRenders:
     def test_rejects_signed_or_decimal_epoch_string_on_date_field(self, epoch_string: str):
         """A signed/decimal/exponent numeric string is still an epoch, never an ISO date — reject it (DT6).
 
-        The unsigned all-digit case is covered by test_date_content_strict_mode.py::test_epoch_rejections_hold_in_both_modes; these day-aligned
-        epochs slipped past the old `.isdigit()` guard because a sign/decimal/exponent is not a digit.
+        The unsigned all-digit case is covered by
+        test_date_content_strict_mode.py::TestDateContentStrictMode::test_epoch_rejections_hold_in_both_modes;
+        these day-aligned epochs slipped past the old `.isdigit()` guard because a sign/decimal/exponent is not a digit.
         """
         with pytest.raises(ValidationError):
             DateContent.model_validate({"date": epoch_string})

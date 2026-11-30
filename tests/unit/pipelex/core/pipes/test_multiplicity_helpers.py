@@ -68,7 +68,10 @@ class TestMultiplicityHelpers:
         Every site that turns authored syntax or caller arguments into a `VariableMultiplicity` routes
         through this, so the value `1` never reaches a consumer and none of them has to remember why.
         """
-        assert normalize_variable_multiplicity(multiplicity=multiplicity) == expected
+        result = normalize_variable_multiplicity(multiplicity=multiplicity)
+        assert result == expected
+        # `True == 1` and `0 == False`, so equality alone cannot tell a list or an invalid count from its look-alike
+        assert type(result) is type(expected)
 
     @pytest.mark.parametrize(
         ("multiplicity", "expected"),
