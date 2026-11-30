@@ -11,8 +11,11 @@
 # module's own source (which is what the GPT mapping carried before the move); it is caught by
 # `test_cogt_imports_no_vendor_sdk` in tests/unit/pipelex/cogt/test_cogt_dependency_boundaries.py, whose
 # source walk covers every `pipelex/cogt/**` module, these mappings included, and pins its third-party
-# surface. The transitive one is an innocuous-looking `pipelex.cogt.*` import that drags an adapter in
-# behind it, and the check below measures that import closure, scoped to `pipelex.providers`.
+# surface. That pin is cogt-wide, not per module: a mapping importing a third-party root cogt already
+# pins, such as `pydantic` or `httpx`, passes it, and that is deliberate, since neutrality here means no
+# provider SDK and no adapter. The transitive route is an innocuous-looking `pipelex.cogt.*` import that
+# drags an adapter in behind it, and the check below measures that import closure, scoped to
+# `pipelex.providers`.
 
 from __future__ import annotations
 
