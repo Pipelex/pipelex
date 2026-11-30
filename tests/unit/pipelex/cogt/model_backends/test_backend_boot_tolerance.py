@@ -221,7 +221,7 @@ class TestAStaleBackendDirectory:
     @pytest.mark.parametrize("credentials", [CredentialResolution.SKIP, CredentialResolution.REQUIRE])
     def test_a_key_the_user_chose_to_have_is_still_fatal(self, machine: Path, credentials: CredentialResolution) -> None:
         """Tolerance is not a pass for any key: the ledger explains what *we* removed and nothing else."""
-        plant_on_model(path=self._backends_dir(machine) / "openai.toml", table_header="[gpt-4o]", key="foo", value="1")
+        plant_on_model(path=self._backends_dir(machine) / "openai.toml", table_header='["gpt-5.4"]', key="foo", value="1")
 
         with pytest.raises(InferenceBackendLibraryError) as exc_info:
             self._load(machine, credentials=credentials)
@@ -241,7 +241,7 @@ class TestAStaleBackendDirectory:
         they can act on; "migration did not help" would name nothing.
         """
         openai_file = self._backends_dir(machine) / "openai.toml"
-        plant_on_model(path=openai_file, table_header="[gpt-4o]", key="foo", value="1")
+        plant_on_model(path=openai_file, table_header='["gpt-5.4"]', key="foo", value="1")
         plant_on_model(path=openai_file, table_header='["gpt-5.5"]')
         retry = mocker.spy(InferenceBackendLibrary, "_local_model_specs_the_ledger_can_explain")
 

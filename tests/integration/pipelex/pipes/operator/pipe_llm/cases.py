@@ -1,9 +1,10 @@
 class LLMSettingCheckCases:
     """Bundles whose one step generates with a model setting the model it resolves to may refuse.
 
-    The models are the dev configuration's OpenAI entries, on the Responses SDK: one declares no thinking
-    (`thinking_mode = "none"`), so it takes no reasoning setting, and the other thinks under a reasoning
-    effort but takes no reasoning budget, which only Anthropic and Gemini take.
+    The models are GPT entries on the Responses SDK: one declares no thinking (`thinking_mode = "none"`),
+    so it takes no reasoning setting, and the other thinks under a reasoning effort but takes no reasoning
+    budget, which only Anthropic and Gemini take. The model without thinking is `azure_openai`'s, since
+    `openai` no longer declares a GPT model without thinking.
     """
 
     MODEL_WITHOUT_THINKING = "gpt-4o-mini"

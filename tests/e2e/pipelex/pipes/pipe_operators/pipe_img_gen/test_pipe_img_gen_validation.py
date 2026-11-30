@@ -28,13 +28,13 @@ from pipelex.tools.misc.toml_utils import load_toml_with_tomlkit, save_toml_to_p
 
 
 @pytest.fixture(scope="class")
-def pipelex_routed_to_openai_for_e2e() -> Iterator[None]:
-    """Reload Pipelex with routing forced to the openai backend so img-gen rules
-    use the current taxonomy (legacy gpt-image-1 = GPT_IMAGE_LEGACY etc.).
+def pipelex_routed_to_azure_openai_for_e2e() -> Iterator[None]:
+    """Reload Pipelex with routing forced to the azure_openai backend so img-gen rules
+    use the current taxonomy (legacy gpt-image-1-mini = GPT_IMAGE_LEGACY etc.).
     """
     Pipelex.teardown_if_needed()
 
-    routing_profile_name = "all_openai"
+    routing_profile_name = "all_azure_openai"
     routing_monkeypatch = MonkeyPatch()
     routing_profiles_path = Path(config_manager.routing_profiles_file_path)
     routing_profiles_doc = load_toml_with_tomlkit(str(routing_profiles_path))
@@ -49,7 +49,7 @@ def pipelex_routed_to_openai_for_e2e() -> Iterator[None]:
         return [routing_override_path]
 
     routing_monkeypatch.setattr(type(config_manager), "routing_profiles_file_paths", pinned_routing_profile_paths)
-    get_console().print("[cyan]Routing to backend:[/cyan] openai (for e2e validation test)")
+    get_console().print("[cyan]Routing to backend:[/cyan] azure_openai (for e2e validation test)")
 
     try:
         integration_mode = IntegrationMode.CI if runtime_manager.is_ci_testing else IntegrationMode.PYTEST
@@ -72,10 +72,10 @@ description = "E2E test: legacy model + landscape_4_3 must fail validation"
 
 [pipe.bad_landscape_4_3]
 type         = "PipeImgGen"
-description  = "Should fail: gpt-image-1 doesn't accept landscape_4_3"
+description  = "Should fail: gpt-image-1-mini doesn't accept landscape_4_3"
 output       = "Image"
 prompt       = "A test prompt"
-model        = "gpt-image-1"
+model        = "gpt-image-1-mini"
 aspect_ratio = "landscape_4_3"
 """
 
@@ -98,28 +98,28 @@ description = "E2E test: legacy model + square must succeed"
 
 [pipe.good_legacy_square]
 type         = "PipeImgGen"
-description  = "Should succeed: gpt-image-1 accepts square"
+description  = "Should succeed: gpt-image-1-mini accepts square"
 output       = "Image"
 prompt       = "A test prompt"
-model        = "gpt-image-1"
+model        = "gpt-image-1-mini"
 aspect_ratio = "square"
 """
 
 
-@pytest.mark.usefixtures("pipelex_routed_to_openai_for_e2e")
+@pytest.mark.usefixtures("pipelex_routed_to_azure_openai_for_e2e")
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeImgGenE2EValidation:
     """E2E: bad PipeImgGen blueprints must surface as ValidateBundleError at bundle-load time."""
 
     async def test_validate_bundle_rejects_legacy_with_landscape_4_3(self) -> None:
-        if get_model_deck().get_optional_inference_model(model_handle="gpt-image-1", model_type=ModelType.IMG_GEN) is None:
-            pytest.skip("gpt-image-1 not available in current deck routing")
+        if get_model_deck().get_optional_inference_model(model_handle="gpt-image-1-mini", model_type=ModelType.IMG_GEN) is None:
+            pytest.skip("gpt-image-1-mini not available in current deck routing")
 
         with pytest.raises(ValidateBundleError) as exc_info:
             await validate_bundle(mthds_contents=[_BAD_BUNDLE_LEGACY_LANDSCAPE_4_3])
 
         msg = str(exc_info.value)
-        assert "gpt-image-1" in msg
+        assert "gpt-image-1-mini" in msg
         assert "landscape_4_3" in msg.lower()
 
     async def test_validate_bundle_rejects_gpt_image_2_with_transparent(self) -> None:
@@ -134,8 +134,8 @@ class TestPipeImgGenE2EValidation:
         assert "transparent" in msg
 
     async def test_validate_bundle_accepts_legacy_with_square(self) -> None:
-        if get_model_deck().get_optional_inference_model(model_handle="gpt-image-1", model_type=ModelType.IMG_GEN) is None:
-            pytest.skip("gpt-image-1 not available in current deck routing")
+        if get_model_deck().get_optional_inference_model(model_handle="gpt-image-1-mini", model_type=ModelType.IMG_GEN) is None:
+            pytest.skip("gpt-image-1-mini not available in current deck routing")
 
         result = await validate_bundle(mthds_contents=[_GOOD_BUNDLE_LEGACY_SQUARE])
 

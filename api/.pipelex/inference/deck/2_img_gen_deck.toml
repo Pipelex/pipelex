@@ -35,7 +35,7 @@ best-gpt = "gpt-image-2"
 
 default-general = "gpt-image-2"
 default-premium = "gpt-image-2"
-default-small = "gpt-image-1-mini"
+default-small = "gpt-image-2.5-flare"
 
 ####################################################################################################
 # Image Generation Presets

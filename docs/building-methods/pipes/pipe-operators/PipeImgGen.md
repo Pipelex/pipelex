@@ -62,7 +62,7 @@ Common image generation model handles:
 
 - `default-general`: General-purpose image generation model (alias for gpt-image-2)
 - `default-premium`: Premium image generation model (alias for gpt-image-2)
-- `default-small`: Small, fast image generation model (alias for gpt-image-1-mini)
+- `default-small`: Small, fast image generation model (alias for gpt-image-2.5-flare, which takes a transparent background and an output format but no input fidelity)
 - `best-gpt`: Best OpenAI image generation model (alias for gpt-image-2)
 
 Image generation presets are defined in your model deck configuration and can include parameters like `quality`, `guidance_scale`, and `safety_tolerance`.
@@ -77,14 +77,14 @@ A prompt or an input image a model's safety filter blocks fails the pipe with th
 | `description`           | string          | A description of the image generation operation.                                                                           | Yes      |
 | `inputs`                | dictionary      | The input concept(s) for the image generation operation, as a dictionary mapping input names to concept codes. Required when the prompt references variables. | No       |
 | `output`                | string          | The output concept produced by the image generation operation. Use bracket notation for multiple images: `"Image[3]"` generates exactly 3 images.                                                | Yes      |
-| `model`           | string          | The choice of image generation model name, setting, or preset to use (e.g., `"gpt-image-1"`). Defaults to the model specified in the global config.    | No       |
+| `model`           | string          | The choice of image generation model name, setting, or preset to use (e.g., `"gpt-image-2"`). Defaults to the model specified in the global config.    | No       |
 | `prompt`                | string          | The image generation prompt. Can be a static string or reference input variables using `$` prefix (e.g., `"$description"` or `"A sketch of: $subject"`). | Yes      |
 | `negative_prompt`       | string          | Optional negative prompt when supported by the selected model or provider.                                                    | No       |
 | `aspect_ratio`          | string          | The desired aspect ratio of the image. Valid values: `"square"`, `"landscape_4_3"`, `"landscape_3_2"`, `"landscape_16_9"`, `"landscape_21_9"`, `"landscape_4_1"`, `"landscape_8_1"`, `"portrait_3_4"`, `"portrait_2_3"`, `"portrait_9_16"`, `"portrait_9_21"`, `"portrait_1_4"`, `"portrait_1_8"`. The banner ratios (`landscape_4_1`, `landscape_8_1`, `portrait_1_4`, `portrait_1_8`) are only supported by Gemini 3.1 image models.                                                              | No       |
 | `size`                  | string          | Portable size intent: either a **size tier** (`"1k"`, `"2k"`, `"4k"`) or an **exact pixel size** like `"2048x1152"`. A tier composes with `aspect_ratio`; an exact size implies its own ratio, so setting both an exact `size` and `aspect_ratio` is a validation error. When unset, the model's provider default applies. See [Image size and portability](#image-size-and-portability). | No       |
 | `seed`                  | integer or "auto" | A seed for the random number generator to ensure reproducibility. `"auto"` uses a random seed.                                | No       |
 | `background`            | string          | Optional background setting when supported by the selected provider.                                                          | No       |
-| `output_format`         | string          | Optional output image format when supported by the selected provider.                                                         | No       |
+| `output_format`         | string          | Optional output image format when supported by the selected provider. Azure OpenAI's GPT Image models take png and jpeg only. | No       |
 | `is_raw`                | boolean         | Request a raw generation mode when supported by the selected provider.                                                        | No       |
 
 ### Image size and portability
@@ -113,8 +113,8 @@ Per-model support:
 | `nano-banana-2` (Gemini 3.1 Flash Image) | `1k`, `2k`, `4k` (all ratios incl. banners) | matching grid cells only |
 | `nano-banana-2.1` (Gemini Nano Banana 2.1) | `1k`, `2k`, `4k` (all ratios incl. banners) | matching grid cells only |
 | `nano-banana-2-lite` (Gemini 3.1 Flash Lite) | `1k` | matching grid cells only |
-| `gpt-image-2` | `1k`, `2k` | arbitrary within OpenAI's constraints (multiples of 16, ≤ 3:1 ratio, 0.65–8.29 MP) |
-| `gpt-image-1` / `-1-mini` / `-1.5` (legacy) | `1k` | the fixed OpenAI sizes only |
+| `gpt-image-2`, `gpt-image-2.5-sunburst` / `-flare`, `gpt-image-2.6-sunburst` / `-flare` | `1k`, `2k` | arbitrary within OpenAI's constraints (multiples of 16, ≤ 3:1 ratio, 0.65–8.29 MP) |
+| `gpt-image-1-mini` / `-1.5` (legacy, Azure OpenAI only) | `1k` | the fixed OpenAI sizes only |
 | Flux / Flux 1.1 Ultra / SDXL / Qwen | `1k` (no-op) | not supported |
 
 An unsatisfiable request is a **hard validation error**, never a warn-and-ignore: it fails at blueprint-load time when the pipe's `model` resolves to a concrete model with rules, or at runtime before any API call when the choice is a preset or alias resolved later. Worked examples of switching `model` on an otherwise unchanged pipe:

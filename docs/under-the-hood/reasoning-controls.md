@@ -195,7 +195,7 @@ max = "max"
 | `XHIGH` | `"xhigh"` |
 | `MAX` | `"max"`, or `"xhigh"` on a model that does not declare `max` |
 
-The value is then held to the levels the model accepts, as described in [Levels a Model Accepts](#levels-a-model-accepts). A model that declares none is taken to accept `inference.llm.openai.default_reasoning_levels`, every value but `max`, so `MAX` reaches it as `"xhigh"`, while a model declaring `low` to `max` takes `"max"` and gets `"low"` for `NONE` and `MINIMAL`.
+The value is then held to the levels the model accepts, as described in [Levels a Model Accepts](#levels-a-model-accepts). A model that declares none is taken to accept `inference.llm.openai.default_reasoning_levels`, every value but `minimal` and `max`, so `MINIMAL` reaches it as `"low"` and `MAX` as `"xhigh"`, while a model declaring `low` to `max` takes `"max"` and gets `"low"` for `NONE` and `MINIMAL`.
 
 !!! note
     OpenAI's `"none"` is a valid API value (sent to the SDK), not disabled. This is different from the `"disabled"` convention used by other providers.
@@ -356,11 +356,11 @@ The levels are the ones sent to the provider, after the `effort_to_level_map`, s
 
 The worker clamps the level the effort maps to onto the declared levels, on the OpenAI SDKs and on the `google` SDK in adaptive mode, a Gemini model in manual mode being sent a budget rather than a level: a level the model accepts is sent as it is, a level below the lowest accepted one goes up to it, a level above the highest goes down to it, and a level inside the range that the model skips goes up to the next one it accepts. So `minimal` reaches the Gemini model above as `low` and `max` reaches it as `high`, and `none` reaches the OpenAI model as `low`. A request is never refused for its level and never sent a level the model refuses.
 
-A model that declares no `reasoning_levels` is held to its provider's `default_reasoning_levels` in `pipelex.toml`, the levels every model of that provider was sent before models declared their own, so its requests are unchanged:
+A model that declares no `reasoning_levels` is held to its provider's `default_reasoning_levels` in `pipelex.toml`. OpenAI's leaves out `minimal`, which no GPT model from 5.1 on accepts, and every model the kit sends an OpenAI effort declares its own levels, so the default reaches only a model a project declares; Google's is the levels every Gemini model was sent before models declared their own:
 
 ```toml
 [inference.llm.openai]
-default_reasoning_levels = ["none", "minimal", "low", "medium", "high", "xhigh"]
+default_reasoning_levels = ["none", "low", "medium", "high", "xhigh"]
 
 [inference.llm.google]
 default_reasoning_levels = ["minimal", "low", "medium", "high"]

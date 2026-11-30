@@ -247,8 +247,9 @@ is_dump_error_enabled = false
 
 [inference.llm.openai]
 # The reasoning efforts a model is taken to accept when its spec declares no `reasoning_levels` valued constraint:
-# `max` is sent only to a model that declares it, and goes down to `xhigh` on any other
-default_reasoning_levels = ["none", "minimal", "low", "medium", "high", "xhigh"]
+# `max` is sent only to a model that declares it, and goes down to `xhigh` on any other, and `minimal`, which no GPT
+# model from 5.1 on accepts, is sent only to a model that declares it, and goes up to `low` on any other
+default_reasoning_levels = ["none", "low", "medium", "high", "xhigh"]
 
 [inference.llm.openai.effort_to_level_map]
 none = "none"

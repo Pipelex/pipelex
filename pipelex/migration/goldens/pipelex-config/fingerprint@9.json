@@ -431,7 +431,6 @@
       ],
       "default": [
         "none",
-        "minimal",
         "low",
         "medium",
         "high",

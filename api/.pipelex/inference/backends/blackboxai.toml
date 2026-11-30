@@ -36,6 +36,14 @@ model_id = "blackboxai/anthropic/claude-sonnet-4.5"
 inputs = ["text", "images"]
 outputs = ["text", "structured"]
 costs = { input = 3.00, output = 15.00 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 
 ["claude-4.5-haiku"]
@@ -43,6 +51,14 @@ model_id = "blackboxai/anthropic/claude-haiku-4.5"
 inputs = ["text", "images"]
 outputs = ["text", "structured"]
 costs = { input = 1.00, output = 5.00 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 
 [claude-4-sonnet]
@@ -50,6 +66,14 @@ model_id = "blackboxai/anthropic/claude-sonnet-4"
 inputs = ["text", "images"]
 outputs = ["text", "structured"]
 costs = { input = 3.00, output = 15.00 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 
 ["claude-4.5-opus"]
@@ -57,6 +81,14 @@ model_id = "blackboxai/anthropic/claude-opus-4.5"
 inputs = ["text", "images"]
 outputs = ["text", "structured"]
 costs = { input = 5.00, output = 25.00 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 
 ["claude-4.6-opus"]

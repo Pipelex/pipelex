@@ -110,8 +110,8 @@ prompt = "@text"
 """
 
     # A model reference one letter away from a handle the deck serves, so the refusal has a suggestion to offer.
-    NEAR_MODEL = "gpt-4o-mimi"
-    NEAR_MODEL_SUGGESTION = "gpt-4o-mini"
+    NEAR_MODEL = "gpt-6-lunna"
+    NEAR_MODEL_SUGGESTION = "gpt-6-luna"
     NEAR_MODEL_MTHDS = f"""\
 domain = "smoke"
 main_pipe = "echo"
