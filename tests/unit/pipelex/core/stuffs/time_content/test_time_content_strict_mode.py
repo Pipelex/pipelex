@@ -61,6 +61,8 @@ class TestTimeContentStrictMode:
         [
             {"time": 56400},
             {"time": "56400"},
+            {"time": "+56400"},
+            {"time": "56400.0"},
             {"time": "5.64e4"},
         ],
     )

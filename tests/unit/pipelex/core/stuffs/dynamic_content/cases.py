@@ -1,5 +1,3 @@
-from typing import Any, ClassVar
-
 from pipelex.core.stuffs.dynamic_content import DynamicContent
 
 
@@ -14,9 +12,6 @@ class DynamicContentCases:
     # Input content
     SAMPLE_NAME = "Dynamic Item"
     SAMPLE_VALUE = 100
-
-    # Expected outputs for smart_dump
-    EXPECTED_SMART_DUMP: ClassVar[dict[str, Any]] = {"name": "Dynamic Item", "value": 100}
 
     # Expected outputs for render methods
     # DynamicContent uses str(smart_dump()) for markdown and html

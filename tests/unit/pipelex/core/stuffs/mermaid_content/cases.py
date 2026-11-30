@@ -8,6 +8,8 @@ class MermaidContentCases:
     B -->|Yes| C[End]
     B -->|No| A"""
     SAMPLE_MERMAID_URL = "https://mermaid.live/edit#..."
+    # Markup, an ampersand and quotes inside the code: the HTML render must escape every one of them
+    HOSTILE_MERMAID_CODE = 'graph TD; A-- "<b>&</b>" -->B'
 
     # Expected outputs for smart_dump
     EXPECTED_SMART_DUMP: ClassVar[dict[str, Any]] = {
@@ -27,6 +29,7 @@ class MermaidContentCases:
     A[Start] --> B{Decision}
     B -->|Yes| C[End]
     B -->|No| A"""
+    EXPECTED_HOSTILE_RENDERED_HTML = '<div class="mermaid">graph TD; A-- &#34;&lt;b&gt;&amp;&lt;/b&gt;&#34; --&gt;B</div>'
     EXPECTED_RENDERED_HTML = '<div class="mermaid">graph TD\n    A[Start] --&gt; B{Decision}\n    B --&gt;|Yes| C[End]\n    B --&gt;|No| A</div>'
     EXPECTED_RENDERED_JSON = '{"mermaid": "graph TD\\n    A[Start] --> B{Decision}\\n    B -->|Yes| C[End]\\n    B -->|No| A"}'
     EXPECTED_RENDERED_FOR_PROMPT = """graph TD

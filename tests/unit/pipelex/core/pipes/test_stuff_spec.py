@@ -16,35 +16,6 @@ class TestStuffSpecToBundleRepresentation:
     """Test the StuffSpec.to_bundle_representation method."""
 
     @pytest.mark.parametrize(
-        ("multiplicity", "expected_suffix"),
-        [
-            # No multiplicity - returns just concept_ref
-            (None, ""),
-            # Boolean multiplicity (variable-length list)
-            (True, "[]"),
-            # Integer multiplicity (fixed-length list)
-            (1, "[1]"),
-            (3, "[3]"),
-            (10, "[10]"),
-            (999, "[999]"),
-        ],
-    )
-    def test_to_bundle_representation_with_native_text(
-        self,
-        multiplicity: VariableMultiplicity | None,
-        expected_suffix: str,
-    ):
-        """Test to_bundle_representation with native.Text concept and various multiplicities."""
-        concept = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.TEXT)
-        stuff_spec = StuffSpec(concept=concept, multiplicity=multiplicity)
-
-        result = stuff_spec.to_bundle_representation()
-
-        expected = f"{concept.concept_ref}{expected_suffix}"
-        assert result == expected
-        assert result == f"native.Text{expected_suffix}"
-
-    @pytest.mark.parametrize(
         ("native_concept_code", "multiplicity", "expected"),
         [
             # Various native concepts without multiplicity
