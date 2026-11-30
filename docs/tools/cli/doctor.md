@@ -22,7 +22,7 @@ The doctor checks the configuration a command run in the current directory would
 - **Plugins**, **Secrets Provider** and **Log Sink** - Whether the plugins, the secrets provider and the log sink your configuration names can be set up. These rows appear once the configuration loads.
 - **Pipelex API Key** - Whether hosted runs have a key to send. This row appears only when your runs execute on the hosted Pipelex API, as described below.
 - **Backend Credentials** - Whether the provider keys of the enabled inference backends are set. When some are missing, the row says how to set them, how to disable a backend you do not need, and that a run on the hosted Pipelex API needs none of them.
-- **Models** - Whether the inference backends and the models they declare load.
+- **Models** - Whether the inference backends and the models they declare load, as the runtime's boot would load them: a model whose `reasoning_levels` its worker would ignore or could not send fails this row, as it fails the boot.
 - **Model Deck** - Whether the model deck and `backends/internal.toml` match the installed pipelex version; [`pipelex update`](update.md) refreshes them.
 
 ## Where Your Runs Execute

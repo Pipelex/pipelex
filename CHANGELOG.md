@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **`reasoning_levels`, the reasoning levels a model accepts**: a model in a backend file may declare, as the valued constraint `reasoning_levels = ["low", "medium", "high"]`, the levels its provider accepts on the scale `none` to `max`, and the Google worker in adaptive mode and the OpenAI Responses and Chat Completions workers then send an accepted level instead of one the provider refuses: the next accepted level up, or the highest accepted level when none is above. The boot refuses a declaration the worker would ignore or could not send: a level the provider has no word for, a model on an SDK whose worker does not read the levels, such as `anthropic` or `mistral`, or a model in a thinking mode its worker sends no level in, `manual` on `google` or `adaptive` on the OpenAI SDKs. A backend plugin whose worker holds a request to the levels passes `reasoning_levels`, a `ReasoningLevelVocabulary` of the levels it sends and the thinking mode it sends them in, to `add_inference_backend`, which refuses it, as it refuses `check_llm_request`, on a backend of another family. `pipelex doctor` runs the same check. A model declaring none is held to its provider's new `default_reasoning_levels` in `pipelex.toml`, so its requests are unchanged.
+- **Gemini thinking level `xhigh` and OpenAI reasoning effort `max`**: efforts `xhigh` and `max` now map to Gemini's `xhigh` thinking level, and effort `max` to OpenAI's `max`, sent to a model that declares the level in its `reasoning_levels` and brought down to `high` on Gemini, or `xhigh` on OpenAI, for any other.
+
+### Changed
+
+- **`google-genai` 3.3 or later**: the `google-genai` extra requires a release whose thinking levels include `xhigh`. The client is pinned to the Gemini API's `v1beta`, which serves the `-latest` aliases and the preview models, and a transport failure of `httpx2` or of `aiohttp`, the HTTP clients the SDK sends through, is classified like an `httpx` one; Gemini's newer finish reasons are read as a cut answer (`CONTINUATION`), a refusal (`ESCALATION`, `MODEL_ARMOR`), an account the provider limited or disabled (`PUP_LIMITED_DISABLED`, a `provider.credential_refused` configuration failure naming the provider's support, not a prompt to revise) or a normal stop. An `aiohttp` failure to connect, which fires before the request leaves, is read as the provider being unavailable on an image call too, which may then be sent again, rather than as an outcome that cannot be known, while a URL aiohttp refuses is no longer read as a transport failure. A Gemini image generation is no longer resent by the SDK after a dropped connection or a server error, which could bill an image twice: the image models get a client of their own, which makes one attempt.
+
+### Fixed
+
+- **The install advice for a missing Google GenAI SDK**: the error raised when `google-genai` is not installed named the `google` extra, which does not install it, and now names `google-genai`.
+- **A Gemini image reports its own size (Breaking)**: an image generated on the `google` SDK carries the width and height read from the returned file rather than the grid cell its request named, and the grid's banner cells are now the sizes Gemini returns, which an exact size names to get them: at 1K, 512x2064 for 1:4, 2064x512 for 4:1, 352x2928 for 1:8 and 2928x352 for 8:1; at 2K, 1024x4128, 4128x1024, 704x5856 and 5856x704; at 4K, 2048x8256, 8256x2048, 1408x11712 and 11712x1408. The published sizes they replace, such as 512x2048 or 4096x1024, are now refused: write the new ones.
+
 ## [v0.123.1] - 2026-11-30
 
 ### Added

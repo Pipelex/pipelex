@@ -3,8 +3,6 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any
 
-import httpx
-from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from google.genai.client import Client as GoogleGenAiClient
 from mthds.protocol.problem.registry import CoreCode
@@ -20,11 +18,12 @@ from pipelex.cogt.img_gen.img_gen_worker_abstract import ImgGenWorkerAbstract
 from pipelex.cogt.inference.error_classification import UserAction, UserActionKind, extract_google_metadata
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily, classify_inference_error
 from pipelex.cogt.inference.error_render import render_inference_error
-from pipelex.cogt.llm.completion_stop import classify_image_finish_reason
+from pipelex.cogt.llm.completion_stop import CompletionStopOutcome, account_blocked_error, classify_image_finish_reason
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
-from pipelex.providers.google.google_factory import GoogleFactory
+from pipelex.providers.google.google_factory import GOOGLE_SDK_ERRORS, GoogleFactory
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.tools.log.error_fields import error_fields
+from pipelex.tools.misc.image_utils import read_image_dimensions
 
 # What a reason Gemini gives for refusing an image says, in the words its error gives: the finish reasons that
 # `classify_image_finish_reason` reads as a refusal, and the prompt feedback's block reasons, which share their words
@@ -43,6 +42,7 @@ _IMAGE_REFUSAL_CAUSES: Mapping[str, str] = MappingProxyType(
         "LANGUAGE": "the prompt's language is not one the model supports",
         "JAILBREAK": "Gemini took the prompt for a jailbreak attempt",
         "MODEL_ARMOR": "Model Armor blocked the prompt",
+        "ESCALATION": "an escalation rule filtered the request",
     }
 )
 
@@ -153,7 +153,7 @@ class GoogleImgGenWorker(ImgGenWorkerAbstract):
                 contents=contents,
                 config=generation_config,
             )
-        except (genai_errors.ServerError, genai_errors.ClientError, httpx.TransportError) as exc:
+        except GOOGLE_SDK_ERRORS as exc:
             metadata = extract_google_metadata(exc)
             classification = classify_inference_error(metadata, family=InferenceErrorFamily.IMG_GEN)
             raise render_inference_error(
@@ -225,7 +225,7 @@ class GoogleImgGenWorker(ImgGenWorkerAbstract):
                     ).with_error_code(CoreCode.PROVIDER_RESPONSE_INVALID)
                 return GeneratedImageRawDetails(
                     actual_bytes=image_bytes,
-                    size=ImageSize(width=resolved.width, height=resolved.height),
+                    size=self._returned_image_size(image_bytes=image_bytes),
                     mime_type=mime_type,
                 )
 
@@ -239,6 +239,27 @@ class GoogleImgGenWorker(ImgGenWorkerAbstract):
             ),
             provider_metadata=None,
         ).with_error_code(CoreCode.PROVIDER_RESPONSE_INVALID)
+
+    def _returned_image_size(self, *, image_bytes: bytes) -> ImageSize:
+        """The size of the image Gemini returned, read from its bytes: it can differ from the grid cell the request named.
+
+        Raises:
+            ImgGenGenerationError: When the returned bytes are not an image that can be read.
+        """
+        try:
+            width, height = read_image_dimensions(image_bytes=image_bytes)
+        except OSError as exc:
+            msg = f"The image returned by model '{self.inference_model.name}' could not be decoded"
+            raise ImgGenGenerationError(
+                msg,
+                error_category=InferenceErrorCategory.UNKNOWN,
+                user_action=UserAction(
+                    kind=UserActionKind.CHANGE_MODEL,
+                    detail="Google returned image data that is not a readable image — try again or use a different model",
+                ),
+                provider_metadata=None,
+            ).with_error_code(CoreCode.PROVIDER_RESPONSE_INVALID) from exc
+        return ImageSize(width=width, height=height)
 
     def _check_stop(self, *, response: genai_types.GenerateContentResponse) -> None:
         """Raise when Gemini says it refused the image, or cut its answer before the image, before the worker looks for one.
@@ -257,7 +278,8 @@ class GoogleImgGenWorker(ImgGenWorkerAbstract):
 
         Raises:
             ImgGenGenerationError: With `model.content_refused`, when a finish reason or a block reason says the request
-                was refused.
+                was refused, or with `provider.credential_refused`, when the finish reason says the provider limited or
+                disabled the account.
             ImgGenOutputTruncatedError: When the finish reason says the output token limit cut the answer, which holds
                 no image.
         """
@@ -269,6 +291,8 @@ class GoogleImgGenWorker(ImgGenWorkerAbstract):
             stop_outcome = classify_image_finish_reason(finish_reason=stop_signal.finish_reason, model_handle=model_handle)
             if stop_outcome.is_truncated and not _holds_image(response=response):
                 raise ImgGenOutputTruncatedError(model_handle=model_handle, stop_reason=stop_signal.finish_reason)
+            if stop_outcome == CompletionStopOutcome.ACCOUNT_BLOCKED:
+                raise account_blocked_error(error_type=ImgGenGenerationError, model_handle=model_handle, stop_reason=stop_signal.finish_reason)
             if not stop_outcome.is_refused:
                 return
             refusal_reason = stop_signal.finish_reason

@@ -100,7 +100,8 @@ google = [
   "cryptography>=46.0.7",
 ]
 google-genai = [
-  "google-genai",
+  "google-genai>=3.3.0",
+  "httpx2>=2.0.0",
   "instructor[google-genai]",
   "cryptography>=46.0.7",
 ]

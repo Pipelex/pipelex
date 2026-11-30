@@ -163,6 +163,7 @@ InferenceBackendLibraryError | pipelex.config.invalid
 InferenceBackendLibraryNotFoundError | pipelex.config.invalid
 InferenceBackendLibraryValidationError | pipelex.config.invalid
 InferenceBackendNotFoundError | model.unavailable
+InferenceBackendRegistrationError | pipelex.plugin.broken
 InferenceModelSpecError | pipelex.config.invalid
 InputShapingError | abstract
 InputStuffSpecNotFoundError | method.wiring_invalid

@@ -14,3 +14,6 @@ class ValuedConstraint(StrEnum):
     # The bounds of the manual thinking budget the provider accepts for the model, both inclusive
     MIN_THINKING_BUDGET = "min_thinking_budget"
     MAX_THINKING_BUDGET = "max_thinking_budget"
+    # The reasoning levels the provider accepts for the model, as words of the reasoning scale (none, minimal, low,
+    # medium, high, xhigh, max): a level the effort maps to that the model does not accept is clamped to the nearest one
+    REASONING_LEVELS = "reasoning_levels"

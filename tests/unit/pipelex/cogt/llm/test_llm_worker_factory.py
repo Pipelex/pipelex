@@ -263,7 +263,7 @@ class TestLLMWorkerFactory:
             pytest.param("mistral", "mistral", id="mistral"),
             pytest.param("bedrock_boto3", "bedrock", id="bedrock_boto3"),
             pytest.param("bedrock_aioboto", "bedrock", id="bedrock_aioboto"),
-            pytest.param("google", "google", id="google"),
+            pytest.param("google", "google-genai", id="google"),
         ],
     )
     def test_missing_dependency_raises(self, mocker: MockerFixture, sdk: str, expected_extra: str) -> None:

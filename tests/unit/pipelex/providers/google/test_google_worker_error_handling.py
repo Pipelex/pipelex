@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import aiohttp
+import httpx2
 import pytest
 from google.genai import errors as genai_errors
 
@@ -168,6 +170,70 @@ class TestGoogleWorkerErrorHandling:
 
         assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
         assert exc_info.value.__cause__ is sdk_exc
+
+    # ---- LLM worker transport failures (google-genai 3 sends its requests through httpx2) ----
+
+    @pytest.mark.parametrize(
+        ("exc_class", "expected_sdk_type", "expected_category"),
+        [
+            (httpx2.ConnectError, "ConnectError", InferenceErrorCategory.TRANSIENT),
+            (httpx2.ReadTimeout, "ReadTimeout", InferenceErrorCategory.TRANSIENT),
+            (httpx2.RemoteProtocolError, "TransportError", InferenceErrorCategory.TRANSIENT),
+        ],
+    )
+    async def test_llm_httpx2_transport_error_is_a_classified_inference_error(
+        self,
+        mocker: MockerFixture,
+        exc_class: type[httpx2.TransportError],
+        expected_sdk_type: str,
+        expected_category: InferenceErrorCategory,
+    ) -> None:
+        """A transport failure of the SDK's default HTTP client is caught and classified, not raised as it is."""
+        worker = _make_google_llm_worker(mocker)
+        sdk_exc = exc_class("transport failure")
+        worker.genai_async_client.models.generate_content.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
+
+        with pytest.raises(LLMCompletionError) as exc_info:
+            await worker._gen_text(llm_job=_make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert exc_info.value.error_category is expected_category
+        assert exc_info.value.provider_metadata is not None
+        assert exc_info.value.provider_metadata.sdk_exception_type == expected_sdk_type
+        assert exc_info.value.__cause__ is sdk_exc
+
+    @pytest.mark.parametrize(
+        ("sdk_exc", "expected_sdk_type"),
+        [
+            (aiohttp.ServerDisconnectedError(), "ServerDisconnectedError"),
+            (aiohttp.ClientPayloadError("response payload is not completed"), "TransportError"),
+        ],
+    )
+    async def test_llm_aiohttp_transport_error_is_a_classified_inference_error(
+        self,
+        mocker: MockerFixture,
+        sdk_exc: aiohttp.ClientError,
+        expected_sdk_type: str,
+    ) -> None:
+        """A transport failure of aiohttp, which the SDK sends its async calls through whenever it is installed, is classified."""
+        worker = _make_google_llm_worker(mocker)
+        worker.genai_async_client.models.generate_content.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
+
+        with pytest.raises(LLMCompletionError) as exc_info:
+            await worker._gen_text(llm_job=_make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
+        assert exc_info.value.provider_metadata is not None
+        assert exc_info.value.provider_metadata.sdk_exception_type == expected_sdk_type
+        assert exc_info.value.__cause__ is sdk_exc
+
+    async def test_a_malformed_url_is_not_read_as_a_transport_failure(self, mocker: MockerFixture) -> None:
+        """Aiohttp refusing the URL it was given is no network failure, so it is never retried as one."""
+        worker = _make_google_llm_worker(mocker)
+        sdk_exc = aiohttp.InvalidURL("not a url")
+        worker.genai_async_client.models.generate_content.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
+
+        with pytest.raises(aiohttp.InvalidURL):
+            await worker._gen_text(llm_job=_make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
     # ---- LLM worker not-found test (404 specializes to LLMModelNotFoundError) ----
 

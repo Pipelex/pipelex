@@ -28,11 +28,12 @@ from pipelex.plugins.exceptions import (
     DuplicateServiceErrorCodeError,
     DuplicateStorageProviderError,
     HubSlotAlreadyClaimedError,
+    InferenceBackendRegistrationError,
     PluginErrorCodeNotRegisteredError,
     PluginLayerViolationError,
     ReservedServiceErrorCodeError,
 )
-from pipelex.plugins.inference_backend_registry import CheckLLMRequestFn, InferenceFamily, LLMRequestCheck, MakeWorkerFn
+from pipelex.plugins.inference_backend_registry import CheckLLMRequestFn, InferenceFamily, LLMRequestCheck, MakeWorkerFn, ReasoningLevelVocabulary
 from pipelex.plugins.log_sink_registry import LogSinkFactoryFn
 from pipelex.plugins.model_lister_registry import ListModelsFn
 from pipelex.plugins.orchestrator_registry import OrchestratorProtocol
@@ -182,6 +183,8 @@ class PluginRegistrar:
         self.boot_orchestrator = boot_orchestrator
         self.inference_backends: dict[tuple[InferenceFamily, str], MakeWorkerFn] = {}
         self.llm_request_checks: dict[str, LLMRequestCheck] = {}
+        # The reasoning levels each LLM sdk's worker sends, for the models declaring `reasoning_levels`
+        self.llm_reasoning_levels: dict[str, ReasoningLevelVocabulary] = {}
         self.model_listers: dict[str, ListModelsFn] = {}
         self.orchestrators: dict[OrchestrationMode, OrchestratorProtocol] = {}
         self.bundle_validators: dict[OrchestrationMode, BundleValidatorProtocol] = {}
@@ -244,6 +247,7 @@ class PluginRegistrar:
         sdk: str,
         make_worker: MakeWorkerFn,
         check_llm_request: CheckLLMRequestFn | None = None,
+        reasoning_levels: ReasoningLevelVocabulary | None = None,
     ) -> None:
         """Register the worker factory serving one sdk of one inference family.
 
@@ -252,7 +256,21 @@ class PluginRegistrar:
         pipe's setting resolves to (see ``CheckLLMRequestFn``). The check is recorded with the registering
         plugin's origin, which decides how its refusals are shown to a caller. A duplicate backend is refused
         before its check is recorded, so a refused duplicate leaves no check behind.
+
+        ``reasoning_levels`` is read for the LLM family only: the words of the reasoning scale the worker sends, and
+        the thinking mode it sends them in, given by a backend whose worker clamps a request to a model's
+        `reasoning_levels`. The boot refuses a model declaring `reasoning_levels` on an sdk that gave none, or in
+        another thinking mode, whose worker would ignore the declaration, and one declaring a level the sdk's worker
+        has no word for.
         """
+        if family != InferenceFamily.LLM:
+            for llm_only_kwarg, llm_only_value in (("check_llm_request", check_llm_request), ("reasoning_levels", reasoning_levels)):
+                if llm_only_value is not None:
+                    msg = (
+                        f"Plugin '{self._active.name}' registers the {family} backend '{sdk}' and passes `{llm_only_kwarg}`, "
+                        "which only an LLM backend takes"
+                    )
+                    raise InferenceBackendRegistrationError(msg)
         self._add(
             store=self.inference_backends,
             sources=self._inference_sources,
@@ -267,6 +285,8 @@ class PluginRegistrar:
             case InferenceFamily.LLM:
                 if check_llm_request is not None:
                     self.llm_request_checks[sdk] = LLMRequestCheck(check=check_llm_request, is_builtin=self._active.origin == PluginOrigin.BUILTIN)
+                if reasoning_levels is not None:
+                    self.llm_reasoning_levels[sdk] = reasoning_levels
             case InferenceFamily.IMG_GEN | InferenceFamily.EXTRACT | InferenceFamily.SEARCH | InferenceFamily.DOC_GEN | InferenceFamily.JUDGMENT:
                 pass
 

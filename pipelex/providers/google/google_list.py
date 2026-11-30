@@ -22,7 +22,7 @@ async def list_google_models(
     """List Google GenAI models."""
     if importlib.util.find_spec("google.genai") is None:
         lib_name = "google-genai"
-        lib_extra_name = "google"
+        lib_extra_name = "google-genai"
         msg = "The google-genai SDK is required to use Google GenAI models."
         raise MissingDependencyError(
             lib_name,
@@ -32,7 +32,7 @@ async def list_google_models(
 
     from pipelex.providers.google.google_factory import GoogleFactory  # ruff: ignore[import-outside-top-level]
 
-    client = GoogleFactory.make_google_client(backend)
+    client = GoogleFactory.make_google_client(backend, is_idempotent=True)
     google_models: list[Any] = []
     async for model in await client.aio.models.list():
         google_models.append(model)

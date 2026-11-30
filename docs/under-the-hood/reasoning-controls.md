@@ -92,9 +92,11 @@ model = { model = "gemini-3.1-pro", temperature = 0.3, reasoning_effort = "high"
 Effort maps directly to OpenAI's `reasoning_effort` parameter:
 
 ```toml
-# Manual: effort "max" -> reasoning_effort = "xhigh" in the SDK call
+# Manual: effort "max" -> reasoning_effort = "xhigh" in the SDK call, since gpt-5.4 declares no `max` level
 model = { model = "gpt-5.4", temperature = 0.1, reasoning_effort = "max" }
 ```
+
+A model whose provider accepts only part of the effort scale declares the levels it takes, and Pipelex sends one of them; see [Levels a Model Accepts](#levels-a-model-accepts).
 
 !!! note "Structured Generation"
     Reasoning parameters apply to structured outputs as they do to text. See [Structured Generation](#structured-generation) for how each provider carries them.
@@ -117,7 +119,7 @@ The `ReasoningEffort` enum (`pipelex/cogt/llm/llm_job_components.py`) defines th
 | `LOW` | `"low"` | Light reasoning |
 | `MEDIUM` | `"medium"` | Moderate reasoning |
 | `HIGH` | `"high"` | Heavy reasoning |
-| `XHIGH` | `"xhigh"` | Above `HIGH`, below `MAX`; maps to provider-specific xhigh value where supported (e.g. OpenAI) |
+| `XHIGH` | `"xhigh"` | Above `HIGH`, below `MAX`; maps to the provider's `xhigh` level (OpenAI, Anthropic and Gemini), sent to a model that accepts it |
 | `MAX` | `"max"` | Maximum reasoning budget |
 
 ### ThinkingMode
@@ -179,7 +181,7 @@ low = "low"
 medium = "medium"
 high = "high"
 xhigh = "xhigh"
-max = "xhigh"
+max = "max"
 ```
 
 | ReasoningEffort | OpenAI value |
@@ -190,7 +192,9 @@ max = "xhigh"
 | `MEDIUM` | `"medium"` |
 | `HIGH` | `"high"` |
 | `XHIGH` | `"xhigh"` |
-| `MAX` | `"xhigh"` |
+| `MAX` | `"max"`, or `"xhigh"` on a model that does not declare `max` |
+
+The value is then held to the levels the model accepts, as described in [Levels a Model Accepts](#levels-a-model-accepts). A model that declares none is taken to accept `inference.llm.openai.default_reasoning_levels`, every value but `max`, so `MAX` reaches it as `"xhigh"`, while a model declaring `low` to `max` takes `"max"` and gets `"low"` for `NONE` and `MINIMAL`.
 
 !!! note
     OpenAI's `"none"` is a valid API value (sent to the SDK), not disabled. This is different from the `"disabled"` convention used by other providers.
@@ -248,19 +252,19 @@ minimal = "minimal"
 low = "low"
 medium = "medium"
 high = "high"
-xhigh = "high"
-max = "high"
+xhigh = "xhigh"
+max = "xhigh"
 ```
 
 If the level map returns `"disabled"` (e.g., for `NONE` effort), thinking is disabled with `thinking_budget=0` regardless of mode. Some Gemini models always think and refuse a budget of 0 with a 400 error, among them Gemini 2.5 Pro and 3.1 Pro: such a model lists the `thinking_cannot_be_disabled` constraint in its backend file, and `NONE` on it is refused with an `LLMCapabilityError` before the call is sent.
 
 !!! note
-    `MAX` maps to `"high"` because Google's `ThinkingLevel` enum tops out at `HIGH` — there is no higher level.
+    `MAX` maps to `"xhigh"`, Google's highest `ThinkingLevel`. Few Gemini models accept `xhigh`, so the level is held to the levels the model accepts, as described in [Levels a Model Accepts](#levels-a-model-accepts): a model that declares none is taken to accept `inference.llm.google.default_reasoning_levels`, `minimal` to `high`, so `XHIGH` and `MAX` reach it as `ThinkingLevel.HIGH`.
 
-**ADAPTIVE mode** (Gemini 3) sends a `thinking_level` value (e.g., `ThinkingLevel.LOW`, `ThinkingLevel.MEDIUM`, `ThinkingLevel.HIGH`) mapped from the `effort_to_level_map`. The Google SDK dynamically adjusts reasoning depth based on this level. No `thinking_budget` is set in adaptive mode.
+**ADAPTIVE mode** (Gemini 3 and later) sends a `thinking_level` value (e.g., `ThinkingLevel.LOW`, `ThinkingLevel.MEDIUM`, `ThinkingLevel.HIGH`, `ThinkingLevel.XHIGH`) mapped from the `effort_to_level_map` and held to the levels the model accepts. The Google SDK dynamically adjusts reasoning depth based on this level. No `thinking_budget` is set in adaptive mode.
 
 !!! note
-    `MINIMAL` and `LOW` map to distinct levels in the level map (`"minimal"` and `"low"`). In ADAPTIVE mode they produce different results — `ThinkingLevel.MINIMAL` vs `ThinkingLevel.LOW`. In MANUAL mode they are further differentiated by the budget map (512 vs 1024 tokens).
+    `MINIMAL` and `LOW` map to distinct levels in the level map (`"minimal"` and `"low"`). In ADAPTIVE mode they produce different results — `ThinkingLevel.MINIMAL` vs `ThinkingLevel.LOW` — on a model that accepts `minimal`; a model that refuses it declares its levels without `minimal` and gets `ThinkingLevel.LOW` for both. In MANUAL mode they are further differentiated by the budget map (512 vs 1024 tokens).
 
 **MANUAL mode** (Gemini 2.5) resolves effort to a `thinking_budget` (token count) via the `effort_to_budget_maps` config:
 
@@ -330,6 +334,38 @@ Whether a server behind the OpenAI chat-completions SDK accepts a reasoning effo
 
 !!! note
     When a provider's models are accessed through a gateway using an OpenAI-compatible SDK, the reasoning controls follow OpenAI semantics (`reasoning_effort`) rather than the provider's native semantics. For native reasoning controls (e.g., Anthropic thinking budgets, Google thinking levels), use the direct provider backend.
+
+---
+
+## Levels a Model Accepts
+
+Some models accept only part of their provider's scale: a Gemini model may refuse thinking level `minimal` or `xhigh`, and an OpenAI model efforts `none` and `minimal`. Such a model declares the levels it accepts in its backend file, as the `reasoning_levels` valued constraint, spelled on the reasoning scale `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`:
+
+```toml
+# openai.toml: a model refusing efforts none and minimal, and accepting max
+["my-openai-model"]
+valued_constraints = { reasoning_levels = ["low", "medium", "high", "xhigh", "max"] }
+
+# google.toml: a model refusing thinking levels minimal and xhigh
+["my-gemini-model"]
+valued_constraints = { reasoning_levels = ["low", "medium", "high"] }
+```
+
+The levels are the ones sent to the provider, after the `effort_to_level_map`, so a model declares only words its provider has: Gemini's thinking levels (`minimal` to `xhigh`) on the `google` SDK, OpenAI's reasoning efforts (`none` to `max`) on the OpenAI SDKs. A declared word the provider lacks, such as `max` on a Gemini model, is refused when the runtime boots, as described below, before any method loads.
+
+The worker clamps the level the effort maps to onto the declared levels, on the OpenAI SDKs and on the `google` SDK in adaptive mode, a Gemini model in manual mode being sent a budget rather than a level: a level the model accepts is sent as it is, a level below the lowest accepted one goes up to it, a level above the highest goes down to it, and a level inside the range that the model skips goes up to the next one it accepts. So `minimal` reaches the Gemini model above as `low` and `max` reaches it as `high`, and `none` reaches the OpenAI model as `low`. A request is never refused for its level and never sent a level the model refuses.
+
+A model that declares no `reasoning_levels` is held to its provider's `default_reasoning_levels` in `pipelex.toml`, the levels every model of that provider was sent before models declared their own, so its requests are unchanged:
+
+```toml
+[inference.llm.openai]
+default_reasoning_levels = ["none", "minimal", "low", "medium", "high", "xhigh"]
+
+[inference.llm.google]
+default_reasoning_levels = ["minimal", "low", "medium", "high"]
+```
+
+The clamping applies where a level is sent: the OpenAI Responses and Chat Completions workers, which also serve Azure OpenAI, Portkey and the other OpenAI-compatible backends, and the Google worker in adaptive mode. A Gemini model in manual mode thinks on a budget, which its `min_thinking_budget` and `max_thinking_budget` bound instead. On the `google` SDK, effort `none` is never a level: it turns thinking off, and a model listing `thinking_cannot_be_disabled` still refuses it. The Anthropic and Mistral workers do not read `reasoning_levels`. Each worker that does registers the levels it sends and the thinking mode it sends them in, and the boot refuses a model whose declaration would be ignored or could not be sent: one whose SDK's worker does not read the levels, one in another thinking mode, such as a manual Gemini model, and one naming a level its provider has no word for.
 
 ---
 
@@ -432,7 +468,7 @@ Reasoning spends the same output budget as the answer, so a structured output on
 
 The behavior of `ReasoningEffort.NONE` varies by provider:
 
-- **OpenAI**: Sends `reasoning_effort="none"` to the API, which is a valid API value that minimizes reasoning.
+- **OpenAI**: Sends `reasoning_effort="none"` to the API, which is a valid API value that minimizes reasoning. A model that does not declare `none` among its `reasoning_levels` gets its lowest accepted level instead.
 - **Anthropic**: Disabled via `effort_to_level_map` gate — no `thinking` parameter is sent.
 - **Google**: Disabled via `effort_to_level_map` gate, sets `thinking_budget=0`.
 - **Mistral**: Omits `reasoning_effort` (no reasoning).
@@ -455,6 +491,7 @@ All reasoning-related errors use `LLMCapabilityError` (`pipelex/cogt/exceptions.
 | Any reasoning param on Bedrock (aiobotocore) models | "does not support reasoning parameters" |
 | A manual budget that `max_tokens` cannot hold beside the answer reserve, under the model's `min_thinking_budget` | "cannot think within max_tokens" |
 | `NONE` effort on a Gemini model that lists `thinking_cannot_be_disabled` | "cannot turn thinking off" |
+| A `reasoning_levels` declaration its worker would ignore or could not send | The boot fails with the inference backend library's refusal, naming the model, its backend and its SDK |
 | A reasoning setting on a Mistral structured output whose structure method is not `instructor/mistral_tools` | "cannot reason on a structured output" |
 | Both `reasoning_effort` and `reasoning_budget` set | `ValueError` / `LLMSettingValueError` (mutual exclusivity) |
 
@@ -466,15 +503,15 @@ All reasoning-related errors use `LLMCapabilityError` (`pipelex/cogt/exceptions.
 |------|---------|
 | `pipelex/cogt/llm/llm_job_components.py` | `ReasoningEffort` enum, `LLMJobParams` with mutual exclusivity validator |
 | `pipelex/cogt/llm/thinking_mode.py` | `ThinkingMode` enum |
-| `pipelex/cogt/llm/reasoning_config_base.py` | Shared helpers: `EffortToLevelMap`, `validate_effort_to_level_map()`, `get_reasoning_level_str()` |
+| `pipelex/cogt/llm/reasoning_config_base.py` | Shared helpers: `EffortToLevelMap`, `validate_effort_to_level_map()`, `get_reasoning_level_str()`, the reasoning scale, `clamp_reasoning_level()` and `resolve_reasoning_level_str()` |
 | `pipelex/cogt/llm/llm_setting.py` | `LLMSetting` with reasoning fields and `make_llm_job_params()` |
 | `pipelex/cogt/config_cogt.py` | `LLMConfig` with `get_reasoning_budget()` and effort-to-budget map validation |
 | `pipelex/cogt/llm/thinking_budget.py` | `fit_thinking_budget()`: the answer reserve and the model's budget bounds |
-| `pipelex/providers/openai/openai_config.py` | `OpenAIConfig` with `get_reasoning_level()` returning `ChatCompletionReasoningEffort \| None` |
+| `pipelex/providers/openai/openai_config.py` | `OpenAIConfig` with `default_reasoning_levels` and `get_reasoning_level()` returning `ChatCompletionReasoningEffort \| None` |
 | `pipelex/providers/anthropic/anthropic_config.py` | `AnthropicConfig` with `get_reasoning_level()` returning `AnthropicEffortLevel \| None` |
-| `pipelex/providers/google/google_config.py` | `GoogleConfig` with `get_reasoning_level()` returning `genai_types.ThinkingLevel \| None` |
+| `pipelex/providers/google/google_config.py` | `GoogleConfig` with `default_reasoning_levels` and `get_reasoning_level()` returning `genai_types.ThinkingLevel \| None` |
 | `pipelex/providers/mistral/mistral_config.py` | `MistralConfig` with `get_reasoning_level()` returning Mistral's `ReasoningEffort \| None` |
-| `pipelex/cogt/model_backends/model_spec.py` | `InferenceModelSpec.thinking_mode` field, and the `min_thinking_budget` and `max_thinking_budget` bounds read from its valued constraints |
+| `pipelex/cogt/model_backends/model_spec.py` | `InferenceModelSpec.thinking_mode` field, and the `min_thinking_budget` and `max_thinking_budget` bounds and the `reasoning_levels` read from its valued constraints |
 | `pipelex/providers/openai/openai_completions_llm_worker.py` | OpenAI Completions reasoning resolution |
 | `pipelex/providers/openai/openai_responses_llm_worker.py` | OpenAI Responses reasoning resolution |
 | `pipelex/providers/anthropic/anthropic_llm_worker.py` | Anthropic thinking params builder |

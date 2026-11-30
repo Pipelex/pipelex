@@ -6,7 +6,7 @@ from pipelex.cogt.exceptions import LLMCapabilityError
 from pipelex.cogt.llm.llm_job_components import LLMJobParams, ReasoningEffort
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.constraints import ListedConstraint
-from pipelex.providers.google.google_config import GoogleConfig
+from pipelex.providers.google.google_config import GoogleConfig, GoogleThinkingLevel
 from pipelex.providers.google.google_llm_worker import GoogleLLMWorker
 
 _GOOGLE_LEVEL_MAP: dict[str, str] = {
@@ -33,6 +33,7 @@ def _make_worker(
     mock_model = mocker.MagicMock()
     mock_model.thinking_mode = thinking_mode
     mock_model.desc = "test-model"
+    mock_model.reasoning_levels = None
     mock_model.listed_constraints = listed_constraints or []
     mock_model.min_thinking_budget = min_thinking_budget
     mock_model.max_thinking_budget = max_thinking_budget
@@ -42,7 +43,10 @@ def _make_worker(
 
 def _mock_config_for_adaptive(mocker: MockerFixture) -> None:
     """Mock get_config() to return a google_config with the effort_to_level_map."""
-    google_config = GoogleConfig(effort_to_level_map=_GOOGLE_LEVEL_MAP)
+    google_config = GoogleConfig(
+        effort_to_level_map=_GOOGLE_LEVEL_MAP,
+        default_reasoning_levels=[GoogleThinkingLevel.MINIMAL, GoogleThinkingLevel.LOW, GoogleThinkingLevel.MEDIUM, GoogleThinkingLevel.HIGH],
+    )
     mocker.patch(
         "pipelex.providers.google.google_llm_worker.get_config",
         return_value=mocker.MagicMock(
@@ -77,7 +81,10 @@ class TestGoogleReasoning:
     ):
         """MANUAL mode maps each non-NONE ReasoningEffort to the correct thinking_budget, keyed by the worker-owned family."""
         worker = _make_worker(mocker, thinking_mode=ThinkingMode.MANUAL)
-        google_config = GoogleConfig(effort_to_level_map=_GOOGLE_LEVEL_MAP)
+        google_config = GoogleConfig(
+            effort_to_level_map=_GOOGLE_LEVEL_MAP,
+            default_reasoning_levels=[GoogleThinkingLevel.MINIMAL, GoogleThinkingLevel.LOW, GoogleThinkingLevel.MEDIUM, GoogleThinkingLevel.HIGH],
+        )
         budget_mock = mocker.MagicMock(return_value=expected_budget)
         mocker.patch(
             "pipelex.providers.google.google_llm_worker.get_config",
@@ -124,7 +131,10 @@ class TestGoogleReasoning:
     def test_manual_mode_effort_none_disables_thinking(self, mocker: MockerFixture):
         """MANUAL mode with NONE effort disables thinking with budget=0 via config-driven gate."""
         worker = _make_worker(mocker, thinking_mode=ThinkingMode.MANUAL)
-        google_config = GoogleConfig(effort_to_level_map=_GOOGLE_LEVEL_MAP)
+        google_config = GoogleConfig(
+            effort_to_level_map=_GOOGLE_LEVEL_MAP,
+            default_reasoning_levels=[GoogleThinkingLevel.MINIMAL, GoogleThinkingLevel.LOW, GoogleThinkingLevel.MEDIUM, GoogleThinkingLevel.HIGH],
+        )
         mocker.patch(
             "pipelex.providers.google.google_llm_worker.get_config",
             return_value=mocker.MagicMock(
@@ -214,7 +224,10 @@ class TestGoogleReasoning:
     def test_effort_budget_capped_by_max_tokens(self, mocker: MockerFixture):
         """Effort-resolved budget is capped to leave a quarter of max_tokens for the answer when max_tokens is small."""
         worker = _make_worker(mocker, thinking_mode=ThinkingMode.MANUAL)
-        google_config = GoogleConfig(effort_to_level_map=_GOOGLE_LEVEL_MAP)
+        google_config = GoogleConfig(
+            effort_to_level_map=_GOOGLE_LEVEL_MAP,
+            default_reasoning_levels=[GoogleThinkingLevel.MINIMAL, GoogleThinkingLevel.LOW, GoogleThinkingLevel.MEDIUM, GoogleThinkingLevel.HIGH],
+        )
         mocker.patch(
             "pipelex.providers.google.google_llm_worker.get_config",
             return_value=mocker.MagicMock(
@@ -265,7 +278,10 @@ class TestGoogleReasoning:
     def test_effort_budget_without_max_tokens_is_cut_to_the_model_maximum(self, mocker: MockerFixture):
         """`max` effort's 65,536 is beyond every Gemini 2.5 model, so a model's declared maximum applies when no max_tokens is set."""
         worker = _make_worker(mocker, thinking_mode=ThinkingMode.MANUAL, min_thinking_budget=128, max_thinking_budget=32768)
-        google_config = GoogleConfig(effort_to_level_map=_GOOGLE_LEVEL_MAP)
+        google_config = GoogleConfig(
+            effort_to_level_map=_GOOGLE_LEVEL_MAP,
+            default_reasoning_levels=[GoogleThinkingLevel.MINIMAL, GoogleThinkingLevel.LOW, GoogleThinkingLevel.MEDIUM, GoogleThinkingLevel.HIGH],
+        )
         mocker.patch(
             "pipelex.providers.google.google_llm_worker.get_config",
             return_value=mocker.MagicMock(
