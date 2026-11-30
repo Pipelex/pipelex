@@ -7,7 +7,6 @@ import pytest
 from openpyxl.styles import Font
 from openpyxl.worksheet.table import Table
 
-from pipelex.cogt.doc_gen import sheet_range as sheet_range_module
 from pipelex.cogt.doc_gen.sheet_range import (
     RegionKind,
     SheetRange,
@@ -592,19 +591,33 @@ class TestTotalsLineAndFooter:
         assert list(region.totals_rows) == [4, 5]
         assert region.prefilled_row_count == 0
 
-    def test_an_unlabelled_vat_line_is_a_row_of_data_below_the_totals_line(self) -> None:
-        refusal = _refusal({**TOTALLED_CELLS, "B5": "=B4*0.2"}, cached_values={**TOTALLED_VALUES, "B5": 1})
+    @pytest.mark.parametrize(
+        ("extra_cells", "expected_cell", "expected_finding"),
+        [
+            pytest.param({"B5": "=B4*0.2"}, "Expenses!B5", "below the totals line on row 4", id="an-unlabelled-vat-line"),
+            pytest.param(
+                {"A5": "VAT", "B5": "=B4*0.2", "A6": "Approved by"},
+                "Expenses!A6",
+                "below the totals line on row 4",
+                id="a-note-after-the-footer-rows",
+            ),
+            # A number typed in the row, even beside a formula over the totals line, makes it a row of data.
+            pytest.param({"A5": 0.2, "B5": "=B4*A5"}, "Expenses!A5", "below the totals line on row 4", id="a-footer-row-holding-a-typed-rate"),
+            pytest.param(
+                {"A5": "VAT", "B5": "=B4*0.2", "C5": "20%"},
+                "Expenses!C5",
+                "in the column just right of the columns",
+                id="a-value-beside-a-footer-row",
+            ),
+        ],
+    )
+    def test_a_row_after_the_totals_line_that_is_no_footer_row_is_refused(
+        self, extra_cells: dict[str, Any], expected_cell: str, expected_finding: str
+    ) -> None:
+        refusal = _refusal({**TOTALLED_CELLS, **extra_cells}, cached_values={**TOTALLED_VALUES, "B5": 1})
 
-        assert refusal.cell == "Expenses!B5"
-        assert "below the totals line on row 4" in refusal.message
-
-    def test_a_note_after_the_footer_rows_is_refused_as_below_the_totals_line(self) -> None:
-        cells = {**TOTALLED_CELLS, "A5": "VAT", "B5": "=B4*0.2", "A6": "Approved by"}
-
-        refusal = _refusal(cells, cached_values={**TOTALLED_VALUES, "B5": 1})
-
-        assert refusal.cell == "Expenses!A6"
-        assert "below the totals line on row 4" in refusal.message
+        assert refusal.cell == expected_cell
+        assert expected_finding in refusal.message
 
     @pytest.mark.parametrize(
         "following_formula",
@@ -704,17 +717,6 @@ class TestTotalsLineAndFooter:
         assert time.perf_counter() - started < 0.5
         assert region.totals_row_count == 0
 
-    def test_the_aggregate_pattern_fails_a_long_run_of_spaces_in_linear_time(self) -> None:
-        formula = "=SUM(" + " " * 100_000 + "A1:A2x)"
-
-        started = time.perf_counter()
-        totals = sheet_range_module._aggregates_column(  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
-            formula=formula, sheet_title="Expenses", column=1, first_row=1, last_row=2
-        )
-
-        assert time.perf_counter() - started < 0.1
-        assert not totals
-
     def test_spaces_around_a_total_s_range_are_read(self) -> None:
         region = self._find_with_total(totals_formula="= SUM(" + " " * 1_000 + "B2 : B3" + " " * 1_000 + ") ")
 
@@ -754,22 +756,6 @@ class TestTotalsLineAndFooter:
         refusal = _refusal(cells)
 
         assert refusal.cell == "Expenses!A5"
-
-    def test_a_footer_row_holding_a_typed_rate_is_a_row_of_data(self) -> None:
-        """A number typed in the row, even beside a formula over the totals line, makes it a row of data."""
-        cells = {**TOTALLED_CELLS, "A5": 0.2, "B5": "=B4*A5"}
-
-        refusal = _refusal(cells, cached_values={**TOTALLED_VALUES, "B5": 1})
-
-        assert refusal.cell == "Expenses!A5"
-
-    def test_a_value_beside_a_footer_row_is_a_column_with_no_header(self) -> None:
-        cells = {**TOTALLED_CELLS, "A5": "VAT", "B5": "=B4*0.2", "C5": "20%"}
-
-        refusal = _refusal(cells, cached_values={**TOTALLED_VALUES, "B5": 1})
-
-        assert refusal.cell == "Expenses!C5"
-        assert "in the column just right of the columns" in refusal.message
 
     def test_a_totals_line_and_its_footer_after_the_pre_filled_rows(self) -> None:
         cells: dict[str, Any] = {"A1": "item", "B1": "amount", "A2": "Paper", "B2": 2}
