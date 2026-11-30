@@ -68,9 +68,10 @@ async def load_bytes_and_mime_type_from_any_uri(
         uri: A URI string (http(s)://, a local path, a data: URL, or pipelex-storage://)
         storage_provider: The storage provider that resolves pipelex-storage:// URIs.
             Required when the URI is a pipelex-storage:// URI.
-        max_bytes: The most bytes the caller reads, or ``None`` for no cap of its own. A stored object, a local file or
-            a data URL past it is refused by its size before it is read; an http(s) URL's body is fetched under it when
-            it is smaller than ``runtime.network.max_fetch_bytes``, and under that cap alone otherwise.
+        max_bytes: The most bytes the caller reads, or ``None`` for no cap of its own. A local file or a data URL past
+            it is refused by its size before it is read, and a stored object as far as its provider allows
+            (`StorageProviderAbstract.load_with_metadata_capped`); an http(s) URL's body is fetched under it when it is
+            smaller than ``runtime.network.max_fetch_bytes``, and under that cap alone otherwise.
         input_name: The input whose value the URI is, when the caller knows it, which a refusal names.
 
     Raises:
@@ -84,9 +85,9 @@ async def load_bytes_and_mime_type_from_any_uri(
     declared_mime_type: str | None
     resolved_uri = resolve_uri(uri)
     if max_bytes is not None:
-        size = await _size_without_reading(uri=uri, resolved_uri=resolved_uri, storage_provider=storage_provider)
+        size = await _size_without_reading(resolved_uri=resolved_uri)
         if size is not None and size > max_bytes:
-            raise _too_large_error(size=size, max_bytes=max_bytes, input_name=input_name, was_read=False)
+            raise _too_large_error(size=size, max_bytes=max_bytes, input_name=input_name)
     match resolved_uri:
         case ResolvedBase64DataUrl():
             raw_bytes = base64.b64decode(resolved_uri.base64_data)
@@ -99,11 +100,18 @@ async def load_bytes_and_mime_type_from_any_uri(
             declared_mime_type = None
         case ResolvedPipelexStorage():
             storage = _required_storage(uri=uri, storage_provider=storage_provider)
-            raw_bytes, declared_mime_type = await storage.load_with_metadata(uri=resolved_uri.storage_uri)
-    # The size read beforehand is what the storage or the file system reported, and a file can grow, or a storage
-    # plugin report less than it serves, between that reading and the read: the cap holds for what was read.
+            if max_bytes is None:
+                raw_bytes, declared_mime_type = await storage.load_with_metadata(uri=resolved_uri.storage_uri)
+            else:
+                # The provider bounds the read as far as it can: sized unread, read to the cap, or read whole once.
+                capped = await storage.load_with_metadata_capped(uri=resolved_uri.storage_uri, max_bytes=max_bytes)
+                if capped.stored is None:
+                    raise _too_large_error(size=capped.size, max_bytes=max_bytes, input_name=input_name, is_size_exact=capped.is_size_exact)
+                raw_bytes, declared_mime_type = capped.stored
+    # The size read beforehand is what the file system reported, and a file can grow between that reading and the
+    # read: the cap holds for what was read.
     if max_bytes is not None and len(raw_bytes) > max_bytes:
-        raise _too_large_error(size=len(raw_bytes), max_bytes=max_bytes, input_name=input_name, was_read=True)
+        raise _too_large_error(size=len(raw_bytes), max_bytes=max_bytes, input_name=input_name)
     mime_type = base_mime_type(mime_type=declared_mime_type) if declared_mime_type else None
     return UriBytes(data=raw_bytes, mime_type=mime_type or None)
 
@@ -143,27 +151,28 @@ def _required_storage(*, uri: str, storage_provider: StorageProviderAbstract | N
     return storage_provider
 
 
-def _too_large_error(*, size: int, max_bytes: int, input_name: str | None, was_read: bool) -> UriContentTooLargeError:
-    """The refusal of a file past its reader's cap, found by its size before the read or by its length after it."""
+def _too_large_error(*, size: int, max_bytes: int, input_name: str | None, is_size_exact: bool = True) -> UriContentTooLargeError:
+    """The refusal of a file past its reader's cap, found by its size before the read, or by its length once read.
+
+    ``is_size_exact`` is false when the read stopped one byte past the cap, so only a lower bound of the size is known.
+    """
     described_input = f"The input '{input_name}'" if input_name is not None else "The file"
-    consequence = "it was read and dropped" if was_read else "it was not read"
-    msg = f"{described_input} is {size:,} bytes, past the {max_bytes:,} bytes its reader takes: {consequence}."
+    described_size = f"{size:,} bytes" if is_size_exact else f"more than {max_bytes:,} bytes"
+    msg = f"{described_input} is {described_size}, past the {max_bytes:,} bytes its reader takes."
     return UriContentTooLargeError(msg, limit=max_bytes, size=size, input_name=input_name)
 
 
-async def _size_without_reading(*, uri: str, resolved_uri: ResolvedUri, storage_provider: StorageProviderAbstract | None) -> int | None:
+async def _size_without_reading(*, resolved_uri: ResolvedUri) -> int | None:
     """The size in bytes of what a URI points at, read without its bytes, or ``None`` when only the read can tell.
 
     A data URL's size is its decoded length, which its base64 text tells exactly. An http(s) body is bounded by the
-    fetch as it streams, and a local file the file system cannot size is left to the load, which says why it cannot be read.
-
-    Raises:
-        StorageNotConfiguredError: The URI is a storage URI and no storage provider is given.
-        StorageFileNotFoundError: The storage provider holds nothing under the URI.
+    fetch as it streams, a stored object by its provider as it is read, and a local file the file system cannot size is
+    left to the load, which says why it cannot be read.
     """
     match resolved_uri:
         case ResolvedPipelexStorage():
-            return await _required_storage(uri=uri, storage_provider=storage_provider).load_size(resolved_uri.storage_uri)
+            # The provider bounds its own read, as far as it can (`StorageProviderAbstract.load_with_metadata_capped`).
+            return None
         case ResolvedLocalPath():
             try:
                 return (await asyncio.to_thread(Path(resolved_uri.path).stat)).st_size

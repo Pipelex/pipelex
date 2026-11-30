@@ -272,9 +272,10 @@ class TestTypesafeJudgmentWorker:
         worker = TypesafeJudgmentWorker(sdk_instance=cast("AsyncTypeSafeClient", client), inference_model=_model(inputs=["text", "images"]))
 
         with pytest.raises(TypesafeImageUnsupportedError) as exc_info:
-            await worker.judge(_job_with_files(text="[Image 1]", images=[PromptImageBase64(base64_data="abcde")]))
+            await worker.judge(_job_with_files(text="[Image 1]", images=[PromptImageBase64(base64_data="abcde", input_name="photo")]))
 
         assert exc_info.value.resolve_error_code() == CoreCode.INPUT_FILE_UNREADABLE
+        assert "'photo'" in str(exc_info.value.to_problem(view=ProblemView.CALLER).detail), "An image held as base64 names its input too"
         assert "[Image 1]" in str(exc_info.value)
         assert isinstance(exc_info.value.__cause__, binascii.Error)
         client.system_one.assert_not_called()

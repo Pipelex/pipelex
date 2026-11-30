@@ -37,6 +37,7 @@ class PipelexErrorCode(StrEnum):
     RUN_ALREADY_EXISTS = "pipelex.run.already_exists"
     RUN_GRAPH_INCOMPLETE = "pipelex.run.graph_incomplete"
     REQUEST_DEPENDENCY_KEY_MISMATCH = "pipelex.request.dependency_key_mismatch"
+    INPUT_IMAGE_DIMENSIONS_UNSUPPORTED = "pipelex.input.image_dimensions_unsupported"
     STORAGE_URI_INVALID = "pipelex.storage.uri_invalid"
     STORAGE_NOT_FOUND = "pipelex.storage.not_found"
     STORAGE_OBJECT_MISSING = "pipelex.storage.object_missing"
@@ -403,6 +404,30 @@ class RequestDependencyKeyMismatchParams(PipelexErrorParams):
 
     key: str
     address: str
+
+
+class InputImageDimensionsUnsupportedParams(PipelexErrorParams):
+    """The parameters of `pipelex.input.image_dimensions_unsupported`.
+
+    An input image's dimensions are outside what the model reads.
+
+    Attributes:
+        input: The input the image came from.
+        model: The model the image would be sent to.
+        width: The image's width, in pixels.
+        height: The image's height, in pixels.
+        min_side: The fewest pixels the model reads on each side.
+        max_side: The most pixels the model reads on each side.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.INPUT_IMAGE_DIMENSIONS_UNSUPPORTED
+
+    input: str
+    model: str
+    width: int
+    height: int
+    min_side: int
+    max_side: int
 
 
 class StorageUriInvalidParams(PipelexErrorParams):
@@ -1118,6 +1143,7 @@ PIPELEX_ERROR_PARAMS: dict[PipelexErrorCode, type[PipelexErrorParams]] = {
     PipelexErrorCode.RUN_ALREADY_EXISTS: RunAlreadyExistsParams,
     PipelexErrorCode.RUN_GRAPH_INCOMPLETE: RunGraphIncompleteParams,
     PipelexErrorCode.REQUEST_DEPENDENCY_KEY_MISMATCH: RequestDependencyKeyMismatchParams,
+    PipelexErrorCode.INPUT_IMAGE_DIMENSIONS_UNSUPPORTED: InputImageDimensionsUnsupportedParams,
     PipelexErrorCode.STORAGE_URI_INVALID: StorageUriInvalidParams,
     PipelexErrorCode.STORAGE_NOT_FOUND: StorageNotFoundParams,
     PipelexErrorCode.STORAGE_OBJECT_MISSING: StorageObjectMissingParams,
@@ -1432,6 +1458,25 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         actor_step_detail="Key the dependency by '{address}', the address its manifest declares, then send the request again.",
         other_step="change_input",
         other_step_detail="Pass this to the caller, who must key the dependency '{key}' by '{address}'.",
+    ),
+    PipelexErrorCode.INPUT_IMAGE_DIMENSIONS_UNSUPPORTED: PipelexErrorEntry(
+        title="An input image's dimensions are outside what the model reads",
+        domain="input",
+        retry="no",
+        status=422,
+        detail=(
+            "The model '{model}' reads images of {min_side} to {max_side} pixels a side, and the image of the input '{input}' is "
+            "{width}\u00d7{height} pixels."
+        ),
+        actor_step="change_input",
+        actor_step_detail=(
+            "Resize the image of the input '{input}' so each side is between {min_side} and {max_side} pixels, or give it to a model that reads "
+            "it, then send the request again."
+        ),
+        other_step="change_input",
+        other_step_detail=(
+            "Pass this to the caller, who must resize the image of the input '{input}' to between {min_side} and {max_side} pixels a side."
+        ),
     ),
     PipelexErrorCode.STORAGE_URI_INVALID: PipelexErrorEntry(
         title="The storage address is malformed",

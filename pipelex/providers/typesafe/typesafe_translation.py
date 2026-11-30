@@ -86,6 +86,7 @@ from pipelex.cogt.judgment.judgment_models import (
     YesNoAnswer,
     YesNoQuestion,
 )
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.providers.typesafe.typesafe_exceptions import (
     TypesafeImageUnsupportedError,
     TypesafeJudgmentResponseError,
@@ -143,8 +144,6 @@ class TypesafeImageUnreadableReason(StrEnum):
 
     # The file does not decode: truncated, damaged, or not the format its signature claims.
     UNDECODABLE = "undecodable"
-    # The image decodes, and is smaller on one side than the smallest image Jev reads.
-    TOO_SMALL = "too_small"
 
 
 class TypesafeImageFile(BaseModel):
@@ -338,21 +337,20 @@ def _check_image_format_and_size(
             error_code=CoreCode.INPUT_FILE_TYPE_UNSUPPORTED,
             remedy="Convert the image to a still PNG or JPEG.",
         ).with_params(**input_param, format="apng" if is_animated else (image_format or "unknown").lower(), model=model_name)
-    if min(width, height) < TYPESAFE_IMAGE_MIN_SIDE_PX:
-        msg = (
-            f"Judgment image {image_token} is {width}×{height} px, smaller than the {TYPESAFE_IMAGE_MIN_SIDE_PX} px per side "
-            "that TypeSafe Jev reads at the least"
+    if min(width, height) < TYPESAFE_IMAGE_MIN_SIDE_PX or max(width, height) > TYPESAFE_IMAGE_MAX_SIDE_PX:
+        bound = (
+            f"smaller than the {TYPESAFE_IMAGE_MIN_SIDE_PX} px per side that TypeSafe Jev reads at the least"
+            if min(width, height) < TYPESAFE_IMAGE_MIN_SIDE_PX
+            else f"larger than the {TYPESAFE_IMAGE_MAX_SIDE_PX} px per side that TypeSafe Jev reads at the most"
         )
-        raise _image_refusal(msg=msg, error_code=CoreCode.INPUT_FILE_UNREADABLE, remedy=_resize_remedy()).with_params(
-            **input_param, file_type=_IMAGE_FILE_TYPE, reason=TypesafeImageUnreadableReason.TOO_SMALL
-        )
-    if max(width, height) > TYPESAFE_IMAGE_MAX_SIDE_PX:
-        msg = (
-            f"Judgment image {image_token} is {width}×{height} px, larger than the {TYPESAFE_IMAGE_MAX_SIDE_PX} px per side "
-            "that TypeSafe Jev reads at the most"
-        )
-        raise _image_refusal(msg=msg, error_code=CoreCode.INPUT_TOO_LARGE, remedy=_resize_remedy()).with_params(
-            **input_param, limit=TYPESAFE_IMAGE_MAX_SIDE_PX, size=max(width, height)
+        msg = f"Judgment image {image_token} is {width}×{height} px, {bound}"
+        raise _image_refusal(msg=msg, error_code=PipelexErrorCode.INPUT_IMAGE_DIMENSIONS_UNSUPPORTED, remedy=_resize_remedy()).with_params(
+            **input_param,
+            model=model_name,
+            width=width,
+            height=height,
+            min_side=TYPESAFE_IMAGE_MIN_SIDE_PX,
+            max_side=TYPESAFE_IMAGE_MAX_SIDE_PX,
         )
 
 
@@ -381,7 +379,7 @@ def _resize_remedy() -> str:
     )
 
 
-def _image_refusal(*, msg: str, error_code: CoreCode, remedy: str) -> TypesafeImageUnsupportedError:
+def _image_refusal(*, msg: str, error_code: CoreCode | PipelexErrorCode, remedy: str) -> TypesafeImageUnsupportedError:
     return TypesafeImageUnsupportedError(
         msg,
         error_category=InferenceErrorCategory.CONTENT,

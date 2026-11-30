@@ -6524,6 +6524,10 @@ rationale = "Keyed accessor by the uri; single operand, as load_head."
 param = "uri"
 rationale = "Parses/reads the uri; single operand."
 
+["pipelex/tools/storage/storage_provider_abstract.py::StorageProviderAbstract.load_with_metadata_capped"]
+param = "uri"
+rationale = "The URI is the object read, as for load, load_head and load_size beside it."
+
 ["pipelex/tools/storage/storage_provider_abstract.py::StorageProviderAbstract.public_url"]
 param = "uri"
 rationale = "Keyed accessor by the uri; single operand."

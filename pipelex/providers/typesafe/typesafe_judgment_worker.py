@@ -8,7 +8,7 @@ from typing_extensions import override
 
 from pipelex import log
 from pipelex.cogt.exceptions import JudgmentCapabilityError
-from pipelex.cogt.image.prompt_image import PromptImage, PromptImageUri
+from pipelex.cogt.image.prompt_image import PromptImage
 from pipelex.cogt.image.prompt_image_utils import load_prompt_image_bytes
 from pipelex.cogt.inference.error_classification import extract_typesafe_metadata
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily
@@ -215,7 +215,7 @@ async def _load_image_file(*, image_number: int, prompt_image: PromptImage) -> T
     A file past the limit is refused as the translation refuses an image read whole past it, naming the image by
     its token. A fetch the runtime's own cap stopped, below this one, keeps its refusal, whose advice is the cap's.
     """
-    input_name = prompt_image.input_name if isinstance(prompt_image, PromptImageUri) else None
+    input_name = prompt_image.input_name
     try:
         image_bytes = await load_prompt_image_bytes(prompt_image=prompt_image, max_bytes=TYPESAFE_IMAGE_MAX_BYTES)
     except UriContentTooLargeError as exc:

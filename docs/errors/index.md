@@ -67,6 +67,14 @@ Refusals of a request's shape that name a fact no core code carries.
 |---|---|---|---|---|
 | [`pipelex.request.dependency_key_mismatch`](pipelex/request/dependency_key_mismatch.md) | A dependency is keyed by another address than its manifest declares | `input` | `no` | `422` |
 
+## pipelex.input { #pipelex-input }
+
+Refusals of a run's input that name a fact no core code carries.
+
+| Code | Title | Domain | Retry | Status |
+|---|---|---|---|---|
+| [`pipelex.input.image_dimensions_unsupported`](pipelex/input/image_dimensions_unsupported.md) | An input image's dimensions are outside what the model reads | `input` | `no` | `422` |
+
 ## pipelex.storage { #pipelex-storage }
 
 Pipelex's storage addresses and uploads.

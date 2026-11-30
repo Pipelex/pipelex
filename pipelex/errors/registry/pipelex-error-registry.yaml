@@ -29,6 +29,7 @@ families:
   - {family: pipelex.catalog, description: "Saved methods in an organization's catalog."}
   - {family: pipelex.run, description: "Pipelex's extensions to runs."}
   - {family: pipelex.request, description: "Refusals of a request's shape that name a fact no core code carries."}
+  - {family: pipelex.input, description: "Refusals of a run's input that name a fact no core code carries."}
   - {family: pipelex.storage, description: "Pipelex's storage addresses and uploads."}
   - {family: pipelex.security, description: "Pipelex's own refusals made for safety, each recorded as a security event."}
   - {family: pipelex.config, description: "The runtime's own configuration."}
@@ -373,6 +374,30 @@ codes:
       address: {type: identifier, description: "The full address the dependency's manifest declares, its repository address followed by its package name, which its key must be."}
     meaning: "A request ships each package its method calls by address in `dependencies`, keyed by the package's full address: the address its `METHODS.toml` declares, followed by a slash and the package's name. This dependency is keyed by another address, such as its repository address alone, so the method's calls cannot reach it."
     what_to_do: "Key the dependency by `params.address`, the full address its manifest declares, as the method's calls name it."
+
+  # --- pipelex.input. ---------------------------------------------------------------------
+
+  - code: pipelex.input.image_dimensions_unsupported
+    title: "An input image's dimensions are outside what the model reads"
+    domain: input
+    retry: "no"
+    raised_as: problem
+    status: 422
+    detail: "The model '{model}' reads images of {min_side} to {max_side} pixels a side, and the image of the input '{input}' is {width}×{height} pixels."
+    steps:
+      actor: {kind: change_input, detail: "Resize the image of the input '{input}' so each side is between {min_side} and {max_side} pixels, or give it to a model that reads it, then send the request again."}
+      other: {kind: change_input, detail: "Pass this to the caller, who must resize the image of the input '{input}' to between {min_side} and {max_side} pixels a side."}
+    params:
+      input: {type: identifier, description: "The input the image came from."}
+      model: {type: identifier, description: "The model the image would be sent to."}
+      width: {type: integer, description: "The image's width, in pixels."}
+      height: {type: integer, description: "The image's height, in pixels."}
+      min_side: {type: integer, description: "The fewest pixels the model reads on each side."}
+      max_side: {type: integer, description: "The most pixels the model reads on each side."}
+    meaning: "The model reads images whose sides lie between two bounds, and refuses one outside them rather than resizing it, as TypeSafe's Jev models do; the image is refused before any request is sent, so nothing is spent."
+    what_to_do: "Resize the image so each side lies between `params.min_side` and `params.max_side` pixels, or send it to a model that reads images of its size, then run the method again."
+    see:
+      - {title: "Judgment", href: "features/judgment.md"}
 
   # --- pipelex.storage. -------------------------------------------------------------------
 

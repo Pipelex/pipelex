@@ -66,7 +66,7 @@ async def read_template_input(
             input_file.url, storage_provider=storage_provider, max_bytes=max_bytes, input_name=input_file.input_name
         )
     except UriContentTooLargeError as exc:
-        msg = f"The input '{input_file.input_name}' is {exc.size} bytes, past the {max_bytes} bytes a template is read up to: it was not read."
+        msg = f"The input '{input_file.input_name}' is {exc.size} bytes, past the {max_bytes} bytes a template is read up to."
         raise DocGenTemplateInputTooLargeError(msg, input_name=input_file.input_name, limit=max_bytes, size=exc.size) from exc
     check_template_input_format(
         data=loaded.data,

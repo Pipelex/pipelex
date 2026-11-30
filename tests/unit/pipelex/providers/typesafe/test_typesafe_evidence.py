@@ -12,6 +12,7 @@ from typesafe_sdk import Question as TypesafeQuestion
 from pipelex.cogt.exceptions import InferenceErrorCategory
 from pipelex.cogt.inference.error_classification import UserActionKind
 from pipelex.errors.problem import ProblemView
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.providers.typesafe.typesafe_exceptions import TypesafeImageUnsupportedError
 from pipelex.providers.typesafe.typesafe_translation import (
     TYPESAFE_DANGER_ZONE_IMAGES_HEADER,
@@ -198,13 +199,13 @@ class TestTypesafeEvidence:
             ),
             pytest.param(
                 encode_test_image(width=TYPESAFE_IMAGE_MIN_SIDE_PX - 1, height=400),
-                CoreCode.INPUT_FILE_UNREADABLE,
+                PipelexErrorCode.INPUT_IMAGE_DIMENSIONS_UNSUPPORTED,
                 f"{TYPESAFE_IMAGE_MIN_SIDE_PX}",
                 id="one_pixel_too_narrow",
             ),
             pytest.param(
                 encode_test_image(width=400, height=TYPESAFE_IMAGE_MAX_SIDE_PX + 1),
-                CoreCode.INPUT_TOO_LARGE,
+                PipelexErrorCode.INPUT_IMAGE_DIMENSIONS_UNSUPPORTED,
                 f"{TYPESAFE_IMAGE_MAX_SIDE_PX}",
                 id="one_pixel_too_tall",
             ),
@@ -240,12 +241,18 @@ class TestTypesafeEvidence:
         [
             pytest.param(
                 encode_test_image(width=400, height=TYPESAFE_IMAGE_MAX_SIDE_PX + 1),
-                f"The input 'photo' reaches {TYPESAFE_IMAGE_MAX_SIDE_PX + 1}, past the limit of {TYPESAFE_IMAGE_MAX_SIDE_PX}.",
+                (
+                    f"The model '{MODEL_NAME}' reads images of {TYPESAFE_IMAGE_MIN_SIDE_PX} to {TYPESAFE_IMAGE_MAX_SIDE_PX} pixels a side, "
+                    f"and the image of the input 'photo' is 400×{TYPESAFE_IMAGE_MAX_SIDE_PX + 1} pixels."
+                ),
                 id="too_tall",
             ),
             pytest.param(
                 encode_test_image(width=100, height=400),
-                "The file of the input 'photo' cannot be read as 'image' (reason: too_small).",
+                (
+                    f"The model '{MODEL_NAME}' reads images of {TYPESAFE_IMAGE_MIN_SIDE_PX} to {TYPESAFE_IMAGE_MAX_SIDE_PX} pixels a side, "
+                    "and the image of the input 'photo' is 100×400 pixels."
+                ),
                 id="too_narrow",
             ),
             pytest.param(

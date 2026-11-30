@@ -112,6 +112,27 @@ class TestPromptAssembly:
         assert isinstance(document, PromptDocumentUri)
         assert document.mime_type == "application/pdf"
 
+    async def test_an_image_a_filter_registers_names_the_input_it_came_from(self) -> None:
+        """A `with_images` filter over an input registers its images under that input's name, as a refusal of one names it."""
+        content = UserPromptContent(template=_template("Read: {{ page | with_images }}"))
+
+        assembled = await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
+
+        (image,) = assembled.images
+        assert isinstance(image, PromptImageUri)
+        assert image.uri == _PAGE_VIEW
+        assert image.input_name == "page"
+
+    async def test_an_image_a_filter_registers_from_a_field_names_no_input(self) -> None:
+        """A field of an input is held under no name of the template's context, so its images name no input."""
+        content = UserPromptContent(template=_template("Read: {{ page.text_and_images | with_images }} {{ page.page_view | with_images }}"))
+
+        assembled = await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
+
+        (image,) = assembled.images
+        assert isinstance(image, PromptImageUri)
+        assert image.input_name is None
+
     async def test_a_text_only_prompt_has_no_files(self) -> None:
         assembled = await assemble_user_prompt(
             prompt_content=UserPromptContent(template=_template("Note: $note")),

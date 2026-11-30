@@ -124,3 +124,35 @@ class TestImageRegistry:
             registry.register_image(MockImageContent(url=url))
 
         assert len(registry.images) == expected_count, f"Failed for {topic}"
+
+    def test_an_image_registered_within_a_block_records_the_input_it_came_from(self) -> None:
+        registry = ImageRegistry()
+
+        with registry.registering_from(input_name="photo"):
+            index = registry.register_image(MockImageContent(url="https://example.com/a.png"))
+        outside_index = registry.register_image(MockImageContent(url="https://example.com/b.png"))
+
+        assert registry.input_name_of(index=index) == "photo"
+        assert registry.input_name_of(index=outside_index) is None
+
+    def test_an_image_registered_again_keeps_the_first_input(self) -> None:
+        registry = ImageRegistry()
+
+        with registry.registering_from(input_name="photo"):
+            index = registry.register_image(MockImageContent(url="https://example.com/a.png"))
+        with registry.registering_from(input_name="album"):
+            again = registry.register_image(MockImageContent(url="https://example.com/a.png"))
+
+        assert again == index
+        assert registry.input_name_of(index=index) == "photo"
+
+    def test_a_nested_block_restores_the_outer_input(self) -> None:
+        registry = ImageRegistry()
+
+        with registry.registering_from(input_name="report"):
+            with registry.registering_from(input_name=None):
+                unnamed = registry.register_image(MockImageContent(url="https://example.com/a.png"))
+            named = registry.register_image(MockImageContent(url="https://example.com/b.png"))
+
+        assert registry.input_name_of(index=unnamed) is None
+        assert registry.input_name_of(index=named) == "report"
