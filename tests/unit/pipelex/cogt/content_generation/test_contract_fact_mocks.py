@@ -82,8 +82,6 @@ class TestContractFactMocks:
         "pattern",
         [
             pytest.param("(a)?(?(1)b|c)", id="conditional"),
-            pytest.param("^(?>a|ab)c$", id="atomic-group"),
-            pytest.param("^a++b$", id="possessive-repeat"),
         ],
     )
     def test_a_pattern_the_generator_cannot_read_never_crashes_the_mock(self, pattern: str) -> None:

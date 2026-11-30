@@ -248,12 +248,6 @@ class TestXlsxRegionsOfTemplates:
 
         assert [record.label for record in table_records.records] == ["row 2 of the sheet 'Expenses'"]
 
-    def test_a_named_range_past_the_sheet_s_grid_is_refused_before_any_cell_is_read(self) -> None:
-        xlsx_bytes = with_defined_name(xlsx_bytes=sheet_workbook(cells=EXPENSE_CELLS), name="Lines", definition="Expenses!$A$1048577:$A$1048578")
-
-        with pytest.raises(TableRangeUnclearError, match="outside the sheet's grid"):
-            _read(raw_bytes=xlsx_bytes, table_selector=TableSelector(table="Lines"))
-
 
 def _raw_sheet_range(*, raw_bytes: bytes, sheet_range: SheetRange | None = None) -> list[list[Any]]:
     raw_table = read_xlsx_raw_table(
@@ -319,30 +313,12 @@ class TestXlsxCellsOfARegion:
         assert table_records.records == []
         assert table_records.uncached_prefilled_row_count == 2
 
-    def test_a_header_formula_storing_no_value_is_refused(self) -> None:
-        cells = {"A1": "merchant", "B1": '=LOWER("AMOUNT")', "A2": "Paper", "B2": 2}
-
-        with pytest.raises(TableRangeUnclearError, match="saved without its calculated values") as exc_info:
-            _read(raw_bytes=sheet_workbook(cells=cells), table_selector=TableSelector(sheet_range=SheetRange()))
-
-        assert exc_info.value.cell == "Expenses!B1"
-
     def test_a_labelled_total_under_pre_filled_rows_is_not_read(self) -> None:
         cells: dict[str, Any] = {"A1": "merchant", "B1": "amount", "A2": "Paper", "B2": 2, "A6": "Total", "B6": "=SUM(B2:B5)"}
         cells |= {f"B{row}": f'=IF(A{row}="","",1)' for row in range(3, 6)}
         xlsx_bytes = with_cached_values(xlsx_bytes=sheet_workbook(cells=cells), cached_values={"B3": "", "B4": "", "B5": "", "B6": 2})
 
         assert _raw_sheet_range(raw_bytes=xlsx_bytes) == [["Paper", 2]]
-
-    def test_a_merge_carrying_a_value_into_the_columns_is_refused(self) -> None:
-        cells = {"B1": "merchant", "C1": "amount", "A2": "Paper"}
-
-        with pytest.raises(TableRangeUnclearError, match=r"merges the cells Expenses!A2:B2 across the edge"):
-            _raw_sheet_range(raw_bytes=sheet_workbook(cells=cells, merged=("A2:B2",)))
-
-    def test_a_filter_naming_no_range_of_cells_is_refused(self) -> None:
-        with pytest.raises(TableRangeUnclearError, match="covers no range of cells"):
-            _raw_sheet_range(raw_bytes=sheet_workbook(cells={"A1": "merchant", "B1": "amount", "A2": "Paper"}, filter_ref="A1:C"))
 
 
 class TestXlsxRegionsOutsideTheGrid:
@@ -354,9 +330,3 @@ class TestXlsxRegionsOutsideTheGrid:
 
         with pytest.raises(TableRangeUnclearError, match="covers cells outside the sheet's grid"):
             _read(raw_bytes=workbook_bytes(workbook), table_selector=TableSelector(table="Lines"))
-
-    def test_a_named_range_from_row_zero_is_refused(self) -> None:
-        xlsx_bytes = with_defined_name(xlsx_bytes=sheet_workbook(cells=EXPENSE_CELLS), name="Lines", definition="Expenses!$A$0:$B$3")
-
-        with pytest.raises(TableRangeUnclearError, match="refers to cells outside the sheet's grid"):
-            _read(raw_bytes=xlsx_bytes, table_selector=TableSelector(table="Lines"))

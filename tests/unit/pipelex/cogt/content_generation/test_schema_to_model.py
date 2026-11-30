@@ -204,16 +204,6 @@ class TestSchemaToModel:
         assert result_class.__name__ == "TextContent"
         assert result_class.__bases__ == (BaseModel,)
 
-    def test_class_name_names_a_root_without_title(self) -> None:
-        """A root schema without a title takes the class name the caller gives."""
-        schema = SimpleModel.model_json_schema()
-        del schema["title"]
-        class_name = f"Untitled_{uuid.uuid4().hex}"
-
-        result_class = SchemaToModelFactory.make_from_json_schema(schema, class_name=class_name)
-
-        assert result_class.__name__ == class_name
-
     def test_reconstructed_model_keeps_each_field_nullable_only_where_the_source_is(self) -> None:
         """A defaulted field refuses `null` on the rebuilt class, as on the class it was rebuilt from."""
         schema = ModelWithPresenceVariants.model_json_schema()

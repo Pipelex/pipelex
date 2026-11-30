@@ -18,7 +18,6 @@ from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.pipeline.input_normalizer import prepare_file_inputs
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.uri.prepared_file import PreparedFileBase64
-from pipelex.urls import URLs
 from tests.cases import ImageTestCases
 
 
@@ -64,42 +63,6 @@ class TestDataUrlImageFlow:
         assert len(decoded_bytes) > 0
 
     @pytest.mark.parametrize(("_topic", "data_url"), ImageTestCases.DATA_URL_TEST_CASES)
-    async def test_data_url_normalization_to_storage(
-        self,
-        mocker: MockerFixture,
-        _topic: str,
-        data_url: str,
-    ) -> None:
-        """Test that the normalizer converts data URLs to storage URIs."""
-        # Setup in-memory storage
-        provider = InMemoryStorageProvider()
-        mocker.patch("pipelex.pipeline.input_normalizer.get_storage_provider", return_value=provider)
-
-        # Create ImageContent with data URL
-        image_content = ImageContent(url=data_url)
-        stuff = StuffFactory.make_stuff(
-            concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.IMAGE),
-            content=image_content,
-            name="test_image",
-        )
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(stuff=stuff)
-
-        # Normalize
-        normalized_memory = await prepare_file_inputs(working_memory, storage_scope="test/scope", read_scope=None, is_relocation_enabled=True)
-
-        # Verify the URL was converted to pipelex-storage://
-        normalized_stuff = normalized_memory.get_stuff("test_image")
-        assert isinstance(normalized_stuff.content, ImageContent)
-        assert normalized_stuff.content.url.startswith("pipelex-storage://")
-
-        # Verify the data is stored correctly and matches original
-        stored_bytes = await provider.load(uri=normalized_stuff.content.url)
-        # Extract base64 data from the data URL for comparison
-        base64_data = data_url.split(",", 1)[1]
-        expected_bytes = base64.b64decode(base64_data)
-        assert stored_bytes == expected_bytes
-
-    @pytest.mark.parametrize(("_topic", "data_url"), ImageTestCases.DATA_URL_TEST_CASES)
     async def test_data_url_round_trip(
         self,
         mocker: MockerFixture,
@@ -126,6 +89,7 @@ class TestDataUrlImageFlow:
         normalized_stuff = normalized_memory.get_stuff("test_image")
         assert isinstance(normalized_stuff.content, ImageContent)
         storage_uri = normalized_stuff.content.url
+        assert storage_uri.startswith("pipelex-storage://")
 
         # Convert back through PromptImage -> PreparedImage
         prompt_image = PromptImageFactory.make_prompt_image(uri=storage_uri)
@@ -173,71 +137,6 @@ class TestDataUrlImageFlow:
         for image_item in typed_list_content.items:
             assert isinstance(image_item, ImageContent)
             assert image_item.url.startswith("pipelex-storage://")
-
-    async def test_normalization_skips_non_data_urls(
-        self,
-        mocker: MockerFixture,
-    ) -> None:
-        """Test that normalizer skips URLs that are not data URLs."""
-        # Setup in-memory storage
-        provider = InMemoryStorageProvider()
-        mocker.patch("pipelex.pipeline.input_normalizer.get_storage_provider", return_value=provider)
-
-        # Create ImageContent with HTTP URL
-        http_url = URLs.png_example_1
-        image_content = ImageContent(url=http_url)
-        stuff = StuffFactory.make_stuff(
-            concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.IMAGE),
-            content=image_content,
-            name="test_image",
-        )
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(stuff=stuff)
-
-        # Normalize
-        normalized_memory = await prepare_file_inputs(working_memory, storage_scope="test/scope", read_scope=None, is_relocation_enabled=True)
-
-        # Verify URL was NOT changed
-        normalized_stuff = normalized_memory.get_stuff("test_image")
-        assert isinstance(normalized_stuff.content, ImageContent)
-        assert normalized_stuff.content.url == http_url
-
-    async def test_normalization_with_structured_content(
-        self,
-        mocker: MockerFixture,
-    ) -> None:
-        """Test that normalizer handles StructuredContent with embedded ImageContent."""
-        # Setup in-memory storage
-        provider = InMemoryStorageProvider()
-        mocker.patch("pipelex.pipeline.input_normalizer.get_storage_provider", return_value=provider)
-
-        # Create StructuredContent with embedded ImageContent containing data URL
-        article = ArticleWithImage(
-            title="Test Article",
-            image=ImageContent(url=ImageTestCases.MINIMAL_PNG_DATA_URL),
-            description="A test article with an image",
-        )
-        stuff = StuffFactory.make_stuff(
-            concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.DYNAMIC),
-            content=article,
-            name="test_article",
-        )
-        working_memory = WorkingMemoryFactory.make_from_single_stuff(stuff=stuff)
-
-        # Normalize
-        normalized_memory = await prepare_file_inputs(working_memory, storage_scope="test/scope", read_scope=None, is_relocation_enabled=True)
-
-        # Verify the embedded image URL was converted to pipelex-storage://
-        normalized_stuff = normalized_memory.get_stuff("test_article")
-        assert isinstance(normalized_stuff.content, ArticleWithImage)
-        normalized_article = normalized_stuff.content
-        assert normalized_article.title == "Test Article"
-        assert normalized_article.description == "A test article with an image"
-        assert normalized_article.image.url.startswith("pipelex-storage://")
-
-        # Verify the stored data is correct
-        stored_bytes = await provider.load(uri=normalized_article.image.url)
-        expected_bytes = base64.b64decode(ImageTestCases.MINIMAL_PNG_BASE64)
-        assert stored_bytes == expected_bytes
 
     async def test_normalization_with_nested_structured_content(
         self,

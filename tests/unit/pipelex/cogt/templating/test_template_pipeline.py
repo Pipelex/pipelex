@@ -8,7 +8,6 @@ from typing import ClassVar
 
 import pytest
 
-from pipelex.cogt.templating.exceptions import TemplateSigilSyntaxError
 from pipelex.cogt.templating.template_preprocessor import preprocess_template
 from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_required_variables
 from pipelex.tools.jinja2.template_category import TemplateCategory
@@ -19,7 +18,7 @@ class TemplatePipelineCases:
 
     # (topic, raw_template, expected_jinja2, expected_variables)
     # @-sigils must be alone on their line (strict rule). Inline shapes are covered by
-    # AT_VARIABLE_PIPELINE_ERRORS below.
+    # test_strict_line_at_sigil_raises in test_template_preprocessor.py.
     AT_VARIABLE_PIPELINE: ClassVar[list[tuple[str, str, str, set[str]]]] = [
         (
             "single_at_variable_alone",
@@ -45,15 +44,6 @@ class TemplatePipelineCases:
             '{{ user.profile.name|tag("user.profile.name") }}',
             {"user.profile.name"},
         ),
-    ]
-
-    # Inline @-sigils that violate the strict rule when the root identifier is a declared
-    # input of the surrounding pipe. (topic, raw_template, root_identifier)
-    AT_VARIABLE_PIPELINE_ERRORS: ClassVar[list[tuple[str, str, str]]] = [
-        ("single_at_variable_inline", "Hello @name", "name"),
-        ("multiple_at_variables_inline", "@first and @second", "first"),
-        ("at_variable_with_trailing_dot_inline", "The value is @amount.", "amount"),
-        ("nested_at_variable_inline", "User: @user.profile.name", "user"),
     ]
 
     DOLLAR_VARIABLE_PIPELINE: ClassVar[list[tuple[str, str, str, set[str]]]] = [
@@ -304,98 +294,22 @@ class TestTemplatePipelineIntegration:
 
     @pytest.mark.parametrize(
         ("topic", "raw_template", "expected_jinja2", "expected_variables"),
-        TemplatePipelineCases.AT_VARIABLE_PIPELINE,
+        TemplatePipelineCases.AT_VARIABLE_PIPELINE
+        + TemplatePipelineCases.DOLLAR_VARIABLE_PIPELINE
+        + TemplatePipelineCases.OPTIONAL_VARIABLE_PIPELINE
+        + TemplatePipelineCases.MIXED_PATTERNS_PIPELINE
+        + TemplatePipelineCases.NUMBER_EDGE_CASES,
     )
-    def test_at_variable_pipeline(
+    def test_preprocess_then_detect(
         self,
         topic: str,
         raw_template: str,
         expected_jinja2: str,
         expected_variables: set[str],
     ):
-        """Test @ variable pattern through the complete pipeline."""
-        # Step 1: Preprocess
-        processed = preprocess_template(raw_template)
-        assert processed == expected_jinja2, f"Preprocessing failed for topic: {topic}"
-
-        # Step 2: Detect variables
-        variables = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=processed,
-        )
-        assert variables == expected_variables, f"Variable detection failed for topic: {topic}"
-
-    @pytest.mark.parametrize(
-        ("topic", "raw_template", "root_identifier"),
-        TemplatePipelineCases.AT_VARIABLE_PIPELINE_ERRORS,
-    )
-    def test_at_variable_pipeline_raises_when_inline(self, topic: str, raw_template: str, root_identifier: str):
-        """Inline @-sigils whose root identifier is a declared input violate the strict
-        line-bounded rule and raise. The `root_identifier` from the parametrized case is
-        passed as `declared_inputs` to activate the gate.
+        """Each `@`, `$` and `@?` template, and each `$` or `@` before a number, preprocesses to the
+        expected Jinja2 and then yields the expected required variables.
         """
-        with pytest.raises(TemplateSigilSyntaxError) as exc_info:
-            preprocess_template(raw_template, declared_inputs={root_identifier})
-        assert "line " in str(exc_info.value), f"Missing line number in error for topic: {topic}"
-
-    @pytest.mark.parametrize(
-        ("topic", "raw_template", "expected_jinja2", "expected_variables"),
-        TemplatePipelineCases.DOLLAR_VARIABLE_PIPELINE,
-    )
-    def test_dollar_variable_pipeline(
-        self,
-        topic: str,
-        raw_template: str,
-        expected_jinja2: str,
-        expected_variables: set[str],
-    ):
-        """Test $ variable pattern through the complete pipeline."""
-        # Step 1: Preprocess
-        processed = preprocess_template(raw_template)
-        assert processed == expected_jinja2, f"Preprocessing failed for topic: {topic}"
-
-        # Step 2: Detect variables
-        variables = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=processed,
-        )
-        assert variables == expected_variables, f"Variable detection failed for topic: {topic}"
-
-    @pytest.mark.parametrize(
-        ("topic", "raw_template", "expected_jinja2", "expected_variables"),
-        TemplatePipelineCases.OPTIONAL_VARIABLE_PIPELINE,
-    )
-    def test_optional_variable_pipeline(
-        self,
-        topic: str,
-        raw_template: str,
-        expected_jinja2: str,
-        expected_variables: set[str],
-    ):
-        """Test @? optional variable pattern through the complete pipeline."""
-        # Step 1: Preprocess
-        processed = preprocess_template(raw_template)
-        assert processed == expected_jinja2, f"Preprocessing failed for topic: {topic}"
-
-        # Step 2: Detect variables
-        variables = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=processed,
-        )
-        assert variables == expected_variables, f"Variable detection failed for topic: {topic}"
-
-    @pytest.mark.parametrize(
-        ("topic", "raw_template", "expected_jinja2", "expected_variables"),
-        TemplatePipelineCases.MIXED_PATTERNS_PIPELINE,
-    )
-    def test_mixed_patterns_pipeline(
-        self,
-        topic: str,
-        raw_template: str,
-        expected_jinja2: str,
-        expected_variables: set[str],
-    ):
-        """Test templates with mixed @, $, and @? patterns."""
         # Step 1: Preprocess
         processed = preprocess_template(raw_template)
         assert processed == expected_jinja2, f"Preprocessing failed for topic: {topic}"
@@ -420,29 +334,6 @@ class TestTemplatePipelineIntegration:
         """Test real-world complex templates through the pipeline."""
         # Step 1: Preprocess
         processed = preprocess_template(raw_template)
-
-        # Step 2: Detect variables
-        variables = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=processed,
-        )
-        assert variables == expected_variables, f"Variable detection failed for topic: {topic}"
-
-    @pytest.mark.parametrize(
-        ("topic", "raw_template", "expected_jinja2", "expected_variables"),
-        TemplatePipelineCases.NUMBER_EDGE_CASES,
-    )
-    def test_number_edge_cases(
-        self,
-        topic: str,
-        raw_template: str,
-        expected_jinja2: str,
-        expected_variables: set[str],
-    ):
-        """Test edge cases where $ and @ are followed by numbers (not variables)."""
-        # Step 1: Preprocess
-        processed = preprocess_template(raw_template)
-        assert processed == expected_jinja2, f"Preprocessing failed for topic: {topic}"
 
         # Step 2: Detect variables
         variables = detect_jinja2_required_variables(
