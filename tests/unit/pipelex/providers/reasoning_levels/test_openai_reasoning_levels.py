@@ -3,18 +3,29 @@
 The fixtures mirror the levels the providers' APIs accepted when they were probed on 2026-11-30: Gemini 4 Carbon and
 Argon take `low`, `medium` and `high`; Gemini 4 Hydrogen and Neon add `xhigh`; Gemini 3.8 Flash refuses `minimal` and
 `xhigh`; `gpt-6.2-astra` and `gpt-6.2-sol` take `low` to `max` and refuse `none` and `minimal`. A model that declares no
-`reasoning_levels` is held to its provider's `default_reasoning_levels`, which keeps every effort sending what it sent
-before levels were declared per model. The provider configs are read from the shipped `pipelex/pipelex.toml`, so the
-shipped maps and defaults are what these tests check.
+`reasoning_levels` is held to its provider's `default_reasoning_levels`, which for OpenAI leaves out `minimal`, since no
+GPT model from 5.1 on accepts it; the gpt-5 models that do, on Portkey, declare their own levels. The provider configs
+are read from the shipped `pipelex/pipelex.toml`, so the shipped maps and defaults are what these tests check.
 """
+
+import tomllib
+from typing import Any
 
 import pytest
 
 from pipelex.cogt.llm.llm_job_components import LLMJobParams, ReasoningEffort
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
+from pipelex.kit.paths import get_kit_configs_dir
 from pipelex.providers.openai.openai_completions_llm_worker import OpenAICompletionsLLMWorker
 from pipelex.providers.openai.openai_responses_llm_worker import OpenAIResponsesLLMWorker
 from tests.helpers.reasoning_levels import GPT_6_2_LEVELS, completions_effort, make_llm_spec, responses_effort
+
+
+def _kit_portkey_levels(*, model_name: str) -> list[str]:
+    backend_text = (get_kit_configs_dir() / "inference" / "backends" / "portkey.toml").read_text(encoding="utf-8")
+    model_table: dict[str, Any] = tomllib.loads(backend_text)[model_name]
+    reasoning_levels: list[str] = model_table["valued_constraints"]["reasoning_levels"]
+    return reasoning_levels
 
 
 @pytest.mark.usefixtures("shipped_openai_config")
@@ -42,7 +53,7 @@ class TestOpenAIReasoningLevels:
         ("effort", "expected_effort"),
         [
             (ReasoningEffort.NONE, "none"),
-            (ReasoningEffort.MINIMAL, "minimal"),
+            (ReasoningEffort.MINIMAL, "low"),
             (ReasoningEffort.LOW, "low"),
             (ReasoningEffort.MEDIUM, "medium"),
             (ReasoningEffort.HIGH, "high"),
@@ -50,10 +61,33 @@ class TestOpenAIReasoningLevels:
             (ReasoningEffort.MAX, "xhigh"),
         ],
     )
-    def test_a_model_declaring_no_levels_sends_what_it_always_sent(self, effort: ReasoningEffort, expected_effort: str) -> None:
+    def test_a_model_declaring_no_levels_is_held_to_the_shipped_default(self, effort: ReasoningEffort, expected_effort: str) -> None:
+        """The default leaves out `minimal`, which no GPT model from 5.1 on accepts, and `max`."""
         inference_model = make_llm_spec(sdk="openai_responses", thinking_mode=ThinkingMode.MANUAL, reasoning_levels=None)
         assert responses_effort(inference_model=inference_model, effort=effort) == expected_effort
         assert completions_effort(inference_model=inference_model, effort=effort) == expected_effort
+
+    @pytest.mark.parametrize(
+        ("model_name", "effort", "expected_effort"),
+        [
+            # The gpt-5 generation takes minimal to high and refuses none
+            pytest.param("gpt-5", ReasoningEffort.MINIMAL, "minimal", id="gpt_5_keeps_minimal"),
+            pytest.param("gpt-5-mini", ReasoningEffort.NONE, "minimal", id="gpt_5_mini_none_goes_up_to_minimal"),
+            pytest.param("gpt-5-nano", ReasoningEffort.XHIGH, "high", id="gpt_5_nano_xhigh_goes_down_to_high"),
+            # gpt-5.1 takes none to high and refuses minimal
+            pytest.param("gpt-5.1", ReasoningEffort.NONE, "none", id="gpt_5_1_keeps_none"),
+            pytest.param("gpt-5.1", ReasoningEffort.MINIMAL, "low", id="gpt_5_1_minimal_goes_up_to_low"),
+            # o3 takes low to high only
+            pytest.param("o3", ReasoningEffort.NONE, "low", id="o3_none_goes_up_to_low"),
+        ],
+    )
+    def test_the_portkey_gpt_models_send_the_levels_openai_accepts_from_them(
+        self, model_name: str, effort: ReasoningEffort, expected_effort: str
+    ) -> None:
+        inference_model = make_llm_spec(
+            sdk="portkey_responses", thinking_mode=ThinkingMode.MANUAL, reasoning_levels=_kit_portkey_levels(model_name=model_name)
+        )
+        assert responses_effort(inference_model=inference_model, effort=effort) == expected_effort
 
     def test_the_load_time_checks_pass_a_clamped_effort(self) -> None:
         """`none` on gpt-6.2 is not refused: it is sent as `low`, so neither API's check refuses the setting."""
