@@ -66,8 +66,17 @@ def _base64_file_type(*, prompt_document: PromptDocumentBase64 | PromptDocumentB
 
 
 def _url_file_name(*, url: str) -> str | None:
-    """The last segment of a URL's path, which may name the file's format, or `None` when the path has none."""
+    """The last segment of an HTTP URL's path, which may name the file's format, or `None` when the path has none."""
     return PurePosixPath(urlsplit(url).path).name or None
+
+
+def _storage_file_name(*, storage_uri: str) -> str | None:
+    """The last segment of a storage key, which may name the file's format, read the way run setup reads it.
+
+    A storage key is a raw path, not a URL: `urlsplit` would take a single-segment key for a host and cut a `#` or a
+    `?` out of a name as a fragment or a query.
+    """
+    return PurePosixPath(storage_uri).name or None
 
 
 async def prepare_prompt_document(
@@ -137,7 +146,7 @@ async def prepare_prompt_document(
                             file_type=_loaded_file_type(
                                 raw_bytes=raw_bytes,
                                 declared_mime_type=prompt_document.mime_type,
-                                file_name=_url_file_name(url=resolved_uri.storage_uri),
+                                file_name=_storage_file_name(storage_uri=resolved_uri.storage_uri),
                             ),
                         )
 
@@ -233,7 +242,9 @@ async def prepare_prompt_document_as_base64(prompt_document: PromptDocument) -> 
                     return PreparedFileBase64(
                         base64_data=base64.b64encode(raw_bytes).decode("ascii"),
                         file_type=_loaded_file_type(
-                            raw_bytes=raw_bytes, declared_mime_type=prompt_document.mime_type, file_name=_url_file_name(url=resolved_uri.storage_uri)
+                            raw_bytes=raw_bytes,
+                            declared_mime_type=prompt_document.mime_type,
+                            file_name=_storage_file_name(storage_uri=resolved_uri.storage_uri),
                         ),
                     )
 
