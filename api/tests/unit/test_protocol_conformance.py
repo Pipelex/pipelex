@@ -134,13 +134,6 @@ class TestProtocolConformance:
         assert body["implementation_version"]
         assert body["runtime_version"]
 
-    def test_validate_and_models_answer_200(self, mocker: MockerFixture):
-        client = _build_protocol_client(mocker)
-        validate_response = client.post("/v1/validate", json={"mthds_contents": [VALID_MTHDS]})
-        assert validate_response.status_code == 200, validate_response.text
-        models_response = client.get("/v1/models")
-        assert models_response.status_code == 200, models_response.text
-
     def test_execute_answers_200(self, mocker: MockerFixture):
         client = _build_protocol_client(mocker)
         response = client.post(

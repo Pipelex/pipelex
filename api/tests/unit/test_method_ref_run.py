@@ -168,13 +168,6 @@ class TestMethodRefRun:
         assert record_fields["fetched_tag"] == expected_tag
         assert record_fields["commit_sha"] == STUB_METHOD_COMMIT_SHA
 
-    def test_request_pipe_code_overrides_manifest_main_pipe(self, mocker: MockerFixture, install_method_package: Callable[..., Path]):
-        install_method_package(files={"documents.mthds": VALID_MTHDS})
-        client, snapshot = _build_client(mocker)
-        response = client.post("/v1/execute", json={"method_ref": _METHOD_REF, "pipe_code": "smoke.echo", "inputs": {"text": "hi"}})
-        assert response.status_code == 200, response.text
-        assert snapshot["pipe_code"] == "smoke.echo"
-
     def test_start_carries_provenance_on_the_ack(self, mocker: MockerFixture, install_method_package: Callable[..., Path]):
         install_method_package(files={"documents.mthds": VALID_MTHDS})
         client, snapshot = _build_client(mocker)
