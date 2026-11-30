@@ -375,6 +375,17 @@ class JudgmentTestCases:
     EXPECTED_TEAM = "payments"
     EXPECTED_SEVERITY_LEVEL = 2
 
+    # An image judged with nothing in the text to give it away: only a model that read the picture can
+    # answer the tower yes and the cat no. The PNG is inside every size limit TypeSafe sets for images.
+    IMAGE_PROMPT = JudgmentPrompt(
+        text="A photo to inspect: [Image 1]",
+        images=[PromptImageUri(uri=f"{ImageTestCases.TEST_IMAGE_DIRECTORY}/eiffel_tower.png")],
+    )
+    IMAGE_QUESTIONS: ClassVar[dict[str, JudgmentQuestion]] = {
+        "shows_tower": YesNoQuestion(instructions="Does [Image 1] show the Eiffel Tower?"),
+        "shows_cat": YesNoQuestion(instructions="Does [Image 1] show a cat?"),
+    }
+
 
 class JudgmentTestCharge(StructuredContent):
     amount_usd: float

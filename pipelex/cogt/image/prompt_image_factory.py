@@ -32,8 +32,8 @@ class PromptImageFactory:
             raw_bytes: Raw binary image data
             mime_type: The image's MIME type when it is known (only used with a uri other than a data URL,
                 whose bytes carry their own type)
-            input_name: The input the image came from, as a caller writes it, which a failed fetch of its URL names
-                (only used with a uri other than a data URL, which nothing fetches)
+            input_name: The input the image came from, as a caller writes it, which a failed fetch of its URL and a
+                backend's refusal of the image name
 
         Returns:
             A PromptImage instance (PromptImageUri, PromptImageBase64, or PromptImageBinary)
@@ -42,16 +42,16 @@ class PromptImageFactory:
             PromptImageFactoryError: If no valid input is provided
         """
         if raw_bytes:
-            return PromptImageBinary(raw_bytes=raw_bytes)
+            return PromptImageBinary(raw_bytes=raw_bytes, input_name=input_name)
         if base64_data:
             stripped_base64_data = strip_base64_str_if_needed(base64_data)
-            return PromptImageBase64(base64_data=stripped_base64_data)
+            return PromptImageBase64(base64_data=stripped_base64_data, input_name=input_name)
         if uri:
             # Check if it's a data URL and extract base64 data to avoid URL_MAX_LENGTH validation
             extracted = extract_base64_str_from_base64_url_if_possible(uri)
             if extracted is not None:
                 extracted_base64_data, _mime_type = extracted
-                return PromptImageBase64(base64_data=extracted_base64_data)
+                return PromptImageBase64(base64_data=extracted_base64_data, input_name=input_name)
             return PromptImageUri(uri=uri, mime_type=mime_type, input_name=input_name)
         msg = "PromptImageFactory requires one of: uri, base64_data, or raw_bytes"
         raise PromptImageFactoryError(msg)

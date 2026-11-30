@@ -27,7 +27,6 @@ its inputs, and travels as its reference from then on (`pipelex.core.stuffs.stor
 
 import asyncio
 import base64
-import binascii
 from collections.abc import Coroutine, Sequence
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
@@ -665,9 +664,11 @@ async def _prepare_data_url(
 ) -> NormalizableContent:
     # Lenient on purpose, as it always was: characters outside the alphabet, such as the line breaks
     # of wrapped base64, are skipped. Only a payload that cannot decode at all is refused.
+    # Bad padding raises a `binascii.Error`, and a character outside ASCII a plain `ValueError`, of which the first is a
+    # kind. Neither message quotes the payload.
     try:
         raw_bytes = base64.b64decode(resolved_uri.base64_data)
-    except binascii.Error as exc:
+    except ValueError as exc:
         msg = f"{type(content).__name__} input '{format_file_input_path(path)}': the data URL does not hold valid base64 ({exc})"
         raise (
             PipelineInputContentError(msg, **_refused_file_input(path=path))

@@ -15,14 +15,10 @@ direct run. Workflow code never calls it.
 """
 
 from pipelex.config import fetch_max_bytes
-from pipelex.tools.misc.file_fetch_utils import fetching_for_input
-from pipelex.tools.storage.exceptions import StorageNotConfiguredError
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
-from pipelex.tools.uri.exceptions import UriTextNotUtf8Error, UriTextTooLargeError
-from pipelex.tools.uri.resolved_uri import ResolvedBase64DataUrl, ResolvedHttpUrl, ResolvedLocalPath, ResolvedPipelexStorage
+from pipelex.tools.uri.exceptions import UriContentTooLargeError, UriTextNotUtf8Error, UriTextTooLargeError
 from pipelex.tools.uri.uri_bytes import load_bytes_from_any_uri
 from pipelex.tools.uri.uri_read_scope import authorize_uri_read
-from pipelex.tools.uri.uri_resolver import resolve_uri
 
 
 async def load_text_from_any_uri(
@@ -49,42 +45,19 @@ async def load_text_from_any_uri(
     Raises:
         UriReadRefusedError: The URL is a storage key outside the read scope, or a local path, on a scoped run.
         StorageNotConfiguredError: The URL is a storage URI and no storage provider is given.
-        UriTextTooLargeError: The stored object or the data URL is past `[runtime.network] max_fetch_bytes`.
+        UriTextTooLargeError: The stored object, the local file or the data URL is past `[runtime.network] max_fetch_bytes`, refused unread.
         RemoteFileTooLargeError: The http(s) URL serves more than that cap.
         UriTextNotUtf8Error: The bytes are not UTF-8.
     """
     authorize_uri_read(uri=uri, read_scope=read_scope, position=position, input_name=input_name)
     max_bytes = fetch_max_bytes()
-    size = await _text_size(uri=uri, storage_provider=storage_provider)
-    if size is not None and size > max_bytes:
-        msg = f"Could not read {position}: it is {size} bytes, past the {max_bytes} bytes a text is read up to."
-        raise UriTextTooLargeError(msg, limit=max_bytes, size=size, input_name=input_name)
-    with fetching_for_input(input_name=input_name):
-        raw_bytes = await load_bytes_from_any_uri(uri, storage_provider=storage_provider, max_bytes=max_bytes)
+    try:
+        raw_bytes = await load_bytes_from_any_uri(uri, storage_provider=storage_provider, max_bytes=max_bytes, input_name=input_name)
+    except UriContentTooLargeError as exc:
+        msg = f"Could not read {position}: it is {exc.size} bytes, past the {max_bytes} bytes a text is read up to."
+        raise UriTextTooLargeError(msg, limit=max_bytes, size=exc.size, input_name=input_name) from exc
     try:
         return raw_bytes.decode("utf-8")
     except UnicodeDecodeError as exc:
         msg = f"Could not read {position} as a text: its stored bytes are not UTF-8 ({exc.reason} at byte {exc.start})."
         raise UriTextNotUtf8Error(msg, input_name=input_name) from exc
-
-
-async def _text_size(*, uri: str, storage_provider: StorageProviderAbstract | None) -> int | None:
-    """The size of the text behind a URL, read without its bytes, or ``None`` when the read bounds itself or cannot size it.
-
-    A stored object is sized by its provider, a data URL by the decoded length its base64 text tells. An http(s) URL's
-    fetch bounds its own body, and a local path, which only an unscoped run reads, is left to the load.
-
-    Raises:
-        StorageNotConfiguredError: The URL is a storage URI and no storage provider is given.
-    """
-    resolved_uri = resolve_uri(uri)
-    match resolved_uri:
-        case ResolvedPipelexStorage():
-            if storage_provider is None:
-                msg = f"Cannot load a pipelex-storage:// URI without a storage provider: {uri}"
-                raise StorageNotConfiguredError(msg)
-            return await storage_provider.load_size(resolved_uri.storage_uri)
-        case ResolvedBase64DataUrl():
-            return len(resolved_uri.base64_data) * 3 // 4
-        case ResolvedHttpUrl() | ResolvedLocalPath():
-            return None

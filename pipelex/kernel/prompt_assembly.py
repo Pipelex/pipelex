@@ -273,14 +273,19 @@ class PromptFiles:
         """Every registered image in registry order, each keeping the format its preparation established.
 
         Carrying the MIME type lets the worker check the format instead of guessing it again, and carrying the input an
-        image came from, the first path that registered it, lets a failed fetch of its URL name that input. An image a
-        filter registered while the template rendered came from no path the prompt names, and carries none.
+        image came from, the first path that registered it, lets a failed fetch of its URL, or a backend's refusal of the
+        image, name that input. An image a filter registered while the template rendered carries the input the filter's
+        value is, which the registry recorded, and none when the value was no input, such as a field of one.
         """
         input_names: dict[int, str] = {}
         for image_path, registry_index in self._image_registry_indices.items():
             input_names.setdefault(registry_index, image_path)
         return [
-            PromptImageFactory.make_prompt_image(uri=image.url, mime_type=image.mime_type, input_name=input_names.get(registry_index))
+            PromptImageFactory.make_prompt_image(
+                uri=image.url,
+                mime_type=image.mime_type,
+                input_name=input_names.get(registry_index) or self._image_registry.input_name_of(index=registry_index),
+            )
             for registry_index, image in enumerate(self._image_registry.images)
         ]
 

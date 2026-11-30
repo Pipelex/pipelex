@@ -36,6 +36,8 @@ class TestWithImagesFilterValidation:
         context: MockType = mocker.MagicMock(spec=Context)
         context.get = lambda key, default=None: context_dict.get(key, default)  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
         context.environment = mock_env
+        # The variables the render was given, which hold the inputs a registered image may have come from.
+        context.parent = context_dict
 
         return context
 

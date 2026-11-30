@@ -36,7 +36,8 @@ async def read_table_of_document(*, table_read_assignment: TableReadAssignment) 
         TableFileTypeUnsupportedError: The document is neither an Excel workbook nor a CSV file.
         CsvError: The table cannot be chosen or read, its range is unclear, or its header does not match the fields, naming the input.
         MissingDependencyError: The document is a workbook and openpyxl, the `tabular` extra, is not installed.
-        RemoteFileFetchError: The document could not be fetched.
+        UriContentTooLargeError: The stored or local document is past `[runtime.network] max_fetch_bytes`, refused unread.
+        RemoteFileFetchError: The document could not be fetched, or serves more than that cap.
     """
     authorize_assignment_reads(job_metadata=table_read_assignment.job_metadata, uri_references=table_read_assignment.referenced_uris())
     input_name = table_read_assignment.input_name
@@ -44,6 +45,7 @@ async def read_table_of_document(*, table_read_assignment: TableReadAssignment) 
         table_read_assignment.source_uri,
         storage_provider=get_storage_provider(),
         max_bytes=fetch_max_bytes(),
+        input_name=input_name,
     )
     format_key = table_format_key_of(raw_bytes=raw_bytes, mime_type=table_read_assignment.mime_type, file_name=table_read_assignment.file_name)
     table_format = table_format_of(format_key=format_key)

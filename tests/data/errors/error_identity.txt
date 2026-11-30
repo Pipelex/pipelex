@@ -414,6 +414,7 @@ TreePythonError | one of runtime.unexpected, request.unsupported, method.name_co
 TreePythonHeldError | runtime.unavailable
 TreePythonSyntaxError | method.syntax
 TypesafeError | pipelex.config.credential_missing
+TypesafeImageUnsupportedError | one of input.too_large, input.file_type_unsupported, input.file_unreadable, pipelex.input.image_dimensions_unsupported, pipelex.input.prompt_too_large
 TypesafeJudgmentResponseError | provider.response_invalid
 TypesafeQuestionUnsupportedError | one of model.capability_unsupported, runtime.unexpected
 UnknownBootOrchestratorError | pipelex.plugin.not_found
@@ -426,6 +427,7 @@ UnknownStorageMethodError | pipelex.plugin.not_found
 UnknownVarPrefixError | pipelex.config.invalid
 UnsupportedImageMimeTypeError | one of input.file_type_unsupported, provider.response_invalid
 UnsupportedSchemaError | runtime.unexpected
+UriContentTooLargeError | input.too_large
 UriReadRefusedError | one of security.input_url_refused, security.method_url_refused
 UriTextNotUtf8Error | input.file_unreadable
 UriTextTooLargeError | input.too_large
