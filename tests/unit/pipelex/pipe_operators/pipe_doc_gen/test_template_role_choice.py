@@ -86,6 +86,30 @@ class TestTemplateRoleChoice:
                 },
             ),
             (
+                "an_uncovering_file_falls_back_with_the_finding",
+                [_BINDING],
+                [_check(verdict=TemplateBindingVerdict.UNCOVERED, finding="does not read the field 'letter.body'")],
+                True,
+                {
+                    "offered_sha256": _SHA,
+                    "fallback": TemplateRoleFallback.TEMPLATE_FILE,
+                    "reason": TemplateRoleFallbackReason.UNCOVERED,
+                    "finding": "does not read the field 'letter.body'",
+                },
+            ),
+            (
+                "a_file_of_unknown_coverage_falls_back",
+                [_BINDING],
+                [_check(verdict=TemplateBindingVerdict.COVERAGE_UNKNOWN, finding="the engine does not say")],
+                False,
+                {
+                    "offered_sha256": _SHA,
+                    "fallback": TemplateRoleFallback.AUTO_LAYOUT,
+                    "reason": TemplateRoleFallbackReason.COVERAGE_UNKNOWN,
+                    "finding": "the engine does not say",
+                },
+            ),
+            (
                 "a_file_checked_for_another_step_is_unchecked_here",
                 [_BINDING],
                 [_check(verdict=TemplateBindingVerdict.FITS, pipe_ref="letters.other_step")],

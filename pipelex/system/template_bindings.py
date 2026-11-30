@@ -17,7 +17,10 @@ is held to one file per folded role and format, so a step's lookup is never ambi
 
 **A bound file must fit the step.** Most templates a host binds are brand shells that do not carry a method's fields, so
 run setup checks each bound file against every step naming its role, with that step's engine's template checker, and
-records the verdict on the run (`TemplateBindingCheck`): a fitting file is printed, an unfit or unreadable one is
+holds it to the fields the step prints: the file must read every field the step's own `template_file` reads, or every
+input of a step printing on its auto-layout (`pipelex.cogt.doc_gen.template_field_reads`). It records the verdict on the
+run (`TemplateBindingCheck`): a fitting file is printed, an unfit, uncovered or unreadable one, or one whose coverage the
+engine cannot tell, is
 skipped with a warning and the step prints on its own `template_file` or its auto-layout, and a step with no binding falls
 back silently. A step whose binding no setup check judged, which only a run built without run setup can hold, falls back
 too: a file nobody checked is never printed.
@@ -153,10 +156,20 @@ class TemplateBindingVerdict(StrEnum):
     """What run setup found when it checked a bound file against a step naming its role."""
 
     FITS = "fits"
-    """The step's engine's template checker found no error: the step prints on the bound file."""
+    """The step's engine's checker found no error, and the file reads every field the step's own template reads, or
+    every input of a step with none: the step prints on the bound file."""
 
     UNFIT = "unfit"
     """The file is not of the step's format, or the checker found errors, or failed on it: the step falls back."""
+
+    UNCOVERED = "uncovered"
+    """The checker found no error, but the file does not read every field the step's own template reads, or every input
+    of a step with none, so it would print without the step's data: the step falls back."""
+
+    COVERAGE_UNKNOWN = "coverage_unknown"
+    """The checker found no error, but the step's engine does not say which fields the file, or the step's own template,
+    reads, or the step's own template could not be read, so the file is not shown to carry the step's data: the step
+    falls back."""
 
     UNAVAILABLE = "unavailable"
     """The method file store serves no bytes of that hash under the run's read scope, or other bytes: the step falls back."""
@@ -166,7 +179,12 @@ class TemplateBindingVerdict(StrEnum):
         match self:
             case TemplateBindingVerdict.FITS:
                 return True
-            case TemplateBindingVerdict.UNFIT | TemplateBindingVerdict.UNAVAILABLE:
+            case (
+                TemplateBindingVerdict.UNFIT
+                | TemplateBindingVerdict.UNCOVERED
+                | TemplateBindingVerdict.COVERAGE_UNKNOWN
+                | TemplateBindingVerdict.UNAVAILABLE
+            ):
                 return False
 
 
@@ -182,7 +200,9 @@ class TemplateBindingCheck(BaseModel):
     pipe_ref: str = Field(description="The step the file was checked for, as 'domain.pipe_code'")
     sha256: str = Field(description="The bound file's SHA-256")
     verdict: TemplateBindingVerdict = Field(strict=False)
-    finding: str | None = Field(default=None, description="Why the file does not fit or cannot be read, in the checker's words; None when it fits")
+    finding: str | None = Field(
+        default=None, description="Why the file does not fit or cannot be read, in the checker's or run setup's words; None when it fits"
+    )
 
 
 def find_template_binding_check(*, checks: list[TemplateBindingCheck], pipe_ref: str, sha256: str) -> TemplateBindingCheck | None:
