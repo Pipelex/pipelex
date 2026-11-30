@@ -293,3 +293,40 @@ class TestPipeDocGenSheetRangeBlueprint:
         kwargs.update(overrides)
         with pytest.raises(ValidationError, match=re.escape(expected_message)):
             _blueprint(inputs=_WORKBOOK_INPUTS, **kwargs)
+
+    @pytest.mark.parametrize(
+        ("overrides", "expected_template_file"),
+        [
+            ({"format": "docx", "template_role": "letterhead"}, None),
+            ({"format": "xlsx", "template_role": "Report"}, None),
+            ({"format": "docx", "template_role": "letterhead", "template_file": "letter.docx"}, "letter.docx"),
+            ({"format": "pptx", "template_role": "deck", "template_file": "deck.pptx"}, "deck.pptx"),
+            ({"format": "xlsx", "template_role": "ledger", "template_file": "ledger.xlsx", "table_fill": "append"}, "ledger.xlsx"),
+        ],
+        ids=["docx-auto-layout-fallback", "xlsx-auto-layout-fallback", "docx-file-fallback", "pptx-file-fallback", "xlsx-append"],
+    )
+    def test_accepted_template_roles(self, overrides: dict[str, Any], expected_template_file: str | None) -> None:
+        """A role names the template a run binds; the step keeps its own template file, or the auto-layout, as its fallback."""
+        blueprint = _blueprint(**overrides)
+
+        assert blueprint.template_role == overrides["template_role"]
+        assert blueprint.template_file == expected_template_file
+
+    @pytest.mark.parametrize(
+        ("overrides", "expected_message"),
+        [
+            ({"format": "pdf", "template_role": "letterhead"}, "is for the office formats 'docx', 'xlsx' and 'pptx', not 'pdf'"),
+            ({"format": "pdf", "template_role": "letterhead", "template_file": "letter.html"}, "is for the office formats"),
+            ({"format": "pptx", "template_role": "deck"}, "keeps the .pptx file it falls back to in 'template_file'"),
+            (
+                {"format": "xlsx", "template_role": "ledger", "template_input": "workbook", "inputs": _WORKBOOK_INPUTS},
+                "'template_role' and 'template_input' both name a template chosen at run time",
+            ),
+            ({"format": "docx", "template_role": "   "}, "and it is blank"),
+            ({"format": "xlsx", "template_role": "ledger", "table_fill": "append"}, "fills the Tables of a template file, and this step has none"),
+        ],
+        ids=["pdf", "pdf-with-file", "pptx-without-fallback", "beside-template-input", "blank", "fill-without-a-file"],
+    )
+    def test_refused_template_roles(self, overrides: dict[str, Any], expected_message: str) -> None:
+        with pytest.raises(ValidationError, match=re.escape(expected_message)):
+            _blueprint(**overrides)

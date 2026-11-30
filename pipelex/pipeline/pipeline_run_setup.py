@@ -52,6 +52,7 @@ from pipelex.system.storage_scope import (
 from pipelex.system.telemetry.current_span import host_span_to_join
 from pipelex.system.telemetry.events import EventName, EventProperty
 from pipelex.system.telemetry.otel_factory import OtelFactory
+from pipelex.system.template_bindings import TemplateBinding, validate_template_bindings
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tracing.event_log_factory import make_event_log
 
@@ -84,6 +85,7 @@ async def pipeline_run_setup(
     method_address: str | None = None,
     capture_pipe_codes: bool | None = None,
     max_declared_item_count: int | None = None,
+    template_bindings: list[TemplateBinding] | None = None,
     pipeline_run_id: str | None = None,
     request_id: str | None = None,
     inputs_base_dir: Path | None = None,
@@ -199,6 +201,11 @@ async def pipeline_run_setup(
         carries it on its ``RunMetadata``, so every pipe run, in this process or a worker's, bounds its dry-run mock
         builders by it. It may not pass the deployment's ``max_declared_item_count_ceiling``: one past it is refused
         with ``RunParameterError``, as the host's bug. See :mod:`pipelex.core.pipes.declared_item_count`.
+    template_bindings:
+        The office templates the host binds, for this run, to the template roles its ``PipeDocGen`` steps name, each
+        as ``{role_key, format, sha256}``, or ``None`` for none. Validated at the top of this function; each bound file
+        is checked against every step naming its role before any step starts, and the run carries the bindings and the
+        verdicts on its ``RunMetadata``. See :mod:`pipelex.system.template_bindings`.
     pipeline_run_id:
         Pre-generated pipeline run ID. If provided, this ID is used instead of
         generating a new one. Use this when the run record has already been created
@@ -290,6 +297,8 @@ async def pipeline_run_setup(
     # library opens.
     if max_declared_item_count is not None:
         max_declared_item_count = validate_requested_max_declared_item_count(value=max_declared_item_count)
+    # And the template bindings the host states for the run, which `prepare_pipe_job` checks against the method's steps.
+    template_bindings = validate_template_bindings(value=template_bindings or [])
     # And the number of outputs the run asks for itself, held to the same maximum as a count a method declares: a live
     # run asks a model for that many items, and a dry run builds that many mock items.
     if isinstance(output_multiplicity, int) and not isinstance(output_multiplicity, bool):
@@ -515,6 +524,7 @@ async def pipeline_run_setup(
                 method_address=method_address,
                 capture_pipe_codes=capture_pipe_codes,
                 max_declared_item_count=max_declared_item_count,
+                template_bindings=template_bindings,
                 inputs=inputs,
                 search_scope=search_scope,
                 trace_context=trace_context,

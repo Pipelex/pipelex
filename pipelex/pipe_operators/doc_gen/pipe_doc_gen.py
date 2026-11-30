@@ -11,10 +11,12 @@ from pipelex.cogt.doc_gen.doc_gen_engine import require_doc_gen_engine_declared,
 from pipelex.cogt.doc_gen.doc_gen_format import DocGenFormat, DocGenSource
 from pipelex.cogt.doc_gen.doc_gen_setting import DocGenModelChoice, DocGenSetting
 from pipelex.cogt.doc_gen.document_composition import (
+    BoundTemplateFile,
     ComposedTemplateFile,
     DocumentComposition,
     TemplateInputFile,
     TemplateRenderContext,
+    bound_template_name,
     template_input_name,
 )
 from pipelex.cogt.doc_gen.input_shape import InputShape, shape_of_input
@@ -44,6 +46,7 @@ from pipelex.pipe_operators.doc_gen.doc_gen_rendering import render_doc_gen_temp
 from pipelex.pipe_operators.doc_gen.exceptions import PipeDocGenRunError, PipeDocGenTemplateFileUncheckedError
 from pipelex.pipe_operators.doc_gen.table_match_check import RecordLists, record_lists, table_match_fields_refusal
 from pipelex.pipe_operators.doc_gen.template_field_check import check_template_field_paths
+from pipelex.pipe_operators.doc_gen.template_role_choice import TemplateRoleChoice, choose_template_for_role
 from pipelex.pipe_operators.pipe_operator import PipeOperator
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.runtime_hub import get_class_registry, get_content_generator
@@ -94,6 +97,12 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
     `sheet_range`, under `append` or `update`, names a range on a sheet holding no Table and the list that fills it: the
     load checks that the list is one of records of the step's data, carrying the update's matching fields, and that the
     engine declares the `sheet_range` capability.
+
+    A step naming a `template_role` prints on the office template the run's host bound to that role, when run setup found
+    it fit (`pipelex.pipe_operators.doc_gen.template_role_choice`), and otherwise on its own template file or the
+    auto-layout, its `source` being that fallback's: the load resolves its engine for both, so a run that binds a file
+    never finds the engine unable to fill it. The compose stage names the bound file by its hash for the print stage to
+    read, and the step's execution data records the role, the bound file or the fallback taken, and why.
     """
 
     type: Literal["PipeDocGen"] = "PipeDocGen"
@@ -116,6 +125,9 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
         description="Whether the inline template's bundle was named alone, so its method tree holds no file beside it",
     )
     template_input: str | None = Field(default=None, description="The input whose file is the office template, when a run supplies it")
+    template_role: str | None = Field(
+        default=None, description="The template role whose bound file the step prints on when it fits, as the method names it"
+    )
     table_fill: TableFill = Field(default=TableFill.REPLACE, strict=False, description="How the template file's Tables are filled")
     match_on: list[str] | None = Field(default=None, description="Under `update`, the fields of the records whose columns are the Table's key")
     match_row: str | None = Field(default=None, description="Under `update`, the field of the records holding the row's position")
@@ -174,8 +186,17 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
 
     @property
     def source(self) -> DocGenSource:
+        """What the step composes from with what its method holds: for a step naming a role, the fallback's source."""
         has_template = self.template is not None or self.template_file is not None or self.template_input is not None
         return DocGenSource.for_step(doc_gen_format=self.doc_gen_format, has_template=has_template)
+
+    @property
+    def possible_sources(self) -> list[DocGenSource]:
+        """Every source the step may compose from in a run: its own, and a template file when a run binds one to its role."""
+        sources = [self.source]
+        if self.template_role is not None and DocGenSource.TEMPLATE_FILE not in sources:
+            sources.append(DocGenSource.TEMPLATE_FILE)
+        return sources
 
     @override
     def needed_inputs(self, *, visited_pipes: set[str] | None = None) -> InputStuffSpecs:
@@ -195,12 +216,12 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
                     roots.add(root)
         return roots
 
-    def resolve_engine(self) -> DocGenSetting:
-        """The engine this step prints on, resolved in the model deck and checked to print its format from its source here."""
+    def resolve_engine(self, *, source: DocGenSource | None = None) -> DocGenSetting:
+        """The engine this step prints on from `source`, its own by default, resolved in the model deck and checked here."""
         return resolve_doc_gen_setting(
             doc_gen_choice=self.doc_gen_choice,
             doc_gen_format=self.doc_gen_format,
-            source=self.source,
+            source=source or self.source,
             pipe_code=self.code,
             table_fill=self.table_fill,
             fills_sheet_range=self.sheet_range is not None,
@@ -217,7 +238,9 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
                     doc_gen_choice=self.doc_gen_choice, doc_gen_format=self.doc_gen_format, source=self.source, pipe_code=self.code
                 )
                 check_doc_gen_choice_with_deck(doc_gen_choice=self.doc_gen_choice)
-        self.resolve_engine()
+        # A step naming a role prints from a template file in a run that binds one, so its engine must print from both.
+        for source in self.possible_sources:
+            self.resolve_engine(source=source)
 
         # The same template lints as PipeCompose: no private names, and every reference to a declared-optional input
         # guarded. The filename gets both too, since it renders as strictly as the template does.
@@ -412,13 +435,16 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
             templating_style=templating_style,
         )
 
-    async def compose(self, *, working_memory: WorkingMemory, pipe_run_params: PipeRunParams) -> DocumentComposition:
+    async def compose(
+        self, *, working_memory: WorkingMemory, pipe_run_params: PipeRunParams, bound_template: BoundTemplateFile | None = None
+    ) -> DocumentComposition:
         """The pure half of the step: everything the print stage needs, and nothing printed yet.
 
         It reads no file, so it runs where the step runs, in a workflow on a hosted plane. An inline HTML template is
         rendered here, its text being the bundle's own; a template file is named by its tree's digest and its tree path,
         for the print stage to read it: an HTML one with the step's data and the run's crate, which the print stage
-        renders it with, an office one with the step's data as plain data and the shapes of its inputs.
+        renders it with, an office one with the step's data as plain data and the shapes of its inputs. A file bound to
+        the step's role, `bound_template`, is named by its hash, and printed in place of the step's own template.
         """
         context = build_compose_context(memory=working_memory, runtime_params=pipe_run_params.params)
         template_input_file = self._template_input_file(working_memory=working_memory) if self.template_input is not None else None
@@ -438,7 +464,7 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
         filename = path_safe_file_name(name=rendered_filename, fallback=self.code, extension=self.doc_gen_format.suffix)
         named_contents = self._named_contents(working_memory)
         title = self._title(named_contents)
-        source = self.source
+        source = DocGenSource.TEMPLATE_FILE if bound_template is not None else self.source
         match source:
             case DocGenSource.LAYOUT:
                 return DocumentComposition(
@@ -484,7 +510,14 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
                 )
             case DocGenSource.TEMPLATE_FILE:
                 template_file: ComposedTemplateFile
-                if template_input_file is not None:
+                if bound_template is not None:
+                    template_file = ComposedTemplateFile(
+                        file=bound_template,
+                        name=bound_template_name(role=bound_template.role),
+                        pipe_ref=self.pipe_ref,
+                        input_shapes=self.input_shapes(),
+                    )
+                elif template_input_file is not None:
                     template_file = ComposedTemplateFile(
                         file=template_input_file,
                         name=template_input_name(input_name=template_input_file.input_name),
@@ -649,6 +682,8 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
         document: DocumentContent,
         doc_gen_setting: DocGenSetting,
         output_name: str | None,
+        source: DocGenSource,
+        template_role_choice: TemplateRoleChoice | None,
     ) -> PipeDocGenOutput:
         # The output concept refines Document, so its class is DocumentContent or a subclass of it.
         output_class = get_class_registry().get_required_subclass(name=self.output.concept.structure_class_name, base_class=DocumentContent)
@@ -658,8 +693,11 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
             job_metadata=job_metadata,
             execution_data={
                 "format": self.doc_gen_format,
-                "source": self.source,
+                # What the step printed from in this run: a template file when it printed on a file bound to its role.
+                "source": source,
                 "template_input": self.template_input,
+                # The role the step names, the bound file it printed on or the fallback it took, and why.
+                "template_role": template_role_choice.model_dump(mode="json") if template_role_choice is not None else None,
                 "table_fill": self.table_fill,
                 "match_on": self.match_on,
                 "match_row": self.match_row,
@@ -682,8 +720,13 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
         output_name: str | None = None,
     ) -> PipeDocGenOutput:
         await self._load_stored_inputs(job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params)
-        composition = await self.compose(working_memory=working_memory, pipe_run_params=pipe_run_params)
-        doc_gen_setting = self.resolve_engine()
+        template_role_choice = self._template_role_choice(job_metadata=job_metadata)
+        composition = await self.compose(
+            working_memory=working_memory,
+            pipe_run_params=pipe_run_params,
+            bound_template=template_role_choice.bound_template() if template_role_choice is not None else None,
+        )
+        doc_gen_setting = self.resolve_engine(source=composition.source)
         document = await get_content_generator().make_rendered_document(
             job_metadata=job_metadata,
             cogt_run_params=pipe_run_params.cogt_run_params,
@@ -697,6 +740,20 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
             document=document,
             doc_gen_setting=doc_gen_setting,
             output_name=output_name,
+            source=composition.source,
+            template_role_choice=template_role_choice,
+        )
+
+    def _template_role_choice(self, *, job_metadata: JobMetadata) -> TemplateRoleChoice | None:
+        """The template the step prints on for the role it names, from the run's bindings and setup's checks; None with no role."""
+        if self.template_role is None:
+            return None
+        return choose_template_for_role(
+            role=self.template_role,
+            doc_gen_format=self.doc_gen_format,
+            pipe_ref=self.pipe_ref,
+            has_template_file=self.template_file is not None,
+            run_metadata=job_metadata.run_metadata,
         )
 
     @override

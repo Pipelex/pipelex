@@ -13,6 +13,7 @@ from pipelex.core.method_trees.file_references import BundleFileOrigin, bundle_f
 from pipelex.core.pipes.exceptions import PipeVariableMultiplicityError
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
 from pipelex.pipe_machinery.pipe_blueprint import PipeBlueprint
+from pipelex.system.template_bindings import fold_template_role
 from pipelex.tools.jinja2.exceptions import Jinja2TemplateSyntaxError
 from pipelex.tools.jinja2.jinja2_parsing import are_authored_templates_trusted, check_jinja2_parsing
 from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_required_variables
@@ -68,7 +69,11 @@ class PipeDocGenBlueprint(PipeBlueprint):
     inputs; the suffix is added, and without it the file is named after the step, or after the template input's file.
     `template_input` names one of the step's inputs, a single `Document` or a concept refining it, whose file is the
     template, as an alternative to `template_file` for `xlsx`, `docx` and `pptx`: the run supplies the template, which
-    is checked when the run starts, and the output is a new file, the input's file being left as it was. `table_fill`
+    is checked when the run starts, and the output is a new file, the input's file being left as it was. `template_role`
+    names a role, such as "letterhead", for `docx`, `xlsx` and `pptx`: whoever runs the method may bind an office
+    template to that role for the run, which the step prints on when it fits the step's inputs, and otherwise the step
+    prints on its `template_file`, which `pptx` keeps, or its auto-layout. It never goes beside `template_input`, and
+    roles are compared by their fold, Unicode NFKC, then case folded, then trimmed. `table_fill`
     says how the template's Tables are filled: `replace`, the default, writes a list's records over a Table's rows,
     `append`, for `xlsx` only, writes them after its last row, and `update`, for `xlsx` only, writes each record into the
     one row it matches, by the key fields `match_on` names or by the row position the field `match_row` names, exactly
@@ -91,6 +96,15 @@ class PipeDocGenBlueprint(PipeBlueprint):
     template: str | None = None
     template_file: str | None = None
     template_input: str | None = None
+    template_role: str | None = Field(
+        default=None,
+        description=(
+            "A template role, such as 'letterhead': the step prints on the office template whoever runs the method binds to "
+            "that role at run time, when it fits the step's inputs, and on its 'template_file' or its auto-layout otherwise. "
+            "For 'docx', 'xlsx' and 'pptx'; a 'pptx' step keeps 'template_file' as its fallback. Roles are compared by their "
+            "fold: Unicode NFKC, then case folded, then trimmed."
+        ),
+    )
     table_fill: TableFill | None = Field(default=None, strict=False)
     match_on: list[str] | None = None
     match_row: str | None = None
@@ -145,6 +159,7 @@ class PipeDocGenBlueprint(PipeBlueprint):
             )
             raise ValueError(msg)
         self._validate_template_input()
+        self._validate_template_role()
         if not self.format.has_auto_layout and self.template_file is None and self.template_input is None:
             msg = (
                 f"PipeDocGen's '{self.format}' format has no auto-layout: name the designed {self.format.template_file_suffix} "
@@ -186,6 +201,35 @@ class PipeDocGenBlueprint(PipeBlueprint):
             raise ValueError(msg)
         if parsed_spec.presence.is_optional:
             msg = f"PipeDocGen's 'template_input' names '{template_input}', an optional input ('{concept_spec}'): the template must be supplied."
+            raise ValueError(msg)
+
+    def _validate_template_role(self) -> None:
+        """`template_role` names a role for an office format, never beside `template_input`, and a `pptx` step keeps a fallback file."""
+        template_role = self.template_role
+        if template_role is None:
+            return
+        if not fold_template_role(role=template_role):
+            msg = "PipeDocGen's 'template_role' names the role of the template the step prints on, such as 'letterhead', and it is blank."
+            raise ValueError(msg)
+        if self.format.is_template_html:
+            msg = (
+                f"PipeDocGen's 'template_role' is for the office formats 'docx', 'xlsx' and 'pptx', not '{self.format}': a "
+                "'pdf' step's HTML template reads its images beside it in its method and is checked when the method loads, "
+                "which a template bound at run time cannot be. Name the HTML template with 'template' or 'template_file'."
+            )
+            raise ValueError(msg)
+        if self.template_input is not None:
+            msg = (
+                "PipeDocGen's 'template_role' and 'template_input' both name a template chosen at run time: use one or the "
+                "other. Keep 'template_file' beside 'template_role' as the template it falls back to."
+            )
+            raise ValueError(msg)
+        if not self.format.has_auto_layout and self.template_file is None:
+            msg = (
+                f"PipeDocGen's '{self.format}' format has no auto-layout, so a step naming 'template_role' keeps the "
+                f"{self.format.template_file_suffix} file it falls back to in 'template_file', for a run that binds no "
+                "template to the role, or one that does not fit."
+            )
             raise ValueError(msg)
 
     def _validate_table_fill(self) -> None:

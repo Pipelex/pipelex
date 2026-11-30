@@ -554,6 +554,9 @@ class ApiRunner(PipelexMTHDSProtocol):
             # The request's maximum declared item count, which the base `execute` threads too: left out of this call, the
             # method would load under the deployment's maximum and its job would carry none to the worker.
             max_declared_item_count=self.max_declared_item_count,
+            # The host's template bindings, which the base `execute` threads too: left out of this call, every step naming
+            # a template role would print on its fallback.
+            template_bindings=self.template_bindings,
             # The packages the request ships, which the base `execute` threads too.
             methods_dirs=self.methods_dirs,
             # The files submitted with the contents, such as a template file, which the base `execute` threads too.
@@ -1058,6 +1061,7 @@ async def execute(request: Request) -> JSONResponse:
             method_address=source.method_provenance.address if source.method_provenance is not None else None,
             capture_pipe_codes=extras.capture_pipe_codes,
             max_declared_item_count=extras.max_declared_item_count,
+            template_bindings=extras.template_bindings,
             library_dirs=source.library_dirs,
             library_dirs_are_callers=source.library_dirs_are_callers,
             methods_dirs=source.methods_dirs,
@@ -1171,6 +1175,7 @@ async def start(
             method_address=source.method_provenance.address if source.method_provenance is not None else None,
             capture_pipe_codes=extras.capture_pipe_codes,
             max_declared_item_count=extras.max_declared_item_count,
+            template_bindings=extras.template_bindings,
             library_dirs=source.library_dirs,
             library_dirs_are_callers=source.library_dirs_are_callers,
             methods_dirs=source.methods_dirs,

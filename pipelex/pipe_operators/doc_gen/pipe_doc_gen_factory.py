@@ -130,6 +130,7 @@ class PipeDocGenFactory(PipeFactoryProtocol[PipeDocGenBlueprint, PipeDocGen]):
             template_bundle_ref=template_bundle_ref,
             template_tree_is_one_file=template_tree_is_one_file,
             template_input=blueprint.template_input,
+            template_role=blueprint.template_role,
             table_fill=table_fill,
             match_on=blueprint.match_on,
             match_row=blueprint.match_row,

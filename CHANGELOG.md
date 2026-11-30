@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **`template_role` on `PipeDocGen`, bound at run time by `template_bindings`**: an `xlsx`, `docx` or `pptx` step may name a template role, such as `letterhead`, and the run's host binds a file to that role for the run with `template_bindings`, a list of `{role_key, format, sha256}` taken by `PipelexMTHDSProtocol`, `pipeline_run_setup` and, as a Pipelex-API extension, the API server's `/v1/execute` and `/v1/start`. Run setup checks each bound file with the step's engine's template checker before any step starts: a file that fits is printed, and one that does not fit, is of another format or cannot be read leaves the step on its `template_file` or its auto-layout with a warning, never failing the run, while the step's execution data records the file printed or the fallback taken and why. The API server reads a bound file from the blobs of the run's `read_scope` when its loaded methods do not hold it.
+
 ## [v0.122.4] - 2026-11-30
 
 ### Fixed
