@@ -148,6 +148,20 @@ class TestLogCallGuard:
     def test_brackets_that_are_no_markup_pass(self, topic: str, text: str) -> None:
         assert find_markup_tags(text=text) == [], topic
 
+    @pytest.mark.parametrize(
+        ("topic", "text", "expected_tags"),
+        [
+            ("a style and its closing tag", "[bold]x[/bold]", ["[bold]", "[/bold]"]),
+            ("a colour closed by the bare tag", "[red]x[/]", ["[red]", "[/]"]),
+            ("a link", "[link=https://x]y[/link]", ["[link=https://x]", "[/link]"]),
+            ("a handler", "Click [@click=app.bell]here", ["[@click=app.bell]"]),
+            ("a theme style", "A number in [repr.number]the theme's style", ["[repr.number]"]),
+            ("beside a type", "Expected list[int], got [on blue]str", ["[on blue]"]),
+        ],
+    )
+    def test_every_tag_rich_would_style_is_found_in_order(self, topic: str, text: str, expected_tags: list[str]) -> None:
+        assert find_markup_tags(text=text) == expected_tags, topic
+
     def test_a_call_breaking_both_rules_is_one_offending_call(self) -> None:
         assert _rules('def load(alias):\n    log.info(f"[red]{alias}[/red]")\n') == [[LogCallRule.F_STRING, LogCallRule.MARKUP, LogCallRule.MARKUP]]
 
