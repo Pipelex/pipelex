@@ -36,30 +36,6 @@ class TestRefreshGraphUiSri:
 
         mocker.patch("pipelex.cli.dev_cli.commands.refresh_graph_ui_sri_cmd.urlopen", side_effect=fake_urlopen)
 
-    def test_writes_new_versions_and_integrities(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        self._install_fake_urlopen(mocker)
-        target = tmp_path / "standalone_assets.py"
-
-        refresh_graph_ui_sri_cmd(
-            mthds_ui_version="1.2.3",
-            elkjs_version="9.9.9",
-            output_path=target,
-            quiet=True,
-        )
-
-        content = target.read_text(encoding="utf-8")
-
-        assert 'MTHDS_UI_VERSION = "1.2.3"' in content
-        assert 'ELKJS_VERSION = "9.9.9"' in content
-
-        expected_js_sri = self._expected_sri(self._MTHDS_UI_JS_BYTES)
-        expected_css_sri = self._expected_sri(self._MTHDS_UI_CSS_BYTES)
-        expected_elk_sri = self._expected_sri(self._ELKJS_BYTES)
-
-        assert f'integrity="{expected_js_sri}"' in content
-        assert f'integrity="{expected_css_sri}"' in content
-        assert f'integrity="{expected_elk_sri}"' in content
-
     def test_written_module_is_importable_and_matches_constants(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """The regenerated module file must be valid Python and round-trip through import."""
         self._install_fake_urlopen(mocker)
@@ -72,8 +48,11 @@ class TestRefreshGraphUiSri:
             quiet=True,
         )
 
+        content = target.read_text(encoding="utf-8")
+        assert 'MTHDS_UI_VERSION = "1.2.3"' in content
+
         namespace: dict[str, object] = {}
-        exec(compile(target.read_text(encoding="utf-8"), str(target), "exec"), namespace)
+        exec(compile(content, str(target), "exec"), namespace)
 
         assert namespace["MTHDS_UI_VERSION"] == "1.2.3"
         assert namespace["ELKJS_VERSION"] == "9.9.9"

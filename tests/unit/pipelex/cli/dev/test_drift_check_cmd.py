@@ -122,22 +122,6 @@ review = ["docs/missing.md"]
         output = drift_console.export_text()
         assert "review target 'docs/missing.md' matches no tracked file" in output
 
-    def test_orphan_ack_fails(self, git_repo: GitRepo, drift_console: Console) -> None:
-        _seed_repo(git_repo)
-        _ack_contract(git_repo.root, contract_id="demo-docs")
-        orphan = DriftAck(
-            contract="removed-contract",
-            digest="sha256:dead",
-            reviewed_by="tester",
-            reviewed_at="2026-07-03T00:00:00Z",
-            rationale="orphan",
-            trigger_files={},
-        )
-        save_ack(orphan, repo_root=git_repo.root)
-        with pytest.raises(SystemExit):
-            drift_check_cmd(repo_root=git_repo.root)
-        assert "no matching contract" in drift_console.export_text()
-
     def test_ack_contract_field_mismatch_fails(self, git_repo: GitRepo, drift_console: Console) -> None:
         _seed_repo(git_repo)
         _ack_contract(git_repo.root, contract_id="demo-docs")

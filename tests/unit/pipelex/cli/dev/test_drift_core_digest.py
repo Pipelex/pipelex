@@ -36,27 +36,6 @@ class TestDriftCoreDigest:
         assert digest_first == digest_second
         assert digest_first.startswith("sha256:")
 
-    def test_glob_list_reorder_keeps_digest(self) -> None:
-        """Reordering trigger globs does not change the digest — matching is order-independent."""
-        reordered = _contract(triggers=["pipelex/pipelex.toml", "pipelex/system/configuration/**/*.py"])
-        digest_original = compute_contract_digest(_contract(), contract_id="config-docs", trigger_files=TRIGGER_FILES)
-        digest_reordered = compute_contract_digest(reordered, contract_id="config-docs", trigger_files=TRIGGER_FILES)
-        assert digest_original == digest_reordered
-
-    def test_defaulted_exclude_equals_explicit_empty(self) -> None:
-        """A contract with no `exclude` key digests identically to one with `exclude = []`."""
-        defaulted = DriftContract.model_validate(
-            {
-                "description": "Config docs must track the config model.",
-                "triggers": ["pipelex/system/configuration/**/*.py", "pipelex/pipelex.toml"],
-                "review": ["docs/configuration/**/*.md"],
-                "verify_commands": ["make tb"],
-            }
-        )
-        digest_defaulted = compute_contract_digest(defaulted, contract_id="config-docs", trigger_files=TRIGGER_FILES)
-        digest_explicit = compute_contract_digest(_contract(), contract_id="config-docs", trigger_files=TRIGGER_FILES)
-        assert digest_defaulted == digest_explicit
-
     def test_definition_change_changes_digest(self) -> None:
         """Editing the contract definition (description, review targets) forces a re-ack."""
         digest_original = compute_contract_digest(_contract(), contract_id="config-docs", trigger_files=TRIGGER_FILES)

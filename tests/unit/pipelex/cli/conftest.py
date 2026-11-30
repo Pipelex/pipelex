@@ -31,10 +31,9 @@ def reset_traceback_requested() -> Iterator[None]:
 def reset_agent_cli_error_format() -> Iterator[None]:
     """Keep the error-format ContextVars, the program's and the active one, from leaking between cli/ tests.
 
-    The deeper ``agent_cli/`` conftest has the same fixture, but tests directly under
-    ``cli/`` (e.g. ``test_agent_output.py``, which sets the ContextVar to MARKDOWN)
-    are not covered by it — without this, a leaked MARKDOWN format would make a
-    sibling test's JSON-format assertion order-dependent.
+    Tests such as ``test_agent_output.py`` set the ContextVar to MARKDOWN; without this
+    reset, a leaked MARKDOWN format would make a sibling test's JSON-format assertion
+    order-dependent, anywhere under ``cli/``.
     """
     start_agent_cli_error_format()
     yield

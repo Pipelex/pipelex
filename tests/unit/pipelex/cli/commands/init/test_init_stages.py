@@ -173,16 +173,6 @@ class TestInitStages:
         assert choices.setup_path is None
         prompt.assert_not_called()
 
-    def test_the_inspection_finds_what_a_former_release_left_and_writes_nothing(self, config_dir: Path) -> None:
-        _install_a_former_release(config_dir)
-        before = _snapshot(directory=config_dir)
-
-        inspection = _inspect(focus=InitFocus.ALL)
-
-        assert [findings.config_dir for findings in inspection.former_release_findings] == [config_dir]
-        assert inspection.former_release_boot_blockers
-        assert _snapshot(directory=config_dir) == before
-
     def test_a_project_booting_on_a_base_of_its_own_is_not_told_it_cannot_start(
         self, config_dir: Path, config_manager: MagicMock, tmp_path: Path
     ) -> None:

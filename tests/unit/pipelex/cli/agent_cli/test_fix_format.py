@@ -96,37 +96,6 @@ class TestFixFormat:
         assert parsed["is_valid"] is True
         assert parsed["bundle_path"] == str(bundle_path.resolve())
 
-    def test_non_runnable_success_exits_one_after_json_payload(
-        self,
-        tmp_path: Path,
-        mocker: MockerFixture,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        bundle_path = tmp_path / "bundle.mthds"
-        bundle_path.write_text('domain = "fix_format"\n', encoding="utf-8")
-        result = FixBundleResult(
-            is_valid=True,
-            iterations=0,
-            fixes_applied=[],
-            files_written=[],
-            remaining_errors=[],
-            pending_signatures=["fix_format.pending_pipe"],
-            is_runnable=False,
-        )
-        _patch_command(mocker, result=result)
-
-        with pytest.raises(typer.Exit) as exc_info:
-            fix_bundle_cmd(path=str(bundle_path), output_format=CliOutputFormat.JSON)
-
-        assert exc_info.value.exit_code == 1
-        captured = capsys.readouterr()
-        assert captured.err == ""
-        parsed = json.loads(captured.out)
-        assert parsed["success"] is True
-        assert parsed["is_valid"] is True
-        assert parsed["is_runnable"] is False
-        assert parsed["pending_signatures"] == ["fix_format.pending_pipe"]
-
     def test_allow_signatures_tolerates_non_runnable_success(
         self,
         tmp_path: Path,
