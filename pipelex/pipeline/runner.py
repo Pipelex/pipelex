@@ -40,6 +40,7 @@ from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.job_metadata import validate_method_id, validate_pipeline_run_id, validate_request_id
 from pipelex.system.storage_scope import LOCAL_STORAGE_SCOPE, LOCAL_USER_ID
 from pipelex.system.telemetry.events import EventName, EventProperty, Outcome
+from pipelex.system.template_bindings import TemplateBinding, validate_template_bindings
 from pipelex.system.usage_stats.usage_stats_contract import UsageStatsMethodSource
 from pipelex.system.usage_stats.usage_stats_runs import method_source_scope
 from pipelex.tools.typing.pydantic_utils import format_validation_error_without_input
@@ -244,6 +245,9 @@ class PipelexMTHDSProtocol(MTHDSProtocol["PipeOutput"]):
         # `nb_output`), as the host states it, such as a hosted plane from the caller's plan; None keeps the
         # deployment's `[interpreter.method_limits] max_declared_item_count`. Refused here when no runtime may set it.
         max_declared_item_count: int | None = None,
+        # The office templates the host binds, for each run, to the template roles its `PipeDocGen` steps name, as
+        # `{role_key, format, sha256}` (`pipelex.system.template_bindings`); None binds none. Refused here when malformed.
+        template_bindings: list[TemplateBinding] | None = None,
     ):
         self.library_id = library_id
         self.library_dirs = library_dirs
@@ -263,6 +267,7 @@ class PipelexMTHDSProtocol(MTHDSProtocol["PipeOutput"]):
         self.max_declared_item_count = (
             validate_max_declared_item_count(value=max_declared_item_count) if max_declared_item_count is not None else None
         )
+        self.template_bindings = validate_template_bindings(value=template_bindings or [])
         self.execution_config = execution_config
         self._pipe_run = pipe_run
         # Directory that bare relative local file paths in `inputs` resolve against (Smart Inputs
@@ -436,6 +441,7 @@ class PipelexMTHDSProtocol(MTHDSProtocol["PipeOutput"]):
                 method_address=self.method_address,
                 capture_pipe_codes=self.capture_pipe_codes,
                 max_declared_item_count=self.max_declared_item_count,
+                template_bindings=self.template_bindings,
                 inputs_base_dir=self.inputs_base_dir,
                 library_dirs_are_callers=self.library_dirs_are_callers,
                 methods_dirs=self.methods_dirs,

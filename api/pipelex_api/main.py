@@ -35,6 +35,7 @@ from pipelex_api.routes.health import router as health_router
 from pipelex_api.routes.storage import mount_storage_routes
 from pipelex_api.routes.version import router as version_router
 from pipelex_api.run_webhooks import ensure_completion_target_configured
+from pipelex_api.runner_method_file_store import install_runner_method_file_store
 from pipelex_api.security import get_auth_dependency
 
 
@@ -62,6 +63,8 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     # request but those with callback_urls.
     ensure_completion_target_configured()
     Pipelex.make(integration_mode=IntegrationMode.FASTAPI, boot_orchestrator=boot_orchestrator)
+    # A scoped run reads a blob its libraries do not hold, such as a template its host binds to a role, from its scope's blobs.
+    install_runner_method_file_store()
     try:
         yield
     finally:

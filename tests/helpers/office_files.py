@@ -14,15 +14,29 @@ PPTX_MAIN_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.presenta
 XLSX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 DOCX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
+# The earliest time a zip entry can carry.
+_FIXED_ENTRY_TIME = (1980, 1, 1, 0, 0, 0)
+
+
+def _fixed_time_entry(*, name: str) -> zipfile.ZipInfo:
+    """A deflated zip entry stamped with the fixed time rather than the clock."""
+    entry = zipfile.ZipInfo(filename=name, date_time=_FIXED_ENTRY_TIME)
+    entry.compress_type = zipfile.ZIP_DEFLATED
+    return entry
+
 
 def office_package_bytes(*, main_content_type: str | None) -> bytes:
-    """A zip whose content types name a main part of the given type, or a zip with no content types when None."""
+    """A zip whose content types name a main part of the given type, or a zip with no content types when None.
+
+    Every entry carries the same fixed modification time, so two builds are byte-identical: a name alone would stamp
+    each entry with the clock, and two builds straddling a second would differ.
+    """
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as package:
-        package.writestr("docProps/app.xml", "<Properties/>")
+        package.writestr(_fixed_time_entry(name="docProps/app.xml"), "<Properties/>")
         if main_content_type is not None:
             package.writestr(
-                "[Content_Types].xml",
+                _fixed_time_entry(name="[Content_Types].xml"),
                 '<?xml version="1.0" encoding="UTF-8"?>'
                 '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                 '<Default Extension="xml" ContentType="application/xml"/>'

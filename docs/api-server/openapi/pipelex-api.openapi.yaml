@@ -229,6 +229,26 @@ paths:
                   - base64
                   title: Base64FileEntry
                   description: A file entry carrying the file's bytes in canonical padded standard Base64.
+                DocGenFormat:
+                  type: string
+                  enum:
+                  - pdf
+                  - xlsx
+                  - docx
+                  - pptx
+                  title: DocGenFormat
+                  description: 'The file formats a `PipeDocGen` step can ask for.
+
+
+                    The tokens are MTHDS: a method names one, and it loads wherever the standard is read. Which of them a
+
+                    runtime prints depends on the document engines installed in it, each a model of the `doc_gen` family:
+
+                    open Pipelex prints a `pdf` laid out without a template, on `reportlab-pdf`, and the Pipelex document
+
+                    generation plugin prints the rest. HTML is not a format: `PipeCompose` already produces the native
+
+                    `Html`.'
                 HashFileEntry:
                   properties:
                     sha256:
@@ -253,6 +273,41 @@ paths:
                   properties: {}
                   type: object
                   title: StuffContentAbstract
+                TemplateBinding:
+                  properties:
+                    role_key:
+                      type: string
+                      maxLength: 128
+                      minLength: 1
+                      title: Role Key
+                      description: The template role the file plays, such as 'letterhead'. Matched against a step's `template_role`
+                        by their folds, Unicode NFKC, then case folded, then trimmed, so the host may send it folded or as
+                        written.
+                    format:
+                      $ref: '#/$defs/DocGenFormat'
+                      description: 'The file''s format, an office format: ''docx'', ''xlsx'' or ''pptx''. A step uses the
+                        binding of its own format.'
+                    sha256:
+                      type: string
+                      title: Sha256
+                      description: The SHA-256 of the file's bytes, 64 lowercase hexadecimal digits, by which the method file
+                        store serves it
+                  additionalProperties: false
+                  type: object
+                  required:
+                  - role_key
+                  - format
+                  - sha256
+                  title: TemplateBinding
+                  description: 'One office template a host binds to a template role, for one run: the role, the file''s format,
+                    and its content hash.
+
+
+                    Host-computed and opaque to the runtime beyond this shape: the host decides which file plays the role
+                    for whoever
+
+                    runs the method, and the runtime reads the file by its hash through the method file store, under the run''s
+                    read scope.'
               properties:
                 pipe_code:
                   anyOf:
@@ -501,6 +556,25 @@ paths:
                     as a multi-tenant host sending the maximum of the caller''s plan; any other value is a 422 `request.invalid`
                     naming this field. It travels with a run to every process that runs a part of it. Omit it to keep the
                     deployment''s maximum.'
+                template_bindings:
+                  anyOf:
+                  - items:
+                      $ref: '#/$defs/TemplateBinding'
+                    type: array
+                  - type: 'null'
+                  title: Template Bindings
+                  description: 'PIPELEX-API EXTENSION (not part of the MTHDS Protocol) — host-computed: the office templates
+                    the host binds, for this run, to the template roles its `PipeDocGen` steps name with `template_role`,
+                    each as `{role_key, format, sha256}`: the role (such as `letterhead`, matched against a step''s role by
+                    their fold, Unicode NFKC, then case folded, then trimmed), the file''s format (`docx`, `xlsx` or `pptx`),
+                    and the SHA-256 of its bytes, 64 lowercase hexadecimal digits. The runner reads each file through its
+                    method file store by that hash, under the run''s `read_scope`, so the host puts the file among the scope''s
+                    blobs first: a hash the scope''s blobs do not hold is a 422 `request.blobs_missing` listing it. Before
+                    any step starts, each bound file is checked against every step naming its role with the step''s engine''s
+                    template checker: a step prints on a file that fits, and on its own `template_file` or its auto-layout
+                    otherwise, with a warning, never failing the run. At most one file per role and format, and at most 64
+                    bindings; any other value is a 422 `request.invalid` naming this field. Omit it and every step naming
+                    a role prints on its fallback.'
               additionalProperties: true
               type: object
               title: PipelexApiExecuteRequest
@@ -513,8 +587,8 @@ paths:
 
                 extensions the route actually honors (`pipeline_run_id`, `callback_urls`, `orchestration_mode`, `storage_scope`,
 
-                `read_scope`, `analytics_groups`, `method_key`, `capture_pipe_codes`, `max_declared_item_count`, all parsed
-                by
+                `read_scope`, `analytics_groups`, `method_key`, `capture_pipe_codes`, `max_declared_item_count`, `template_bindings`,
+                all parsed by
 
                 `PipelineApiExtras`).'
         required: true
@@ -666,6 +740,26 @@ paths:
                   - base64
                   title: Base64FileEntry
                   description: A file entry carrying the file's bytes in canonical padded standard Base64.
+                DocGenFormat:
+                  type: string
+                  enum:
+                  - pdf
+                  - xlsx
+                  - docx
+                  - pptx
+                  title: DocGenFormat
+                  description: 'The file formats a `PipeDocGen` step can ask for.
+
+
+                    The tokens are MTHDS: a method names one, and it loads wherever the standard is read. Which of them a
+
+                    runtime prints depends on the document engines installed in it, each a model of the `doc_gen` family:
+
+                    open Pipelex prints a `pdf` laid out without a template, on `reportlab-pdf`, and the Pipelex document
+
+                    generation plugin prints the rest. HTML is not a format: `PipeCompose` already produces the native
+
+                    `Html`.'
                 HashFileEntry:
                   properties:
                     sha256:
@@ -690,6 +784,41 @@ paths:
                   properties: {}
                   type: object
                   title: StuffContentAbstract
+                TemplateBinding:
+                  properties:
+                    role_key:
+                      type: string
+                      maxLength: 128
+                      minLength: 1
+                      title: Role Key
+                      description: The template role the file plays, such as 'letterhead'. Matched against a step's `template_role`
+                        by their folds, Unicode NFKC, then case folded, then trimmed, so the host may send it folded or as
+                        written.
+                    format:
+                      $ref: '#/$defs/DocGenFormat'
+                      description: 'The file''s format, an office format: ''docx'', ''xlsx'' or ''pptx''. A step uses the
+                        binding of its own format.'
+                    sha256:
+                      type: string
+                      title: Sha256
+                      description: The SHA-256 of the file's bytes, 64 lowercase hexadecimal digits, by which the method file
+                        store serves it
+                  additionalProperties: false
+                  type: object
+                  required:
+                  - role_key
+                  - format
+                  - sha256
+                  title: TemplateBinding
+                  description: 'One office template a host binds to a template role, for one run: the role, the file''s format,
+                    and its content hash.
+
+
+                    Host-computed and opaque to the runtime beyond this shape: the host decides which file plays the role
+                    for whoever
+
+                    runs the method, and the runtime reads the file by its hash through the method file store, under the run''s
+                    read scope.'
               properties:
                 pipe_code:
                   anyOf:
@@ -937,6 +1066,25 @@ paths:
                     as a multi-tenant host sending the maximum of the caller''s plan; any other value is a 422 `request.invalid`
                     naming this field. It travels with a run to every process that runs a part of it. Omit it to keep the
                     deployment''s maximum.'
+                template_bindings:
+                  anyOf:
+                  - items:
+                      $ref: '#/$defs/TemplateBinding'
+                    type: array
+                  - type: 'null'
+                  title: Template Bindings
+                  description: 'PIPELEX-API EXTENSION (not part of the MTHDS Protocol) — host-computed: the office templates
+                    the host binds, for this run, to the template roles its `PipeDocGen` steps name with `template_role`,
+                    each as `{role_key, format, sha256}`: the role (such as `letterhead`, matched against a step''s role by
+                    their fold, Unicode NFKC, then case folded, then trimmed), the file''s format (`docx`, `xlsx` or `pptx`),
+                    and the SHA-256 of its bytes, 64 lowercase hexadecimal digits. The runner reads each file through its
+                    method file store by that hash, under the run''s `read_scope`, so the host puts the file among the scope''s
+                    blobs first: a hash the scope''s blobs do not hold is a 422 `request.blobs_missing` listing it. Before
+                    any step starts, each bound file is checked against every step naming its role with the step''s engine''s
+                    template checker: a step prints on a file that fits, and on its own `template_file` or its auto-layout
+                    otherwise, with a warning, never failing the run. At most one file per role and format, and at most 64
+                    bindings; any other value is a 422 `request.invalid` naming this field. Omit it and every step naming
+                    a role prints on its fallback.'
               additionalProperties: true
               type: object
               title: PipelexApiStartRequest
@@ -6638,6 +6786,15 @@ components:
           - type: string
           - type: 'null'
           title: Template Input
+        template_role:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Template Role
+          description: 'A template role, such as ''letterhead'': the step prints on the office template whoever runs the method
+            binds to that role at run time, when it fits the step''s inputs, and on its ''template_file'' or its auto-layout
+            otherwise. For ''docx'', ''xlsx'' and ''pptx''; a ''pptx'' step keeps ''template_file'' as its fallback. Roles
+            are compared by their fold: Unicode NFKC, then case folded, then trimmed.'
         table_fill:
           anyOf:
           - $ref: '#/components/schemas/TableFill'
@@ -6694,7 +6851,15 @@ components:
 
         template, as an alternative to `template_file` for `xlsx`, `docx` and `pptx`: the run supplies the template, which
 
-        is checked when the run starts, and the output is a new file, the input''s file being left as it was. `table_fill`
+        is checked when the run starts, and the output is a new file, the input''s file being left as it was. `template_role`
+
+        names a role, such as "letterhead", for `docx`, `xlsx` and `pptx`: whoever runs the method may bind an office
+
+        template to that role for the run, which the step prints on when it fits the step''s inputs, and otherwise the step
+
+        prints on its `template_file`, which `pptx` keeps, or its auto-layout. It never goes beside `template_input`, and
+
+        roles are compared by their fold, Unicode NFKC, then case folded, then trimmed. `table_fill`
 
         says how the template''s Tables are filled: `replace`, the default, writes a list''s records over a Table''s rows,
 

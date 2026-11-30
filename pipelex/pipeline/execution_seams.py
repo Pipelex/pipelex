@@ -54,6 +54,7 @@ from pipelex.pipe_run.pipe_job_factory import PipeJobFactory
 from pipelex.pipe_run.pipe_run_params import VariableMultiplicity
 from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.pipeline.blueprint_selection import select_primary_blueprint
+from pipelex.pipeline.doc_gen_template_bindings import check_doc_gen_template_bindings
 from pipelex.pipeline.doc_gen_template_inputs import check_doc_gen_template_inputs
 from pipelex.pipeline.file_input_consumers import check_file_inputs_against_consumers
 from pipelex.pipeline.input_normalizer import collect_file_inputs, prepare_file_inputs
@@ -68,6 +69,7 @@ from pipelex.system.job_metadata import JobMetadata, OtelContext, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.run_extras import validate_run_extras
 from pipelex.system.storage_scope import validate_read_scope, validate_storage_scope, validate_storage_scope_within_read_scope
+from pipelex.system.template_bindings import TemplateBinding, validate_template_bindings
 from pipelex.tools.misc.file_utils import reject_bare_str_or_path
 
 if TYPE_CHECKING:
@@ -395,6 +397,7 @@ async def prepare_pipe_job(
     method_address: str | None = None,
     capture_pipe_codes: bool | None = None,
     max_declared_item_count: int | None = None,
+    template_bindings: list[TemplateBinding] | None = None,
     inputs: PipelineInputs | WorkingMemory | None = None,
     search_scope: str | None = None,
     trace_context: "TraceContext | None" = None,
@@ -455,6 +458,8 @@ async def prepare_pipe_job(
     # validates earlier still — this is the first gate for the callers that
     # reach this seam directly (`bundle_validator`, `dry_run_in_process`).
     extras = validate_run_extras(value=extras or {})
+    # And the template bindings, for the same reason: refused before anything is read or written on their account.
+    template_bindings = validate_template_bindings(value=template_bindings or [])
 
     working_memory: WorkingMemory | None = None
 
@@ -558,6 +563,10 @@ async def prepare_pipe_job(
         # against its engine's template checker, and one that does not fit refuses the run as the caller's.
         await check_doc_gen_template_inputs(entry_pipe=pipe, working_memory=working_memory, read_scope=read_scope)
 
+    # The files the host binds to the template roles of the run's PipeDocGen steps are checked now, before any step starts,
+    # against every step naming a bound role: a step prints on its bound file only when this check found it fit.
+    template_binding_checks = await check_doc_gen_template_bindings(template_bindings=template_bindings, read_scope=read_scope)
+
     # Build the library crate from all accumulated blueprints for Temporal dispatch.
     library_crate = get_library_manager().get_crate(library_id=library_id)
     # The run records the method it ran twice over: the digest of the tree its pipe was read from, which changes with
@@ -581,6 +590,9 @@ async def prepare_pipe_job(
             capture_pipe_codes=capture_pipe_codes,
             # The maximum declared item count the host stated for this run, which every pipe run holds in force.
             max_declared_item_count=max_declared_item_count,
+            # The host's template bindings, and this setup's verdict on each bound file for each step naming its role.
+            template_bindings=template_bindings,
+            template_binding_checks=template_binding_checks,
             method_tree_digest=tree_bundle_ref.tree_digest if tree_bundle_ref is not None else None,
             crate_fingerprint=library_crate.fingerprint if library_crate is not None else None,
         ),

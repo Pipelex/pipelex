@@ -52,12 +52,32 @@ class TemplateInputFile(BaseModel):
     filename: str | None = Field(default=None, description="The document's file name, if any, which the output's name defaults to")
 
 
+class BoundTemplateFile(BaseModel):
+    """An office template the run's host bound to the role a step names (`template_role`), which run setup found fit.
+
+    The host names the file by its content hash (`pipelex.system.template_bindings`), so the print stage reads it through
+    the method file store's `read_blob`, under the run's read scope, and checks the bytes against the hash. The file is
+    named in messages by the role alone, never by anything of the host's.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    role: str = Field(description="The template role the step names, as it names it, such as 'letterhead'")
+    sha256: str = Field(description="The SHA-256 of the bound file's bytes, by which the method file store serves it")
+
+
+def bound_template_name(*, role: str) -> str:
+    """How a template bound to a role is named in a job and in messages: `the template bound to the role 'letterhead'`."""
+    return f"the template bound to the role '{role}'"
+
+
 class ComposedTemplateFile(BaseModel):
     """A template file a step prints from, as its print stage reads it: where the file is, and what to read it with.
 
     The file is one of the step's method tree, named by its tree's digest and its tree path and read through the method
     file store, or one the run supplies as one of the step's inputs (`TemplateInputFile`), read from the URL its document
-    holds. The compose stage runs where the step runs, in a workflow on a hosted plane, which reads no file, so it only
+    holds, or one the run's host bound to the role the step names (`BoundTemplateFile`), read through the method file
+    store by its hash. The compose stage runs where the step runs, in a workflow on a hosted plane, which reads no file, so it only
     names the file, and the print stage, an activity, reads it. An HTML template file carries the context it renders
     with, and is always the method's; an office template file carries the shapes of the step's inputs, which the
     engine's template checker reads.
@@ -65,7 +85,9 @@ class ComposedTemplateFile(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    file: MethodFileRef | TemplateInputFile = Field(description="The template file: a file of the step's method tree, or a run input's document")
+    file: MethodFileRef | TemplateInputFile | BoundTemplateFile = Field(
+        description="The template file: a file of the step's method tree, a run input's document, or the file bound to the step's role"
+    )
     name: str = Field(
         description="The template file as the method names it, such as 'invoice.xlsx', or the input supplying it, as \"the input 'workbook'\""
     )
@@ -77,9 +99,12 @@ class ComposedTemplateFile(BaseModel):
 
     @model_validator(mode="after")
     def validate_input_template(self) -> Self:
-        """A run input supplies an office template only: an HTML template is the method's own text."""
+        """A run input or a binding supplies an office template only: an HTML template is the method's own text."""
         if isinstance(self.file, TemplateInputFile) and self.render_context is not None:
             msg = "A template file a run input supplies is an office file, never an HTML template rendered before it prints."
+            raise ValueError(msg)
+        if isinstance(self.file, BoundTemplateFile) and self.render_context is not None:
+            msg = "A template bound to a role is an office file, never an HTML template rendered before it prints."
             raise ValueError(msg)
         return self
 
@@ -94,10 +119,17 @@ class ComposedTemplateFile(BaseModel):
         return self.file if isinstance(self.file, TemplateInputFile) else None
 
     @property
+    def bound_file(self) -> BoundTemplateFile | None:
+        """The file bound to the step's role, when the run's host supplies the template."""
+        return self.file if isinstance(self.file, BoundTemplateFile) else None
+
+    @property
     def desc(self) -> str:
-        """How a message names the template: "the template file 'invoice.xlsx'", or "the template the input 'workbook' supplies"."""
+        """How a message names the template: "the template file 'invoice.xlsx'", "the template the input 'workbook' supplies"."""
         if self.input_file is not None:
             return f"the template the input '{self.input_file.input_name}' supplies"
+        if self.bound_file is not None:
+            return bound_template_name(role=self.bound_file.role)
         return f"the template file '{self.name}'"
 
 

@@ -164,6 +164,17 @@ class RunnerBlobStore:
         except StorageFileNotFoundError:
             return None
 
+    async def read_blob(self, *, sha256: str) -> bytes | None:
+        """The whole object stored under the hash `sha256`, or None when there is none.
+
+        Unchecked: the reader checks the bytes against the hash it asked for, as `pipelex.core.method_trees.method_files`
+        and the read of a template bound to a role both do.
+        """
+        try:
+            return await self._storage.load(f"{PIPELEX_STORAGE_SCHEME}{self._blob_key(sha256=sha256)}")
+        except StorageFileNotFoundError:
+            return None
+
     async def stored_sizes(self, *, sha256s: Iterable[str]) -> dict[str, int | None]:
         """Each hash's stored size, None for a hash not held, looked up a bounded number at a time."""
         hashes = list(sha256s)

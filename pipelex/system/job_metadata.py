@@ -11,8 +11,10 @@ from pipelex.system.exceptions import RunParameterError
 from pipelex.system.run_extras import validate_run_extras
 from pipelex.system.storage_scope import validate_read_scope, validate_storage_scope, validate_storage_scope_within_read_scope
 from pipelex.system.telemetry.otel_context import OtelContext
+from pipelex.system.template_bindings import TemplateBinding, TemplateBindingCheck, validate_template_bindings
 from pipelex.system.trace_context import TraceContext
 from pipelex.tools.log.log_context import LogContext, bind_log_context
+from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 
 # The one rule of an inbound request id, which the API server's middleware applies to an `X-Request-ID` header and a run
 # applies to the id its host passes: a request id is echoed in a response header and written into log lines, plain and
@@ -283,6 +285,24 @@ class RunMetadata(BaseModel):
     # creates no namespace and misattributes nothing — it only leaves the group
     # facet empty — so a caller with no labels to send says nothing.
     extras: dict[str, str] = Field(default_factory=dict)
+
+    # The office templates the host binds, for this run, to the template roles its `PipeDocGen` steps name
+    # (`template_role`), each as `{role_key, format, sha256}`. Host-computed, like the scopes: the host decides which file
+    # plays a role for whoever runs the method, and the runtime only matches a step's role to a binding and reads the
+    # file by its hash through the method file store, under `read_scope` — see `pipelex.system.template_bindings` for why
+    # the host's own concepts (a brand, a kit, an organization) do not cross this boundary. Empty when the host binds
+    # nothing, and every step naming a role then prints on its fallback.
+    template_bindings: list[TemplateBinding] = Field(default_factory=empty_list_factory_of(TemplateBinding))
+
+    # Run setup's verdict on each bound file for each step naming its role, which a step reads when it composes, in
+    # whichever process that is. Runtime-computed, never the host's: a step whose binding no check judged falls back.
+    template_binding_checks: list[TemplateBindingCheck] = Field(default_factory=empty_list_factory_of(TemplateBindingCheck))
+
+    @field_validator("template_bindings")
+    @classmethod
+    def _validate_template_bindings(cls, value: list[TemplateBinding]) -> list[TemplateBinding]:
+        """Refuse a list binding two files to one role and format, or past its bound, at construction."""
+        return validate_template_bindings(value=value)
 
     @field_validator("storage_scope")
     @classmethod
