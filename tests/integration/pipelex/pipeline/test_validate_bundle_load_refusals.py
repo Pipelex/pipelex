@@ -147,12 +147,12 @@ _UNKNOWN_MODEL_CASES: list[_UnknownModelCase] = [
     ),
     _UnknownModelCase(
         case_id="llm_alias",
-        bundle=_llm_bundle(model_line='model       = "@gpt-best"'),
+        bundle=_llm_bundle(model_line='model       = "@top-gpt"'),
         pipe_code="write_tide_note",
         field_name="model",
-        model_reference="@gpt-best",
+        model_reference="@top-gpt",
         model_type="llm",
-        model_sentence="Alias 'gpt-best' was not found in the model deck",
+        model_sentence="Alias 'top-gpt' was not found in the model deck",
     ),
     _UnknownModelCase(
         case_id="llm_preset",
@@ -165,12 +165,12 @@ _UNKNOWN_MODEL_CASES: list[_UnknownModelCase] = [
     ),
     _UnknownModelCase(
         case_id="llm_model_to_structure",
-        bundle=_llm_bundle(model_line='model_to_structure = "@gpt-best"'),
+        bundle=_llm_bundle(model_line='model_to_structure = "@top-gpt"'),
         pipe_code="write_tide_note",
         field_name="model_to_structure",
-        model_reference="@gpt-best",
+        model_reference="@top-gpt",
         model_type="llm",
-        model_sentence="Alias 'gpt-best' was not found in the model deck",
+        model_sentence="Alias 'top-gpt' was not found in the model deck",
     ),
     _UnknownModelCase(
         case_id="img_gen_handle",
@@ -299,7 +299,7 @@ class TestValidateBundleLoadRefusals:
         assert "was not found" not in item.message
 
     async def test_one_suggestion_carries_a_rename_fix(self, tmp_path: Path) -> None:
-        bundle_path = _write_bundle(directory=tmp_path, content=_llm_bundle(model_line='model       = "@gpt-best"'))
+        bundle_path = _write_bundle(directory=tmp_path, content=_llm_bundle(model_line='model       = "@top-gpt"'))
 
         item = await _single_item(bundle_path=bundle_path)
 
@@ -309,13 +309,13 @@ class TestValidateBundleLoadRefusals:
         assert fix.fix_code == RENAME_MODEL_FIX_CODE
         assert not fix.safety.is_safe, "a fuzzy match is never auto-applied"
         assert fix.source == str(bundle_path)
-        assert fix.ops == [RemapValueOp(table_path=["pipe", "write_tide_note"], key="model", mapping={"@gpt-best": "@best-gpt"})]
+        assert fix.ops == [RemapValueOp(table_path=["pipe", "write_tide_note"], key="model", mapping={"@top-gpt": "@best-gpt"})]
 
     @pytest.mark.parametrize(
         ("model_line", "field_name"),
         [
-            ('model              = "@gpt-best"', "model"),
-            ('model_to_structure = "@gpt-best"', "model_to_structure"),
+            ('model              = "@top-gpt"', "model"),
+            ('model_to_structure = "@top-gpt"', "model_to_structure"),
         ],
         ids=["draft_text_helper", "structure_helper"],
     )
@@ -333,7 +333,7 @@ class TestValidateBundleLoadRefusals:
         assert item.message.startswith(f"Pipe 'extract_tide' (PipeLLM), field '{field_name}': ")
         fix = item.suggested_fix
         assert fix is not None
-        assert fix.ops == [RemapValueOp(table_path=["pipe", "extract_tide"], key=field_name, mapping={"@gpt-best": "@best-gpt"})]
+        assert fix.ops == [RemapValueOp(table_path=["pipe", "extract_tide"], key=field_name, mapping={"@top-gpt": "@best-gpt"})]
 
     async def test_several_suggestions_carry_no_fix(self, tmp_path: Path) -> None:
         bundle_path = _write_bundle(directory=tmp_path, content=_llm_bundle(model_line='model       = "$writting-factual"'))

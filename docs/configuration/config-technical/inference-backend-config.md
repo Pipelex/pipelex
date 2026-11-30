@@ -528,7 +528,7 @@ model = "@default-text-from-pdf"      # Uses alias for basic PDF text extraction
 
 ### Image Generation Presets
 
-Image generation presets combine model selection with generation parameters. Defined in `.pipelex/inference/deck/2_img_gen_deck.toml`, they go through aliases that name what the caller wants: `default-general` and `default-premium` for detailed work (GPT Image 2.6 Sunburst, the presets setting the quality apart), `default-fast` for fast iteration (GPT Image 2.6 Flare), `default-editing` for work from input images (GPT Image 2.6 Sunburst), and `default-small` for the cheapest images (GPT Image 2.5 Flare):
+Image generation presets combine model selection with generation parameters. Defined in `.pipelex/inference/deck/2_img_gen_deck.toml`, they go through aliases that name what the caller wants: `default-general` and `default-premium` for detailed work (GPT Image 2.6 Sunburst, the presets setting the quality apart), `default-fast` for fast iteration (GPT Image 2.6 Flare), `default-editing` for work from input images (GPT Image 2.6 Sunburst), and `default-small` for the cheapest images, since it spends the fewest image tokens (GPT Image 2.5 Flare):
 
 ```toml
 [img_gen.presets]

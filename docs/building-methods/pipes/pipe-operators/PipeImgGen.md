@@ -64,7 +64,7 @@ Common image generation model handles:
 - `default-premium`: Premium image generation model (alias for gpt-image-2.6-sunburst; its presets ask for a higher quality)
 - `default-fast`: Fast image generation model, for quick iteration (alias for gpt-image-2.6-flare)
 - `default-editing`: Image model for work from input images, used by the `edit-image` preset (alias for gpt-image-2.6-sunburst)
-- `default-small`: Cheapest image generation model (alias for gpt-image-2.5-flare)
+- `default-small`: The cheapest images, since it spends the fewest image tokens (alias for gpt-image-2.5-flare)
 - `best-gpt`: Best OpenAI image generation model (alias for gpt-image-2.6-sunburst)
 - `best-gemini`: Best Google image generation model, which needs a Google key (alias for nano-banana-2.1)
 

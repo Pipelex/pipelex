@@ -36,7 +36,7 @@ best-gemini = "nano-banana-2"
 
 default-general = "nano-banana"
 default-premium = "nano-banana-2"
-default-fast = "nano-banana-2"
+default-fast = "nano-banana-2-lite"
 default-editing = "nano-banana-pro"
 default-small = "gpt-image-2.5-flare"
 
