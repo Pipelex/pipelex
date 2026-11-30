@@ -3,6 +3,7 @@
 import pytest
 from pipelex.core.method_trees.method_file_store import LOCAL_METHOD_FILES, MethodFileStoreProtocol
 from pipelex.runtime_hub import get_method_file_store, get_runtime_hub
+from pipelex.system.storage_scope import SINGLE_TENANT_USER_ID
 from pytest_mock import MockerFixture
 from typing_extensions import override
 
@@ -47,7 +48,7 @@ class TestRunnerMethodFileStore:
         [
             pytest.param(_LOCAL_SHA, _SCOPE, b"local", [], id="held-locally"),
             pytest.param(_SCOPED_SHA, _SCOPE, b"scoped", [_SCOPE], id="in-the-scope"),
-            pytest.param(_SCOPED_SHA, None, None, [], id="no-scope-reads-locally-only"),
+            pytest.param(_SCOPED_SHA, None, b"scoped", [SINGLE_TENANT_USER_ID], id="no-scope-reads-the-single-tenant-blobs"),
             pytest.param("c" * 64, _SCOPE, None, [_SCOPE], id="held-nowhere"),
         ],
     )

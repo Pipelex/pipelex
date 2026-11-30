@@ -47,9 +47,9 @@ async def check_doc_gen_template_bindings(*, template_bindings: list[TemplateBin
     """
     if not template_bindings:
         return []
-    # One read per bound file, whatever the number of steps naming its role.
-    read_files: dict[str, bytes | MethodFileUnavailableError] = {}
-    checks: dict[tuple[str, str], TemplateBindingCheck] = {}
+    # The steps naming a bound role, grouped by the file bound to it, so each file is read once and its bytes released
+    # before the next is read: a run's setup holds one bound file at a time, whatever the number of bindings.
+    steps_by_file: dict[str, list[tuple[PipeDocGen, BoundTemplateFile]]] = {}
     checked_steps: set[int] = set()
     for pipe in get_pipes():
         # A dependency's step may be listed under two keys, as the same step.
@@ -60,14 +60,17 @@ async def check_doc_gen_template_bindings(*, template_bindings: list[TemplateBin
         if binding is None:
             continue
         bound_file = BoundTemplateFile(role=pipe.template_role, sha256=binding.sha256)
-        if binding.sha256 not in read_files:
-            read_files[binding.sha256] = await _read_or_refusal(bound_file=bound_file, read_scope=read_scope)
-        check = await _check_bound_file(pipe_doc_gen=pipe, bound_file=bound_file, read_file=read_files[binding.sha256])
-        key = (check.pipe_ref, check.sha256)
-        # Two distinct steps sharing a reference share a verdict, so the file prints only if it fits both.
-        previous_check = checks.get(key)
-        if previous_check is None or previous_check.verdict.is_fit:
-            checks[key] = check
+        steps_by_file.setdefault(binding.sha256, []).append((pipe, bound_file))
+    checks: dict[tuple[str, str], TemplateBindingCheck] = {}
+    for steps in steps_by_file.values():
+        read_file = await _read_or_refusal(bound_file=steps[0][1], read_scope=read_scope)
+        for pipe_doc_gen, bound_file in steps:
+            check = await _check_bound_file(pipe_doc_gen=pipe_doc_gen, bound_file=bound_file, read_file=read_file)
+            key = (check.pipe_ref, check.sha256)
+            # Two distinct steps sharing a reference share a verdict, so the file prints only if it fits both.
+            previous_check = checks.get(key)
+            if previous_check is None or previous_check.verdict.is_fit:
+                checks[key] = check
     for check in checks.values():
         if not check.verdict.is_fit:
             log.warning(
@@ -144,11 +147,25 @@ async def _engine_findings(*, pipe_doc_gen: PipeDocGen, bound_file: BoundTemplat
         return [_error_finding(message=exc.message)]
     except PipelexError as exc:
         # A refusal the checker raised on purpose: the bound file is the host's choice, so it leaves the step on its fallback.
-        return [_error_finding(message=exc.message)]
+        return [_check_failed_finding(pipe_doc_gen=pipe_doc_gen, exc=exc)]
     except Exception as exc:  # ruff: ignore[blind-except]
         # Dynamic plugin dispatch: a checker is plugin code whose exceptions cannot be enumerated, and anything else it
         # raises is a check that failed on this file, which leaves the step on its fallback rather than failing the run.
-        return [_error_finding(message=f"The engine's template check failed on the file: {exc}")]
+        return [_check_failed_finding(pipe_doc_gen=pipe_doc_gen, exc=exc)]
+
+
+# What a failed check says of a bound file. The finding reaches the step's execution data, which the caller reads, so it
+# never carries the engine's own words, which may name the server's paths or endpoints: those go to the operator's log.
+_CHECK_FAILED_FINDING = "The engine's template check failed on the bound file."
+
+
+def _check_failed_finding(*, pipe_doc_gen: PipeDocGen, exc: Exception) -> TemplateFinding:
+    """The finding of a check that failed on a bound file, the failure's own words going to the operator's log alone."""
+    log.warning(
+        "A template check failed on a bound template, which was skipped",
+        fields={"pipe_ref": pipe_doc_gen.pipe_ref, "error_type": type(exc).__name__, "error_message": str(exc)},
+    )
+    return _error_finding(message=_CHECK_FAILED_FINDING)
 
 
 def _error_finding(*, message: str) -> TemplateFinding:

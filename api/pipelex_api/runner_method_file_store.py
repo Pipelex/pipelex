@@ -10,14 +10,16 @@ step starts, and so does the print of a run this runner executes in its own proc
 
 So a blob this process's libraries do not hold is read, for a run with a read scope, from that scope's blob store. A
 tree's listing is never read there: a run's trees are the ones its library listed here, and an orchestrator copies them
-to the store its workers read before it hands them a job. A run with no read scope reads this process's trees alone, as
-before. Every reader checks the bytes against the hash it asked for, so a store serving other bytes is refused.
+to the store its workers read before it hands them a job. A run with no read scope, which only a deployment that
+identifies no caller starts, reads the blobs of the single-tenant id, where that deployment's `/v1/blobs/missing` keeps
+them. Every reader checks the bytes against the hash it asked for, so a store serving other bytes is refused.
 
 The store is installed when the server boots, unless a plugin claimed the hub's slot, whose store then stands.
 """
 
 from pipelex.core.method_trees.method_file_store import LOCAL_METHOD_FILES, MethodFileStoreProtocol
 from pipelex.runtime_hub import get_method_file_store, get_runtime_hub
+from pipelex.system.storage_scope import SINGLE_TENANT_USER_ID
 from typing_extensions import override
 
 from pipelex_api.blob_store import RunnerBlobStore
@@ -36,9 +38,11 @@ class RunnerMethodFileStore(MethodFileStoreProtocol):
     @override
     async def read_blob(self, *, sha256: str, read_scope: str | None) -> bytes | None:
         held = await self._local_store.read_blob(sha256=sha256, read_scope=read_scope)
-        if held is not None or read_scope is None:
+        if held is not None:
             return held
-        return await RunnerBlobStore.make_for_scope(scope=read_scope).read_blob(sha256=sha256)
+        # A run reads unscoped only on a deployment that identifies no caller, whose blobs `/v1/blobs/missing` keeps
+        # under the single-tenant id (`resolve_blob_scope`), so that is where its bound files are.
+        return await RunnerBlobStore.make_for_scope(scope=read_scope or SINGLE_TENANT_USER_ID).read_blob(sha256=sha256)
 
 
 def install_runner_method_file_store() -> None:

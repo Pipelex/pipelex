@@ -187,6 +187,21 @@ class TestPipeDocGenTemplateRole:
         assert choice["reason"] == expected_reason
         assert expected_finding in choice["finding"]
 
+    async def test_a_checker_that_fails_leaves_the_step_on_its_fallback_without_its_words(
+        self, stub_engines: StubEngines, mocker: MockerFixture
+    ) -> None:
+        """The engine's own words may name the server's paths: the caller's execution data reads a fixed sentence instead."""
+        mocker.patch.object(StubEngines, "check_template", side_effect=OSError("cannot open /srv/secret/engine.sock"))
+        execution_data_spy = mocker.spy(PipeDocGen, "_register_execution_data")
+
+        await _execute(step_fields=_ROLE_STEP, bindings=[_binding(data=_KIT_DOCX)])
+
+        (job,) = stub_engines.engine.jobs
+        assert job.source == DocGenSource.LAYOUT
+        choice = _recorded_choice(spy=execution_data_spy)
+        assert choice["reason"] == "unfit"
+        assert choice["finding"] == "The engine's template check failed on the bound file."
+
     async def test_the_verdict_crosses_to_a_worker_that_composes_from_the_crate(
         self, stub_engines: StubEngines, remote_worker: WorkerLikePipeRun
     ) -> None:
