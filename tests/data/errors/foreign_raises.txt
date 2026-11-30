@@ -14,6 +14,8 @@
 # - caught: a builtin raised in a module that must import nothing of Pipelex, which its every caller catches by type.
 #
 # A new raise belongs here only when it is one of these; otherwise raise a coded PipelexError subclass.
+api/pipelex_api/client_disconnect.py | abandon_when_client_disconnects | CancelledError | carrier
+api/pipelex_api/client_disconnect.py | abandon_when_client_disconnects | ClientLeftError | carrier
 api/pipelex_api/openapi_schema.py | _apply_schema_renames | ValueError | invariant
 api/pipelex_api/schemas/models.py | _ensure_mthds_file_within_bytes_limit | ValueError | validator
 pipelex/base_exceptions.py | PipelexError.__init_subclass__ | TypeError | invariant
