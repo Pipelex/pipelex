@@ -4,8 +4,9 @@ Pipelex authors both the MTHDS Protocol spec (`mthds-protocol.openapi.yaml` in
 the mthds repo) and this reference implementation, so this suite is the
 mechanism that prevents first-party spec drift (master plan, eng review):
 
-- The five protocol routes answer under `/v1/{execute,start,validate,models,version}`
-  with the spec's status codes; no `/api/v1` mount or alias remains.
+- The five protocol routes are served under `/v1/{execute,start,validate,models,version}`
+  and no `/api/v1` mount or alias remains; `/execute` answers 200 here, and the successful
+  answers of `/validate` and `/models` are checked in `test_validate_and_models_routes`.
 - `RunRequest` anyOf rule: a body with neither `pipe_code` nor `mthds_contents`
   is rejected with 422.
 - `GET /version` is public (no auth) and returns the `VersionInfo` shape.

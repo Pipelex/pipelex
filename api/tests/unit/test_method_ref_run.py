@@ -4,7 +4,7 @@ The pipeline runner is mocked (as in `test_pipeline_bundle`) and the clone cache
 with a local git repository (`install_method_package` in conftest), so these pin the API
 layer's contract: the fetched package is read from its commit's git objects as a method tree,
 written as the run's one library directory, the caller's own; the entry pipe defaults to the
-manifest's `main_pipe` (a request `pipe_code` overrides); provenance `{address, tag,
+manifest's `main_pipe` (`test_pipeline_bundle` checks that a request `pipe_code` overrides it); provenance `{address, tag,
 commit_sha, tree_digest, display_name}` lands on the response; the exclusivity rules 422; the
 execution-locus gate refuses Python where it must; and each resolution failure maps to its
 distinct code + status as RFC 7807 `problem+json`, the status being the code's.
