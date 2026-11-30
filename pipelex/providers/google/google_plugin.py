@@ -16,6 +16,8 @@ _GOOGLE_THINKING_VOCABULARY = ReasoningLevelVocabulary(levels=GOOGLE_THINKING_LE
 
 _GOOGLE_MISSING_MSG = "The google-genai SDK is required in order to use Google Gemini API directly."
 _GOOGLE_IMG_GEN_MISSING_MSG = "The google-genai SDK is required in order to use Google Gemini Image models."
+# The sdk the image client is cached under, apart from the text client its backend's text models share
+_IMG_GEN_CLIENT_SDK = "google_img_gen"
 
 
 def _make_google_worker(
@@ -25,7 +27,7 @@ def _make_google_worker(
     sdk_clients: SdkClientRegistry,
     reporting_delegate: ReportingProtocol | None,
 ) -> InferenceWorkerAbstract:
-    require_sdk(spec="google.genai", dependency_name="google-genai", extra="google", msg=_GOOGLE_MISSING_MSG)
+    require_sdk(spec="google.genai", dependency_name="google-genai", extra="google-genai", msg=_GOOGLE_MISSING_MSG)
 
     from pipelex.providers.google.google_factory import GoogleFactory  # ruff: ignore[import-outside-top-level]
     from pipelex.providers.google.google_llm_worker import GoogleLLMWorker  # ruff: ignore[import-outside-top-level]
@@ -33,7 +35,7 @@ def _make_google_worker(
     model_handle = ModelHandle.make_for_inference_model(inference_model=inference_model)
     sdk_instance = sdk_clients.get_or_create(
         handle=model_handle,
-        build=lambda: GoogleFactory.make_google_client(backend=backend),
+        build=lambda: GoogleFactory.make_google_client(backend=backend, is_idempotent=True),
     )
     return GoogleLLMWorker(
         sdk_instance=sdk_instance,
@@ -43,7 +45,7 @@ def _make_google_worker(
 
 
 def _check_google_request(*, inference_model: InferenceModelSpec, job_params: LLMJobParams, is_structured: bool) -> None:
-    require_sdk(spec="google.genai", dependency_name="google-genai", extra="google", msg=_GOOGLE_MISSING_MSG)
+    require_sdk(spec="google.genai", dependency_name="google-genai", extra="google-genai", msg=_GOOGLE_MISSING_MSG)
 
     from pipelex.providers.google.google_llm_worker import GoogleLLMWorker  # ruff: ignore[import-outside-top-level]
 
@@ -57,15 +59,16 @@ def _make_google_img_gen_worker(
     sdk_clients: SdkClientRegistry,
     reporting_delegate: ReportingProtocol | None,
 ) -> InferenceWorkerAbstract:
-    require_sdk(spec="google.genai", dependency_name="google-genai", extra="google", msg=_GOOGLE_IMG_GEN_MISSING_MSG)
+    require_sdk(spec="google.genai", dependency_name="google-genai", extra="google-genai", msg=_GOOGLE_IMG_GEN_MISSING_MSG)
 
     from pipelex.providers.google.google_factory import GoogleFactory  # ruff: ignore[import-outside-top-level]
     from pipelex.providers.google.google_img_gen_worker import GoogleImgGenWorker  # ruff: ignore[import-outside-top-level]
 
-    model_handle = ModelHandle.make_for_inference_model(inference_model=inference_model)
+    # Its own client, never the text models' of the same backend: an image generation must not be resent
+    model_handle = ModelHandle.make_for_inference_model(inference_model=inference_model).model_copy(update={"sdk": _IMG_GEN_CLIENT_SDK})
     sdk_instance = sdk_clients.get_or_create(
         handle=model_handle,
-        build=lambda: GoogleFactory.make_google_client(backend=backend),
+        build=lambda: GoogleFactory.make_google_client(backend=backend, is_idempotent=False),
     )
     return GoogleImgGenWorker(
         sdk_instance=sdk_instance,

@@ -226,6 +226,15 @@ class TestGoogleWorkerErrorHandling:
         assert exc_info.value.provider_metadata.sdk_exception_type == expected_sdk_type
         assert exc_info.value.__cause__ is sdk_exc
 
+    async def test_a_malformed_url_is_not_read_as_a_transport_failure(self, mocker: MockerFixture) -> None:
+        """Aiohttp refusing the URL it was given is no network failure, so it is never retried as one."""
+        worker = _make_google_llm_worker(mocker)
+        sdk_exc = aiohttp.InvalidURL("not a url")
+        worker.genai_async_client.models.generate_content.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
+
+        with pytest.raises(aiohttp.InvalidURL):
+            await worker._gen_text(llm_job=_make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
     # ---- LLM worker not-found test (404 specializes to LLMModelNotFoundError) ----
 
     async def test_llm_not_found_raises_llm_model_not_found_error(self, mocker: MockerFixture) -> None:

@@ -29,12 +29,17 @@ from pipelex.tools.log.error_fields import error_fields
 GEMINI_API_VERSION = "v1beta"
 
 
-def _aiohttp_client_errors() -> tuple[type[Exception], ...]:
-    """Aiohttp's base client error when aiohttp is installed, which google-genai then sends every async call through."""
+def _aiohttp_transport_errors() -> tuple[type[Exception], ...]:
+    """Aiohttp's connection and payload errors when aiohttp is installed, which google-genai then sends every async call through.
+
+    Not its base `ClientError`, which also covers a URL it refuses, which is no network failure and never succeeds
+    when sent again.
+    """
     if importlib.util.find_spec("aiohttp") is None:
         return ()
-    client_error = getattr(importlib.import_module("aiohttp"), "ClientError", None)
-    return (client_error,) if isinstance(client_error, type) and issubclass(client_error, Exception) else ()
+    aiohttp_module = importlib.import_module("aiohttp")
+    error_classes = (getattr(aiohttp_module, "ClientConnectionError", None), getattr(aiohttp_module, "ClientPayloadError", None))
+    return tuple(error_class for error_class in error_classes if isinstance(error_class, type) and issubclass(error_class, Exception))
 
 
 # The errors a Google GenAI SDK call raises when the API refused it or its transport failed, which the workers catch
@@ -46,7 +51,7 @@ GOOGLE_SDK_ERRORS: tuple[type[Exception], ...] = (
     genai_errors.ClientError,
     httpx.TransportError,
     httpx2.TransportError,
-    *_aiohttp_client_errors(),
+    *_aiohttp_transport_errors(),
 )
 
 
@@ -64,12 +69,22 @@ class GoogleFactory:
     _pending_client_closes: ClassVar[set["asyncio.Task[None]"]] = set()
 
     @classmethod
-    def make_google_client(cls, backend: InferenceBackend) -> GoogleGenAiClient:
-        """Create a Google Gemini API client."""
+    def make_google_client(cls, backend: InferenceBackend, *, is_idempotent: bool) -> GoogleGenAiClient:
+        """Create a Google Gemini API client.
+
+        Args:
+            backend: The backend whose API key the client sends.
+            is_idempotent: Whether the client's calls may be sent twice: a text call may, an image generation may not,
+                since the SDK resends after a dropped connection the request may already have crossed, and a second
+                image is billed again.
+
+        """
         # Tier 1 transport retry: the Google GenAI SDK does NOT retry transient transport failures
         # unless retry_options is set. Wire it explicitly from config so it matches the other
         # SDK-backed workers. HttpRetryOptions.attempts counts the original attempt, hence the +1.
-        transport_max_retries = get_config().inference.transport_max_retries
+        # A client whose calls must not be sent twice gets one attempt, set rather than omitted: with no retry options
+        # the SDK makes a one-shot resend of its own after a dropped connection.
+        transport_max_retries = get_config().inference.transport_max_retries if is_idempotent else 0
         # The SDK defaults to the `v1` API since google-genai 3, which serves neither the `-latest` aliases nor the
         # preview models the backend declares: they exist on `v1beta` only, so the client is pinned to it.
         http_options = genai_types.HttpOptions(

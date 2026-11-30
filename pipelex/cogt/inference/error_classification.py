@@ -97,8 +97,13 @@ def _resolve_sdk_exception_type(exc: BaseException, *, status_code: int | None) 
 
 
 # The transport error classes of the HTTP clients an SDK may send through besides httpx, by module and class name:
-# httpx2, httpx's fork, through which google-genai 3 sends, and aiohttp, through which it sends whenever aiohttp is installed
-_OPTIONAL_TRANSPORT_ERRORS: tuple[tuple[str, str], ...] = (("httpx2", "TransportError"), ("aiohttp", "ClientError"))
+# httpx2, httpx's fork, through which google-genai 3 sends, and aiohttp, through which it sends whenever aiohttp is installed:
+# its connection and payload errors, not its base `ClientError`, which also covers a URL it refuses
+_OPTIONAL_TRANSPORT_ERRORS: tuple[tuple[str, str], ...] = (
+    ("httpx2", "TransportError"),
+    ("aiohttp", "ClientConnectionError"),
+    ("aiohttp", "ClientPayloadError"),
+)
 
 
 def _is_transport_error(*, exc: BaseException) -> bool:
