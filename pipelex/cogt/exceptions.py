@@ -263,6 +263,8 @@ class LLMConfigError(CogtError):
 class LLMReasoningLevelsError(LLMConfigError):
     """A model whose `reasoning_levels` names a level its provider has no word for, which its backend file must correct."""
 
+    error_code = PipelexErrorCode.CONFIG_INVALID
+
 
 class CostRegistryError(CogtError):
     """An accounting invariant of the cost registry that did not hold."""
