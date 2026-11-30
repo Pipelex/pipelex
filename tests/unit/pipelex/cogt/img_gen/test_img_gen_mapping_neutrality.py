@@ -7,24 +7,22 @@
 # `pipelex.providers` are BOTH kernel-layer, so the hub-layering guard and the import-closure test are
 # blind to an edge between them by construction — see docs/contribute/hub-layering.md, "Known inversions".
 #
-# Two complementary checks, because the coupling can come back by two routes. The direct one is a fresh
-# `from openai import omit` in the module's own source (which is what the GPT mapping carried before the
-# move); the transitive one is an innocuous-looking `pipelex.cogt.*` import that drags an adapter in
-# behind it. The first check reads the source, the second measures the import closure.
-#
-# Both are scoped to `pipelex.providers`: a vendor SDK reached through some *other* `cogt` module would pass
-# them. That hole is unreachable rather than guarded here — `pipelex/cogt/**` imports no vendor SDK at all,
-# which is pinned directly by tests/unit/pipelex/cogt/test_cogt_dependency_boundaries.py.
+# The coupling can come back by two routes. The direct one is a fresh `from openai import omit` in the
+# module's own source (which is what the GPT mapping carried before the move); it is caught by
+# `test_cogt_imports_no_vendor_sdk` in tests/unit/pipelex/cogt/test_cogt_dependency_boundaries.py, whose
+# source walk covers every `pipelex/cogt/**` module, these mappings included, and pins its third-party
+# surface. That pin is cogt-wide, not per module: a mapping importing a third-party root cogt already
+# pins, such as `pydantic` or `httpx`, passes it, and that is deliberate, since neutrality here means no
+# provider SDK and no adapter. The transitive route is an innocuous-looking `pipelex.cogt.*` import that
+# drags an adapter in behind it, and the check below measures that import closure, scoped to
+# `pipelex.providers`.
 
 from __future__ import annotations
 
-import ast
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
 import sys
 import textwrap
 from pathlib import Path
-
-import pytest
 
 #: Anchored on `tests/` by name rather than by a parent count — a depth index resolves silently to the
 #: wrong directory when a module moves, and this repo has been bitten by exactly that.
@@ -38,11 +36,8 @@ _MAPPING_DIR = _TESTS_ROOT.parent / "pipelex" / "cogt" / "img_gen"
 #: by any test — this track's argument throughout was placement over indirection, and a naming rule enforced
 #: by machinery is the shape it spent four review rounds deleting.
 #:
-#: A glob that stops matching is the failure mode that buys, and it is guarded in exactly one place —
-#: the non-parametrized test below. It cannot be guarded in the parametrized one: pytest never calls a
-#: test body for an empty parameter set, it reports `SKIPPED [1] got empty parameter set` and exits 0,
-#: so an assertion at the top of that body is unreachable by construction. Both lists derive from this
-#: one glob, so the single reachable check covers the module.
+#: A glob that stops matching is the failure mode that buys, and the test below guards it: it is not
+#: parametrized, so its anti-vacuity assertion always runs.
 MAPPING_MODULE_PATHS: list[Path] = sorted(_MAPPING_DIR.glob("img_gen_*_mapping.py"))
 
 MAPPING_MODULE_QNAMES: list[str] = [f"pipelex.cogt.img_gen.{path.stem}" for path in MAPPING_MODULE_PATHS]
@@ -68,35 +63,11 @@ _CLOSURE_SCRIPT = textwrap.dedent(
 )
 
 
-def _import_roots(*, module_path: Path) -> set[str]:
-    """The top-level package of every import statement in a module, module-level and deferred alike."""
-    tree = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
-    roots: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            roots.update(alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            roots.add(node.module.split(".")[0])
-    return roots
-
-
 class TestImgGenMappingNeutrality:
-    @pytest.mark.parametrize("module_path", MAPPING_MODULE_PATHS, ids=lambda path: path.stem)
-    def test_mapping_module_imports_only_pipelex_and_stdlib(self, module_path: Path) -> None:
-        """A mapping table has no business importing a vendor SDK: every import root is stdlib or `pipelex`."""
-        offenders = sorted(root for root in _import_roots(module_path=module_path) if root != "pipelex" and root not in sys.stdlib_module_names)
-
-        assert not offenders, (
-            f"{module_path.name} imports third-party package(s) {offenders}. These modules map a `cogt`-owned "
-            "taxonomy enum onto provider wire values and are consumed by several adapters at once, so they must "
-            "stay free of any provider SDK — that is what the F1 move bought. If a mapping genuinely needs a "
-            "third-party type, the value belongs on the adapter side of the boundary, not here."
-        )
-
     def test_mapping_modules_load_no_provider_adapter(self) -> None:
         """Importing every mapping module in a fresh interpreter pulls in zero `pipelex.providers` modules."""
-        # The module's one reachable anti-vacuity guard — see the note on MAPPING_MODULE_PATHS. Both this
-        # check and its parametrized sibling would otherwise measure nothing if the glob stopped matching.
+        # The module's anti-vacuity guard — see the note on MAPPING_MODULE_PATHS. The check would otherwise
+        # measure nothing if the glob stopped matching.
         assert MAPPING_MODULE_QNAMES, f"no img_gen_*_mapping.py found under {_MAPPING_DIR} — this check measures nothing"
 
         try:

@@ -16,15 +16,6 @@ class TestLLMSettingReasoning:
         assert setting.reasoning_effort is None
         assert setting.reasoning_budget is None
 
-    def test_reasoning_effort_alone_is_valid(self):
-        setting = LLMSetting(
-            model="test-model",
-            temperature=0.5,
-            reasoning_effort=ReasoningEffort.HIGH,
-        )
-        assert setting.reasoning_effort == ReasoningEffort.HIGH
-        assert setting.reasoning_budget is None
-
     def test_reasoning_budget_alone_is_valid(self):
         setting = LLMSetting(
             model="test-model",
@@ -51,16 +42,19 @@ class TestLLMSettingReasoning:
             ReasoningEffort.LOW,
             ReasoningEffort.MEDIUM,
             ReasoningEffort.HIGH,
+            ReasoningEffort.XHIGH,
             ReasoningEffort.MAX,
         ],
     )
     def test_all_effort_values_accepted(self, effort: ReasoningEffort):
+        """An effort alone is valid, and it leaves the budget unset."""
         setting = LLMSetting(
             model="test-model",
             temperature=0.5,
             reasoning_effort=effort,
         )
         assert setting.reasoning_effort == effort
+        assert setting.reasoning_budget is None
 
     def test_make_llm_job_params_passes_reasoning_effort(self):
         setting = LLMSetting(

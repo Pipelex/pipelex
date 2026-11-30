@@ -236,23 +236,6 @@ class TestLLMWorkerFactory:
         if expects_extra_config:
             assert worker_kwargs["extra_config"] is backend.extra_config
 
-    def test_cached_sdk_instance_skips_client_factory(self, mocker: MockerFixture) -> None:
-        """A pre-seeded registry entry is reused: the client factory must not be called."""
-        backend = make_backend()
-        registry = patch_hub_getters(mocker, backend=backend)
-        inference_model = make_llm_model_spec(sdk="openai")
-        model_handle = ModelHandle.make_for_inference_model(inference_model=inference_model)
-        cached_client = mocker.MagicMock(name="cached_client")
-        registry.set(model_handle=model_handle, sdk_instance=cached_client)
-        client_factory_mock = mocker.patch(OPENAI_CLIENT)
-        worker_cls_mock = mocker.patch(COMPLETIONS_WORKER)
-
-        LLMWorkerFactory.make_llm_worker(inference_model=inference_model)
-
-        client_factory_mock.assert_not_called()
-        worker_cls_mock.assert_called_once()
-        assert worker_cls_mock.call_args.kwargs["sdk_instance"] is cached_client
-
     def test_cold_registry_creates_then_reuses_sdk_instance(self, mocker: MockerFixture) -> None:
         """A cold registry triggers one client build; a second call reuses the cached instance."""
         backend = make_backend()

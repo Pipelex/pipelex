@@ -20,9 +20,6 @@ class TestInferenceErrorCategoryUnknown:
         assert InferenceErrorCategory.UNKNOWN
         assert str(InferenceErrorCategory.UNKNOWN) == "unknown"
 
-    def test_unknown_is_not_retryable(self) -> None:
-        assert InferenceErrorCategory.UNKNOWN.is_retryable is False
-
     def test_unknown_rides_the_chain_and_its_problem_invites_no_retry(self) -> None:
         err = CogtError("boom", error_category=InferenceErrorCategory.UNKNOWN)
 

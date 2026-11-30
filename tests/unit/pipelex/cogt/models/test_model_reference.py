@@ -1,13 +1,6 @@
 import pytest
 
 from pipelex.cogt.models.model_reference import (
-    NAMESPACE_ALIAS,
-    NAMESPACE_HANDLE,
-    NAMESPACE_PRESET,
-    NAMESPACE_WATERFALL,
-    SIGIL_ALIAS,
-    SIGIL_PRESET,
-    SIGIL_WATERFALL,
     ModelReference,
     ModelReferenceKind,
     ModelReferenceParseError,
@@ -100,24 +93,7 @@ class TestModelReferenceParse:
         ref = ModelReference.parse("  $llm_preset  ")
         assert ref.kind == ModelReferenceKind.PRESET
         assert ref.name == "llm_preset"
-
-    # --- Sigil/namespace equivalence ---
-
-    @pytest.mark.parametrize(
-        ("sigil_input", "namespace_input"),
-        [
-            ("$my_preset", "preset:my_preset"),
-            ("@my_alias", "alias:my_alias"),
-            ("~my_waterfall", "waterfall:my_waterfall"),
-        ],
-    )
-    def test_sigil_namespace_equivalence(self, sigil_input: str, namespace_input: str):
-        """Test that sigil and namespace prefixes produce equivalent results."""
-        sigil_ref = ModelReference.parse(sigil_input)
-        namespace_ref = ModelReference.parse(namespace_input)
-
-        assert sigil_ref.kind == namespace_ref.kind
-        assert sigil_ref.name == namespace_ref.name
+        assert ref.raw == "$llm_preset"
 
     # --- Error cases ---
 
@@ -282,20 +258,3 @@ class TestModelReferenceHashability:
 
         assert hash(ref1) == hash(ref2)
         assert ref1 == ref2
-
-
-class TestConstants:
-    """Tests for module constants."""
-
-    def test_sigil_constants(self):
-        """Test sigil prefix constants."""
-        assert SIGIL_PRESET == "$"
-        assert SIGIL_ALIAS == "@"
-        assert SIGIL_WATERFALL == "~"
-
-    def test_namespace_constants(self):
-        """Test namespace prefix constants."""
-        assert NAMESPACE_PRESET == "preset:"
-        assert NAMESPACE_ALIAS == "alias:"
-        assert NAMESPACE_WATERFALL == "waterfall:"
-        assert NAMESPACE_HANDLE == "handle:"

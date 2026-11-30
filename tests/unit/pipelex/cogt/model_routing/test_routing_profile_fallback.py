@@ -1,3 +1,5 @@
+import pytest
+
 from pipelex.cogt.model_routing.routing_models import BackendMatchingMethod
 from pipelex.cogt.model_routing.routing_profile import RoutingProfile
 
@@ -48,82 +50,51 @@ class TestRoutingProfileFallbackOrder:
         assert result.matching_method == BackendMatchingMethod.DEFAULT
         assert result.fallback_order == ["openai", "google"]
 
-    def test_fallback_order_included_in_result_when_default_is_set(self):
-        """Test that fallback_order is included in result even when default is used."""
-        # Arrange
+    @pytest.mark.parametrize(
+        ("fallback_order", "enabled_backends", "expected_backend", "expected_fallback_order"),
+        [
+            pytest.param(["openai", "nonexistent_backend", "google"], ["openai", "google"], "openai", ["openai", "google"], id="nonexistent_backend"),
+            pytest.param(["openai", "anthropic", "google"], ["openai", "google"], "openai", ["openai", "google"], id="disabled_backend"),
+            pytest.param(["backend1", "backend2", "backend3"], ["backend1"], "backend1", ["backend1"], id="every_backend_but_the_first_disabled"),
+        ],
+    )
+    def test_a_backend_not_enabled_is_filtered_out_of_fallback_order(
+        self, fallback_order: list[str], enabled_backends: list[str], expected_backend: str, expected_fallback_order: list[str]
+    ):
+        """A fallback_order entry that is not an enabled backend is silently dropped, and never becomes the primary backend."""
         routing_profile = RoutingProfile(
             name="test_profile",
-            default="openai",
-            fallback_order=["anthropic", "google"],
+            fallback_order=fallback_order,
         )
-        enabled_backends = ["openai", "anthropic", "google"]
 
-        # Act
         result = routing_profile.get_backend_match_for_model(
             enabled_backends=enabled_backends,
             model_name="test-model",
         )
 
-        # Assert
         assert result is not None
-        assert result.backend_name == "openai"
-        assert result.fallback_order == ["anthropic", "google"]
+        assert result.backend_name == expected_backend
+        assert result.fallback_order == expected_fallback_order
 
-    def test_nonexistent_backend_in_fallback_order_is_filtered_out(self):
-        """Test that nonexistent backends in fallback_order are silently filtered out."""
-        # Arrange
+    @pytest.mark.parametrize(
+        "fallback_order",
+        [
+            pytest.param(None, id="fallback_order_unset"),
+            pytest.param([], id="fallback_order_empty"),
+        ],
+    )
+    def test_no_match_when_neither_default_nor_fallback_order_set(self, fallback_order: list[str] | None):
+        """With no default, an unset or empty fallback_order yields no match."""
         routing_profile = RoutingProfile(
             name="test_profile",
-            fallback_order=["openai", "nonexistent_backend", "google"],
+            fallback_order=fallback_order,
         )
-        enabled_backends = ["openai", "google"]
 
-        # Act
         result = routing_profile.get_backend_match_for_model(
-            enabled_backends=enabled_backends,
+            enabled_backends=["openai", "anthropic", "google"],
             model_name="test-model",
         )
 
-        # Assert - nonexistent_backend should be filtered out
-        assert result is not None
-        assert result.backend_name == "openai"  # First enabled backend
-        assert result.fallback_order == ["openai", "google"]  # Only enabled backends
-
-    def test_disabled_backend_in_fallback_order_is_filtered_out(self):
-        """Test that disabled backends in fallback_order are silently filtered out."""
-        # Arrange
-        routing_profile = RoutingProfile(
-            name="test_profile",
-            fallback_order=["openai", "anthropic", "google"],
-        )
-        enabled_backends = ["openai", "google"]  # anthropic is disabled
-
-        # Act
-        result = routing_profile.get_backend_match_for_model(
-            enabled_backends=enabled_backends,
-            model_name="test-model",
-        )
-
-        # Assert - anthropic should be filtered out
-        assert result is not None
-        assert result.backend_name == "openai"
-        assert result.fallback_order == ["openai", "google"]  # Only enabled backends
-
-    def test_current_behavior_preserved_when_neither_default_nor_fallback_order_set(self):
-        """Test that None is returned when neither default nor fallback_order is set."""
-        # Arrange
-        routing_profile = RoutingProfile(
-            name="test_profile",
-        )
-        enabled_backends = ["openai", "anthropic", "google"]
-
-        # Act
-        result = routing_profile.get_backend_match_for_model(
-            enabled_backends=enabled_backends,
-            model_name="test-model",
-        )
-
-        # Assert
         assert result is None
 
     def test_exact_match_takes_precedence_over_fallback_order(self):
@@ -190,24 +161,6 @@ class TestRoutingProfileFallbackOrder:
         assert result.backend_name == "openai"
         assert result.fallback_order == ["openai"]
 
-    def test_empty_fallback_order_treated_as_none(self):
-        """Test that empty fallback_order is treated as if not set."""
-        # Arrange
-        routing_profile = RoutingProfile(
-            name="test_profile",
-            fallback_order=[],
-        )
-        enabled_backends = ["openai", "anthropic"]
-
-        # Act
-        result = routing_profile.get_backend_match_for_model(
-            enabled_backends=enabled_backends,
-            model_name="test-model",
-        )
-
-        # Assert
-        assert result is None
-
     def test_default_not_in_enabled_backends_falls_back_to_fallback_order(self):
         """Test that if default is not in enabled_backends, fallback_order is used."""
         # Arrange
@@ -228,26 +181,6 @@ class TestRoutingProfileFallbackOrder:
         assert result is not None
         assert result.backend_name == "openai"  # First from fallback_order
         assert result.fallback_order == ["openai", "anthropic"]
-
-    def test_fallback_order_filters_disabled_backends(self):
-        """Test that disabled backends are filtered out from fallback_order."""
-        # Arrange
-        routing_profile = RoutingProfile(
-            name="test_profile",
-            fallback_order=["backend1", "backend2", "backend3"],
-        )
-        enabled_backends = ["backend1"]
-
-        # Act
-        result = routing_profile.get_backend_match_for_model(
-            enabled_backends=enabled_backends,
-            model_name="test-model",
-        )
-
-        # Assert - only enabled backends should remain
-        assert result is not None
-        assert result.backend_name == "backend1"
-        assert result.fallback_order == ["backend1"]  # backend2 and backend3 filtered out
 
     def test_fallback_order_preserved_in_result(self):
         """Test that the exact fallback_order list is preserved in the result."""

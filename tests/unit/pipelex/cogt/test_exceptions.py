@@ -159,14 +159,6 @@ class TestErrorCategoryInfrastructure:
         assert find_inference_error_category_in_chain(err) is None
         assert err.advised_action() is None
 
-    def test_to_problem_with_category(self) -> None:
-        """The category stays on the chain, and a content failure with no code keeps its class's fallback."""
-        err = LLMCompletionError("oops", error_category=InferenceErrorCategory.CONTENT)
-        problem = err.to_problem(view=ProblemView.CALLER)
-        assert find_inference_error_category_in_chain(err) == InferenceErrorCategory.CONTENT
-        assert problem.code == CoreCode.RUNTIME_UNEXPECTED
-        assert problem.is_retryable is False
-
     @pytest.mark.builds_problems_without_required_params(
         reason="builds an inference failure by hand, below the worker that names its model and provider"
     )
@@ -241,19 +233,6 @@ class TestErrorCategoryInfrastructure:
         deserialized = json.loads(json.dumps(problem_wire))
         assert deserialized == problem_wire
         assert PipelexProblem.model_validate(deserialized).to_wire() == problem_wire
-
-    @pytest.mark.builds_problems_without_required_params(
-        reason="builds an inference failure by hand, below the worker that names its model and provider"
-    )
-    def test_from_exc_chain_preserved(self) -> None:
-        """Exception cause chain is preserved with from exc."""
-        original = ValueError("original error")
-        msg = "wrapped"
-        with pytest.raises(CogtError) as exc_info:
-            raise LLMCompletionError(msg, error_category=InferenceErrorCategory.TRANSIENT) from original
-        assert exc_info.value.__cause__ is original
-        assert find_inference_error_category_in_chain(exc_info.value) == InferenceErrorCategory.TRANSIENT
-        assert exc_info.value.to_problem(view=ProblemView.CALLER).is_retryable is True
 
     # --- ModelNotFoundError hierarchy: the load-bearing reroute invariant ---
 

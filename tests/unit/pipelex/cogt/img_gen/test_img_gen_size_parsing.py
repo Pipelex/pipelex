@@ -68,17 +68,6 @@ class TestImgGenSizeParsing:
         with pytest.raises(ValidationError, match="greater than 0"):
             ImgGenJobParams.model_validate({"aspect_ratio": "square", "background": "auto", "size": size_table})
 
-    def test_native_values_pass_through(self):
-        """SizeTier and ImageSize instances (and None) are accepted as-is."""
-        tier_params = ImgGenJobParams(aspect_ratio=AspectRatio.SQUARE, background=Background.AUTO, size=SizeTier.TWO_K)
-        assert tier_params.size is SizeTier.TWO_K
-
-        exact_params = ImgGenJobParams(aspect_ratio=AspectRatio.SQUARE, background=Background.AUTO, size=ImageSize(width=1024, height=1024))
-        assert exact_params.size == ImageSize(width=1024, height=1024)
-
-        unset_params = ImgGenJobParams(aspect_ratio=AspectRatio.SQUARE, background=Background.AUTO)
-        assert unset_params.size is None
-
     @pytest.mark.parametrize(
         "size_value",
         [

@@ -87,17 +87,23 @@ def _make_llm_config(
 class TestLLMConfigReasoning:
     """Tests for LLMConfig validation: effort budget maps, reasoning-level lookup, and schema_reask_max_attempts bounds."""
 
-    def test_get_reasoning_budget_valid(self):
+    @pytest.mark.parametrize(
+        ("family", "effort", "expected_budget"),
+        [
+            pytest.param("anthropic", ReasoningEffort.NONE, 0, id="anthropic_none"),
+            pytest.param("anthropic", ReasoningEffort.MINIMAL, 512, id="anthropic_minimal"),
+            pytest.param("anthropic", ReasoningEffort.LOW, 1024, id="anthropic_low"),
+            pytest.param("anthropic", ReasoningEffort.MEDIUM, 5000, id="anthropic_medium"),
+            pytest.param("anthropic", ReasoningEffort.HIGH, 16384, id="anthropic_high"),
+            pytest.param("anthropic", ReasoningEffort.XHIGH, 32768, id="anthropic_xhigh"),
+            pytest.param("anthropic", ReasoningEffort.MAX, 65536, id="anthropic_max"),
+            pytest.param("gemini", ReasoningEffort.NONE, 0, id="gemini_none"),
+        ],
+    )
+    def test_get_reasoning_budget(self, family: str, effort: ReasoningEffort, expected_budget: int):
+        """Every effort reads its budget from the family's effort-to-budget map."""
         config = _make_llm_config()
-        assert config.get_reasoning_budget(family="anthropic", effort=ReasoningEffort.HIGH) == 16384
-
-    def test_get_reasoning_budget_none_effort(self):
-        config = _make_llm_config()
-        assert config.get_reasoning_budget(family="gemini", effort=ReasoningEffort.NONE) == 0
-
-    def test_get_reasoning_budget_max_effort(self):
-        config = _make_llm_config()
-        assert config.get_reasoning_budget(family="anthropic", effort=ReasoningEffort.MAX) == 65536
+        assert config.get_reasoning_budget(family=family, effort=effort) == expected_budget
 
     def test_get_reasoning_budget_unknown_family_raises(self):
         config = _make_llm_config()
@@ -138,66 +144,27 @@ class TestLLMConfigReasoning:
         with pytest.raises(ValidationError, match="schema_reask_max_attempts"):
             _make_llm_config(schema_reask_max_attempts=invalid_attempts)
 
-    @pytest.mark.parametrize(
-        "effort",
-        [
-            ReasoningEffort.NONE,
-            ReasoningEffort.MINIMAL,
-            ReasoningEffort.LOW,
-            ReasoningEffort.MEDIUM,
-            ReasoningEffort.HIGH,
-            ReasoningEffort.XHIGH,
-            ReasoningEffort.MAX,
-        ],
-    )
-    def test_all_effort_levels_retrievable(self, effort: ReasoningEffort):
-        config = _make_llm_config()
-        budget = config.get_reasoning_budget(family="anthropic", effort=effort)
-        assert isinstance(budget, int)
-        assert budget >= 0
-
     # --- effort_to_level_map tests ---
 
-    def test_get_reasoning_level_openai_high(self):
-        """OpenAI HIGH maps to 'high'."""
+    @pytest.mark.parametrize(
+        ("provider", "effort", "expected_level"),
+        [
+            pytest.param("openai", ReasoningEffort.HIGH, "high", id="openai_high"),
+            # OpenAI NONE returns 'none', a valid API value, rather than None.
+            pytest.param("openai", ReasoningEffort.NONE, "none", id="openai_none_returns_string"),
+            pytest.param("openai", ReasoningEffort.MAX, "xhigh", id="openai_max_returns_xhigh"),
+            pytest.param("anthropic", ReasoningEffort.NONE, None, id="anthropic_disabled"),
+            pytest.param("anthropic", ReasoningEffort.HIGH, "high", id="anthropic_high"),
+            pytest.param("google", ReasoningEffort.NONE, None, id="google_disabled"),
+            # Mistral HIGH maps to the 'reasoning' level, sent as Mistral's reasoning_effort 'high'.
+            pytest.param("mistral", ReasoningEffort.HIGH, "high", id="mistral_reasoning"),
+            pytest.param("mistral", ReasoningEffort.NONE, None, id="mistral_disabled"),
+        ],
+    )
+    def test_get_reasoning_level(self, provider: str, effort: ReasoningEffort, expected_level: str | None):
+        """Each provider maps an effort through its effort_to_level_map, and a 'disabled' level reads as None."""
         config = _make_llm_config()
-        assert config.openai.get_reasoning_level(ReasoningEffort.HIGH) == "high"
-
-    def test_get_reasoning_level_openai_none_returns_string(self):
-        """OpenAI NONE returns 'none' (a valid API value), not None."""
-        config = _make_llm_config()
-        result = config.openai.get_reasoning_level(ReasoningEffort.NONE)
-        assert result == "none"
-
-    def test_get_reasoning_level_openai_max_returns_xhigh(self):
-        """OpenAI MAX maps to 'xhigh'."""
-        config = _make_llm_config()
-        assert config.openai.get_reasoning_level(ReasoningEffort.MAX) == "xhigh"
-
-    def test_get_reasoning_level_anthropic_disabled(self):
-        """Anthropic NONE returns None (disabled)."""
-        config = _make_llm_config()
-        assert config.anthropic.get_reasoning_level(ReasoningEffort.NONE) is None
-
-    def test_get_reasoning_level_anthropic_high(self):
-        """Anthropic HIGH maps to 'high'."""
-        config = _make_llm_config()
-        assert config.anthropic.get_reasoning_level(ReasoningEffort.HIGH) == "high"
-
-    def test_get_reasoning_level_google_disabled(self):
-        """Google NONE returns None (disabled)."""
-        config = _make_llm_config()
-        assert config.google.get_reasoning_level(ReasoningEffort.NONE) is None
-
-    def test_get_reasoning_level_mistral_reasoning(self):
-        """Mistral HIGH maps to the 'reasoning' level, sent as Mistral's reasoning_effort 'high'."""
-        config = _make_llm_config()
-        assert config.mistral.get_reasoning_level(ReasoningEffort.HIGH) == "high"
-
-    def test_get_reasoning_level_mistral_disabled(self):
-        """Mistral NONE returns None (disabled)."""
-        config = _make_llm_config()
-        assert config.mistral.get_reasoning_level(ReasoningEffort.NONE) is None
+        assert getattr(config, provider).get_reasoning_level(effort) == expected_level
 
     def test_level_validator_missing_effort_raises(self):
         """Level map missing some effort keys should raise ConfigValidationError."""
@@ -262,29 +229,25 @@ class TestLLMConfigReasoning:
 
     # --- level value validation tests ---
 
-    def test_openai_invalid_level_value_rejected(self):
-        """OpenAI map with an invalid level value (not in OpenAIReasoningLevel) should raise."""
-        bad_map = {**_DEFAULT_OPENAI_LEVEL_MAP, "max": "turbo"}
-        with pytest.raises(ConfigValidationError, match="Invalid level value 'turbo'"):
-            _make_llm_config(openai_level_map=bad_map)
-
-    def test_anthropic_invalid_level_value_rejected(self):
-        """Anthropic map with an invalid level value (not in AnthropicEffortLevel) should raise."""
-        bad_map = {**_DEFAULT_ANTHROPIC_LEVEL_MAP, "high": "extreme"}
-        with pytest.raises(ConfigValidationError, match="Invalid level value 'extreme'"):
-            _make_llm_config(anthropic_level_map=bad_map)
-
-    def test_google_invalid_level_value_rejected(self):
-        """Google map with an invalid level value (not in GoogleThinkingLevel) should raise."""
-        bad_map = {**_DEFAULT_GOOGLE_LEVEL_MAP, "max": "ultra"}
-        with pytest.raises(ConfigValidationError, match="Invalid level value 'ultra'"):
-            _make_llm_config(google_level_map=bad_map)
-
-    def test_mistral_invalid_level_value_rejected(self):
-        """Mistral map with an invalid level value (not in MistralReasoningLevel) should raise."""
-        bad_map = {**_DEFAULT_MISTRAL_LEVEL_MAP, "high": "thinking"}
-        with pytest.raises(ConfigValidationError, match="Invalid level value 'thinking'"):
-            _make_llm_config(mistral_level_map=bad_map)
+    @pytest.mark.parametrize(
+        ("provider", "default_map", "effort_key", "bad_value"),
+        [
+            pytest.param("openai", _DEFAULT_OPENAI_LEVEL_MAP, "max", "turbo", id="openai"),
+            pytest.param("anthropic", _DEFAULT_ANTHROPIC_LEVEL_MAP, "high", "extreme", id="anthropic"),
+            pytest.param("google", _DEFAULT_GOOGLE_LEVEL_MAP, "max", "ultra", id="google"),
+            pytest.param("mistral", _DEFAULT_MISTRAL_LEVEL_MAP, "high", "thinking", id="mistral"),
+        ],
+    )
+    def test_invalid_level_value_rejected(self, provider: str, default_map: dict[str, str], effort_key: str, bad_value: str):
+        """A level value outside the provider's own level enum is refused when the config is built."""
+        bad_maps = {provider: {**default_map, effort_key: bad_value}}
+        with pytest.raises(ConfigValidationError, match=f"Invalid level value '{bad_value}'"):
+            _make_llm_config(
+                openai_level_map=bad_maps.get("openai"),
+                anthropic_level_map=bad_maps.get("anthropic"),
+                google_level_map=bad_maps.get("google"),
+                mistral_level_map=bad_maps.get("mistral"),
+            )
 
     def test_disabled_level_value_always_accepted(self):
         """The 'disabled' value should be accepted by all providers without raising."""

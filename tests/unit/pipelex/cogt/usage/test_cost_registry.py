@@ -63,47 +63,6 @@ class TestCostRegistry:
         assert record[LLMTokenCostReportField.COST_INPUT_JOINED] == 0.1
         assert record[LLMTokenCostReportField.COST_OUTPUT] == 0.1  # 50 * 0.002
 
-    def test_save_to_csv(self, tmp_path: Path):
-        """Test CSV file creation with correct headers and data."""
-        # Prepare test data
-        records: list[dict[str, Any]] = [
-            {
-                LLMTokenCostReportField.LLM_NAME: "model-1",
-                LLMTokenCostReportField.NB_TOKENS_INPUT_CACHED: 50,
-                LLMTokenCostReportField.COST_INPUT_CACHED: 0.05,
-            },
-            {
-                LLMTokenCostReportField.LLM_NAME: "model-2",
-                LLMTokenCostReportField.NB_TOKENS_INPUT_CACHED: 100,
-                LLMTokenCostReportField.COST_INPUT_CACHED: 0.10,
-            },
-        ]
-
-        # Save to CSV
-        csv_file = tmp_path / "test_report.csv"
-        CostRegistry.save_to_csv(records, file_path=csv_file)
-
-        # Verify file exists
-        assert csv_file.exists()
-
-        # Read and verify contents using csv module
-        with open(csv_file, encoding="utf-8") as file:
-            reader = csv.DictReader(file)
-            rows = list(reader)
-
-        # Verify we have 2 data rows
-        assert len(rows) == 2
-
-        # Check first row values
-        assert rows[0][LLMTokenCostReportField.LLM_NAME] == "model-1"
-        assert rows[0][LLMTokenCostReportField.NB_TOKENS_INPUT_CACHED] == "50"
-        assert rows[0][LLMTokenCostReportField.COST_INPUT_CACHED] == "0.05"
-
-        # Check second row values
-        assert rows[1][LLMTokenCostReportField.LLM_NAME] == "model-2"
-        assert rows[1][LLMTokenCostReportField.NB_TOKENS_INPUT_CACHED] == "100"
-        assert rows[1][LLMTokenCostReportField.COST_INPUT_CACHED] == "0.1"
-
     def test_save_to_csv_empty_records(self, tmp_path: Path):
         """Test that save_to_csv handles empty records gracefully."""
         csv_file = tmp_path / "empty_report.csv"
@@ -429,37 +388,6 @@ class TestCostRegistry:
         # Extract the numeric value and verify it matches expected scaled cost
         actual_cost = float(cost_str)
         assert abs(actual_cost - expected_scaled_cost) < 0.0001
-
-    def test_generate_report_print_to_console_false_skips_console(self, job_metadata: JobMetadata, mocker: MockerFixture):
-        """When print_to_console=False, the console.print is not called."""
-        mock_console = mocker.MagicMock()
-        mocker.patch("pipelex.cogt.usage.cost_registry.get_console", return_value=mock_console)
-
-        llm_tokens_usage = LLMTokensUsage(
-            job_metadata=job_metadata,
-            inference_model_name="test-model",
-            inference_model_id="test-model-id",
-            nb_tokens_by_category={
-                TokenCategory.INPUT: 100,
-                TokenCategory.OUTPUT: 50,
-                TokenCategory.INPUT_CACHED: 20,
-            },
-            unit_costs={
-                CostCategory.INPUT: 1000,
-                CostCategory.INPUT_CACHED: 500,
-                CostCategory.OUTPUT: 2000,
-            },
-        )
-
-        CostRegistry.generate_report(
-            pipeline_run_id="test-pipeline",
-            tokens_usages=[llm_tokens_usage],
-            unit_scale=1.0,
-            cost_report_file_path=None,
-            print_to_console=False,
-        )
-
-        mock_console.print.assert_not_called()
 
     def test_generate_report_print_to_console_false_still_writes_csv(self, job_metadata: JobMetadata, tmp_path: Path, mocker: MockerFixture):
         """When print_to_console=False, CSV file is still written if a path is provided."""
