@@ -13,7 +13,9 @@ import aiohttp
 import httpx
 import httpx2
 import pytest
+from aiohttp.client_reqrep import ConnectionKey
 from google.genai import errors as genai_errors
+from mthds.protocol.problem.registry import CoreCode
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -254,6 +256,40 @@ class TestGoogleImgGenWorkerErrorHandling:
         assert exc_info.value.provider_metadata.provider == "google"
         assert exc_info.value.provider_metadata.status_code is None
         assert exc_info.value.provider_metadata.sdk_exception_type == expected_sdk_type
+        assert exc_info.value.__cause__ is sdk_exc
+
+    @pytest.mark.parametrize(
+        "sdk_exc",
+        [
+            pytest.param(
+                aiohttp.ClientConnectorError(
+                    ConnectionKey(
+                        host="generativelanguage.googleapis.com",
+                        port=443,
+                        is_ssl=True,
+                        ssl=True,
+                        proxy=None,
+                        proxy_auth=None,
+                        proxy_headers_hash=None,
+                        server_hostname=None,
+                    ),
+                    ConnectionRefusedError(61, "Connection refused"),
+                ),
+                id="connection_refused",
+            ),
+            pytest.param(aiohttp.ConnectionTimeoutError("Connection timeout to host"), id="connect_timeout"),
+        ],
+    )
+    async def test_an_aiohttp_failure_to_connect_was_never_sent(self, mocker: MockerFixture, sdk_exc: aiohttp.ClientError) -> None:
+        """Aiohttp failing to open the connection fires before the request leaves, so the image was never generated."""
+        worker = _make_worker(mocker)
+        worker.genai_async_client.models.generate_content.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
+
+        with pytest.raises(ImgGenGenerationError) as exc_info:
+            await worker._gen_image(img_gen_job=_make_img_gen_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
+        assert exc_info.value.resolve_error_code() == CoreCode.PROVIDER_UNAVAILABLE
         assert exc_info.value.__cause__ is sdk_exc
 
     @pytest.mark.parametrize(
