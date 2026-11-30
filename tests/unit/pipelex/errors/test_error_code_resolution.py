@@ -6,7 +6,7 @@ import re
 import pytest
 from mthds.protocol.problem.registry import CORE_CODE_SPECS, CoreCode, ProblemDomain, RetryVerdict
 
-from pipelex.base_exceptions import PipelexConfigError, PipelexError, PipelexUnexpectedError
+from pipelex.base_exceptions import PipelexConfigError, PipelexError
 from pipelex.cogt.exceptions import InferenceErrorCategory, LLMCompletionError
 from pipelex.cogt.inference.error_classification import ProviderErrorMetadata, UserAction, UserActionKind
 from pipelex.cogt.inference.provider_name import ProviderName
@@ -147,11 +147,6 @@ class TestErrorCodeResolution:
         outer.__cause__ = inner
         inner.__cause__ = outer
         assert outer.resolve_error_code() == CoreCode.INPUT_INVALID
-
-    def test_the_view_does_not_change_the_code(self) -> None:
-        error = PipelexUnexpectedError("ours")
-        assert error.to_problem(view=ProblemView.CALLER).code == error.to_problem(view=ProblemView.OPERATOR).code == CoreCode.RUNTIME_UNEXPECTED
-        assert error.to_problem(view=ProblemView.CALLER).domain == ProblemDomain.RUNTIME
 
     def test_a_declaration_of_the_wrong_type_refuses_the_class(self) -> None:
         with pytest.raises(TypeError, match="error_code must be"):

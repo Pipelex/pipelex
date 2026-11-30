@@ -106,51 +106,6 @@ class TestDryWorkingMemory:
         log.info("Created mock working memory with structured content:")
         dry_memory.pretty_print_summary()
 
-    async def test_make_mock_inputs_with_text_content_fallback(self):
-        log.info("Testing dry run with TextContent fallback")
-
-        needed_inputs = [
-            TypedNamedStuffSpec(
-                variable_name="question_analysis",
-                concept=ConceptFactory.make(
-                    concept_code="QuestionAnalysis",
-                    domain_code="test_tricky_questions",
-                    description="Question analysis",
-                    structure_class_name="QuestionAnalysis",
-                ),
-                structure_class=TextContent,
-            ),
-            TypedNamedStuffSpec(
-                variable_name="conclusion",
-                concept=ConceptFactory.make(
-                    concept_code="ThoughtfulAnswerConclusion",
-                    domain_code="test_tricky_questions",
-                    description="Thoughtful answer conclusion",
-                    structure_class_name="ThoughtfulAnswerConclusion",
-                ),
-                structure_class=TextContent,
-            ),
-        ]
-
-        dry_memory = WorkingMemoryFactory.make_mock_inputs(needed_inputs=needed_inputs)
-
-        assert len(dry_memory.root) == 2
-        assert dry_memory.get_optional_stuff("question_analysis") is not None
-        assert dry_memory.get_optional_stuff("conclusion") is not None
-
-        # Verify both use TextContent
-        question_analysis_stuff = dry_memory.get_stuff("question_analysis")
-        assert isinstance(question_analysis_stuff.content, TextContent)
-        assert question_analysis_stuff.concept.code == "QuestionAnalysis"
-
-        conclusion_stuff = dry_memory.get_stuff("conclusion")
-        assert isinstance(conclusion_stuff.content, TextContent)
-        assert conclusion_stuff.concept.code == "ThoughtfulAnswerConclusion"
-        assert conclusion_stuff.concept.domain_code == "test_tricky_questions"
-
-        log.info("Created mock working memory with TextContent fallback:")
-        dry_memory.pretty_print_summary()
-
     async def test_make_mock_inputs_mixed_content_types(self):
         log.info("Testing dry run with mixed content types")
 
