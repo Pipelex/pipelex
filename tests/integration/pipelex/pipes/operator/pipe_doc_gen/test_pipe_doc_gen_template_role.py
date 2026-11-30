@@ -2,8 +2,10 @@
 
 The host binds files to roles for the run by their hash (`template_bindings`), and the bound file is read through the
 method file store, which a test fills by holding the file in this process's store. Run setup checks the bound file against
-the step with its engine's template checker before any step starts: a fitting file is printed, an unfit or unreadable one
-leaves the step on its `template_file` or its auto-layout, with a warning, and a run binding nothing falls back silently.
+the step with its engine's template checker before any step starts, and holds it to the fields the step's own template
+reads, or to every input of a step with none, as the engine reports them: a fitting file is printed, an unfit, uncovered
+or unreadable one, or one whose coverage the engine does not report, leaves the step on its `template_file` or its
+auto-layout, with a warning, and a run binding nothing falls back silently.
 """
 
 import io
@@ -18,6 +20,7 @@ from pytest_mock import MockerFixture
 from pipelex import log
 from pipelex.cogt.doc_gen.doc_gen_format import DocGenFormat, DocGenSource
 from pipelex.cogt.doc_gen.template_check import TemplateFinding, TemplateFindingSeverity
+from pipelex.cogt.doc_gen.template_field_reads import TemplateFieldReads
 from pipelex.core.method_trees.method_file_store import LOCAL_METHOD_FILES, HeldFile
 from pipelex.pipe_operators.doc_gen.pipe_doc_gen import PipeDocGen
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
@@ -44,6 +47,10 @@ _KIT_DOCX = _marked_docx(marker="kit")
 _METHOD_DOCX = _marked_docx(marker="method")
 # Built once: a package's entries carry the time it was built, so two builds may differ by their hash.
 _KIT_XLSX = xlsx_bytes()
+
+
+def _reads(*paths: str) -> TemplateFieldReads:
+    return TemplateFieldReads(paths=frozenset(paths))
 
 
 def _binding(*, data: bytes, role_key: str = "letterhead", doc_gen_format: DocGenFormat = DocGenFormat.DOCX) -> TemplateBinding:
@@ -85,6 +92,7 @@ async def _execute(*, step_fields: str, bindings: list[TemplateBinding], submitt
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeDocGenTemplateRole:
     async def test_a_fitting_bound_file_is_printed(self, stub_engines: StubEngines, mocker: MockerFixture) -> None:
+        stub_engines.field_reads = {_KIT_DOCX: _reads("invoice.number")}
         execution_data_spy = mocker.spy(PipeDocGen, "_register_execution_data")
 
         await _execute(step_fields=_ROLE_STEP, bindings=[_binding(data=_KIT_DOCX)])
@@ -98,6 +106,10 @@ class TestPipeDocGenTemplateRole:
         assert request.template == _KIT_DOCX
         assert list(request.inputs) == ["invoice"]
         assert request.data is None
+        # With no template file, the step falls back to the auto-layout of its inputs, so the file must read every input.
+        (read_request,) = stub_engines.field_read_requests
+        assert read_request.template == _KIT_DOCX
+        assert read_request.data is None
         assert _recorded_choice(spy=execution_data_spy) == {
             "role": "Letterhead",
             "role_key": "letterhead",
@@ -206,9 +218,129 @@ class TestPipeDocGenTemplateRole:
         self, stub_engines: StubEngines, remote_worker: WorkerLikePipeRun
     ) -> None:
         """A worker rebuilds the step from the crate and reads setup's verdict from the job's metadata, not from a check of its own."""
+        stub_engines.field_reads = {_KIT_DOCX: _reads("invoice")}
         await _execute(step_fields=_ROLE_STEP, bindings=[_binding(data=_KIT_DOCX)])
 
         assert remote_worker.worker_pipes
         (job,) = stub_engines.engine.jobs
         assert job.template == _KIT_DOCX
         assert len(stub_engines.check_requests) == 1
+
+
+@pytest.mark.usefixtures("held_kit_files")
+@pytest.mark.asyncio(loop_scope="class")
+class TestPipeDocGenTemplateRoleCoverage:
+    """A bound file the checker finds no error in prints only when it reads what the step's own template reads.
+
+    The engine reports the field paths each template reads (`read_template_fields`): the bound file must read every path
+    the step's `template_file` reads, or a path under it, and a step with no `template_file`, which falls back to the
+    auto-layout of its inputs, needs every input read. An engine that reports nothing leaves the coverage unknown.
+    """
+
+    @pytest.mark.parametrize(
+        ("kit_reads", "expected_reason", "expected_finding"),
+        [
+            pytest.param(
+                _reads(),
+                "uncovered",
+                "The template bound to the role 'Letterhead' does not read the fields 'invoice.customer', 'invoice.number', which the "
+                "step's template file 'invoice.docx' reads, so it would print without them.",
+                id="a_shell_with_no_placeholder",
+            ),
+            pytest.param(
+                _reads("invoice.number"),
+                "uncovered",
+                "The template bound to the role 'Letterhead' does not read the field 'invoice.customer', which the step's template "
+                "file 'invoice.docx' reads, so it would print without them.",
+                id="missing_one_field",
+            ),
+            pytest.param(
+                None,
+                "coverage_unknown",
+                "The step's engine does not say which fields the template bound to the role 'Letterhead' reads, so the bound "
+                "template is not shown to read the step's data.",
+                id="the_engine_does_not_say_what_the_bound_file_reads",
+            ),
+        ],
+    )
+    async def test_a_bound_file_not_shown_to_read_the_step_s_fields_leaves_the_step_on_its_template_file(
+        self,
+        stub_engines: StubEngines,
+        mocker: MockerFixture,
+        kit_reads: TemplateFieldReads | None,
+        expected_reason: str,
+        expected_finding: str,
+    ) -> None:
+        stub_engines.field_reads = {_METHOD_DOCX: _reads("invoice.number", "invoice.customer")}
+        if kit_reads is not None:
+            stub_engines.field_reads[_KIT_DOCX] = kit_reads
+        warning_spy = mocker.spy(log, "warning")
+        execution_data_spy = mocker.spy(PipeDocGen, "_register_execution_data")
+
+        await _execute(step_fields=_ROLE_STEP_WITH_FILE, bindings=[_binding(data=_KIT_DOCX)], submitted_files={"invoice.docx": _METHOD_DOCX})
+
+        (job,) = stub_engines.engine.jobs
+        assert job.template == _METHOD_DOCX
+        choice = _recorded_choice(spy=execution_data_spy)
+        assert choice["fallback"] == "template_file"
+        assert choice["reason"] == expected_reason
+        assert choice["finding"] == expected_finding
+        assert choice["bound_sha256"] is None
+        assert choice["offered_sha256"] == sha256_hex(_KIT_DOCX)
+        skipped = [call.kwargs["fields"] for call in warning_spy.call_args_list if call.args and call.args[0] == _SKIPPED_LOG_LINE]
+        assert [fields["verdict"] for fields in skipped] == [expected_reason]
+
+    async def test_the_engine_not_saying_what_the_step_s_own_template_reads_leaves_the_coverage_unknown(
+        self, stub_engines: StubEngines, mocker: MockerFixture
+    ) -> None:
+        stub_engines.field_reads = {_KIT_DOCX: _reads("invoice.number", "invoice.customer")}
+        execution_data_spy = mocker.spy(PipeDocGen, "_register_execution_data")
+
+        await _execute(step_fields=_ROLE_STEP_WITH_FILE, bindings=[_binding(data=_KIT_DOCX)], submitted_files={"invoice.docx": _METHOD_DOCX})
+
+        (job,) = stub_engines.engine.jobs
+        assert job.template == _METHOD_DOCX
+        choice = _recorded_choice(spy=execution_data_spy)
+        assert choice["reason"] == "coverage_unknown"
+        assert choice["finding"] == (
+            "The step's engine does not say which fields the step's template file 'invoice.docx' reads, so the bound template is not "
+            "shown to read the step's data."
+        )
+        assert [request.template for request in stub_engines.field_read_requests] == [_KIT_DOCX, _METHOD_DOCX]
+
+    @pytest.mark.parametrize(
+        "kit_reads",
+        [
+            pytest.param(_reads("invoice.number", "invoice.customer"), id="equal"),
+            pytest.param(_reads("invoice.number", "invoice.customer", "invoice.notes", "invoice.line_items[].amount"), id="superset"),
+        ],
+    )
+    async def test_a_bound_file_reading_at_least_the_step_s_fields_is_printed(
+        self, stub_engines: StubEngines, mocker: MockerFixture, kit_reads: TemplateFieldReads
+    ) -> None:
+        stub_engines.field_reads = {_METHOD_DOCX: _reads("invoice.number", "invoice.customer"), _KIT_DOCX: kit_reads}
+        execution_data_spy = mocker.spy(PipeDocGen, "_register_execution_data")
+
+        await _execute(step_fields=_ROLE_STEP_WITH_FILE, bindings=[_binding(data=_KIT_DOCX)], submitted_files={"invoice.docx": _METHOD_DOCX})
+
+        (job,) = stub_engines.engine.jobs
+        assert job.template == _KIT_DOCX
+        choice = _recorded_choice(spy=execution_data_spy)
+        assert choice["bound_sha256"] == sha256_hex(_KIT_DOCX)
+        assert choice["reason"] is None
+
+    async def test_with_no_template_file_a_bound_file_must_read_every_input(self, stub_engines: StubEngines, mocker: MockerFixture) -> None:
+        stub_engines.field_reads = {_KIT_DOCX: _reads()}
+        execution_data_spy = mocker.spy(PipeDocGen, "_register_execution_data")
+
+        await _execute(step_fields=_ROLE_STEP, bindings=[_binding(data=_KIT_DOCX)])
+
+        (job,) = stub_engines.engine.jobs
+        assert job.source == DocGenSource.LAYOUT
+        choice = _recorded_choice(spy=execution_data_spy)
+        assert choice["fallback"] == "auto_layout"
+        assert choice["reason"] == "uncovered"
+        assert choice["finding"] == (
+            "The template bound to the role 'Letterhead' does not read the input 'invoice', which the step prints in the auto-layout "
+            "of its inputs, having no template file, so it would print without them."
+        )
