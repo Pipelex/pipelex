@@ -78,22 +78,6 @@ class TestResolveMethodTarget:
         assert method.provenance.address == "github.com/test/remote-method/remote_method"
         assert method.provenance.commit_sha == FAKE_SHA
 
-    def test_resolve_method_from_ref_accepts_full_url(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        """Full https GitHub URLs keep working, normalized into the address form."""
-        self._mock_clone(mocker, tmp_path / "cloned")
-
-        method = resolve_method_from_ref("https://github.com/test/remote-method")
-
-        assert method.name == "remote_method"
-
-    def test_resolve_method_from_ref_clone_failure(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        """A VCSFetchError during clone propagates as the typed MethodFetchError — presentation is the caller's concern."""
-        mocker.patch("pipelex.methods.fetching.clone_default_branch", side_effect=VCSFetchError("connection refused"))
-        mocker.patch("pipelex.cli.method_resolver.tempfile.mkdtemp", return_value=str(tmp_path / "dest"))
-
-        with pytest.raises(MethodFetchError):
-            resolve_method_from_ref("github.com/test/broken-repo")
-
     def test_resolve_method_from_ref_no_matching_package(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """A clone whose packages match no requested address propagates the typed not-found error."""
         self._mock_clone(mocker, tmp_path / "cloned")

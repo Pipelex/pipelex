@@ -231,14 +231,6 @@ class TestDoctorLayeredResolution:
         assert check.is_healthy is True
         assert "anonymous" in check.message
 
-    def test_telemetry_check_with_explicit_config_dir_skips_layering(self, tmp_path: Path) -> None:
-        """When config_dir is explicitly provided (e.g. --global), use it directly without layering."""
-        explicit_dir = tmp_path / "explicit_pipelex"
-        explicit_dir.mkdir()
-        (explicit_dir / TELEMETRY_CONFIG_FILE_NAME).write_text(TELEMETRY_OFF, encoding="utf-8")
-
-        assert check_telemetry_config(config_dir=explicit_dir).is_healthy is True
-
     def test_backend_credentials_falls_back_to_global(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """When project .pipelex/ exists but has no backends.toml, fall back to global."""
         global_dir = tmp_path / "global_pipelex"

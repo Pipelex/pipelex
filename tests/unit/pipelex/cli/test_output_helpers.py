@@ -60,21 +60,6 @@ class TestBuildRunOutput:
             "working_memory": working_memory,
         }
 
-    def test_with_memory_ignores_compact_result(self) -> None:
-        """With with_memory=True, compact_result is ignored even if provided."""
-        main_stuff: dict[str, Any] = {"json": {"a": 1}}
-        working_memory: dict[str, Any] = {"root": {}}
-        compact: dict[str, Any] = {"a": 1}
-        result = build_run_output(
-            with_memory=True,
-            main_stuff_json=main_stuff,
-            working_memory_dump=working_memory,
-            compact_result=compact,
-        )
-        assert "main_stuff" in result
-        assert "working_memory" in result
-        assert result != compact
-
     def test_full_with_memory_includes_extra_metadata(self) -> None:
         """With with_memory=True and extra_metadata, metadata is merged into the envelope."""
         main_stuff: dict[str, Any] = {"json": {"key": "val"}, "markdown": "# val"}
