@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from mthds.protocol.problem.registry import CoreCode
 
-from pipelex.cogt.exceptions import LLMCapabilityError, LLMReasoningLevelsError, LLMSettingRefusedError, ModelWaterfallError
+from pipelex.cogt.exceptions import LLMCapabilityError, LLMSettingRefusedError, ModelWaterfallError
 from pipelex.cogt.llm.llm_job_components import LLMJobParams, ReasoningEffort
 from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
@@ -92,23 +92,6 @@ class TestCheckLLMSettingWithServedModel:
         for internal_name in ("some_sdk", "some_backend", "some-model-id"):
             assert internal_name not in message
             assert internal_name not in str(caller.to_wire())
-
-    def test_a_model_its_backend_misdeclares_is_refused_by_its_handle(self, mocker: MockerFixture) -> None:
-        """A `reasoning_levels` word the provider has no level for is refused as the model's, located by the caller on its step."""
-        inference_model = _make_model(thinking_mode=ThinkingMode.ADAPTIVE)
-        misdeclared = LLMReasoningLevelsError(
-            f"Model '{inference_model.desc}' declares reasoning_levels ['max'], which this provider has no level for: its levels are ['low']"
-        )
-        _serve(mocker, served=inference_model, check=mocker.MagicMock(side_effect=misdeclared))
-        with pytest.raises(LLMSettingRefusedError) as exc_info:
-            check_llm_setting_with_served_model(llm_setting=_SETTING, is_structured=False)
-        message = str(exc_info.value)
-        assert message.startswith("Model 'some-model' declares reasoning_levels ['max'], which this provider has no level for")
-        assert "Correct `reasoning_levels` in the model's backend file" in message
-        assert exc_info.value.__cause__ is misdeclared
-        assert exc_info.value.caller_params() == {"model": "some-model", "capability": "reasoning_levels"}
-        for internal_name in ("some_sdk", "some_backend", "some-model-id"):
-            assert internal_name not in message
 
     @pytest.mark.builds_problems_without_required_params(
         reason="an external plugin's refusal is raised as the plugin wrote it, which the test builds with a message alone"

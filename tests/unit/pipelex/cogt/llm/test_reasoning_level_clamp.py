@@ -9,11 +9,12 @@ from enum import StrEnum
 
 import pytest
 
-from pipelex.cogt.exceptions import LLMConfigError, LLMReasoningLevelsError
+from pipelex.cogt.exceptions import LLMConfigError
 from pipelex.cogt.llm.llm_job_components import ReasoningEffort
 from pipelex.cogt.llm.reasoning_config_base import REASONING_LEVEL_SCALE, clamp_reasoning_level, resolve_reasoning_level_str
 from pipelex.providers.google.google_config import GoogleThinkingLevel
 from pipelex.providers.openai.openai_config import OpenAIReasoningLevel
+from tests.helpers.reasoning_levels import ProviderLevel
 
 _GEMINI_4_CARBON_LEVELS = ("low", "medium", "high")
 _GEMINI_4_HYDROGEN_LEVELS = ("low", "medium", "high", "xhigh")
@@ -22,13 +23,7 @@ _GPT_6_2_LEVELS = ("low", "medium", "high", "xhigh", "max")
 _IDENTITY_MAP: dict[str, str] = {effort.value: effort.value for effort in ReasoningEffort}
 
 
-class _ProviderLevel(StrEnum):
-    LOW = "low"
-    MEDIUM = "medium"
-    HIGH = "high"
-
-
-class TestReasoningLevelScale:
+class TestReasoningLevelClamp:
     def test_the_scale_is_the_reasoning_effort_words_in_order(self) -> None:
         assert REASONING_LEVEL_SCALE == ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
@@ -36,8 +31,6 @@ class TestReasoningLevelScale:
     def test_every_provider_level_is_on_the_scale(self, level_type: type[StrEnum]) -> None:
         assert {member.value for member in level_type} <= set(REASONING_LEVEL_SCALE)
 
-
-class TestClampReasoningLevel:
     @pytest.mark.parametrize(
         ("level", "accepted_levels", "expected"),
         [
@@ -58,8 +51,6 @@ class TestClampReasoningLevel:
     def test_the_order_of_the_declaration_does_not_matter(self) -> None:
         assert clamp_reasoning_level(level="minimal", accepted_levels=("high", "low", "medium")) == "low"
 
-
-class TestResolveReasoningLevelStr:
     def test_a_disabled_effort_stays_disabled(self) -> None:
         level_map = {**_IDENTITY_MAP, "none": "disabled"}
         resolved = resolve_reasoning_level_str(
@@ -67,7 +58,7 @@ class TestResolveReasoningLevelStr:
             effort=ReasoningEffort.NONE,
             accepted_levels=_GEMINI_4_CARBON_LEVELS,
             default_levels=_GEMINI_4_CARBON_LEVELS,
-            level_type=_ProviderLevel,
+            level_type=ProviderLevel,
             model_desc="test-model",
         )
         assert resolved is None
@@ -78,7 +69,7 @@ class TestResolveReasoningLevelStr:
             effort=ReasoningEffort.MAX,
             accepted_levels=("low", "medium"),
             default_levels=_GEMINI_4_CARBON_LEVELS,
-            level_type=_ProviderLevel,
+            level_type=ProviderLevel,
             model_desc="test-model",
         )
         assert resolved == "medium"
@@ -89,19 +80,19 @@ class TestResolveReasoningLevelStr:
             effort=ReasoningEffort.MAX,
             accepted_levels=None,
             default_levels=_GEMINI_4_CARBON_LEVELS,
-            level_type=_ProviderLevel,
+            level_type=ProviderLevel,
             model_desc="test-model",
         )
         assert resolved == "high"
 
     def test_a_declared_level_the_provider_does_not_know_is_refused(self) -> None:
-        with pytest.raises(LLMReasoningLevelsError, match=r"declares reasoning_levels \['max'\], which this provider has no level for"):
+        with pytest.raises(LLMConfigError, match=r"declares reasoning_levels \['max'\], which this provider has no level for"):
             resolve_reasoning_level_str(
                 effort_to_level_map=_IDENTITY_MAP,
                 effort=ReasoningEffort.LOW,
                 accepted_levels=("low", "max"),
                 default_levels=_GEMINI_4_CARBON_LEVELS,
-                level_type=_ProviderLevel,
+                level_type=ProviderLevel,
                 model_desc="test-model",
             )
 
@@ -113,6 +104,6 @@ class TestResolveReasoningLevelStr:
                 effort=ReasoningEffort.NONE,
                 accepted_levels=("low", "max"),
                 default_levels=_GEMINI_4_CARBON_LEVELS,
-                level_type=_ProviderLevel,
+                level_type=ProviderLevel,
                 model_desc="test-model",
             )

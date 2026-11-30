@@ -55,7 +55,7 @@ class OpenAIConfig(ConfigModel):
         """Refuse a model whose `reasoning_levels` names a level OpenAI has no reasoning effort for, whatever the request's effort.
 
         Raises:
-            LLMReasoningLevelsError: When the model declares a level OpenAI has no reasoning effort for.
+            LLMConfigError: When the model declares a level OpenAI has no reasoning effort for.
 
         """
         check_declared_reasoning_levels(
@@ -72,7 +72,7 @@ class OpenAIConfig(ConfigModel):
             The OpenAI effort value, or None if reasoning is disabled.
 
         Raises:
-            LLMReasoningLevelsError: When the model declares a level OpenAI has no reasoning effort for.
+            LLMConfigError: When the model declares a level OpenAI has no reasoning effort for.
 
         """
         level_str = resolve_reasoning_level_str(

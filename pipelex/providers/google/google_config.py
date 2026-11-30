@@ -54,7 +54,7 @@ class GoogleConfig(ConfigModel):
         """Refuse a model whose `reasoning_levels` names a level Gemini has no thinking level for, whatever the request's effort.
 
         Raises:
-            LLMReasoningLevelsError: When the model declares a level Gemini has no thinking level for.
+            LLMConfigError: When the model declares a level Gemini has no thinking level for.
 
         """
         check_declared_reasoning_levels(
@@ -71,7 +71,7 @@ class GoogleConfig(ConfigModel):
             The Google ThinkingLevel enum, or None if reasoning is disabled.
 
         Raises:
-            LLMReasoningLevelsError: When the model declares a level Gemini has no thinking level for.
+            LLMConfigError: When the model declares a level Gemini has no thinking level for.
 
         """
         from google.genai import types as genai_types  # ruff: ignore[import-outside-top-level]

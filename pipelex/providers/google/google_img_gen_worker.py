@@ -278,7 +278,8 @@ class GoogleImgGenWorker(ImgGenWorkerAbstract):
 
         Raises:
             ImgGenGenerationError: With `model.content_refused`, when a finish reason or a block reason says the request
-                was refused.
+                was refused, or with `provider.credential_refused`, when the finish reason says the provider limited or
+                disabled the account.
             ImgGenOutputTruncatedError: When the finish reason says the output token limit cut the answer, which holds
                 no image.
         """

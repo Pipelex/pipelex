@@ -163,6 +163,7 @@ InferenceBackendLibraryError | pipelex.config.invalid
 InferenceBackendLibraryNotFoundError | pipelex.config.invalid
 InferenceBackendLibraryValidationError | pipelex.config.invalid
 InferenceBackendNotFoundError | model.unavailable
+InferenceBackendRegistrationError | pipelex.plugin.broken
 InferenceModelSpecError | pipelex.config.invalid
 InputShapingError | abstract
 InputStuffSpecNotFoundError | method.wiring_invalid
@@ -199,7 +200,6 @@ LLMConfigError | pipelex.config.invalid
 LLMHandleNotFoundError | pipelex.config.invalid
 LLMModelNotFoundError | model.unavailable
 LLMPromptParameterError | pipe.prompt_empty
-LLMReasoningLevelsError | pipelex.config.invalid
 LLMSettingRefusedError | model.capability_unsupported
 LLMSettingValueError | method.model_setting_invalid
 LangfuseCredentialsError | pipelex.config.variable_missing

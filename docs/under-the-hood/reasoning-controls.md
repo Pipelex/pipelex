@@ -351,7 +351,7 @@ valued_constraints = { reasoning_levels = ["low", "medium", "high", "xhigh", "ma
 valued_constraints = { reasoning_levels = ["low", "medium", "high"] }
 ```
 
-The levels are the ones sent to the provider, after the `effort_to_level_map`, so a model declares only words its provider has: Gemini's thinking levels (`minimal` to `xhigh`) on the `google` SDK, OpenAI's reasoning efforts (`none` to `max`) on the OpenAI SDKs. A declared word the provider lacks, such as `max` on a Gemini model, is a configuration error, raised when a method whose LLM step uses the model loads, whatever the step's reasoning setting, and on a Gemini model whatever its thinking mode.
+The levels are the ones sent to the provider, after the `effort_to_level_map`, so a model declares only words its provider has: Gemini's thinking levels (`minimal` to `xhigh`) on the `google` SDK, OpenAI's reasoning efforts (`none` to `max`) on the OpenAI SDKs. A declared word the provider lacks, such as `max` on a Gemini model, is refused when the runtime boots, as described below, before any method loads.
 
 The worker clamps the level the effort maps to onto the declared levels, on the OpenAI SDKs and on the `google` SDK in adaptive mode, a Gemini model in manual mode being sent a budget rather than a level: a level the model accepts is sent as it is, a level below the lowest accepted one goes up to it, a level above the highest goes down to it, and a level inside the range that the model skips goes up to the next one it accepts. So `minimal` reaches the Gemini model above as `low` and `max` reaches it as `high`, and `none` reaches the OpenAI model as `low`. A request is never refused for its level and never sent a level the model refuses.
 
