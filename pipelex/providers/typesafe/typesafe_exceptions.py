@@ -49,11 +49,18 @@ class TypesafeImageUnsupportedError(TypesafeError):
     with a bare ``400`` or ``413`` that names no image. The image is the caller's file and changes from run to
     run, so each refusal is an input error, raised before any request with the limit it broke: a format it does
     not read is ``input.file_type_unsupported``, a file that does not decode ``input.file_unreadable``, an image
-    whose sides lie outside the pixels it reads ``pipelex.input.image_dimensions_unsupported``, and one past a byte
-    limit, the request's included, ``input.too_large``. The raise site chooses.
+    whose sides lie outside the pixels it reads ``pipelex.input.image_dimensions_unsupported``, one past the bytes
+    Jev reads per image ``input.too_large``, and images that each fit but together, with the text and the questions,
+    pass the bytes of one request ``pipelex.input.prompt_too_large``, which blames no single input. The raise site
+    chooses.
     """
 
     error_code = ErrorCodeSet(
         default=CoreCode.INPUT_TOO_LARGE,
-        others=(CoreCode.INPUT_FILE_TYPE_UNSUPPORTED, CoreCode.INPUT_FILE_UNREADABLE, PipelexErrorCode.INPUT_IMAGE_DIMENSIONS_UNSUPPORTED),
+        others=(
+            CoreCode.INPUT_FILE_TYPE_UNSUPPORTED,
+            CoreCode.INPUT_FILE_UNREADABLE,
+            PipelexErrorCode.INPUT_IMAGE_DIMENSIONS_UNSUPPORTED,
+            PipelexErrorCode.INPUT_PROMPT_TOO_LARGE,
+        ),
     )

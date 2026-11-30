@@ -104,7 +104,7 @@ Jev reads still PNG and JPEG images within these limits, and Pipelex refuses an 
 
 - **Format** — PNG or JPEG, never animated; any other format is refused, and so is a file that does not decode
 - **Size** — between 280 and 1568 pixels on each side, so between 78,400 and 2,458,624 pixels in all; an image is never resized for you, and one outside these is refused with [`pipelex.input.image_dimensions_unsupported`](../../../errors/pipelex/input/image_dimensions_unsupported.md), which gives its width and height
-- **Weight** — at most 16 MiB for one image, and at most 31 MiB for all of a judgment's images, its text and its questions together, which leaves 1 MiB of TypeSafe's 32 MiB per request to the rest of the request
+- **Weight** — at most 16 MiB for one image, and at most 31 MiB for all of a judgment's images, its text and its questions together, which leaves 1 MiB of TypeSafe's 32 MiB per request to the rest of the request; a judgment past the second is refused with [`pipelex.input.prompt_too_large`](../../../errors/pipelex/input/prompt_too_large.md), which blames no single image
 
 An image is billed as input tokens, at the model's usual input price, with no separate charge for it.
 

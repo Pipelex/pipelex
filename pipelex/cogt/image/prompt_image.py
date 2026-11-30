@@ -1,5 +1,4 @@
 import base64
-import binascii
 from enum import StrEnum
 from typing import Annotated, Literal, Union
 
@@ -117,7 +116,8 @@ class PromptImageBase64(BaseModel):
         """The MIME type the bytes identify, or `None` when they identify none or do not decode."""
         try:
             raw_bytes = self.get_decoded_bytes()
-        except binascii.Error:
+        # Bad padding raises a `binascii.Error`, and a character outside ASCII a plain `ValueError`, of which the first is a kind.
+        except ValueError:
             return None
         file_type = guess_file_type_from_bytes(raw_bytes=raw_bytes)
         return file_type.mime if file_type else None

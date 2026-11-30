@@ -1,4 +1,3 @@
-import binascii
 import hashlib
 import json
 from email import policy as email_policy
@@ -267,17 +266,25 @@ class TestTypesafeJudgmentWorker:
             assert exc_info.value is fetch_refusal
         client.system_one.assert_not_called()
 
-    async def test_an_image_whose_base64_does_not_decode_is_refused_as_unreadable(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize(
+        "base64_data",
+        [
+            pytest.param("abcde", id="badly_padded"),
+            # Python's decoder refuses a character outside ASCII with a ValueError, not a binascii.Error.
+            pytest.param("aGVsbG8é", id="outside_ascii"),
+        ],
+    )
+    async def test_an_image_whose_base64_does_not_decode_is_refused_as_unreadable(self, mocker: MockerFixture, base64_data: str) -> None:
         client = mocker.Mock(spec=AsyncTypeSafeClient)
         worker = TypesafeJudgmentWorker(sdk_instance=cast("AsyncTypeSafeClient", client), inference_model=_model(inputs=["text", "images"]))
 
         with pytest.raises(TypesafeImageUnsupportedError) as exc_info:
-            await worker.judge(_job_with_files(text="[Image 1]", images=[PromptImageBase64(base64_data="abcde", input_name="photo")]))
+            await worker.judge(_job_with_files(text="[Image 1]", images=[PromptImageBase64(base64_data=base64_data, input_name="photo")]))
 
         assert exc_info.value.resolve_error_code() == CoreCode.INPUT_FILE_UNREADABLE
         assert "'photo'" in str(exc_info.value.to_problem(view=ProblemView.CALLER).detail), "An image held as base64 names its input too"
         assert "[Image 1]" in str(exc_info.value)
-        assert isinstance(exc_info.value.__cause__, binascii.Error)
+        assert isinstance(exc_info.value.__cause__, ValueError), "binascii.Error is a ValueError too"
         client.system_one.assert_not_called()
 
     async def test_images_stop_being_read_once_they_pass_the_request_limit(self, mocker: MockerFixture) -> None:

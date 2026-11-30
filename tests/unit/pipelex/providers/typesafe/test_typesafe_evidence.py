@@ -278,9 +278,18 @@ class TestTypesafeEvidence:
         with pytest.raises(TypesafeImageUnsupportedError) as exc_info:
             to_typesafe_evidence(questions=QUESTIONS, text="[Image 1] [Image 2] [Image 3]", images=images, model_name=MODEL_NAME)
 
-        assert exc_info.value.resolve_error_code() == CoreCode.INPUT_TOO_LARGE
-        assert "32 MiB" in str(exc_info.value)
-        assert "[Image 3]" in str(exc_info.value), "The refusal names the image at which the request passed its limit"
+        refusal = exc_info.value
+        assert refusal.resolve_error_code() == PipelexErrorCode.INPUT_PROMPT_TOO_LARGE
+        assert "32 MiB" in str(refusal)
+        assert "[Image 3]" in str(refusal), "The operator's message names the image at which the request passed its limit"
+        caller_problem = refusal.to_problem(view=ProblemView.CALLER)
+        assert caller_problem.params is not None
+        size = caller_problem.params.model_dump()["size"]
+        # The caller reads the whole prompt as too large, never one image of it, which may be the smallest.
+        assert caller_problem.detail == (
+            f"The prompt for the model '{MODEL_NAME}', its text and its images together, reaches {size} bytes, "
+            f"past the {TYPESAFE_PAYLOAD_MAX_BYTES} bytes the model takes in one request."
+        )
 
     def test_the_request_limit_leaves_room_for_the_rest_of_the_request(self) -> None:
         """Images and text that come just under the limit by themselves are refused: the questions and the framing ride along."""
@@ -306,7 +315,7 @@ class TestTypesafeEvidence:
         with pytest.raises(TypesafeImageUnsupportedError) as exc_info:
             to_typesafe_evidence(questions=long_questions, text="[Image 1] [Image 2]", images=images, model_name=MODEL_NAME)
 
-        assert exc_info.value.resolve_error_code() == CoreCode.INPUT_TOO_LARGE
+        assert exc_info.value.resolve_error_code() == PipelexErrorCode.INPUT_PROMPT_TOO_LARGE
         assert "[Image 2]" in str(exc_info.value)
 
     def test_the_request_is_weighed_as_the_sdk_encodes_it(self) -> None:

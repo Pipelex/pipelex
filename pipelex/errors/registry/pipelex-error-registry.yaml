@@ -399,6 +399,25 @@ codes:
     see:
       - {title: "Judgment", href: "features/judgment.md"}
 
+  - code: pipelex.input.prompt_too_large
+    title: "A prompt's text and images together exceed what the model takes in one request"
+    domain: input
+    retry: "no"
+    raised_as: problem
+    status: 422
+    detail: "The prompt for the model '{model}', its text and its images together, reaches {size} bytes, past the {limit} bytes the model takes in one request."
+    steps:
+      actor: {kind: change_input, detail: "Send fewer or lighter images, or a shorter text, then send the request again."}
+      other: {kind: change_input, detail: "Pass this to the caller, whose images and text together exceed what the model '{model}' takes in one request."}
+    params:
+      model: {type: identifier, description: "The model the prompt would be sent to."}
+      size: {type: bytes, description: "What the prompt weighs, counted up to the image at which it passed the limit."}
+      limit: {type: bytes, description: "The most the prompt may weigh in one request to the model."}
+    meaning: "Each of the prompt's images is within what the model reads, but the request that carries them all with the text is not, as TypeSafe's Jev models take one request of a bounded size; the prompt is refused before any request is sent, so nothing is spent."
+    what_to_do: "Send fewer images, lighter ones or a shorter text, so the prompt weighs less than `params.limit` bytes, then run the method again."
+    see:
+      - {title: "Judgment", href: "features/judgment.md"}
+
   # --- pipelex.storage. -------------------------------------------------------------------
 
   - code: pipelex.storage.uri_invalid

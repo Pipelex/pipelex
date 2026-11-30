@@ -123,15 +123,44 @@ class TestPromptAssembly:
         assert image.uri == _PAGE_VIEW
         assert image.input_name == "page"
 
-    async def test_an_image_a_filter_registers_from_a_field_names_no_input(self) -> None:
-        """A field of an input is held under no name of the template's context, so its images name no input."""
+    async def test_an_image_of_a_field_names_the_input_that_holds_it(self) -> None:
+        """A field of an input is held under no name the render was given, so its images name the input that holds them."""
         content = UserPromptContent(template=_template("Read: {{ page.text_and_images | with_images }} {{ page.page_view | with_images }}"))
 
         assembled = await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
 
         (image,) = assembled.images
         assert isinstance(image, PromptImageUri)
-        assert image.input_name is None
+        assert image.input_name == "page"
+
+    async def test_an_image_of_a_list_item_names_the_list_input(self) -> None:
+        """A loop's variable is no input, so the images of each item name the list input that holds them."""
+        content = UserPromptContent(template=_template("{% for item in album %}{{ item | with_images }} {% endfor %}"))
+
+        assembled = await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
+
+        assert [image.uri for image in assembled.images if isinstance(image, PromptImageUri)] == [_ALBUM_FIRST, _ALBUM_SECOND]
+        assert [image.input_name for image in assembled.images] == ["album", "album"]
+
+    async def test_a_name_a_template_sets_is_no_input(self) -> None:
+        """A name the template sets itself is no input of the pipe: an image of a field it renames names the input holding it."""
+        content = UserPromptContent(template=_template("{% set cover = page.page_view %}Read: {{ cover | with_images }}"))
+
+        assembled = await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
+
+        (image,) = assembled.images
+        assert isinstance(image, PromptImageUri)
+        assert image.input_name == "page"
+
+    async def test_an_input_a_template_renames_keeps_its_own_name(self) -> None:
+        """A template's alias of an input is the input still: its images name the input, never the alias."""
+        content = UserPromptContent(template=_template("{% set cover = page %}Read: {{ cover | with_images }}"))
+
+        assembled = await assemble_user_prompt(prompt_content=content, context_provider=_every_kind_of_file(), templating_style=_STYLE)
+
+        (image,) = assembled.images
+        assert isinstance(image, PromptImageUri)
+        assert image.input_name == "page"
 
     async def test_a_text_only_prompt_has_no_files(self) -> None:
         assembled = await assemble_user_prompt(

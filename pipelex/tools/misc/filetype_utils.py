@@ -125,7 +125,12 @@ def detect_file_type_from_base64(base64_data: str | bytes) -> FileType:
         possible_data_url = base64_data.lstrip()
         if is_data_url(uri=possible_data_url) and "," in possible_data_url:
             base64_data = parse_data_url(uri=possible_data_url).payload
-        base64_bytes = base64_data.encode("ascii")  # Base-64 is pure ASCII
+        try:
+            base64_bytes = base64_data.encode("ascii")  # Base-64 is pure ASCII
+        except UnicodeEncodeError as exc:
+            # The encoder's own message quotes the character, which is the payload's: only the length is said.
+            msg = f"Could not identify file type of given bytes because input is not valid base64 ({len(base64_data)} characters): it is not ASCII"
+            raise FileTypeError(msg) from exc
 
     try:
         raw = base64.b64decode(base64_bytes, validate=True)

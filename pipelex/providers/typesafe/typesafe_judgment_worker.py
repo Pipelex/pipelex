@@ -1,5 +1,4 @@
 import asyncio
-import binascii
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -8,7 +7,7 @@ from typing_extensions import override
 
 from pipelex import log
 from pipelex.cogt.exceptions import JudgmentCapabilityError
-from pipelex.cogt.image.prompt_image import PromptImage
+from pipelex.cogt.image.prompt_image import PromptImage, PromptImageBase64
 from pipelex.cogt.image.prompt_image_utils import load_prompt_image_bytes
 from pipelex.cogt.inference.error_classification import extract_typesafe_metadata
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily
@@ -216,6 +215,13 @@ async def _load_image_file(*, image_number: int, prompt_image: PromptImage) -> T
     its token. A fetch the runtime's own cap stopped, below this one, keeps its refusal, whose advice is the cap's.
     """
     input_name = prompt_image.input_name
+    if isinstance(prompt_image, PromptImageBase64):
+        # Base64 that does not decode is a file that cannot be read. The decoder refuses bad padding with a
+        # `binascii.Error` and a character outside ASCII with a plain `ValueError`, of which the first is a kind.
+        try:
+            return TypesafeImageFile(data=prompt_image.get_decoded_bytes(), input_name=input_name)
+        except ValueError as exc:
+            raise typesafe_image_undecodable(image_number=image_number, input_name=input_name) from exc
     try:
         image_bytes = await load_prompt_image_bytes(prompt_image=prompt_image, max_bytes=TYPESAFE_IMAGE_MAX_BYTES)
     except UriContentTooLargeError as exc:
@@ -224,7 +230,4 @@ async def _load_image_file(*, image_number: int, prompt_image: PromptImage) -> T
         if exc.bound != RemoteFileSizeBound.DECODED or exc.limit != TYPESAFE_IMAGE_MAX_BYTES:
             raise
         raise typesafe_image_too_heavy(image_number=image_number, input_name=input_name, size=exc.size) from exc
-    # An image held as base64 is decoded here, and base64 that does not decode is a file that cannot be read.
-    except binascii.Error as exc:
-        raise typesafe_image_undecodable(image_number=image_number, input_name=input_name) from exc
     return TypesafeImageFile(data=image_bytes, input_name=input_name)

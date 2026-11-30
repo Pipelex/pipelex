@@ -38,6 +38,7 @@ class PipelexErrorCode(StrEnum):
     RUN_GRAPH_INCOMPLETE = "pipelex.run.graph_incomplete"
     REQUEST_DEPENDENCY_KEY_MISMATCH = "pipelex.request.dependency_key_mismatch"
     INPUT_IMAGE_DIMENSIONS_UNSUPPORTED = "pipelex.input.image_dimensions_unsupported"
+    INPUT_PROMPT_TOO_LARGE = "pipelex.input.prompt_too_large"
     STORAGE_URI_INVALID = "pipelex.storage.uri_invalid"
     STORAGE_NOT_FOUND = "pipelex.storage.not_found"
     STORAGE_OBJECT_MISSING = "pipelex.storage.object_missing"
@@ -428,6 +429,24 @@ class InputImageDimensionsUnsupportedParams(PipelexErrorParams):
     height: int
     min_side: int
     max_side: int
+
+
+class InputPromptTooLargeParams(PipelexErrorParams):
+    """The parameters of `pipelex.input.prompt_too_large`.
+
+    A prompt's text and images together exceed what the model takes in one request.
+
+    Attributes:
+        model: The model the prompt would be sent to.
+        size: What the prompt weighs, counted up to the image at which it passed the limit.
+        limit: The most the prompt may weigh in one request to the model.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.INPUT_PROMPT_TOO_LARGE
+
+    model: str
+    size: int = Field(ge=0)
+    limit: int = Field(ge=0)
 
 
 class StorageUriInvalidParams(PipelexErrorParams):
@@ -1144,6 +1163,7 @@ PIPELEX_ERROR_PARAMS: dict[PipelexErrorCode, type[PipelexErrorParams]] = {
     PipelexErrorCode.RUN_GRAPH_INCOMPLETE: RunGraphIncompleteParams,
     PipelexErrorCode.REQUEST_DEPENDENCY_KEY_MISMATCH: RequestDependencyKeyMismatchParams,
     PipelexErrorCode.INPUT_IMAGE_DIMENSIONS_UNSUPPORTED: InputImageDimensionsUnsupportedParams,
+    PipelexErrorCode.INPUT_PROMPT_TOO_LARGE: InputPromptTooLargeParams,
     PipelexErrorCode.STORAGE_URI_INVALID: StorageUriInvalidParams,
     PipelexErrorCode.STORAGE_NOT_FOUND: StorageNotFoundParams,
     PipelexErrorCode.STORAGE_OBJECT_MISSING: StorageObjectMissingParams,
@@ -1477,6 +1497,20 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         other_step_detail=(
             "Pass this to the caller, who must resize the image of the input '{input}' to between {min_side} and {max_side} pixels a side."
         ),
+    ),
+    PipelexErrorCode.INPUT_PROMPT_TOO_LARGE: PipelexErrorEntry(
+        title="A prompt's text and images together exceed what the model takes in one request",
+        domain="input",
+        retry="no",
+        status=422,
+        detail=(
+            "The prompt for the model '{model}', its text and its images together, reaches {size} bytes, past the {limit} bytes the model takes in "
+            "one request."
+        ),
+        actor_step="change_input",
+        actor_step_detail="Send fewer or lighter images, or a shorter text, then send the request again.",
+        other_step="change_input",
+        other_step_detail="Pass this to the caller, whose images and text together exceed what the model '{model}' takes in one request.",
     ),
     PipelexErrorCode.STORAGE_URI_INVALID: PipelexErrorEntry(
         title="The storage address is malformed",

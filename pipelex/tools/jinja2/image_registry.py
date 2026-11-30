@@ -4,9 +4,14 @@ This module is kept separate to avoid circular imports.
 The ImageContent type is referenced using Any to prevent import cycles.
 """
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from typing import Any
+
+from pydantic import BaseModel
+
+# What holds no image, and is never walked into.
+_LEAF_TYPES = (str, bytes, bytearray, int, float, type(None))
 
 
 class ImageRegistry:
@@ -27,6 +32,8 @@ class ImageRegistry:
         # The input each image was first registered from, by its index, when the registering knew it.
         self._input_names: dict[int, str] = {}
         self._registering_input_name: str | None = None
+        # The input holding each image's URL, among the variables the render was given, once they are indexed.
+        self._input_name_by_url: dict[str, str] | None = None
 
     @contextmanager
     def registering_from(self, *, input_name: str | None) -> Generator[None, None, None]:
@@ -41,6 +48,17 @@ class ImageRegistry:
             yield
         finally:
             self._registering_input_name = previous_input_name
+
+    def index_inputs(self, *, variables: Mapping[str, Any]) -> None:
+        """Index, once per render, which of the variables the render was given holds each image, by the image's URL.
+
+        A value the `with_images` filter renders may be a field of an input, an item of a list input or a name the
+        template set to one, none of which is an input itself: its images then name the input that holds them. The
+        variables are walked through their models' fields, their sequences, their mappings and their slots, which is
+        how a template's wrapper holds its content, and an image two inputs hold names the first.
+        """
+        if self._input_name_by_url is None:
+            self._input_name_by_url = _input_name_by_image_url(variables=variables)
 
     def input_name_of(self, *, index: int) -> str | None:
         """The input the image at ``index`` was first registered from, or ``None`` when its registering named none."""
@@ -63,8 +81,11 @@ class ImageRegistry:
             self._images.append(image)
             self._image_urls.add(image.url)
             index = len(self._images) - 1
-        if self._registering_input_name is not None:
-            self._input_names.setdefault(index, self._registering_input_name)
+        input_name = self._registering_input_name
+        if input_name is None and self._input_name_by_url is not None:
+            input_name = self._input_name_by_url.get(image.url)
+        if input_name is not None:
+            self._input_names.setdefault(index, input_name)
         return index
 
     def _index_of(self, *, image: Any) -> int | None:
@@ -115,3 +136,38 @@ class ImageRegistry:
             A copy of the list of registered ImageContent instances.
         """
         return self._images.copy()
+
+
+def _input_name_by_image_url(*, variables: Mapping[str, Any]) -> dict[str, str]:
+    """The variable holding each URL its values hold, the first one holding it, walking each value once."""
+    input_name_by_url: dict[str, str] = {}
+    walked: set[int] = set()
+    for name, root in variables.items():
+        pending: list[Any] = [root]
+        while pending:
+            held = pending.pop()
+            if isinstance(held, (*_LEAF_TYPES, type)) or id(held) in walked:
+                continue
+            walked.add(id(held))
+            if isinstance(held, BaseModel):
+                fields = vars(held)
+                url = fields.get("url")
+                if isinstance(url, str):
+                    input_name_by_url.setdefault(url, name)
+                pending.extend(fields.values())
+            elif isinstance(held, Mapping):
+                pending.extend(held.values())  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
+            elif isinstance(held, (list, tuple, set, frozenset)):
+                pending.extend(held)  # pyright: ignore[reportUnknownArgumentType]
+            else:
+                pending.extend(_slot_values(held=held))
+    return input_name_by_url
+
+
+def _slot_values(*, held: Any) -> list[Any]:
+    """The values an object holds in its slots, as a template's wrapper holds the content it delegates to."""
+    values: list[Any] = []
+    for klass in type(held).__mro__:
+        slots = klass.__dict__.get("__slots__", ())
+        values.extend(getattr(held, slot, None) for slot in ((slots,) if isinstance(slots, str) else slots))
+    return values

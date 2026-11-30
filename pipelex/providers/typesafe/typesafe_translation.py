@@ -246,11 +246,13 @@ def to_typesafe_evidence(
                 f"past the {TYPESAFE_PAYLOAD_MAX_BYTES:,} bytes they may weigh within the "
                 f"{_describe_bytes(nb_bytes=TYPESAFE_REQUEST_MAX_BYTES)} per request that TypeSafe Jev reads"
             )
+            # The whole prompt is too large, not the image at which it crossed the limit, which may be its smallest:
+            # the caller's problem names no input, and the operator's message names the image for the record.
             raise _image_refusal(
                 msg=msg,
-                error_code=CoreCode.INPUT_TOO_LARGE,
+                error_code=PipelexErrorCode.INPUT_PROMPT_TOO_LARGE,
                 remedy=f"Send fewer or lighter images, under {TYPESAFE_PAYLOAD_MAX_BYTES:,} bytes in all with the text and the questions.",
-            ).with_params(**_input_param(image=image), limit=TYPESAFE_PAYLOAD_MAX_BYTES, size=payload_bytes)
+            ).with_params(model=model_name, limit=TYPESAFE_PAYLOAD_MAX_BYTES, size=payload_bytes)
         assets[references[image_number - 1]] = TypesafeImage(image.data)
     return TypesafeEvidence(state=state, assets=assets, headers={TYPESAFE_DANGER_ZONE_IMAGES_HEADER: "true"})
 
