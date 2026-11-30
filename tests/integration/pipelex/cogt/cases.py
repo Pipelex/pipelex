@@ -125,12 +125,20 @@ class LLMDocumentTestCases:
         ("Job Offer PDF", DocumentTestCases.PDF_FILE_PATH_2),
     ]
 
-    # DOCX document paths - limited support (Anthropic supports, Google doesn't)
-    DOCX_DOCUMENT_PATHS: ClassVar[list[tuple[str, str]]] = [  # topic, document_path
-        ("CV DOCX", DocumentTestCases.DOCX_FILE_PATH_1),
+    # Office documents, for the models whose spec declares their format: each with the format key the spec declares, a
+    # question only the document answers, and the words of which the answer must hold one
+    OFFICE_DOCUMENT_CASES: ClassVar[list[tuple[str, str, str, str, tuple[str, ...]]]] = [  # topic, path, format, question, expected
+        ("CV DOCX", DocumentTestCases.DOCX_FILE_PATH_1, "docx", "Whose CV is this? Answer with the full name.", ("thorne",)),
+        (
+            "Quarterly review PPTX",
+            DocumentTestCases.PPTX_FILE_PATH_1,
+            "pptx",
+            "By how much did revenue grow, according to this presentation?",
+            ("twelve", "12"),
+        ),
+        ("Budget XLSX", DocumentTestCases.XLSX_FILE_PATH_1, "xlsx", "List the budget lines this spreadsheet holds.", ("salar",)),
     ]
 
-    # Document URLs - using remote URLs from DocumentTestCases
     DOCUMENT_URLS: ClassVar[list[tuple[str, str]]] = [  # topic, document_url
         ("Job Offer URL", DocumentTestCases.PDF_FILE_URL_1),
     ]

@@ -69,22 +69,23 @@ You can also override with an explicit budget, which forces `enabled` mode:
 model = { model = "claude-4.6-opus", temperature = 0.1, reasoning_budget = 16384 }
 ```
 
-**Gemini 2.5 Pro — manual mode**
-
-Effort is translated to a `thinking_budget` token count:
-
-```toml
-# Manual: effort "medium" -> thinking_budget = 5000 tokens
-model = { model = "gemini-2.5-pro", temperature = 0.3, reasoning_effort = "medium" }
-```
-
 **Gemini 3.1 Pro — adaptive mode**
 
-Effort maps to a `ThinkingLevel` enum sent to the Google SDK:
+Effort maps to a `ThinkingLevel` enum sent to the Google SDK, held to the levels the model accepts:
 
 ```toml
 # Adaptive: effort "high" -> ThinkingLevel.HIGH
 model = { model = "gemini-3.1-pro", temperature = 0.3, reasoning_effort = "high" }
+
+# Adaptive: effort "minimal" -> ThinkingLevel.LOW, since gemini-3.1-pro refuses minimal
+model = { model = "gemini-3.1-pro", temperature = 0.3, reasoning_effort = "minimal" }
+```
+
+**Gemini 4 Hydrogen — adaptive mode up to `xhigh`**
+
+```toml
+# Adaptive: effort "max" -> ThinkingLevel.XHIGH, since gemini-4-hydrogen accepts xhigh
+model = { model = "gemini-4-hydrogen", reasoning_effort = "max" }
 ```
 
 **GPT-5.4 — manual mode**
@@ -243,7 +244,7 @@ When thinking is active, `temperature` is suppressed (Anthropic requires `temper
 
 ### Google Gemini
 
-Google models use either `thinking_mode = "manual"` (Gemini 2.5 series) or `thinking_mode = "adaptive"` (Gemini 3 series). Both modes use `inference.llm.google.effort_to_level_map` as a gate:
+Google models use either `thinking_mode = "manual"`, a thinking budget in tokens, or `thinking_mode = "adaptive"`, a thinking level. Every Gemini model the kit declares on the `google` backend, from Gemini 3 on, is adaptive; manual mode remains for a model thinking on a budget, as the Gemini 2.5 generation did. Both modes use `inference.llm.google.effort_to_level_map` as a gate:
 
 ```toml
 [inference.llm.google.effort_to_level_map]
@@ -256,7 +257,7 @@ xhigh = "xhigh"
 max = "xhigh"
 ```
 
-If the level map returns `"disabled"` (e.g., for `NONE` effort), thinking is disabled with `thinking_budget=0` regardless of mode. Some Gemini models always think and refuse a budget of 0 with a 400 error, among them Gemini 2.5 Pro and 3.1 Pro: such a model lists the `thinking_cannot_be_disabled` constraint in its backend file, and `NONE` on it is refused with an `LLMCapabilityError` before the call is sent.
+If the level map returns `"disabled"` (e.g., for `NONE` effort), thinking is disabled with `thinking_budget=0` regardless of mode. Some Gemini models always think: Gemini 3.1 Pro and Gemini 3.5 Flash-Lite refuse a budget of 0 with a 400 error, and Gemini 3.8 Flash, Gemini 4 Hydrogen and Gemini 4 Neon accept it but think anyway. Such a model lists the `thinking_cannot_be_disabled` constraint in its backend file, and `NONE` on it is refused with an `LLMCapabilityError` before the call is sent, rather than failing at the provider or thinking when the pipe asked it not to.
 
 !!! note
     `MAX` maps to `"xhigh"`, Google's highest `ThinkingLevel`. Few Gemini models accept `xhigh`, so the level is held to the levels the model accepts, as described in [Levels a Model Accepts](#levels-a-model-accepts): a model that declares none is taken to accept `inference.llm.google.default_reasoning_levels`, `minimal` to `high`, so `XHIGH` and `MAX` reach it as `ThinkingLevel.HIGH`.
@@ -266,7 +267,7 @@ If the level map returns `"disabled"` (e.g., for `NONE` effort), thinking is dis
 !!! note
     `MINIMAL` and `LOW` map to distinct levels in the level map (`"minimal"` and `"low"`). In ADAPTIVE mode they produce different results — `ThinkingLevel.MINIMAL` vs `ThinkingLevel.LOW` — on a model that accepts `minimal`; a model that refuses it declares its levels without `minimal` and gets `ThinkingLevel.LOW` for both. In MANUAL mode they are further differentiated by the budget map (512 vs 1024 tokens).
 
-**MANUAL mode** (Gemini 2.5) resolves effort to a `thinking_budget` (token count) via the `effort_to_budget_maps` config:
+**MANUAL mode** (a Gemini model thinking on a budget) resolves effort to a `thinking_budget` (token count) via the `effort_to_budget_maps` config:
 
 | ReasoningEffort | thinking_budget |
 |-----------------|----------------|
@@ -278,7 +279,7 @@ If the level map returns `"disabled"` (e.g., for `NONE` effort), thinking is dis
 | `XHIGH` | `32768` |
 | `MAX` | `65536` |
 
-**`reasoning_budget`** (explicit) is sent as `thinking_budget`, fitted as described in [Fitting a Budget Inside max_tokens](#fitting-a-budget-inside-max_tokens): a quarter of `max_tokens` is kept for the answer when the request sets one, and the budget is held within the range the model accepts, which each Gemini 2.5 model declares in its spec (`gemini-2.5-pro` takes 128 to 32,768, `gemini-2.5-flash` at most 24,576 and `gemini-2.5-flash-lite` 512 to 24,576). The same fitting applies to a budget resolved from an effort, so `MAX` effort's 65,536 tokens are cut to the model's maximum even when no `max_tokens` is set.
+**`reasoning_budget`** (explicit) is sent as `thinking_budget`, fitted as described in [Fitting a Budget Inside max_tokens](#fitting-a-budget-inside-max_tokens): a quarter of `max_tokens` is kept for the answer when the request sets one, and the budget is held within the range the model accepts, when its spec declares one as `min_thinking_budget` and `max_thinking_budget`. The same fitting applies to a budget resolved from an effort, so `MAX` effort's 65,536 tokens are cut to the model's maximum even when no `max_tokens` is set.
 
 !!! note
     An explicit `reasoning_budget` always produces a `thinking_budget`-based config, even when the model uses `thinking_mode = "adaptive"`. This overrides the `thinking_level` approach that adaptive mode normally uses.
@@ -346,8 +347,8 @@ Some models accept only part of their provider's scale: a Gemini model may refus
 ["my-openai-model"]
 valued_constraints = { reasoning_levels = ["low", "medium", "high", "xhigh", "max"] }
 
-# google.toml: a model refusing thinking levels minimal and xhigh
-["my-gemini-model"]
+# google.toml: Gemini 3.8 Flash refuses thinking levels minimal and xhigh
+["gemini-3.8-flash"]
 valued_constraints = { reasoning_levels = ["low", "medium", "high"] }
 ```
 
@@ -409,7 +410,7 @@ The budget is resolved at runtime via `LLMConfig.get_reasoning_budget()` (`pipel
 
 Anthropic and Gemini count the thinking budget against `max_tokens`, so a budget that fills it leaves the answer, a tool call on a structured output, nothing to be written in. Every manual budget, resolved from an effort or set explicitly, is therefore fitted by `fit_thinking_budget()` (`pipelex/cogt/llm/thinking_budget.py`) before it is sent:
 
-- The budget is held within the range the provider accepts for the model, which the model's spec declares as two valued constraints, `min_thinking_budget` and `max_thinking_budget`, both inclusive and both optional. The kit's Anthropic models declare Anthropic's minimum of 1,024, and its Gemini 2.5 models declare their ranges. A server reached through the `anthropic` SDK that is not Anthropic, such as MiniMax, declares no minimum and gets none.
+- The budget is held within the range the provider accepts for the model, which the model's spec declares as two valued constraints, `min_thinking_budget` and `max_thinking_budget`, both inclusive and both optional. The kit's Anthropic models declare Anthropic's minimum of 1,024. A server reached through the `anthropic` SDK that is not Anthropic, such as MiniMax, declares no minimum and gets none.
 - When the request sets `max_tokens`, a quarter of it, and never less than one token, is reserved for the answer, so the budget is cut to at most `max_tokens` minus that reserve.
 - When `max_tokens` cannot hold the model's minimum beside the reserve, or a single thinking token for a model that declares no minimum, the call is refused with an `LLMCapabilityError` naming `max_tokens`, the reserve and the minimum, rather than sent to fail at the provider.
 
