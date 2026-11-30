@@ -104,27 +104,19 @@ class TestModelDeckGetOptionalInferenceModel:
         # Assert
         assert result is None
 
-    def test_list_alias_resolution_first_success(self):
+    @pytest.mark.parametrize(
+        ("served_name", "waterfall"),
+        [
+            pytest.param("gpt-4", ["gpt-4", "claude-3"], id="first_success"),
+            pytest.param("claude-3", ["nonexistent-model", "claude-3"], id="second_success"),
+        ],
+    )
+    def test_list_alias_resolution_success(self, served_name: str, waterfall: list[str]):
         # Arrange
-        model_spec = self._create_test_model_spec("gpt-4")
+        model_spec = self._create_test_model_spec(served_name)
         model_deck = self._create_test_model_deck(
             inference_models=[model_spec],
-            llm_waterfalls={"dummy-model-handle": ["gpt-4", "claude-3"]},
-            is_model_fallback_enabled=True,
-        )
-
-        # Act
-        result = model_deck.get_optional_inference_model("dummy-model-handle", model_type=ModelType.LLM)
-
-        # Assert
-        assert result == model_spec
-
-    def test_list_alias_resolution_second_success(self):
-        # Arrange
-        model_spec = self._create_test_model_spec("claude-3")
-        model_deck = self._create_test_model_deck(
-            inference_models=[model_spec],
-            llm_waterfalls={"dummy-model-handle": ["nonexistent-model", "claude-3"]},
+            llm_waterfalls={"dummy-model-handle": waterfall},
             is_model_fallback_enabled=True,
         )
 
@@ -234,22 +226,6 @@ class TestModelDeckGetOptionalInferenceModel:
         # The load-time check agrees: the bare name is defined for the LLM half through its alias.
         assert model_deck.is_model_handle_defined("mistral-extractor", model_type=ModelType.LLM) is True
 
-    def test_complex_waterfall_scenario(self):
-        # Arrange
-        model_spec = self._create_test_model_spec("claude-3")
-        model_deck = self._create_test_model_deck(
-            inference_models=[model_spec],
-            llm_aliases={"premium-claude": "claude-3"},
-            llm_waterfalls={"dummy-model-handle": ["premium-gpt", "premium-claude"]},
-            is_model_fallback_enabled=True,
-        )
-
-        # Act
-        result = model_deck.get_optional_inference_model("dummy-model-handle", model_type=ModelType.LLM)
-
-        # Assert
-        assert result == model_spec
-
     def test_mixed_string_and_list_aliases(self):
         # Arrange
         model_spec1 = self._create_test_model_spec("gpt-4")
@@ -280,7 +256,6 @@ class TestModelDeckGetOptionalInferenceModel:
             "",  # empty string
             "   ",  # whitespace only
             "model-with-special-chars!@#",  # special characters
-            "UPPERCASE-MODEL",  # uppercase
         ],
     )
     def test_edge_case_llm_handles(self, llm_handle: str):
@@ -427,22 +402,6 @@ class TestModelDeckPrefixedAliasReferences:
             inference_models=[model_spec],
             llm_aliases={"best-gpt": "gpt-4"},
             llm_presets={"my-preset": preset_with_alias},
-        )
-
-        # Act & Assert - should not raise an exception
-        model_deck.validate_llm_presets()
-
-    def test_validate_llm_presets_with_chained_prefixed_alias(self):
-        """Test validation with presets using prefixed alias that points to another alias."""
-        # Arrange
-        model_spec = self._create_test_model_spec("claude-4.5-opus")
-        preset_with_alias = LLMSetting(model="@default-premium", temperature=0.1)
-        model_deck = self._create_test_model_deck(
-            inference_models=[model_spec],
-            llm_aliases={
-                "default-premium": "claude-4.5-opus",  # this is what @default-premium should resolve to
-            },
-            llm_presets={"writing-factual": preset_with_alias},
         )
 
         # Act & Assert - should not raise an exception

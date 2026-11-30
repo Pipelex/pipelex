@@ -8,6 +8,8 @@ into blueprint fields, headers, and rejected keys, and leaves the policy — fat
 loader, which is the only party that knows where the table came from.
 """
 
+from typing import Any
+
 import pytest
 
 from pipelex.cogt.model_backends.model_spec_keys import ModelSpecKeyRejection, describe_rejected_keys, split_model_spec_keys
@@ -134,63 +136,62 @@ class TestSplitModelSpecKeys:
 
         assert [rejected.reason for rejected in split.rejected] == [ModelSpecKeyRejection.ILLEGAL_HEADER_NAME]
 
-    def test_rejected_keys_explain_themselves_and_state_the_rule_once(self) -> None:
-        split = split_model_spec_keys(model_spec_dict={"max_tokns": 4096, "max-tokens": 4096})
+    # The hyphen rule is stated exactly once whenever a key is not header-shaped, and never otherwise:
+    # `max-tokens` already contains a hyphen and its own message already names the field to use, a
+    # non-string value sits under a key that does contain a hyphen, and an illegal header name lacks a
+    # legal character rather than a hyphen, so telling the author the key "must contain a hyphen" would
+    # be wrong advice for each of them.
+    @pytest.mark.parametrize(
+        ("model_spec_dict", "expected_fragments", "expected_hyphen_rule_count"),
+        [
+            pytest.param(
+                {"max_tokns": 4096, "max-tokens": 4096},
+                ["'max_tokns' is not a known model-spec field", "'max-tokens' looks like the model-spec field 'max_tokens'"],
+                1,
+                id="shape_rejection_beside_a_near_miss",
+            ),
+            pytest.param(
+                {"max_tokns": 4096, "x-foo": 3},
+                ["'max_tokns' is not a known model-spec field", "'x-foo' is header-shaped, but its value is not a string"],
+                1,
+                id="shape_rejection_beside_a_value_rejection",
+            ),
+            pytest.param(
+                {"max-tokens": 4096},
+                ["'max-tokens' looks like the model-spec field 'max_tokens'"],
+                0,
+                id="near_miss_alone",
+            ),
+            pytest.param(
+                {"x-foo": 3},
+                ["'x-foo' is header-shaped, but its value is not a string", "must be a quoted string"],
+                0,
+                id="non_string_value",
+            ),
+            pytest.param(
+                {"x-foo bar": "value"},
+                ["'x-foo bar' cannot be a header name", "' '"],
+                0,
+                id="illegal_header_name",
+            ),
+            pytest.param(
+                {"x-foo": "trailing "},
+                ["'x-foo' is header-shaped, but its value cannot be sent as a header value", "no leading or trailing whitespace"],
+                0,
+                id="illegal_header_value",
+            ),
+        ],
+    )
+    def test_rejected_keys_explain_themselves_and_state_the_hyphen_rule_only_when_it_applies(
+        self, model_spec_dict: dict[str, Any], expected_fragments: list[str], expected_hyphen_rule_count: int
+    ) -> None:
+        split = split_model_spec_keys(model_spec_dict=model_spec_dict)
 
         description = describe_rejected_keys(rejected=split.rejected)
 
-        assert "'max_tokns' is not a known model-spec field" in description
-        assert "'max-tokens' looks like the model-spec field 'max_tokens'" in description
-        assert description.count("must contain a hyphen") == 1
-
-    def test_a_near_miss_alone_is_explained_without_the_hyphen_rule(self) -> None:
-        """`max-tokens` already contains a hyphen and its own message already names the field to use;
-        telling the author the key "must contain a hyphen" would contradict both.
-        """
-        split = split_model_spec_keys(model_spec_dict={"max-tokens": 4096})
-
-        description = describe_rejected_keys(rejected=split.rejected)
-
-        assert "'max-tokens' looks like the model-spec field 'max_tokens'" in description
-        assert "must contain a hyphen" not in description
-
-    def test_a_non_string_value_is_explained_without_the_hyphen_rule(self) -> None:
-        """The key does contain a hyphen; telling the author to add one would be wrong advice."""
-        split = split_model_spec_keys(model_spec_dict={"x-foo": 3})
-
-        description = describe_rejected_keys(rejected=split.rejected)
-
-        assert "'x-foo' is header-shaped, but its value is not a string" in description
-        assert "must be a quoted string" in description
-        assert "must contain a hyphen" not in description
-
-    def test_an_illegal_header_name_is_explained_without_the_hyphen_rule(self) -> None:
-        """The key already has a hyphen; what it lacks is a legal character, and the message names it."""
-        split = split_model_spec_keys(model_spec_dict={"x-foo bar": "value"})
-
-        description = describe_rejected_keys(rejected=split.rejected)
-
-        assert "'x-foo bar' cannot be a header name" in description
-        assert "' '" in description
-        assert "must contain a hyphen" not in description
-
-    def test_an_illegal_header_value_is_explained_without_the_hyphen_rule(self) -> None:
-        split = split_model_spec_keys(model_spec_dict={"x-foo": "trailing "})
-
-        description = describe_rejected_keys(rejected=split.rejected)
-
-        assert "'x-foo' is header-shaped, but its value cannot be sent as a header value" in description
-        assert "no leading or trailing whitespace" in description
-        assert "must contain a hyphen" not in description
-
-    def test_a_shape_rejection_beside_a_value_rejection_still_states_the_hyphen_rule_once(self) -> None:
-        split = split_model_spec_keys(model_spec_dict={"max_tokns": 4096, "x-foo": 3})
-
-        description = describe_rejected_keys(rejected=split.rejected)
-
-        assert "'max_tokns' is not a known model-spec field" in description
-        assert "'x-foo' is header-shaped, but its value is not a string" in description
-        assert description.count("must contain a hyphen") == 1
+        for fragment in expected_fragments:
+            assert fragment in description
+        assert description.count("must contain a hyphen") == expected_hyphen_rule_count
 
     def test_the_input_table_is_left_untouched(self) -> None:
         model_spec_dict = {"model_id": "gpt-4o", "x-portkey-provider": "openai", "max_tokns": 4096}
