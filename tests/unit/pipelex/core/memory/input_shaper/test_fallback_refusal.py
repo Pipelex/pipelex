@@ -81,6 +81,13 @@ class TestInputShaperFallbackRefusal:
             ("native.Dynamic", True, [{"a": 1}, {"b": 2}], "'JSON[]'"),
             # A container native keeps the declaration advice for a scalar: only a verdict is sent as one by mistake.
             ("native.Html", None, 3, "'Anything'"),
+            # An object that is not the declared concept's content keeps the declaration advice.
+            # A key the structure does not have, or a field of the wrong kind, is not the concept's content.
+            ("native.Choice", None, {"choice": "billing", "team": "support"}, "'JSON'"),
+            ("native.Choice", None, {"choice": 3}, "'JSON'"),
+            ("native.Html", True, [{"inner_html": "<p>a</p>"}, {"b": 2}], "'JSON[]'"),
+            # `Composite` holds any object, so fitting it says nothing about what the caller meant.
+            ("native.Composite", True, [{"a": 1}], "'JSON[]'"),
         ],
     )
     def test_the_advice_names_the_declaration_that_reads_the_value(
@@ -154,30 +161,6 @@ class TestInputShaperFallbackRefusal:
         assert advice.kind == UserActionKind.CHANGE_INPUT
         assert "expected shape" in advice.detail
         assert "Declare" not in advice.detail
-
-    @pytest.mark.parametrize(
-        ("concept_ref", "multiplicity", "provided_value", "suggested_declaration"),
-        [
-            # A key the structure does not have, or a field of the wrong kind, is not the concept's content.
-            ("native.Choice", None, {"choice": "billing", "team": "support"}, "'JSON'"),
-            ("native.Choice", None, {"choice": 3}, "'JSON'"),
-            ("native.Html", True, [{"inner_html": "<p>a</p>"}, {"b": 2}], "'JSON[]'"),
-            # `Composite` holds any object, so fitting it says nothing about what the caller meant.
-            ("native.Composite", True, [{"a": 1}], "'JSON[]'"),
-        ],
-    )
-    def test_an_object_that_is_not_the_declared_concept_s_content_keeps_the_declaration_advice(
-        self, concept_ref: str, multiplicity: VariableMultiplicity | None, provided_value: Any, suggested_declaration: str
-    ) -> None:
-        input_specs = build_input_specs([("payload", concept_ref, multiplicity)])
-        payload_input: dict[str, Any] = {"payload": provided_value}
-
-        with pytest.raises(StructureValidationError, match="with no reading for this one") as exc_info:
-            InputShaper.shape(payload_input, input_specs=input_specs, concept_provider=get_concept_library(), read_scope=None)
-
-        user_action = exc_info.value.advised_action()
-        assert user_action is not None
-        assert f"as {suggested_declaration}," in user_action.detail
 
     @pytest.mark.parametrize(
         ("concept_ref", "multiplicity", "provided_value", "provided_description"),

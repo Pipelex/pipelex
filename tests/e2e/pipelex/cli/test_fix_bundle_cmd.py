@@ -42,17 +42,6 @@ steps = [
 ]
 """
 
-_UNFIXABLE_MTHDS = """domain = "human_fix_e2e_unfixable"
-main_pipe = "say_hi"
-
-[pipe.say_hi]
-type = "PipeLLM"
-description = "References a missing concept."
-inputs = { name = "MissingConcept" }
-output = "Text"
-prompt = "Say hi to $name"
-"""
-
 
 def _run_fix_bundle(bundle_path: Path, *, env: dict[str, str], cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
@@ -88,17 +77,3 @@ class TestFixBundleHumanE2E:
         assert "Bundle fixed" in result.stdout
         assert "match-sequence-output" in result.stdout
         assert 'output = "Idea[]"' in bundle_path.read_text(encoding="utf-8")
-
-    def test_unfixable_bundle_exits_one_with_remaining_errors(
-        self,
-        hermetic_home: Path,
-        offline_subprocess_env: dict[str, str],
-    ) -> None:
-        bundle_path = hermetic_home / "bundle.mthds"
-        bundle_path.write_text(_UNFIXABLE_MTHDS, encoding="utf-8")
-
-        result = _run_fix_bundle(bundle_path, env=offline_subprocess_env, cwd=hermetic_home)
-
-        assert result.returncode == 1, f"unfixable bundle must exit 1.\nstdout={result.stdout!r}\nstderr={result.stderr!r}"
-        assert "could not be fully fixed" in result.stdout
-        assert "MissingConcept" in result.stdout

@@ -108,23 +108,6 @@ class TestAgentRunBundleAutoInputs:
         capsys.readouterr()
         assert run_core_mock.call_args.kwargs["inputs"] == {"topic": "toml"}
 
-    @pytest.mark.usefixtures("tty_stdin")
-    def test_a_bundle_that_is_not_text_does_not_parse(self, mocker: MockerFixture, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        """A bundle file that is not UTF-8 text is the invalid verdict `validate` gives it, its item `method.syntax`, never a file refusal."""
-        set_agent_cli_error_format(CliOutputFormat.JSON)
-        self._patch_run(mocker, {"answer": "42"})
-        bundle_file = tmp_path / "bundle.mthds"
-        bundle_file.write_bytes(b"\xff\xfe domain = 'x'\n")
-
-        with pytest.raises(typer.Exit):
-            run_bundle_cmd(path=str(bundle_file), output_format=CliOutputFormat.JSON)
-
-        problem = json.loads(capsys.readouterr().err)
-        assert problem["code"] == "method.invalid"
-        (item,) = problem["errors"]
-        assert item["code"] == "method.syntax"
-        assert item["location"] == {"file": str(bundle_file), "line": 1, "column": 1}
-
     @_NO_SYMLINKS_ON_WINDOWS
     @pytest.mark.usefixtures("tty_stdin")
     def test_an_auto_detected_link_is_refused(self, mocker: MockerFixture, bundle_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:

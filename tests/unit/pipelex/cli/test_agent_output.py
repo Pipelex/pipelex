@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import datetime
 import json
-import logging
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -35,8 +34,6 @@ from pipelex.tools.misc.exceptions import RemoteFileFetchError
 from tests.helpers.recovered_problem import make_recovered_url_refusal
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
     from pytest_mock import MockerFixture
 
 
@@ -45,17 +42,6 @@ def _url_refusal() -> RemoteFileFetchError:
 
 
 class TestAgentOutput:
-    @pytest.fixture(autouse=True)
-    def _restore_logging_cutoff(self) -> Iterator[None]:
-        """Restore the process-global ``logging.disable`` threshold after a test that runs the app.
-
-        The app callback arms the agent CLI cutoff through ``silence_logging_for_agent_cli``;
-        left in place it silences every log call of every test that runs after this module.
-        """
-        original_disable = logging.root.manager.disable
-        yield
-        logging.disable(original_disable)
-
     # -------------------------------------------------------------------------
     # The JSON problem
     # -------------------------------------------------------------------------

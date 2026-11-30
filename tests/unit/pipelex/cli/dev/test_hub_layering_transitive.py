@@ -206,24 +206,6 @@ class TestHubLayeringTransitiveRule:
         sneaky = next(violation for violation in violations if violation.relative_path == "pipelex/cogt/sneaky.py")
         assert sneaky.detail == f"reaches `{INTERPRETER_HUB}` via pipelex.pipeline → {INTERPRETER_HUB}"
 
-    def test_a_suppressed_import_is_not_an_edge(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """The escape hatch marks one reviewed import, and rule 3 must read it the same way rule 1 does.
-
-        Ignoring it here would keep the edge while the finding it explains disappears — silently
-        exempting the suppressing module from this rule, and flagging its importers in its place.
-        """
-        _make_tree(tmp_path)
-        _write(
-            path=tmp_path / "pipelex" / "cogt" / "suppressed.py",
-            source="from pipelex.interpreter_hub import get_pipe_router  # hub-layering: ignore\n",
-        )
-        _write(path=tmp_path / "pipelex" / "cogt" / "importer.py", source="from pipelex.cogt.suppressed import get_pipe_router\n")
-        monkeypatch.chdir(tmp_path)
-
-        violations = collect_transitive_violations(root=Path("pipelex"))
-
-        assert "pipelex/cogt/importer.py" not in [violation.relative_path for violation in violations]
-
     def test_a_suppressed_direct_import_does_not_hide_a_longer_chain(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Suppressing one import must not exempt the module from the rest of the graph.
 

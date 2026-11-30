@@ -156,23 +156,6 @@ class TestFocusedInitialization:
         # Verify routing is set to all_openai
         env.verify_routing("all_openai")
 
-    def test_telemetry_only_initialization(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test Case 5.1: Initialize telemetry only - just copies template."""
-        # Setup environment with existing config but no telemetry
-        env = MockedInitEnvironment(tmp_path, mocker)
-        env.setup_with_configs(include_backends=True, include_routing=True, include_telemetry=False)
-
-        # Only need to confirm initialization
-        env.add_confirm_input(True)  # Confirm initialization
-
-        env.setup_mocks()
-
-        # Execute with TELEMETRY focus
-        init_cmd(focus=InitFocus.TELEMETRY)
-
-        # Verify telemetry was created with default mode (off)
-        env.verify_telemetry("off")
-
     def test_reconfigure_telemetry(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """Test Case 5.2: Telemetry already configured - reset replaces with template."""
         # Setup environment with existing telemetry

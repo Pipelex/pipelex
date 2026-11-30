@@ -28,6 +28,10 @@ class TestIsMultiplicityCompatible:
             (True, 1, False),  # A variable list cannot fulfill the single form (and True == 1 must not conflate them)
             (None, 3, False),
             (None, 1, True),  # A bare single fulfills `[1]` - it is the same slot
+            # Regression: isinstance(False, int) is True, so False must not count as a fixed count
+            (False, True, False),
+            # False is not None: only None is the single form
+            (False, None, False),
         ],
     )
     def test_multiplicity_compatibility(
@@ -39,19 +43,3 @@ class TestIsMultiplicityCompatible:
         """Test various multiplicity compatibility scenarios."""
         result = is_multiplicity_compatible(source_multiplicity=source_multiplicity, target_multiplicity=target_multiplicity)
         assert result == expected
-
-    def test_false_is_not_compatible_with_variable_list(self):
-        """Test that False (force single) is not compatible with True (variable list).
-
-        This is a regression test for a bug where isinstance(False, int) returns True
-        because bool is a subclass of int in Python.
-        """
-        # False should be treated as "force single output", not as a valid multiplicity
-        assert is_multiplicity_compatible(source_multiplicity=False, target_multiplicity=True) is False
-
-    def test_false_is_compatible_with_none(self):
-        """Test that False matches None semantically (both mean single item)."""
-        # Note: The type system allows False as VariableMultiplicity, and semantically
-        # False should mean "force single", which is compatible with None (single item)
-        # This test documents the current behavior - False == None as integers
-        assert is_multiplicity_compatible(source_multiplicity=False, target_multiplicity=None) is False

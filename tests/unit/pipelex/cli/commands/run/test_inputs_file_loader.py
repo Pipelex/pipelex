@@ -21,13 +21,6 @@ if TYPE_CHECKING:
 
 
 class TestInputsFileLoader:
-    def test_toml_file_loads(self, tmp_path: Path) -> None:
-        """A .toml suffix routes through the TOML parser."""
-        inputs_file = tmp_path / "inputs.toml"
-        inputs_file.write_text('topic = "cats"\ncount = 3\n', encoding="utf-8")
-
-        assert load_inputs_dict_from_path(inputs_file) == {"topic": "cats", "count": 3}
-
     def test_toml_multiline_string_round_trips(self, tmp_path: Path) -> None:
         """A TOML multi-line string lands verbatim (newlines preserved) in the input value."""
         inputs_file = tmp_path / "inputs.toml"
@@ -40,23 +33,21 @@ class TestInputsFileLoader:
 
         assert loaded["contract_text"]["content"] == "First line.\nSecond line.\n"
 
-    def test_json_file_loads(self, tmp_path: Path) -> None:
-        """A .json suffix keeps today's JSON behavior."""
-        inputs_file = tmp_path / "inputs.json"
-        inputs_file.write_text(json.dumps({"topic": "dogs"}), encoding="utf-8")
+    @pytest.mark.parametrize(
+        ("file_name", "payload"),
+        [("inputs.json", {"topic": "dogs"}), ("inputs", {"key": "value"})],
+        ids=["json-suffix", "no-suffix"],
+    )
+    def test_any_suffix_but_toml_loads_as_json(self, tmp_path: Path, file_name: str, payload: dict[str, str]) -> None:
+        """Only the .toml suffix selects TOML: a .json file, or an extensionless one, is parsed as JSON."""
+        inputs_file = tmp_path / file_name
+        inputs_file.write_text(json.dumps(payload), encoding="utf-8")
 
-        assert load_inputs_dict_from_path(inputs_file) == {"topic": "dogs"}
+        assert load_inputs_dict_from_path(inputs_file) == payload
 
-    def test_extensionless_file_treated_as_json(self, tmp_path: Path) -> None:
-        """Only the .toml suffix selects TOML; an extensionless file is parsed as JSON."""
-        inputs_file = tmp_path / "inputs"
-        inputs_file.write_text(json.dumps({"key": "value"}), encoding="utf-8")
-
-        assert load_inputs_dict_from_path(inputs_file) == {"key": "value"}
-
-    @pytest.mark.parametrize("file_name", ["inputs.TOML", "inputs.Toml"])
-    def test_uppercase_toml_suffix_routes_to_toml(self, tmp_path: Path, file_name: str) -> None:
-        """The .toml suffix match is case-insensitive, so an uppercase suffix still parses as TOML."""
+    @pytest.mark.parametrize("file_name", ["inputs.toml", "inputs.TOML", "inputs.Toml"])
+    def test_a_toml_suffix_in_any_case_routes_to_toml(self, tmp_path: Path, file_name: str) -> None:
+        """A .toml suffix, whatever its case, routes through the TOML parser."""
         inputs_file = tmp_path / file_name
         inputs_file.write_text('topic = "cats"\ncount = 3\n', encoding="utf-8")
 

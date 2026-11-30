@@ -220,7 +220,7 @@ class TestAgentModelsCmd:
         assert len(parsed["presets"]["extract"]) == 0
 
     def test_backend_filter_anthropic(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """--backend anthropic should include only anthropic-backed models."""
+        """--backend anthropic should include only anthropic-backed models, the llm waterfall (it has claude-sonnet) but no img waterfall."""
         _setup_mocks(mocker)
 
         agent_models_cmd(backend="anthropic", output_format=CliOutputFormat.JSON)
@@ -230,20 +230,9 @@ class TestAgentModelsCmd:
         assert "smart" in llm_preset_names
         assert "fast" not in llm_preset_names
         assert "best-llm" in parsed["aliases"]["llm"]
-
-    def test_type_and_backend_combined(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """--type llm --backend openai should combine both filters."""
-        _setup_mocks(mocker)
-
-        agent_models_cmd(model_type=[ModelCategory.LLM], backend="openai", output_format=CliOutputFormat.JSON)
-
-        parsed = json.loads(capsys.readouterr().out)
-        assert "llm" in parsed["presets"]
-        assert "img_gen" not in parsed["presets"]
-        assert "extract" not in parsed["presets"]
-        llm_preset_names = [preset["name"] for preset in parsed["presets"]["llm"]]
-        assert "fast" in llm_preset_names
-        assert "smart" not in llm_preset_names
+        assert "llm-wf" in parsed["waterfalls"]["llm"]
+        assert len(parsed["waterfalls"]["img_gen"]) == 0
+        assert len(parsed["waterfalls"]["extract"]) == 0
 
     def test_backend_nonexistent(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
         """--backend nonexistent should produce empty presets/aliases/waterfalls."""
@@ -256,17 +245,6 @@ class TestAgentModelsCmd:
         for section in ("presets", "aliases", "waterfalls"):
             for category in ("llm", "img_gen", "extract"):
                 assert len(parsed[section][category]) == 0, f"{section}.{category} should be empty"
-
-    def test_waterfalls_backend_filter(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """--backend anthropic should include llm waterfall (has claude-sonnet) but not img waterfall."""
-        _setup_mocks(mocker)
-
-        agent_models_cmd(backend="anthropic", output_format=CliOutputFormat.JSON)
-
-        parsed = json.loads(capsys.readouterr().out)
-        assert "llm-wf" in parsed["waterfalls"]["llm"]
-        assert len(parsed["waterfalls"]["img_gen"]) == 0
-        assert len(parsed["waterfalls"]["extract"]) == 0
 
     def test_backend_filter_skips_an_alias_whose_waterfall_no_backend_serves(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
         """An alias bound to a waterfall none of whose models is served resolves on no backend, rather than failing the listing."""

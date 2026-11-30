@@ -26,7 +26,7 @@ class TestPlxtPassthrough:
         mocker: MockerFixture,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        """run_plxt exits with code 1 and the client.tool_missing problem naming plxt when plxt is not on PATH."""
+        """run_plxt exits with code 1 and the client.tool_missing problem naming plxt, and how to install it, when plxt is not on PATH."""
         mocker.patch("shutil.which", return_value=None)
 
         with pytest.raises(typer.Exit) as exc_info:
@@ -36,19 +36,6 @@ class TestPlxtPassthrough:
         parsed = json.loads(capsys.readouterr().err)
         assert parsed["code"] == "client.tool_missing"
         assert parsed["params"] == {"tool": "plxt"}
-
-    def test_error_message_references_uv_tool_install(
-        self,
-        mocker: MockerFixture,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        """Error message tells the user how to install pipelex-tools."""
-        mocker.patch("shutil.which", return_value=None)
-
-        with pytest.raises(typer.Exit):
-            run_plxt("lint", file_path="file.mthds")
-
-        parsed = json.loads(capsys.readouterr().err)
         assert "uv tool install pipelex-tools" in parsed["message"]
 
     @pytest.mark.parametrize(

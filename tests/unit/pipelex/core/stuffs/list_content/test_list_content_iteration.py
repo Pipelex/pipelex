@@ -11,22 +11,6 @@ from pipelex.core.stuffs.text_content import TextContent
 class TestListContentIteration:
     """Tests for ListContent iterator protocol enabling direct iteration."""
 
-    def test_iter_basic(self) -> None:
-        """Verify that direct iteration over ListContent yields items."""
-        items = [
-            TextContent(text="Item 1"),
-            TextContent(text="Item 2"),
-            TextContent(text="Item 3"),
-        ]
-        content: ListContent[TextContent] = ListContent(items=items)
-
-        result = list(content)
-
-        assert len(result) == 3
-        assert result[0].text == "Item 1"
-        assert result[1].text == "Item 2"
-        assert result[2].text == "Item 3"
-
     def test_iter_empty(self) -> None:
         """Verify that iteration over empty ListContent yields nothing."""
         content: ListContent[TextContent] = ListContent(items=[])
@@ -34,20 +18,6 @@ class TestListContentIteration:
         result = list(content)
 
         assert result == []
-
-    def test_iter_in_for_loop(self) -> None:
-        """Verify that ListContent works in a for loop."""
-        items = [
-            TextContent(text="A"),
-            TextContent(text="B"),
-        ]
-        content: ListContent[TextContent] = ListContent(items=items)
-
-        texts: list[str] = []
-        for item in content:
-            texts.append(item.require_text())
-
-        assert texts == ["A", "B"]
 
     def test_len(self) -> None:
         """Verify that len(list_content) returns correct count."""

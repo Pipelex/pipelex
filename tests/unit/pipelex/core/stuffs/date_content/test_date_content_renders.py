@@ -42,36 +42,6 @@ class TestDateContentRenders:
         assert content.time is not None
         assert content.time.utcoffset() == datetime.timedelta(hours=2)
 
-    def test_rejects_int_on_time_field(self):
-        """A bare int must not coerce into the time field as seconds-of-day (no epoch-seconds; DT6)."""
-        with pytest.raises(ValidationError):
-            DateContent.model_validate({"date": "2026-07-07", "time": 56400})
-
-    def test_rejects_int_on_date_field(self):
-        """A bare int must not coerce into the date field (no epoch interpretation)."""
-        with pytest.raises(ValidationError):
-            DateContent.model_validate({"date": 1720000000})
-
-    def test_rejects_numeric_string_epoch(self):
-        """An all-digit string is an epoch, never an ISO date (which carries '-'), so it must be rejected."""
-        with pytest.raises(ValidationError):
-            DateContent.model_validate({"date": "1704067200"})
-
-    def test_rejects_datetime_on_date_field(self):
-        """A datetime on the date field would silently drop its time and offset — reject it (DT3 fidelity)."""
-        with pytest.raises(ValidationError):
-            DateContent.model_validate({"date": datetime.datetime(2026, 7, 7, 0, 0, tzinfo=DateContentCases.OFFSET_PLUS_2)})
-
-    def test_rejects_datetime_on_time_field(self):
-        """The guard runs on both fields: a datetime on the time field must be rejected too, not lax-coerced."""
-        with pytest.raises(ValidationError):
-            DateContent.model_validate({"date": "2026-07-07", "time": datetime.datetime(2026, 7, 7, 15, 40, tzinfo=DateContentCases.OFFSET_PLUS_2)})
-
-    def test_rejects_numeric_string_on_time_field(self):
-        """An all-digit string on the time field is an epoch, never an ISO time (which carries ':') — reject it (DT6)."""
-        with pytest.raises(ValidationError):
-            DateContent.model_validate({"date": "2026-07-07", "time": "56400"})
-
     @pytest.mark.parametrize(
         "date_string",
         [
@@ -93,8 +63,9 @@ class TestDateContentRenders:
     def test_rejects_signed_or_decimal_epoch_string_on_date_field(self, epoch_string: str):
         """A signed/decimal/exponent numeric string is still an epoch, never an ISO date — reject it (DT6).
 
-        The unsigned all-digit case is covered by test_rejects_numeric_string_epoch; these day-aligned
-        epochs slipped past the old `.isdigit()` guard because a sign/decimal/exponent is not a digit.
+        The unsigned all-digit case is covered by
+        test_date_content_strict_mode.py::TestDateContentStrictMode::test_epoch_rejections_hold_in_both_modes;
+        these day-aligned epochs slipped past the old `.isdigit()` guard because a sign/decimal/exponent is not a digit.
         """
         with pytest.raises(ValidationError):
             DateContent.model_validate({"date": epoch_string})

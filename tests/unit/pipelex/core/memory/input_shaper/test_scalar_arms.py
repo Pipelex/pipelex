@@ -42,6 +42,7 @@ SCALAR_ARM_CASES: list[tuple[str, str, Any, str, StuffContent]] = [
     ("date-native-iso", "native.Date", "2026-07-07", "native.Date", DateContent(date=datetime.date(2026, 7, 7))),
     ("date-refining-obj", "shaper_test.Deadline", datetime.date(2026, 8, 6), "shaper_test.Deadline", Deadline(date=datetime.date(2026, 8, 6))),
     # D3/D5 Image/Document-refining: a bare string (URL/path) or a {"url": ...} dict.
+    # With no inputs_base_dir, the image-refining-str row also pins that a relative path is kept as given.
     ("image-refining-str", "shaper_test.Photo", "photo.jpg", "shaper_test.Photo", Photo(url="photo.jpg")),
     ("image-native-dict", "native.Image", {"url": "pic.png"}, "native.Image", ImageContent(url="pic.png")),
     ("document-refining-str", "shaper_test.Exhibit", "doc.pdf", "shaper_test.Exhibit", Exhibit(url="doc.pdf")),

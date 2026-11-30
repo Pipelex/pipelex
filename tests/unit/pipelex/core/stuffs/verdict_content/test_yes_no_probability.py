@@ -34,8 +34,9 @@ class TestYesNoProbability:
         assert content.rendered_for_prompt(text_format=TextFormat.MARKDOWN) == "yes"
         assert content.rendered_html() == "yes"
 
-    def test_smart_dump_writes_an_absent_probability_null(self):
-        assert YesNoContent(yes_no=True).smart_dump() == {"yes_no": True, "probability": None}
+    @pytest.mark.parametrize("yes_no", [True, False], ids=["yes", "no"])
+    def test_smart_dump_writes_an_absent_probability_null(self, yes_no: bool):
+        assert YesNoContent(yes_no=yes_no).smart_dump() == {"yes_no": yes_no, "probability": None}
 
     @pytest.mark.parametrize("probability", [True, False, "0.9"])
     def test_refuses_a_probability_that_is_not_a_number(self, probability: object):

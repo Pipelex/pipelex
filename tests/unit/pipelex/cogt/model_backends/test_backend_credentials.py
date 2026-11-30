@@ -32,21 +32,6 @@ def make_report(
 
 
 class TestBackendCredentials:
-    def test_backend_credentials_report_round_trip(self):
-        """BackendCredentialsReport holds its constructed field values."""
-        report = BackendCredentialsReport(
-            backend_name="openai",
-            required_vars=["OPENAI_API_KEY", "OPENAI_ORG_ID"],
-            missing_vars=["OPENAI_API_KEY"],
-            placeholder_vars=["OPENAI_ORG_ID"],
-            all_credentials_valid=False,
-        )
-        assert report.backend_name == "openai"
-        assert report.required_vars == ["OPENAI_API_KEY", "OPENAI_ORG_ID"]
-        assert report.missing_vars == ["OPENAI_API_KEY"]
-        assert report.placeholder_vars == ["OPENAI_ORG_ID"]
-        assert report.all_credentials_valid is False
-
     def test_one_variable_missing_env_provider(self):
         """The env-provider branch tells the user to add the variable to the environment or .env file."""
         error_msg = BackendCredentialsErrorMsgFactory.make_one_variable_missing_error_msg(

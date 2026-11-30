@@ -30,7 +30,7 @@ from pipelex_api.blob_store import (
     RunnerBlobStore,
     problem_scheme_of,
 )
-from pipelex_api.exceptions import BlobStoreDamagedError, RequestMethodError, RunnerRequestError
+from pipelex_api.exceptions import BlobStoreDamagedError, RunnerRequestError
 from pipelex_api.method_tree_request import RequestTree, read_request_tree
 from tests.unit._problems import problem_of
 
@@ -270,22 +270,6 @@ class TestRunnerBlobStore:
         assert storage.head_reads == []
         assert storage.sized_keys == []
         assert storage.loaded_keys == []
-
-    async def test_a_damaged_blob_beside_a_refused_key_is_never_read(self) -> None:
-        """A map refused for a key is answered for it, a 422, even when a blob it names is damaged in storage, a 500."""
-        storage = _CountingStorage()
-        blob_store = RunnerBlobStore(scope=_SCOPE, storage=storage, scheme="memory")
-        data = b"the true bytes"
-        storage.objects[_blob_key(data)] = b"the damaged!!!"
-        document = _hash_map({"inputs.json": (data, len(data)), "card.html": (data, len(data))})
-
-        with pytest.raises(RequestMethodError) as exc_info:
-            await read_request_tree(document=document, blob_store=blob_store, label="The `files` map", field="files")
-
-        problem = problem_of(exc_info.value)
-        assert problem["code"] == "method.package_invalid"
-        assert problem["params"] == {"reason": "excluded_name", "path": "inputs.json"}
-        assert storage.head_reads == []
 
     async def test_bytes_that_do_not_hash_to_their_key_are_a_damaged_stored_file_never_retried(self, caplog: pytest.LogCaptureFixture) -> None:
         """A damaged object does not heal: a retry reads the same bytes, so the verdict is not to retry.

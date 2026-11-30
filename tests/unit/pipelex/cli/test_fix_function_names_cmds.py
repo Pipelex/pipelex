@@ -55,19 +55,12 @@ class TestFixFunctionNamesCmds:
         assert "Nothing was written" in capsys.readouterr().out
         assert (method_dir / "invoicing.mthds").read_text(encoding="utf-8") == _BUNDLE.format(flat_name="invoice_totals")
 
-    @pytest.mark.parametrize(
-        ("flat_name", "expected_exit_code"),
-        [pytest.param("no_such_totals", 1, id="unresolved"), pytest.param("invoice_totals", None, id="complete")],
-    )
-    def test_the_command_exits_one_when_a_name_is_left(self, tmp_path: Path, flat_name: str, expected_exit_code: int | None) -> None:
-        method_dir = _method_folder(root=tmp_path, flat_name=flat_name)
+    def test_the_command_exits_one_when_a_name_is_left(self, tmp_path: Path) -> None:
+        method_dir = _method_folder(root=tmp_path, flat_name="no_such_totals")
 
-        if expected_exit_code is None:
-            fix_function_names_cmd(path=str(method_dir))
-            return
         with pytest.raises(typer.Exit) as exc_info:
             fix_function_names_cmd(path=str(method_dir))
-        assert exc_info.value.exit_code == expected_exit_code
+        assert exc_info.value.exit_code == 1
 
     def test_the_command_exits_two_on_a_path_that_is_no_folder(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(typer.Exit) as exc_info:

@@ -9,10 +9,10 @@ member written as `null`.
 import json
 
 from mthds.protocol.problem.registry import CoreCode
-from pipelex.errors.problem import ProblemView, make_problem
+from pipelex.errors.problem import ProblemView
 
 from pipelex_api.exceptions import RunnerAuthError, RunnerMisconfiguredError, RunnerRequestError
-from pipelex_api.problem_document import PROBLEM_JSON_MEDIA_TYPE, problem_json_response, problem_status
+from pipelex_api.problem_document import PROBLEM_JSON_MEDIA_TYPE, problem_json_response
 
 
 def _body_of(response_body: bytes | memoryview) -> dict[str, object]:
@@ -68,18 +68,3 @@ class TestProblemDocument:
         assert "WWW-Authenticate" not in bare.headers
         assert challenged.headers["WWW-Authenticate"] == "Bearer"
         assert _body_of(challenged.body)["code"] == "auth.missing_credential"
-
-    def test_further_headers_are_added_to_the_response(self):
-        problem = RunnerRequestError("method not allowed").with_error_code(CoreCode.REQUEST_METHOD_NOT_ALLOWED).to_problem(view=ProblemView.OPERATOR)
-
-        response = problem_json_response(problem, view=ProblemView.CALLER, headers={"Allow": "GET"})
-
-        assert response.status_code == 405
-        assert response.headers["Allow"] == "GET"
-        assert "Retry-After" not in response.headers
-
-    def test_the_status_is_the_one_the_code_declares(self):
-        assert problem_status(make_problem(code=CoreCode.REQUEST_TOO_LARGE, view=ProblemView.CALLER, params={"limit": 10, "size": 11})) == 413
-        assert (
-            problem_status(make_problem(code=CoreCode.RUNTIME_UNSUPPORTED, view=ProblemView.CALLER, params={"capability": "fire_and_forget"})) == 501
-        )

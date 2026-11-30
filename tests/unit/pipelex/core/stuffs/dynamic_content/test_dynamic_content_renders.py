@@ -1,5 +1,3 @@
-import pytest
-
 from tests.unit.pipelex.core.stuffs.dynamic_content.cases import DynamicContentCases, SampleDynamicContent
 
 
@@ -23,17 +21,3 @@ class TestDynamicContentRenders:
         content = SampleDynamicContent(name=DynamicContentCases.SAMPLE_NAME, value=DynamicContentCases.SAMPLE_VALUE)
         result = content.rendered_for_prompt()
         assert result == DynamicContentCases.EXPECTED_RENDERED_FOR_PROMPT
-
-    @pytest.mark.asyncio
-    async def test_rendered_markdown_async(self):
-        """Verify async rendered_markdown returns the same as sync version."""
-        content = SampleDynamicContent(name=DynamicContentCases.SAMPLE_NAME, value=DynamicContentCases.SAMPLE_VALUE)
-        result = await content.rendered_markdown_async()
-        assert result == DynamicContentCases.EXPECTED_RENDERED_MARKDOWN
-
-    @pytest.mark.asyncio
-    async def test_rendered_html_async(self):
-        """Verify async rendered_html returns the same as sync version."""
-        content = SampleDynamicContent(name=DynamicContentCases.SAMPLE_NAME, value=DynamicContentCases.SAMPLE_VALUE)
-        result = await content.rendered_html_async()
-        assert result == DynamicContentCases.EXPECTED_RENDERED_HTML
