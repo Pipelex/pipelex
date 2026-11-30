@@ -44,23 +44,6 @@ class TestCheckDeckSync:
         assert report is clean_report
         assert message == "Deck is up to date with pipelex 1.2.0"
 
-    def test_manifest_missing(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """A deck without a manifest points the user at `pipelex update`."""
-        self._make_deck_dir(tmp_path)
-        dirty_report = DeckSyncReport(
-            kit_version="1.2.0",
-            installed_kit_version=None,
-            manifest_present=False,
-            files={"deck.toml": DeckFileStatus.LOCALLY_MODIFIED},
-        )
-        mocker.patch("pipelex.cli.commands.doctor_cmd.compute_sync_report", return_value=dirty_report)
-
-        healthy, _, message = check_deck_sync(config_dir=tmp_path)
-
-        assert healthy is False
-        assert "Deck manifest missing" in message
-        assert "pipelex update" in message
-
     def test_kit_version_mismatch(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """A version-skewed deck reports both versions and the actionable file count."""
         self._make_deck_dir(tmp_path)

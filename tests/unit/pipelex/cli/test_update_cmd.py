@@ -123,8 +123,10 @@ class TestUpdateCmd:
         (kit_dir / "1_llm_deck.toml").write_text("v2-content", encoding="utf-8")
         self._patch_version(mocker, "1.1.0")
 
+        confirm_spy = mocker.patch.object(update_cmd_module.Confirm, "ask")
         update_cmd(yes=True)
 
+        confirm_spy.assert_not_called()
         assert (deck_dir / "1_llm_deck.toml").read_text(encoding="utf-8") == "v2-content"
         assert not list(deck_dir.glob("*.bak.*"))
         assert is_deck_stale_fast(deck_dir) is False
@@ -206,20 +208,6 @@ class TestUpdateCmd:
         update_cmd(yes=True)
 
         assert (deck_dir / "x_custom_llm_deck.toml").read_text(encoding="utf-8") == "user-overrides"
-
-    def test_yes_flag_skips_confirm(self, mocker: MockerFixture, kit_and_deck: tuple[Path, Path]) -> None:
-        kit_dir, deck_dir = kit_and_deck
-        write_manifest(
-            DeckManifest(kit_version="1.0.0", files={"1_llm_deck.toml": deck_manifest.compute_file_sha256(deck_dir / "1_llm_deck.toml")}),
-            installed_dir=deck_dir,
-        )
-        (kit_dir / "1_llm_deck.toml").write_text("v2-content", encoding="utf-8")
-        self._patch_version(mocker, "1.1.0")
-
-        confirm_spy = mocker.patch.object(update_cmd_module.Confirm, "ask")
-        update_cmd(yes=True)
-
-        confirm_spy.assert_not_called()
 
     def test_missing_deck_dir_exits_with_error(self, mocker: MockerFixture, tmp_path: Path) -> None:
         absent = tmp_path / "nope"

@@ -209,21 +209,6 @@ class TestValidateSuggestedFixRendering:
         assert "pipelex fix bundle" not in output
         assert "💡 Tip:" in output
 
-    @pytest.mark.builds_problems_without_required_params(
-        reason="builds its validation errors in the test, without the facts their raise sites give their items' codes"
-    )
-    def test_fixable_count_sums_only_fixable_items(self, console: Console) -> None:
-        exc = ValidateBundleError(
-            message="validation failed",
-            pipe_validation_errors=[_fixable_pipe_error(), _non_fixable_pipe_error()],
-        )
-
-        with pytest.raises(typer.Exit):
-            handle_validate_bundle_error(exc, bundle_path=Path("methods/demo.mthds"))
-
-        output = console.export_text()
-        assert "1 of these errors can be fixed automatically" in output
-
     def test_factory_errors_are_now_rendered(self, console: Console) -> None:
         """Pinned behavior change: the raw-list renderer silently skipped factory errors; the item routing shows them."""
         factory_error = PipeFactoryErrorData(

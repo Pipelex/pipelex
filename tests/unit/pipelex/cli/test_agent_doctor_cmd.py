@@ -143,77 +143,64 @@ class TestAgentDoctorCmd:
         assert parsed["all_healthy"] is True
         assert "recommended_actions" not in parsed
 
-    def test_an_unregistered_log_sink_rides_the_envelope_with_its_action(self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
-        """The doctor ran on the console sink; the envelope says why the report is not healthy and what to set."""
-        mocker.patch(
-            "pipelex.cli.agent_cli.commands.doctor_cmd.setup_doctor_runtime",
-            return_value=DoctorRuntimeSetup(
-                log_sink=LogSinkCheck(is_healthy=False, message="No log sink is registered for 'jsn' in [runtime.log]; registered: console, json"),
-                plugins=HEALTHY_PLUGINS,
-                secrets_provider=HEALTHY_SECRETS_PROVIDER,
-                built_secrets_provider=BUILT_SECRETS_PROVIDER,
-            ),
-        )
-        mocker.patch("pipelex.cli.agent_cli.commands.doctor_cmd.check_config_files", return_value=(True, 0, "All config files present"))
-        mocker.patch(
-            "pipelex.cli.agent_cli.commands.doctor_cmd.check_telemetry_config",
-            return_value=TelemetryConfigCheck(finding=TelemetryConfigFinding.HEALTHY, message="Telemetry configured"),
-        )
-        mocker.patch("pipelex.cli.agent_cli.commands.doctor_cmd.check_backend_credentials", return_value=(True, {}, "All backends healthy"))
-        mocker.patch("pipelex.cli.agent_cli.commands.doctor_cmd.check_models", return_value=(True, "Models valid", {}))
-
-        agent_doctor_cmd(output_format=CliOutputFormat.JSON)
-
-        parsed = json.loads(capsys.readouterr().out)
-        assert parsed["all_healthy"] is False
-        assert parsed["checks"]["log_sink"]["healthy"] is False
-        assert "'jsn'" in parsed["checks"]["log_sink"]["message"]
-        assert any("[runtime.log]" in action for action in parsed["recommended_actions"])
-
-    def test_a_plugin_registry_that_did_not_build_rides_the_envelope_with_its_action(
-        self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        mocker.patch(
-            "pipelex.cli.agent_cli.commands.doctor_cmd.setup_doctor_runtime",
-            return_value=DoctorRuntimeSetup(
-                log_sink=LogSinkCheck(
-                    is_healthy=False, message="The log sink 'json' could not be resolved because the plugin registry did not build"
+    @pytest.mark.parametrize(
+        ("check_key", "runtime_setup", "message_fragment", "action_fragment"),
+        [
+            pytest.param(
+                "log_sink",
+                DoctorRuntimeSetup(
+                    log_sink=LogSinkCheck(
+                        is_healthy=False, message="No log sink is registered for 'jsn' in [runtime.log]; registered: console, json"
+                    ),
+                    plugins=HEALTHY_PLUGINS,
+                    secrets_provider=HEALTHY_SECRETS_PROVIDER,
+                    built_secrets_provider=BUILT_SECRETS_PROVIDER,
                 ),
-                plugins=PluginsCheck(is_healthy=False, message="The plugin registry did not build: Plugin 'storage' is required by core"),
-                secrets_provider=SecretsProviderCheck(
-                    is_healthy=False, message="The secrets provider 'env' could not be resolved because the plugin registry did not build"
+                "'jsn'",
+                "[runtime.log]",
+                id="unregistered_log_sink",
+            ),
+            pytest.param(
+                "plugins",
+                DoctorRuntimeSetup(
+                    log_sink=LogSinkCheck(
+                        is_healthy=False, message="The log sink 'json' could not be resolved because the plugin registry did not build"
+                    ),
+                    plugins=PluginsCheck(is_healthy=False, message="The plugin registry did not build: Plugin 'storage' is required by core"),
+                    secrets_provider=SecretsProviderCheck(
+                        is_healthy=False, message="The secrets provider 'env' could not be resolved because the plugin registry did not build"
+                    ),
+                    built_secrets_provider=None,
                 ),
-                built_secrets_provider=None,
+                "'storage'",
+                "plugins check",
+                id="plugin_registry_did_not_build",
             ),
-        )
-        mocker.patch("pipelex.cli.agent_cli.commands.doctor_cmd.check_config_files", return_value=(True, 0, "All config files present"))
-        mocker.patch(
-            "pipelex.cli.agent_cli.commands.doctor_cmd.check_telemetry_config",
-            return_value=TelemetryConfigCheck(finding=TelemetryConfigFinding.HEALTHY, message="Telemetry configured"),
-        )
-        mocker.patch("pipelex.cli.agent_cli.commands.doctor_cmd.check_backend_credentials", return_value=(True, {}, "All backends healthy"))
-        mocker.patch("pipelex.cli.agent_cli.commands.doctor_cmd.check_models", return_value=(True, "Models valid", {}))
-
-        agent_doctor_cmd(output_format=CliOutputFormat.JSON)
-
-        parsed = json.loads(capsys.readouterr().out)
-        assert parsed["all_healthy"] is False
-        assert parsed["checks"]["plugins"]["healthy"] is False
-        assert "'storage'" in parsed["checks"]["plugins"]["message"]
-        assert any("plugins check" in action for action in parsed["recommended_actions"])
-
-    def test_a_secrets_provider_that_did_not_build_rides_the_envelope_with_its_action(
-        self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+            pytest.param(
+                "secrets_provider",
+                DoctorRuntimeSetup(
+                    plugins=HEALTHY_PLUGINS,
+                    secrets_provider=SecretsProviderCheck(is_healthy=False, message="The secrets provider 'vault' could not be built: unreachable"),
+                    log_sink=LogSinkCheck(is_healthy=False, message="The log sink 'json' was not checked because the secrets provider did not build"),
+                    built_secrets_provider=None,
+                ),
+                "'vault'",
+                "[runtime.secrets]",
+                id="secrets_provider_did_not_build",
+            ),
+        ],
+    )
+    def test_a_runtime_setup_check_that_failed_rides_the_envelope_with_its_action(
+        self,
+        check_key: str,
+        runtime_setup: DoctorRuntimeSetup,
+        message_fragment: str,
+        action_fragment: str,
+        mocker: MockerFixture,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
-        mocker.patch(
-            "pipelex.cli.agent_cli.commands.doctor_cmd.setup_doctor_runtime",
-            return_value=DoctorRuntimeSetup(
-                plugins=HEALTHY_PLUGINS,
-                secrets_provider=SecretsProviderCheck(is_healthy=False, message="The secrets provider 'vault' could not be built: unreachable"),
-                log_sink=LogSinkCheck(is_healthy=False, message="The log sink 'json' was not checked because the secrets provider did not build"),
-                built_secrets_provider=None,
-            ),
-        )
+        """The doctor ran on what the runtime setup could build; the envelope says why the report is not healthy and what to set."""
+        mocker.patch("pipelex.cli.agent_cli.commands.doctor_cmd.setup_doctor_runtime", return_value=runtime_setup)
         mocker.patch("pipelex.cli.agent_cli.commands.doctor_cmd.check_config_files", return_value=(True, 0, "All config files present"))
         mocker.patch(
             "pipelex.cli.agent_cli.commands.doctor_cmd.check_telemetry_config",
@@ -225,27 +212,27 @@ class TestAgentDoctorCmd:
         agent_doctor_cmd(output_format=CliOutputFormat.JSON)
 
         parsed = json.loads(capsys.readouterr().out)
+        failed_check = getattr(runtime_setup, check_key)
         assert parsed["all_healthy"] is False
-        assert parsed["checks"]["secrets_provider"] == {
-            "healthy": False,
-            "message": "The secrets provider 'vault' could not be built: unreachable",
-        }
-        assert any("[runtime.secrets]" in action for action in parsed["recommended_actions"])
-        assert mock_check_models.call_args.kwargs["secrets_provider"] is None
+        assert parsed["checks"][check_key] == {"healthy": False, "message": failed_check.message}
+        assert message_fragment in parsed["checks"][check_key]["message"]
+        assert any(action_fragment in action for action in parsed["recommended_actions"])
+        assert mock_check_models.call_args.kwargs["secrets_provider"] is runtime_setup.built_secrets_provider
 
     @pytest.mark.parametrize(
-        ("finding", "expected_action"),
+        ("finding", "expected_action", "forbidden_fragment"),
         [
-            (TelemetryConfigFinding.NOT_FOUND, "pipelex init telemetry"),
-            (TelemetryConfigFinding.OUT_OF_DATE, MIGRATE_COMMAND),
-            (TelemetryConfigFinding.INVALID, "Fix"),
-            (TelemetryConfigFinding.UNPARSEABLE, "Fix"),
+            (TelemetryConfigFinding.NOT_FOUND, "pipelex init telemetry", None),
+            (TelemetryConfigFinding.OUT_OF_DATE, MIGRATE_COMMAND, "init telemetry"),
+            (TelemetryConfigFinding.INVALID, "Fix", "init telemetry"),
+            (TelemetryConfigFinding.UNPARSEABLE, "Fix", "init telemetry"),
         ],
     )
     def test_each_telemetry_finding_gets_its_own_recommended_action(
         self,
         finding: TelemetryConfigFinding,
         expected_action: str,
+        forbidden_fragment: str | None,
         mocker: MockerFixture,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
@@ -279,36 +266,10 @@ class TestAgentDoctorCmd:
         assert parsed["checks"]["telemetry"]["finding"] == finding
         actions = parsed["recommended_actions"]
         assert any(expected_action in action for action in actions)
+        if forbidden_fragment is not None:
+            assert not any(forbidden_fragment in action for action in actions)
         # Rich markup should be stripped from the message
         assert "[cyan]" not in parsed["checks"]["telemetry"]["message"]
-
-    def test_an_out_of_date_telemetry_file_is_never_told_to_start_over(
-        self,
-        mocker: MockerFixture,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        """The destructive half of the old remedy, pinned absent on the finding it was worst for."""
-        mocker.patch(
-            "pipelex.cli.agent_cli.commands.doctor_cmd.check_config_files",
-            return_value=(True, 0, "All config files present"),
-        )
-        mocker.patch(
-            "pipelex.cli.agent_cli.commands.doctor_cmd.check_telemetry_config",
-            return_value=TelemetryConfigCheck(finding=TelemetryConfigFinding.OUT_OF_DATE, message="out of date"),
-        )
-        mocker.patch(
-            "pipelex.cli.agent_cli.commands.doctor_cmd.check_backend_credentials",
-            return_value=(True, {}, "All backends healthy"),
-        )
-        mocker.patch(
-            "pipelex.cli.agent_cli.commands.doctor_cmd.check_models",
-            return_value=(True, "Models valid", {}),
-        )
-
-        agent_doctor_cmd(output_format=CliOutputFormat.JSON)
-
-        parsed = json.loads(capsys.readouterr().out)
-        assert not any("init telemetry" in action for action in parsed["recommended_actions"])
 
     def _stub_every_other_check_healthy(self, mocker: MockerFixture) -> None:
         """Everything but the migration row reporting healthy — the row under test speaks alone."""

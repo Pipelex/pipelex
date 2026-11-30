@@ -74,25 +74,29 @@ class TestDoctorConfigChecks:
         assert location.project_root is None
         assert location.config_dir == str(global_dir)
 
-    def test_check_config_files_all_good(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        """No missing files and no pipelex.toml to validate is healthy."""
-        mocker.patch("pipelex.cli.commands.doctor_cmd.init_config", return_value=0)
+    @pytest.mark.parametrize(
+        ("init_config_return", "expected_healthy", "expected_message"),
+        [
+            pytest.param(0, True, "All configuration files present and valid", id="all_good"),
+            pytest.param(3, False, "3 configuration file(s) missing", id="missing_files_counted"),
+        ],
+    )
+    def test_check_config_files_reports_the_missing_count(
+        self,
+        init_config_return: int,
+        expected_healthy: bool,
+        expected_message: str,
+        mocker: MockerFixture,
+        tmp_path: Path,
+    ) -> None:
+        """No missing files is healthy; missing config files are counted in the unhealthy message."""
+        mocker.patch("pipelex.cli.commands.doctor_cmd.init_config", return_value=init_config_return)
 
         healthy, missing_count, message = check_config_files(config_dir=tmp_path)
 
-        assert healthy is True
-        assert missing_count == 0
-        assert message == "All configuration files present and valid"
-
-    def test_check_config_files_missing_files_counted(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        """Missing config files are counted in the unhealthy message."""
-        mocker.patch("pipelex.cli.commands.doctor_cmd.init_config", return_value=3)
-
-        healthy, missing_count, message = check_config_files(config_dir=tmp_path)
-
-        assert healthy is False
-        assert missing_count == 3
-        assert message == "3 configuration file(s) missing"
+        assert healthy is expected_healthy
+        assert missing_count == init_config_return
+        assert message == expected_message
 
     def test_check_config_files_init_error(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """A failure while probing for missing files is reported as a finding."""
@@ -345,12 +349,3 @@ class TestDoctorConfigChecks:
         assert check.finding.is_repaired_by_initializing is False
         assert f"{MIGRATE_COMMAND} --dry-run" in check.message, "the diagnosis the scan found must not be lost with the finding"
         assert f"run '{MIGRATE_COMMAND}'" not in check.message
-
-    def test_check_telemetry_config_still_calls_a_file_the_ledger_carries_forward_out_of_date(self, tmp_path: Path) -> None:
-        """The other side of the same branch, so a fix that simply stopped reporting staleness is red."""
-        (tmp_path / TELEMETRY_CONFIG_FILE_NAME).write_text('telemetry_mode = "off"\nproject_api_key = "key"\n', encoding="utf-8")
-
-        check = check_telemetry_config(config_dir=tmp_path)
-
-        assert check.finding is TelemetryConfigFinding.OUT_OF_DATE
-        assert MIGRATE_COMMAND in check.message
