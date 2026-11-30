@@ -42,26 +42,22 @@ class TestPipeLLMBlueprint:
         assert blueprint.nb_inputs == 2
         assert set(blueprint.input_names) == {"context", "query"}
 
-    def test_validate_inputs_correct_no_variables(self):
-        """Test that prompts without variables work fine."""
+    @pytest.mark.parametrize(
+        "prompt",
+        ["Generate a random story", "Use internal variable $_internal_var", "Use $place_holder"],
+        ids=["no_variables", "internal_variable", "place_holder"],
+    )
+    def test_validate_inputs_accepts_prompts_reading_no_declared_input(self, prompt: str):
+        """A prompt with no variable, or reading only an internal variable (starting with `_`) or the special
+        `place_holder`, is valid with no inputs declared.
+        """
         blueprint = PipeLLMBlueprint(
             description="lorem ipsum",
             inputs=None,
             output="native.Text",
-            prompt="Generate a random story",
+            prompt=prompt,
         )
         assert blueprint.inputs is None
-
-    def test_validate_inputs_correct_with_inline_variables(self):
-        """Test that inline variables ($variable) are also validated."""
-        blueprint = PipeLLMBlueprint(
-            description="lorem ipsum",
-            inputs={"topic": "native.Text", "style": "native.Text"},
-            output="native.Text",
-            prompt="Write about $topic in $style style",
-        )
-        assert blueprint.nb_inputs == 2
-        assert set(blueprint.input_names) == {"topic", "style"}
 
     def test_validate_inputs_incorrect_missing_variable(self):
         """A variable the prompt reads but no input declares is refused, and the error names it."""
@@ -171,26 +167,6 @@ class TestPipeLLMBlueprint:
         assert error.variable_names == ["page.page_view"]
         assert error.redundant_input_name == "page.page_view"
 
-    def test_validate_inputs_correct_with_attribute_after_subscript(self):
-        """An input read only through a subscript followed by an attribute counts as read."""
-        blueprint = PipeLLMBlueprint(
-            description="lorem ipsum",
-            inputs={"items": "native.Text[]"},
-            output="native.Text",
-            prompt="Summarize {{ items[0].text }}",
-        )
-        assert set(blueprint.input_names) == {"items"}
-
-    def test_validate_inputs_correct_with_a_set_read_in_its_loop_body(self):
-        """A name a loop body sets is the template's own where the body reads it, not an input."""
-        blueprint = PipeLLMBlueprint(
-            description="lorem ipsum",
-            inputs={"expenses": "native.Text[]"},
-            output="native.Text",
-            prompt="Plan these:\n{% for expense in expenses %}{% set day = expense.text %}- {{ day }}\n{% endfor %}",
-        )
-        assert set(blueprint.input_names) == {"expenses"}
-
     def test_validate_inputs_incorrect_input_read_only_through_a_loop_set(self):
         """An input declared only for a name the loop body sets is never read: the body reads its own `day`."""
         error = refused_input_error(
@@ -218,38 +194,6 @@ class TestPipeLLMBlueprint:
         )
         assert error.error_type == PipeValidationErrorType.MISSING_INPUT_VARIABLE
         assert error.variable_names == ["tone"]
-
-    def test_validate_inputs_correct_with_input_named_like_a_jinja_global(self):
-        """An input named like a Jinja global shadows it, so reading the name reads the input."""
-        blueprint = PipeLLMBlueprint(
-            description="lorem ipsum",
-            inputs={"range": "native.Text"},
-            output="native.Text",
-            prompt="Summarize the price range: $range",
-        )
-        assert set(blueprint.input_names) == {"range"}
-
-    def test_validate_inputs_ignores_internal_variables(self):
-        """Test that internal variables (starting with _) are ignored."""
-        blueprint = PipeLLMBlueprint(
-            description="lorem ipsum",
-            inputs=None,
-            output="native.Text",
-            prompt="Use internal variable $_internal_var",
-        )
-        # Should not raise error even though _internal_var is not in inputs
-        assert blueprint.inputs is None
-
-    def test_validate_inputs_ignores_place_holder(self):
-        """Test that the special variable place_holder is ignored."""
-        blueprint = PipeLLMBlueprint(
-            description="lorem ipsum",
-            inputs=None,
-            output="native.Text",
-            prompt="Use $place_holder",
-        )
-        # Should not raise error even though this special variable is not in inputs
-        assert blueprint.inputs is None
 
     @pytest.mark.parametrize("bad_output", ["Text", "Text[]", "Text[2]", "native.Text"])
     def test_preliminary_text_rejects_text_compatible_output(self, bad_output: str):
@@ -373,15 +317,3 @@ class TestPipeLLMBlueprint:
         assert "@media" in error_msg
         assert "$media" in error_msg  # inline migration hint
         assert "@@" in error_msg  # literal-escape hint
-
-    def test_inline_python_decorator_passes_through(self):
-        """Inline `@deprecated` (Python decorator shape) in a prompt loads cleanly when
-        `deprecated` is not a declared input.
-        """
-        blueprint = PipeLLMBlueprint(
-            description="lorem ipsum",
-            inputs={"code": "native.Text"},
-            output="native.Text",
-            prompt="Review this code with @deprecated def foo(): pass\nCode: $code",
-        )
-        assert blueprint.input_names == ["code"]

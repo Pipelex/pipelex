@@ -158,35 +158,17 @@ class TestImgGenArgsFactory:
         assert "image" in result  # GPT_IMAGE taxonomy creates "image" key
 
     @pytest.mark.asyncio
-    async def test_no_input_images_without_rules_succeeds(self) -> None:
-        """When NO input_images are provided AND INPUT_IMAGES is NOT in model rules, no error.
+    @pytest.mark.parametrize("input_images", [None, []], ids=["none", "empty-list"])
+    async def test_no_input_images_without_rules_succeeds(self, input_images: list[PromptImage] | None) -> None:
+        """When NO input_images are provided (None, or an empty list treated the same) AND INPUT_IMAGES is NOT in
+        model rules, no error.
 
         This is the standard text-to-image case.
         """
-        job = self._make_test_job(input_images=None)
+        job = self._make_test_job(input_images=input_images)
         rules = self._make_minimal_rules_without_input_images()
 
         # Should not raise - standard text-to-image flow
-        result = await ImgGenArgsFactory.make_args_for_model(
-            model_rules=rules,
-            img_gen_job=job,
-            nb_images=1,
-            model_id="test-model",
-            model_name="test-model",
-        )
-
-        assert isinstance(result, dict)
-
-    @pytest.mark.asyncio
-    async def test_empty_input_images_list_without_rules_succeeds(self) -> None:
-        """When input_images is an empty list AND INPUT_IMAGES is NOT in model rules, no error.
-
-        An empty list should be treated the same as None.
-        """
-        job = self._make_test_job(input_images=[])
-        rules = self._make_minimal_rules_without_input_images()
-
-        # Should not raise - empty list is treated as no input images
         result = await ImgGenArgsFactory.make_args_for_model(
             model_rules=rules,
             img_gen_job=job,

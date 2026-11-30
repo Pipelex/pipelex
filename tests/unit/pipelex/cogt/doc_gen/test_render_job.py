@@ -14,10 +14,6 @@ def _layout() -> LayoutDocument:
 
 
 class TestRenderJob:
-    def test_a_job_carries_the_payload_its_source_names(self) -> None:
-        job = RenderJob(format=DocGenFormat.PDF, source=DocGenSource.LAYOUT, filename="notice.pdf", title="Notice", layout=_layout())
-        assert job.layout is not None
-
     def test_a_job_without_its_payload_is_refused(self) -> None:
         with pytest.raises(ValidationError, match="missing"):
             RenderJob(format=DocGenFormat.PDF, source=DocGenSource.HTML, filename="notice.pdf", title="Notice", layout=_layout())

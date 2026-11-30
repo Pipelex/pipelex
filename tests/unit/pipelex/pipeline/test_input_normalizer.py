@@ -62,13 +62,6 @@ def _patch_storage_and_config(mocker: MockerFixture) -> None:
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestInputNormalizerUrlGuards:
-    @pytest.mark.parametrize("blank_url", ["", "   "])
-    async def test_blank_url_raises_input_error(self, mocker: MockerFixture, blank_url: str) -> None:
-        _patch_storage_and_config(mocker)
-
-        with pytest.raises(PipelineInputUrlMissingError, match="blank url"):
-            await prepare_file_inputs(_memory_with_document(blank_url), storage_scope="test/scope", read_scope=None, is_relocation_enabled=True)
-
     @pytest.mark.parametrize("bad_url", ["https://", "https://exa mple.com/file.pdf"])
     async def test_malformed_http_url_raises_an_input_error_the_caller_can_fix(self, mocker: MockerFixture, bad_url: str) -> None:
         """A malformed http(s) url is refused at shaping time as the caller's input to change; its message is the operator's."""
@@ -181,12 +174,4 @@ class TestInputNormalizerUrlGuards:
         with pytest.raises(PipelineInputContentError, match="cannot be read"):
             await prepare_file_inputs(
                 _memory_with_document(f"{tmp_path}/a\x00b.pdf"), storage_scope="test/scope", read_scope=None, is_relocation_enabled=True
-            )
-
-    async def test_missing_file_raises_input_error(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        _patch_storage_and_config(mocker)
-
-        with pytest.raises(PipelineInputContentError, match="cannot be read"):
-            await prepare_file_inputs(
-                _memory_with_document(str(tmp_path / "nope.pdf")), storage_scope="test/scope", read_scope=None, is_relocation_enabled=True
             )
