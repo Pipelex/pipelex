@@ -104,3 +104,15 @@ class TestResolveReasoningLevelStr:
                 level_type=_ProviderLevel,
                 model_desc="test-model",
             )
+
+    def test_a_disabled_effort_does_not_let_an_unknown_declared_level_pass(self) -> None:
+        level_map = {**_IDENTITY_MAP, "none": "disabled"}
+        with pytest.raises(LLMConfigError, match=r"declares reasoning_levels \['max'\], which this provider has no level for"):
+            resolve_reasoning_level_str(
+                effort_to_level_map=level_map,
+                effort=ReasoningEffort.NONE,
+                accepted_levels=("low", "max"),
+                default_levels=_GEMINI_4_CARBON_LEVELS,
+                level_type=_ProviderLevel,
+                model_desc="test-model",
+            )

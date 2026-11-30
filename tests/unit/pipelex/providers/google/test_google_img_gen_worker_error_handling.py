@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import aiohttp
 import httpx
 import httpx2
 import pytest
@@ -253,6 +254,23 @@ class TestGoogleImgGenWorkerErrorHandling:
         assert exc_info.value.provider_metadata.provider == "google"
         assert exc_info.value.provider_metadata.status_code is None
         assert exc_info.value.provider_metadata.sdk_exception_type == expected_sdk_type
+        assert exc_info.value.__cause__ is sdk_exc
+
+    @pytest.mark.parametrize(
+        "sdk_exc",
+        [aiohttp.ServerDisconnectedError(), aiohttp.ClientPayloadError("response payload is not completed")],
+    )
+    async def test_an_aiohttp_transport_error_is_an_unknown_outcome(self, mocker: MockerFixture, sdk_exc: aiohttp.ClientError) -> None:
+        """A transport failure of aiohttp, which the SDK sends its async calls through whenever it is installed, is caught and
+        classified: the request may have left, so the image may exist and the outcome is unknown.
+        """
+        worker = _make_worker(mocker)
+        worker.genai_async_client.models.generate_content.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
+
+        with pytest.raises(ImgGenGenerationError) as exc_info:
+            await worker._gen_image(img_gen_job=_make_img_gen_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert exc_info.value.error_category is InferenceErrorCategory.AMBIGUOUS
         assert exc_info.value.__cause__ is sdk_exc
 
     @pytest.mark.builds_problems_without_required_params(

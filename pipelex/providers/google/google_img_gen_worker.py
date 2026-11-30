@@ -3,9 +3,6 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any
 
-import httpx
-import httpx2
-from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from google.genai.client import Client as GoogleGenAiClient
 from mthds.protocol.problem.registry import CoreCode
@@ -21,9 +18,9 @@ from pipelex.cogt.img_gen.img_gen_worker_abstract import ImgGenWorkerAbstract
 from pipelex.cogt.inference.error_classification import UserAction, UserActionKind, extract_google_metadata
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily, classify_inference_error
 from pipelex.cogt.inference.error_render import render_inference_error
-from pipelex.cogt.llm.completion_stop import classify_image_finish_reason
+from pipelex.cogt.llm.completion_stop import CompletionStopOutcome, account_blocked_error, classify_image_finish_reason
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
-from pipelex.providers.google.google_factory import GoogleFactory
+from pipelex.providers.google.google_factory import GOOGLE_SDK_ERRORS, GoogleFactory
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.image_utils import read_image_dimensions
@@ -46,7 +43,6 @@ _IMAGE_REFUSAL_CAUSES: Mapping[str, str] = MappingProxyType(
         "JAILBREAK": "Gemini took the prompt for a jailbreak attempt",
         "MODEL_ARMOR": "Model Armor blocked the prompt",
         "ESCALATION": "an escalation rule filtered the request",
-        "PUP_LIMITED_DISABLED": "the account is limited or disabled for Prohibited Use Policy violations",
     }
 )
 
@@ -157,7 +153,7 @@ class GoogleImgGenWorker(ImgGenWorkerAbstract):
                 contents=contents,
                 config=generation_config,
             )
-        except (genai_errors.ServerError, genai_errors.ClientError, httpx.TransportError, httpx2.TransportError) as exc:
+        except GOOGLE_SDK_ERRORS as exc:
             metadata = extract_google_metadata(exc)
             classification = classify_inference_error(metadata, family=InferenceErrorFamily.IMG_GEN)
             raise render_inference_error(
@@ -294,6 +290,8 @@ class GoogleImgGenWorker(ImgGenWorkerAbstract):
             stop_outcome = classify_image_finish_reason(finish_reason=stop_signal.finish_reason, model_handle=model_handle)
             if stop_outcome.is_truncated and not _holds_image(response=response):
                 raise ImgGenOutputTruncatedError(model_handle=model_handle, stop_reason=stop_signal.finish_reason)
+            if stop_outcome == CompletionStopOutcome.ACCOUNT_BLOCKED:
+                raise account_blocked_error(error_type=ImgGenGenerationError, model_handle=model_handle, stop_reason=stop_signal.finish_reason)
             if not stop_outcome.is_refused:
                 return
             refusal_reason = stop_signal.finish_reason

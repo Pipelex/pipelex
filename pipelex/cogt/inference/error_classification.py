@@ -96,19 +96,25 @@ def _resolve_sdk_exception_type(exc: BaseException, *, status_code: int | None) 
     return raw
 
 
-def _is_transport_error(*, exc: BaseException) -> bool:
-    """Whether the exception is a transport failure of httpx, or of httpx2, its fork, through which google-genai 3 sends.
+# The transport error classes of the HTTP clients an SDK may send through besides httpx, by module and class name:
+# httpx2, httpx's fork, through which google-genai 3 sends, and aiohttp, through which it sends whenever aiohttp is installed
+_OPTIONAL_TRANSPORT_ERRORS: tuple[tuple[str, str], ...] = (("httpx2", "TransportError"), ("aiohttp", "ClientError"))
 
-    httpx2's errors share httpx's names but not its classes. httpx2 is read from the modules already imported, never
-    imported here: an exception of its own can only exist once something imported it.
+
+def _is_transport_error(*, exc: BaseException) -> bool:
+    """Whether the exception is a transport failure of httpx, or of httpx2 or aiohttp, which an SDK may send through.
+
+    httpx2's errors share httpx's names but not its classes. httpx2 and aiohttp are read from the modules already
+    imported, never imported here: an exception of their own can only exist once something imported them.
     """
     if isinstance(exc, httpx.TransportError):
         return True
-    httpx2_module = sys.modules.get("httpx2")
-    if httpx2_module is None:
-        return False
-    httpx2_transport_error = getattr(httpx2_module, "TransportError", None)
-    return isinstance(httpx2_transport_error, type) and isinstance(exc, httpx2_transport_error)
+    for module_name, class_name in _OPTIONAL_TRANSPORT_ERRORS:
+        module = sys.modules.get(module_name)
+        error_class = getattr(module, class_name, None) if module is not None else None
+        if isinstance(error_class, type) and isinstance(exc, error_class):
+            return True
+    return False
 
 
 class ProviderErrorMetadata(BaseModel):

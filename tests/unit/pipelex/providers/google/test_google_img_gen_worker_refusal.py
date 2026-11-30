@@ -143,6 +143,21 @@ class TestGoogleImgGenWorkerRefusal:
         assert operator.diagnostics is not None
         assert operator.diagnostics.message == error.message
 
+    async def test_an_account_blocked_stop_is_the_operators_to_resolve(self, mocker: MockerFixture) -> None:
+        """An account Gemini limited or disabled is a configuration failure, never a prompt to revise."""
+        async with _answering(_finished_without_image("PUP_LIMITED_DISABLED")) as http_client:
+            worker = _worker(mocker, http_client=http_client)
+            with pytest.raises(ImgGenGenerationError) as exc_info:
+                await worker._gen_image(img_gen_job=_img_gen_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        error = exc_info.value
+        assert error.resolve_error_code() == CoreCode.PROVIDER_CREDENTIAL_REFUSED
+        assert error.error_category is InferenceErrorCategory.CONFIGURATION
+        assert error.user_action is not None
+        assert error.user_action.kind is UserActionKind.CONTACT_SUPPORT
+        assert "Revise" not in error.message
+        assert "'PUP_LIMITED_DISABLED'" in error.message
+
     @pytest.mark.parametrize(
         ("answer", "expected_message"),
         [

@@ -5,7 +5,12 @@ from typing import TYPE_CHECKING
 
 from pydantic import field_validator
 
-from pipelex.cogt.llm.reasoning_config_base import EffortToLevelMap, resolve_reasoning_level_str, validate_effort_to_level_map
+from pipelex.cogt.llm.reasoning_config_base import (
+    EffortToLevelMap,
+    check_declared_reasoning_levels,
+    resolve_reasoning_level_str,
+    validate_effort_to_level_map,
+)
 from pipelex.system.configuration.config_model import ConfigModel, LaxEnum
 
 if TYPE_CHECKING:
@@ -40,6 +45,17 @@ class GoogleConfig(ConfigModel):
             msg = "google_config.default_reasoning_levels must name at least one thinking level"
             raise ValueError(msg)
         return value
+
+    def check_reasoning_levels(self, *, inference_model: InferenceModelSpec) -> None:
+        """Refuse a model whose `reasoning_levels` names a level Gemini has no thinking level for, whatever the request's effort.
+
+        Raises:
+            LLMConfigError: When the model declares a level Gemini has no thinking level for.
+
+        """
+        check_declared_reasoning_levels(
+            accepted_levels=inference_model.reasoning_levels, level_type=GoogleThinkingLevel, model_desc=inference_model.desc
+        )
 
     def get_reasoning_level(self, *, effort: ReasoningEffort, inference_model: InferenceModelSpec) -> genai_types.ThinkingLevel | None:
         """Resolve a ReasoningEffort to the Google ThinkingLevel the model accepts.

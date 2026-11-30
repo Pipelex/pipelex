@@ -182,6 +182,24 @@ class TestGoogleReasoningLevels:
         with pytest.raises(LLMCapabilityError, match="cannot turn thinking off"):
             _google_thinking_level(inference_model=inference_model, effort=ReasoningEffort.NONE)
 
+    @pytest.mark.parametrize(("effort", "thinks"), [(ReasoningEffort.NONE, False), (ReasoningEffort.MAX, True)])
+    def test_a_manual_model_decides_whether_it_thinks_from_the_map_alone(self, mocker: MockerFixture, effort: ReasoningEffort, thinks: bool) -> None:
+        """A manual model's levels are never sent, so its declared levels play no part in whether it thinks."""
+        google_config = GoogleConfig.model_validate(_shipped_llm_config()["google"])
+        llm_config = mocker.MagicMock(google=google_config, get_reasoning_budget=mocker.MagicMock(return_value=2048))
+        mocker.patch(
+            "pipelex.providers.google.google_llm_worker.get_config", return_value=mocker.MagicMock(inference=mocker.MagicMock(llm=llm_config))
+        )
+        inference_model = _make_spec(sdk="google", thinking_mode=ThinkingMode.MANUAL, reasoning_levels=["high"])
+        thinking_config = GoogleLLMWorker._build_thinking_config(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+            inference_model=inference_model,
+            job_params=LLMJobParams(temperature=0.5, reasoning_effort=effort),
+            max_tokens=None,
+        )
+        assert thinking_config is not None
+        assert thinking_config.thinking_level is None
+        assert (thinking_config.thinking_budget == 2048) is thinks
+
     def test_a_manual_model_thinks_on_its_budget_whatever_its_levels(self, mocker: MockerFixture) -> None:
         google_config = GoogleConfig.model_validate(_shipped_llm_config()["google"])
         llm_config = mocker.MagicMock(google=google_config, get_reasoning_budget=mocker.MagicMock(return_value=1024))
@@ -204,14 +222,19 @@ class TestGoogleReasoningLevels:
         with pytest.raises(LLMConfigError, match=f"declares reasoning_levels \\['{declared_level}'\\], which this provider has no level for"):
             _google_thinking_level(inference_model=inference_model, effort=ReasoningEffort.LOW)
 
-    def test_the_load_time_check_sees_the_same_configuration_error(self) -> None:
-        inference_model = _make_spec(sdk="google", thinking_mode=ThinkingMode.ADAPTIVE, reasoning_levels=["low", "max"])
-        with pytest.raises(LLMConfigError):
-            GoogleLLMWorker.check_request(
-                inference_model=inference_model,
-                job_params=LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.LOW),
-                is_structured=False,
-            )
+    @pytest.mark.parametrize("thinking_mode", [ThinkingMode.ADAPTIVE, ThinkingMode.MANUAL])
+    @pytest.mark.parametrize(
+        "job_params",
+        [
+            pytest.param(LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.LOW), id="effort_low"),
+            pytest.param(LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.NONE), id="effort_none"),
+            pytest.param(LLMJobParams(temperature=0.5), id="no_reasoning_setting"),
+        ],
+    )
+    def test_the_load_time_check_refuses_the_declaration_whatever_the_setting(self, thinking_mode: ThinkingMode, job_params: LLMJobParams) -> None:
+        inference_model = _make_spec(sdk="google", thinking_mode=thinking_mode, reasoning_levels=["low", "max"])
+        with pytest.raises(LLMConfigError, match=r"declares reasoning_levels \['max'\], which this provider has no level for"):
+            GoogleLLMWorker.check_request(inference_model=inference_model, job_params=job_params, is_structured=False)
 
 
 @pytest.mark.usefixtures("shipped_openai_config")

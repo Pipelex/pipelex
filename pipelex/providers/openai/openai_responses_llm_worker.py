@@ -101,7 +101,11 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
     @classmethod
     @override
     def check_request(cls, *, inference_model: InferenceModelSpec, job_params: LLMJobParams, is_structured: bool) -> None:
-        """Refuse a reasoning setting the Responses API cannot carry for the model, on text and structured outputs alike."""
+        """Refuse a reasoning setting the Responses API cannot carry for the model, on text and structured outputs alike.
+
+        A `reasoning_levels` declaration naming a level OpenAI has no reasoning effort for is refused whatever the setting.
+        """
+        get_config().inference.llm.openai.check_reasoning_levels(inference_model=inference_model)
         cls._resolve_reasoning(inference_model=inference_model, job_params=job_params)
 
     @classmethod

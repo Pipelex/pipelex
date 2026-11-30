@@ -1,8 +1,13 @@
 import asyncio
 import base64
+import importlib
+import importlib.util
 from collections.abc import Coroutine
 from typing import Any, ClassVar, NamedTuple
 
+import httpx
+import httpx2
+from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from google.genai.client import Client as GoogleGenAiClient
 from mthds.protocol.problem.registry import CoreCode
@@ -22,6 +27,27 @@ from pipelex.tools.log.error_fields import error_fields
 
 # The Gemini API version the client calls: the beta one, which serves every model the backend declares
 GEMINI_API_VERSION = "v1beta"
+
+
+def _aiohttp_client_errors() -> tuple[type[Exception], ...]:
+    """Aiohttp's base client error when aiohttp is installed, which google-genai then sends every async call through."""
+    if importlib.util.find_spec("aiohttp") is None:
+        return ()
+    client_error = getattr(importlib.import_module("aiohttp"), "ClientError", None)
+    return (client_error,) if isinstance(client_error, type) and issubclass(client_error, Exception) else ()
+
+
+# The errors a Google GenAI SDK call raises when the API refused it or its transport failed, which the workers catch
+# and classify. The SDK sends an async call through aiohttp whenever aiohttp is installed, which instructor's own
+# dependencies install, else through httpx2, and through httpx when given an httpx client, so a transport failure is
+# any of the three's.
+GOOGLE_SDK_ERRORS: tuple[type[Exception], ...] = (
+    genai_errors.ServerError,
+    genai_errors.ClientError,
+    httpx.TransportError,
+    httpx2.TransportError,
+    *_aiohttp_client_errors(),
+)
 
 
 class GeminiStopSignal(NamedTuple):

@@ -31,10 +31,21 @@ truncation a text cut at its limit raises.
 from collections.abc import Mapping
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, TypeVar
+
+from mthds.protocol.problem.registry import CoreCode
 
 from pipelex import log
-from pipelex.cogt.exceptions import CompletionOutputKind, CompletionTruncationLimit, LLMCompletionRefusedError, LLMCompletionTruncatedError
+from pipelex.cogt.exceptions import (
+    CogtError,
+    CompletionOutputKind,
+    CompletionTruncationLimit,
+    InferenceErrorCategory,
+    LLMCompletionError,
+    LLMCompletionRefusedError,
+    LLMCompletionTruncatedError,
+)
+from pipelex.cogt.inference.error_classification import UserAction, UserActionKind
 
 
 class CompletionStopOutcome(StrEnum):
@@ -46,6 +57,8 @@ class CompletionStopOutcome(StrEnum):
     # Cut when the input and the output together filled the model's context window, which no higher output limit lifts
     CONTEXT_WINDOW_EXCEEDED = "context_window_exceeded"
     REFUSED = "refused"
+    # Stopped because the provider has limited or disabled the account the call was made with, which no prompt lifts
+    ACCOUNT_BLOCKED = "account_blocked"
 
     @property
     def is_refused(self) -> bool:
@@ -53,7 +66,12 @@ class CompletionStopOutcome(StrEnum):
         match self:
             case CompletionStopOutcome.REFUSED:
                 return True
-            case CompletionStopOutcome.NORMAL | CompletionStopOutcome.TRUNCATED | CompletionStopOutcome.CONTEXT_WINDOW_EXCEEDED:
+            case (
+                CompletionStopOutcome.NORMAL
+                | CompletionStopOutcome.TRUNCATED
+                | CompletionStopOutcome.CONTEXT_WINDOW_EXCEEDED
+                | CompletionStopOutcome.ACCOUNT_BLOCKED
+            ):
                 return False
 
     @property
@@ -62,7 +80,12 @@ class CompletionStopOutcome(StrEnum):
         match self:
             case CompletionStopOutcome.TRUNCATED:
                 return True
-            case CompletionStopOutcome.NORMAL | CompletionStopOutcome.CONTEXT_WINDOW_EXCEEDED | CompletionStopOutcome.REFUSED:
+            case (
+                CompletionStopOutcome.NORMAL
+                | CompletionStopOutcome.CONTEXT_WINDOW_EXCEEDED
+                | CompletionStopOutcome.REFUSED
+                | CompletionStopOutcome.ACCOUNT_BLOCKED
+            ):
                 return False
 
 
@@ -70,6 +93,9 @@ _NORMAL = CompletionStopOutcome.NORMAL
 _TRUNCATED = CompletionStopOutcome.TRUNCATED
 _CONTEXT_WINDOW_EXCEEDED = CompletionStopOutcome.CONTEXT_WINDOW_EXCEEDED
 _REFUSED = CompletionStopOutcome.REFUSED
+_ACCOUNT_BLOCKED = CompletionStopOutcome.ACCOUNT_BLOCKED
+
+_ErrorT = TypeVar("_ErrorT", bound=CogtError)
 
 # `openai.types.chat.chat_completion.Choice.finish_reason`, plus `refusal`, the value a gateway's strict OpenAI
 # compliance maps Anthropic's refusal to.
@@ -116,10 +142,11 @@ BEDROCK_CONVERSE_STOP_REASONS: Mapping[str, CompletionStopOutcome] = MappingProx
 )
 
 # `google.genai.types.FinishReason`. Every safety, recitation, blocklist, privacy and language stop is a filter,
-# the image ones included, and so are an escalation rule's, Model Armor's and the block of an account limited for
-# Prohibited Use Policy violations; the unspecified, other, tool-call, malformed-response, missing-thought-signature
-# and no-image values say nothing about the text, so it is returned as before, as a gateway in strict mode also maps
-# them to `stop`. `CONTINUATION` stops at the per-request token limit with the answer unfinished, so it is a cut.
+# the image ones included, and so are an escalation rule's and Model Armor's. `PUP_LIMITED_DISABLED` is the block of
+# an account limited or disabled for Prohibited Use Policy violations, which no prompt lifts. The unspecified, other,
+# tool-call, malformed-response, missing-thought-signature and no-image values say nothing about the text, so it is
+# returned as before, as a gateway in strict mode also maps them to `stop`. `CONTINUATION` stops at the per-request
+# token limit with the answer unfinished, so it is a cut.
 GEMINI_FINISH_REASONS: Mapping[str, CompletionStopOutcome] = MappingProxyType(
     {
         "STOP": _NORMAL,
@@ -136,7 +163,7 @@ GEMINI_FINISH_REASONS: Mapping[str, CompletionStopOutcome] = MappingProxyType(
         "CONTINUATION": _TRUNCATED,
         "ESCALATION": _REFUSED,
         "MODEL_ARMOR": _REFUSED,
-        "PUP_LIMITED_DISABLED": _REFUSED,
+        "PUP_LIMITED_DISABLED": _ACCOUNT_BLOCKED,
         "SAFETY": _REFUSED,
         "RECITATION": _REFUSED,
         "LANGUAGE": _REFUSED,
@@ -365,6 +392,32 @@ def _read_stop_value(*, source: Any, attribute: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def account_blocked_error(*, error_type: type[_ErrorT], model_handle: str, stop_reason: str) -> _ErrorT:
+    """The error for an output the provider stopped because it has limited or disabled the account the call was made with.
+
+    It is the operator's to resolve with the provider, never the caller's prompt to revise, so it is
+    `provider.credential_refused`, a configuration failure whose next step is the provider's support.
+
+    Args:
+        error_type: The worker family's failure class, `LLMCompletionError` or `ImgGenGenerationError`.
+        model_handle: The model's deck handle.
+        stop_reason: The provider's stop value, as the error names it.
+
+    Returns:
+        The error to raise.
+    """
+    next_step = "Ask the provider to restore the account the backend's credential belongs to, or use another backend."
+    msg = (
+        f"The provider stopped the output of model '{model_handle}' because the account it was called with is limited "
+        f"or disabled (stop reason '{stop_reason}'). {next_step}"
+    )
+    return error_type(
+        msg,
+        error_category=InferenceErrorCategory.CONFIGURATION,
+        user_action=UserAction(kind=UserActionKind.CONTACT_SUPPORT, detail=next_step),
+    ).with_error_code(CoreCode.PROVIDER_CREDENTIAL_REFUSED)
+
+
 def raise_for_completion_stop(
     *,
     outcome: CompletionStopOutcome,
@@ -388,6 +441,7 @@ def raise_for_completion_stop(
         LLMCompletionTruncatedError: When the text was cut before the model finished it, at its output limit or at
             its context window, which the error carries as its `truncation_limit`.
         LLMCompletionRefusedError: When the model refused, or a content filter stopped the text.
+        LLMCompletionError: With `provider.credential_refused`, when the provider has limited or disabled the account.
     """
     truncation_limit: CompletionTruncationLimit
     match outcome:
@@ -395,6 +449,8 @@ def raise_for_completion_stop(
             return
         case CompletionStopOutcome.REFUSED:
             raise LLMCompletionRefusedError(model_handle=model_handle, stop_reason=stop_reason, pipe_code=pipe_code)
+        case CompletionStopOutcome.ACCOUNT_BLOCKED:
+            raise account_blocked_error(error_type=LLMCompletionError, model_handle=model_handle, stop_reason=stop_reason)
         case CompletionStopOutcome.TRUNCATED:
             truncation_limit = CompletionTruncationLimit.MAX_TOKENS
         case CompletionStopOutcome.CONTEXT_WINDOW_EXCEEDED:
