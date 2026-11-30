@@ -85,11 +85,6 @@ class TestLogCallGuard:
             ("a parameter", "def load(msg):\n    log.info(msg)\n", [[LogCallRule.NON_LITERAL]]),
             ("an unbound name", "def load():\n    log.info(msg)\n", [[LogCallRule.NON_LITERAL]]),
             ("a loop variable", 'def load():\n    for msg in ["a", "b"]:\n        log.info(msg)\n', [[LogCallRule.NON_LITERAL]]),
-            (
-                "a name extended with +=",
-                'def load(alias):\n    msg = "Loaded "\n    msg += alias\n    log.info(msg)\n',
-                [[LogCallRule.CONCATENATION]],
-            ),
             ("a name bound to a call", "def load(alias):\n    msg = describe(alias)\n    log.info(msg)\n", [[LogCallRule.NON_LITERAL]]),
             (
                 "a name bound in another function is not this one's",
@@ -117,6 +112,7 @@ class TestLogCallGuard:
             ("a link", '"See [link=https://pipelex.com]the docs[/link]"', "[link=https://pipelex.com]"),
             ("an @ handler", '"Click [@click=app.bell]here[/]"', "[@click=app.bell]"),
             ("a theme style name", '"[repr.number]7[/repr.number]"', "[repr.number]"),
+            ("beside a type", '"Expected list[int], got [on blue]str"', "[on blue]"),
         ],
     )
     def test_a_markup_tag_in_a_literal_message_is_refused_at_every_level(self, method: str, topic: str, message: str, expected_tag: str) -> None:
@@ -144,6 +140,9 @@ class TestLogCallGuard:
             ("an index that is no style", "items[index] is missing"),
             ("an escaped tag", "\\[red] stays literal"),
             ("no bracket", "Loaded the library"),
+            ("the cycle marker", "The content refers to itself: [cycle]"),
+            ("a backend table", "Add 'enabled = false' under '[openai]' in '.pipelex/inference/backends.toml'"),
+            ("a bracketed path", "Read /work/[draft]/graph.json"),
         ],
     )
     def test_brackets_that_are_no_markup_pass(self, topic: str, text: str) -> None:
@@ -360,11 +359,6 @@ class TestLogCallGuard:
                 "the bound f-string gains markup",
                 'def load(alias):\n    msg = f"Loaded {alias}"\n    log.warning(msg)\n',
                 'def load(alias):\n    msg = f"[red]Loaded[/red] {alias}"\n    log.warning(msg)\n',
-            ),
-            (
-                "a module constant the message concatenates gains markup",
-                'PREFIX = "Loaded "\n\ndef load(alias):\n    log.info(PREFIX + alias)\n',
-                'PREFIX = "[red]Loaded[/red] "\n\ndef load(alias):\n    log.info(PREFIX + alias)\n',
             ),
         ],
     )

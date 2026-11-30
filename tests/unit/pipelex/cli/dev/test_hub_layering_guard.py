@@ -5,6 +5,8 @@ from __future__ import annotations
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from pipelex.cli.dev_cli.commands.hub_layering_guard import (
     KERNEL_LAYER_PACKAGES,
     HubLayeringViolation,
@@ -273,26 +275,26 @@ class TestHubLayeringGuard:
         )
         assert len(violations) == 1
 
-    def test_string_literal_import_module_form_is_caught(self) -> None:
-        """The `importlib.import_module` string form — invisible to every import-graph tool — is a violation."""
-        violations = _violate(
-            """
-            import importlib
+    @pytest.mark.parametrize(
+        "source",
+        [
+            # The `importlib.import_module` string form — invisible to every import-graph tool.
+            pytest.param(
+                """
+                import importlib
 
-            def resolve():
-                return importlib.import_module("pipelex.interpreter_hub")
-            """
-        )
-        assert _kinds(violations) == {HubLayeringViolationKind.INTERPRETER_HUB_REFERENCE}
-
-    def test_string_literal_attribute_path_is_caught(self) -> None:
-        """A dotted attribute path under the interpreter hub — a `mocker.patch` target's shape — is a violation."""
-        violations = _violate(
-            """
-            PATCH_TARGET = "pipelex.interpreter_hub.get_pipe_router"
-            """
-        )
-        assert _kinds(violations) == {HubLayeringViolationKind.INTERPRETER_HUB_REFERENCE}
+                def resolve():
+                    return importlib.import_module("pipelex.interpreter_hub")
+                """,
+                id="import_module_form",
+            ),
+            # A dotted attribute path under the interpreter hub — a `mocker.patch` target's shape.
+            pytest.param('PATCH_TARGET = "pipelex.interpreter_hub.get_pipe_router"\n', id="attribute_path"),
+        ],
+    )
+    def test_a_string_literal_naming_the_hub_is_caught(self, source: str) -> None:
+        """A string literal naming the interpreter hub, as a module or as a dotted attribute path, is a violation."""
+        assert _kinds(_violate(source)) == {HubLayeringViolationKind.INTERPRETER_HUB_REFERENCE}
 
     def test_prose_mentioning_the_hub_is_not_a_reference(self) -> None:
         """A docstring or message that merely names the module is not a reference — matching is exact-or-boundary."""

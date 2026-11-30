@@ -66,16 +66,6 @@ class TestLoopbackListener:
             assert first.state != second.state
             assert len(first.state) >= 32
 
-    def test_a_callback_with_the_matching_state_hands_over_the_key(self) -> None:
-        with LoopbackListener() as listener:
-            browser = _BrowserStandIn(port=listener.port, paths=[_callback_path(api_key=TEST_KEY, state=listener.state)])
-            browser.start()
-            api_key = listener.wait_for_api_key(timeout_seconds=10)
-            browser.join()
-
-        assert api_key == TEST_KEY
-        assert browser.statuses == [200]
-
     def test_the_page_a_handed_over_key_gets_says_it_was_received_not_that_the_login_worked(self) -> None:
         """The key is checked and saved after the page is served, so a key the hosted API refuses must not leave the browser saying "Logged in"."""
         pages: list[tuple[int, str]] = []

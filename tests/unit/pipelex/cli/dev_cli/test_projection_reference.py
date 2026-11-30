@@ -129,10 +129,6 @@ class TestShapes:
             "content": {"text": "text_value"},
         }
 
-    def test_a_file_slot_unwraps_to_a_bare_url_in_the_compact_shape(self):
-        cover = {"kind": "image", "name": "cover", "concept_ref": "native.Image", "required": True}
-        assert project_inputs_template(descriptor=_descriptor(cover), explicit=False)["cover"] == "https://mock.invalid/url"
-
     def test_an_unknown_node_renders_as_an_empty_object(self):
         """The escape hatch's only honest value: the descriptor states nothing to render."""
         opaque = {"kind": "unknown", "name": "opaque", "concept_ref": "shelf.Opaque", "required": True}

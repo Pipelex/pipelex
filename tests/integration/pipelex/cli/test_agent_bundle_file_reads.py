@@ -122,8 +122,7 @@ class TestAgentBundleFileReads:
         assert problem["code"] == "method.invalid"
         (item,) = problem["errors"]
         assert item["code"] == "method.syntax"
-        assert item["location"]["line"] == line
-        assert item["location"]["column"] == column
+        assert item["location"] == {"file": str(bundle_file), "line": line, "column": column}
 
 
 @pytest.fixture

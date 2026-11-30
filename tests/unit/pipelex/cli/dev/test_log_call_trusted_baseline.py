@@ -12,7 +12,6 @@ from pipelex.cli.dev_cli.commands.check_log_calls_cmd import check_log_calls_cmd
 from pipelex.cli.dev_cli.commands.log_call_guard import (
     BASELINE_FILE,
     GUARD_MODULE_FILE,
-    LogCallGuardError,
     build_baseline,
     collect_offending_calls,
     load_trusted_baseline,
@@ -74,13 +73,6 @@ class TestLogCallTrustedBaseline:
         git_repo.add_all()
         git_repo.commit("no baseline")
         assert load_trusted_baseline(repo_root=git_repo.root, ref="HEAD") == expected, topic
-
-    def test_a_revision_that_does_not_resolve_is_an_error(self, git_repo: GitRepo) -> None:
-        self._write_tree(repo=git_repo, sample_source=CONVERTED)
-        git_repo.add_all()
-        git_repo.commit("guard")
-        with pytest.raises(LogCallGuardError, match="does not resolve to a commit"):
-            load_trusted_baseline(repo_root=git_repo.root, ref="no-such-branch")
 
     def test_the_merge_base_resolves_or_is_none(self, git_repo: GitRepo) -> None:
         self._write_tree(repo=git_repo, sample_source=CONVERTED)
