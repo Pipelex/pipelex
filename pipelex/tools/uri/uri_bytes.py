@@ -75,7 +75,7 @@ async def load_bytes_and_mime_type_from_any_uri(
 
     Raises:
         StorageNotConfiguredError: If the URI is a pipelex-storage:// URI and no storage provider is given.
-        UriContentTooLargeError: The stored object, the local file or the data URL is past ``max_bytes``.
+        UriContentTooLargeError: The stored object, the local file or the data URL is past ``max_bytes``, by its size or once read.
         RemoteFileTooLargeError: The URL's body, as declared or as read, is past the cap.
         RemoteFileFetchError: The server answered with an error status, refused the connection, or did not answer in time.
         SsrfBlockedError: The destination, or a redirect hop's, is a private, loopback, link-local or metadata address.
@@ -86,9 +86,7 @@ async def load_bytes_and_mime_type_from_any_uri(
     if max_bytes is not None:
         size = await _size_without_reading(uri=uri, resolved_uri=resolved_uri, storage_provider=storage_provider)
         if size is not None and size > max_bytes:
-            described_input = f"The input '{input_name}'" if input_name is not None else "The file"
-            msg = f"{described_input} is {size:,} bytes, past the {max_bytes:,} bytes its reader takes: it was not read."
-            raise UriContentTooLargeError(msg, limit=max_bytes, size=size, input_name=input_name)
+            raise _too_large_error(size=size, max_bytes=max_bytes, input_name=input_name, was_read=False)
     match resolved_uri:
         case ResolvedBase64DataUrl():
             raw_bytes = base64.b64decode(resolved_uri.base64_data)
@@ -102,6 +100,10 @@ async def load_bytes_and_mime_type_from_any_uri(
         case ResolvedPipelexStorage():
             storage = _required_storage(uri=uri, storage_provider=storage_provider)
             raw_bytes, declared_mime_type = await storage.load_with_metadata(uri=resolved_uri.storage_uri)
+    # The size read beforehand is what the storage or the file system reported, and a file can grow, or a storage
+    # plugin report less than it serves, between that reading and the read: the cap holds for what was read.
+    if max_bytes is not None and len(raw_bytes) > max_bytes:
+        raise _too_large_error(size=len(raw_bytes), max_bytes=max_bytes, input_name=input_name, was_read=True)
     mime_type = base_mime_type(mime_type=declared_mime_type) if declared_mime_type else None
     return UriBytes(data=raw_bytes, mime_type=mime_type or None)
 
@@ -120,7 +122,7 @@ async def load_bytes_from_any_uri(
 
     Raises:
         StorageNotConfiguredError: If the URI is a pipelex-storage:// URI and no storage provider is given.
-        UriContentTooLargeError: The stored object, the local file or the data URL is past ``max_bytes``.
+        UriContentTooLargeError: The stored object, the local file or the data URL is past ``max_bytes``, by its size or once read.
         RemoteFileTooLargeError: The URL's body, as declared or as read, is past the cap.
         RemoteFileFetchError: The server answered with an error status, refused the connection, or did not answer in time.
         SsrfBlockedError: The destination, or a redirect hop's, is a private, loopback, link-local or metadata address.
@@ -139,6 +141,14 @@ def _required_storage(*, uri: str, storage_provider: StorageProviderAbstract | N
         msg = f"Cannot load a pipelex-storage:// URI without a storage provider: {uri}"
         raise StorageNotConfiguredError(msg)
     return storage_provider
+
+
+def _too_large_error(*, size: int, max_bytes: int, input_name: str | None, was_read: bool) -> UriContentTooLargeError:
+    """The refusal of a file past its reader's cap, found by its size before the read or by its length after it."""
+    described_input = f"The input '{input_name}'" if input_name is not None else "The file"
+    consequence = "it was read and dropped" if was_read else "it was not read"
+    msg = f"{described_input} is {size:,} bytes, past the {max_bytes:,} bytes its reader takes: {consequence}."
+    return UriContentTooLargeError(msg, limit=max_bytes, size=size, input_name=input_name)
 
 
 async def _size_without_reading(*, uri: str, resolved_uri: ResolvedUri, storage_provider: StorageProviderAbstract | None) -> int | None:

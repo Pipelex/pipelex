@@ -9,7 +9,9 @@
 # Jev reads still PNG and JPEG images as well as text, a feature TypeSafe still
 # calls its danger zone: the format and limits may change between releases.
 # An image must lie between 280 and 1568 px per side and weigh at most 16 MiB,
-# with 32 MiB per request; Pipelex refuses one outside these before sending it.
+# and a request's images, text and questions at most 31 MiB together, leaving
+# 1 MiB of TypeSafe's 32 MiB per request to the rest of the request; Pipelex
+# refuses one outside these before sending it.
 #
 # Documentation: https://docs.pipelex.com
 # Support: https://go.pipelex.com/discord

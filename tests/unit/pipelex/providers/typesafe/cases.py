@@ -17,6 +17,8 @@ with the wire body nested under ``body``, and is rebuilt into a real SDK excepti
 import io
 import json
 import re
+import struct
+import zlib
 from pathlib import Path
 from typing import Any, ClassVar, NamedTuple, cast
 
@@ -233,3 +235,15 @@ def encode_png_with_oversized_text_chunk(*, width: int, height: int) -> bytes:
     buffer = io.BytesIO()
     PILImage.new("RGB", (width, height), color=(200, 30, 30)).save(buffer, format="PNG", pnginfo=text_info)
     return buffer.getvalue()
+
+
+def encode_png_with_unknown_compression_chunk(*, width: int, height: int) -> bytes:
+    """A PNG holding a compressed text chunk that names a compression method PNG does not define, which Pillow refuses with a SyntaxError."""
+    buffer = io.BytesIO()
+    PILImage.new("RGB", (width, height), color=(200, 30, 30)).save(buffer, format="PNG")
+    png = buffer.getvalue()
+    chunk_type = b"zTXt"
+    chunk_data = b"comment\0\x01not deflate"
+    chunk = struct.pack(">I", len(chunk_data)) + chunk_type + chunk_data + struct.pack(">I", zlib.crc32(chunk_type + chunk_data))
+    # The last chunk is IEND, twelve bytes long: the text chunk goes just before it.
+    return png[:-12] + chunk + png[-12:]

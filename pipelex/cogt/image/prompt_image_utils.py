@@ -172,11 +172,3 @@ async def load_prompt_image_bytes(*, prompt_image: PromptImage, max_bytes: int |
             return await load_bytes_from_any_uri(
                 prompt_image.uri, storage_provider=storage_provider, max_bytes=max_bytes, input_name=prompt_image.input_name
             )
-
-
-async def load_prompt_images_bytes(*, prompt_images: list[PromptImage], max_bytes: int | None = None) -> list[bytes]:
-    """Load several prompt images' file bytes, a bounded number at a time, in the order given, each under ``max_bytes``."""
-    load_factories: list[Callable[[], Awaitable[bytes]]] = [
-        partial(load_prompt_image_bytes, prompt_image=prompt_image, max_bytes=max_bytes) for prompt_image in prompt_images
-    ]
-    return await gather_bounded(load_factories, max_concurrency=MAX_CONCURRENT_URI_READS)

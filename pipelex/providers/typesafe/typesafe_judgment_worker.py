@@ -1,10 +1,15 @@
+import asyncio
+import binascii
+from functools import partial
+from typing import TYPE_CHECKING
+
 from typesafe_sdk import AsyncTypeSafeClient, SystemOneResponse, TypeSafeError
 from typing_extensions import override
 
 from pipelex import log
 from pipelex.cogt.exceptions import JudgmentCapabilityError
 from pipelex.cogt.image.prompt_image import PromptImage, PromptImageUri
-from pipelex.cogt.image.prompt_image_utils import load_prompt_images_bytes
+from pipelex.cogt.image.prompt_image_utils import load_prompt_image_bytes
 from pipelex.cogt.inference.error_classification import extract_typesafe_metadata
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily
 from pipelex.cogt.inference.error_render import render_inference_error
@@ -17,15 +22,23 @@ from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.providers.typesafe.typesafe_error_classification import classify_typesafe_error
 from pipelex.providers.typesafe.typesafe_translation import (
     TYPESAFE_IMAGE_MAX_BYTES,
-    TYPESAFE_REQUEST_MAX_BYTES,
+    TYPESAFE_PAYLOAD_MAX_BYTES,
     TypesafeImageFile,
     from_typesafe_response,
     to_typesafe_evidence,
     to_typesafe_questions,
+    typesafe_image_too_heavy,
+    typesafe_image_undecodable,
 )
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.system.telemetry.otel_constants import GenAISpanAttr
+from pipelex.tools.misc.async_utils import gather_bounded
+from pipelex.tools.misc.exceptions import RemoteFileSizeBound, RemoteFileTooLargeError
+from pipelex.tools.uri.exceptions import UriContentTooLargeError
 from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
 
 
 class TypesafeJudgmentWorker(JudgmentWorkerAbstract):
@@ -67,9 +80,16 @@ class TypesafeJudgmentWorker(JudgmentWorkerAbstract):
                 f"{len(judgment_prompt.documents)} for model '{self.inference_model.name}': its spec must not declare that it reads documents."
             )
             raise JudgmentCapabilityError(msg).with_error_code(PipelexErrorCode.CONFIG_INVALID)
-        image_files = await _load_image_files(prompt_images=judgment_prompt.images)
-        evidence = to_typesafe_evidence(text=judgment_prompt.text, images=image_files, model_name=self.inference_model.name)
         typesafe_questions = to_typesafe_questions(questions=judgment_job.questions)
+        image_files = await _load_image_files(prompt_images=judgment_prompt.images)
+        # Decoding the images to check them is CPU work, kept off the event loop.
+        evidence = await asyncio.to_thread(
+            to_typesafe_evidence,
+            text=judgment_prompt.text,
+            questions=typesafe_questions,
+            images=image_files,
+            model_name=self.inference_model.name,
+        )
         try:
             if evidence.assets:
                 # The SDK sends a request with assets as multipart/form-data, the JSON body first and each image
@@ -169,20 +189,42 @@ async def _load_image_files(*, prompt_images: list[PromptImage]) -> list[Typesaf
 
     Each file is read under the per-image limit, so one past it is refused by its size rather than read whole.
     The images are read a few at a time, as many as the request's remaining budget could still hold at the
-    per-image limit, and reading stops once their bytes pass the request's limit: the ones read by then
-    already make a request the translation refuses, so the rest are never read.
+    per-image limit, and reading stops once their bytes pass what the translation lets the images weigh: the
+    ones read by then already make a request it refuses, so the rest are never read.
     """
     image_files: list[TypesafeImageFile] = []
     nb_bytes_read = 0
     next_index = 0
-    while next_index < len(prompt_images) and nb_bytes_read <= TYPESAFE_REQUEST_MAX_BYTES:
-        remaining_bytes = TYPESAFE_REQUEST_MAX_BYTES - nb_bytes_read
+    while next_index < len(prompt_images) and nb_bytes_read <= TYPESAFE_PAYLOAD_MAX_BYTES:
+        remaining_bytes = TYPESAFE_PAYLOAD_MAX_BYTES - nb_bytes_read
         chunk_size = min(MAX_CONCURRENT_URI_READS, max(1, -(-remaining_bytes // TYPESAFE_IMAGE_MAX_BYTES)))
-        chunk = prompt_images[next_index : next_index + chunk_size]
-        next_index += len(chunk)
-        chunk_bytes = await load_prompt_images_bytes(prompt_images=chunk, max_bytes=TYPESAFE_IMAGE_MAX_BYTES)
-        for prompt_image, image_bytes in zip(chunk, chunk_bytes, strict=True):
-            input_name = prompt_image.input_name if isinstance(prompt_image, PromptImageUri) else None
-            image_files.append(TypesafeImageFile(data=image_bytes, input_name=input_name))
-            nb_bytes_read += len(image_bytes)
+        load_factories: list[Callable[[], Awaitable[TypesafeImageFile]]] = [
+            partial(_load_image_file, image_number=image_number, prompt_image=prompt_images[image_number - 1])
+            for image_number in range(next_index + 1, min(next_index + chunk_size, len(prompt_images)) + 1)
+        ]
+        next_index += len(load_factories)
+        for image_file in await gather_bounded(load_factories, max_concurrency=MAX_CONCURRENT_URI_READS):
+            image_files.append(image_file)
+            nb_bytes_read += len(image_file.data)
     return image_files
+
+
+async def _load_image_file(*, image_number: int, prompt_image: PromptImage) -> TypesafeImageFile:
+    """Load the n-th image of a prompt under the per-image limit, refusing it in this backend's terms when it cannot be.
+
+    A file past the limit is refused as the translation refuses an image read whole past it, naming the image by
+    its token. A fetch the runtime's own cap stopped, below this one, keeps its refusal, whose advice is the cap's.
+    """
+    input_name = prompt_image.input_name if isinstance(prompt_image, PromptImageUri) else None
+    try:
+        image_bytes = await load_prompt_image_bytes(prompt_image=prompt_image, max_bytes=TYPESAFE_IMAGE_MAX_BYTES)
+    except UriContentTooLargeError as exc:
+        raise typesafe_image_too_heavy(image_number=image_number, input_name=input_name, size=exc.size) from exc
+    except RemoteFileTooLargeError as exc:
+        if exc.bound != RemoteFileSizeBound.DECODED or exc.limit != TYPESAFE_IMAGE_MAX_BYTES:
+            raise
+        raise typesafe_image_too_heavy(image_number=image_number, input_name=input_name, size=exc.size) from exc
+    # An image held as base64 is decoded here, and base64 that does not decode is a file that cannot be read.
+    except binascii.Error as exc:
+        raise typesafe_image_undecodable(image_number=image_number, input_name=input_name) from exc
+    return TypesafeImageFile(data=image_bytes, input_name=input_name)

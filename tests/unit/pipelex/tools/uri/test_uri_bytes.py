@@ -164,6 +164,19 @@ class TestLoadBytesAndMimeTypeFromAnyUri:
         storage_provider.load_with_metadata.assert_not_called()
         reader.assert_not_called()
 
+    async def test_a_file_longer_than_its_reported_size_is_refused_once_read(self, mocker: MockerFixture) -> None:
+        """A storage that reports less than it serves, or a file that grew since it was sized, is held to the cap by what was read."""
+        storage_provider = mocker.MagicMock(spec=StorageProviderAbstract)
+        storage_provider.load_size = mocker.AsyncMock(return_value=1)
+        storage_provider.load_with_metadata = mocker.AsyncMock(return_value=(CSS_BYTES, "text/css"))
+
+        with pytest.raises(UriContentTooLargeError) as exc_info:
+            await load_bytes_and_mime_type_from_any_uri(
+                f"{PIPELEX_STORAGE_SCHEME}scope/assets/theme.css", storage_provider=storage_provider, max_bytes=len(CSS_BYTES) - 1, input_name="theme"
+            )
+
+        assert exc_info.value.problem_params() == {"input": "theme", "limit": len(CSS_BYTES) - 1, "size": len(CSS_BYTES)}
+
     @pytest.mark.parametrize(
         ("body_length", "padding"),
         [

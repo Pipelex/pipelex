@@ -157,6 +157,9 @@ class UriTextTooLargeError(ToolError):
 class UriContentTooLargeError(ToolError):
     """Raised when the file behind a stored, local or data URL is past the cap its reader set, refused by its size unread.
 
+    A file whose length once read passes the cap, because it grew since it was sized or its storage reported less
+    than it served, is refused the same way, the read bytes dropped.
+
     :func:`pipelex.tools.uri.uri_bytes.load_bytes_and_mime_type_from_any_uri` raises it for every kind of URL but
     http(s), whose fetch bounds its own body and raises its own `RemoteFileTooLargeError`. A reader that words its
     refusal in its own terms, a text or a template, catches it and raises its own. The URL is the caller's or a

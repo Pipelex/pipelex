@@ -1,11 +1,14 @@
+import binascii
 import hashlib
 import json
 from email import policy as email_policy
 from email.parser import BytesParser
+from pathlib import Path
 from typing import Any, cast
 
 import httpx2
 import pytest
+from mthds.protocol.problem.registry import CoreCode
 from pytest_mock import MockerFixture
 from typesafe_sdk import AsyncTypeSafeClient, RetryPolicy, SystemOneResponse
 from typesafe_sdk import Noul as TypesafeNoul
@@ -13,7 +16,8 @@ from typing_extensions import override
 
 from pipelex.cogt.document.prompt_document import PromptDocument, PromptDocumentUri
 from pipelex.cogt.exceptions import JudgmentCapabilityError, JudgmentModelNotFoundError
-from pipelex.cogt.image.prompt_image import PromptImage, PromptImageBinary, PromptImageUri
+from pipelex.cogt.image.prompt_image import PromptImage, PromptImageBase64, PromptImageBinary, PromptImageUri
+from pipelex.cogt.inference.error_classification import UserActionKind
 from pipelex.cogt.inference.inference_job_abstract import InferenceJobAbstract
 from pipelex.cogt.judgment.judgment_job import JudgmentJob
 from pipelex.cogt.judgment.judgment_job_factory import JudgmentJobFactory
@@ -24,6 +28,7 @@ from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.cogt.usage.token_category import TokenCategory
+from pipelex.errors.problem import ProblemView
 from pipelex.providers.typesafe.typesafe_exceptions import TypesafeImageUnsupportedError
 from pipelex.providers.typesafe.typesafe_judgment_worker import TypesafeJudgmentWorker
 from pipelex.providers.typesafe.typesafe_translation import (
@@ -33,6 +38,8 @@ from pipelex.providers.typesafe.typesafe_translation import (
 )
 from pipelex.reporting.reporting_protocol import ReportingNoOp
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
+from pipelex.tools.misc.exceptions import RemoteFileSizeBound, RemoteFileTooLargeError
+from pipelex.tools.uri.exceptions import UriContentTooLargeError
 from tests.unit.pipelex.cogt.judgment.cases import described_levels
 from tests.unit.pipelex.providers.typesafe.cases import (
     TypesafeCases,
@@ -207,6 +214,71 @@ class TestTypesafeJudgmentWorker:
         client.system_one.assert_not_called()
         assert delegate.reported == [job]
 
+    async def test_a_file_past_the_per_image_limit_is_refused_as_this_backend_refuses_it(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        """A stored or local image past 16 MiB, sized and never read, is refused by its token and its input, with Jev's limit."""
+        heavy_path = tmp_path / "heavy.png"
+        heavy_path.write_bytes(encode_test_image(width=400, height=300, padding=TYPESAFE_IMAGE_MAX_BYTES))
+        client = mocker.Mock(spec=AsyncTypeSafeClient)
+        worker = TypesafeJudgmentWorker(sdk_instance=cast("AsyncTypeSafeClient", client), inference_model=_model(inputs=["text", "images"]))
+        images: list[PromptImage] = [
+            PromptImageBinary(raw_bytes=encode_test_image(width=400, height=300)),
+            PromptImageUri(uri=str(heavy_path), input_name="photo"),
+        ]
+
+        with pytest.raises(TypesafeImageUnsupportedError) as exc_info:
+            await worker.judge(_job_with_files(text="[Image 1] [Image 2]", images=images))
+
+        refusal = exc_info.value
+        assert refusal.resolve_error_code() == CoreCode.INPUT_TOO_LARGE
+        assert "[Image 2]" in str(refusal)
+        assert "16 MiB" in str(refusal)
+        assert isinstance(refusal.__cause__, UriContentTooLargeError)
+        assert refusal.user_action is not None
+        assert refusal.user_action.kind == UserActionKind.CHANGE_INPUT
+        size = heavy_path.stat().st_size
+        assert refusal.to_problem(view=ProblemView.CALLER).detail == (
+            f"The input 'photo' reaches {size}, past the limit of {TYPESAFE_IMAGE_MAX_BYTES}."
+        )
+        client.system_one.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("limit", "is_translated"),
+        [
+            pytest.param(TYPESAFE_IMAGE_MAX_BYTES, True, id="typesafe_cap"),
+            pytest.param(TYPESAFE_IMAGE_MAX_BYTES // 2, False, id="runtime_fetch_cap"),
+        ],
+    )
+    async def test_a_fetch_past_a_cap_is_refused_by_whichever_cap_stopped_it(self, mocker: MockerFixture, limit: int, is_translated: bool) -> None:
+        """A fetch stopped at Jev's limit is refused in Jev's terms; one the runtime's own, lower cap stopped keeps its advice."""
+        fetch_refusal = RemoteFileTooLargeError("too large", limit=limit, size=limit + 1, bound=RemoteFileSizeBound.DECODED)
+        mocker.patch("pipelex.providers.typesafe.typesafe_judgment_worker.load_prompt_image_bytes", side_effect=fetch_refusal)
+        client = mocker.Mock(spec=AsyncTypeSafeClient)
+        worker = TypesafeJudgmentWorker(sdk_instance=cast("AsyncTypeSafeClient", client), inference_model=_model(inputs=["text", "images"]))
+        images: list[PromptImage] = [PromptImageUri(uri="https://example.com/photo.png", input_name="photo")]
+
+        with pytest.raises((TypesafeImageUnsupportedError, RemoteFileTooLargeError)) as exc_info:
+            await worker.judge(_job_with_files(text="[Image 1]", images=images))
+
+        if is_translated:
+            assert isinstance(exc_info.value, TypesafeImageUnsupportedError)
+            assert "[Image 1]" in str(exc_info.value)
+            assert exc_info.value.__cause__ is fetch_refusal
+        else:
+            assert exc_info.value is fetch_refusal
+        client.system_one.assert_not_called()
+
+    async def test_an_image_whose_base64_does_not_decode_is_refused_as_unreadable(self, mocker: MockerFixture) -> None:
+        client = mocker.Mock(spec=AsyncTypeSafeClient)
+        worker = TypesafeJudgmentWorker(sdk_instance=cast("AsyncTypeSafeClient", client), inference_model=_model(inputs=["text", "images"]))
+
+        with pytest.raises(TypesafeImageUnsupportedError) as exc_info:
+            await worker.judge(_job_with_files(text="[Image 1]", images=[PromptImageBase64(base64_data="abcde")]))
+
+        assert exc_info.value.resolve_error_code() == CoreCode.INPUT_FILE_UNREADABLE
+        assert "[Image 1]" in str(exc_info.value)
+        assert isinstance(exc_info.value.__cause__, binascii.Error)
+        client.system_one.assert_not_called()
+
     async def test_images_stop_being_read_once_they_pass_the_request_limit(self, mocker: MockerFixture) -> None:
         """A prompt holding far more than one request's worth of images has only what passes the limit read, and is refused.
 
@@ -214,14 +286,13 @@ class TestTypesafeJudgmentWorker:
         budget left, so no more than one image past a request's worth is ever held.
         """
         heavy_image = encode_test_image(width=400, height=300, padding=TYPESAFE_REQUEST_MAX_BYTES // 3)
-        nb_images_read: list[int] = []
 
-        def _read_heavy_images(*, prompt_images: list[PromptImage], max_bytes: int | None) -> list[bytes]:
+        def _read_heavy_image(*, prompt_image: PromptImage, max_bytes: int | None) -> bytes:
+            assert isinstance(prompt_image, PromptImageUri)
             assert max_bytes == TYPESAFE_IMAGE_MAX_BYTES, "Each file is read under the per-image limit"
-            nb_images_read.append(len(prompt_images))
-            return [heavy_image for _ in prompt_images]
+            return heavy_image
 
-        loader = mocker.patch("pipelex.providers.typesafe.typesafe_judgment_worker.load_prompt_images_bytes", side_effect=_read_heavy_images)
+        loader = mocker.patch("pipelex.providers.typesafe.typesafe_judgment_worker.load_prompt_image_bytes", side_effect=_read_heavy_image)
         client = mocker.Mock(spec=AsyncTypeSafeClient)
         client.system_one = mocker.AsyncMock(return_value=load_recorded_response(TypesafeCases.USAGE_ONE_QUESTION))
         worker = TypesafeJudgmentWorker(sdk_instance=cast("AsyncTypeSafeClient", client), inference_model=_model(inputs=["text", "images"]))
@@ -232,9 +303,8 @@ class TestTypesafeJudgmentWorker:
         with pytest.raises(TypesafeImageUnsupportedError, match="32 MiB"):
             await worker.judge(_job_with_files(text="Many photos", images=images))
 
-        assert sum(nb_images_read) == 3
-        assert sum(nb_images_read) * len(heavy_image) <= TYPESAFE_REQUEST_MAX_BYTES + TYPESAFE_IMAGE_MAX_BYTES
-        assert loader.await_count == len(nb_images_read)
+        assert loader.await_count == 3
+        assert loader.await_count * len(heavy_image) <= TYPESAFE_REQUEST_MAX_BYTES + TYPESAFE_IMAGE_MAX_BYTES
         client.system_one.assert_not_called()
 
     async def test_one_request_carries_the_whole_job_and_its_usage_is_recorded(self, mocker: MockerFixture) -> None:
