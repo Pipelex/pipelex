@@ -13,19 +13,13 @@ from pipelex.urls import URLs
 class TestPromptDocumentFactory:
     """Tests for PromptDocumentFactory."""
 
-    def test_make_from_uri(self) -> None:
-        """Test creating PromptDocumentUri from a URI string."""
-        result = PromptDocumentFactory.make_prompt_document(uri=URLs.pdf_example_1)
+    @pytest.mark.parametrize("uri", [URLs.pdf_example_1, "/path/to/document.pdf"], ids=["http_url", "local_path"])
+    def test_make_from_uri(self, uri: str) -> None:
+        """Test creating PromptDocumentUri from a URI string, an http URL or a local file path."""
+        result = PromptDocumentFactory.make_prompt_document(uri=uri)
 
         assert isinstance(result, PromptDocumentUri)
-        assert result.uri == URLs.pdf_example_1
-
-    def test_make_from_file_path(self) -> None:
-        """Test creating PromptDocumentUri from a local file path."""
-        result = PromptDocumentFactory.make_prompt_document(uri="/path/to/document.pdf")
-
-        assert isinstance(result, PromptDocumentUri)
-        assert result.uri == "/path/to/document.pdf"
+        assert result.uri == uri
 
     def test_make_from_base64_data(self) -> None:
         """Test creating PromptDocumentBase64 from base64 string."""

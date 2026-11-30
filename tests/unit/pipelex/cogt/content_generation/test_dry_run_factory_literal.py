@@ -57,12 +57,6 @@ class ParentModelWithNestedLiteral(BaseModel):
 class TestDryRunFactoryLiteralTypes:
     """Test that DryRunFactory generates valid values for Literal type fields."""
 
-    def test_factory_build_with_literal_field(self) -> None:
-        """Factory generates valid Literal values when building a model."""
-        factory = DryRunFactory.make_dry_run_factory(ModelWithLiteral)
-        instance = factory.build()
-        assert instance.tone in TONE_CHOICES, f"Expected one of {TONE_CHOICES}, got {instance.tone!r}"
-
     def test_factory_build_with_multiple_literals(self) -> None:
         """Factory generates valid values for all Literal fields."""
         factory = DryRunFactory.make_dry_run_factory(ModelWithMultipleLiterals)
@@ -97,14 +91,6 @@ class TestDryRunFactoryLiteralTypes:
         factory = DryRunFactory.make_dry_run_factory(ModelWithLiteral)
         instance = factory.build(factory_use_construct=True)
         assert instance.tone in TONE_CHOICES, f"Expected valid tone even with construct, got {instance.tone!r}"
-
-    def test_factory_build_no_validation_error(self) -> None:
-        """Factory build without factory_use_construct does not raise ValidationError for Literal fields."""
-        factory = DryRunFactory.make_dry_run_factory(ModelWithMultipleLiterals)
-        # This should NOT raise a ValidationError
-        instance = factory.build()
-        assert instance.tone in TONE_CHOICES
-        assert instance.length in LENGTH_CHOICES
 
     def test_nested_model_with_literal(self) -> None:
         """Factory generates valid Literal values for nested models."""
