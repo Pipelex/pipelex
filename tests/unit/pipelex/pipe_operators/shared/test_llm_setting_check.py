@@ -115,6 +115,36 @@ class TestLLMSettingCheck:
         assert refusal.field_name == field_name
         assert refusal.model_reference == expected_model_reference
 
+    def test_a_model_its_backend_misdeclares_is_located_on_the_step_that_uses_it(self, mocker: MockerFixture) -> None:
+        """A `reasoning_levels` word the provider has no level for is a backend file's fault, reported where a step meets it."""
+        self._patch_deck_overrides(mocker, for_text=None, for_object=None)
+        misdeclared = (
+            "Model 'some-model' declares reasoning_levels ['max'], which this provider has no level for: its levels are ['low']. "
+            "Correct `reasoning_levels` in the model's backend file"
+        )
+        mocker.patch(
+            "pipelex.pipe_operators.shared.llm_setting_check.check_llm_setting_with_served_model",
+            side_effect=LLMSettingRefusedError(misdeclared).with_params(model="some-model", capability="reasoning_levels"),
+        )
+        with pytest.raises(PipeValidationError) as exc_info:
+            refuse_llm_setting_its_model_refuses(
+                pipe_type="PipeLLM",
+                pipe_code="answer_it",
+                domain_code="some_domain",
+                llm_setting=_SETTING,
+                llm_choice=ModelReference.parse("$deep-analysis"),
+                field_name="model",
+                is_structured=False,
+            )
+        refusal = exc_info.value
+        assert str(refusal).startswith(
+            "PipeLLM 'answer_it' generates text with the model setting `$deep-analysis` its `model` names, which the model it resolves to "
+            f"refuses: {misdeclared}. "
+        )
+        assert refusal.pipe_code == "answer_it"
+        assert refusal.field_name == "model"
+        assert refusal.caller_params()["capability"] == "reasoning_levels"
+
     def test_a_setting_the_model_takes_passes(self, mocker: MockerFixture) -> None:
         mocker.patch("pipelex.pipe_operators.shared.llm_setting_check.check_llm_setting_with_served_model", return_value=None)
         refuse_llm_setting_its_model_refuses(

@@ -2,7 +2,7 @@ from collections.abc import Collection
 from enum import StrEnum
 from typing import Final
 
-from pipelex.cogt.exceptions import LLMConfigError
+from pipelex.cogt.exceptions import LLMReasoningLevelsError
 from pipelex.cogt.llm.llm_job_components import ReasoningEffort
 from pipelex.system.exceptions import ConfigValidationError
 
@@ -91,7 +91,7 @@ def check_declared_reasoning_levels(*, accepted_levels: Collection[str] | None, 
         model_desc: The model's description, for the error message.
 
     Raises:
-        LLMConfigError: When the model declares a level its provider has no word for.
+        LLMReasoningLevelsError: When the model declares a level its provider has no word for.
 
     """
     if accepted_levels is None:
@@ -103,7 +103,7 @@ def check_declared_reasoning_levels(*, accepted_levels: Collection[str] | None, 
             f"Model '{model_desc}' declares reasoning_levels {unknown_levels}, which this provider has no level for: "
             f"its levels are {[member.value for member in level_type]}"
         )
-        raise LLMConfigError(msg)
+        raise LLMReasoningLevelsError(msg)
 
 
 def resolve_reasoning_level_str(
@@ -132,7 +132,7 @@ def resolve_reasoning_level_str(
         The level to send, or None when the map disables reasoning for the effort.
 
     Raises:
-        LLMConfigError: When the model declares a level its provider has no word for.
+        LLMReasoningLevelsError: When the model declares a level its provider has no word for.
 
     """
     check_declared_reasoning_levels(accepted_levels=accepted_levels, level_type=level_type, model_desc=model_desc)

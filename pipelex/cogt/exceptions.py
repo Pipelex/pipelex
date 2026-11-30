@@ -260,6 +260,10 @@ class LLMConfigError(CogtError):
     error_category = InferenceErrorCategory.CONFIGURATION
 
 
+class LLMReasoningLevelsError(LLMConfigError):
+    """A model whose `reasoning_levels` names a level its provider has no word for, which its backend file must correct."""
+
+
 class CostRegistryError(CogtError):
     """An accounting invariant of the cost registry that did not hold."""
 

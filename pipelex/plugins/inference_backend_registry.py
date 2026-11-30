@@ -1,10 +1,14 @@
 import importlib.util
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, TypeAlias
 
+from pipelex.cogt.exceptions import InferenceBackendLibraryError
 from pipelex.cogt.inference.inference_worker_abstract import InferenceWorkerAbstract
+from pipelex.cogt.llm.reasoning_config_base import REASONING_LEVEL_SCALE
+from pipelex.cogt.llm.thinking_mode import ThinkingMode
+from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.plugins.exceptions import InferenceBackendNotFoundError
 from pipelex.system.exceptions import MissingDependencyError
 
@@ -93,6 +97,18 @@ def require_sdk(*, spec: str | Sequence[str], extra: str, msg: str, dependency_n
         raise MissingDependencyError(dependency_name or ",".join(missing), extra, msg)
 
 
+@dataclass(frozen=True)
+class ReasoningLevelVocabulary:
+    """The reasoning levels an LLM worker sends a model declaring `reasoning_levels`, and the thinking mode it sends them in.
+
+    A worker reads a model's `reasoning_levels` in one thinking mode only: the OpenAI workers send an effort to a manual
+    model, the Google worker a thinking level to an adaptive one, and a model in any other mode never has its levels read.
+    """
+
+    levels: frozenset[str]
+    thinking_mode: ThinkingMode
+
+
 class InferenceBackendRegistry:
     """Read view over the inference backends contributed by discovered plugins.
 
@@ -106,9 +122,11 @@ class InferenceBackendRegistry:
         self,
         backends: dict[tuple[InferenceFamily, str], MakeWorkerFn],
         llm_request_checks: dict[str, LLMRequestCheck] | None = None,
+        llm_reasoning_levels: dict[str, ReasoningLevelVocabulary] | None = None,
     ):
         self._backends: dict[tuple[InferenceFamily, str], MakeWorkerFn] = dict(backends)
         self._llm_request_checks: dict[str, LLMRequestCheck] = dict(llm_request_checks or {})
+        self._llm_reasoning_levels: dict[str, ReasoningLevelVocabulary] = dict(llm_reasoning_levels or {})
 
     def lookup(self, *, family: InferenceFamily, sdk: str) -> MakeWorkerFn:
         make_worker = self._backends.get((family, sdk))
@@ -120,6 +138,48 @@ class InferenceBackendRegistry:
         """The request check the LLM backend serving `sdk` registered, `None` when it registered none."""
         return self._llm_request_checks.get(sdk)
 
+    def lookup_llm_reasoning_levels(self, *, sdk: str) -> ReasoningLevelVocabulary | None:
+        """The reasoning levels the LLM backend serving `sdk` registered as the ones its worker sends, `None` when it registered none."""
+        return self._llm_reasoning_levels.get(sdk)
+
+    def refuse_unread_reasoning_levels(self, *, model_specs: Iterable["InferenceModelSpec"]) -> None:
+        """Refuse a model whose `reasoning_levels` its sdk's worker would ignore, or could not send.
+
+        A declaration is read only by an LLM worker whose backend registered the levels it sends, and only for a model in
+        the thinking mode that worker sends them in, so one on any other model would be silently ignored, and one naming a
+        level that worker has no word for would fail the first request that clamps to it. A model whose sdk no plugin
+        registered is left to the run, which says its backend is missing.
+
+        Raises:
+            InferenceBackendLibraryError: Naming the model, its backend and its sdk, for the first such model.
+        """
+        for model_spec in model_specs:
+            declared_levels = model_spec.reasoning_levels
+            if declared_levels is None:
+                continue
+            if model_spec.model_type == ModelType.LLM and not self.has(family=InferenceFamily.LLM, sdk=model_spec.sdk):
+                continue
+            model_desc = f"Model '{model_spec.name}' of backend '{model_spec.backend_name}' declares reasoning_levels {list(declared_levels)}"
+            vocabulary = self.lookup_llm_reasoning_levels(sdk=model_spec.sdk) if model_spec.model_type == ModelType.LLM else None
+            ignored_tail = "so the declaration would be ignored: remove it from the model's entry in the backend file"
+            if vocabulary is None:
+                msg = f"{model_desc}, which the worker of its sdk '{model_spec.sdk}' does not read, {ignored_tail}"
+                raise InferenceBackendLibraryError(msg, backend_name=model_spec.backend_name)
+            if model_spec.thinking_mode != vocabulary.thinking_mode:
+                msg = (
+                    f"{model_desc}, which the worker of its sdk '{model_spec.sdk}' reads only for a model with "
+                    f"thinking_mode={vocabulary.thinking_mode}, and this one has thinking_mode={model_spec.thinking_mode}, {ignored_tail}"
+                )
+                raise InferenceBackendLibraryError(msg, backend_name=model_spec.backend_name)
+            unknown_levels = [level for level in declared_levels if level not in vocabulary.levels]
+            if unknown_levels:
+                worker_scale = [level for level in REASONING_LEVEL_SCALE if level in vocabulary.levels]
+                msg = (
+                    f"{model_desc}, which names {unknown_levels}, a level the worker of its sdk '{model_spec.sdk}' has no word for: "
+                    f"its levels are {worker_scale}"
+                )
+                raise InferenceBackendLibraryError(msg, backend_name=model_spec.backend_name)
+
     def has(self, *, family: InferenceFamily, sdk: str) -> bool:
         return (family, sdk) in self._backends
 
@@ -130,7 +190,7 @@ class InferenceBackendRegistry:
         """
         kept = {key: make_worker for key, make_worker in self._backends.items() if key[0] != family}
         kept.update({(family, sdk): make_worker for sdk, make_worker in backends.items()})
-        return InferenceBackendRegistry(kept, llm_request_checks=self._llm_request_checks)
+        return InferenceBackendRegistry(kept, llm_request_checks=self._llm_request_checks, llm_reasoning_levels=self._llm_reasoning_levels)
 
     @property
     def keys(self) -> list[tuple[InferenceFamily, str]]:

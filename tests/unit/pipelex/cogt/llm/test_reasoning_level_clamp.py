@@ -9,7 +9,7 @@ from enum import StrEnum
 
 import pytest
 
-from pipelex.cogt.exceptions import LLMConfigError
+from pipelex.cogt.exceptions import LLMConfigError, LLMReasoningLevelsError
 from pipelex.cogt.llm.llm_job_components import ReasoningEffort
 from pipelex.cogt.llm.reasoning_config_base import REASONING_LEVEL_SCALE, clamp_reasoning_level, resolve_reasoning_level_str
 from pipelex.providers.google.google_config import GoogleThinkingLevel
@@ -95,7 +95,7 @@ class TestResolveReasoningLevelStr:
         assert resolved == "high"
 
     def test_a_declared_level_the_provider_does_not_know_is_refused(self) -> None:
-        with pytest.raises(LLMConfigError, match=r"declares reasoning_levels \['max'\], which this provider has no level for"):
+        with pytest.raises(LLMReasoningLevelsError, match=r"declares reasoning_levels \['max'\], which this provider has no level for"):
             resolve_reasoning_level_str(
                 effort_to_level_map=_IDENTITY_MAP,
                 effort=ReasoningEffort.LOW,

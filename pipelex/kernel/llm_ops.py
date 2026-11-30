@@ -21,7 +21,13 @@ from typing import Any, NamedTuple
 
 from pipelex import log
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
-from pipelex.cogt.exceptions import LLMCapabilityError, LLMSettingRefusedError, ModelChoiceNotFoundError, ModelNotFoundError
+from pipelex.cogt.exceptions import (
+    LLMCapabilityError,
+    LLMReasoningLevelsError,
+    LLMSettingRefusedError,
+    ModelChoiceNotFoundError,
+    ModelNotFoundError,
+)
 from pipelex.cogt.llm.llm_prompt_trace import LLMPromptTrace
 from pipelex.cogt.llm.llm_setting import LLMModelChoice, LLMSetting
 from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
@@ -119,7 +125,8 @@ def check_llm_setting_with_served_model(*, llm_setting: LLMSetting, is_structure
         is_structured: Whether the step generates a structured output rather than text.
 
     Raises:
-        LLMSettingRefusedError: A built-in worker's refusal, naming the model by its deck handle and what it refuses.
+        LLMSettingRefusedError: A built-in worker's refusal, naming the model by its deck handle and what it refuses, or a
+            model whose backend file declares a reasoning level its provider has no word for.
         LLMCapabilityError: An external plugin's refusal, as the plugin raised it.
 
     """
@@ -145,6 +152,11 @@ def check_llm_setting_with_served_model(*, llm_setting: LLMSetting, is_structure
                 GenAISpanAttr.RESPONSE_MODEL: inference_model.model_id,
             },
         )
+    except LLMReasoningLevelsError as misdeclared:
+        # The model's backend file names a reasoning level its provider has no word for: the step's setting is not at
+        # fault, but the step cannot run on the model, so it is refused as the model's, by its handle, with the remedy.
+        msg = f"{str(misdeclared).replace(inference_model.desc, inference_model.name)}. Correct `reasoning_levels` in the model's backend file"
+        raise LLMSettingRefusedError(msg).with_params(model=inference_model.name, capability="reasoning_levels") from misdeclared
     except LLMCapabilityError as refusal:
         if registered_check and not registered_check.is_builtin:
             # An external plugin's text may carry what it keeps private: it rides only the operator's diagnostics

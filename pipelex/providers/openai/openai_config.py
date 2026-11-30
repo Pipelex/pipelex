@@ -29,6 +29,10 @@ class OpenAIReasoningLevel(StrEnum):
     MAX = "max"
 
 
+# The reasoning efforts the OpenAI workers send, which a model's `reasoning_levels` may name
+OPENAI_REASONING_LEVELS: frozenset[str] = frozenset(level.value for level in OpenAIReasoningLevel)
+
+
 class OpenAIConfig(ConfigModel):
     effort_to_level_map: EffortToLevelMap
     # The reasoning efforts a model is taken to accept when its spec declares no reasoning_levels
@@ -51,7 +55,7 @@ class OpenAIConfig(ConfigModel):
         """Refuse a model whose `reasoning_levels` names a level OpenAI has no reasoning effort for, whatever the request's effort.
 
         Raises:
-            LLMConfigError: When the model declares a level OpenAI has no reasoning effort for.
+            LLMReasoningLevelsError: When the model declares a level OpenAI has no reasoning effort for.
 
         """
         check_declared_reasoning_levels(
@@ -68,7 +72,7 @@ class OpenAIConfig(ConfigModel):
             The OpenAI effort value, or None if reasoning is disabled.
 
         Raises:
-            LLMConfigError: When the model declares a level OpenAI has no reasoning effort for.
+            LLMReasoningLevelsError: When the model declares a level OpenAI has no reasoning effort for.
 
         """
         level_str = resolve_reasoning_level_str(

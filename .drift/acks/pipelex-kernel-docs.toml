@@ -1,8 +1,8 @@
 contract = "pipelex-kernel-docs"
-digest = "sha256:6d52e79724f0dc8d4a8349e5ad33a412c21147070f6ea9beac0c9e3be89eca9e"
-reviewed_by = "Louis Choquel"
-reviewed_at = "2026-11-25T17:33:17Z"
-rationale = "real-catch: PipelexKernel.make takes max_declared_item_count, validated against max_declared_item_count_ceiling and carried on RunMetadata; pipelex-kernel.md now says so beside request_id"
+digest = "sha256:c24aee7c39d1f448b444aa359ae45ce5561a9986b6f4b4b4adb38acbbcb565fa"
+reviewed_by = "Claude (Opus 5.5)"
+reviewed_at = "2026-11-30T19:15:16Z"
+rationale = "real-catch: check_llm_setting_with_served_model now turns a misdeclared reasoning_levels word into an LLMSettingRefusedError naming the model by its handle; pipelex-kernel.md now says so beside the external-plugin refusal"
 
 [trigger_files]
 "pipelex/kernel/__init__.py" = "blob:c4f1b0fe2ccc17db9110733f71b612f4ac1ba4ce"
@@ -19,7 +19,7 @@ rationale = "real-catch: PipelexKernel.make takes max_declared_item_count, valid
 "pipelex/kernel/img_gen_results.py" = "blob:46b4ca11c70d906ae6d58ce66461f9b3414f1bfa"
 "pipelex/kernel/judgment_ops.py" = "blob:edb81f9748748d537381a3e39e81463c1213db42"
 "pipelex/kernel/judgment_results.py" = "blob:4dbbcb204309265999de59a179f4420a0f83be93"
-"pipelex/kernel/llm_ops.py" = "blob:25e51845370f0de5a9a9e76da9bc0938445b9a7d"
+"pipelex/kernel/llm_ops.py" = "blob:678695ed685de8f52d273fc78a1fb23fcf386883"
 "pipelex/kernel/llm_prompt_content.py" = "blob:b2843a9a27842d8a04365f259f2166f45956e368"
 "pipelex/kernel/llm_results.py" = "blob:d6bafd1a25cfb0345334b388d118ff7ba9741460"
 "pipelex/kernel/memory_ops.py" = "blob:7fbbfaaec99f9712d8e215520cb02e26aad3fb40"

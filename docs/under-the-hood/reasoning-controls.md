@@ -365,7 +365,7 @@ default_reasoning_levels = ["none", "minimal", "low", "medium", "high", "xhigh"]
 default_reasoning_levels = ["minimal", "low", "medium", "high"]
 ```
 
-The clamping applies where a level is sent: the OpenAI Responses and Chat Completions workers, which also serve Azure OpenAI, Portkey and the other OpenAI-compatible backends, and the Google worker in adaptive mode. A Gemini model in manual mode thinks on a budget, which its `min_thinking_budget` and `max_thinking_budget` bound instead. On the `google` SDK, effort `none` is never a level: it turns thinking off, and a model listing `thinking_cannot_be_disabled` still refuses it. The Anthropic and Mistral workers do not read `reasoning_levels`.
+The clamping applies where a level is sent: the OpenAI Responses and Chat Completions workers, which also serve Azure OpenAI, Portkey and the other OpenAI-compatible backends, and the Google worker in adaptive mode. A Gemini model in manual mode thinks on a budget, which its `min_thinking_budget` and `max_thinking_budget` bound instead. On the `google` SDK, effort `none` is never a level: it turns thinking off, and a model listing `thinking_cannot_be_disabled` still refuses it. The Anthropic and Mistral workers do not read `reasoning_levels`. Each worker that does registers the levels it sends and the thinking mode it sends them in, and the boot refuses a model whose declaration would be ignored or could not be sent: one whose SDK's worker does not read the levels, one in another thinking mode, such as a manual Gemini model, and one naming a level its provider has no word for.
 
 ---
 
@@ -491,7 +491,7 @@ All reasoning-related errors use `LLMCapabilityError` (`pipelex/cogt/exceptions.
 | Any reasoning param on Bedrock (aiobotocore) models | "does not support reasoning parameters" |
 | A manual budget that `max_tokens` cannot hold beside the answer reserve, under the model's `min_thinking_budget` | "cannot think within max_tokens" |
 | `NONE` effort on a Gemini model that lists `thinking_cannot_be_disabled` | "cannot turn thinking off" |
-| A `reasoning_levels` word the model's provider has no level for | `LLMConfigError`: "which this provider has no level for" |
+| A `reasoning_levels` declaration its worker would ignore or could not send | The boot fails with the inference backend library's refusal, naming the model, its backend and its SDK |
 | A reasoning setting on a Mistral structured output whose structure method is not `instructor/mistral_tools` | "cannot reason on a structured output" |
 | Both `reasoning_effort` and `reasoning_budget` set | `ValueError` / `LLMSettingValueError` (mutual exclusivity) |
 

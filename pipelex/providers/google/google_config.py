@@ -28,6 +28,10 @@ class GoogleThinkingLevel(StrEnum):
     XHIGH = "xhigh"
 
 
+# The thinking levels the Google worker sends, which a model's `reasoning_levels` may name
+GOOGLE_THINKING_LEVELS: frozenset[str] = frozenset(level.value for level in GoogleThinkingLevel)
+
+
 class GoogleConfig(ConfigModel):
     effort_to_level_map: EffortToLevelMap
     # The thinking levels a model is taken to accept when its spec declares no reasoning_levels
@@ -50,7 +54,7 @@ class GoogleConfig(ConfigModel):
         """Refuse a model whose `reasoning_levels` names a level Gemini has no thinking level for, whatever the request's effort.
 
         Raises:
-            LLMConfigError: When the model declares a level Gemini has no thinking level for.
+            LLMReasoningLevelsError: When the model declares a level Gemini has no thinking level for.
 
         """
         check_declared_reasoning_levels(
@@ -67,7 +71,7 @@ class GoogleConfig(ConfigModel):
             The Google ThinkingLevel enum, or None if reasoning is disabled.
 
         Raises:
-            LLMConfigError: When the model declares a level Gemini has no thinking level for.
+            LLMReasoningLevelsError: When the model declares a level Gemini has no thinking level for.
 
         """
         from google.genai import types as genai_types  # ruff: ignore[import-outside-top-level]
