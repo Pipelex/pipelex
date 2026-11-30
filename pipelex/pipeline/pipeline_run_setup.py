@@ -205,7 +205,10 @@ async def pipeline_run_setup(
         The office templates the host binds, for this run, to the template roles its ``PipeDocGen`` steps name, each
         as ``{role_key, format, sha256}``, or ``None`` for none. Validated at the top of this function; each bound file
         is checked against every step naming its role before any step starts, and the run carries the bindings and the
-        verdicts on its ``RunMetadata``. See :mod:`pipelex.system.template_bindings`.
+        verdicts on its ``RunMetadata``. See :mod:`pipelex.system.template_bindings`. They are the host's own input:
+        a bound file is read through the method file store, whose local index serves a file by its hash whichever
+        library of this process holds it, so a host passing on bindings a caller chose holds each hash to that
+        caller's own files first, as the API server does (``require_bound_templates_held``).
     pipeline_run_id:
         Pre-generated pipeline run ID. If provided, this ID is used instead of
         generating a new one. Use this when the run record has already been created

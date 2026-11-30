@@ -323,9 +323,22 @@ class TestPipeDocGenSheetRangeBlueprint:
                 "'template_role' and 'template_input' both name a template chosen at run time",
             ),
             ({"format": "docx", "template_role": "   "}, "and it is blank"),
+            ({"format": "docx", "template_role": "letter\nhead"}, "holds a control character"),
+            ({"format": "docx", "template_role": "letter\u200bhead"}, "holds a control character"),
+            ({"format": "docx", "template_role": "r" * 129}, "is longer than 128 characters"),
             ({"format": "xlsx", "template_role": "ledger", "table_fill": "append"}, "fills the Tables of a template file, and this step has none"),
         ],
-        ids=["pdf", "pdf-with-file", "pptx-without-fallback", "beside-template-input", "blank", "fill-without-a-file"],
+        ids=[
+            "pdf",
+            "pdf-with-file",
+            "pptx-without-fallback",
+            "beside-template-input",
+            "blank",
+            "newline",
+            "zero-width-space",
+            "too-long",
+            "fill-without-a-file",
+        ],
     )
     def test_refused_template_roles(self, overrides: dict[str, Any], expected_message: str) -> None:
         with pytest.raises(ValidationError, match=re.escape(expected_message)):

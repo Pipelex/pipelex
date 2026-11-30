@@ -569,11 +569,12 @@ paths:
                     their fold, Unicode NFKC, then case folded, then trimmed), the file''s format (`docx`, `xlsx` or `pptx`),
                     and the SHA-256 of its bytes, 64 lowercase hexadecimal digits. The runner reads each file through its
                     method file store by that hash, under the run''s `read_scope`, so the host puts the file among the scope''s
-                    blobs first. Before any step starts, each bound file is checked against every step naming its role with
-                    the step''s engine''s template checker: a step prints on a file that fits, and on its own `template_file`
-                    or its auto-layout otherwise, with a warning, never failing the run. At most one file per role and format,
-                    and at most 64 bindings; any other value is a 422 `request.invalid` naming this field. Omit it and every
-                    step naming a role prints on its fallback.'
+                    blobs first: a hash the scope''s blobs do not hold is a 422 `request.blobs_missing` listing it. Before
+                    any step starts, each bound file is checked against every step naming its role with the step''s engine''s
+                    template checker: a step prints on a file that fits, and on its own `template_file` or its auto-layout
+                    otherwise, with a warning, never failing the run. At most one file per role and format, and at most 64
+                    bindings; any other value is a 422 `request.invalid` naming this field. Omit it and every step naming
+                    a role prints on its fallback.'
               additionalProperties: true
               type: object
               title: PipelexApiExecuteRequest
@@ -1078,11 +1079,12 @@ paths:
                     their fold, Unicode NFKC, then case folded, then trimmed), the file''s format (`docx`, `xlsx` or `pptx`),
                     and the SHA-256 of its bytes, 64 lowercase hexadecimal digits. The runner reads each file through its
                     method file store by that hash, under the run''s `read_scope`, so the host puts the file among the scope''s
-                    blobs first. Before any step starts, each bound file is checked against every step naming its role with
-                    the step''s engine''s template checker: a step prints on a file that fits, and on its own `template_file`
-                    or its auto-layout otherwise, with a warning, never failing the run. At most one file per role and format,
-                    and at most 64 bindings; any other value is a 422 `request.invalid` naming this field. Omit it and every
-                    step naming a role prints on its fallback.'
+                    blobs first: a hash the scope''s blobs do not hold is a 422 `request.blobs_missing` listing it. Before
+                    any step starts, each bound file is checked against every step naming its role with the step''s engine''s
+                    template checker: a step prints on a file that fits, and on its own `template_file` or its auto-layout
+                    otherwise, with a warning, never failing the run. At most one file per role and format, and at most 64
+                    bindings; any other value is a 422 `request.invalid` naming this field. Omit it and every step naming
+                    a role prints on its fallback.'
               additionalProperties: true
               type: object
               title: PipelexApiStartRequest

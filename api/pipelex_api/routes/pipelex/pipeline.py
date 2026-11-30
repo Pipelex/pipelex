@@ -99,6 +99,7 @@ if TYPE_CHECKING:
     from pipelex.pipeline.validation_report import PipelexValidationReport
     from pipelex.plugins.orchestrator_registry import OrchestratorProtocol
     from pipelex.runtime_bridge.payloads import PipelexPipeRunOutput
+    from pipelex.system.template_bindings import TemplateBinding
 
     from pipelex_api.security import RequestUser
 
@@ -214,6 +215,30 @@ def resolve_blob_scope(request: Request, *, read_scope: str | None) -> str:
     `single-tenant`.
     """
     return bound_read_scope(request, requested=read_scope) or get_request_user_id(request)
+
+
+async def require_bound_templates_held(*, blob_scope: str, template_bindings: list[TemplateBinding] | None) -> None:
+    """Refuse a binding whose file the run's blob scope does not hold, before anything reads a bound file.
+
+    A bound file is read through the method file store, whose local index serves a file by its hash whichever library of
+    this process holds it, across tenants. Holding a binding to the caller's own blobs closes that: the bytes are named by
+    their hash, so bytes this process holds of a hash the caller's scope holds are the caller's own. The refusal is the one
+    a hash entry of a method tree gets (`pipelex_api.method_tree_request`), so the host uploads the file and sends the
+    request again.
+
+    Raises:
+        RunnerRequestError: A 422 `request.blobs_missing` naming the field `template_bindings` and listing the hashes.
+    """
+    if not template_bindings:
+        return
+    stored_sizes = await RunnerBlobStore.make_for_scope(scope=blob_scope).stored_sizes(sha256s={binding.sha256 for binding in template_bindings})
+    missing = sorted(sha256 for sha256, size in stored_sizes.items() if size is None)
+    if missing:
+        msg = (
+            f"The request binds templates by hash whose bytes this runner does not hold: {', '.join(missing)}. "
+            "Upload them (POST /v1/blobs/missing, then PUT /v1/blobs/{sha256}) and send the request again."
+        )
+        raise RunnerRequestError(msg, field="template_bindings").with_error_code(CoreCode.REQUEST_BLOBS_MISSING).with_params(missing_blobs=missing)
 
 
 class _RunScopes(NamedTuple):
@@ -1051,6 +1076,8 @@ async def execute(request: Request) -> JSONResponse:
     ensure_caller_webhooks_signable(caller_urls=caller_webhook_urls(callback_urls=extras.callback_urls))
     scopes = _resolve_run_scopes(request, extras=extras)
     blob_scope = resolve_blob_scope(request, read_scope=scopes.read_scope)
+    # A binding names a file by hash: one the caller's own blobs do not hold is refused before the method is fetched.
+    await require_bound_templates_held(blob_scope=blob_scope, template_bindings=extras.template_bindings)
     async with _run_source(run_request=run_request, body=body, blob_scope=blob_scope) as source:
         runner = ApiRunner(
             user_id=get_request_user_id(request),
@@ -1157,6 +1184,8 @@ async def start(
     ensure_completion_target_configured()
     scopes = _resolve_run_scopes(request, extras=extras)
     blob_scope = resolve_blob_scope(request, read_scope=scopes.read_scope)
+    # A binding names a file by hash: one the caller's own blobs do not hold is refused before the method is fetched.
+    await require_bound_templates_held(blob_scope=blob_scope, template_bindings=extras.template_bindings)
     # The run source is written out only for the synchronous setup phase: `start` builds the
     # PipeJob before it enqueues, its crate naming each method tree by digest, so the temp dir (a
     # tree's, sent or fetched) is no longer needed once `start` returns — cleanup on context

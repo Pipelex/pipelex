@@ -42,6 +42,11 @@ TEMPLATE_ROLE_KEY_MAX_LENGTH = 128
 TEMPLATE_BINDINGS_MAX_ENTRIES = 64
 
 
+def holds_control_character(*, text: str) -> bool:
+    """Whether `text` holds a character of Unicode category C (a control, format or unassigned character), which no role holds."""
+    return any(unicodedata.category(character).startswith("C") for character in text)
+
+
 def fold_template_role(*, role: str) -> str:
     """The form two template roles are compared by: Unicode NFKC, then case folded, then trimmed of surrounding blanks.
 
@@ -77,7 +82,7 @@ class TemplateBinding(BaseModel):
     @classmethod
     def _validate_role_key(cls, value: str) -> str:
         # The key is quoted into log lines and the step's execution data, so a control character could forge a line.
-        if any(unicodedata.category(character).startswith("C") for character in value):
+        if holds_control_character(text=value):
             msg = "A template binding's role_key holds a control character: a role is a short name, such as 'letterhead'."
             raise ValueError(msg)
         if not fold_template_role(role=value):

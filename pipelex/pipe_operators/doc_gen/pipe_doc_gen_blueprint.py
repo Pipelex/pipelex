@@ -13,7 +13,7 @@ from pipelex.core.method_trees.file_references import BundleFileOrigin, bundle_f
 from pipelex.core.pipes.exceptions import PipeVariableMultiplicityError
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
 from pipelex.pipe_machinery.pipe_blueprint import PipeBlueprint
-from pipelex.system.template_bindings import fold_template_role
+from pipelex.system.template_bindings import TEMPLATE_ROLE_KEY_MAX_LENGTH, fold_template_role, holds_control_character
 from pipelex.tools.jinja2.exceptions import Jinja2TemplateSyntaxError
 from pipelex.tools.jinja2.jinja2_parsing import are_authored_templates_trusted, check_jinja2_parsing
 from pipelex.tools.jinja2.jinja2_required_variables import detect_jinja2_required_variables
@@ -210,6 +210,17 @@ class PipeDocGenBlueprint(PipeBlueprint):
             return
         if not fold_template_role(role=template_role):
             msg = "PipeDocGen's 'template_role' names the role of the template the step prints on, such as 'letterhead', and it is blank."
+            raise ValueError(msg)
+        # A binding's role key holds neither a control character nor more than its maximum, so a role holding either could
+        # never be bound, and would fall back on every run without a word.
+        if holds_control_character(text=template_role):
+            msg = "PipeDocGen's 'template_role' holds a control character: a role is a short name, such as 'letterhead'."
+            raise ValueError(msg)
+        if len(template_role) > TEMPLATE_ROLE_KEY_MAX_LENGTH:
+            msg = (
+                f"PipeDocGen's 'template_role' is longer than {TEMPLATE_ROLE_KEY_MAX_LENGTH} characters: "
+                "a role is a short name, such as 'letterhead'."
+            )
             raise ValueError(msg)
         if self.format.is_template_html:
             msg = (
