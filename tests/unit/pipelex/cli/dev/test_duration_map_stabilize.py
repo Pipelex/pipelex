@@ -23,14 +23,17 @@ class TestDurationMapStabilize:
             pytest.param(0.001, 0.02, 0.001, id="absolute-floor"),
             # On a 10s test a 1s swing is within tolerance, which the absolute floor alone would reject.
             pytest.param(10.0, 11.0, 10.0, id="relative-term"),
-            # Otherwise an in-tolerance entry keeps its long float forever and the file never converges.
-            pytest.param(0.0726180839992594, 0.0726180839992594, 0.0726, id="unrounded-recorded"),
         ],
     )
     def test_a_recorded_value_is_kept_only_while_the_measurement_stays_within_tolerance(
         self, recorded: float, measured: float, expected: float
     ) -> None:
         assert stabilize(previous={"a.py::t": recorded}, current={"a.py::t": measured}) == {"a.py::t": expected}
+
+    def test_an_unrounded_recorded_value_is_rewritten_onto_the_rounded_grid(self) -> None:
+        """Otherwise an in-tolerance entry keeps its long float forever and the file never converges."""
+        stabilized = stabilize(previous={"a.py::t": 0.0726180839992594}, current={"a.py::t": 0.0726180839992594})
+        assert stabilized == {"a.py::t": 0.0726}
 
     def test_new_entries_are_taken_at_their_rounded_measurement(self) -> None:
         stabilized = stabilize(previous={}, current={"a.py::t": 1.23456789})

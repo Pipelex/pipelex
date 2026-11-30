@@ -99,6 +99,8 @@ class TestAgentBundleFileReads:
         [
             # Not UTF-8 text: located at the first byte that does not decode.
             (b'domain = "caf\xe9"\n', 1, 14),
+            # Not UTF-8 from its very first byte, a UTF-16 byte-order mark: located at line 1, column 1.
+            (b"\xff\xfe domain = 'x'\n", 1, 1),
             # UTF-8 text that is not TOML.
             (b'domain = "greetings"\nmain_pipe =\n', 2, 12),
         ],
