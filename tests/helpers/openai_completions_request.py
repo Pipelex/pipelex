@@ -18,7 +18,7 @@ from openai.types.chat.chat_completion_message_tool_call import Function
 from pipelex.cogt.llm.structured_output import StructureMethod
 from pipelex.providers.openai.openai_completions_factory import OpenAICompletionsFactory
 from pipelex.providers.openai.openai_completions_llm_worker import OpenAICompletionsLLMWorker
-from pipelex.providers.openai.openai_config import OpenAIConfig
+from pipelex.providers.openai.openai_config import OpenAIConfig, OpenAIReasoningLevel
 
 if TYPE_CHECKING:
     from unittest.mock import AsyncMock
@@ -73,6 +73,7 @@ def make_worker(
     worker = object.__new__(OpenAICompletionsLLMWorker)
     model = mocker.MagicMock()
     model.desc = "test-model-desc"
+    model.reasoning_levels = None
     model.model_id = "test-model"
     model.name = "test-model"
     model.thinking_mode = thinking_mode
@@ -84,7 +85,17 @@ def make_worker(
     worker.instructor_for_objects = from_openai(client=sdk_client, mode=StructureMethod.INSTRUCTOR_OPENAI_TOOLS.as_instructor_mode())
 
     config = mocker.MagicMock()
-    config.inference.llm.openai = OpenAIConfig(effort_to_level_map=OPENAI_LEVEL_MAP)
+    config.inference.llm.openai = OpenAIConfig(
+        effort_to_level_map=OPENAI_LEVEL_MAP,
+        default_reasoning_levels=[
+            OpenAIReasoningLevel.NONE,
+            OpenAIReasoningLevel.MINIMAL,
+            OpenAIReasoningLevel.LOW,
+            OpenAIReasoningLevel.MEDIUM,
+            OpenAIReasoningLevel.HIGH,
+            OpenAIReasoningLevel.XHIGH,
+        ],
+    )
     mocker.patch("pipelex.providers.openai.openai_completions_llm_worker.get_config", return_value=config)
     return worker, create
 

@@ -122,7 +122,7 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
             effort = job_params.reasoning_effort
             match thinking_mode:
                 case ThinkingMode.MANUAL:
-                    openai_effort = get_config().inference.llm.openai.get_reasoning_level(effort=effort)
+                    openai_effort = get_config().inference.llm.openai.get_reasoning_level(effort=effort, inference_model=inference_model)
                     if openai_effort is None:
                         return None
                     return Reasoning(effort=openai_effort)

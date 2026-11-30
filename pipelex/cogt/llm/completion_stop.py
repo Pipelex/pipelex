@@ -116,8 +116,10 @@ BEDROCK_CONVERSE_STOP_REASONS: Mapping[str, CompletionStopOutcome] = MappingProx
 )
 
 # `google.genai.types.FinishReason`. Every safety, recitation, blocklist, privacy and language stop is a filter,
-# the image ones included; the unspecified, other, tool-call and no-image values say nothing about the text, so
-# it is returned as before, as a gateway in strict mode also maps them to `stop`.
+# the image ones included, and so are an escalation rule's, Model Armor's and the block of an account limited for
+# Prohibited Use Policy violations; the unspecified, other, tool-call, malformed-response, missing-thought-signature
+# and no-image values say nothing about the text, so it is returned as before, as a gateway in strict mode also maps
+# them to `stop`. `CONTINUATION` stops at the per-request token limit with the answer unfinished, so it is a cut.
 GEMINI_FINISH_REASONS: Mapping[str, CompletionStopOutcome] = MappingProxyType(
     {
         "STOP": _NORMAL,
@@ -125,9 +127,16 @@ GEMINI_FINISH_REASONS: Mapping[str, CompletionStopOutcome] = MappingProxyType(
         "OTHER": _NORMAL,
         "MALFORMED_FUNCTION_CALL": _NORMAL,
         "UNEXPECTED_TOOL_CALL": _NORMAL,
+        "TOO_MANY_TOOL_CALLS": _NORMAL,
+        "MALFORMED_RESPONSE": _NORMAL,
+        "MISSING_THOUGHT_SIGNATURE": _NORMAL,
         "NO_IMAGE": _NORMAL,
         "IMAGE_OTHER": _NORMAL,
         "MAX_TOKENS": _TRUNCATED,
+        "CONTINUATION": _TRUNCATED,
+        "ESCALATION": _REFUSED,
+        "MODEL_ARMOR": _REFUSED,
+        "PUP_LIMITED_DISABLED": _REFUSED,
         "SAFETY": _REFUSED,
         "RECITATION": _REFUSED,
         "LANGUAGE": _REFUSED,

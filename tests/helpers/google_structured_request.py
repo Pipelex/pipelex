@@ -15,7 +15,7 @@ from google.genai import types as genai_types
 from instructor import from_genai
 
 from pipelex.cogt.llm.structured_output import StructureMethod
-from pipelex.providers.google.google_config import GoogleConfig
+from pipelex.providers.google.google_config import GoogleConfig, GoogleThinkingLevel
 from pipelex.providers.google.google_llm_worker import GoogleLLMWorker
 from tests.helpers.instructor_test_utils import DummySchema
 
@@ -86,6 +86,7 @@ def make_structured_worker(
     worker = object.__new__(GoogleLLMWorker)
     mock_model = mocker.MagicMock()
     mock_model.desc = "test-model-desc"
+    mock_model.reasoning_levels = None
     mock_model.model_id = "gemini-pro"
     mock_model.name = "gemini-pro"
     mock_model.thinking_mode = thinking_mode
@@ -97,7 +98,10 @@ def make_structured_worker(
     worker.instructor_for_objects = from_genai(client=client, mode=structure_method.as_instructor_mode(), use_async=True)
 
     config = mocker.MagicMock()
-    config.inference.llm.google = GoogleConfig(effort_to_level_map=GOOGLE_LEVEL_MAP)
+    config.inference.llm.google = GoogleConfig(
+        effort_to_level_map=GOOGLE_LEVEL_MAP,
+        default_reasoning_levels=[GoogleThinkingLevel.MINIMAL, GoogleThinkingLevel.LOW, GoogleThinkingLevel.MEDIUM, GoogleThinkingLevel.HIGH],
+    )
     config.inference.llm.get_reasoning_budget = mocker.MagicMock(side_effect=gemini_budget)
     mocker.patch("pipelex.providers.google.google_llm_worker.get_config", return_value=config)
     return worker

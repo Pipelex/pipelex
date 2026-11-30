@@ -2,6 +2,7 @@ import asyncio
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import httpx
+import httpx2
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from google.genai.client import Client as GoogleGenAiClient
@@ -39,8 +40,9 @@ if TYPE_CHECKING:
 
 
 # The Google GenAI SDK's own errors, a call the API refused or that failed in transport: caught as they are,
-# and told apart from a failure to parse the model's answer when one of them ends instructor's loop.
-_SDK_ERRORS = (genai_errors.ServerError, genai_errors.ClientError, httpx.TransportError)
+# and told apart from a failure to parse the model's answer when one of them ends instructor's loop. The SDK sends
+# through httpx2 by default and through httpx when given an httpx client, so a transport failure is either one's.
+_SDK_ERRORS = (genai_errors.ServerError, genai_errors.ClientError, httpx.TransportError, httpx2.TransportError)
 
 
 class GoogleLLMWorker(LLMWorkerAbstract):
@@ -155,7 +157,7 @@ class GoogleLLMWorker(LLMWorkerAbstract):
         """Build thinking config when reasoning_effort is specified."""
         match inference_model.thinking_mode:
             case ThinkingMode.MANUAL:
-                google_level = get_config().inference.llm.google.get_reasoning_level(effort=effort)
+                google_level = get_config().inference.llm.google.get_reasoning_level(effort=effort, inference_model=inference_model)
                 if google_level is None:
                     return cls._thinking_off_config(inference_model=inference_model)
                 budget = get_config().inference.llm.get_reasoning_budget(
@@ -171,7 +173,7 @@ class GoogleLLMWorker(LLMWorkerAbstract):
                 )
                 return genai_types.ThinkingConfig(thinking_budget=budget)
             case ThinkingMode.ADAPTIVE:
-                thinking_level = get_config().inference.llm.google.get_reasoning_level(effort=effort)
+                thinking_level = get_config().inference.llm.google.get_reasoning_level(effort=effort, inference_model=inference_model)
                 if thinking_level is None:
                     return cls._thinking_off_config(inference_model=inference_model)
                 return genai_types.ThinkingConfig(thinking_level=thinking_level)

@@ -7,7 +7,7 @@ from google import genai
 from google.genai import types as genai_types
 
 from pipelex.cogt.exceptions import LLMCompletionError, LLMCompletionRefusedError, LLMCompletionTruncatedError
-from pipelex.providers.google.google_config import GoogleConfig
+from pipelex.providers.google.google_config import GoogleConfig, GoogleThinkingLevel
 from pipelex.providers.google.google_llm_worker import GoogleLLMWorker
 from tests.helpers.completion_stop import STOP_TEST_PARTIAL_TEXT, STOP_TEST_PIPE_CODE, make_text_llm_job
 from tests.helpers.google_structured_request import GOOGLE_LEVEL_MAP
@@ -40,6 +40,7 @@ def _text_worker(mocker: MockerFixture, *, response: genai_types.GenerateContent
     worker = object.__new__(GoogleLLMWorker)
     model = mocker.MagicMock()
     model.desc = "test-model-desc"
+    model.reasoning_levels = None
     model.model_id = "gemini-pro"
     model.name = "gemini-pro"
     model.thinking_mode = None
@@ -48,7 +49,10 @@ def _text_worker(mocker: MockerFixture, *, response: genai_types.GenerateContent
     worker.genai_async_client = client.aio
 
     config = mocker.MagicMock()
-    config.inference.llm.google = GoogleConfig(effort_to_level_map=GOOGLE_LEVEL_MAP)
+    config.inference.llm.google = GoogleConfig(
+        effort_to_level_map=GOOGLE_LEVEL_MAP,
+        default_reasoning_levels=[GoogleThinkingLevel.MINIMAL, GoogleThinkingLevel.LOW, GoogleThinkingLevel.MEDIUM, GoogleThinkingLevel.HIGH],
+    )
     mocker.patch("pipelex.providers.google.google_llm_worker.get_config", return_value=config)
     return worker
 

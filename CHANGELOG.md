@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **`reasoning_levels`, the reasoning levels a model accepts**: a model in a backend file may declare, as the valued constraint `reasoning_levels = ["low", "medium", "high"]`, the levels its provider accepts on the scale `none` to `max`, and the Google worker in adaptive mode and the OpenAI Responses and Chat Completions workers then send the nearest accepted level instead of one the provider refuses, up for a level below the lowest and down for one above the highest. A model declaring none is held to its provider's new `default_reasoning_levels` in `pipelex.toml`, so its requests are unchanged.
+- **Gemini thinking level `xhigh` and OpenAI reasoning effort `max`**: efforts `xhigh` and `max` now map to Gemini's `xhigh` thinking level, and effort `max` to OpenAI's `max`, sent to a model that declares the level in its `reasoning_levels` and brought down to `high` on Gemini, or `xhigh` on OpenAI, for any other.
+
+### Changed
+
+- **`google-genai` 3.3 or later**: the `google-genai` extra requires a release whose thinking levels include `xhigh`. The client is pinned to the Gemini API's `v1beta`, which serves the `-latest` aliases and the preview models, and a transport failure of `httpx2`, the HTTP client the SDK now sends through, is classified like an `httpx` one; Gemini's newer finish reasons are read as a cut answer (`CONTINUATION`), a refusal (`ESCALATION`, `MODEL_ARMOR`, `PUP_LIMITED_DISABLED`) or a normal stop.
+
+### Fixed
+
+- **A Gemini image reports its own size**: an image generated on the `google` SDK carries the width and height read from the returned file rather than the grid cell its request named, and the grid's 1K banner cells are now the sizes Gemini returns, 512x2064 for 1:4, 2064x512 for 4:1, 352x2928 for 1:8 and 2928x352 for 8:1, which an exact size names to get them.
+
 ## [v0.123.1] - 2026-11-30
 
 ### Added

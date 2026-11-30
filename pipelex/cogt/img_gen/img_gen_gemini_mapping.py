@@ -31,6 +31,9 @@ AspectRatioToDimensions = dict[GeminiAspectRatioType, tuple[int, int]]
 class ResolvedGeminiImageConfig(NamedTuple):
     """Wire-ready Google `image_config` values plus the grid dimensions they map to.
 
+    The grid dimensions are what the request asks for; the image Gemini returns may measure otherwise, so a
+    worker reports the size it reads from the image.
+
     An `image_size` of None means the parameter must be omitted on the wire so the
     provider applies its own default (the 1K class) — never send a made-up value.
     """
@@ -68,18 +71,21 @@ class ImgGenGeminiMapping:
     # Gemini 3 generation grid — shared by gemini_3_pro (1K/2K/4K, standard ratios only,
     # gated by GEMINI_3_PRO_ASPECT_RATIOS), gemini_3_flash (1K/2K/4K, all ratios) and
     # gemini_3_flash_lite (1K only, all ratios). Rows follow Google's published table order.
+    # The four 1K banner cells are the sizes the API returns, measured on gemini-3.1-flash-image
+    # and gemini-nano-banana-2.1 on 2026-11-30, where the published table gives 512x2048 and 384x3072.
+    # The grid chooses the cell an exact size asks for; the size a worker reports is read from the image.
     ASPECT_RATIO_TO_DIMENSIONS_GEMINI_3_1K: ClassVar[AspectRatioToDimensions] = {
         "1:1": (1024, 1024),
-        "1:4": (512, 2048),
-        "1:8": (384, 3072),
+        "1:4": (512, 2064),
+        "1:8": (352, 2928),
         "2:3": (848, 1264),
         "3:2": (1264, 848),
         "3:4": (896, 1200),
-        "4:1": (2048, 512),
+        "4:1": (2064, 512),
         "4:3": (1200, 896),
         "4:5": (928, 1152),
         "5:4": (1152, 928),
-        "8:1": (3072, 384),
+        "8:1": (2928, 352),
         "9:16": (768, 1376),
         "16:9": (1376, 768),
         "21:9": (1584, 672),

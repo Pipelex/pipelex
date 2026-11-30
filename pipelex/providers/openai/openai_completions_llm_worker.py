@@ -114,7 +114,7 @@ class OpenAICompletionsLLMWorker(LLMWorkerAbstract):
             effort = job_params.reasoning_effort
             match thinking_mode:
                 case ThinkingMode.MANUAL:
-                    return get_config().inference.llm.openai.get_reasoning_level(effort=effort)
+                    return get_config().inference.llm.openai.get_reasoning_level(effort=effort, inference_model=inference_model)
                 case ThinkingMode.ADAPTIVE:
                     msg = f"Model '{inference_model.desc}' has thinking_mode=adaptive which is not supported by the OpenAI Chat Completions API"
                     raise LLMCapabilityError(msg).with_params(capability="adaptive reasoning through this provider's API")

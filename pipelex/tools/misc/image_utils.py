@@ -116,3 +116,15 @@ def pil_image_to_bytes(pil_image: Image.Image, *, image_format: ImageFormat | No
 
     pil_image.save(buffer, format=pil_format)
     return buffer.getvalue()
+
+
+def read_image_dimensions(*, image_bytes: bytes) -> tuple[int, int]:
+    """Read an encoded image's width and height from its header, without decoding its pixels.
+
+    Raises:
+        OSError: When the bytes are not an image Pillow can identify (`PIL.UnidentifiedImageError` is an OSError).
+
+    """
+    with Image.open(io.BytesIO(image_bytes)) as pil_image:
+        width, height = pil_image.size
+    return width, height

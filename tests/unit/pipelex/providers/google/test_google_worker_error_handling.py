@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import httpx2
 import pytest
 from google.genai import errors as genai_errors
 
@@ -167,6 +168,36 @@ class TestGoogleWorkerErrorHandling:
             await worker._gen_text(llm_job=_make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
         assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
+        assert exc_info.value.__cause__ is sdk_exc
+
+    # ---- LLM worker transport failures (google-genai 3 sends its requests through httpx2) ----
+
+    @pytest.mark.parametrize(
+        ("exc_class", "expected_sdk_type", "expected_category"),
+        [
+            (httpx2.ConnectError, "ConnectError", InferenceErrorCategory.TRANSIENT),
+            (httpx2.ReadTimeout, "ReadTimeout", InferenceErrorCategory.TRANSIENT),
+            (httpx2.RemoteProtocolError, "TransportError", InferenceErrorCategory.TRANSIENT),
+        ],
+    )
+    async def test_llm_httpx2_transport_error_is_a_classified_inference_error(
+        self,
+        mocker: MockerFixture,
+        exc_class: type[httpx2.TransportError],
+        expected_sdk_type: str,
+        expected_category: InferenceErrorCategory,
+    ) -> None:
+        """A transport failure of the SDK's default HTTP client is caught and classified, not raised as it is."""
+        worker = _make_google_llm_worker(mocker)
+        sdk_exc = exc_class("transport failure")
+        worker.genai_async_client.models.generate_content.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
+
+        with pytest.raises(LLMCompletionError) as exc_info:
+            await worker._gen_text(llm_job=_make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert exc_info.value.error_category is expected_category
+        assert exc_info.value.provider_metadata is not None
+        assert exc_info.value.provider_metadata.sdk_exception_type == expected_sdk_type
         assert exc_info.value.__cause__ is sdk_exc
 
     # ---- LLM worker not-found test (404 specializes to LLMModelNotFoundError) ----

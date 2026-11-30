@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import io
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -8,6 +9,7 @@ import pytest
 from google import genai
 from google.genai import types as genai_types
 from mthds.protocol.problem.registry import CoreCode, ProblemDomain, RetryVerdict
+from PIL import Image
 
 from pipelex.cogt.exceptions import ImgGenGenerationError, ImgGenOutputTruncatedError, InferenceErrorCategory
 from pipelex.cogt.img_gen.img_gen_gemini_mapping import ResolvedGeminiImageConfig
@@ -23,7 +25,15 @@ if TYPE_CHECKING:
 
 _MODEL_HANDLE = "nano-banana"
 _MODEL_ID = "gemini-2.5-flash-image"
-_IMAGE_BYTES = b"\x89PNG\r\n\x1a\nnot-really-a-png"
+
+
+def _png_bytes(*, width: int, height: int) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), color="white").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+_IMAGE_BYTES = _png_bytes(width=8, height=8)
 _USAGE: dict[str, Any] = {"promptTokenCount": 9, "totalTokenCount": 9}
 
 # Gemini's answers on the wire, as its API sends them: a 200 whatever happened to the image.

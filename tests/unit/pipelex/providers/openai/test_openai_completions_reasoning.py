@@ -23,15 +23,26 @@ def _make_worker(mocker: MockerFixture, thinking_mode: ThinkingMode) -> OpenAICo
     mock_model = mocker.MagicMock()
     mock_model.thinking_mode = thinking_mode
     mock_model.desc = "test-model"
+    mock_model.reasoning_levels = None
     worker.inference_model = mock_model
     return worker
 
 
 def _mock_config(mocker: MockerFixture) -> None:
     """Mock get_config() to return an openai_config with the effort_to_level_map."""
-    from pipelex.providers.openai.openai_config import OpenAIConfig  # ruff: ignore[import-outside-top-level]
+    from pipelex.providers.openai.openai_config import OpenAIConfig, OpenAIReasoningLevel  # ruff: ignore[import-outside-top-level]
 
-    openai_config = OpenAIConfig(effort_to_level_map=_OPENAI_LEVEL_MAP)
+    openai_config = OpenAIConfig(
+        effort_to_level_map=_OPENAI_LEVEL_MAP,
+        default_reasoning_levels=[
+            OpenAIReasoningLevel.NONE,
+            OpenAIReasoningLevel.MINIMAL,
+            OpenAIReasoningLevel.LOW,
+            OpenAIReasoningLevel.MEDIUM,
+            OpenAIReasoningLevel.HIGH,
+            OpenAIReasoningLevel.XHIGH,
+        ],
+    )
     mocker.patch(
         "pipelex.providers.openai.openai_completions_llm_worker.get_config",
         return_value=mocker.MagicMock(

@@ -18,6 +18,7 @@ Google's exception shape differs from OpenAI/Anthropic:
 from __future__ import annotations
 
 import httpx
+import httpx2
 from google.genai import errors as genai_errors
 
 from pipelex.cogt.inference.error_classification import extract_google_metadata
@@ -158,6 +159,16 @@ class TestExtractGoogleMetadata:
         metadata = extract_google_metadata(exc)
 
         assert metadata.status_code is None
+        assert metadata.is_network_error is True
+
+    def test_httpx2_read_error_marked_as_network_error(self) -> None:
+        """The same holds for httpx2, the HTTP client google-genai 3 sends its requests through by default."""
+        exc = httpx2.ReadError("connection reset")
+
+        metadata = extract_google_metadata(exc)
+
+        assert metadata.status_code is None
+        assert metadata.sdk_exception_type == "TransportError"
         assert metadata.is_network_error is True
 
     def test_httpx_remote_protocol_error_marked_as_network_error(self) -> None:

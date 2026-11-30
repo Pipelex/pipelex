@@ -20,6 +20,9 @@ from pipelex.cogt.usage.token_category import NbTokensByCategoryDict, TokenCateg
 from pipelex.config import get_config
 from pipelex.tools.log.error_fields import error_fields
 
+# The Gemini API version the client calls: the beta one, which serves every model the backend declares
+GEMINI_API_VERSION = "v1beta"
+
 
 class GeminiStopSignal(NamedTuple):
     """How a Gemini answer says it stopped: at most one of the two reasons is set, and neither when it gives none."""
@@ -41,7 +44,12 @@ class GoogleFactory:
         # unless retry_options is set. Wire it explicitly from config so it matches the other
         # SDK-backed workers. HttpRetryOptions.attempts counts the original attempt, hence the +1.
         transport_max_retries = get_config().inference.transport_max_retries
-        http_options = genai_types.HttpOptions(retry_options=genai_types.HttpRetryOptions(attempts=transport_max_retries + 1))
+        # The SDK defaults to the `v1` API since google-genai 3, which serves neither the `-latest` aliases nor the
+        # preview models the backend declares: they exist on `v1beta` only, so the client is pinned to it.
+        http_options = genai_types.HttpOptions(
+            api_version=GEMINI_API_VERSION,
+            retry_options=genai_types.HttpRetryOptions(attempts=transport_max_retries + 1),
+        )
         return GoogleGenAiClient(api_key=backend.api_key, http_options=http_options)
 
     @classmethod

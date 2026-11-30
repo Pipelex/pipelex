@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import httpx
+import httpx2
 import pytest
 from google.genai import errors as genai_errors
 
@@ -223,12 +224,15 @@ class TestGoogleImgGenWorkerErrorHandling:
             # Dropped after the request left: the image may exist and be billed.
             (httpx.ReadError, "TransportError", InferenceErrorCategory.AMBIGUOUS),
             (httpx.RemoteProtocolError, "TransportError", InferenceErrorCategory.AMBIGUOUS),
+            # The same failures from httpx2, the HTTP client google-genai 3 sends its requests through by default
+            (httpx2.ConnectError, "ConnectError", InferenceErrorCategory.TRANSIENT),
+            (httpx2.ReadError, "TransportError", InferenceErrorCategory.AMBIGUOUS),
         ],
     )
     async def test_httpx_transport_error_is_wrapped_by_whether_it_was_sent(
         self,
         mocker: MockerFixture,
-        exc_class: type[httpx.TransportError],
+        exc_class: type[httpx.TransportError | httpx2.TransportError],
         expected_sdk_type: str,
         expected_category: InferenceErrorCategory,
     ) -> None:
@@ -236,8 +240,7 @@ class TestGoogleImgGenWorkerErrorHandling:
         ImgGenGenerationError: transient when the request was never sent, an unknown outcome when it may have been.
         """
         worker = _make_worker(mocker)
-        request = httpx.Request("POST", "https://generativelanguage.googleapis.com/v1/models/imagen-3.0-generate-002:generateContent")
-        sdk_exc = exc_class("transport failure", request=request)
+        sdk_exc = exc_class("transport failure")
         worker.genai_async_client.models.generate_content.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
 
         with pytest.raises(ImgGenGenerationError) as exc_info:

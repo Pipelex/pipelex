@@ -9,6 +9,7 @@ wraps when ``instructor`` exhausts its retry loop.
 import json
 import math
 import re
+import sys
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from enum import StrEnum
@@ -89,10 +90,25 @@ def _resolve_sdk_exception_type(exc: BaseException, *, status_code: int | None) 
     and stay unchanged so their semantic stays in the metadata.
     """
     raw = type(exc).__name__
-    if status_code is None and isinstance(exc, httpx.TransportError):
+    if status_code is None and _is_transport_error(exc=exc):
         if not any(token in raw.lower() for token in _NETWORK_ERROR_TOKENS):
             return "TransportError"
     return raw
+
+
+def _is_transport_error(*, exc: BaseException) -> bool:
+    """Whether the exception is a transport failure of httpx, or of httpx2, its fork, through which google-genai 3 sends.
+
+    httpx2's errors share httpx's names but not its classes. httpx2 is read from the modules already imported, never
+    imported here: an exception of its own can only exist once something imported it.
+    """
+    if isinstance(exc, httpx.TransportError):
+        return True
+    httpx2_module = sys.modules.get("httpx2")
+    if httpx2_module is None:
+        return False
+    httpx2_transport_error = getattr(httpx2_module, "TransportError", None)
+    return isinstance(httpx2_transport_error, type) and isinstance(exc, httpx2_transport_error)
 
 
 class ProviderErrorMetadata(BaseModel):

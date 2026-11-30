@@ -4,6 +4,7 @@ from types import MappingProxyType
 from typing import Any
 
 import httpx
+import httpx2
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from google.genai.client import Client as GoogleGenAiClient
@@ -25,6 +26,7 @@ from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.providers.google.google_factory import GoogleFactory
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.tools.log.error_fields import error_fields
+from pipelex.tools.misc.image_utils import read_image_dimensions
 
 # What a reason Gemini gives for refusing an image says, in the words its error gives: the finish reasons that
 # `classify_image_finish_reason` reads as a refusal, and the prompt feedback's block reasons, which share their words
@@ -43,6 +45,8 @@ _IMAGE_REFUSAL_CAUSES: Mapping[str, str] = MappingProxyType(
         "LANGUAGE": "the prompt's language is not one the model supports",
         "JAILBREAK": "Gemini took the prompt for a jailbreak attempt",
         "MODEL_ARMOR": "Model Armor blocked the prompt",
+        "ESCALATION": "an escalation rule filtered the request",
+        "PUP_LIMITED_DISABLED": "the account is limited or disabled for Prohibited Use Policy violations",
     }
 )
 
@@ -153,7 +157,7 @@ class GoogleImgGenWorker(ImgGenWorkerAbstract):
                 contents=contents,
                 config=generation_config,
             )
-        except (genai_errors.ServerError, genai_errors.ClientError, httpx.TransportError) as exc:
+        except (genai_errors.ServerError, genai_errors.ClientError, httpx.TransportError, httpx2.TransportError) as exc:
             metadata = extract_google_metadata(exc)
             classification = classify_inference_error(metadata, family=InferenceErrorFamily.IMG_GEN)
             raise render_inference_error(
@@ -225,7 +229,7 @@ class GoogleImgGenWorker(ImgGenWorkerAbstract):
                     ).with_error_code(CoreCode.PROVIDER_RESPONSE_INVALID)
                 return GeneratedImageRawDetails(
                     actual_bytes=image_bytes,
-                    size=ImageSize(width=resolved.width, height=resolved.height),
+                    size=self._returned_image_size(image_bytes=image_bytes),
                     mime_type=mime_type,
                 )
 
@@ -239,6 +243,27 @@ class GoogleImgGenWorker(ImgGenWorkerAbstract):
             ),
             provider_metadata=None,
         ).with_error_code(CoreCode.PROVIDER_RESPONSE_INVALID)
+
+    def _returned_image_size(self, *, image_bytes: bytes) -> ImageSize:
+        """The size of the image Gemini returned, read from its bytes: it can differ from the grid cell the request named.
+
+        Raises:
+            ImgGenGenerationError: When the returned bytes are not an image that can be read.
+        """
+        try:
+            width, height = read_image_dimensions(image_bytes=image_bytes)
+        except OSError as exc:
+            msg = f"The image returned by model '{self.inference_model.name}' could not be decoded"
+            raise ImgGenGenerationError(
+                msg,
+                error_category=InferenceErrorCategory.UNKNOWN,
+                user_action=UserAction(
+                    kind=UserActionKind.CHANGE_MODEL,
+                    detail="Google returned image data that is not a readable image — try again or use a different model",
+                ),
+                provider_metadata=None,
+            ).with_error_code(CoreCode.PROVIDER_RESPONSE_INVALID) from exc
+        return ImageSize(width=width, height=height)
 
     def _check_stop(self, *, response: genai_types.GenerateContentResponse) -> None:
         """Raise when Gemini says it refused the image, or cut its answer before the image, before the worker looks for one.

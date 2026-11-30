@@ -245,6 +245,11 @@ is_dump_kwargs_enabled = false
 is_dump_response_enabled = false
 is_dump_error_enabled = false
 
+[inference.llm.openai]
+# The reasoning efforts a model is taken to accept when its spec declares no `reasoning_levels` valued constraint:
+# `max` is sent only to a model that declares it, and goes down to `xhigh` on any other
+default_reasoning_levels = ["none", "minimal", "low", "medium", "high", "xhigh"]
+
 [inference.llm.openai.effort_to_level_map]
 none = "none"
 minimal = "minimal"
@@ -252,7 +257,7 @@ low = "low"
 medium = "medium"
 high = "high"
 xhigh = "xhigh"
-max = "xhigh"
+max = "max"
 
 [inference.llm.anthropic]
 structured_output_timeout_seconds = 1200
@@ -266,14 +271,19 @@ high = "high"
 xhigh = "xhigh"
 max = "max"
 
+[inference.llm.google]
+# The thinking levels a model is taken to accept when its spec declares no `reasoning_levels` valued constraint:
+# `xhigh` is sent only to a model that declares it, and goes down to `high` on any other
+default_reasoning_levels = ["minimal", "low", "medium", "high"]
+
 [inference.llm.google.effort_to_level_map]
 none = "disabled"
 minimal = "minimal"
 low = "low"
 medium = "medium"
 high = "high"
-xhigh = "high"
-max = "high"
+xhigh = "xhigh"
+max = "xhigh"
 
 [inference.llm.mistral.effort_to_level_map]
 none = "disabled"
