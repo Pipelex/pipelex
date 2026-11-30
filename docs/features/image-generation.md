@@ -13,7 +13,9 @@ PipeImgGen generates images from text prompts using state-of-the-art models. Gen
 
 ## Supported Models
 
-- **GPT-Image-2 / GPT-Image-1.5 / GPT-Image-1 / GPT-Image-1-mini** — OpenAI image generation models, served by the `openai` and `azure_openai` backends
+- **GPT-Image-2 / GPT-Image-2.5 Sunburst and Flare** — OpenAI image generation models, served by the `openai` and `azure_openai` backends
+- **GPT-Image-2.6 Sunburst and Flare** — OpenAI's newest image models, served by the `openai` backend only
+- **GPT-Image-1.5 / GPT-Image-1-mini** — earlier OpenAI image models, served by the `azure_openai` backend only
 - **Nano Banana / Nano Banana Pro / Nano Banana 2 / Nano Banana 2 Lite** — Google Gemini-based image generation, served by the `google` backend
 
 The backends that generate images, each with your own key:

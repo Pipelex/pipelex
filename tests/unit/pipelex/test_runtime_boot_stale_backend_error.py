@@ -147,7 +147,7 @@ class TestAStaleBackendFileTheLedgerCannotFullyExplain:
         would have removed.
         """
         stale_file = machine / INFERENCE_DIR_NAME / BACKENDS_DIR_NAME / "openai.toml"
-        self._plant(path=stale_file, anchor="[gpt-4o]\n", keys=f'{RETIRED_KEY} = "openai"\n{UNEXPLAINED_KEY} = 1\n')
+        self._plant(path=stale_file, anchor='["gpt-5.4"]\n', keys=f'{RETIRED_KEY} = "openai"\n{UNEXPLAINED_KEY} = 1\n')
         return stale_file, self._refusal_from_the_real_loader(machine=machine)
 
     def test_the_refusal_the_loader_raises_is_one_the_boot_handles(self, stale_and_unexplained_in_defaults: tuple[Path, Exception]) -> None:
@@ -224,7 +224,7 @@ class TestAStaleBackendFileTheLedgerCannotFullyExplain:
         loader's *where* stays around it.
         """
         stale_file = machine / INFERENCE_DIR_NAME / BACKENDS_DIR_NAME / "openai.toml"
-        self._plant(path=stale_file, anchor="[gpt-4o]\n", keys='max_tokens = "lots"\n')
+        self._plant(path=stale_file, anchor='["gpt-5.4"]\n', keys='max_tokens = "lots"\n')
         refusal = self._refusal_from_the_real_loader(machine=machine)
 
         message = RuntimeBoot._get_validation_error_msg(  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
@@ -233,7 +233,7 @@ class TestAStaleBackendFileTheLedgerCannotFullyExplain:
         )
 
         assert "max_tokens" in message
-        assert "'gpt-4o'" in message, "the model whose table holds the bad value"
+        assert "'gpt-5.4'" in message, "the model whose table holds the bad value"
         assert "'openai'" in message, "the backend"
         assert str(stale_file) in message, "the file, which the pydantic analysis alone never names"
         assert MIGRATION_PROSE not in message

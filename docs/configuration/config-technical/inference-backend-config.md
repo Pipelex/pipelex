@@ -191,6 +191,8 @@ model_id = "gpt-6-luna"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 0.1, output = 0.5 }
+valued_constraints = { fixed_temperature = 1 }
+thinking_mode = "manual"
 
 ["gpt-5.4"]
 model_id = "gpt-5.4"

@@ -157,13 +157,15 @@ default = "openrouter"
 
 [profiles.example_routing_using_patterns.routes]
 # Pattern matching: "model-pattern" = "backend-name"
+# An exact name wins over every pattern, and among patterns the first that matches wins,
+# so a narrow pattern goes above the broad one it carves out of
+"gpt-image-2.6-*" = "openai"
 "gpt-*" = "azure_openai"
 "claude-*" = "bedrock"
 "gemini-*" = "google"
 "grok-*" = "xai"
 "*-sdxl" = "fal"
 "flux-*" = "fal"
-"gpt-image-2.6-*" = "openai"
 
 # =========================================================================================
 # Example of a custom routing profile with specific model matching

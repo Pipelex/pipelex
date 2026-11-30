@@ -25,7 +25,7 @@
 
 ### Removed
 
-- **Retired OpenAI models (Breaking)**: `gpt-image-1`, which OpenAI and Azure have shut down, is removed from `openai` and `azure_openai`, and `gpt-image-1-mini`, `gpt-image-1.5`, `gpt-4o` and `gpt-4o-mini` from `openai`, where OpenAI shuts them down; `azure_openai` still serves the last four. The deck's image alias `default-small`, which `gen-image-fast`, `gen-image-testing` and `synthesize-photo` use, moves to `gpt-image-2.5-flare`, which `openai` and `azure_openai` serve and which makes a low-quality 1024x1024 image for about $0.006; a method naming a removed handle on `openai` names a current model instead.
+- **Retired OpenAI models (Breaking)**: `gpt-image-1`, which OpenAI and Azure have shut down, is removed from `openai` and `azure_openai`, and `gpt-image-1-mini`, `gpt-image-1.5`, `gpt-4o` and `gpt-4o-mini` from `openai`, where OpenAI shuts them down; `azure_openai` still serves the last four. The deck's image alias `default-small`, which `gen-image-fast`, `gen-image-testing` and `synthesize-photo` use, moves to `gpt-image-2.5-flare`, which `openai` and `azure_openai` serve and which made a low-quality 1024x1024 image for about $0.006 in our runs, but which refuses a transparent background and an input fidelity, so a pipe on those presets that sets either now fails, and which ignores a requested output format and compression; a method naming a removed handle on `openai` names a current model instead.
 
 ## [v0.123.1] - 2026-11-30
 
