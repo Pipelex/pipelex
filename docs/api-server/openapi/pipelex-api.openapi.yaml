@@ -14,7 +14,7 @@ info:
   license:
     name: Elastic License 2.0
     identifier: Elastic-2.0
-  version: 0.123.0
+  version: 0.123.1
 paths:
   /health:
     get:
@@ -571,10 +571,11 @@ paths:
                     method file store by that hash, under the run''s `read_scope`, so the host puts the file among the scope''s
                     blobs first: a hash the scope''s blobs do not hold is a 422 `request.blobs_missing` listing it. Before
                     any step starts, each bound file is checked against every step naming its role with the step''s engine''s
-                    template checker: a step prints on a file that fits, and on its own `template_file` or its auto-layout
-                    otherwise, with a warning, never failing the run. At most one file per role and format, and at most 64
-                    bindings; any other value is a 422 `request.invalid` naming this field. Omit it and every step naming
-                    a role prints on its fallback.'
+                    template checker, and must read every field the step''s own `template_file` reads, or every input of a
+                    step with none: a step prints on a file that fits, and on its own `template_file` or its auto-layout otherwise,
+                    with a warning, never failing the run. At most one file per role and format, and at most 64 bindings;
+                    any other value is a 422 `request.invalid` naming this field. Omit it and every step naming a role prints
+                    on its fallback.'
               additionalProperties: true
               type: object
               title: PipelexApiExecuteRequest
@@ -1081,10 +1082,11 @@ paths:
                     method file store by that hash, under the run''s `read_scope`, so the host puts the file among the scope''s
                     blobs first: a hash the scope''s blobs do not hold is a 422 `request.blobs_missing` listing it. Before
                     any step starts, each bound file is checked against every step naming its role with the step''s engine''s
-                    template checker: a step prints on a file that fits, and on its own `template_file` or its auto-layout
-                    otherwise, with a warning, never failing the run. At most one file per role and format, and at most 64
-                    bindings; any other value is a 422 `request.invalid` naming this field. Omit it and every step naming
-                    a role prints on its fallback.'
+                    template checker, and must read every field the step''s own `template_file` reads, or every input of a
+                    step with none: a step prints on a file that fits, and on its own `template_file` or its auto-layout otherwise,
+                    with a warning, never failing the run. At most one file per role and format, and at most 64 bindings;
+                    any other value is a 422 `request.invalid` naming this field. Omit it and every step naming a role prints
+                    on its fallback.'
               additionalProperties: true
               type: object
               title: PipelexApiStartRequest

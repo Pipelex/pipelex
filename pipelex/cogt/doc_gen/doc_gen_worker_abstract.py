@@ -4,6 +4,7 @@ from typing_extensions import override
 
 from pipelex.cogt.doc_gen.render_job import RenderedDocument, RenderJob, RenderResources
 from pipelex.cogt.doc_gen.template_check import TemplateCheckRequest, TemplateFinding
+from pipelex.cogt.doc_gen.template_field_reads import TemplateFieldReads
 from pipelex.cogt.inference.inference_worker_abstract import InferenceWorkerAbstract
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.reporting.reporting_protocol import ReportingProtocol
@@ -52,3 +53,18 @@ class DocGenWorkerAbstract(InferenceWorkerAbstract):
         """
         _ = request
         return []
+
+    def read_template_fields(self, *, request: TemplateCheckRequest) -> TemplateFieldReads | None:
+        """The field paths of the step's inputs the template reads, for run setup to judge whether a bound template covers the step.
+
+        Run setup calls it on a template the run's host binds to a role the step names, and on the step's own
+        `template_file`, both under the request run setup's check takes, with no `data`: a bound template fits the step
+        only when it covers every path the step's own template reads, or, for a step printing on its auto-layout
+        without one, every input. The paths are written as `pipelex.cogt.doc_gen.template_field_reads` defines them,
+        by the names the inputs declare, so every engine reports them alike. An engine returns None when it cannot say
+        every path a template reads, never a part of them; the default returns None, which leaves every step naming a
+        role on its fallback, since a bound template that is not shown to cover the step is never printed. It raises
+        only for a fault of its own.
+        """
+        _ = request
+        return None

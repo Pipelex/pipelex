@@ -121,3 +121,5 @@ class TestTemplateBindings:
         assert TemplateBindingVerdict.FITS.is_fit
         assert not TemplateBindingVerdict.UNFIT.is_fit
         assert not TemplateBindingVerdict.UNAVAILABLE.is_fit
+        assert not TemplateBindingVerdict.UNCOVERED.is_fit
+        assert not TemplateBindingVerdict.COVERAGE_UNKNOWN.is_fit

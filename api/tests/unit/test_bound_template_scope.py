@@ -18,8 +18,8 @@ from mthds.method_tree.digest import sha256_hex
 from pipelex.cogt.content_generation.doc_gen_bound_template import read_bound_template
 from pipelex.cogt.doc_gen.doc_gen_format import DocGenFormat
 from pipelex.cogt.doc_gen.doc_gen_setting import DocGenSetting
-from pipelex.cogt.doc_gen.document_composition import BoundTemplateFile
-from pipelex.cogt.doc_gen.template_check import TemplateFinding
+from pipelex.cogt.doc_gen.template_check import TemplateCheckRequest, TemplateFinding
+from pipelex.cogt.doc_gen.template_field_reads import TemplateFieldReads
 from pipelex.core.memory.working_memory import MAIN_STUFF_NAME
 from pipelex.core.method_trees.method_file_store import LOCAL_METHOD_FILES, HeldFile
 from pipelex.core.pipes.pipe_output import PipeOutput
@@ -123,14 +123,17 @@ class _PrintingOrchestrator:
 
 
 class _EngineChecker:
-    """The step's engine's template checker, which finds every file it is handed fit and remembers the files."""
+    """The step's engine's template checker, which finds every file it is handed fit, reading the step's one input, and remembers the files."""
 
     def __init__(self) -> None:
         self.checked_templates: list[bytes] = []
 
-    async def findings(self, *, pipe_doc_gen: PipeDocGen, bound_file: BoundTemplateFile, template: bytes) -> list[TemplateFinding]:  # noqa: ARG002
-        self.checked_templates.append(template)
+    def check_template(self, *, request: TemplateCheckRequest) -> list[TemplateFinding]:
+        self.checked_templates.append(request.template)
         return []
+
+    def read_template_fields(self, *, request: TemplateCheckRequest) -> TemplateFieldReads:  # noqa: ARG002
+        return TemplateFieldReads(paths=frozenset({"body"}))
 
 
 @pytest.fixture(name="runner_store")
@@ -148,7 +151,7 @@ def engine_checker_fixture(mocker: MockerFixture) -> _EngineChecker:
     """Stand in for a Word engine and its template checker, which this server's deck does not configure: the plugin brings them."""
     checker = _EngineChecker()
     mocker.patch.object(PipeDocGen, "resolve_engine", return_value=DocGenSetting(model="pipelex-docx"))
-    mocker.patch("pipelex.pipeline.doc_gen_template_bindings._engine_findings", side_effect=checker.findings)
+    mocker.patch("pipelex.pipeline.doc_gen_template_bindings._template_checker", return_value=checker)
     return checker
 
 

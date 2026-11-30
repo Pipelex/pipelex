@@ -1,5 +1,15 @@
 # Changelog
 
+## [v0.123.1] - 2026-11-30
+
+### Added
+
+- **`read_template_fields` on a document engine's worker**: an engine that fills template files may report the input field paths a template reads, as a `TemplateFieldReads` of paths written by the inputs' declared names (`invoice.customer.name`, `invoice.line_items[].amount`) whatever the format, so that run setup can tell whether a bound template carries the step's data. The default returns `None`, which leaves the coverage unknown.
+
+### Fixed
+
+- **A bound template that lacks the step's fields no longer prints**: a template the run's host binds to a `PipeDocGen` step's `template_role` now fits only when it also reads every field the step's own `template_file` reads, or every input of a `docx` or `xlsx` step without one, so a brand shell with no placeholder no longer prints the bare letterhead without the method's content. A file reading less is skipped as `uncovered`, naming the fields it misses, and a file whose engine does not report what a template reads is skipped as `coverage_unknown`; either way the step prints on its `template_file` or its auto-layout, with a warning, and records the reason in its execution data.
+
 ## [v0.123.0] - 2026-11-30
 
 ### Added

@@ -13,6 +13,7 @@ from pipelex.cogt.doc_gen.doc_gen_worker_abstract import DocGenWorkerAbstract
 from pipelex.cogt.doc_gen.exceptions import DocGenEngineMissingError
 from pipelex.cogt.doc_gen.render_job import RenderedDocument, RenderJob, RenderResources
 from pipelex.cogt.doc_gen.template_check import TemplateCheckRequest, TemplateFinding
+from pipelex.cogt.doc_gen.template_field_reads import TemplateFieldReads
 from pipelex.cogt.inference.inference_worker_abstract import InferenceWorkerAbstract
 from pipelex.cogt.model_backends.backend import InferenceBackend
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
@@ -99,6 +100,10 @@ class StubDocGenWorker(DocGenWorkerAbstract):
     def check_template(self, *, request: TemplateCheckRequest) -> list[TemplateFinding]:
         return self._engines.check_template(request=request)
 
+    @override
+    def read_template_fields(self, *, request: TemplateCheckRequest) -> TemplateFieldReads | None:
+        return self._engines.read_template_fields(request=request)
+
 
 class StubEngines:
     """The stub engines of one test, for the sdks of `reportlab-pdf`, `pipelex-pdf` and `pipelex-docx`, and of `pipelex-xlsx` when asked."""
@@ -109,6 +114,9 @@ class StubEngines:
         self.nb_builds = 0
         self.findings: list[TemplateFinding] = []
         self.check_requests: list[TemplateCheckRequest] = []
+        # The field paths the checker reports for each template, by its bytes; a template it holds none for is unknown.
+        self.field_reads: dict[bytes, TemplateFieldReads] = {}
+        self.field_read_requests: list[TemplateCheckRequest] = []
         self.models: list[str] = []
 
     def make_worker(
@@ -126,6 +134,10 @@ class StubEngines:
     def check_template(self, *, request: TemplateCheckRequest) -> list[TemplateFinding]:
         self.check_requests.append(request)
         return self.findings
+
+    def read_template_fields(self, *, request: TemplateCheckRequest) -> TemplateFieldReads | None:
+        self.field_read_requests.append(request)
+        return self.field_reads.get(request.template)
 
     def register(self, registrar: PluginRegistrar) -> None:
         """Register as the document generation plugin does: a worker per sdk, the plugin's models, and their deck defaults."""

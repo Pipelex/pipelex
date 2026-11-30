@@ -3,7 +3,7 @@
 The host binds files to roles for the run (`RunMetadata.template_bindings`), and run setup checks each bound file against
 every step naming its role (`RunMetadata.template_binding_checks`, `pipelex.pipeline.doc_gen_template_bindings`). When
 the step composes, it reads both, and prints on the bound file only when setup found it fit: a step with no binding, one
-whose bound file does not fit or could not be read, and one whose binding no setup check judged, print on the step's
+whose bound file does not fit, does not read the step's fields, or could not be read, and one whose binding no setup check judged, print on the step's
 own `template_file`, or on the auto-layout of its inputs when it has none. The choice is pure, so it runs where the step
 composes, in a workflow on a hosted plane, and the step records it in its execution data, so a run says which template
 printed and why.
@@ -38,6 +38,12 @@ class TemplateRoleFallbackReason(StrEnum):
     UNFIT = "unfit"
     """Run setup found the bound file of another format, or the step's engine's checker found it does not fit the step."""
 
+    UNCOVERED = "uncovered"
+    """The bound file does not read every field the step's own template reads, or every input of a step with none."""
+
+    COVERAGE_UNKNOWN = "coverage_unknown"
+    """The step's engine does not say which fields the bound file or the step's own template reads, so the file is not printed."""
+
     UNAVAILABLE = "unavailable"
     """Run setup could not read the bound file through the method file store under the run's read scope."""
 
@@ -52,6 +58,10 @@ class TemplateRoleFallbackReason(StrEnum):
                 return None
             case TemplateBindingVerdict.UNFIT:
                 return cls.UNFIT
+            case TemplateBindingVerdict.UNCOVERED:
+                return cls.UNCOVERED
+            case TemplateBindingVerdict.COVERAGE_UNKNOWN:
+                return cls.COVERAGE_UNKNOWN
             case TemplateBindingVerdict.UNAVAILABLE:
                 return cls.UNAVAILABLE
 
