@@ -8,6 +8,7 @@
 
 ### Changed
 
+- **A file read whole is bounded before it is read, whatever its URL**: the byte cap a reader sets now refuses a stored file, a local file or a data URL past it by its size, before any of it is read, where it bounded only an `http(s)` download; a table read from a stored or local file past `[runtime.network] max_fetch_bytes`, which was read whole, and a text read back from a local file past it now fail with `input.too_large`, naming the input.
 - **`pipelex[typesafe]` requires `typesafe-sdk` 0.7.5 or later**: the release that sends image assets. The backend now sends its requests uncompressed on every Python, where the SDK would compress them with zstd wherever zstd is available.
 
 ## [v0.123.1] - 2026-11-30

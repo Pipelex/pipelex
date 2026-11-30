@@ -4,9 +4,9 @@ import pytest
 from mthds.protocol.problem.registry import CoreCode
 from pytest_mock import MockerFixture
 
-from pipelex.cogt.exceptions import PromptImageTooLargeError
 from pipelex.cogt.image.prompt_image import PromptImageBinary, PromptImageUri
 from pipelex.cogt.image.prompt_image_utils import load_prompt_image_bytes
+from pipelex.tools.uri.exceptions import UriContentTooLargeError
 
 
 @pytest.mark.asyncio
@@ -22,9 +22,9 @@ class TestLoadPromptImageBytes:
     async def test_a_local_file_past_the_limit_is_refused_by_its_size_without_being_read(self, tmp_path: Path, mocker: MockerFixture) -> None:
         image_path = tmp_path / "photo.png"
         image_path.write_bytes(b"\0" * 2000)
-        reader = mocker.patch("pipelex.cogt.image.prompt_image_utils.load_binary_async")
+        reader = mocker.patch("pipelex.tools.uri.uri_bytes.load_binary_async")
 
-        with pytest.raises(PromptImageTooLargeError, match="2,000 bytes") as exc_info:
+        with pytest.raises(UriContentTooLargeError, match="2,000 bytes") as exc_info:
             await load_prompt_image_bytes(prompt_image=PromptImageUri(uri=str(image_path), input_name="photo"), max_bytes=1000)
 
         reader.assert_not_called()

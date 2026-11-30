@@ -348,7 +348,6 @@ PromptDocumentFactoryError | runtime.unexpected
 PromptDocumentFormatError | input.file_type_unsupported
 PromptImageFactoryError | runtime.unexpected
 PromptImageFormatError | input.file_type_unsupported
-PromptImageTooLargeError | input.too_large
 QualifiedRefError | method.schema_violation
 ReadinessCheckError | runtime.misconfigured
 RemoteFileFetchError | one of input.file_unreadable, input.url_unreachable, provider.response_invalid
@@ -427,6 +426,7 @@ UnknownStorageMethodError | pipelex.plugin.not_found
 UnknownVarPrefixError | pipelex.config.invalid
 UnsupportedImageMimeTypeError | one of input.file_type_unsupported, provider.response_invalid
 UnsupportedSchemaError | runtime.unexpected
+UriContentTooLargeError | input.too_large
 UriReadRefusedError | one of security.input_url_refused, security.method_url_refused
 UriTextNotUtf8Error | input.file_unreadable
 UriTextTooLargeError | input.too_large

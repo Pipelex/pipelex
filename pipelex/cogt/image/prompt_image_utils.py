@@ -6,10 +6,8 @@ PreparedFile instances that can be consumed by LLM provider APIs.
 
 import base64
 from functools import partial
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pipelex.cogt.exceptions import PromptImageTooLargeError
 from pipelex.cogt.image.prompt_image import (
     PromptImage,
     PromptImageBase64,
@@ -18,8 +16,6 @@ from pipelex.cogt.image.prompt_image import (
 )
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.tools.misc.async_utils import gather_bounded
-from pipelex.tools.misc.file_fetch_utils import fetch_file_from_url_httpx, fetching_for_input
-from pipelex.tools.misc.file_utils import load_binary_async
 from pipelex.tools.misc.filetype_utils import detect_file_type_from_base64, detect_file_type_from_bytes
 from pipelex.tools.uri.prepared_file import PreparedFile, PreparedFileBase64, PreparedFileHttpUrl, PreparedFileStorageUri
 from pipelex.tools.uri.resolved_uri import (
@@ -28,7 +24,7 @@ from pipelex.tools.uri.resolved_uri import (
     ResolvedLocalPath,
     ResolvedPipelexStorage,
 )
-from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
+from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS, load_bytes_from_any_uri
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -68,42 +64,18 @@ async def prepare_prompt_image(
 
         case PromptImageUri():
             match prompt_image.resolved:
-                case ResolvedHttpUrl() as resolved_uri:
-                    if is_http_url_enabled:
-                        prepared = PreparedFileHttpUrl(url=resolved_uri.url)
-                    else:
-                        with fetching_for_input(input_name=prompt_image.input_name):
-                            raw_bytes = await fetch_file_from_url_httpx(url=resolved_uri.url)
-                        prepared = PreparedFileBase64(
-                            base64_data=base64.b64encode(raw_bytes).decode("ascii"),
-                            file_type=detect_file_type_from_bytes(raw_bytes),
-                        )
-
-                case ResolvedLocalPath() as resolved_uri:
-                    raw_bytes = await load_binary_async(Path(resolved_uri.path))
-                    prepared = PreparedFileBase64(
-                        base64_data=base64.b64encode(raw_bytes).decode("ascii"),
-                        file_type=detect_file_type_from_bytes(raw_bytes),
-                    )
-
-                case ResolvedPipelexStorage() as resolved_uri:
-                    if is_storage_uri_enabled:
-                        prepared = PreparedFileStorageUri(storage_uri=resolved_uri.storage_uri)
-                    else:
-                        storage = get_storage_provider()
-                        raw_bytes = await storage.load(uri=resolved_uri.storage_uri)
-                        prepared = PreparedFileBase64(
-                            base64_data=base64.b64encode(raw_bytes).decode("ascii"),
-                            file_type=detect_file_type_from_bytes(raw_bytes),
-                        )
-
+                case ResolvedHttpUrl() as resolved_uri if is_http_url_enabled:
+                    prepared = PreparedFileHttpUrl(url=resolved_uri.url)
+                case ResolvedPipelexStorage() as resolved_uri if is_storage_uri_enabled:
+                    prepared = PreparedFileStorageUri(storage_uri=resolved_uri.storage_uri)
                 case ResolvedBase64DataUrl() as resolved_uri:
-                    # base64_data from ResolvedBase64DataUrl is already a string
-                    base64_data = resolved_uri.base64_data
+                    # A data URL already holds the base64 the backend takes, so it is never decoded to be encoded again.
                     prepared = PreparedFileBase64(
-                        base64_data=base64_data,
-                        file_type=detect_file_type_from_base64(base64_data),
+                        base64_data=resolved_uri.base64_data,
+                        file_type=detect_file_type_from_base64(resolved_uri.base64_data),
                     )
+                case ResolvedHttpUrl() | ResolvedLocalPath() | ResolvedPipelexStorage():
+                    prepared = _base64_of(raw_bytes=await load_prompt_image_bytes(prompt_image=prompt_image))
 
     return prepared
 
@@ -165,47 +137,29 @@ async def prepare_prompt_image_as_base64(prompt_image: PromptImage) -> PreparedF
 
         case PromptImageUri():
             match prompt_image.resolved:
-                case ResolvedHttpUrl() as resolved_uri:
-                    with fetching_for_input(input_name=prompt_image.input_name):
-                        raw_bytes = await fetch_file_from_url_httpx(url=resolved_uri.url)
-                    return PreparedFileBase64(
-                        base64_data=base64.b64encode(raw_bytes).decode("ascii"),
-                        file_type=detect_file_type_from_bytes(raw_bytes),
-                    )
-
-                case ResolvedLocalPath() as resolved_uri:
-                    raw_bytes = await load_binary_async(Path(resolved_uri.path))
-                    return PreparedFileBase64(
-                        base64_data=base64.b64encode(raw_bytes).decode("ascii"),
-                        file_type=detect_file_type_from_bytes(raw_bytes),
-                    )
-
-                case ResolvedPipelexStorage() as resolved_uri:
-                    storage = get_storage_provider()
-                    raw_bytes = await storage.load(uri=resolved_uri.storage_uri)
-                    return PreparedFileBase64(
-                        base64_data=base64.b64encode(raw_bytes).decode("ascii"),
-                        file_type=detect_file_type_from_bytes(raw_bytes),
-                    )
-
                 case ResolvedBase64DataUrl() as resolved_uri:
-                    base64_data = resolved_uri.base64_data
                     return PreparedFileBase64(
-                        base64_data=base64_data,
-                        file_type=detect_file_type_from_base64(base64_data),
+                        base64_data=resolved_uri.base64_data,
+                        file_type=detect_file_type_from_base64(resolved_uri.base64_data),
                     )
+                case ResolvedHttpUrl() | ResolvedLocalPath() | ResolvedPipelexStorage():
+                    return _base64_of(raw_bytes=await load_prompt_image_bytes(prompt_image=prompt_image))
+
+
+def _base64_of(*, raw_bytes: bytes) -> PreparedFileBase64:
+    """A loaded image's file as the base64 a backend takes, its type read from its bytes."""
+    return PreparedFileBase64(base64_data=base64.b64encode(raw_bytes).decode("ascii"), file_type=detect_file_type_from_bytes(raw_bytes))
 
 
 async def load_prompt_image_bytes(*, prompt_image: PromptImage, max_bytes: int | None = None) -> bytes:
-    """Load a prompt image's file bytes, whatever form it is held in, fetching an HTTP URL and reading the storage.
+    """Load a prompt image's file bytes, whatever form it is held in, for a backend that takes an image as its raw file.
 
-    For a backend that takes an image as its raw file, such as a multipart upload, and checks the file itself.
-    ``max_bytes`` is the largest file that backend takes: a stored object or a local file past it is refused by its
-    size before any of it is read, and an HTTP fetch stops reading one past it, so an image the backend would
-    refuse anyway never sits whole in memory. An image already held as bytes or base64 is returned as it is.
+    An image held as a URI is read by :func:`load_bytes_from_any_uri` under ``max_bytes``, the largest file that
+    backend takes, so one past it is refused by its size, or as its fetch streams, rather than held whole. An image
+    already held as bytes or base64 is returned as it is, for the backend's own check to judge.
 
     Raises:
-        PromptImageTooLargeError: A stored object or a local file is past ``max_bytes``.
+        UriContentTooLargeError: A stored object, a local file or a data URL is past ``max_bytes``.
         RemoteFileTooLargeError: An HTTP image is past ``max_bytes``, or past the runtime's fetch cap.
     """
     match prompt_image:
@@ -214,22 +168,10 @@ async def load_prompt_image_bytes(*, prompt_image: PromptImage, max_bytes: int |
         case PromptImageBinary():
             return prompt_image.raw_bytes
         case PromptImageUri():
-            match prompt_image.resolved:
-                case ResolvedHttpUrl() as resolved_uri:
-                    with fetching_for_input(input_name=prompt_image.input_name):
-                        return await fetch_file_from_url_httpx(url=resolved_uri.url, max_bytes=max_bytes)
-                case ResolvedLocalPath() as resolved_uri:
-                    local_path = Path(resolved_uri.path)
-                    if max_bytes is not None:
-                        _check_image_size(prompt_image=prompt_image, size=local_path.stat().st_size, max_bytes=max_bytes)
-                    return await load_binary_async(local_path)
-                case ResolvedPipelexStorage() as resolved_uri:
-                    storage = get_storage_provider()
-                    if max_bytes is not None:
-                        _check_image_size(prompt_image=prompt_image, size=await storage.load_size(uri=resolved_uri.storage_uri), max_bytes=max_bytes)
-                    return await storage.load(uri=resolved_uri.storage_uri)
-                case ResolvedBase64DataUrl() as resolved_uri:
-                    return base64.b64decode(resolved_uri.base64_data)
+            storage_provider = get_storage_provider() if isinstance(prompt_image.resolved, ResolvedPipelexStorage) else None
+            return await load_bytes_from_any_uri(
+                prompt_image.uri, storage_provider=storage_provider, max_bytes=max_bytes, input_name=prompt_image.input_name
+            )
 
 
 async def load_prompt_images_bytes(*, prompt_images: list[PromptImage], max_bytes: int | None = None) -> list[bytes]:
@@ -238,14 +180,3 @@ async def load_prompt_images_bytes(*, prompt_images: list[PromptImage], max_byte
         partial(load_prompt_image_bytes, prompt_image=prompt_image, max_bytes=max_bytes) for prompt_image in prompt_images
     ]
     return await gather_bounded(load_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
-
-
-def _check_image_size(*, prompt_image: PromptImageUri, size: int, max_bytes: int) -> None:
-    if size <= max_bytes:
-        return
-    described_input = f"'{prompt_image.input_name}'" if prompt_image.input_name else "of the prompt"
-    msg = f"The image {described_input} weighs {size:,} bytes, past the {max_bytes:,} bytes the model it is sent to takes"
-    error = PromptImageTooLargeError(msg)
-    if prompt_image.input_name is not None:
-        error = error.with_params(input=prompt_image.input_name)
-    raise error.with_params(limit=max_bytes, size=size)

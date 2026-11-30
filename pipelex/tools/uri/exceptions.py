@@ -152,3 +152,30 @@ class UriTextTooLargeError(ToolError):
     @override
     def problem_location(self) -> ProblemLocation | None:
         return make_location(input_name=self.input_name, field=None)
+
+
+class UriContentTooLargeError(ToolError):
+    """Raised when the file behind a stored, local or data URL is past the cap its reader set, refused by its size unread.
+
+    :func:`pipelex.tools.uri.uri_bytes.load_bytes_and_mime_type_from_any_uri` raises it for every kind of URL but
+    http(s), whose fetch bounds its own body and raises its own `RemoteFileTooLargeError`. A reader that words its
+    refusal in its own terms, a text or a template, catches it and raises its own. The URL is the caller's or a
+    method's, so it is ``input.too_large``, naming the input whose value it is when known.
+    """
+
+    error_code = CoreCode.INPUT_TOO_LARGE
+    user_action = UserAction(kind=UserActionKind.CHANGE_INPUT, detail="Use a smaller file.")
+
+    def __init__(self, message: str, *, limit: int, size: int, input_name: str | None = None):
+        super().__init__(message)
+        self.limit = limit
+        self.size = size
+        self.input_name = input_name
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"input": self.input_name, "limit": self.limit, "size": self.size}
+
+    @override
+    def problem_location(self) -> ProblemLocation | None:
+        return make_location(input_name=self.input_name, field=None)
