@@ -9,6 +9,8 @@ assets, each under a key that some string of the request must contain, and puts 
 key is written. The prompt's text names its n-th image by the token `[Image n]`, so the images are laid
 out after the text, one line each, the token beside its asset's key: every key is written exactly once,
 whatever the text does with its tokens, and the model reads each image under the name the text uses.
+Each key carries a random part drawn for the request, so the caller's text cannot write one: a text
+quoting a key of another request, or spelling one out, holds plain text the vendor leaves as it is.
 Images are a feature TypeSafe calls its danger zone, still changing between releases, which a request
 opts into with a header; only a request carrying an image sends it.
 
@@ -24,6 +26,7 @@ vendor's worker, so a second judgment backend is free to accept what this one wi
 
 import io
 import json
+import secrets
 import warnings
 from collections.abc import Sequence
 from enum import StrEnum
@@ -107,6 +110,9 @@ _TYPESAFE_IMAGE_FORMATS = frozenset({"PNG", "JPEG", "MPO"})
 
 _MIB = 1024 * 1024
 
+# The random bytes of an asset key's nonce: 64 bits, so no text the caller writes can guess a request's keys.
+_ASSET_KEY_NONCE_BYTES = 8
+
 # What a request carries besides its state and its image files: the questions, the model, the map of
 # assets and the multipart framing. The questions' text is bounded by the model's context, well under
 # this allowance, so a request the check accepts stays under the vendor's limit whatever it asks.
@@ -144,9 +150,21 @@ class TypesafeEvidence(BaseModel):
     headers: dict[str, str]
 
 
-def typesafe_asset_key(*, image_number: int) -> str:
-    """The asset key the n-th image of a prompt goes out under, counted from 1 as the text's `[Image n]` tokens count."""
-    return f"<pipelex-image-{image_number}>"
+def typesafe_asset_key(*, nonce: str, image_number: int) -> str:
+    """The asset key the n-th image of a request goes out under, counted from 1 as the text's `[Image n]` tokens count.
+
+    The vendor places an image wherever its key is written in the request, so ``nonce``, drawn for each request,
+    keeps a key out of reach of the text the caller wrote, which would otherwise place the image a second time.
+    """
+    return f"<pipelex-image-{nonce}-{image_number}>"
+
+
+def _draw_asset_key_nonce(*, text: str) -> str:
+    """A nonce whose keys the text does not already hold, drawn again in the vanishing case that it does."""
+    while True:
+        nonce = secrets.token_hex(_ASSET_KEY_NONCE_BYTES)
+        if f"<pipelex-image-{nonce}-" not in text:
+            return nonce
 
 
 def to_typesafe_evidence(*, text: str, images: Sequence[TypesafeImageFile], model_name: str) -> TypesafeEvidence:
@@ -159,9 +177,9 @@ def to_typesafe_evidence(*, text: str, images: Sequence[TypesafeImageFile], mode
     """
     if not images:
         return TypesafeEvidence(state=text, assets={}, headers={})
-    reference_lines = [
-        f"{_image_token(image_number=image_number)}: {typesafe_asset_key(image_number=image_number)}" for image_number in range(1, len(images) + 1)
-    ]
+    nonce = _draw_asset_key_nonce(text=text)
+    asset_keys = [typesafe_asset_key(nonce=nonce, image_number=image_number) for image_number in range(1, len(images) + 1)]
+    reference_lines = [f"{_image_token(image_number=image_number)}: {asset_key}" for image_number, asset_key in enumerate(asset_keys, start=1)]
     state = text + "\n\n" + "\n".join(reference_lines)
     # The state travels as a JSON string, escapes included, in the request's first part.
     request_bytes = len(json.dumps(state).encode("utf-8")) + _TYPESAFE_REQUEST_ALLOWANCE_BYTES
@@ -179,7 +197,7 @@ def to_typesafe_evidence(*, text: str, images: Sequence[TypesafeImageFile], mode
                 error_code=CoreCode.INPUT_TOO_LARGE,
                 remedy=f"Send fewer or lighter images, under {_describe_bytes(nb_bytes=TYPESAFE_REQUEST_MAX_BYTES)} in all.",
             ).with_params(**_input_param(image=image), limit=TYPESAFE_REQUEST_MAX_BYTES, size=request_bytes)
-        assets[typesafe_asset_key(image_number=image_number)] = TypesafeImage(image.data)
+        assets[asset_keys[image_number - 1]] = TypesafeImage(image.data)
     return TypesafeEvidence(state=state, assets=assets, headers={TYPESAFE_DANGER_ZONE_IMAGES_HEADER: "true"})
 
 

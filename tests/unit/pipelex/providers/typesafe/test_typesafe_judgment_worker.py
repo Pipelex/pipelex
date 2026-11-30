@@ -29,7 +29,6 @@ from pipelex.providers.typesafe.typesafe_translation import (
     TYPESAFE_DANGER_ZONE_IMAGES_HEADER,
     TYPESAFE_IMAGE_MAX_BYTES,
     TYPESAFE_REQUEST_MAX_BYTES,
-    typesafe_asset_key,
 )
 from pipelex.reporting.reporting_protocol import ReportingNoOp
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
@@ -169,8 +168,7 @@ class TestTypesafeJudgmentWorker:
         request = replay.requests[0]
         assert request.headers[TYPESAFE_DANGER_ZONE_IMAGES_HEADER] == "true"
         body, image_parts = _read_multipart(request=request)
-        key = typesafe_asset_key(image_number=1)
-        assert set(body["assets"]) == {key}
+        (key,) = body["assets"]
         part_name = body["assets"][key]["part"]
         assert body["assets"][key]["type"] == "image"
         assert image_parts == {part_name: image}
