@@ -114,10 +114,18 @@ class TestDoctorDisplayReport:
         assert "No log sink is registered for 'jsn'" in output
         assert "Set sink in [runtime.log]" in output
 
-    def test_without_a_runtime_setup_there_is_no_log_sink_row(self, console: Console) -> None:
+    @pytest.mark.parametrize(
+        "row_title",
+        [
+            pytest.param("Log Sink", id="log_sink"),
+            pytest.param("Secrets Provider", id="secrets_provider"),
+            pytest.param("Plugins", id="plugins"),
+        ],
+    )
+    def test_without_a_runtime_setup_there_is_no_optional_row(self, console: Console, row_title: str) -> None:
         display_health_report(**_healthy_report_kwargs())
 
-        assert "Log Sink" not in console.export_text()
+        assert row_title not in console.export_text()
 
     def test_a_plugin_registry_that_did_not_build_is_a_row_of_its_own_and_flags_the_report(self, console: Console) -> None:
         kwargs = _healthy_report_kwargs()
@@ -144,16 +152,6 @@ class TestDoctorDisplayReport:
         assert "Secrets Provider" in output
         assert "the vault did not answer" in output
         assert "Set method in [runtime.secrets] to a registered secrets provider" in output
-
-    def test_without_a_runtime_setup_there_is_no_secrets_provider_row(self, console: Console) -> None:
-        display_health_report(**_healthy_report_kwargs())
-
-        assert "Secrets Provider" not in console.export_text()
-
-    def test_without_a_plugin_discovery_there_is_no_plugins_row(self, console: Console) -> None:
-        display_health_report(**_healthy_report_kwargs())
-
-        assert "Plugins" not in console.export_text()
 
     def test_global_location_rendered(self, console: Console) -> None:
         """Without a project .pipelex/, the global location line is rendered."""
