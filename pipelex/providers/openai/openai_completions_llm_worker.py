@@ -93,7 +93,11 @@ class OpenAICompletionsLLMWorker(LLMWorkerAbstract):
     @classmethod
     @override
     def check_request(cls, *, inference_model: InferenceModelSpec, job_params: LLMJobParams, is_structured: bool) -> None:
-        """Refuse a reasoning setting the Chat Completions API cannot carry for the model, on text and structured outputs alike."""
+        """Refuse a reasoning setting the Chat Completions API cannot carry for the model, on text and structured outputs alike.
+
+        A `reasoning_levels` declaration naming a level OpenAI has no reasoning effort for is refused whatever the setting.
+        """
+        get_config().inference.llm.openai.check_reasoning_levels(inference_model=inference_model)
         cls._resolve_reasoning_effort(inference_model=inference_model, job_params=job_params)
 
     @classmethod
@@ -114,7 +118,7 @@ class OpenAICompletionsLLMWorker(LLMWorkerAbstract):
             effort = job_params.reasoning_effort
             match thinking_mode:
                 case ThinkingMode.MANUAL:
-                    return get_config().inference.llm.openai.get_reasoning_level(effort=effort)
+                    return get_config().inference.llm.openai.get_reasoning_level(effort=effort, inference_model=inference_model)
                 case ThinkingMode.ADAPTIVE:
                     msg = f"Model '{inference_model.desc}' has thinking_mode=adaptive which is not supported by the OpenAI Chat Completions API"
                     raise LLMCapabilityError(msg).with_params(capability="adaptive reasoning through this provider's API")

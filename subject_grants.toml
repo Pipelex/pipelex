@@ -4752,10 +4752,6 @@ rationale = "Submits the img-gen job and returns its result; single operand."
 param = "registrar"
 rationale = "Plugin protocol register: the registrar is the sole sink the plugin populates."
 
-["pipelex/providers/google/google_config.py::GoogleConfig.get_reasoning_level"]
-param = "effort"
-rationale = "Maps the reasoning effort to a provider reasoning level; single operand."
-
 ["pipelex/providers/google/google_factory.py::GoogleFactory.extract_text_from_response"]
 param = "response"
 rationale = "Extracts from the response; single operand (qualifiers keyword-only)."
@@ -4911,10 +4907,6 @@ rationale = "Factory from source: builds the result from the llm_job; single ope
 ["pipelex/providers/openai/openai_completions_img_gen_worker.py::OpenAICompletionsImgGenWorker._build_messages_with_images"]
 param = "img_gen_job"
 rationale = "Builds the messages payload from the img-gen job; single operand."
-
-["pipelex/providers/openai/openai_config.py::OpenAIConfig.get_reasoning_level"]
-param = "effort"
-rationale = "Maps the reasoning effort to a provider reasoning level; single operand."
 
 ["pipelex/providers/openai/openai_img_gen_worker.py::OpenAIImgGenWorker._get_requested_size"]
 param = "args_dict"

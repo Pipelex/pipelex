@@ -7,11 +7,20 @@ import pytest
 from anthropic.types import StopReason
 from google.genai.types import BlockedReason, FinishReason
 from mistralai.client.models.chatcompletionchoice import ChatCompletionChoiceFinishReason
+from mthds.protocol.problem.registry import CoreCode
 from openai.types.chat.chat_completion import Choice
 from openai.types.responses.response import IncompleteDetails
 from types_aiobotocore_bedrock_runtime.literals import StopReasonType
 
-from pipelex.cogt.exceptions import CompletionOutputKind, CompletionTruncationLimit, LLMCompletionRefusedError, LLMCompletionTruncatedError
+from pipelex.cogt.exceptions import (
+    CompletionOutputKind,
+    CompletionTruncationLimit,
+    InferenceErrorCategory,
+    LLMCompletionError,
+    LLMCompletionRefusedError,
+    LLMCompletionTruncatedError,
+)
+from pipelex.cogt.inference.error_classification import UserActionKind
 from pipelex.cogt.llm import completion_stop
 from pipelex.cogt.llm.completion_stop import (
     ANTHROPIC_STOP_REASONS,
@@ -208,3 +217,23 @@ class TestCompletionStop:
             )
         assert exc_info.value.stop_reason == "content_filtered"
         assert exc_info.value.pipe_code == "summarize"
+
+    def test_an_account_blocked_stop_is_the_operators_to_resolve(self) -> None:
+        """An account the provider limited or disabled is a configuration failure, never the caller's prompt to revise."""
+        with pytest.raises(LLMCompletionError) as exc_info:
+            raise_for_completion_stop(
+                outcome=CompletionStopOutcome.ACCOUNT_BLOCKED,
+                stop_reason="PUP_LIMITED_DISABLED",
+                model_handle="gemini-test",
+                pipe_code="summarize",
+                max_tokens=4096,
+                output_tokens=0,
+            )
+        error = exc_info.value
+        assert not isinstance(error, LLMCompletionRefusedError)
+        assert error.resolve_error_code() == CoreCode.PROVIDER_CREDENTIAL_REFUSED
+        assert error.error_category is InferenceErrorCategory.CONFIGURATION
+        assert error.user_action is not None
+        assert error.user_action.kind is UserActionKind.CONTACT_SUPPORT
+        assert "'PUP_LIMITED_DISABLED'" in error.message
+        assert "'gemini-test'" in error.message

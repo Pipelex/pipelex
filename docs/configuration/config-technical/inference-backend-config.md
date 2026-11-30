@@ -310,6 +310,18 @@ model_id = "gemini-3.1-pro-preview"
 listed_constraints = ["thinking_cannot_be_disabled"]
 ```
 
+#### Reasoning levels
+
+A model whose provider accepts only part of the reasoning scale declares the levels it takes as the `reasoning_levels` valued constraint, a list of words of the scale `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, each at most once:
+
+```toml
+# google.toml: a model refusing thinking level minimal
+["my-gemini-model"]
+valued_constraints = { reasoning_levels = ["low", "medium", "high", "xhigh"] }
+```
+
+The words are the levels sent to the provider: Gemini's thinking levels on the `google` SDK in adaptive mode, OpenAI's reasoning efforts on the OpenAI SDKs. A requested effort whose level the model does not accept is sent as the next level up that it accepts, or as its highest accepted level when none is above, and a model that declares none is held to its provider's `default_reasoning_levels` in `pipelex.toml`. A word that is not on the scale, or named twice, fails the load. The runtime's boot refuses a declaration its worker would ignore or could not send: one naming a level the model's provider has no word for, such as `max` on the `google` SDK; one on a model whose SDK's worker does not read `reasoning_levels`, such as `anthropic`, `mistral` or the Bedrock SDKs; and one on a model in a thinking mode in which its worker sends no level, which is every mode but `manual` on the OpenAI SDKs and every mode but `adaptive` on `google`. The [Reasoning Controls](../../under-the-hood/reasoning-controls.md#levels-a-model-accepts) page describes the clamping.
+
 #### Sending extra request headers per model
 
 A model table may carry keys beyond the model-spec fields. A key shaped like a request header — it contains a hyphen and its value is a string — is sent to the provider **as an HTTP request header** on each call to that model; this is how, for example, the Portkey backend routes each model to its upstream provider:

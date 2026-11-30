@@ -1,8 +1,6 @@
 import asyncio
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
-import httpx
-from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from google.genai.client import Client as GoogleGenAiClient
 from typing_extensions import override
@@ -22,6 +20,7 @@ from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.llm.llm_job_components import LLMJobParams, ReasoningEffort
 from pipelex.cogt.llm.llm_utils import dump_error, dump_kwargs, dump_response_from_structured_gen
 from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
+from pipelex.cogt.llm.reasoning_config_base import get_reasoning_level_str
 from pipelex.cogt.llm.thinking_budget import fit_thinking_budget
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.constraints import ListedConstraint
@@ -29,7 +28,7 @@ from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict, TokenCategory
 from pipelex.config import get_config
 from pipelex.providers.google.google_exceptions import GoogleLLMWorkerError
-from pipelex.providers.google.google_factory import GoogleFactory
+from pipelex.providers.google.google_factory import GOOGLE_SDK_ERRORS, GoogleFactory
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
@@ -39,8 +38,8 @@ if TYPE_CHECKING:
 
 
 # The Google GenAI SDK's own errors, a call the API refused or that failed in transport: caught as they are,
-# and told apart from a failure to parse the model's answer when one of them ends instructor's loop.
-_SDK_ERRORS = (genai_errors.ServerError, genai_errors.ClientError, httpx.TransportError)
+# and told apart from a failure to parse the model's answer when one of them ends instructor's loop
+_SDK_ERRORS = GOOGLE_SDK_ERRORS
 
 
 class GoogleLLMWorker(LLMWorkerAbstract):
@@ -115,7 +114,11 @@ class GoogleLLMWorker(LLMWorkerAbstract):
     @classmethod
     @override
     def check_request(cls, *, inference_model: InferenceModelSpec, job_params: LLMJobParams, is_structured: bool) -> None:
-        """Refuse a reasoning setting the model's thinking cannot take, or a thinking budget the call's max_tokens cannot hold."""
+        """Refuse a reasoning setting the model's thinking cannot take, or a thinking budget the call's max_tokens cannot hold.
+
+        A `reasoning_levels` declaration naming a level Gemini has no thinking level for is refused whatever the setting.
+        """
+        get_config().inference.llm.google.check_reasoning_levels(inference_model=inference_model)
         cls._build_thinking_config(inference_model=inference_model, job_params=job_params, max_tokens=job_params.max_tokens)
 
     @classmethod
@@ -155,8 +158,10 @@ class GoogleLLMWorker(LLMWorkerAbstract):
         """Build thinking config when reasoning_effort is specified."""
         match inference_model.thinking_mode:
             case ThinkingMode.MANUAL:
-                google_level = get_config().inference.llm.google.get_reasoning_level(effort=effort)
-                if google_level is None:
+                # A manual model thinks on a budget derived from the effort: its levels are never sent, so only the
+                # map's `disabled` decides whether it thinks at all
+                google_config = get_config().inference.llm.google
+                if get_reasoning_level_str(effort_to_level_map=google_config.effort_to_level_map, effort=effort) is None:
                     return cls._thinking_off_config(inference_model=inference_model)
                 budget = get_config().inference.llm.get_reasoning_budget(
                     family=cls.reasoning_budget_family,
@@ -171,7 +176,7 @@ class GoogleLLMWorker(LLMWorkerAbstract):
                 )
                 return genai_types.ThinkingConfig(thinking_budget=budget)
             case ThinkingMode.ADAPTIVE:
-                thinking_level = get_config().inference.llm.google.get_reasoning_level(effort=effort)
+                thinking_level = get_config().inference.llm.google.get_reasoning_level(effort=effort, inference_model=inference_model)
                 if thinking_level is None:
                     return cls._thinking_off_config(inference_model=inference_model)
                 return genai_types.ThinkingConfig(thinking_level=thinking_level)

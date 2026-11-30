@@ -9,6 +9,7 @@ wraps when ``instructor`` exhausts its retry loop.
 import json
 import math
 import re
+import sys
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from enum import StrEnum
@@ -89,10 +90,36 @@ def _resolve_sdk_exception_type(exc: BaseException, *, status_code: int | None) 
     and stay unchanged so their semantic stays in the metadata.
     """
     raw = type(exc).__name__
-    if status_code is None and isinstance(exc, httpx.TransportError):
+    if status_code is None and _is_transport_error(exc=exc):
         if not any(token in raw.lower() for token in _NETWORK_ERROR_TOKENS):
             return "TransportError"
     return raw
+
+
+# The transport error classes of the HTTP clients an SDK may send through besides httpx, by module and class name:
+# httpx2, httpx's fork, through which google-genai 3 sends, and aiohttp, through which it sends whenever aiohttp is installed:
+# its connection and payload errors, not its base `ClientError`, which also covers a URL it refuses
+_OPTIONAL_TRANSPORT_ERRORS: tuple[tuple[str, str], ...] = (
+    ("httpx2", "TransportError"),
+    ("aiohttp", "ClientConnectionError"),
+    ("aiohttp", "ClientPayloadError"),
+)
+
+
+def _is_transport_error(*, exc: BaseException) -> bool:
+    """Whether the exception is a transport failure of httpx, or of httpx2 or aiohttp, which an SDK may send through.
+
+    httpx2's errors share httpx's names but not its classes. httpx2 and aiohttp are read from the modules already
+    imported, never imported here: an exception of their own can only exist once something imported them.
+    """
+    if isinstance(exc, httpx.TransportError):
+        return True
+    for module_name, class_name in _OPTIONAL_TRANSPORT_ERRORS:
+        module = sys.modules.get(module_name)
+        error_class = getattr(module, class_name, None) if module is not None else None
+        if isinstance(error_class, type) and isinstance(exc, error_class):
+            return True
+    return False
 
 
 class ProviderErrorMetadata(BaseModel):

@@ -31,6 +31,9 @@ AspectRatioToDimensions = dict[GeminiAspectRatioType, tuple[int, int]]
 class ResolvedGeminiImageConfig(NamedTuple):
     """Wire-ready Google `image_config` values plus the grid dimensions they map to.
 
+    The grid dimensions are what the request asks for; the image Gemini returns may measure otherwise, so a
+    worker reports the size it reads from the image.
+
     An `image_size` of None means the parameter must be omitted on the wire so the
     provider applies its own default (the 1K class) — never send a made-up value.
     """
@@ -68,50 +71,53 @@ class ImgGenGeminiMapping:
     # Gemini 3 generation grid — shared by gemini_3_pro (1K/2K/4K, standard ratios only,
     # gated by GEMINI_3_PRO_ASPECT_RATIOS), gemini_3_flash (1K/2K/4K, all ratios) and
     # gemini_3_flash_lite (1K only, all ratios). Rows follow Google's published table order.
+    # The banner cells (1:4, 4:1, 1:8, 8:1) are the sizes the API returns, which the published table does not give:
+    # measured on gemini-3.1-flash-image at every size, and on gemini-nano-banana-2.1 at 1K, on 2026-11-30.
+    # The grid chooses the cell an exact size asks for; the size a worker reports is read from the image.
     ASPECT_RATIO_TO_DIMENSIONS_GEMINI_3_1K: ClassVar[AspectRatioToDimensions] = {
         "1:1": (1024, 1024),
-        "1:4": (512, 2048),
-        "1:8": (384, 3072),
+        "1:4": (512, 2064),
+        "1:8": (352, 2928),
         "2:3": (848, 1264),
         "3:2": (1264, 848),
         "3:4": (896, 1200),
-        "4:1": (2048, 512),
+        "4:1": (2064, 512),
         "4:3": (1200, 896),
         "4:5": (928, 1152),
         "5:4": (1152, 928),
-        "8:1": (3072, 384),
+        "8:1": (2928, 352),
         "9:16": (768, 1376),
         "16:9": (1376, 768),
         "21:9": (1584, 672),
     }
     ASPECT_RATIO_TO_DIMENSIONS_GEMINI_3_2K: ClassVar[AspectRatioToDimensions] = {
         "1:1": (2048, 2048),
-        "1:4": (1024, 4096),
-        "1:8": (768, 6144),
+        "1:4": (1024, 4128),
+        "1:8": (704, 5856),
         "2:3": (1696, 2528),
         "3:2": (2528, 1696),
         "3:4": (1792, 2400),
-        "4:1": (4096, 1024),
+        "4:1": (4128, 1024),
         "4:3": (2400, 1792),
         "4:5": (1856, 2304),
         "5:4": (2304, 1856),
-        "8:1": (6144, 768),
+        "8:1": (5856, 704),
         "9:16": (1536, 2752),
         "16:9": (2752, 1536),
         "21:9": (3168, 1344),
     }
     ASPECT_RATIO_TO_DIMENSIONS_GEMINI_3_4K: ClassVar[AspectRatioToDimensions] = {
         "1:1": (4096, 4096),
-        "1:4": (2048, 8192),
-        "1:8": (1536, 12288),
+        "1:4": (2048, 8256),
+        "1:8": (1408, 11712),
         "2:3": (3392, 5056),
         "3:2": (5056, 3392),
         "3:4": (3584, 4800),
-        "4:1": (8192, 2048),
+        "4:1": (8256, 2048),
         "4:3": (4800, 3584),
         "4:5": (3712, 4608),
         "5:4": (4608, 3712),
-        "8:1": (12288, 1536),
+        "8:1": (11712, 1408),
         "9:16": (3072, 5504),
         "16:9": (5504, 3072),
         "21:9": (6336, 2688),

@@ -19,6 +19,11 @@ from pipelex.cogt.exceptions import (
     ModelDeckValidationError,
     RoutingProfileLibraryError,
 )
+from pipelex.cogt.llm.thinking_mode import ThinkingMode
+from pipelex.cogt.model_backends.constraints import ValuedConstraint
+from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
+from pipelex.cogt.model_backends.model_type import ModelType
+from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.tools.secrets.env_secrets_provider import EnvSecretsProvider
 
 if TYPE_CHECKING:
@@ -43,6 +48,7 @@ class TestCheckModels:
     @pytest.fixture
     def models_manager(self, mocker: MockerFixture) -> Any:
         manager_mock = mocker.Mock()
+        manager_mock.get_model_deck.return_value.inference_models.all_specs.return_value = []
         mocker.patch("pipelex.cli.commands.doctor_cmd.ModelManager", return_value=manager_mock)
         return manager_mock
 
@@ -77,6 +83,29 @@ class TestCheckModels:
         assert reports == {}
         models_manager.setup.assert_called_once()
         models_manager.validate_model_deck.assert_called_once()
+
+    @pytest.mark.usefixtures("healthy_backend_files")
+    def test_a_reasoning_levels_declaration_the_boot_refuses_is_reported(self, models_manager: Any) -> None:
+        """The boot refuses a declaration no worker would read, so the doctor must not call the models valid."""
+        spec = InferenceModelSpec(
+            backend_name="anthropic",
+            name="some-claude",
+            sdk="anthropic",
+            model_type=ModelType.LLM,
+            model_id="some-claude-id",
+            outputs=["text"],
+            costs={CostCategory.INPUT: 1.0, CostCategory.OUTPUT: 1.0},
+            thinking_mode=ThinkingMode.ADAPTIVE,
+            max_tokens=None,
+            max_prompt_images=None,
+            valued_constraints={ValuedConstraint.REASONING_LEVELS: ["low", "high"]},
+        )
+        models_manager.get_model_deck.return_value.inference_models.all_specs.return_value = [spec]
+
+        healthy, message, _ = check_models(secrets_provider=SECRETS_PROVIDER)
+
+        assert healthy is False
+        assert "Model 'some-claude' of backend 'anthropic' declares reasoning_levels ['low', 'high']" in message
 
     @pytest.mark.usefixtures("healthy_backend_files")
     def test_model_deck_validation_error(self, models_manager: Any) -> None:

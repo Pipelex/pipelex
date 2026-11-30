@@ -74,14 +74,11 @@ class TestLLMRequestChecks:
 
         worker_check.assert_called_once_with(inference_model=inference_model, job_params=job_params, is_structured=True)
 
-    def test_a_check_outlives_a_family_swap_and_only_the_llm_family_records_one(self, mocker: MockerFixture) -> None:
-        """Standing stub workers in for a family keeps the checks; a check registered on another family is never read."""
+    def test_a_check_outlives_a_family_swap(self, mocker: MockerFixture) -> None:
+        """Standing stub workers in for a family keeps the checks."""
         registrar = PluginRegistrar(config=cast("PipelexConfig", SimpleNamespace()))
         llm_check = mocker.MagicMock()
         registrar.add_inference_backend(family=InferenceFamily.LLM, sdk="some_llm", make_worker=mocker.MagicMock(), check_llm_request=llm_check)
-        registrar.add_inference_backend(
-            family=InferenceFamily.IMG_GEN, sdk="some_img_gen", make_worker=mocker.MagicMock(), check_llm_request=mocker.MagicMock()
-        )
         assert registrar.llm_request_checks == {"some_llm": LLMRequestCheck(check=llm_check, is_builtin=True)}
 
         registry = InferenceBackendRegistry(registrar.inference_backends, llm_request_checks=registrar.llm_request_checks)

@@ -15,7 +15,7 @@ from openai import AsyncOpenAI, Omit
 from openai.types.responses import Response, ResponseFunctionToolCall, ResponseOutputMessage, ResponseOutputText
 
 from pipelex.cogt.llm.structured_output import StructureMethod
-from pipelex.providers.openai.openai_config import OpenAIConfig
+from pipelex.providers.openai.openai_config import OpenAIConfig, OpenAIReasoningLevel
 from pipelex.providers.openai.openai_responses_factory import OpenAIResponsesFactory
 from pipelex.providers.openai.openai_responses_llm_worker import OpenAIResponsesLLMWorker
 
@@ -85,6 +85,7 @@ def make_worker(
     worker = object.__new__(OpenAIResponsesLLMWorker)
     model = mocker.MagicMock()
     model.desc = "test-model-desc"
+    model.reasoning_levels = None
     model.model_id = "gpt-test"
     model.name = "gpt-test"
     model.thinking_mode = thinking_mode
@@ -98,7 +99,17 @@ def make_worker(
     worker.instructor_for_objects = from_openai(client=sdk_client, mode=StructureMethod.INSTRUCTOR_OPENAI_RESPONSES_TOOLS.as_instructor_mode())
 
     config = mocker.MagicMock()
-    config.inference.llm.openai = OpenAIConfig(effort_to_level_map=OPENAI_LEVEL_MAP)
+    config.inference.llm.openai = OpenAIConfig(
+        effort_to_level_map=OPENAI_LEVEL_MAP,
+        default_reasoning_levels=[
+            OpenAIReasoningLevel.NONE,
+            OpenAIReasoningLevel.MINIMAL,
+            OpenAIReasoningLevel.LOW,
+            OpenAIReasoningLevel.MEDIUM,
+            OpenAIReasoningLevel.HIGH,
+            OpenAIReasoningLevel.XHIGH,
+        ],
+    )
     mocker.patch("pipelex.providers.openai.openai_responses_llm_worker.get_config", return_value=config)
     return worker, create
 

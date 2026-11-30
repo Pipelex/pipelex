@@ -3,6 +3,10 @@ from pydantic import ValidationError
 
 from pipelex.cogt.config_cogt import LLMConfig
 from pipelex.cogt.llm.llm_job_components import ReasoningEffort
+from pipelex.cogt.llm.thinking_mode import ThinkingMode
+from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
+from pipelex.cogt.model_backends.model_type import ModelType
+from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.system.exceptions import ConfigValidationError
 
 _DEFAULT_EFFORT_TO_BUDGET_MAPS: dict[str, dict[str, int]] = {
@@ -51,6 +55,21 @@ _DEFAULT_MISTRAL_LEVEL_MAP: dict[str, str] = {
 }
 
 
+def _spec_declaring_no_levels() -> InferenceModelSpec:
+    return InferenceModelSpec(
+        backend_name="test",
+        name="test-model",
+        sdk="test_sdk",
+        model_type=ModelType.LLM,
+        model_id="test-model-id",
+        outputs=["text"],
+        costs={CostCategory.INPUT: 1.0, CostCategory.OUTPUT: 1.0},
+        thinking_mode=ThinkingMode.MANUAL,
+        max_tokens=None,
+        max_prompt_images=None,
+    )
+
+
 def _make_llm_config(
     effort_to_budget_maps: dict[str, dict[str, int]] | None = None,
     openai_level_map: dict[str, str] | None = None,
@@ -67,12 +86,18 @@ def _make_llm_config(
             "is_dump_response_enabled": False,
             "is_dump_error_enabled": False,
         },
-        openai={"effort_to_level_map": openai_level_map or _DEFAULT_OPENAI_LEVEL_MAP},  # type: ignore[arg-type]
+        openai={
+            "effort_to_level_map": openai_level_map or _DEFAULT_OPENAI_LEVEL_MAP,
+            "default_reasoning_levels": ["none", "minimal", "low", "medium", "high", "xhigh"],
+        },  # type: ignore[arg-type]
         anthropic={  # type: ignore[arg-type]
             "structured_output_timeout_seconds": 1200,
             "effort_to_level_map": anthropic_level_map or _DEFAULT_ANTHROPIC_LEVEL_MAP,
         },
-        google={"effort_to_level_map": google_level_map or _DEFAULT_GOOGLE_LEVEL_MAP},  # type: ignore[arg-type]
+        google={
+            "effort_to_level_map": google_level_map or _DEFAULT_GOOGLE_LEVEL_MAP,
+            "default_reasoning_levels": ["minimal", "low", "medium", "high"],
+        },  # type: ignore[arg-type]
         mistral={"effort_to_level_map": mistral_level_map or _DEFAULT_MISTRAL_LEVEL_MAP},  # type: ignore[arg-type]
         schema_reask_max_attempts=schema_reask_max_attempts,
         is_structure_prompt_enabled=True,
@@ -164,7 +189,12 @@ class TestLLMConfigReasoning:
     def test_get_reasoning_level(self, provider: str, effort: ReasoningEffort, expected_level: str | None):
         """Each provider maps an effort through its effort_to_level_map, and a 'disabled' level reads as None."""
         config = _make_llm_config()
-        assert getattr(config, provider).get_reasoning_level(effort) == expected_level
+        match provider:
+            case "openai" | "google":
+                level = getattr(config, provider).get_reasoning_level(effort=effort, inference_model=_spec_declaring_no_levels())
+            case _:
+                level = getattr(config, provider).get_reasoning_level(effort)
+        assert level == expected_level
 
     def test_level_validator_missing_effort_raises(self):
         """Level map missing some effort keys should raise ConfigValidationError."""
@@ -266,5 +296,5 @@ class TestLLMConfigReasoning:
             mistral_level_map=all_disabled_map,
         )
         assert config.anthropic.get_reasoning_level(ReasoningEffort.HIGH) is None
-        assert config.google.get_reasoning_level(ReasoningEffort.HIGH) is None
+        assert config.google.get_reasoning_level(effort=ReasoningEffort.HIGH, inference_model=_spec_declaring_no_levels()) is None
         assert config.mistral.get_reasoning_level(ReasoningEffort.HIGH) is None
