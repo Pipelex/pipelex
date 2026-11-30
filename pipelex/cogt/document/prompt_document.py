@@ -5,7 +5,6 @@ for document understanding. Follows the same pattern as PromptImage.
 """
 
 import base64
-import binascii
 from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, Field, field_validator
@@ -119,7 +118,8 @@ class PromptDocumentBase64(BaseModel):
         """
         try:
             raw_bytes = self.get_decoded_bytes()
-        except binascii.Error:
+        # Bad padding raises a `binascii.Error`, and a character outside ASCII a plain `ValueError`, of which the first is a kind.
+        except ValueError:
             return self.mime_type
         return identify_mime_type(head=raw_bytes[:FILE_HEAD_NB_BYTES], declared_mime_type=self.mime_type, file_name=None)
 

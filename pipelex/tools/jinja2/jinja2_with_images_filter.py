@@ -59,14 +59,18 @@ def with_images(context: Context, value: Any, _: Any = None) -> str:
     # Get text format from context — no fallback, same as the tag and format filters
     text_format = TextFormat(require_templating_style_value(context=context, jinja2_context_key=Jinja2ContextKey.TEXT_FORMAT))
 
-    # Protocol-based rendering, licensed by the value's type: a template can build a namespace holding a
-    # `render_with_images` callable, which passes the isinstance check on Python 3.11.
-    if isinstance(value, ImageRenderable) and type_implements(value=value, protocol=ImageRenderable):
-        return value.render_with_images(registry=registry, text_format=text_format)
+    # The images the value holds came from the input it is, when it is one, which a refusal of one of them names, and
+    # otherwise from the input that holds them, which the registry finds among the variables the render was given.
+    registry.index_inputs(variables=context.parent)
+    with registry.registering_from(input_name=_variable_name_of(context=context, value=value)):
+        # Protocol-based rendering, licensed by the value's type: a template can build a namespace holding a
+        # `render_with_images` callable, which passes the isinstance check on Python 3.11.
+        if isinstance(value, ImageRenderable) and type_implements(value=value, protocol=ImageRenderable):
+            return value.render_with_images(registry=registry, text_format=text_format)
 
-    # Handle plain lists/tuples (structural types that may contain ImageRenderable items)
-    if isinstance(value, (list, tuple)):
-        return _render_sequence_with_images(value, registry=registry, text_format=text_format)  # pyright: ignore[reportUnknownArgumentType]
+        # Handle plain lists/tuples (structural types that may contain ImageRenderable items)
+        if isinstance(value, (list, tuple)):
+            return _render_sequence_with_images(value, registry=registry, text_format=text_format)  # pyright: ignore[reportUnknownArgumentType]
 
     # Type cannot be rendered with images
     msg = (
@@ -76,6 +80,16 @@ def with_images(context: Context, value: Any, _: Any = None) -> str:
         f"Did you accidentally apply another filter first that converted to string?"
     )
     raise Jinja2ContextError(msg)
+
+
+def _variable_name_of(*, context: Context, value: Any) -> str | None:
+    """The name the render was given the value under, which for a pipe's prompt is the input it is.
+
+    Only the variables the render was given are searched, never a name the template sets itself: such a name is no
+    input, and an input a template renames is found under its own name. A field of a value, or a loop's variable, is
+    held under no name the render was given, and its images name the input holding them through the registry's index.
+    """
+    return next((name for name, candidate in context.parent.items() if candidate is value), None)
 
 
 def _render_sequence_with_images(

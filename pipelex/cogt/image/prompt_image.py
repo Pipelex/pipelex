@@ -1,5 +1,4 @@
 import base64
-import binascii
 from enum import StrEnum
 from typing import Annotated, Literal, Union
 
@@ -95,10 +94,14 @@ class PromptImageUri(BaseModel):
 
 
 class PromptImageBase64(BaseModel):
-    """A prompt image as base64-encoded string."""
+    """A prompt image as base64-encoded string.
+
+    ``input_name`` is the input the image came from, as for a :class:`PromptImageUri`, which a backend's refusal of it names.
+    """
 
     kind: Literal["base64"] = "base64"
     base64_data: str
+    input_name: str | None = None
 
     def get_file_type(self) -> FileType:
         return detect_file_type_from_base64(self.base64_data)
@@ -113,7 +116,8 @@ class PromptImageBase64(BaseModel):
         """The MIME type the bytes identify, or `None` when they identify none or do not decode."""
         try:
             raw_bytes = self.get_decoded_bytes()
-        except binascii.Error:
+        # Bad padding raises a `binascii.Error`, and a character outside ASCII a plain `ValueError`, of which the first is a kind.
+        except ValueError:
             return None
         file_type = guess_file_type_from_bytes(raw_bytes=raw_bytes)
         return file_type.mime if file_type else None
@@ -137,10 +141,14 @@ class PromptImageBase64(BaseModel):
 
 
 class PromptImageBinary(BaseModel):
-    """A prompt image as raw binary bytes."""
+    """A prompt image as raw binary bytes.
+
+    ``input_name`` is the input the image came from, as for a :class:`PromptImageUri`, which a backend's refusal of it names.
+    """
 
     kind: Literal["binary"] = "binary"
     raw_bytes: bytes
+    input_name: str | None = None
 
     def get_file_type(self) -> FileType:
         return detect_file_type_from_bytes(self.raw_bytes)

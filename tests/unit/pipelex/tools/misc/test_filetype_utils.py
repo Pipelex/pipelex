@@ -203,6 +203,18 @@ class TestDetectFileTypeFromBase64:
         assert f"({len(payload)} bytes)" in message
         assert "SECRETPAYLOAD" not in message
 
+    def test_detect_file_type_from_base64_refuses_a_character_outside_ascii_naming_none_of_the_content(self) -> None:
+        """Base64 is pure ASCII: a string holding another character is not valid base64, and its message quotes none of it."""
+        payload = "SECRETPAYLOAD" * 10 + "é"
+
+        with pytest.raises(FileTypeError, match="Could not identify file type of given bytes because input is not valid base64") as exc_info:
+            detect_file_type_from_base64(payload)
+
+        message = str(exc_info.value)
+        assert "SECRETPAYLOAD" not in message
+        assert "é" not in message
+        assert "\\xe9" not in message
+
     def test_detect_file_type_from_base64_data_url_no_comma(self, mocker: MockerFixture):
         # Test data URL without comma (should be treated as regular base64)
         mocker.patch(

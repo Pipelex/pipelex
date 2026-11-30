@@ -14,13 +14,18 @@ only after the SDK has parsed them. A refusal is saved as an envelope describing
 with the wire body nested under ``body``, and is rebuilt into a real SDK exception below.
 """
 
+import io
 import json
 import re
+import struct
+import zlib
 from pathlib import Path
 from typing import Any, ClassVar, NamedTuple, cast
 
 import typesafe_sdk
 from httpx2 import Headers
+from PIL import Image as PILImage
+from PIL import PngImagePlugin
 from pydantic import BaseModel, ConfigDict
 from typesafe_sdk import SystemOneResponse, TypeSafeAPIError, TypeSafeAPITimeoutError, TypeSafeError
 
@@ -201,3 +206,44 @@ class TypesafeCases:
         "team": "Which team should handle this message?",
         "severity": "How severe is the reported issue?",
     }
+
+
+def encode_test_image(*, width: int, height: int, image_format: str = "PNG", padding: int = 0) -> bytes:
+    """An image file of the given size and format, drawn in memory, with ``padding`` bytes appended after it.
+
+    The padding grows the file past a byte limit without growing the picture: a reader of the header still
+    sees the same size and format, which is what the limits on bytes are checked against.
+    """
+    buffer = io.BytesIO()
+    PILImage.new("RGB", (width, height), color=(200, 30, 30)).save(buffer, format=image_format)
+    return buffer.getvalue() + b"\0" * padding
+
+
+def encode_animated_png(*, width: int, height: int) -> bytes:
+    """A two-frame animated PNG: a PNG file by its signature, and not a still image."""
+    buffer = io.BytesIO()
+    first_frame = PILImage.new("RGB", (width, height), color=(200, 30, 30))
+    second_frame = PILImage.new("RGB", (width, height), color=(30, 30, 200))
+    first_frame.save(buffer, format="PNG", save_all=True, append_images=[second_frame])
+    return buffer.getvalue()
+
+
+def encode_png_with_oversized_text_chunk(*, width: int, height: int) -> bytes:
+    """A PNG whose compressed text chunk expands past what Pillow reads, which makes Pillow refuse the file with a ValueError."""
+    text_info = PngImagePlugin.PngInfo()
+    text_info.add_text("comment", "a" * (PngImagePlugin.MAX_TEXT_CHUNK * 2), zip=True)
+    buffer = io.BytesIO()
+    PILImage.new("RGB", (width, height), color=(200, 30, 30)).save(buffer, format="PNG", pnginfo=text_info)
+    return buffer.getvalue()
+
+
+def encode_png_with_unknown_compression_chunk(*, width: int, height: int) -> bytes:
+    """A PNG holding a compressed text chunk that names a compression method PNG does not define, which Pillow refuses with a SyntaxError."""
+    buffer = io.BytesIO()
+    PILImage.new("RGB", (width, height), color=(200, 30, 30)).save(buffer, format="PNG")
+    png = buffer.getvalue()
+    chunk_type = b"zTXt"
+    chunk_data = b"comment\0\x01not deflate"
+    chunk = struct.pack(">I", len(chunk_data)) + chunk_type + chunk_data + struct.pack(">I", zlib.crc32(chunk_type + chunk_data))
+    # The last chunk is IEND, twelve bytes long: the text chunk goes just before it.
+    return png[:-12] + chunk + png[-12:]

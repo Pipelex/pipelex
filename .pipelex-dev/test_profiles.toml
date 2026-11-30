@@ -249,7 +249,7 @@ linkup = ["linkup-standard", "linkup-deep"]
 
 [collections.judgment]
 # --- Judgment Models ---
-typesafe = ["jev-1.13.0"]
+typesafe = ["jev-1.13.0", "jev-1.14.0"]
 
 [collections.extract]
 # --- Web Extraction Models ---
