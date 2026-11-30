@@ -5,14 +5,15 @@ mapping is one-to-one, and it lives here alone — nothing outside this module k
 The evidence is the rendered prompt, which the worker sends as the vendor's state, a string.
 
 **An image is an asset, referenced from the state.** The vendor takes images in a top-level map of
-assets, each under a key that some string of the request must contain, and puts the image wherever its
-key is written. The prompt's text names its n-th image by the token `[Image n]`, so the images are laid
-out after the text, one line each, the token beside its asset's key: every key is written exactly once,
-whatever the text does with its tokens, and the model reads each image under the name the text uses.
-Each key carries a random part drawn for the request, so the caller's text cannot write one: a text
-quoting a key of another request, or spelling one out, holds plain text the vendor leaves as it is.
-Images are a feature TypeSafe calls its danger zone, still changing between releases, which a request
-opts into with a header; only a request carrying an image sends it.
+assets, each under a reference that some string of the request must contain, and puts the image wherever
+its reference is written. The layout is the hosted gateway's, so one wire case can hold both: the n-th
+image's reference is `image-<n>-<the first sixteen hex digits of the SHA-256 of its bytes>`, a string no
+prompt writes by accident, written right after the first occurrence of the `[Image n]` token the text
+names it by, so the model reads the token and then the picture; an image the text never names goes at
+the end, since the vendor refuses an asset no string references. The questions are left alone, so each
+image is sent once and every question reads it. Images are a feature TypeSafe calls its danger zone,
+still changing between releases, which a request opts into with a header; only a request carrying an
+image sends it.
 
 **A level is one string on this wire.** A labelled level goes out as `label: description`, or as
 whichever of the two it declares, and the vendor answers with the level's index, so the label never
@@ -24,12 +25,13 @@ language's own minimums belong to the question models, and a vendor's maximum be
 vendor's worker, so a second judgment backend is free to accept what this one will not.
 """
 
+import hashlib
 import io
 import json
-import secrets
 import warnings
 from collections.abc import Sequence
 from enum import StrEnum
+from operator import itemgetter
 from typing import Any, assert_never
 
 from mthds.protocol.problem.registry import CoreCode
@@ -110,12 +112,13 @@ _TYPESAFE_IMAGE_FORMATS = frozenset({"PNG", "JPEG", "MPO"})
 
 _MIB = 1024 * 1024
 
-# The random bytes of an asset key's nonce: 64 bits, so no text the caller writes can guess a request's keys.
-_ASSET_KEY_NONCE_BYTES = 8
+# The hex digits of an image's SHA-256 its reference carries, as the hosted gateway writes it.
+_REFERENCE_DIGEST_DIGITS = 16
 
 # What a request carries besides its state and its image files: the questions, the model, the map of
-# assets and the multipart framing. The questions' text is bounded by the model's context, well under
-# this allowance, so a request the check accepts stays under the vendor's limit whatever it asks.
+# assets and the multipart framing, which the SDK encodes, so the request's exact size is not known here.
+# The questions' text is bounded by the model's context, well under this allowance, so a request the
+# check accepts stays under the vendor's limit whatever it asks.
 _TYPESAFE_REQUEST_ALLOWANCE_BYTES = _MIB
 
 # The kind of file every image is read as, the `file_type` of `input.file_unreadable`, as run setup names it.
@@ -150,21 +153,39 @@ class TypesafeEvidence(BaseModel):
     headers: dict[str, str]
 
 
-def typesafe_asset_key(*, nonce: str, image_number: int) -> str:
-    """The asset key the n-th image of a request goes out under, counted from 1 as the text's `[Image n]` tokens count.
+def typesafe_image_reference(*, image_number: int, image_bytes: bytes) -> str:
+    """The reference the n-th image of a prompt goes out under, counted from 1 as the text's `[Image n]` tokens count.
 
-    The vendor places an image wherever its key is written in the request, so ``nonce``, drawn for each request,
-    keeps a key out of reach of the text the caller wrote, which would otherwise place the image a second time.
+    The vendor matches a reference as plain text anywhere in the request, so it must be a string no prompt
+    writes by accident. A digest of the file is that, and unlike a random one it makes the request a function
+    of the judgment, so a test, a recorded exchange and a retry send the same body; the position keeps two
+    copies of one file apart, each written where its own token stands.
     """
-    return f"<pipelex-image-{nonce}-{image_number}>"
+    digest = hashlib.sha256(image_bytes).hexdigest()[:_REFERENCE_DIGEST_DIGITS]
+    return f"image-{image_number}-{digest}"
 
 
-def _draw_asset_key_nonce(*, text: str) -> str:
-    """A nonce whose keys the text does not already hold, drawn again in the vanishing case that it does."""
-    while True:
-        nonce = secrets.token_hex(_ASSET_KEY_NONCE_BYTES)
-        if f"<pipelex-image-{nonce}-" not in text:
-            return nonce
+def place_image_references(*, text: str, references: Sequence[str]) -> str:
+    """The text with the n-th reference written right after the first occurrence of `[Image n]`, the others at the end.
+
+    `[Image 1]` is never found inside `[Image 10]`, since a token ends with its bracket. References whose token
+    the text never writes are appended in the prompt's order.
+    """
+    named: list[tuple[int, str]] = []
+    unnamed: list[str] = []
+    for image_number, reference in enumerate(references, start=1):
+        token = _image_token(image_number=image_number)
+        position = text.find(token)
+        if position < 0:
+            unnamed.append(reference)
+        else:
+            named.append((position + len(token), reference))
+    state = ""
+    cursor = 0
+    for end, reference in sorted(named, key=itemgetter(0)):
+        state += text[cursor:end] + reference
+        cursor = end
+    return state + text[cursor:] + "".join(unnamed)
 
 
 def to_typesafe_evidence(*, text: str, images: Sequence[TypesafeImageFile], model_name: str) -> TypesafeEvidence:
@@ -177,27 +198,28 @@ def to_typesafe_evidence(*, text: str, images: Sequence[TypesafeImageFile], mode
     """
     if not images:
         return TypesafeEvidence(state=text, assets={}, headers={})
-    nonce = _draw_asset_key_nonce(text=text)
-    asset_keys = [typesafe_asset_key(nonce=nonce, image_number=image_number) for image_number in range(1, len(images) + 1)]
-    reference_lines = [f"{_image_token(image_number=image_number)}: {asset_key}" for image_number, asset_key in enumerate(asset_keys, start=1)]
-    state = text + "\n\n" + "\n".join(reference_lines)
-    # The state travels as a JSON string, escapes included, in the request's first part.
-    request_bytes = len(json.dumps(state).encode("utf-8")) + _TYPESAFE_REQUEST_ALLOWANCE_BYTES
+    references = [typesafe_image_reference(image_number=image_number, image_bytes=image.data) for image_number, image in enumerate(images, start=1)]
+    state = place_image_references(text=text, references=references)
+    # The state travels as a JSON string, escapes included, in the request's first part; the questions and the
+    # framing ride along within the allowance, so the state and the images weigh at most what is left of the limit.
+    payload_limit = TYPESAFE_REQUEST_MAX_BYTES - _TYPESAFE_REQUEST_ALLOWANCE_BYTES
+    payload_bytes = len(json.dumps(state).encode("utf-8"))
     assets: dict[str, TypesafeImage] = {}
     for image_number, image in enumerate(images, start=1):
         _check_image_is_read(image_number=image_number, image=image, model_name=model_name)
-        request_bytes += len(image.data)
-        if request_bytes > TYPESAFE_REQUEST_MAX_BYTES:
+        payload_bytes += len(image.data)
+        if payload_bytes > payload_limit:
             msg = (
-                f"This judgment's images and text reach {request_bytes:,} bytes at {_image_token(image_number=image_number)}, "
-                f"past the {_describe_bytes(nb_bytes=TYPESAFE_REQUEST_MAX_BYTES)} per request that TypeSafe Jev reads"
+                f"This judgment's images and text reach {payload_bytes:,} bytes at {_image_token(image_number=image_number)}, past the "
+                f"{payload_limit:,} bytes they may weigh within the {_describe_bytes(nb_bytes=TYPESAFE_REQUEST_MAX_BYTES)} per request "
+                "that TypeSafe Jev reads, which also carries the questions"
             )
             raise _image_refusal(
                 msg=msg,
                 error_code=CoreCode.INPUT_TOO_LARGE,
-                remedy=f"Send fewer or lighter images, under {_describe_bytes(nb_bytes=TYPESAFE_REQUEST_MAX_BYTES)} in all.",
-            ).with_params(**_input_param(image=image), limit=TYPESAFE_REQUEST_MAX_BYTES, size=request_bytes)
-        assets[asset_keys[image_number - 1]] = TypesafeImage(image.data)
+                remedy=f"Send fewer or lighter images, under {payload_limit:,} bytes in all with the text.",
+            ).with_params(**_input_param(image=image), limit=payload_limit, size=payload_bytes)
+        assets[references[image_number - 1]] = TypesafeImage(image.data)
     return TypesafeEvidence(state=state, assets=assets, headers={TYPESAFE_DANGER_ZONE_IMAGES_HEADER: "true"})
 
 

@@ -165,21 +165,24 @@ class TypesafeJudgmentWorker(JudgmentWorkerAbstract):
 
 
 async def _load_image_files(*, prompt_images: list[PromptImage]) -> list[TypesafeImageFile]:
-    """Load a prompt's images for the request, never holding much more than one request's worth of them.
+    """Load a prompt's images for the request, holding at most one image past a request's worth of them.
 
-    Each file is read under the per-image limit, so one past it is refused by its size rather than read whole,
-    and the images are read a bounded number at a time until their bytes pass the per-request limit: the ones
-    read by then already make the request one the translation refuses, so the rest are never read.
+    Each file is read under the per-image limit, so one past it is refused by its size rather than read whole.
+    The images are read a few at a time, as many as the request's remaining budget could still hold at the
+    per-image limit, and reading stops once their bytes pass the request's limit: the ones read by then
+    already make a request the translation refuses, so the rest are never read.
     """
     image_files: list[TypesafeImageFile] = []
     nb_bytes_read = 0
-    for chunk_start in range(0, len(prompt_images), MAX_CONCURRENT_URI_READS):
-        chunk = prompt_images[chunk_start : chunk_start + MAX_CONCURRENT_URI_READS]
+    next_index = 0
+    while next_index < len(prompt_images) and nb_bytes_read <= TYPESAFE_REQUEST_MAX_BYTES:
+        remaining_bytes = TYPESAFE_REQUEST_MAX_BYTES - nb_bytes_read
+        chunk_size = min(MAX_CONCURRENT_URI_READS, max(1, -(-remaining_bytes // TYPESAFE_IMAGE_MAX_BYTES)))
+        chunk = prompt_images[next_index : next_index + chunk_size]
+        next_index += len(chunk)
         chunk_bytes = await load_prompt_images_bytes(prompt_images=chunk, max_bytes=TYPESAFE_IMAGE_MAX_BYTES)
         for prompt_image, image_bytes in zip(chunk, chunk_bytes, strict=True):
             input_name = prompt_image.input_name if isinstance(prompt_image, PromptImageUri) else None
             image_files.append(TypesafeImageFile(data=image_bytes, input_name=input_name))
             nb_bytes_read += len(image_bytes)
-        if nb_bytes_read > TYPESAFE_REQUEST_MAX_BYTES:
-            break
     return image_files

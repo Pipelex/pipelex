@@ -1,3 +1,4 @@
+import hashlib
 import json
 from email import policy as email_policy
 from email.parser import BytesParser
@@ -172,8 +173,8 @@ class TestTypesafeJudgmentWorker:
         part_name = body["assets"][key]["part"]
         assert body["assets"][key]["type"] == "image"
         assert image_parts == {part_name: image}
-        assert body["state"].startswith("A photo of the delivery: [Image 1]")
-        assert body["state"].count(key) == 1
+        assert body["state"] == f"A photo of the delivery: [Image 1]{key}"
+        assert key == f"image-1-{hashlib.sha256(image).hexdigest()[:16]}"
 
     async def test_a_text_job_sends_plain_json_without_the_danger_zone_header(self) -> None:
         replay = _CapturingTransport(response_body=load_recorded(TypesafeCases.USAGE_ONE_QUESTION))
@@ -207,13 +208,17 @@ class TestTypesafeJudgmentWorker:
         assert delegate.reported == [job]
 
     async def test_images_stop_being_read_once_they_pass_the_request_limit(self, mocker: MockerFixture) -> None:
-        """A prompt holding far more than one request's worth of images has only its first chunk read, and is refused."""
-        chunk_size = 4
-        mocker.patch("pipelex.providers.typesafe.typesafe_judgment_worker.MAX_CONCURRENT_URI_READS", chunk_size)
-        heavy_image = encode_test_image(width=400, height=300, padding=TYPESAFE_REQUEST_MAX_BYTES // (chunk_size - 1))
+        """A prompt holding far more than one request's worth of images has only what passes the limit read, and is refused.
+
+        Each image weighs a third of a request, so the third one read passes the limit, and the reads are sized by the
+        budget left, so no more than one image past a request's worth is ever held.
+        """
+        heavy_image = encode_test_image(width=400, height=300, padding=TYPESAFE_REQUEST_MAX_BYTES // 3)
+        nb_images_read: list[int] = []
 
         def _read_heavy_images(*, prompt_images: list[PromptImage], max_bytes: int | None) -> list[bytes]:
             assert max_bytes == TYPESAFE_IMAGE_MAX_BYTES, "Each file is read under the per-image limit"
+            nb_images_read.append(len(prompt_images))
             return [heavy_image for _ in prompt_images]
 
         loader = mocker.patch("pipelex.providers.typesafe.typesafe_judgment_worker.load_prompt_images_bytes", side_effect=_read_heavy_images)
@@ -227,7 +232,9 @@ class TestTypesafeJudgmentWorker:
         with pytest.raises(TypesafeImageUnsupportedError, match="32 MiB"):
             await worker.judge(_job_with_files(text="Many photos", images=images))
 
-        loader.assert_awaited_once()
+        assert sum(nb_images_read) == 3
+        assert sum(nb_images_read) * len(heavy_image) <= TYPESAFE_REQUEST_MAX_BYTES + TYPESAFE_IMAGE_MAX_BYTES
+        assert loader.await_count == len(nb_images_read)
         client.system_one.assert_not_called()
 
     async def test_one_request_carries_the_whole_job_and_its_usage_is_recorded(self, mocker: MockerFixture) -> None:

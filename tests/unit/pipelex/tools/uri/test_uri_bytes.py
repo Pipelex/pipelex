@@ -182,6 +182,16 @@ class TestLoadBytesAndMimeTypeFromAnyUri:
 
         assert loaded.data == body
 
+    async def test_a_wrapped_data_url_is_sized_by_what_it_decodes_to(self) -> None:
+        """Line breaks in wrapped base64 are not data: a file at the cap is read, not refused for its wrapping."""
+        body = b"\x00" * 600
+        encoded = base64.b64encode(body).decode("ascii")
+        wrapped = "\n".join(encoded[index : index + 76] for index in range(0, len(encoded), 76))
+
+        loaded = await load_bytes_and_mime_type_from_any_uri(f"data:application/octet-stream;base64,{wrapped}", max_bytes=len(body))
+
+        assert loaded.data == body
+
     async def test_a_refused_url_fetch_names_the_input(self, mocker: MockerFixture) -> None:
         _serve_from(mocker=mocker, response=served_response(content=CSS_BYTES, headers={"Content-Type": "text/css"}))
 

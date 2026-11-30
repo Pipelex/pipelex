@@ -17,6 +17,7 @@ each before its bytes are read, and an http(s) body as the fetch streams it.
 
 import asyncio
 import base64
+import re
 from pathlib import Path
 from typing import Final, NamedTuple
 
@@ -38,6 +39,8 @@ from pipelex.tools.uri.uri_resolver import resolve_uri
 # How many URIs a reader of several loads at once: the stored values a prompt reads, the images and documents it holds.
 # The reads overlap rather than costing a round trip each in sequence, and a list of many does not open as many at once.
 MAX_CONCURRENT_URI_READS: Final[int] = 8
+
+_NOT_BASE64_ALPHABET: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9+/]")
 
 
 class UriBytes(NamedTuple):
@@ -157,7 +160,8 @@ async def _size_without_reading(*, uri: str, resolved_uri: ResolvedUri, storage_
             except OSError:
                 return None
         case ResolvedBase64DataUrl():
-            base64_data = resolved_uri.base64_data
-            return len(base64_data) * 3 // 4 - (len(base64_data) - len(base64_data.rstrip("=")))
+            # The decoder skips what is not of the base64 alphabet, such as the line breaks of wrapped base64, and
+            # each four of its characters decode to three bytes, the padding being outside the alphabet too.
+            return len(_NOT_BASE64_ALPHABET.sub("", resolved_uri.base64_data)) * 3 // 4
         case ResolvedHttpUrl():
             return None
