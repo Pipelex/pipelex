@@ -18,6 +18,8 @@ from tests.unit.pipelex.core.memory.input_shaper.data import ShaperRecord, build
 LIST_OF_OBJECTS: list[dict[str, Any]] = [{"a": 1}, {"b": 2}]
 
 # (concept_ref, multiplicity, expected: the content it shapes into, or the error class it raises)
+# The plural declarations the bottom-up fallback refuses are asserted, with their whole refusal, by
+# test_fallback_refusal.py's test_a_list_of_objects_is_refused_naming_the_input, so they are not repeated here.
 REPORT_CASES: list[tuple[str, VariableMultiplicity | None, StuffContent | type[InputShapingError]]] = [
     ("native.Anything", True, ListContent(items=[JSONContent(json_obj={"a": 1}), JSONContent(json_obj={"b": 2})])),
     ("native.JSON", True, ListContent(items=[JSONContent(json_obj={"a": 1}), JSONContent(json_obj={"b": 2})])),
@@ -33,18 +35,12 @@ REPORT_CASES: list[tuple[str, VariableMultiplicity | None, StuffContent | type[I
     ("native.Time", True, WrongScalarKindError),
     ("native.Image", True, StructureValidationError),
     ("native.Document", True, StructureValidationError),
-    ("native.Dynamic", None, StructureValidationError),
-    ("native.Dynamic", True, StructureValidationError),
     ("native.Composite", None, StructureValidationError),
     ("native.Composite", True, StructureValidationError),
     ("native.Html", None, StructureValidationError),
-    ("native.Html", True, StructureValidationError),
     ("native.TextAndImages", None, StructureValidationError),
-    ("native.TextAndImages", True, StructureValidationError),
     ("native.SearchResult", None, StructureValidationError),
-    ("native.SearchResult", True, StructureValidationError),
     ("native.Page", None, StructureValidationError),
-    ("native.Page", True, StructureValidationError),
 ]
 
 

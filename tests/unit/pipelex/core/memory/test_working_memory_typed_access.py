@@ -154,12 +154,19 @@ class TestWorkingMemoryTypedAccess:
         assert "TextContent" in str(exc_info.value)
         assert "ImageContent" in str(exc_info.value)
 
-    def test_nested_attribute_not_found(self, nested_content_memory: WorkingMemory):
-        """Test that accessing non-existent nested attribute raises WorkingMemoryStuffAttributeNotFoundError."""
+    @pytest.mark.parametrize(
+        "name",
+        [
+            pytest.param("sample_page.nonexistent_field", id="one-level-deep"),
+            pytest.param("sample_page.text_and_images.nonexistent", id="two-levels-deep"),
+        ],
+    )
+    def test_nested_attribute_not_found(self, nested_content_memory: WorkingMemory, name: str):
+        """A path naming an attribute the content lacks, at any depth, raises WorkingMemoryStuffAttributeNotFoundError naming the path."""
         with pytest.raises(WorkingMemoryStuffAttributeNotFoundError) as exc_info:
-            nested_content_memory.get_typed_object_or_attribute("sample_page.nonexistent_field")
+            nested_content_memory.get_typed_object_or_attribute(name)
 
-        assert "sample_page.nonexistent_field" in str(exc_info.value)
+        assert name in str(exc_info.value)
 
     @pytest.mark.parametrize("name", ["sample_page.__class__", "sample_page.text_and_images.__class__.__init__", "sample_page._private"])
     def test_private_attribute_path_is_refused(self, nested_content_memory: WorkingMemory, name: str):
@@ -167,16 +174,16 @@ class TestWorkingMemoryTypedAccess:
         with pytest.raises(WorkingMemoryStuffAttributeNotFoundError, match="starts with an underscore"):
             nested_content_memory.get_typed_object_or_attribute(name)
 
-    def test_nested_attribute_deep_not_found(self, nested_content_memory: WorkingMemory):
-        """Test that accessing non-existent deeply nested attribute raises error."""
-        with pytest.raises(WorkingMemoryStuffAttributeNotFoundError) as exc_info:
-            nested_content_memory.get_typed_object_or_attribute("sample_page.text_and_images.nonexistent")
-
-        assert "sample_page.text_and_images.nonexistent" in str(exc_info.value)
-
-    def test_none_content_without_type(self, nested_content_with_none_memory: WorkingMemory):
-        """Test retrieving None content without type validation."""
-        result = nested_content_with_none_memory.get_typed_object_or_attribute("minimal_page.text_and_images.text")
+    @pytest.mark.parametrize(
+        "name",
+        [
+            pytest.param("minimal_page.text_and_images.text", id="none-content"),
+            pytest.param("minimal_page.page_view", id="none-optional-field"),
+        ],
+    )
+    def test_none_content_without_type(self, nested_content_with_none_memory: WorkingMemory, name: str):
+        """A path reaching a None value, without type validation, returns None."""
+        result = nested_content_with_none_memory.get_typed_object_or_attribute(name)
 
         assert result is None
 
@@ -187,12 +194,6 @@ class TestWorkingMemoryTypedAccess:
             "minimal_page.text_and_images.text",
             wanted_type=TextContent,
         )
-
-        assert result is None
-
-    def test_none_optional_field(self, nested_content_with_none_memory: WorkingMemory):
-        """Test retrieving None from optional field."""
-        result = nested_content_with_none_memory.get_typed_object_or_attribute("minimal_page.page_view")
 
         assert result is None
 

@@ -25,14 +25,6 @@ MAKE_VARIABLE_MULTIPLICITY_TEST_CASES: list[tuple[int | None, bool | None, Varia
 ]
 
 # Test cases for InputRequirementsFactory.make_from_string
-# Format: (domain, requirement_str, expected_concept_ref, expected_multiplicity)
-SINGLE_ITEM_NO_BRACKETS_TEST_CASES: list[tuple[str, str, str, int | bool | None]] = [
-    # Native domain tests with full concept strings
-    ("native", "native.Text", "native.Text", None),
-    ("native", "native.Image", "native.Image", None),
-    ("native", "native.Document", "native.Document", None),
-]
-
 # Format: (domain, requirement_str, expected_concept_ref)
 MULTIPLE_ITEMS_EMPTY_BRACKETS_TEST_CASES: list[tuple[str, str, str]] = [
     # Native domain tests
@@ -46,6 +38,13 @@ FIXED_COUNT_TEST_CASES: list[tuple[str, str, str, int]] = [
     ("native", "native.Text[5]", "native.Text", 5),
     ("native", "native.Image[3]", "native.Image", 3),
     ("native", "native.Document[10]", "native.Document", 10),
+    ("native", "native.Image[2]", "native.Image", 2),
+    ("native", "native.Image[10]", "native.Image", 10),
+    ("native", "native.Image[100]", "native.Image", 100),
+    ("native", "native.Image[999]", "native.Image", 999),
+    # A count of zero stays zero: it is never folded into the single form.
+    ("native", "native.Text[0]", "native.Text", 0),
+    ("native", "native.Text[999999]", "native.Text", 999999),
 ]
 
 # Format: (domain, requirement_str, concept_codes_from_same_domain, expected_concept_ref, expected_multiplicity, description)
@@ -60,23 +59,10 @@ CONCEPT_CODE_RESOLUTION_TEST_CASES: list[tuple[str, str, str, int | bool | None,
     ("my_domain", "Text", "native.Text", None, "Native Text takes precedence over custom domain"),
     ("my_domain", "Image[2]", "native.Image", 2, "Native Image takes precedence"),
     ("accounting", "Text[3]", "native.Text", 3, "Native always wins"),
-]
-
-# Format: (domain, requirement_str, expected_concept_ref, expected_multiplicity)
-EXPLICIT_DOMAIN_IN_STRING_TEST_CASES: list[tuple[str, str, str, int | bool | None]] = [
-    # Explicitly specifying native domain in string
-    ("my_domain", "native.Text", "native.Text", None),
-    ("accounting", "native.Image[3]", "native.Image", 3),
-    ("test_domain", "native.Document[]", "native.Document", True),
-]
-
-# Format: (domain, requirement_str, expected_concept_ref, expected_multiplicity)
-VARIOUS_FIXED_COUNTS_TEST_CASES: list[tuple[str, str, str, int]] = [
-    # Native domain with various counts
-    ("native", "native.Image[2]", "native.Image", 2),
-    ("native", "native.Image[10]", "native.Image", 10),
-    ("native", "native.Image[100]", "native.Image", 100),
-    ("native", "native.Image[999]", "native.Image", 999),
+    # An explicit domain in the string wins over the domain parameter
+    ("my_domain", "native.Text", "native.Text", None, "Explicit native prefix wins over my_domain"),
+    ("accounting", "native.Image[3]", "native.Image", 3, "Explicit native prefix with a fixed count wins over accounting"),
+    ("test_domain", "native.Document[]", "native.Document", True, "Explicit native prefix with empty brackets wins over test_domain"),
 ]
 
 # Format: (domain, requirement_str, expected_concept_ref)

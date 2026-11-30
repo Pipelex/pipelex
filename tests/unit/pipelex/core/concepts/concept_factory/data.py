@@ -28,12 +28,6 @@ class ConceptFactoryCases:
     # Format: (test_name, domain_code, blueprint, expected_result)
     MAKE_REFINES_TEST_CASES: ClassVar[list[tuple[str, str, ConceptBlueprint, str]]] = [
         (
-            "native_concept_ref",
-            "test_domain",
-            ConceptBlueprint(description="A concept that refines a native text concept", refines=NativeConceptCode.TEXT),
-            f"{SpecialDomain.NATIVE}.{NativeConceptCode.TEXT}",
-        ),
-        (
             "fully_qualified_native_string",
             "test_domain",
             ConceptBlueprint(
@@ -66,16 +60,12 @@ class ConceptFactoryCases:
     MAKE_DOMAIN_AND_CONCEPT_CODE_TEST_CASES: ClassVar[list[tuple[str, str, DomainAndConceptCode]]] = [
         # Test case 1: Concept string with dot notation
         ("my_domain", "other_domain.ConceptName", DomainAndConceptCode(domain_code="other_domain", concept_code="ConceptName")),
-        # Test case 2: Concept string with dot notation (ignores same domain codes)
-        ("my_domain", "other_domain.ConceptName", DomainAndConceptCode(domain_code="other_domain", concept_code="ConceptName")),
         # Test case 3: Native concept code (Text)
         ("my_domain", "Text", DomainAndConceptCode(domain_code=SpecialDomain.NATIVE, concept_code="Text")),
         # Test case 4: Native concept code (Image)
         ("my_domain", "Image", DomainAndConceptCode(domain_code=SpecialDomain.NATIVE, concept_code="Image")),
         # Test case 5: Native concept code (Document)
         ("my_domain", "Document", DomainAndConceptCode(domain_code=SpecialDomain.NATIVE, concept_code="Document")),
-        # Test case 6: Native concept code with same domain codes provided (native takes precedence)
-        ("my_domain", "Text", DomainAndConceptCode(domain_code=SpecialDomain.NATIVE, concept_code="Text")),
         # Test case 7: Concept code from same domain
         ("my_domain", "MyConcept", DomainAndConceptCode(domain_code="my_domain", concept_code="MyConcept")),
         # Test case 8: Different domain in concept string
@@ -152,6 +142,3 @@ class ConceptFactoryCases:
             ),
         ),
     ]
-
-    # Legacy alias for backward compatibility
-    TEST_CASES = MAKE_REFINES_TEST_CASES

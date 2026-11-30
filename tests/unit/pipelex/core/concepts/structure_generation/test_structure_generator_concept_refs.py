@@ -4,11 +4,14 @@ This module tests the generation of Pydantic classes that have fields
 referencing other concepts (type = "concept" with concept_ref).
 """
 
+import pytest
+
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
 from pipelex.core.concepts.structure_generation.generator import StructureGenerator
 from pipelex.core.stuffs.html_content import HtmlContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.structured_content import StructuredContent
+from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.text_content import TextContent
 from tests.unit.pipelex.core.concepts.structure_generation.class_shape import assert_same_class
 
@@ -159,29 +162,6 @@ class Order(StructuredContent):
         assert_same_class(generated_class, expected_source=expected_code)
         assert issubclass(generated_class, StructuredContent)
 
-    def test_concept_ref_without_mapping_uses_forward_reference(self):
-        """Test that concept_ref without mapping uses forward reference."""
-        structure_blueprint = {
-            "item": ConceptStructureBlueprint(
-                description="An item reference",
-                type=ConceptStructureBlueprintFieldType.CONCEPT,
-                concept_ref="unknown_domain.SomeItem",
-                required=True,
-            ),
-        }
-
-        generator = StructureGenerator()
-        generated_class = generator.generate_from_structure_blueprint(class_name="Container", structure_blueprint=structure_blueprint)
-
-        expected_code = '''\
-class Container(StructuredContent):
-    """Generated Container class"""
-
-    item: "unknown_domain__SomeItem" = Field(..., description="An item reference")
-'''
-        assert_same_class(generated_class, expected_source=expected_code)
-        assert issubclass(generated_class, StructuredContent)
-
     def test_mixed_concept_and_primitive_fields_uses_forward_references(self):
         """Test generation with a mix of concept references and primitive fields uses forward references."""
         structure_blueprint = {
@@ -240,42 +220,29 @@ class ComplexEntity(StructuredContent):
         assert_same_class(generated_class, expected_source=expected_code)
         assert issubclass(generated_class, StructuredContent)
 
-    def test_native_concept_ref_uses_its_content_class(self):
-        """Test generation with native concept references (e.g., native.Html) is annotated with its content class."""
+    @pytest.mark.parametrize(
+        ("concept_ref", "content_class"),
+        [
+            pytest.param("native.Html", HtmlContent, id="html"),
+            pytest.param("native.Text", TextContent, id="text"),
+        ],
+    )
+    def test_native_concept_ref_uses_its_content_class(self, concept_ref: str, content_class: type[StuffContent]):
+        """A field referencing a native concept is annotated with that concept's content class."""
         structure_blueprint = {
-            "html_report": ConceptStructureBlueprint(
-                description="HTML report content",
+            "native_field": ConceptStructureBlueprint(
+                description="Native concept reference",
                 type=ConceptStructureBlueprintFieldType.CONCEPT,
-                concept_ref="native.Html",
+                concept_ref=concept_ref,
                 required=True,
             ),
         }
 
         generator = StructureGenerator()
-        generated_class = generator.generate_from_structure_blueprint(class_name="ReportWrapper", structure_blueprint=structure_blueprint)
+        generated_class = generator.generate_from_structure_blueprint(class_name="NativeWrapper", structure_blueprint=structure_blueprint)
 
-        # A native concept is annotated with its content class
-        assert generated_class.model_fields["html_report"].annotation is HtmlContent  # pyright: ignore[reportAttributeAccessIssue]
-        assert generated_class.model_fields["html_report"].is_required()  # pyright: ignore[reportAttributeAccessIssue]
-        assert issubclass(generated_class, StructuredContent)
-
-    def test_native_text_concept_ref_uses_text_content(self):
-        """Test generation with native.Text concept reference is annotated with its content class."""
-        structure_blueprint = {
-            "text_content": ConceptStructureBlueprint(
-                description="Text content reference",
-                type=ConceptStructureBlueprintFieldType.CONCEPT,
-                concept_ref="native.Text",
-                required=True,
-            ),
-        }
-
-        generator = StructureGenerator()
-        generated_class = generator.generate_from_structure_blueprint(class_name="TextWrapper", structure_blueprint=structure_blueprint)
-
-        # A native concept is annotated with its content class
-        assert generated_class.model_fields["text_content"].annotation is TextContent  # pyright: ignore[reportAttributeAccessIssue]
-        assert generated_class.model_fields["text_content"].is_required()  # pyright: ignore[reportAttributeAccessIssue]
+        assert generated_class.model_fields["native_field"].annotation is content_class  # pyright: ignore[reportAttributeAccessIssue]
+        assert generated_class.model_fields["native_field"].is_required()  # pyright: ignore[reportAttributeAccessIssue]
         assert issubclass(generated_class, StructuredContent)
 
     def test_list_of_native_concepts_uses_their_content_class(self):
