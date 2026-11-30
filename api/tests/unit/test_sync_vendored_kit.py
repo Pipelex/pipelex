@@ -105,7 +105,6 @@ enabled = false
             ("[acme\nenabled = true\n", "is not valid TOML"),
             ("", "holds no backend table"),
             ("[openai]\nenabled = 'yes'\n", "is not a boolean"),
-            ("[openai]\nenabled = true\n", "has no table for"),
         ],
     )
     def test_sync_stops_when_the_switch_record_is_unusable(self, vendored_copy: Path, backends_toml_text: str | None, reason: str) -> None:

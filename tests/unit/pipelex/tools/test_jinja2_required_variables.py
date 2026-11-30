@@ -405,6 +405,63 @@ Best regards,
         ("global_name_read_and_called", "{{ range }}{% for i in range(3) %}{{ i }}{% endfor %}", {"range"}),
     ]
 
+    # Single templates: empty and whitespace-only sources, `set` and macro names, filters, expressions,
+    # operators, subscripts, loop variables and unusual identifiers
+    EXPRESSIONS: ClassVar[list[tuple[str, str, set[str]]]] = [
+        ("empty_template", "", set()),
+        ("whitespace_only_template", "   \n\t\n   ", set()),
+        # `computed` is set in the template, so only `base_value` is required
+        (
+            "set_with_variable",
+            """
+        {% set computed = base_value * 2 %}
+        Result: {{ computed }} from {{ base_value }}
+        """,
+            {"base_value"},
+        ),
+        # `my_item` and `external_var` are required; `item` is the macro's parameter
+        (
+            "macro_variables",
+            """
+        {% macro render_item(item) %}
+            <div>{{ item.name }}</div>
+        {% endmacro %}
+        {{ render_item(my_item) }}
+        {{ external_var }}
+        """,
+            {"my_item", "external_var"},
+        ),
+        ("variables_with_default_filter", '{{ name|default("Anonymous") }} - {{ age|default(0) }}', {"name", "age"}),
+        (
+            "complex_expressions",
+            """
+        {% if items|length > 0 and show_items %}
+            {% for item in items %}
+                {{ item.name }}: {{ item.price * quantity }}
+            {% endfor %}
+        {% endif %}
+        """,
+            {"items", "show_items", "quantity"},
+        ),
+        ("arithmetic_operations", "Total: {{ price * quantity + tax - discount }}", {"price", "quantity", "tax", "discount"}),
+        ("comparison_operations", "{% if age >= min_age and age <= max_age %}Valid{% endif %}", {"age", "min_age", "max_age"}),
+        ("string_concatenation", "{{ first_name ~ ' ' ~ last_name }}", {"first_name", "last_name"}),
+        ("list_and_dict_access", "{{ items[0] }} and {{ data['key'] }}", {"items", "data"}),
+        ("ternary_expression", "{{ active_value if is_active else inactive_value }}", {"active_value", "is_active", "inactive_value"}),
+        # `loop.index` and the other loop variables are not required
+        (
+            "loop_special_variables_not_required",
+            """
+        {% for item in items %}
+            {{ loop.index }}: {{ item }}
+        {% endfor %}
+        """,
+            {"items"},
+        ),
+        ("unicode_variable_names", "{{ nom_français }} and {{ 日本語 }}", {"nom_français", "日本語"}),
+        ("underscore_variable_names", "{{ _private }} and {{ __dunder__ }} and {{ normal_var }}", {"_private", "__dunder__", "normal_var"}),
+    ]
+
     # The reference walk shares the required-variables walk's scopes, so both see the same names read
     REFERENCE_SCOPES: ClassVar[list[tuple[str, str, set[str]]]] = [
         ("self_referential_set", "{% set image = image %}{{ image }}", {"image"}),
@@ -414,6 +471,16 @@ Best regards,
         ("macro_internal_names", "{% macro m() %}{{ caller() }}{{ varargs }}{% endmacro %}", set()),
         ("global_called_on_an_input", "{{ range(count) }}", {"count"}),
         ("bare_global_name", "{{ range }}", {"range"}),
+    ]
+
+    # A filtered read names its path once, with the filter among its filters
+    REFERENCE_FILTERS: ClassVar[list[tuple[str, str, str, str]]] = [
+        ("single_filter", '{{ name|tag("name") }}', "name", "tag"),
+        ("with_images_filter", "{{ page | with_images }}", "page", "with_images"),
+        ("nested_variable_with_filter", "{{ document.pages | with_images }}", "document.pages", "with_images"),
+        ("same_variable_multiple_times_combines_filters", "{{ name }} and {{ name|upper }}", "name", "upper"),
+        ("format_filter", "{{ content|format() }}", "content", "format"),
+        ("deeply_nested_path_with_filter", "{{ document.section.pages.items | with_images }}", "document.section.pages.items", "with_images"),
     ]
 
     TEMPLATE_CATEGORIES: ClassVar[list[TemplateCategory]] = [
@@ -441,139 +508,32 @@ class TestDetectJinja2Variables:
 
     @pytest.mark.parametrize(
         ("topic", "template_source", "expected_variables"),
-        RequiredVariablesCases.SIMPLE_VARIABLES,
+        RequiredVariablesCases.SIMPLE_VARIABLES
+        + RequiredVariablesCases.MULTIPLE_VARIABLES
+        + RequiredVariablesCases.NESTED_VARIABLES
+        + RequiredVariablesCases.VARIABLES_WITH_FILTERS
+        + RequiredVariablesCases.CONTROL_STRUCTURES
+        + RequiredVariablesCases.COMPLEX_REAL_WORLD
+        + RequiredVariablesCases.OPTIONAL_VARIABLES
+        + RequiredVariablesCases.MTHDS_STYLE_TEMPLATES
+        + RequiredVariablesCases.CHAINED_ACCESS
+        + RequiredVariablesCases.ASSIGNMENT_ORDER
+        + RequiredVariablesCases.SCOPES
+        + RequiredVariablesCases.GLOBAL_NAMES_AS_INPUTS
+        + RequiredVariablesCases.EXPRESSIONS,
     )
-    def test_simple_variables(
+    def test_required_variables(
         self,
         topic: str,
         template_source: str,
         expected_variables: set[str],
     ):
-        """Test detection of simple single and double variable templates."""
+        """Each template requires exactly the variables its row expects: the leaf paths it reads from its context."""
         result = detect_jinja2_required_variables(
             template_category=TemplateCategory.LLM_PROMPT,
             template_source=template_source,
         )
         assert result == expected_variables, f"Failed for topic: {topic}"
-
-    @pytest.mark.parametrize(
-        ("topic", "template_source", "expected_variables"),
-        RequiredVariablesCases.MULTIPLE_VARIABLES,
-    )
-    def test_multiple_variables(
-        self,
-        topic: str,
-        template_source: str,
-        expected_variables: set[str],
-    ):
-        """Test detection of multiple variables in templates."""
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == expected_variables, f"Failed for topic: {topic}"
-
-    @pytest.mark.parametrize(
-        ("topic", "template_source", "expected_variables"),
-        RequiredVariablesCases.NESTED_VARIABLES,
-    )
-    def test_nested_variables(
-        self,
-        topic: str,
-        template_source: str,
-        expected_variables: set[str],
-    ):
-        """Test detection of nested/dotted variables returns full paths."""
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == expected_variables, f"Failed for topic: {topic}"
-
-    @pytest.mark.parametrize(
-        ("topic", "template_source", "expected_variables"),
-        RequiredVariablesCases.VARIABLES_WITH_FILTERS,
-    )
-    def test_variables_with_filters(
-        self,
-        topic: str,
-        template_source: str,
-        expected_variables: set[str],
-    ):
-        """Test detection of variables used with Jinja2 filters."""
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == expected_variables, f"Failed for topic: {topic}"
-
-    @pytest.mark.parametrize(
-        ("topic", "template_source", "expected_variables"),
-        RequiredVariablesCases.CONTROL_STRUCTURES,
-    )
-    def test_control_structures(
-        self,
-        topic: str,
-        template_source: str,
-        expected_variables: set[str],
-    ):
-        """Test detection of variables in control structures (if, for, etc.)."""
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == expected_variables, f"Failed for topic: {topic}"
-
-    @pytest.mark.parametrize(
-        ("topic", "template_source", "expected_variables"),
-        RequiredVariablesCases.COMPLEX_REAL_WORLD,
-    )
-    def test_complex_real_world_templates(
-        self,
-        topic: str,
-        template_source: str,
-        expected_variables: set[str],
-    ):
-        """Test detection in complex real-world template scenarios."""
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == expected_variables, f"Failed for topic: {topic}"
-
-    @pytest.mark.parametrize(
-        ("topic", "template_source", "expected_variables"),
-        RequiredVariablesCases.OPTIONAL_VARIABLES,
-    )
-    def test_optional_variables(
-        self,
-        topic: str,
-        template_source: str,
-        expected_variables: set[str],
-    ):
-        """Test detection of optional variables wrapped in if statements."""
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == expected_variables, f"Failed for topic: {topic}"
-
-    @pytest.mark.parametrize(
-        ("topic", "template_source", "expected_paths"),
-        RequiredVariablesCases.MTHDS_STYLE_TEMPLATES,
-    )
-    def test_mthds_style_templates(
-        self,
-        topic: str,
-        template_source: str,
-        expected_paths: set[str],
-    ):
-        """Test detection in MTHDS-style preprocessed templates with tag/format filters."""
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == expected_paths, f"Failed for topic: {topic}"
 
     @pytest.mark.parametrize("template_category", RequiredVariablesCases.TEMPLATE_CATEGORIES)
     def test_different_template_categories(
@@ -589,22 +549,6 @@ class TestDetectJinja2Variables:
             template_source=template_source,
         )
         assert result == expected, f"Failed for category: {template_category}"
-
-    def test_empty_template(self):
-        """Test that empty template returns empty set."""
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source="",
-        )
-        assert result == set()
-
-    def test_whitespace_only_template(self):
-        """Test that whitespace-only template returns empty set."""
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source="   \n\t\n   ",
-        )
-        assert result == set()
 
     @pytest.mark.parametrize(
         ("topic", "template_source"),
@@ -631,196 +575,6 @@ class TestDetectJinja2Variables:
             )
 
         assert str(exc_info.value) == "Jinja2 detect variables — syntax error at line 2 (TemplateSyntaxError), template_category: llm_prompt"
-
-    def test_set_with_variable(self):
-        """Test that set statements don't add their target to required variables."""
-        template_source = """
-        {% set computed = base_value * 2 %}
-        Result: {{ computed }} from {{ base_value }}
-        """
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        # 'computed' is defined in the template, only base_value is required
-        assert result == {"base_value"}
-
-    def test_macro_variables(self):
-        """Test variables inside macro definitions."""
-        template_source = """
-        {% macro render_item(item) %}
-            <div>{{ item.name }}</div>
-        {% endmacro %}
-        {{ render_item(my_item) }}
-        {{ external_var }}
-        """
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        # my_item and external_var are required; item is macro parameter
-        assert result == {"my_item", "external_var"}
-
-    def test_variables_with_default_filter(self):
-        """Test variables with default filter."""
-        template_source = '{{ name|default("Anonymous") }} - {{ age|default(0) }}'
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == {"name", "age"}
-
-    def test_complex_expressions(self):
-        """Test variables in complex expressions."""
-        template_source = """
-        {% if items|length > 0 and show_items %}
-            {% for item in items %}
-                {{ item.name }}: {{ item.price * quantity }}
-            {% endfor %}
-        {% endif %}
-        """
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == {"items", "show_items", "quantity"}
-
-    def test_arithmetic_operations(self):
-        """Test variables in arithmetic operations."""
-        template_source = "Total: {{ price * quantity + tax - discount }}"
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == {"price", "quantity", "tax", "discount"}
-
-    def test_comparison_operations(self):
-        """Test variables in comparison operations."""
-        template_source = "{% if age >= min_age and age <= max_age %}Valid{% endif %}"
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == {"age", "min_age", "max_age"}
-
-    def test_string_concatenation(self):
-        """Test variables in string concatenation."""
-        template_source = "{{ first_name ~ ' ' ~ last_name }}"
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == {"first_name", "last_name"}
-
-    def test_list_and_dict_access(self):
-        """Test variables with subscript access."""
-        template_source = "{{ items[0] }} and {{ data['key'] }}"
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == {"items", "data"}
-
-    def test_ternary_expression(self):
-        """Test variables in ternary expressions."""
-        template_source = "{{ active_value if is_active else inactive_value }}"
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == {"active_value", "is_active", "inactive_value"}
-
-    def test_loop_special_variables_not_required(self):
-        """Test that loop special variables (loop.index, etc.) are not required."""
-        template_source = """
-        {% for item in items %}
-            {{ loop.index }}: {{ item }}
-        {% endfor %}
-        """
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == {"items"}
-
-    def test_unicode_variable_names(self):
-        """Test detection with variable names containing unicode."""
-        template_source = "{{ nom_français }} and {{ 日本語 }}"
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == {"nom_français", "日本語"}
-
-    def test_underscore_variable_names(self):
-        """Test detection with underscore-prefixed and suffixed variables."""
-        template_source = "{{ _private }} and {{ __dunder__ }} and {{ normal_var }}"
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == {"_private", "__dunder__", "normal_var"}
-
-    def test_full_paths_are_returned(self):
-        """Test that full dotted paths are returned."""
-        template_source = "{{ user.profile.name }} and {{ config.value }}"
-
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == {"user.profile.name", "config.value"}
-
-    @pytest.mark.parametrize(
-        ("topic", "template_source", "expected_variables"),
-        RequiredVariablesCases.CHAINED_ACCESS,
-    )
-    def test_chained_access(
-        self,
-        topic: str,
-        template_source: str,
-        expected_variables: set[str],
-    ):
-        """An attribute on a subscript, a call or a filter keeps the read of the path it starts from."""
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == expected_variables, f"Failed for topic: {topic}"
-
-    @pytest.mark.parametrize(
-        ("topic", "template_source", "expected_variables"),
-        RequiredVariablesCases.ASSIGNMENT_ORDER,
-    )
-    def test_assignment_order(
-        self,
-        topic: str,
-        template_source: str,
-        expected_variables: set[str],
-    ):
-        """A top-level `set` hides its name only from the statements after it."""
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == expected_variables, f"Failed for topic: {topic}"
-
-    @pytest.mark.parametrize(
-        ("topic", "template_source", "expected_variables"),
-        RequiredVariablesCases.JINJA_SCOPE_RULES,
-    )
-    def test_jinja_scope_rules(
-        self,
-        topic: str,
-        template_source: str,
-        expected_variables: set[str],
-    ):
-        """A name the template sets is no input where Jinja binds it, and is the input of that name everywhere else."""
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == expected_variables, f"Failed for topic: {topic}"
 
     @pytest.mark.parametrize(
         ("topic", "template_source", "expected_variables"),
@@ -850,40 +604,6 @@ class TestDetectJinja2Variables:
         except UndefinedError as undefined_error:
             pytest.fail(f"{topic}: Jinja read '{undefined_error}' from the context, but the walk reported only {sorted(required)}")
 
-    @pytest.mark.parametrize(
-        ("topic", "template_source", "expected_variables"),
-        RequiredVariablesCases.SCOPES,
-    )
-    def test_scopes(
-        self,
-        topic: str,
-        template_source: str,
-        expected_variables: set[str],
-    ):
-        """Jinja's globals, a macro's internal names and a loop's own names are not required variables."""
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == expected_variables, f"Failed for topic: {topic}"
-
-    @pytest.mark.parametrize(
-        ("topic", "template_source", "expected_variables"),
-        RequiredVariablesCases.GLOBAL_NAMES_AS_INPUTS,
-    )
-    def test_global_names_as_inputs(
-        self,
-        topic: str,
-        template_source: str,
-        expected_variables: set[str],
-    ):
-        """A read of a Jinja global's name that does not call it reads the input of that name, which shadows the global."""
-        result = detect_jinja2_required_variables(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source=template_source,
-        )
-        assert result == expected_variables, f"Failed for topic: {topic}"
-
 
 class TestDetectJinja2VariableReferences:
     """Tests for detect_jinja2_variable_references function that tracks filters."""
@@ -899,16 +619,26 @@ class TestDetectJinja2VariableReferences:
         assert result[0].path == "name"
         assert result[0].filters == []
 
-    def test_variable_with_single_filter(self) -> None:
-        """Test variable with a single filter applied."""
+    @pytest.mark.parametrize(
+        ("topic", "template_source", "expected_path", "expected_filter"),
+        RequiredVariablesCases.REFERENCE_FILTERS,
+    )
+    def test_a_filtered_reference_names_its_path_and_filter(
+        self,
+        topic: str,
+        template_source: str,
+        expected_path: str,
+        expected_filter: str,
+    ) -> None:
+        """A filtered variable is one reference, under its full path, carrying the filter applied to it."""
         result = detect_jinja2_variable_references(
             template_category=TemplateCategory.LLM_PROMPT,
-            template_source='{{ name|tag("name") }}',
+            template_source=template_source,
         )
 
-        assert len(result) == 1
-        assert result[0].path == "name"
-        assert "tag" in result[0].filters
+        assert len(result) == 1, f"Failed for topic: {topic}"
+        assert result[0].path == expected_path, f"Failed for topic: {topic}"
+        assert expected_filter in result[0].filters, f"Failed for topic: {topic}"
 
     def test_variable_with_chained_filters(self) -> None:
         """Test variable with multiple chained filters."""
@@ -924,17 +654,6 @@ class TestDetectJinja2VariableReferences:
         assert "upper" in result[0].filters
         assert "trim" in result[0].filters
 
-    def test_with_images_filter_detected(self) -> None:
-        """Test that the with_images filter is detected."""
-        result = detect_jinja2_variable_references(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source="{{ page | with_images }}",
-        )
-
-        assert len(result) == 1
-        assert result[0].path == "page"
-        assert "with_images" in result[0].filters
-
     def test_multiple_variables_different_filters(self) -> None:
         """Test multiple variables with different filters."""
         result = detect_jinja2_variable_references(
@@ -947,17 +666,6 @@ class TestDetectJinja2VariableReferences:
         assert "tag" in paths["name"]
         assert "with_images" in paths["page"]
         assert paths["plain"] == []
-
-    def test_nested_variable_with_filter(self) -> None:
-        """Test nested dotted variable with filter."""
-        result = detect_jinja2_variable_references(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source="{{ document.pages | with_images }}",
-        )
-
-        assert len(result) == 1
-        assert result[0].path == "document.pages"
-        assert "with_images" in result[0].filters
 
     def test_filter_arguments_not_in_filter_name(self) -> None:
         """Test that filter arguments don't affect the filter name."""
@@ -973,40 +681,6 @@ class TestDetectJinja2VariableReferences:
         # Arguments shouldn't be in filter names
         assert "50" not in result[0].filters
         assert "N/A" not in result[0].filters
-
-    def test_same_variable_multiple_times_combines_filters(self) -> None:
-        """Test that same variable referenced multiple times combines filters."""
-        result = detect_jinja2_variable_references(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source="{{ name }} and {{ name|upper }}",
-        )
-
-        # Should have one entry for 'name' with the 'upper' filter
-        assert len(result) == 1
-        assert result[0].path == "name"
-        assert "upper" in result[0].filters
-
-    def test_format_filter_detected(self) -> None:
-        """Test that format filter (common in MTHDS templates) is detected."""
-        result = detect_jinja2_variable_references(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source="{{ content|format() }}",
-        )
-
-        assert len(result) == 1
-        assert result[0].path == "content"
-        assert "format" in result[0].filters
-
-    def test_deeply_nested_path_with_filter(self) -> None:
-        """Test deeply nested path with filter."""
-        result = detect_jinja2_variable_references(
-            template_category=TemplateCategory.LLM_PROMPT,
-            template_source="{{ document.section.pages.items | with_images }}",
-        )
-
-        assert len(result) == 1
-        assert result[0].path == "document.section.pages.items"
-        assert "with_images" in result[0].filters
 
     def test_for_loop_variable_not_included(self) -> None:
         """Test that for loop variables are not included as external references."""

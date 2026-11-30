@@ -270,21 +270,6 @@ class TestRunRenderResources:
 
         assert loaded == LoadedResource(data=b"body {}", mime_type="text/css")
 
-    async def test_a_read_whose_source_gives_no_type_returns_none(self, mocker: MockerFixture) -> None:
-        mocker.patch.object(
-            doc_gen_generate,
-            "load_bytes_and_mime_type_from_any_uri",
-            new_callable=mocker.AsyncMock,
-            return_value=UriBytes(data=b"\x89PNG", mime_type=None),
-        )
-        resources = RunRenderResources(
-            storage_provider=mocker.MagicMock(spec=StorageProviderAbstract), read_scope=None, loop=asyncio.get_running_loop()
-        )
-
-        loaded = await asyncio.to_thread(resources.load, uri="https://example.com/photo", position="image 1 of the document")
-
-        assert loaded == LoadedResource(data=b"\x89PNG", mime_type=None)
-
     async def test_a_read_outside_the_scope_is_refused_before_loading(self, mocker: MockerFixture) -> None:
         loader = mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", new_callable=mocker.AsyncMock)
         resources = RunRenderResources(

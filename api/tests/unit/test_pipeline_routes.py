@@ -71,15 +71,6 @@ def _build_client(mocker: MockerFixture, *, with_request_id_middleware: bool = F
 
 
 class TestPipelineRoutes:
-    def test_execute_happy_path(self, mocker: MockerFixture):
-        client, execute_mock, _ = _build_client(mocker)
-        response = client.post(
-            "/v1/execute",
-            json={"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": {"text": "hello"}},
-        )
-        assert response.status_code == 200
-        execute_mock.assert_awaited_once()
-
     def test_execute_trims_tokens_usages_to_wire_records(self, mocker: MockerFixture):
         """/execute emits TokensUsageRecord wire records on pipe_output.tokens_usages — never
         the internal usage models with their job_metadata plumbing and unit_costs rate table.

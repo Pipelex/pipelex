@@ -30,7 +30,6 @@ from pipelex_api.json_body import (
     TOO_DEEPLY_NESTED_REASON,
     JsonBodyRoute,
     decode_json_body,
-    holds_content_type_strictly,
     json_nesting_exceeds,
 )
 from pipelex_api.limits import MAX_JSON_NESTING_DEPTH, MAX_REQUEST_BODY_BYTES
@@ -308,20 +307,6 @@ class TestStrictContentType:
     FastAPI 0.132.0 added a route's `strict_content_type`, which the dependency floor (`fastapi>=0.118.0`) does not
     require, so a release without it must still build and serve the routes, parsing such a body as JSON as it does.
     """
-
-    @pytest.mark.parametrize(
-        ("setting", "is_strict"),
-        [(Default(True), True), (Default(False), False), (True, True), (False, False)],
-    )
-    def test_reads_the_route_s_setting(self, mocker: MockerFixture, setting: bool | DefaultPlaceholder, is_strict: bool):
-        route = _typed_route()
-        mocker.patch.object(route, "strict_content_type", setting)
-        assert holds_content_type_strictly(route) is is_strict
-
-    def test_a_route_of_a_fastapi_without_the_setting_does_not_hold_to_its_content_type(self):
-        route = _typed_route()
-        del route.strict_content_type  # A route as a FastAPI release older than 0.132.0 builds it.
-        assert holds_content_type_strictly(route) is False
 
     @pytest.mark.asyncio
     async def test_a_fastapi_without_the_setting_parses_a_body_declaring_no_content_type(self, mocker: MockerFixture):
