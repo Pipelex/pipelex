@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.122.4] - 2026-11-30
+
+### Fixed
+
+- **`/v1/pipe-io`, `/v1/resolve` and `/v1/codegen` drop the work of a caller that left**: when the client disconnects before the answer is ready, as a caller that gave up on a timeout does, the server abandons the request's method load, a load still waiting for a thread of the method-load pool never running, and records the request once at `info`, an abandoned code generation sending no usage statistic. A burst of requests whose callers gave up no longer leaves a backlog that keeps a small server busy, and its health check unanswered, long after the burst.
+
 ## [v0.122.3] - 2026-11-29
 
 ### Fixed

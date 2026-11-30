@@ -14,6 +14,7 @@ from pipelex.tools.misc.package_utils import get_package_version
 from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 from pydantic import BaseModel, Field, model_validator
 
+from pipelex_api.disconnect_exceptions import ClientLeftError
 from pipelex_api.exceptions import RequestFieldConflictError
 from pipelex_api.json_body import JsonBodyRoute
 from pipelex_api.openapi_responses import PROBLEM_403_READ_SCOPE, PROBLEM_404_METHOD_PACKAGE, PROBLEM_500_HELD_BLOBS, PROBLEM_501_RUN_POLICY
@@ -145,7 +146,12 @@ async def codegen_mthds(request: Request, request_data: CodegenRequest) -> JSONR
     with CodeGenerationReport(
         artifact=UsageStatsCodegenArtifact.TYPES, target=usage_stats_codegen_target(target=request_data.target)
     ) as generation_report:
-        return await _generate_codegen_response(request=request, request_data=request_data, generation_report=generation_report)
+        try:
+            return await _generate_codegen_response(request=request, request_data=request_data, generation_report=generation_report)
+        except ClientLeftError:
+            # A generation nobody received neither succeeded nor failed.
+            generation_report.withdraw()
+            raise
 
 
 async def _generate_codegen_response(*, request: Request, request_data: CodegenRequest, generation_report: CodeGenerationReport) -> JSONResponse:

@@ -17483,6 +17483,7 @@
     "tests/unit/pipelex/pipeline/test_usage_stats_reporting.py::TestUsageStatsReporting::test_a_recovered_problem_is_counted_by_its_own_code": 0.11,
     "tests/unit/pipelex/pipeline/test_usage_stats_reporting.py::TestUsageStatsReporting::test_a_request_error_is_counted_by_the_problem_it_carries": 0.0024,
     "tests/unit/pipelex/pipeline/test_usage_stats_reporting.py::TestUsageStatsReporting::test_a_validation_statistic_never_changes_the_validation": 0.0031,
+    "tests/unit/pipelex/pipeline/test_usage_stats_reporting.py::TestUsageStatsReporting::test_a_withdrawn_generation_records_nothing": 0.1226,
     "tests/unit/pipelex/pipeline/test_usage_stats_reporting.py::TestUsageStatsReporting::test_an_answered_refusal_is_counted_by_what_its_body_sent_alone[<html>502 Bad Gateway</html>-expected0-None]": 0.0026,
     "tests/unit/pipelex/pipeline/test_usage_stats_reporting.py::TestUsageStatsReporting::test_an_answered_refusal_is_counted_by_what_its_body_sent_alone[{\"detail\": \"The input is invalid\", \"code\": \"input.invalid\", \"domain\": \"input\"}-expected1-expected_sent1]": 0.0019,
     "tests/unit/pipelex/pipeline/test_usage_stats_reporting.py::TestUsageStatsReporting::test_code_generated": 0.0019,
