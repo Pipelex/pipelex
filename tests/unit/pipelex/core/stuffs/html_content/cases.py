@@ -7,7 +7,6 @@ class HtmlContentCases:
     SAMPLE_CSS_CLASS = "my-class"
 
     # Expected outputs for smart_dump
-    EXPECTED_SMART_DUMP: ClassVar[dict[str, Any]] = {"inner_html": "<p>Hello World</p>", "css_class": "my-class"}
     EXPECTED_SMART_DUMP_NO_CLASS: ClassVar[dict[str, Any]] = {"inner_html": "<p>Hello World</p>", "css_class": None}
 
     # Expected outputs for render methods

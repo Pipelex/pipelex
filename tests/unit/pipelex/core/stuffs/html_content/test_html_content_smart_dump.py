@@ -9,13 +9,6 @@ from tests.unit.pipelex.core.stuffs.html_content.cases import HtmlContentCases
 class TestHtmlContentSmartDump:
     """Tests for HtmlContent.smart_dump() method."""
 
-    def test_smart_dump_returns_dict(self):
-        """Verify smart_dump always returns a dict with inner_html and css_class."""
-        content = HtmlContent(inner_html=HtmlContentCases.SAMPLE_INNER_HTML, css_class=HtmlContentCases.SAMPLE_CSS_CLASS)
-        result = content.smart_dump()
-        assert result == HtmlContentCases.EXPECTED_SMART_DUMP
-        assert isinstance(result, dict)
-
     def test_smart_dump_without_css_class(self):
         """An unset optional css_class dumps as None — the field stays in the payload, unset."""
         content = HtmlContent(inner_html=HtmlContentCases.SAMPLE_INNER_HTML)

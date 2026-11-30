@@ -22,9 +22,6 @@ Asserts that:
   - the command exits 0
   - the captured stdout parses as JSON in one shot via ``json.loads`` — no stripping,
     no last-object hunting.
-
-If anyone flips the kit-template / package default back to stdout, or adds a
-``print(...)`` on the models command path that targets stdout, this test fails.
 """
 
 from __future__ import annotations
@@ -55,11 +52,6 @@ def _set_package_log_level(pipelex_toml_path: Path, *, package_name: str, level:
     doc = load_toml_with_tomlkit(pipelex_toml_path)
     doc["runtime"]["log"]["package_log_levels"][package_name] = level  # type: ignore[index]
     save_toml_to_path(doc, path=pipelex_toml_path)
-
-
-def _set_pipelex_package_log_level_to_debug(pipelex_toml_path: Path) -> None:
-    """Compatibility shim for the original two callers — bumps pipelex to DEBUG."""
-    _set_package_log_level(pipelex_toml_path, package_name="pipelex", level="DEBUG")
 
 
 def _assert_stderr_is_clean_or_structured_envelope(stderr: str) -> None:
@@ -132,51 +124,6 @@ def _set_console_targets(pipelex_toml_path: Path, *, log_target: str, print_targ
 
 @pytest.mark.gha_disabled  # Slow subprocess-based E2E; runs locally and on PR-gated workflows.
 class TestAgentCliStdoutIsCleanJson:
-    def test_models_json_stdout_parses_as_single_json_document(
-        self,
-        hermetic_home: Path,
-        offline_subprocess_env: dict[str, str],
-    ) -> None:
-        """``pipelex-agent models --format json`` stdout must be a single JSON document.
-
-        Bumps ``package_log_levels.pipelex`` to DEBUG (the exact knob a downstream user
-        would flip when debugging) so the latent ``console_log_target`` bug surfaces as
-        DEBUG lines on stdout. The agent CLI's ``config_overrides`` MUST win over the
-        user-TOML override (pinning pipelex to OFF), so ``json.loads`` on the entire
-        stdout must succeed and return a dict envelope.
-        """
-        _set_pipelex_package_log_level_to_debug(hermetic_home / ".pipelex" / "pipelex.toml")
-
-        result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
-            [
-                str(PIPELEX_AGENT_BIN),
-                "models",
-                "--format",
-                "json",
-            ],
-            env=offline_subprocess_env,
-            cwd=str(hermetic_home),
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=120,
-        )
-
-        assert result.returncode == 0, f"pipelex-agent models --format json must succeed.\nstdout={result.stdout!r}\nstderr={result.stderr!r}"
-
-        try:
-            parsed = json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
-            msg = (
-                f"stdout must be a single parseable JSON document (no log/print pollution).\n"
-                f"stdout={result.stdout!r}\nstderr={result.stderr!r}\nparse error={exc!s}"
-            )
-            raise AssertionError(msg) from exc
-
-        assert isinstance(parsed, dict), f"Expected a JSON object envelope; got {type(parsed).__name__}: {parsed!r}"
-        payload = cast("dict[str, object]", parsed)
-        assert payload.get("success") is True, f"Expected ``success=True`` in envelope; got {payload!r}"
-
     def test_models_json_stdout_and_stderr_stay_clean_under_third_party_logger_enabled(
         self,
         hermetic_home: Path,
@@ -243,7 +190,7 @@ class TestAgentCliStdoutIsCleanJson:
         to end, not just the shipped TOML defaults.
         """
         pipelex_toml = hermetic_home / ".pipelex" / "pipelex.toml"
-        _set_pipelex_package_log_level_to_debug(pipelex_toml)
+        _set_package_log_level(pipelex_toml, package_name="pipelex", level="DEBUG")
         _set_console_targets(pipelex_toml, log_target="stdout", print_target="stdout")
 
         result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]

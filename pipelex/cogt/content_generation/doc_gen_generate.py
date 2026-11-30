@@ -14,6 +14,11 @@ step's data by the interpreter's template file stage (``pipelex.cogt.doc_gen.tem
 included, so a value the template reads that does not exist fails the dry run as it fails a live one; an office
 template file is handed to its engine, and at a dry print to its engine's template checker.
 
+A step naming a `template_role` prints, when run setup found the file the run's host bound to that role fit, on that
+file: the composition names it by its hash (`BoundTemplateFile`), and the leaf reads it through the method file store's
+`read_blob`, under the run's read scope, checked against the hash (`pipelex.cogt.content_generation.doc_gen_bound_template`).
+Setup checked it against the step's inputs, so neither a dry print nor a live one checks it again.
+
 A step with `template_input` takes its office template from one of its inputs: the composition names the input's
 document by its URL, and the leaf reads it under the run's read scope as it reads any file the run names
 (`pipelex.cogt.content_generation.doc_gen_template_input`), refusing a file that is not of the step's format. A dry
@@ -45,6 +50,7 @@ from typing_extensions import override
 
 from pipelex.base_exceptions import PipelexError, PipelexUnexpectedError
 from pipelex.cogt.content_generation.assignment_models import RenderDocumentAssignment
+from pipelex.cogt.content_generation.doc_gen_bound_template import read_bound_template
 from pipelex.cogt.content_generation.doc_gen_template_input import read_template_input
 from pipelex.cogt.content_generation.dry_mock import dry_render_document
 from pipelex.cogt.content_generation.generated_content_factory import GeneratedContentFactory
@@ -247,6 +253,10 @@ async def read_template_file(*, render_assignment: RenderDocumentAssignment, sto
     if template_file is None:
         return TemplateFileForPrint(html=None, template=None)
     read_scope = render_assignment.job_metadata.run_metadata.read_scope
+    bound_file = template_file.bound_file
+    if bound_file is not None:
+        # Run setup read the same bytes, by the same hash, and found them fit for this step.
+        return TemplateFileForPrint(html=None, template=await read_bound_template(bound_file=bound_file, read_scope=read_scope))
     input_file = template_file.input_file
     if input_file is not None:
         data = await read_template_input(
@@ -311,6 +321,9 @@ async def _check_template_file(*, render_assignment: RenderDocumentAssignment, s
         return
     if template_file.input_file is not None:
         get_template_file_stage().report_template_findings(template_file=template_file, findings=[_TEMPLATE_INPUT_UNCHECKED_FINDING])
+        return
+    if template_file.bound_file is not None:
+        # Run setup checked the bound file against this step's inputs, which is the check a dry print would repeat.
         return
     read_template = await read_template_file(render_assignment=render_assignment, storage_provider=storage_provider)
     if read_template.template is None:

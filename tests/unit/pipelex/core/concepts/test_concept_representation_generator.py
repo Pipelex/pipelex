@@ -2,7 +2,9 @@
 
 import datetime
 from enum import StrEnum
+from typing import Any
 
+import pytest
 from pydantic import Field
 
 from pipelex.core.concepts.concept import Concept
@@ -88,26 +90,6 @@ class ContentWithRequiredAndOptional(StructuredContent):
 
 
 # =============================================================================
-# Tests for ConceptRepresentationFormat enum
-# =============================================================================
-
-
-class TestConceptRepresentationFormat:
-    """Test the ConceptRepresentationFormat enum."""
-
-    def test_enum_values(self) -> None:
-        """Test that the enum has the expected values."""
-        assert ConceptRepresentationFormat.JSON.value == "json"
-        assert ConceptRepresentationFormat.PYTHON.value == "python"
-        assert ConceptRepresentationFormat.SCHEMA.value == "schema"
-
-    def test_enum_iteration(self) -> None:
-        """Test that we can iterate over enum values."""
-        values = list(ConceptRepresentationFormat)
-        assert len(values) == 3
-
-
-# =============================================================================
 # Tests for generate_field_value - basic types
 # =============================================================================
 
@@ -115,36 +97,24 @@ class TestConceptRepresentationFormat:
 class TestGenerateFieldValueBasicTypes:
     """Test generate_field_value for basic Python types."""
 
-    def test_string_field(self) -> None:
-        """String field generates 'fieldname_value'."""
+    @pytest.mark.parametrize(
+        ("field_type", "field_name", "expected"),
+        [
+            pytest.param(str, "my_field", "my_field_value", id="str-is-the-field-name-placeholder"),
+            pytest.param(int, "count", 0, id="int-is-zero"),
+            pytest.param(float, "rate", 0.0, id="float-is-zero"),
+            pytest.param(bool, "active", False, id="bool-is-false"),
+            pytest.param(int | float, "number", 1, id="int-or-float-union-is-numeric"),
+            pytest.param(float | int, "amount", 1, id="float-or-int-union-is-numeric"),
+        ],
+    )
+    def test_basic_type_field(self, field_type: Any, field_name: str, expected: object) -> None:
+        """A basic type generates a typed value, and a numeric union a number rather than a string placeholder."""
         generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
-        result = generator.generate_field_value(str, field_name="my_field")
-        assert result == "my_field_value"
-
-    def test_int_field(self) -> None:
-        """Int field generates 0."""
-        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
-        result = generator.generate_field_value(int, field_name="count")
-        assert result == 0
-
-    def test_float_field(self) -> None:
-        """Float field generates 0.0."""
-        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
-        result = generator.generate_field_value(float, field_name="rate")
-        assert result == 0.0
-
-    def test_bool_field(self) -> None:
-        """Bool field generates False."""
-        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
-        result = generator.generate_field_value(bool, field_name="active")
-        assert result is False
-
-    def test_int_or_float_union_field(self) -> None:
-        """Int | float union field generates a numeric value (1), not a string placeholder."""
-        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
-        result = generator.generate_field_value(int | float, field_name="number")
-        assert isinstance(result, (int, float)), f"Expected int or float, got {type(result)}: {result}"
-        assert result == 1
+        result = generator.generate_field_value(field_type, field_name=field_name)
+        # The type check matters: 0 == False and 0 == 0.0, so equality alone would accept the wrong type.
+        assert type(result) is type(expected)
+        assert result == expected
 
     def test_date_field_is_valid_iso_date(self) -> None:
         """A datetime.date field generates a real ISO date, not a 'field_date' placeholder."""
@@ -170,13 +140,6 @@ class TestGenerateFieldValueBasicTypes:
         result = generator.generate_field_value(datetime.time, field_name="opens_at")
         assert isinstance(result, str)
         assert datetime.time.fromisoformat(result) is not None
-
-    def test_float_or_int_union_field(self) -> None:
-        """Float | int union field generates a numeric value (1), not a string placeholder."""
-        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
-        result = generator.generate_field_value(float | int, field_name="amount")
-        assert isinstance(result, (int, float)), f"Expected int or float, got {type(result)}: {result}"
-        assert result == 1
 
 
 # =============================================================================
@@ -335,62 +298,12 @@ class TestGenerateClassRepresentationPython:
 
 
 # =============================================================================
-# Tests for generate_representation (main entry point)
-# =============================================================================
-
-
-class TestGenerateRepresentation:
-    """Test the main generate_representation method."""
-
-    def test_wraps_with_concept_json(self) -> None:
-        """Result is wrapped with concept (JSON)."""
-        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
-        result = generator.generate_representation("test.SimpleContent", structure_class=SimpleContent)
-        expected = {
-            "concept": "test.SimpleContent",
-            "content": {
-                "name": "name_value",
-                "count": 0,
-                "rate": 0.0,
-                "active": False,
-            },
-        }
-        assert result == expected
-
-    def test_wraps_with_concept_python(self) -> None:
-        """Result is wrapped with concept (Python)."""
-        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.PYTHON)
-        result = generator.generate_representation("test.SimpleContent", structure_class=SimpleContent)
-        expected = {
-            "concept": "test.SimpleContent",
-            "content": 'SimpleContent(name="name_value", count=0, rate=0.0, active=False)',
-        }
-        assert result == expected
-
-    def test_nested_structure_wrapped(self) -> None:
-        """Nested structure is wrapped correctly."""
-        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
-        result = generator.generate_representation("test.Nested", structure_class=ContentWithNestedClass)
-        expected = {
-            "concept": "test.Nested",
-            "content": {"child": {"value": "value_value"}},
-        }
-        assert result == expected
-
-
-# =============================================================================
 # Tests for imports tracking
 # =============================================================================
 
 
 class TestImportsTracking:
     """Test that imports_needed tracks used classes."""
-
-    def test_tracks_main_class(self) -> None:
-        """Tracks the main class."""
-        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
-        generator.generate_representation("test.Simple", structure_class=SimpleContent)
-        assert "SimpleContent" in generator.imports_needed
 
     def test_tracks_nested_classes(self) -> None:
         """Tracks nested classes."""

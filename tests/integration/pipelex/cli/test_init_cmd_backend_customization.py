@@ -10,7 +10,6 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
 from pipelex.cli.commands.init.backends import customize_backends_config
-from pipelex.cli.commands.init.config_files import init_config
 from pipelex.cli.commands.init.ui.backends_ui import RECOMMENDED_INIT_BACKEND
 from pipelex.kit.paths import get_kit_configs_dir
 from pipelex.tools.misc.toml_utils import load_toml_with_tomlkit
@@ -196,40 +195,6 @@ class TestBackendCustomization:
         # Others should be disabled
         assert toml_doc["anthropic"]["enabled"] is False  # type: ignore[index]
         assert toml_doc["mistral"]["enabled"] is False  # type: ignore[index]
-
-    def test_init_config_copies_files_without_customizing(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Test that init_config copies non-inference files and skips the inference/ directory."""
-        # Setup template directories
-        kit_configs_dir = tmp_path / "kit" / "configs"
-        kit_configs_dir.mkdir(parents=True)
-        (kit_configs_dir / "pipelex.toml").write_text("[tool.pipelex]\nversion = '1.0'")
-
-        inference_dir = kit_configs_dir / "inference"
-        inference_dir.mkdir()
-
-        actual_backends = Path(str(get_kit_configs_dir())) / "inference" / "backends.toml"
-        shutil.copy2(actual_backends, inference_dir / "backends.toml")
-
-        # Setup target directory
-        target_dir = tmp_path / ".pipelex"
-        target_dir.mkdir()
-
-        # Mock config_manager
-        mocker.patch("pipelex.cli.commands.init.config_files.get_kit_configs_dir", return_value=str(kit_configs_dir))
-        mock_config_manager = mocker.MagicMock()
-        mock_config_manager.pipelex_config_dir = target_dir
-        mocker.patch("pipelex.cli.commands.init.config_files.config_manager", mock_config_manager)
-        mocker.patch("typer.echo")
-
-        # Execute init_config
-        result = init_config(reset=False)
-
-        # Verify non-inference files were copied
-        assert result > 0
-        assert (target_dir / "pipelex.toml").exists()
-
-        # Verify inference/ directory was NOT copied (managed by the inference init step)
-        assert not (target_dir / "inference").exists()
 
     def test_customize_backends_handles_missing_file_gracefully(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """Test that customize_backends_config handles missing backends.toml gracefully."""

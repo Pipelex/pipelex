@@ -14,6 +14,7 @@ class ExceptionCases:
         ("content_not_retryable", InferenceErrorCategory.CONTENT, False),
         ("capacity_not_retryable", InferenceErrorCategory.CAPACITY, False),
         ("ambiguous_not_retryable", InferenceErrorCategory.AMBIGUOUS, False),
+        ("unknown_not_retryable", InferenceErrorCategory.UNKNOWN, False),
     ]
 
     # (topic, category, expected_code, expected_domain, expected_retryable)

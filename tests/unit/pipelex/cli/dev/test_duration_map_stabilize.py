@@ -7,28 +7,33 @@ that diff once grew large enough that automated PR reviewers declined to read th
 
 from __future__ import annotations
 
+import pytest
+
 from pipelex.cli.dev_cli.commands.duration_map import ABSOLUTE_TOLERANCE, RELATIVE_TOLERANCE, ROUNDING_DECIMALS, stabilize
 
 
 class TestDurationMapStabilize:
-    def test_keeps_the_recorded_value_when_the_measurement_barely_moved(self) -> None:
-        """The whole point: a re-measurement within tolerance must not produce a diff line."""
-        stabilized = stabilize(previous={"a.py::t": 1.0}, current={"a.py::t": 1.2})
-        assert stabilized == {"a.py::t": 1.0}
+    @pytest.mark.parametrize(
+        ("recorded", "measured", "expected"),
+        [
+            # The whole point: a re-measurement within tolerance must not produce a diff line.
+            pytest.param(1.0, 1.2, 1.0, id="barely-moved"),
+            pytest.param(1.0, 5.0, 5.0, id="beyond-tolerance"),
+            # A 20x relative swing on a 0.001s test is noise; without the floor it would rewrite constantly.
+            pytest.param(0.001, 0.02, 0.001, id="absolute-floor"),
+            # On a 10s test a 1s swing is within tolerance, which the absolute floor alone would reject.
+            pytest.param(10.0, 11.0, 10.0, id="relative-term"),
+        ],
+    )
+    def test_a_recorded_value_is_kept_only_while_the_measurement_stays_within_tolerance(
+        self, recorded: float, measured: float, expected: float
+    ) -> None:
+        assert stabilize(previous={"a.py::t": recorded}, current={"a.py::t": measured}) == {"a.py::t": expected}
 
-    def test_takes_the_new_value_when_the_measurement_moved_beyond_tolerance(self) -> None:
-        stabilized = stabilize(previous={"a.py::t": 1.0}, current={"a.py::t": 5.0})
-        assert stabilized == {"a.py::t": 5.0}
-
-    def test_absolute_floor_spares_sub_millisecond_jitter(self) -> None:
-        """A 20x relative swing on a 0.001s test is noise; without the floor it would rewrite constantly."""
-        stabilized = stabilize(previous={"a.py::t": 0.001}, current={"a.py::t": 0.02})
-        assert stabilized == {"a.py::t": 0.001}
-
-    def test_relative_term_spares_slow_tests_a_fixed_floor_would_not(self) -> None:
-        """On a 10s test a 1s swing is within tolerance, which the absolute floor alone would reject."""
-        stabilized = stabilize(previous={"a.py::t": 10.0}, current={"a.py::t": 11.0})
-        assert stabilized == {"a.py::t": 10.0}
+    def test_an_unrounded_recorded_value_is_rewritten_onto_the_rounded_grid(self) -> None:
+        """Otherwise an in-tolerance entry keeps its long float forever and the file never converges."""
+        stabilized = stabilize(previous={"a.py::t": 0.0726180839992594}, current={"a.py::t": 0.0726180839992594})
+        assert stabilized == {"a.py::t": 0.0726}
 
     def test_new_entries_are_taken_at_their_rounded_measurement(self) -> None:
         stabilized = stabilize(previous={}, current={"a.py::t": 1.23456789})
@@ -63,11 +68,6 @@ class TestDurationMapStabilize:
         just_outside = recorded + max(RELATIVE_TOLERANCE * recorded, ABSOLUTE_TOLERANCE) + 0.001
         assert stabilize(previous={"a.py::t": recorded}, current={"a.py::t": just_inside}) == {"a.py::t": recorded}
         assert stabilize(previous={"a.py::t": recorded}, current={"a.py::t": just_outside}) != {"a.py::t": recorded}
-
-    def test_an_unrounded_recorded_value_is_rewritten_onto_the_rounded_grid(self) -> None:
-        """Otherwise an in-tolerance entry keeps its long float forever and the file never converges."""
-        stabilized = stabilize(previous={"a.py::t": 0.0726180839992594}, current={"a.py::t": 0.0726180839992594})
-        assert stabilized == {"a.py::t": 0.0726}
 
     def test_normalisation_settles_after_one_pass(self) -> None:
         """The wholesale rewrite is a one-time cost, not something every refresh pays."""

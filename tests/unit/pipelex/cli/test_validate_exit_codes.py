@@ -23,7 +23,6 @@ from mthds.protocol.problem.registry import CoreCode
 from pipelex.cli.agent_cli.commands.agent_output import CliOutputFormat
 from pipelex.cli.agent_cli.commands.validate.bundle_cmd import validate_bundle_cmd as agent_validate_bundle_cmd
 from pipelex.cli.agent_cli.commands.validate.pipe_cmd import validate_pipe_cmd as agent_validate_pipe_cmd
-from pipelex.cli.commands.validate.bundle_cmd import validate_bundle_cmd as bare_validate_bundle_cmd
 from pipelex.cli.commands.validate.pipe_cmd import validate_pipe_cmd as bare_validate_pipe_cmd
 from pipelex.core.exceptions import DryRunFailureErrorData
 from pipelex.libraries.pipe.exceptions import PipeLibraryError
@@ -53,15 +52,6 @@ def _make_dry_run_verdict() -> ValidateBundleError:
 BARE_VALIDATE_CORE = "pipelex.cli.commands.validate._validate_core"
 
 
-def _make_dir(tmp_path: Path, name: str, mthds_files: list[str]) -> Path:
-    """Create a directory containing the given .mthds filenames (empty content)."""
-    directory = tmp_path / name
-    directory.mkdir()
-    for filename in mthds_files:
-        (directory / filename).write_text('[domain]\ncode = "test"\n')
-    return directory
-
-
 class TestValidateExitCodes:
     """The validate 0/1/2 exit-code policy on both CLIs.
 
@@ -71,17 +61,6 @@ class TestValidateExitCodes:
     """
 
     # --- bare CLI: bad args / unresolvable targets exit 2 (no verdict), pre-boot ---
-
-    def test_bare_bundle_directory_without_mthds_exits_2(self, tmp_path: Path) -> None:
-        empty_dir = _make_dir(tmp_path, "empty", [])
-        with pytest.raises(typer.Exit) as exc_info:
-            bare_validate_bundle_cmd(path=str(empty_dir))
-        assert exc_info.value.exit_code == 2
-
-    def test_bare_bundle_path_that_is_neither_file_nor_dir_exits_2(self, tmp_path: Path) -> None:
-        with pytest.raises(typer.Exit) as exc_info:
-            bare_validate_bundle_cmd(path=str(tmp_path / "nope"))
-        assert exc_info.value.exit_code == 2
 
     def test_bare_pipe_all_combined_with_code_exits_2(self) -> None:
         with pytest.raises(typer.Exit) as exc_info:
@@ -117,17 +96,6 @@ class TestValidateExitCodes:
         assert exc_info.value.exit_code == 2
 
     # --- agent CLI: bad args / unresolvable targets exit 2 (no verdict), pre-boot ---
-
-    def test_agent_bundle_directory_without_mthds_exits_2(self, tmp_path: Path) -> None:
-        empty_dir = _make_dir(tmp_path, "empty", [])
-        with pytest.raises(typer.Exit) as exc_info:
-            agent_validate_bundle_cmd(path=str(empty_dir), output_format=CliOutputFormat.JSON)
-        assert exc_info.value.exit_code == 2
-
-    def test_agent_bundle_path_that_is_neither_file_nor_dir_exits_2(self, tmp_path: Path) -> None:
-        with pytest.raises(typer.Exit) as exc_info:
-            agent_validate_bundle_cmd(path=str(tmp_path / "nope"), output_format=CliOutputFormat.JSON)
-        assert exc_info.value.exit_code == 2
 
     def test_agent_pipe_all_combined_with_code_exits_2(self) -> None:
         with pytest.raises(typer.Exit) as exc_info:

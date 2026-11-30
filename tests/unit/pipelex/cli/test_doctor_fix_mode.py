@@ -329,47 +329,43 @@ class TestDoctorFixMode:
         assert "Configuration validation error:" in output
         assert "pipelex init config" in output
 
-    def test_manual_fixes_for_missing_credentials(self, doctor_mocks: dict[str, Any]) -> None:
-        """Missing backend credentials produce env-var setup guidance for every platform."""
+    @pytest.mark.parametrize(
+        ("backend_name", "var_name"),
+        [
+            pytest.param("openai", "OPENAI_API_KEY", id="plain_name"),
+            pytest.param("my_backend", "MY[dev]_API_KEY", id="bracketed_name"),
+        ],
+    )
+    def test_manual_fixes_for_missing_credentials_print_the_name_on_every_platform(
+        self,
+        backend_name: str,
+        var_name: str,
+        doctor_mocks: dict[str, Any],
+    ) -> None:
+        """Missing backend credentials produce env-var setup guidance for every platform, the variable name printed whole.
+
+        A variable name is data from the user's `backends.toml`. Rich reads `[TEST]` as markup and eats it, so a line
+        that forgets to escape the name prints `MY_API_KEY` — a value the user cannot set — or raises and takes the
+        whole guidance down.
+        """
         credentials_report = BackendCredentialsReport(
-            backend_name="openai",
-            required_vars=["OPENAI_API_KEY"],
-            missing_vars=["OPENAI_API_KEY"],
+            backend_name=backend_name,
+            required_vars=[var_name],
+            missing_vars=[var_name],
             placeholder_vars=[],
             all_credentials_valid=False,
         )
-        doctor_mocks["backends"].return_value = (False, {"openai": credentials_report}, "1 backend(s) have missing or invalid credentials")
+        doctor_mocks["backends"].return_value = (False, {backend_name: credentials_report}, "1 backend(s) have missing or invalid credentials")
 
         self._run_doctor_expecting_exit_one()
 
         output = doctor_mocks["console"].export_text()
         assert "Manual Fixes Required" in output
         assert "Backend credentials:" in output
-        assert "OPENAI_API_KEY=your_value_here" in output
-        assert "export OPENAI_API_KEY=your_value_here" in output
-
-    def test_manual_fixes_print_a_bracketed_credential_name_on_every_platform(self, doctor_mocks: dict[str, Any]) -> None:
-        """A variable name is data from the user's `backends.toml`; each of the four platform lines must print it whole.
-
-        Rich reads `[TEST]` as markup and eats it, so a line that forgets to escape the name prints
-        `MY_API_KEY` — a value the user cannot set — or raises and takes the whole guidance down.
-        """
-        credentials_report = BackendCredentialsReport(
-            backend_name="my_backend",
-            required_vars=["MY[dev]_API_KEY"],
-            missing_vars=["MY[dev]_API_KEY"],
-            placeholder_vars=[],
-            all_credentials_valid=False,
-        )
-        doctor_mocks["backends"].return_value = (False, {"my_backend": credentials_report}, "1 backend(s) have missing or invalid credentials")
-
-        self._run_doctor_expecting_exit_one()
-
-        output = doctor_mocks["console"].export_text()
-        assert "MY[dev]_API_KEY=your_value_here" in output
-        assert "export MY[dev]_API_KEY=your_value_here" in output
-        assert '$env:MY[dev]_API_KEY="your_value_here"' in output
-        assert "set MY[dev]_API_KEY=your_value_here" in output
+        assert f"{var_name}=your_value_here" in output
+        assert f"export {var_name}=your_value_here" in output
+        assert f'$env:{var_name}="your_value_here"' in output
+        assert f"set {var_name}=your_value_here" in output
 
     def test_fix_mode_with_all_healthy_exits_zero(self, doctor_mocks: dict[str, Any]) -> None:
         """With everything healthy, fix mode exits 0 without prompting."""

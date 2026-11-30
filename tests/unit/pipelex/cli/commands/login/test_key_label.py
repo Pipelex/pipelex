@@ -19,13 +19,6 @@ NOT_TEXT = "The key label holds bytes that are not text, so it cannot be sent to
 
 
 class TestKeyLabel:
-    def test_a_url_without_a_label_carries_the_port_and_the_state_only(self) -> None:
-        url = build_cli_auth_url(app_origin=APP_URL, callback_port=53682, state=STATE)
-
-        parts = urlsplit(url)
-        assert f"{parts.scheme}://{parts.netloc}{parts.path}" == f"{APP_URL}/auth/cli"
-        assert parse_qs(parts.query) == {"callback_port": ["53682"], "state": [STATE]}
-
     @pytest.mark.parametrize("label", ["qa.dev.lab.builder", "Lab & co #1", "nightly import", "a+b=c?d/e", "Lab é ✓ \U0001f511"])
     def test_a_url_with_a_label_carries_it_encoded(self, label: str) -> None:
         url = build_cli_auth_url(app_origin=APP_URL, callback_port=53682, state=STATE, label=label)

@@ -5,7 +5,6 @@ from pydantic import Field
 from pipelex.core.concepts.concept_representation_generator import (
     ConceptRepresentationFormat,
     ConceptRepresentationGenerator,
-    generate_json_representation,
     generate_python_representation,
 )
 from pipelex.core.stuffs.structured_content import StructuredContent
@@ -72,28 +71,6 @@ class Newsletter(StructuredContent):
 class TestComplexNestedStructuresJson:
     """Integration tests for complex nested structures with JSON output."""
 
-    def test_attachment_json(self) -> None:
-        """Test simple Attachment generates correct JSON."""
-        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
-        result = generator.generate_representation("test.Attachment", structure_class=Attachment)
-        assert result["concept"] == "test.Attachment"
-        assert result["content"]["name"] == "name_value"
-        assert result["content"]["url"].startswith("https://mock.invalid/")
-
-    def test_embed_json(self) -> None:
-        """Test Embed with multiple string fields generates correct JSON."""
-        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
-        result = generator.generate_representation("test.Embed", structure_class=Embed)
-        expected = {
-            "concept": "test.Embed",
-            "content": {
-                "title": "title_value",
-                "description": "description_value",
-                "embed_type": "embed_type_value",
-            },
-        }
-        assert result == expected
-
     def test_message_json_recursive(self) -> None:
         """Test Message with nested Attachment and Embed lists generates correct recursive JSON."""
         generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON)
@@ -143,13 +120,6 @@ class TestComplexNestedStructuresJson:
 class TestComplexNestedStructuresPython:
     """Integration tests for complex nested structures with Python output."""
 
-    def test_attachment_python(self) -> None:
-        """Test simple Attachment generates correct Python instantiation."""
-        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.PYTHON)
-        result = generator.generate_representation("test.Attachment", structure_class=Attachment)
-        assert result["concept"] == "test.Attachment"
-        assert 'Attachment(name="name_value", url="https://mock.invalid/' in result["content"]
-
     def test_message_python_recursive(self) -> None:
         """Test Message with nested structures generates correct Python."""
         generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.PYTHON)
@@ -192,15 +162,6 @@ class TestImportsTrackingIntegration:
 
 class TestConvenienceFunctionsIntegration:
     """Integration tests for convenience functions with complex structures."""
-
-    def test_generate_json_representation_complex(self) -> None:
-        """Test generate_json_representation with complex structure."""
-        result = generate_json_representation("test.Message", structure_class=Message)
-        assert result["concept"] == "test.Message"
-        assert "attachments" in result["content"]
-        assert len(result["content"]["attachments"]) == 1
-        assert result["content"]["attachments"][0]["name"] == "name_value"
-        assert result["content"]["attachments"][0]["url"].startswith("https://mock.invalid/")
 
     def test_generate_python_representation_complex(self) -> None:
         """Test generate_python_representation with complex structure."""

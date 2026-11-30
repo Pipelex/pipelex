@@ -280,51 +280,19 @@ class TestRunCoreExecution:
         assert ctor_kwargs["inputs_base_dir"] is None
 
     @pytest.mark.usefixtures("console")
-    def test_non_dict_input_file_exits(self, tmp_path: Path) -> None:
-        """An input file holding a JSON list (not a dict) is rejected."""
-        inputs_file = tmp_path / "inputs.json"
-        inputs_file.write_text('["not", "a", "dict"]', encoding="utf-8")
-
-        with pytest.raises(typer.Exit) as exc_info:
-            _run_async(_call_execute_run(inputs=str(inputs_file)))
-
-        assert exc_info.value.exit_code == 1
-
-    @pytest.mark.usefixtures("config_mock", "console")
-    def test_toml_file_inputs_loaded_and_resolved(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        """A .toml inputs file is loaded through the TOML parser and run through the path resolver."""
-        inputs_file = tmp_path / "inputs.toml"
-        inputs_file.write_text('[report]\nconcept = "Text"\ncontent = """\nLine one.\nLine two.\n"""\n', encoding="utf-8")
-        loaded_inputs = {"report": {"concept": "Text", "content": "Line one.\nLine two.\n"}}
-        resolver_mock = mocker.patch(
-            "pipelex.cli.commands.run._run_core.resolve_inputs_paths",
-            return_value={**loaded_inputs, "resolved": True},
-        )
-        pipe_output = self._make_pipe_output(mocker)
-        runner_class_mock = self._mock_runner(mocker, pipe_output)
-
-        _run_async(_call_execute_run(inputs=str(inputs_file)))
-
-        resolver_mock.assert_called_once_with(loaded_inputs, base_dir=tmp_path.resolve())
-        execute_kwargs = runner_class_mock.return_value.execute.call_args.kwargs
-        assert execute_kwargs["inputs"] == {**loaded_inputs, "resolved": True}
-
-    @pytest.mark.usefixtures("console")
-    def test_toml_syntax_error_input_file_exits(self, tmp_path: Path) -> None:
-        """A .toml inputs file with invalid TOML syntax is rejected cleanly."""
-        inputs_file = tmp_path / "inputs.toml"
-        inputs_file.write_text("topic = \n", encoding="utf-8")
-
-        with pytest.raises(typer.Exit) as exc_info:
-            _run_async(_call_execute_run(inputs=str(inputs_file)))
-
-        assert exc_info.value.exit_code == 1
-
-    @pytest.mark.usefixtures("console")
-    def test_invalid_json_input_file_exits(self, tmp_path: Path) -> None:
-        """A .json inputs file with invalid JSON syntax is rejected cleanly."""
-        inputs_file = tmp_path / "inputs.json"
-        inputs_file.write_text("{not valid json", encoding="utf-8")
+    @pytest.mark.parametrize(
+        ("file_name", "content"),
+        [
+            ("inputs.json", '["not", "a", "dict"]'),
+            ("inputs.toml", "topic = \n"),
+            ("inputs.json", "{not valid json"),
+        ],
+        ids=["json-list-not-a-dict", "toml-syntax-error", "invalid-json"],
+    )
+    def test_an_unreadable_input_file_exits(self, tmp_path: Path, file_name: str, content: str) -> None:
+        """An input file that is not a dict, or not valid TOML or JSON, is rejected cleanly."""
+        inputs_file = tmp_path / file_name
+        inputs_file.write_text(content, encoding="utf-8")
 
         with pytest.raises(typer.Exit) as exc_info:
             _run_async(_call_execute_run(inputs=str(inputs_file)))
@@ -472,17 +440,11 @@ class TestRunCoreExecution:
         assert json.loads(explicit_path.read_text(encoding="utf-8")) == {"stuff": "dump"}
         assert f"working_memory: {explicit_path}" in console.export_text()
 
-    def test_save_csv_empty_path_fails_fast(self) -> None:
-        """An empty --save-csv path fails before anything runs."""
+    @pytest.mark.parametrize("save_csv", ["   ", "out.xlsx"], ids=["empty-path", "unsupported-suffix"])
+    def test_a_bad_save_csv_path_fails_fast(self, save_csv: str) -> None:
+        """An empty --save-csv path, or one with an unsupported table suffix, fails before anything runs."""
         with pytest.raises(typer.Exit) as exc_info:
-            _run_async(_call_execute_run(save_csv="   "))
-
-        assert exc_info.value.exit_code == 1
-
-    def test_save_csv_bad_suffix_fails_fast(self) -> None:
-        """An unsupported table suffix fails before anything runs."""
-        with pytest.raises(typer.Exit) as exc_info:
-            _run_async(_call_execute_run(save_csv="out.xlsx"))
+            _run_async(_call_execute_run(save_csv=save_csv))
 
         assert exc_info.value.exit_code == 1
 

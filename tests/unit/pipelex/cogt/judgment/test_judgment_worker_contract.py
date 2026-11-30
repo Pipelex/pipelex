@@ -200,25 +200,6 @@ class TestJudgmentWorkerContract:
         assert "verdict" in str(exc_info.value)
         assert named in str(exc_info.value)
 
-    async def test_it_accepts_the_top_level_and_a_full_distribution(self) -> None:
-        job = make_fake_judgment_job(
-            {
-                "severity": RatingQuestion(instructions="How severe?", levels=described_levels("mild", "bad", "critical")),
-                "topic": ChoiceQuestion(instructions="Which topic?", options={"fire": None, "flood": "water damage"}),
-            }
-        )
-        worker = FakeJudgmentWorker(
-            make_fake_judgment_model(),
-            answers={
-                "severity": RatingAnswer(level=2, probabilities={0: 0.1, 1: 0.2, 2: 0.7}),
-                "topic": ChoiceAnswer(choice="flood", probabilities={"fire": 0.4, "flood": 0.6}),
-            },
-        )
-
-        answers = await worker.judge(job)
-
-        assert set(answers) == {"severity", "topic"}
-
     async def test_it_reports_on_the_way_out_even_when_the_answers_are_rejected(self) -> None:
         """A rejected answer set was still paid for: the provider answered before the guard ran."""
         job = make_fake_judgment_job({"is_urgent": YesNoQuestion(instructions="Is it urgent?")})

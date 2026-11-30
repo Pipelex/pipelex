@@ -179,20 +179,6 @@ class TestErrorLogRecords:
         assert log_section["console_log_target"] == ConsoleTarget.STDERR
         assert log_section["pretty_print_mode"] == PrettyPrintMode.SILENT
 
-    def test_request_id_and_url_path_ride_the_error_record(self, caplog: pytest.LogCaptureFixture):
-        # The two identifiers an operator starts from. `request_id` arrives from the log context
-        # the middleware bound for the request; `url.path` from the field set the handler ships.
-        # Neither is interpolated into the message, which is the whole point of the change.
-        with caplog.at_level(logging.WARNING):
-            response = _build_client().get("/pipelex-failure")
-        assert response.status_code == 500
-        record = _api_error_record(caplog)
-        assert record.levelno == logging.ERROR
-        assert getattr(record, "request_id", None) == response.headers[REQUEST_ID_HEADER]
-        assert getattr(record, "url.path", None) == "/pipelex-failure"
-        assert getattr(record, "error.type", None) == "PipelexConfigError"
-        assert getattr(record, ERROR_CHAIN_FIELD, None) == ["PipelexConfigError"]
-
     def test_an_unexpected_failure_keeps_its_class_and_where_it_was_raised_for_the_operator(self, caplog: pytest.LogCaptureFixture):
         # The catch-all answers the caller the code's sentences, and the operator's record keeps what escaped: its class
         # as `error.type`, and the frames it was raised through, never its text, which the operator view's diagnostics

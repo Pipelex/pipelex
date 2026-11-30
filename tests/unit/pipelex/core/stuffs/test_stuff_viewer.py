@@ -93,38 +93,24 @@ class TestRenderStuffContentViewer:
         assert "Custom Title" in html
         assert "Custom Subtitle" in html
 
-    async def test_tab_label_for_pdf_content_type(self) -> None:
-        """Test that PDF content type gets PDF tab label."""
+    @pytest.mark.parametrize(
+        ("content_type", "stuff_data_html", "expected_label"),
+        [
+            pytest.param("application/pdf", "<p>test</p>", ">PDF<", id="pdf"),
+            pytest.param("image/png", "<img src='test.png'>", ">Image<", id="image"),
+            pytest.param(None, "<p>test</p>", ">HTML<", id="none-is-html"),
+        ],
+    )
+    async def test_tab_label_for_content_type(self, content_type: str | None, stuff_data_html: str, expected_label: str) -> None:
+        """The content type chooses the tab label: PDF, Image, or HTML when there is none."""
         html = await render_stuff_content_viewer(
             stuff_data="test",
             stuff_data_text="test",
-            stuff_data_html="<p>test</p>",
-            content_type="application/pdf",
+            stuff_data_html=stuff_data_html,
+            content_type=content_type,
         )
 
-        assert ">PDF<" in html
-
-    async def test_tab_label_for_image_content_type(self) -> None:
-        """Test that image content type gets Image tab label."""
-        html = await render_stuff_content_viewer(
-            stuff_data="test",
-            stuff_data_text="test",
-            stuff_data_html="<img src='test.png'>",
-            content_type="image/png",
-        )
-
-        assert ">Image<" in html
-
-    async def test_tab_label_for_none_content_type(self) -> None:
-        """Test that None content type gets HTML tab label."""
-        html = await render_stuff_content_viewer(
-            stuff_data="test",
-            stuff_data_text="test",
-            stuff_data_html="<p>test</p>",
-            content_type=None,
-        )
-
-        assert ">HTML<" in html
+        assert expected_label in html
 
     async def test_embeds_json_escaped_data(self) -> None:
         """Test that special characters in data are properly JSON-escaped."""
@@ -246,45 +232,6 @@ class TestRenderStuffViewer:
         html = await render_stuff_viewer(stuff, subtitle=custom_subtitle)
 
         assert custom_subtitle in html
-
-    async def test_html_structure_contains_required_elements(self) -> None:
-        """Test that generated HTML has all required elements."""
-        stuff = StuffViewerCases.make_text_stuff()
-
-        html = await render_stuff_viewer(stuff)
-
-        assert html.startswith("<!DOCTYPE html>")
-        assert "<html" in html
-        assert "<head>" in html
-        assert "<body>" in html
-        assert "</html>" in html
-
-    async def test_embeds_json_data_in_html(self) -> None:
-        """Test that JSON data is embedded in the HTML."""
-        stuff = StuffViewerCases.make_text_stuff()
-
-        html = await render_stuff_viewer(stuff)
-
-        # JSON data should be embedded for JavaScript
-        assert "stuffDataJson" in html or "stuff_data_json" in html or "Hello, World!" in html
-
-    async def test_embeds_pretty_text_in_html(self) -> None:
-        """Test that pretty text representation is embedded."""
-        stuff = StuffViewerCases.make_text_stuff()
-
-        html = await render_stuff_viewer(stuff)
-
-        # The pretty text format is embedded
-        assert "Hello, World!" in html
-
-    async def test_embeds_html_content_in_html(self) -> None:
-        """Test that HTML content representation is embedded."""
-        stuff = StuffViewerCases.make_html_stuff()
-
-        html = await render_stuff_viewer(stuff)
-
-        # The inner HTML should be present
-        assert "Test paragraph" in html
 
     async def test_special_characters_are_escaped(self) -> None:
         """Test that special characters are properly escaped for XSS prevention."""

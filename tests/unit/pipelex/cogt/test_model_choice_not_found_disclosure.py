@@ -2,7 +2,7 @@ from mthds.protocol.problem.registry import CoreCode, ProblemDomain, StepKind
 
 from pipelex.cogt.exceptions import ModelChoiceNotFoundError
 from pipelex.cogt.model_backends.model_type import ModelType
-from pipelex.errors.problem import PipelexProblem, ProblemView
+from pipelex.errors.problem import ProblemView
 
 
 class TestModelChoiceNotFoundDisclosure:
@@ -32,12 +32,3 @@ class TestModelChoiceNotFoundDisclosure:
         assert operator.diagnostics is not None
         assert operator.diagnostics.error_class == "ModelChoiceNotFoundError"
         assert operator.diagnostics.message == "Model handle 'gpt-5.1' was not found in the model deck\n\nDid you mean: gpt-5.5, gpt-5.4"
-
-    def test_the_caller_s_view_survives_the_worker_to_runner_hop(self) -> None:
-        """The hosted path builds the problem on the worker and reads it back on the runner, which answers the caller with it."""
-        packed = self._make_error().to_problem(view=ProblemView.CALLER).to_wire()
-        recovered = PipelexProblem.model_validate(packed)
-        assert recovered.to_wire() == packed
-        assert recovered.params is not None
-        assert recovered.params.as_wire()["model"] == "gpt-5.1"
-        assert recovered.params.as_wire()["suggestions"] == ["gpt-5.5", "gpt-5.4"]

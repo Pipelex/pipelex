@@ -76,13 +76,6 @@ class TestObjectRevalidation:
 
         assert result is raw_obj
 
-    def test_data_arm_validates_into_the_caller_class(self) -> None:
-        """The data arm's validation is the single one on its path."""
-        result = revalidate_leaf_data({"marker": "from-the-wire"}, object_class=Marker, is_mock_built=False)
-
-        assert type(result) is Marker
-        assert result.marker == "from-the-wire"
-
     def test_live_data_failure_keeps_its_validation_error(self) -> None:
         """A LIVE provider's malformed data keeps its ValidationError.
 

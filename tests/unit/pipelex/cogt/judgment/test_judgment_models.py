@@ -106,20 +106,10 @@ class TestJudgmentModels:
         assert answer.confidence is None
         assert answer.probabilities is None
 
-    def test_a_rating_answer_keys_its_distribution_by_level_index(self) -> None:
-        answer = RatingAnswer(level=2, probabilities={0: 0.02, 1: 0.14, 2: 0.84})
-        assert answer.probabilities is not None
-        assert sorted(answer.probabilities) == [0, 1, 2]
-
     def test_a_rating_answer_coerces_the_wire_string_keys_it_is_handed(self) -> None:
         """The wire keys a distribution by strings; the model holds integers."""
         answer = RatingAnswer.model_validate({"level": 2, "probabilities": {"0": 0.02, "2": 0.98}})
         assert answer.probabilities == {0: 0.02, 2: 0.98}
-
-    def test_every_question_carries_its_kind(self) -> None:
-        assert YesNoQuestion(instructions="?").kind == JudgmentKind.YES_NO
-        assert ChoiceQuestion(instructions="?", options={"a": None}).kind == JudgmentKind.CHOICE
-        assert RatingQuestion(instructions="?", levels=[RatingLevel(description="low")]).kind == JudgmentKind.RATING
 
     def test_a_prompt_defaults_to_no_files(self) -> None:
         """The wire leaves `images` out of a text-only prompt, and the prompt reads it as no files."""

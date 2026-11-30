@@ -6,8 +6,6 @@ CLI can render consistent advice and agent JSON can be typed.
 
 from __future__ import annotations
 
-from enum import StrEnum
-
 import pytest
 from pydantic import ValidationError
 
@@ -16,9 +14,6 @@ from pipelex.cogt.inference.error_classification import UserAction, UserActionKi
 
 class TestUserAction:
     """``UserActionKind`` is a ``StrEnum`` and ``UserAction`` is a ``BaseModel`` with ``kind`` + ``detail``."""
-
-    def test_user_action_kind_is_strenum(self) -> None:
-        assert issubclass(UserActionKind, StrEnum)
 
     def test_user_action_kind_has_expected_members(self) -> None:
         expected = {

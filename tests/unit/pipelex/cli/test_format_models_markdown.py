@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
+import pytest
+
 from pipelex.cogt.models.model_listing import format_models_markdown
 
 
@@ -40,30 +42,24 @@ class TestFormatModelsMarkdown:
         output = format_models_markdown(self._FULL_RESULT)
         assert output.startswith("# Available Models")
 
-    def test_llm_category_present(self) -> None:
-        """LLM category with data should appear as a section."""
+    @pytest.mark.parametrize(
+        "expected_line",
+        [
+            pytest.param("## LLM", id="llm_category_present"),
+            pytest.param("- $writing-creative: Creative writing", id="preset_with_description_uses_sigil"),
+            pytest.param("- $engineering-code", id="preset_without_description_uses_sigil"),
+            pytest.param("- @fast \u2192 gpt4o-mini", id="aliases_use_sigil_and_arrow"),
+            pytest.param("- ~robust: gpt4o \u2192 claude-sonnet \u2192 gemini", id="waterfalls_use_sigil_and_chain"),
+            pytest.param("## Image Generation", id="img_gen_category_present"),
+            pytest.param("- $gen-image: Image generation", id="img_gen_preset_uses_sigil"),
+            pytest.param("Presets are the preferred way to specify models", id="presets_description_line"),
+            pytest.param("Aliases provide stable names", id="aliases_description_line"),
+        ],
+    )
+    def test_full_result_contains_line(self, expected_line: str) -> None:
+        """Every category with data renders as a section, each entry with its sigil, and each subsection with its one-liner."""
         output = format_models_markdown(self._FULL_RESULT)
-        assert "## LLM" in output
-
-    def test_preset_with_description_uses_sigil(self) -> None:
-        """Preset with description should show $-prefixed name and description."""
-        output = format_models_markdown(self._FULL_RESULT)
-        assert "- $writing-creative: Creative writing" in output
-
-    def test_preset_without_description_uses_sigil(self) -> None:
-        """Preset without description should show only the $-prefixed name."""
-        output = format_models_markdown(self._FULL_RESULT)
-        assert "- $engineering-code" in output
-
-    def test_aliases_use_sigil_and_arrow(self) -> None:
-        """Aliases should use @-prefix and arrow notation."""
-        output = format_models_markdown(self._FULL_RESULT)
-        assert "- @fast \u2192 gpt4o-mini" in output
-
-    def test_waterfalls_use_sigil_and_chain(self) -> None:
-        """Waterfalls should use ~-prefix and show the full fallback chain."""
-        output = format_models_markdown(self._FULL_RESULT)
-        assert "- ~robust: gpt4o \u2192 claude-sonnet \u2192 gemini" in output
+        assert expected_line in output
 
     def test_no_bold_markers(self) -> None:
         """Output should not contain bold markdown markers."""
@@ -75,12 +71,6 @@ class TestFormatModelsMarkdown:
         output = format_models_markdown(self._FULL_RESULT)
         assert "## Extract" not in output
         assert "## Search" not in output
-
-    def test_img_gen_category_present(self) -> None:
-        """Image Generation category with presets should appear with sigil."""
-        output = format_models_markdown(self._FULL_RESULT)
-        assert "## Image Generation" in output
-        assert "- $gen-image: Image generation" in output
 
     def test_all_empty_produces_heading_only(self) -> None:
         """Result with all empty sections should produce only the heading."""
@@ -104,13 +94,3 @@ class TestFormatModelsMarkdown:
         assert "### Presets" in output
         assert "### Aliases" not in output
         assert "### Waterfalls" not in output
-
-    def test_presets_description_line(self) -> None:
-        """Presets section should include the one-liner description."""
-        output = format_models_markdown(self._FULL_RESULT)
-        assert "Presets are the preferred way to specify models" in output
-
-    def test_aliases_description_line(self) -> None:
-        """Aliases section should include the one-liner description."""
-        output = format_models_markdown(self._FULL_RESULT)
-        assert "Aliases provide stable names" in output

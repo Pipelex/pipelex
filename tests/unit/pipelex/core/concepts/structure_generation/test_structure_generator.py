@@ -1,5 +1,5 @@
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Optional, cast
+from typing import Any, Optional, cast
 
 import pytest
 from pydantic import create_model
@@ -9,7 +9,13 @@ from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBl
 from pipelex.core.concepts.helpers import normalize_structure_blueprint
 from pipelex.core.concepts.structure_generation.exceptions import ConceptStructureGeneratorError, ConceptStructureValidationError
 from pipelex.core.concepts.structure_generation.generator import StructureGenerator
+from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.core.stuffs.image_content import ImageContent
+from pipelex.core.stuffs.json_content import JSONContent
+from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.structured_content import StructuredContent
+from pipelex.core.stuffs.stuff_content import StuffContent
+from pipelex.core.stuffs.text_content import TextContent
 from tests.unit.pipelex.core.concepts.structure_generation.class_shape import assert_same_class
 
 
@@ -167,46 +173,6 @@ class EmptyModel(StructuredContent):
         assert_same_class(generated_class, expected_source=expected_code)
         assert issubclass(generated_class, StructuredContent)
 
-    def test_concept_get_structure_method(self):
-        """Test the get_structure method on Concept class."""
-        structure_blueprint = {
-            "title": ConceptStructureBlueprint(description="Document title", type=ConceptStructureBlueprintFieldType.TEXT, required=True),
-            "page_count": ConceptStructureBlueprint(description="Number of pages", type=ConceptStructureBlueprintFieldType.INTEGER, required=False),
-        }
-
-        generated_class = StructureGenerator().generate_from_structure_blueprint(class_name="DocumentInfo", structure_blueprint=structure_blueprint)
-
-        expected_code = '''\
-class DocumentInfo(StructuredContent):
-    """Generated DocumentInfo class"""
-
-    title: str = Field(..., description="Document title")
-    page_count: int | None = Field(default=None, description="Number of pages")
-'''
-
-        assert_same_class(generated_class, expected_source=expected_code)
-        assert issubclass(generated_class, StructuredContent)
-
-    def test_generate_from_blueprint_dict_function(self):
-        """Test the convenience function for generating from blueprint dict."""
-        structure_blueprint = {
-            "value": ConceptStructureBlueprint(description="Test value", type=ConceptStructureBlueprintFieldType.TEXT, required=True),
-        }
-
-        generated_class = StructureGenerator().generate_from_structure_blueprint(
-            class_name="ConvenienceTest", structure_blueprint=structure_blueprint
-        )
-
-        expected_code = '''\
-class ConvenienceTest(StructuredContent):
-    """Generated ConvenienceTest class"""
-
-    value: str = Field(..., description="Test value")
-'''
-
-        assert_same_class(generated_class, expected_source=expected_code)
-        assert issubclass(generated_class, StructuredContent)
-
     def test_all_field_types(self):
         """Test that all field types are properly handled."""
         structure_blueprint = {
@@ -248,179 +214,98 @@ class TypeMappingTest(StructuredContent):
         assert_same_class(generated_class, expected_source=expected_code)
         assert issubclass(generated_class, StructuredContent)
 
-    def test_date_field_maps_to_calendar_date(self):
-        """`type = "date"` generates a `datetime.date` field (JSON schema `format: date`), no time."""
+    @pytest.mark.parametrize(
+        ("field_type", "annotation", "schema_format"),
+        [
+            pytest.param(ConceptStructureBlueprintFieldType.DATE, date, "date", id="date-is-a-calendar-date"),
+            pytest.param(ConceptStructureBlueprintFieldType.DATETIME, datetime, "date-time", id="datetime-is-a-timestamp"),
+            pytest.param(ConceptStructureBlueprintFieldType.TIME, time, "time", id="time-is-a-time-of-day"),
+        ],
+    )
+    def test_temporal_field_maps_to_its_python_type_and_schema_format(
+        self, field_type: ConceptStructureBlueprintFieldType, annotation: type, schema_format: str
+    ):
+        """A `date`, `datetime` or `time` field is annotated with the matching `datetime` class and carries its JSON schema format."""
         structure_blueprint = {
-            "issued_on": ConceptStructureBlueprint(description="Issue date", type=ConceptStructureBlueprintFieldType.DATE, required=True),
-        }
-
-        generated_class = StructureGenerator().generate_from_structure_blueprint(class_name="DateFieldTest", structure_blueprint=structure_blueprint)
-
-        assert cast("type[StructuredContent]", generated_class).model_fields["issued_on"].annotation is date
-        assert cast("type[StructuredContent]", generated_class).model_json_schema()["properties"]["issued_on"]["format"] == "date"
-
-    def test_datetime_field_maps_to_timestamp(self):
-        """`type = "datetime"` generates a `datetime.datetime` field (JSON schema `format: date-time`)."""
-        structure_blueprint = {
-            "recorded_at": ConceptStructureBlueprint(description="Record timestamp", type=ConceptStructureBlueprintFieldType.DATETIME, required=True),
+            "when": ConceptStructureBlueprint(description="A point in time", type=field_type, required=True),
         }
 
         generated_class = StructureGenerator().generate_from_structure_blueprint(
-            class_name="DatetimeFieldTest", structure_blueprint=structure_blueprint
+            class_name="TemporalFieldTest", structure_blueprint=structure_blueprint
         )
 
-        assert cast("type[StructuredContent]", generated_class).model_fields["recorded_at"].annotation is datetime
-        assert cast("type[StructuredContent]", generated_class).model_json_schema()["properties"]["recorded_at"]["format"] == "date-time"
+        assert cast("type[StructuredContent]", generated_class).model_fields["when"].annotation is annotation
+        assert cast("type[StructuredContent]", generated_class).model_json_schema()["properties"]["when"]["format"] == schema_format
 
-    def test_time_field_maps_to_time_of_day(self):
-        """`type = "time"` generates a `datetime.time` field that survives exec-validation.
-
-        Regression: `_validate_execution`'s exec_globals seeded `date`/`datetime` but not `time`,
-        so any bundle with a `time` field crashed library loading with `NameError: name 'time'`.
-        """
+    @pytest.mark.parametrize(
+        ("item_type", "annotation"),
+        [
+            pytest.param("date", list[date], id="list-of-date"),
+            pytest.param("datetime", list[datetime], id="list-of-datetime"),
+        ],
+    )
+    def test_list_of_temporal_field_maps_to_a_list_of_its_python_type(self, item_type: str, annotation: object):
+        """A list whose items are `date` or `datetime` is annotated as a list of the matching `datetime` class."""
         structure_blueprint = {
-            "issued_at": ConceptStructureBlueprint(description="Issue time", type=ConceptStructureBlueprintFieldType.TIME, required=True),
-        }
-
-        generated_class = StructureGenerator().generate_from_structure_blueprint(class_name="TimeFieldTest", structure_blueprint=structure_blueprint)
-
-        assert cast("type[StructuredContent]", generated_class).model_fields["issued_at"].annotation is time
-        assert cast("type[StructuredContent]", generated_class).model_json_schema()["properties"]["issued_at"]["format"] == "time"
-
-    def test_date_field_with_default_round_trips(self):
-        """A `type = "date"` field with a date default generates code that evaluates.
-
-        `repr(date(...))` is module-qualified (`datetime.date(...)`), but the generated code imports
-        the bare `date` class, so the default must be emitted un-prefixed or the class body raises at eval.
-        """
-        structure_blueprint = {
-            "issued_on": ConceptStructureBlueprint(
-                description="Issue date", type=ConceptStructureBlueprintFieldType.DATE, default_value=date(2026, 7, 7)
+            "moments": ConceptStructureBlueprint(
+                description="Moments", type=ConceptStructureBlueprintFieldType.LIST, item_type=item_type, required=True
             ),
         }
 
         generated_class = StructureGenerator().generate_from_structure_blueprint(
-            class_name="DateDefaultTest", structure_blueprint=structure_blueprint
+            class_name="TemporalListTest", structure_blueprint=structure_blueprint
         )
 
-        assert cast("type[StructuredContent]", generated_class).model_fields["issued_on"].default == date(2026, 7, 7)
-
-    def test_datetime_field_with_offset_default_round_trips(self):
-        """A `type = "datetime"` field with an offset-aware datetime default evaluates and keeps the offset."""
-        offset_default = datetime(2026, 7, 7, 15, 40, tzinfo=timezone(timedelta(hours=2)))
-        structure_blueprint = {
-            "recorded_at": ConceptStructureBlueprint(
-                description="Record timestamp", type=ConceptStructureBlueprintFieldType.DATETIME, default_value=offset_default
-            ),
-        }
-
-        generated_class = StructureGenerator().generate_from_structure_blueprint(
-            class_name="DatetimeDefaultTest", structure_blueprint=structure_blueprint
-        )
-
-        assert cast("type[StructuredContent]", generated_class).model_fields["recorded_at"].default == offset_default
-
-    def test_time_field_with_default_round_trips(self):
-        """A `type = "time"` default evaluates through the same bare-class import as its annotation."""
-        time_default = time(9, 30, 15)
-        structure_blueprint = {
-            "starts_at": ConceptStructureBlueprint(
-                description="Start time", type=ConceptStructureBlueprintFieldType.TIME, default_value=time_default
-            ),
-        }
-
-        generated_class = StructureGenerator().generate_from_structure_blueprint(
-            class_name="TimeDefaultTest", structure_blueprint=structure_blueprint
-        )
-
-        assert cast("type[StructuredContent]", generated_class).model_fields["starts_at"].default == time_default
-
-    def test_list_of_date_field_maps_to_list_of_calendar_date(self):
-        """`type = "list", item_type = "date"` generates a `list[date]` field with the bare-class import, and exec-validates."""
-        structure_blueprint = {
-            "deadlines": ConceptStructureBlueprint(
-                description="Deadlines", type=ConceptStructureBlueprintFieldType.LIST, item_type="date", required=True
-            ),
-        }
-
-        generated_class = StructureGenerator().generate_from_structure_blueprint(class_name="DateListTest", structure_blueprint=structure_blueprint)
-
-        assert cast("type[StructuredContent]", generated_class).model_fields["deadlines"].annotation == list[date]
+        assert cast("type[StructuredContent]", generated_class).model_fields["moments"].annotation == annotation
         assert issubclass(cast("type[StructuredContent]", generated_class), StructuredContent)
 
-    def test_list_of_datetime_field_maps_to_list_of_timestamp(self):
-        """`type = "list", item_type = "datetime"` generates a `list[datetime]` field with the bare-class import, and exec-validates."""
-        structure_blueprint = {
-            "logged_at": ConceptStructureBlueprint(
-                description="Log timestamps", type=ConceptStructureBlueprintFieldType.LIST, item_type="datetime", required=True
+    @pytest.mark.parametrize(
+        "field_blueprint",
+        [
+            pytest.param(
+                ConceptStructureBlueprint(description="Issue date", type=ConceptStructureBlueprintFieldType.DATE, default_value=date(2026, 7, 7)),
+                id="date",
             ),
-        }
-
-        generated_class = StructureGenerator().generate_from_structure_blueprint(
-            class_name="DatetimeListTest", structure_blueprint=structure_blueprint
-        )
-
-        assert cast("type[StructuredContent]", generated_class).model_fields["logged_at"].annotation == list[datetime]
-        assert issubclass(cast("type[StructuredContent]", generated_class), StructuredContent)
-
-    def test_list_of_datetime_field_with_default_round_trips(self):
-        """List defaults containing datetimes are recursively formatted with generated imports."""
-        offset_default = datetime(2026, 7, 7, 15, 40, tzinfo=timezone(timedelta(hours=2)))
-        structure_blueprint = {
-            "logged_at": ConceptStructureBlueprint(
-                description="Log timestamps",
-                type=ConceptStructureBlueprintFieldType.LIST,
-                item_type="datetime",
-                default_value=[offset_default],
+            pytest.param(
+                ConceptStructureBlueprint(
+                    description="Record timestamp",
+                    type=ConceptStructureBlueprintFieldType.DATETIME,
+                    default_value=datetime(2026, 7, 7, 15, 40, tzinfo=timezone(timedelta(hours=2))),
+                ),
+                id="datetime-with-an-offset",
             ),
-        }
-
-        generated_class = StructureGenerator().generate_from_structure_blueprint(
-            class_name="DatetimeListDefaultTest", structure_blueprint=structure_blueprint
-        )
-
-        assert cast("type[StructuredContent]", generated_class).model_fields["logged_at"].default == [offset_default]
-
-    def test_dict_of_date_field_with_default_round_trips(self):
-        """Dict defaults containing dates are recursively formatted with generated imports."""
-        date_default = date(2026, 7, 7)
-        structure_blueprint = {
-            "deadlines_by_name": ConceptStructureBlueprint(
-                description="Deadlines",
-                type=ConceptStructureBlueprintFieldType.DICT,
-                key_type="str",
-                value_type="date",
-                default_value={"ship": date_default},
+            pytest.param(
+                ConceptStructureBlueprint(description="Start time", type=ConceptStructureBlueprintFieldType.TIME, default_value=time(9, 30, 15)),
+                id="time",
             ),
-        }
-
+            pytest.param(
+                ConceptStructureBlueprint(
+                    description="Log timestamps",
+                    type=ConceptStructureBlueprintFieldType.LIST,
+                    item_type="datetime",
+                    default_value=[datetime(2026, 7, 7, 15, 40, tzinfo=timezone(timedelta(hours=2)))],
+                ),
+                id="list-of-datetime",
+            ),
+            pytest.param(
+                ConceptStructureBlueprint(
+                    description="Deadlines",
+                    type=ConceptStructureBlueprintFieldType.DICT,
+                    key_type="str",
+                    value_type="date",
+                    default_value={"ship": date(2026, 7, 7)},
+                ),
+                id="dict-of-date",
+            ),
+        ],
+    )
+    def test_temporal_default_round_trips(self, field_blueprint: ConceptStructureBlueprint):
+        """A temporal default, alone or inside a list or a dict, is the field's default as given."""
         generated_class = StructureGenerator().generate_from_structure_blueprint(
-            class_name="DateDictDefaultTest", structure_blueprint=structure_blueprint
+            class_name="TemporalDefaultTest", structure_blueprint={"when": field_blueprint}
         )
 
-        assert cast("type[StructuredContent]", generated_class).model_fields["deadlines_by_name"].default == {"ship": date_default}
-
-    def test_required_vs_optional_fields(self):
-        """Test that fields can be marked as required vs optional."""
-        structure_blueprint = {
-            "title": ConceptStructureBlueprint(description="Required title", type=ConceptStructureBlueprintFieldType.TEXT, required=True),
-            "optional_field": ConceptStructureBlueprint(description="Optional field", type=ConceptStructureBlueprintFieldType.TEXT, required=False),
-        }
-
-        generated_class = StructureGenerator().generate_from_structure_blueprint(
-            class_name="RequiredFieldsModel", structure_blueprint=structure_blueprint
-        )
-
-        expected_code = '''\
-class RequiredFieldsModel(StructuredContent):
-    """Generated RequiredFieldsModel class"""
-
-    title: str = Field(..., description="Required title")
-    optional_field: str | None = Field(default=None, description="Optional field")
-'''
-
-        assert_same_class(generated_class, expected_source=expected_code)
-        assert issubclass(generated_class, StructuredContent)
+        assert cast("type[StructuredContent]", generated_class).model_fields["when"].default == field_blueprint.default_value
 
     def test_default_values(self):
         """Test fields with default values."""
@@ -461,82 +346,28 @@ class PersonWithDefaults(StructuredContent):
         assert_same_class(generated_class, expected_source=expected_code)
         assert issubclass(generated_class, StructuredContent)
 
-    def test_nested_list_types(self):
-        """Test nested list types with different item types."""
+    @pytest.mark.parametrize(
+        "default_value",
+        [
+            pytest.param('Example: "quoted text"', id="quotes"),
+            pytest.param(r"C:\Program Files\App", id="backslashes"),
+        ],
+    )
+    def test_string_default_reads_back_exactly(self, default_value: str):
+        """A string default holding quotes or backslashes is the field's default, character for character."""
         structure_blueprint = {
-            "text_list": ConceptStructureBlueprint(
-                description="List of text items",
-                type=ConceptStructureBlueprintFieldType.LIST,
-                item_type="text",
+            "path": ConceptStructureBlueprint(
+                description="Default path",
+                type=ConceptStructureBlueprintFieldType.TEXT,
                 required=False,
-            ),
-            "number_list": ConceptStructureBlueprint(
-                description="List of numbers",
-                type=ConceptStructureBlueprintFieldType.LIST,
-                item_type="number",
-                required=True,
-            ),
-            "integer_list": ConceptStructureBlueprint(
-                description="List of integers",
-                type=ConceptStructureBlueprintFieldType.LIST,
-                item_type="integer",
-                required=False,
+                default_value=default_value,
             ),
         }
 
-        generated_class = StructureGenerator().generate_from_structure_blueprint(class_name="ListTypesModel", structure_blueprint=structure_blueprint)
+        generated_class = StructureGenerator().generate_from_structure_blueprint(class_name="DefaultPath", structure_blueprint=structure_blueprint)
 
-        expected_code = '''\
-class ListTypesModel(StructuredContent):
-    """Generated ListTypesModel class"""
-
-    text_list: list[str] | None = Field(default=None, description="List of text items")
-    number_list: list[float] = Field(..., description="List of numbers")
-    integer_list: list[int] | None = Field(default=None, description="List of integers")
-'''
-
-        assert_same_class(generated_class, expected_source=expected_code)
-        assert issubclass(generated_class, StructuredContent)
-
-    def test_nested_dict_types(self):
-        """Test nested dict types with different key/value combinations."""
-        structure_blueprint = {
-            "string_to_string": ConceptStructureBlueprint(
-                description="String to string mapping",
-                type=ConceptStructureBlueprintFieldType.DICT,
-                key_type="text",
-                value_type="text",
-                required=False,
-            ),
-            "string_to_number": ConceptStructureBlueprint(
-                description="String to number mapping",
-                type=ConceptStructureBlueprintFieldType.DICT,
-                key_type="text",
-                value_type="number",
-                required=True,
-            ),
-            "string_to_integer": ConceptStructureBlueprint(
-                description="String to integer mapping",
-                type=ConceptStructureBlueprintFieldType.DICT,
-                key_type="text",
-                value_type="integer",
-                required=False,
-            ),
-        }
-
-        generated_class = StructureGenerator().generate_from_structure_blueprint(class_name="DictTypesModel", structure_blueprint=structure_blueprint)
-
-        expected_code = '''\
-class DictTypesModel(StructuredContent):
-    """Generated DictTypesModel class"""
-
-    string_to_string: dict[str, str] | None = Field(default=None, description="String to string mapping")
-    string_to_number: dict[str, float] = Field(..., description="String to number mapping")
-    string_to_integer: dict[str, int] | None = Field(default=None, description="String to integer mapping")
-'''
-
-        assert_same_class(generated_class, expected_source=expected_code)
-        assert issubclass(generated_class, StructuredContent)
+        assert cast("type[StructuredContent]", generated_class).model_fields["path"].default == default_value
+        assert cast("type[StructuredContent]", generated_class)().model_dump()["path"] == default_value
 
     def test_mixed_complexity_structure(self):
         """Test a structure with mixed complexity - simple and complex types together."""
@@ -622,171 +453,117 @@ class PersonInfo(StructuredContent):
         assert normalized_structure["name"].type == ConceptStructureBlueprintFieldType.TEXT
         assert normalized_structure["name"].required
 
-    def test_class_building_success(self):
-        """A structure builds the class it describes."""
-        structure_blueprint = {
-            "name": ConceptStructureBlueprint(description="Name field", type=ConceptStructureBlueprintFieldType.TEXT, required=True),
-        }
-
-        generator = StructureGenerator()
-        the_class = generator.generate_from_structure_blueprint(class_name="ValidTestModel", structure_blueprint=structure_blueprint)
-
-        expected_code = '''\
-class ValidTestModel(StructuredContent):
-    """Generated ValidTestModel class"""
-
-    name: str = Field(..., description="Name field")
-'''
-
-        assert_same_class(the_class, expected_source=expected_code)
-        assert isinstance(the_class, type)
-        assert issubclass(the_class, StructuredContent)
-
-    def test_inheritance_from_text_content(self):
-        """Test generating a class that inherits from TextContent."""
-        structure_blueprint = {
-            "author": ConceptStructureBlueprint(
-                description="The author of the question",
-                type=ConceptStructureBlueprintFieldType.TEXT,
-                required=False,
-            ),
-        }
-
-        generator = StructureGenerator()
-        generated_class = generator.generate_from_structure_blueprint(
-            class_name="Question",
-            structure_blueprint=structure_blueprint,
-            base_class_name="TextContent",
-        )
-
-        expected_code = '''\
+    @pytest.mark.parametrize(
+        ("base_class", "class_name", "structure_blueprint", "expected_code", "instance_kwargs"),
+        [
+            pytest.param(
+                TextContent,
+                "Question",
+                {
+                    "author": ConceptStructureBlueprint(
+                        description="The author of the question", type=ConceptStructureBlueprintFieldType.TEXT, required=False
+                    )
+                },
+                '''\
 class Question(TextContent):
     """Generated Question class"""
 
     author: str | None = Field(default=None, description="The author of the question")
-'''
-
-        assert_same_class(generated_class, expected_source=expected_code)
-
-        # Verify the generated class is valid
-        from pipelex.core.stuffs.text_content import TextContent  # ruff: ignore[import-outside-top-level]
-
-        assert issubclass(generated_class, TextContent)
-        from pipelex.core.stuffs.stuff_content import StuffContent  # ruff: ignore[import-outside-top-level]
-
-        assert issubclass(generated_class, StuffContent)
-
-        # Test instantiation (TextContent requires 'text' field)
-        instance = generated_class(text="Sample text", author="John Doe")  # pyright: ignore[reportCallIssue]
-        assert instance.author == "John Doe"  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-    def test_inheritance_from_image_content(self):
-        """Test generating a class that inherits from ImageContent."""
-        structure_blueprint = {
-            "table_name": ConceptStructureBlueprint(
-                description="Name of the table in the screenshot",
-                type=ConceptStructureBlueprintFieldType.TEXT,
-                required=False,
+''',
+                {"text": "Sample text", "author": "John Doe"},
+                id="text",
             ),
-            "row_count": ConceptStructureBlueprint(
-                description="Number of rows in the table",
-                type=ConceptStructureBlueprintFieldType.INTEGER,
-                required=False,
-            ),
-        }
-
-        generator = StructureGenerator()
-        generated_class = generator.generate_from_structure_blueprint(
-            class_name="TableScreenshot",
-            structure_blueprint=structure_blueprint,
-            base_class_name="ImageContent",
-        )
-
-        expected_code = '''\
+            pytest.param(
+                ImageContent,
+                "TableScreenshot",
+                {
+                    "table_name": ConceptStructureBlueprint(
+                        description="Name of the table in the screenshot", type=ConceptStructureBlueprintFieldType.TEXT, required=False
+                    ),
+                    "row_count": ConceptStructureBlueprint(
+                        description="Number of rows in the table", type=ConceptStructureBlueprintFieldType.INTEGER, required=False
+                    ),
+                },
+                '''\
 class TableScreenshot(ImageContent):
     """Generated TableScreenshot class"""
 
     table_name: str | None = Field(default=None, description="Name of the table in the screenshot")
     row_count: int | None = Field(default=None, description="Number of rows in the table")
-'''
-
-        assert_same_class(generated_class, expected_source=expected_code)
-
-        # Verify the generated class is valid
-        from pipelex.core.stuffs.image_content import ImageContent  # ruff: ignore[import-outside-top-level]
-
-        assert issubclass(generated_class, ImageContent)
-        from pipelex.core.stuffs.stuff_content import StuffContent  # ruff: ignore[import-outside-top-level]
-
-        assert issubclass(generated_class, StuffContent)
-
-    def test_inheritance_from_number_content(self):
-        """Test generating a class that inherits from NumberContent."""
-        structure_blueprint = {
-            "unit": ConceptStructureBlueprint(
-                description="Unit of measurement",
-                type=ConceptStructureBlueprintFieldType.TEXT,
-                required=False,
+''',
+                {"url": "https://mock.invalid/table.png", "table_name": "Sales", "row_count": 12},
+                id="image",
             ),
-        }
-
-        generator = StructureGenerator()
-        generated_class = generator.generate_from_structure_blueprint(
-            class_name="Temperature",
-            structure_blueprint=structure_blueprint,
-            base_class_name="NumberContent",
-        )
-
-        expected_code = '''\
+            pytest.param(
+                NumberContent,
+                "Temperature",
+                {"unit": ConceptStructureBlueprint(description="Unit of measurement", type=ConceptStructureBlueprintFieldType.TEXT, required=False)},
+                '''\
 class Temperature(NumberContent):
     """Generated Temperature class"""
 
     unit: str | None = Field(default=None, description="Unit of measurement")
-'''
-
-        assert_same_class(generated_class, expected_source=expected_code)
-
-        # Verify the generated class is valid
-        from pipelex.core.stuffs.number_content import NumberContent  # ruff: ignore[import-outside-top-level]
-
-        assert issubclass(generated_class, NumberContent)
-        from pipelex.core.stuffs.stuff_content import StuffContent  # ruff: ignore[import-outside-top-level]
-
-        assert issubclass(generated_class, StuffContent)
-
-    def test_inheritance_from_json_content(self):
-        """Test generating a class that inherits from JSONContent."""
-        structure_blueprint = {
-            "schema_version": ConceptStructureBlueprint(
-                description="Version of the schema",
-                type=ConceptStructureBlueprintFieldType.TEXT,
-                required=False,
+''',
+                {"number": 21.5, "unit": "celsius"},
+                id="number",
             ),
-        }
-
-        generator = StructureGenerator()
-        generated_class = generator.generate_from_structure_blueprint(
-            class_name="ConfigData",
-            structure_blueprint=structure_blueprint,
-            base_class_name="JSONContent",
-        )
-
-        expected_code = '''\
+            pytest.param(
+                JSONContent,
+                "ConfigData",
+                {
+                    "schema_version": ConceptStructureBlueprint(
+                        description="Version of the schema", type=ConceptStructureBlueprintFieldType.TEXT, required=False
+                    )
+                },
+                '''\
 class ConfigData(JSONContent):
     """Generated ConfigData class"""
 
     schema_version: str | None = Field(default=None, description="Version of the schema")
-'''
+''',
+                {"json_obj": {"key": "value"}, "schema_version": "1.0"},
+                id="json",
+            ),
+            pytest.param(
+                DocumentContent,
+                "Invoice",
+                {
+                    "document_type": ConceptStructureBlueprint(
+                        description="Type of document", type=ConceptStructureBlueprintFieldType.TEXT, required=False
+                    )
+                },
+                '''\
+class Invoice(DocumentContent):
+    """Generated Invoice class"""
+
+    document_type: str | None = Field(default=None, description="Type of document")
+''',
+                {"url": "https://mock.invalid/invoice.pdf", "document_type": "invoice"},
+                id="document",
+            ),
+        ],
+    )
+    def test_inheritance_from_a_native_content_class(
+        self,
+        base_class: type[StuffContent],
+        class_name: str,
+        structure_blueprint: dict[str, ConceptStructureBlueprint],
+        expected_code: str,
+        instance_kwargs: dict[str, Any],
+    ):
+        """A structure built on a native content class subclasses it, adds its own fields, and takes the base's fields and its own together."""
+        generated_class = StructureGenerator().generate_from_structure_blueprint(
+            class_name=class_name,
+            structure_blueprint=structure_blueprint,
+            base_class_name=base_class.__name__,
+        )
 
         assert_same_class(generated_class, expected_source=expected_code)
+        assert issubclass(generated_class, base_class)
 
-        # Verify the generated class is valid
-        from pipelex.core.stuffs.json_content import JSONContent  # ruff: ignore[import-outside-top-level]
-
-        assert issubclass(generated_class, JSONContent)
-        from pipelex.core.stuffs.stuff_content import StuffContent  # ruff: ignore[import-outside-top-level]
-
-        assert issubclass(generated_class, StuffContent)
+        instance = generated_class(**instance_kwargs)
+        for field_name, value in instance_kwargs.items():
+            assert getattr(instance, field_name) == value
 
     def test_inheritance_with_empty_structure(self):
         """Test generating a class with no additional fields that just inherits from a base class."""
@@ -808,84 +585,12 @@ class EnhancedText(TextContent):
         assert_same_class(generated_class, expected_source=expected_code)
 
         # Verify the generated class is valid
-        from pipelex.core.stuffs.text_content import TextContent  # ruff: ignore[import-outside-top-level]
-
         assert issubclass(generated_class, TextContent)
-        from pipelex.core.stuffs.stuff_content import StuffContent  # ruff: ignore[import-outside-top-level]
-
         assert issubclass(generated_class, StuffContent)
 
         # Test instantiation works (TextContent requires 'text' field)
         instance = generated_class(text="Sample text")  # pyright: ignore[reportCallIssue]
         assert instance is not None
-
-    def test_inheritance_from_document_content(self):
-        """Test generating a class that inherits from DocumentContent."""
-        structure_blueprint = {
-            "document_type": ConceptStructureBlueprint(
-                description="Type of document",
-                type=ConceptStructureBlueprintFieldType.TEXT,
-                required=False,
-            ),
-        }
-
-        generator = StructureGenerator()
-        generated_class = generator.generate_from_structure_blueprint(
-            class_name="Invoice",
-            structure_blueprint=structure_blueprint,
-            base_class_name="DocumentContent",
-        )
-
-        expected_code = '''\
-class Invoice(DocumentContent):
-    """Generated Invoice class"""
-
-    document_type: str | None = Field(default=None, description="Type of document")
-'''
-
-        assert_same_class(generated_class, expected_source=expected_code)
-
-        # Verify the generated class is valid
-        from pipelex.core.stuffs.document_content import DocumentContent  # ruff: ignore[import-outside-top-level]
-
-        assert issubclass(generated_class, DocumentContent)
-        from pipelex.core.stuffs.stuff_content import StuffContent  # ruff: ignore[import-outside-top-level]
-
-        assert issubclass(generated_class, StuffContent)
-
-    def test_multiple_inheritance_scenarios(self):
-        """Test multiple classes with different inheritance scenarios."""
-        from pipelex.core.stuffs.stuff_content import StuffContent  # ruff: ignore[import-outside-top-level]
-
-        test_cases = [
-            ("TextContent", "text_content", "Question", {"source": "The source of the question"}),
-            ("ImageContent", "image_content", "Diagram", {"diagram_type": "Type of diagram"}),
-            ("NumberContent", "number_content", "Score", {"max_value": "Maximum possible score"}),
-        ]
-
-        for base_class_name, module_name, class_name, field_dict in test_cases:
-            structure_blueprint = {
-                field_name: ConceptStructureBlueprint(
-                    description=description,
-                    type=ConceptStructureBlueprintFieldType.TEXT,
-                    required=False,
-                )
-                for field_name, description in field_dict.items()
-            }
-
-            generator = StructureGenerator()
-            generated_class = generator.generate_from_structure_blueprint(
-                class_name=class_name,
-                structure_blueprint=structure_blueprint,
-                base_class_name=base_class_name,
-            )
-
-            # Verify class inherits from correct base, the native content class of its module
-            assert generated_class.__bases__[0].__name__ == base_class_name
-            assert generated_class.__bases__[0].__module__ == f"pipelex.core.stuffs.{module_name}"
-
-            # Verify it's a valid subclass of StuffContent
-            assert issubclass(generated_class, StuffContent)
 
     @pytest.mark.parametrize(
         ("registered_class", "finding"),

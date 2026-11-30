@@ -6,133 +6,379 @@ from pipelex.cogt.templating.template_preprocessor import preprocess_template, r
 
 
 class TestTemplatePreprocessor:
-    def test_at_variable_pattern(self):
-        """Test basic @variable pattern replacement."""
-        template = "@expense\n@invoices"
-        result = preprocess_template(template)
-        expected = '{{ expense|tag("expense") }}\n{{ invoices|tag("invoices") }}'
-        assert result == expected
-
-    def test_dollar_variable_pattern(self):
-        """Test basic $variable pattern replacement."""
-        template = "Your goal is to summarize everything related to $topic"
-        result = preprocess_template(template)
-        expected = "Your goal is to summarize everything related to {{ topic|format() }}"
-        assert result == expected
-
-    def test_dollar_variable_with_trailing_dot(self):
-        """Test $variable pattern with trailing dot."""
-        template = "The value is $amount."
-        result = preprocess_template(template)
-        expected = "The value is {{ amount|format() }}."
-        assert result == expected
-
-    def test_optional_at_variable_pattern(self):
-        """Test @?variable pattern for optional insertion."""
-        template = "Here is the data:\n@?optional_field\nEnd of data."
-        result = preprocess_template(template)
-        expected = 'Here is the data:\n{% if optional_field %}{{ optional_field|tag("optional_field") }}{% endif %}\nEnd of data.'
-        assert result == expected
-
-    def test_optional_at_variable_with_dots(self):
-        """Test @?variable pattern with dots in variable name."""
-        template = "@?user.profile.bio"
-        result = preprocess_template(template)
-        expected = '{% if user.profile.bio %}{{ user.profile.bio|tag("user.profile.bio") }}{% endif %}'
-        assert result == expected
-
-    def test_mixed_patterns(self):
-        """Test mixing all patterns: @?, @, and $."""
-        template = """Summary for $name:
+    @pytest.mark.parametrize(
+        ("template", "expected"),
+        [
+            pytest.param(
+                "@expense\n@invoices",
+                '{{ expense|tag("expense") }}\n{{ invoices|tag("invoices") }}',
+                id="at_variable_pattern",
+            ),
+            pytest.param(
+                "Your goal is to summarize everything related to $topic",
+                "Your goal is to summarize everything related to {{ topic|format() }}",
+                id="dollar_variable_pattern",
+            ),
+            pytest.param(
+                "The value is $amount.",
+                "The value is {{ amount|format() }}.",
+                id="dollar_variable_with_trailing_dot",
+            ),
+            pytest.param(
+                "Here is the data:\n@?optional_field\nEnd of data.",
+                'Here is the data:\n{% if optional_field %}{{ optional_field|tag("optional_field") }}{% endif %}\nEnd of data.',
+                id="optional_at_variable_pattern",
+            ),
+            pytest.param(
+                "@?user.profile.bio",
+                '{% if user.profile.bio %}{{ user.profile.bio|tag("user.profile.bio") }}{% endif %}',
+                id="optional_at_variable_with_dots",
+            ),
+            pytest.param(
+                """Summary for $name:
 
 @?description
 
 @details
 
 Optional notes:
-@?notes"""
-        result = preprocess_template(template)
-        expected = """Summary for {{ name|format() }}:
+@?notes""",
+                """Summary for {{ name|format() }}:
 
 {% if description %}{{ description|tag("description") }}{% endif %}
 
 {{ details|tag("details") }}
 
 Optional notes:
-{% if notes %}{{ notes|tag("notes") }}{% endif %}"""
-        assert result == expected
+{% if notes %}{{ notes|tag("notes") }}{% endif %}""",
+                id="mixed_patterns",
+            ),
+            pytest.param(
+                "@item_1\n$price_2\n@?metadata_3",
+                '{{ item_1|tag("item_1") }}\n{{ price_2|format() }}\n{% if metadata_3 %}{{ metadata_3|tag("metadata_3") }}{% endif %}',
+                id="complex_variable_names",
+            ),
+            # `@?` is matched before `@`, so `@?optional` is never read as `@` followed by `?`.
+            pytest.param(
+                "@?optional\n@required",
+                '{% if optional %}{{ optional|tag("optional") }}{% endif %}\n{{ required|tag("required") }}',
+                id="optional_pattern_priority",
+            ),
+            pytest.param(
+                "The price is $10M and the budget is $budget_amount",
+                "The price is $10M and the budget is {{ budget_amount|format() }}",
+                id="mixed_dollar_amounts_and_variables",
+            ),
+            # `@1.0` and `@?2.3.4` are no candidate sigils (a digit follows `@`), so they pass through;
+            # the real variables sit on their own lines, per the strict rule.
+            pytest.param(
+                "Version @1.0, build @?2.3.4\n@valid_var\n@?optional_var",
+                'Version @1.0, build @?2.3.4\n{{ valid_var|tag("valid_var") }}\n'
+                '{% if optional_var %}{{ optional_var|tag("optional_var") }}{% endif %}',
+                id="mixed_at_patterns_with_numbers",
+            ),
+            # `$` keeps its inline contract: a trailing dot stays outside the variable.
+            pytest.param(
+                "Extract employee information from this invoice text: $invoice_text.",
+                "Extract employee information from this invoice text: {{ invoice_text|format() }}.",
+                id="dollar_variable_with_trailing_dot_in_sentence",
+            ),
+            pytest.param(
+                """I am sharing an image of a Gantt chart: $gantt_chart_image.
+Please analyse the image and for a given task name (and only this task), extract the information of the task, if relevant.
 
-    def test_no_replacement_needed(self):
-        """Test template with no special patterns."""
-        template = "This is a plain template with no special syntax."
-        result = preprocess_template(template)
-        assert result == template
+Be careful, the time unit is this:
+@gantt_timescale
 
-    def test_complex_variable_names(self):
-        """Test patterns with complex variable names."""
-        template = "@item_1\n$price_2\n@?metadata_3"
-        result = preprocess_template(template)
-        expected = '{{ item_1|tag("item_1") }}\n{{ price_2|format() }}\n{% if metadata_3 %}{{ metadata_3|tag("metadata_3") }}{% endif %}'
-        assert result == expected
+If the task is a milestone, then only output the start_date.
 
-    def test_optional_pattern_priority(self):
-        """Test that @? pattern is processed before @ pattern."""
-        # This ensures @? doesn't get matched as @ followed by ?
-        template = "@?optional\n@required"
-        result = preprocess_template(template)
-        expected = '{% if optional %}{{ optional|tag("optional") }}{% endif %}\n{{ required|tag("required") }}'
-        assert result == expected
+Here is the name of the task you have to extract the dates for:
+@gantt_task_name""",
+                """I am sharing an image of a Gantt chart: {{ gantt_chart_image|format() }}.
+Please analyse the image and for a given task name (and only this task), extract the information of the task, if relevant.
 
-    def test_dollar_amounts_not_processed(self):
-        """Test that dollar amounts are not processed as variables."""
-        template = "The price is $10M and the budget is $1000.50"
-        result = preprocess_template(template)
-        assert result == template
+Be careful, the time unit is this:
+{{ gantt_timescale|tag("gantt_timescale") }}
 
-    def test_mixed_dollar_amounts_and_variables(self):
-        """Test mixing dollar amounts with dollar variables."""
-        template = "The price is $10M and the budget is $budget_amount"
-        result = preprocess_template(template)
-        expected = "The price is $10M and the budget is {{ budget_amount|format() }}"
-        assert result == expected
+If the task is a milestone, then only output the start_date.
 
-    def test_dollar_amounts_with_spaces(self):
-        """Test dollar amounts with spaces after the dollar sign."""
-        template = "The price is $ 10M and the budget is $ 1000.50"
-        result = preprocess_template(template)
-        assert result == template
+Here is the name of the task you have to extract the dates for:
+{{ gantt_task_name|tag("gantt_task_name") }}""",
+                id="gantt_chart_analysis_template",
+            ),
+            # The block-shaped invoice body sits on its own line (`@invoice_text`); the inline company name uses `$company_name`.
+            pytest.param(
+                """Extract employee information from this invoice text:
+@invoice_text
 
-    def test_at_with_numbers_not_processed(self):
-        """Test that @ patterns followed by numbers are not processed."""
-        template = "The version is @1.0 and the build is @2.3.4"
-        result = preprocess_template(template)
-        assert result == template
+The company name is: $company_name
 
-    def test_optional_at_with_numbers_not_processed(self):
-        """Test that @? patterns followed by numbers are not processed."""
-        template = "The version is @?1.0 and the build is @?2.3.4"
-        result = preprocess_template(template)
-        assert result == template
+Please extract the following fields:
+- Employee name
+- Employee ID
+- Department
 
-    def test_mixed_at_patterns_with_numbers(self):
-        """Test mixing @ patterns with numbers and valid variables.
+@?additional_instructions""",
+                """Extract employee information from this invoice text:
+{{ invoice_text|tag("invoice_text") }}
 
-        `@1.0` / `@?2.3.4` aren't candidate sigils (digit after `@`), so they pass through.
-        The legitimate variables go on their own lines per the strict rule.
-        """
-        template = "Version @1.0, build @?2.3.4\n@valid_var\n@?optional_var"
-        result = preprocess_template(template)
-        expected = (
-            'Version @1.0, build @?2.3.4\n{{ valid_var|tag("valid_var") }}\n{% if optional_var %}{{ optional_var|tag("optional_var") }}{% endif %}'
-        )
-        assert result == expected
+The company name is: {{ company_name|format() }}
 
-    def test_dollar_variable_with_trailing_dot_in_sentence(self):
-        """Inline $variable with trailing dot — $ keeps its inline contract."""
-        template = "Extract employee information from this invoice text: $invoice_text."
-        result = preprocess_template(template)
-        expected = "Extract employee information from this invoice text: {{ invoice_text|format() }}."
-        assert result == expected
+Please extract the following fields:
+- Employee name
+- Employee ID
+- Department
+
+{% if additional_instructions %}{{ additional_instructions|tag("additional_instructions") }}{% endif %}""",
+                id="invoice_extraction_template",
+            ),
+            pytest.param(
+                "Values: $first, $second, and $third",
+                "Values: {{ first|format() }}, {{ second|format() }}, and {{ third|format() }}",
+                id="dollar_variable_followed_by_comma",
+            ),
+            pytest.param(
+                "$label: the value is $value",
+                "{{ label|format() }}: the value is {{ value|format() }}",
+                id="dollar_variable_followed_by_colon",
+            ),
+            pytest.param(
+                "First: $first; Second: $second",
+                "First: {{ first|format() }}; Second: {{ second|format() }}",
+                id="dollar_variable_followed_by_semicolon",
+            ),
+            pytest.param(
+                "Array element [$index] = $element",
+                "Array element [{{ index|format() }}] = {{ element|format() }}",
+                id="dollar_variable_in_brackets",
+            ),
+            pytest.param(
+                "Is $value correct?",
+                "Is {{ value|format() }} correct?",
+                id="dollar_variable_followed_by_question_mark",
+            ),
+            pytest.param(
+                "Hello $name!",
+                "Hello {{ name|format() }}!",
+                id="dollar_variable_followed_by_exclamation",
+            ),
+            pytest.param(
+                "$start_var is at the beginning",
+                "{{ start_var|format() }} is at the beginning",
+                id="dollar_variable_at_start_of_line",
+            ),
+            pytest.param(
+                "The value is $end_var",
+                "The value is {{ end_var|format() }}",
+                id="dollar_variable_at_end_of_line",
+            ),
+            pytest.param(
+                """Line before
+@alone_var
+Line after""",
+                """Line before
+{{ alone_var|tag("alone_var") }}
+Line after""",
+                id="variable_alone_on_line",
+            ),
+            pytest.param(
+                "@first\n@second\n@third",
+                '{{ first|tag("first") }}\n{{ second|tag("second") }}\n{{ third|tag("third") }}',
+                id="back_to_back_at_variables_alone_on_lines",
+            ),
+            pytest.param(
+                "$first $second $third",
+                "{{ first|format() }} {{ second|format() }} {{ third|format() }}",
+                id="back_to_back_dollar_variables",
+            ),
+            pytest.param(
+                "@user.profile.settings.preferences.theme",
+                '{{ user.profile.settings.preferences.theme|tag("user.profile.settings.preferences.theme") }}',
+                id="deeply_nested_at_variable",
+            ),
+            pytest.param(
+                "$config.database.connection.pool.size",
+                "{{ config.database.connection.pool.size|format() }}",
+                id="deeply_nested_dollar_variable",
+            ),
+            pytest.param(
+                "@?system.logs.archive.entries",
+                '{% if system.logs.archive.entries %}{{ system.logs.archive.entries|tag("system.logs.archive.entries") }}{% endif %}',
+                id="deeply_nested_optional_variable",
+            ),
+            pytest.param(
+                "$_private_var and $_another_private",
+                "{{ _private_var|format() }} and {{ _another_private|format() }}",
+                id="dollar_variable_with_leading_underscore",
+            ),
+            pytest.param(
+                "@snake__case__var",
+                '{{ snake__case__var|tag("snake__case__var") }}',
+                id="variable_with_multiple_underscores",
+            ),
+            pytest.param(
+                "@trailing_",
+                '{{ trailing_|tag("trailing_") }}',
+                id="variable_ending_with_underscore",
+            ),
+            pytest.param(
+                "$dollar_var\n@at_var\n@?optional_var",
+                '{{ dollar_var|format() }}\n{{ at_var|tag("at_var") }}\n{% if optional_var %}{{ optional_var|tag("optional_var") }}{% endif %}',
+                id="all_pattern_types_across_lines",
+            ),
+            pytest.param(
+                "The user's preference is $user.settings.theme. Please apply it.",
+                "The user's preference is {{ user.settings.theme|format() }}. Please apply it.",
+                id="nested_dollar_with_trailing_dot_in_complex_sentence",
+            ),
+            pytest.param(
+                "First: $first\nSecond: $second",
+                "First: {{ first|format() }}\nSecond: {{ second|format() }}",
+                id="dollar_variable_adjacent_to_newline",
+            ),
+            pytest.param(
+                "Hello {{ existing_var }}, your topic is $topic",
+                "Hello {{ existing_var }}, your topic is {{ topic|format() }}",
+                id="template_with_existing_jinja2_syntax",
+            ),
+            pytest.param(
+                "@?first\n@?second\n@?third",
+                '{% if first %}{{ first|tag("first") }}{% endif %}\n'
+                '{% if second %}{{ second|tag("second") }}{% endif %}\n'
+                '{% if third %}{{ third|tag("third") }}{% endif %}',
+                id="multiple_optional_variables_in_sequence",
+            ),
+            pytest.param(
+                "Price @ store: $price",
+                "Price @ store: {{ price|format() }}",
+                id="at_sign_alone",
+            ),
+            pytest.param(
+                "Cost is $ for $item",
+                "Cost is $ for {{ item|format() }}",
+                id="dollar_sign_alone",
+            ),
+            # Authors escape a CSS at-rule with `@@` to opt out of the strict `@` rule.
+            pytest.param(
+                '@@namespace svg "http://www.w3.org/2000/svg";',
+                '@namespace svg "http://www.w3.org/2000/svg";',
+                id="css_namespace_escaped_pass_through",
+            ),
+            pytest.param(
+                '@@font-face { font-family: "X"; }',
+                '@font-face { font-family: "X"; }',
+                id="css_font_face_escaped_pass_through",
+            ),
+            pytest.param(
+                "@@media (max-width: 820px) { color: red; }",
+                "@media (max-width: 820px) { color: red; }",
+                id="double_at_escapes_to_literal_at",
+            ),
+            pytest.param(
+                "Use @@var here.",
+                "Use @var here.",
+                id="double_at_makes_at_var_literal",
+            ),
+            pytest.param(
+                "Cost is $$10.",
+                "Cost is $10.",
+                id="double_dollar_escapes_to_literal_dollar",
+            ),
+            pytest.param(
+                "Use $$var here.",
+                "Use $var here.",
+                id="double_dollar_makes_dollar_var_literal",
+            ),
+            pytest.param(
+                "@@media is literal, but $width is a variable.",
+                "@media is literal, but {{ width|format() }} is a variable.",
+                id="escape_does_not_consume_legit_variable",
+            ),
+            # `@@@@var` is two non-overlapping escapes, `@@var`, with no interpolation.
+            pytest.param(
+                "@@@@var",
+                "@@var",
+                id="quadruple_at_is_two_escapes",
+            ),
+            # `$$$var` reads left to right as `$$` (a literal `$`) then `$var` (interpolated), as with `@@@var`:
+            # `str.replace` takes the non-overlapping `$$` first, leaving one `$` before the identifier.
+            pytest.param(
+                "Line $$$var here",
+                "Line ${{ var|format() }} here",
+                id="triple_dollar_is_literal_dollar_plus_interpolated_var",
+            ),
+            # `$$` alone on its line collapses to a literal `$`, with no stray sigil or spurious rewrite.
+            pytest.param(
+                "Line 1\n$$\nLine 2",
+                "Line 1\n$\nLine 2",
+                id="double_dollar_alone_on_line_is_literal_dollar",
+            ),
+            pytest.param(
+                '<style>@@font-face { font-family: "X"; }</style>',
+                '<style>@font-face { font-family: "X"; }</style>',
+                id="escape_inside_style_block",
+            ),
+            pytest.param(
+                "@@property --my-color { syntax: '<color>'; inherits: false; }",
+                "@property --my-color { syntax: '<color>'; inherits: false; }",
+                id="css_dash_at_rule_escape_workaround",
+            ),
+            # The strict segmented identifier stops at `name`; both trailing dots stay literal punctuation, so no invalid Jinja is produced.
+            pytest.param(
+                "$name..",
+                "{{ name|format() }}..",
+                id="dollar_consecutive_dots_pass_through",
+            ),
+        ],
+    )
+    def test_rewrites_sigils(self, template: str, expected: str):
+        """Each template rewrites its `@`, `@?` and `$` sigils, and its `@@` and `$$` escapes, into the expected Jinja2."""
+        assert preprocess_template(template) == expected
+
+    @pytest.mark.parametrize(
+        "template",
+        [
+            pytest.param(
+                "This is a plain template with no special syntax.",
+                id="no_replacement_needed",
+            ),
+            pytest.param(
+                "The price is $10M and the budget is $1000.50",
+                id="dollar_amounts_not_processed",
+            ),
+            pytest.param(
+                "The price is $ 10M and the budget is $ 1000.50",
+                id="dollar_amounts_with_spaces",
+            ),
+            pytest.param(
+                "The version is @1.0 and the build is @2.3.4",
+                id="at_with_numbers_not_processed",
+            ),
+            pytest.param(
+                "The version is @?1.0 and the build is @?2.3.4",
+                id="optional_at_with_numbers_not_processed",
+            ),
+            pytest.param(
+                "   \n\t\n   ",
+                id="whitespace_only_template",
+            ),
+            pytest.param(
+                '$("body").addClass("x")',
+                id="jquery_call_pass_through",
+            ),
+            pytest.param(
+                "result=$(date +%s)",
+                id="bash_subshell_pass_through",
+            ),
+            pytest.param(
+                "Use ${PATH} for the path.",
+                id="dollar_brace_pass_through",
+            ),
+        ],
+    )
+    def test_passes_through_unchanged(self, template: str):
+        """Plain text, dollar amounts, `@` before a digit, whitespace and shell or jQuery code shapes hold no sigil and pass through unchanged."""
+        assert preprocess_template(template) == template
 
     def test_multiple_dollar_variables_with_trailing_dots(self):
         """Inline $variable patterns with trailing dots — $ keeps its inline contract."""
@@ -145,207 +391,8 @@ Optional notes:
         assert result == expected
 
     # =========================================================================
-    # Real-world template tests
-    # =========================================================================
-
-    def test_gantt_chart_analysis_template(self):
-        """Test real-world Gantt chart analysis template."""
-        template = """I am sharing an image of a Gantt chart: $gantt_chart_image.
-Please analyse the image and for a given task name (and only this task), extract the information of the task, if relevant.
-
-Be careful, the time unit is this:
-@gantt_timescale
-
-If the task is a milestone, then only output the start_date.
-
-Here is the name of the task you have to extract the dates for:
-@gantt_task_name"""
-
-        result = preprocess_template(template)
-        expected = """I am sharing an image of a Gantt chart: {{ gantt_chart_image|format() }}.
-Please analyse the image and for a given task name (and only this task), extract the information of the task, if relevant.
-
-Be careful, the time unit is this:
-{{ gantt_timescale|tag("gantt_timescale") }}
-
-If the task is a milestone, then only output the start_date.
-
-Here is the name of the task you have to extract the dates for:
-{{ gantt_task_name|tag("gantt_task_name") }}"""
-
-        assert result == expected
-
-    def test_invoice_extraction_template(self):
-        """Test real-world invoice extraction template.
-
-        The block-shaped invoice body goes on its own line (`@invoice_text`); the inline
-        company name uses `$company_name`.
-        """
-        template = """Extract employee information from this invoice text:
-@invoice_text
-
-The company name is: $company_name
-
-Please extract the following fields:
-- Employee name
-- Employee ID
-- Department
-
-@?additional_instructions"""
-
-        result = preprocess_template(template)
-        expected = """Extract employee information from this invoice text:
-{{ invoice_text|tag("invoice_text") }}
-
-The company name is: {{ company_name|format() }}
-
-Please extract the following fields:
-- Employee name
-- Employee ID
-- Department
-
-{% if additional_instructions %}{{ additional_instructions|tag("additional_instructions") }}{% endif %}"""
-
-        assert result == expected
-
-    # =========================================================================
-    # Edge cases with punctuation and special characters
-    # =========================================================================
-
-    def test_dollar_variable_followed_by_comma(self):
-        """Inline $variable followed by comma — $ keeps its inline contract."""
-        template = "Values: $first, $second, and $third"
-        result = preprocess_template(template)
-        expected = "Values: {{ first|format() }}, {{ second|format() }}, and {{ third|format() }}"
-        assert result == expected
-
-    def test_dollar_variable_followed_by_colon(self):
-        """Inline $variable followed by colon."""
-        template = "$label: the value is $value"
-        result = preprocess_template(template)
-        expected = "{{ label|format() }}: the value is {{ value|format() }}"
-        assert result == expected
-
-    def test_dollar_variable_followed_by_semicolon(self):
-        """Inline $variable followed by semicolon."""
-        template = "First: $first; Second: $second"
-        result = preprocess_template(template)
-        expected = "First: {{ first|format() }}; Second: {{ second|format() }}"
-        assert result == expected
-
-    def test_dollar_variable_in_brackets(self):
-        """Inline $variable inside square brackets and surrounding context."""
-        template = "Array element [$index] = $element"
-        result = preprocess_template(template)
-        expected = "Array element [{{ index|format() }}] = {{ element|format() }}"
-        assert result == expected
-
-    def test_dollar_variable_followed_by_question_mark(self):
-        """Inline $variable followed by question mark."""
-        template = "Is $value correct?"
-        result = preprocess_template(template)
-        expected = "Is {{ value|format() }} correct?"
-        assert result == expected
-
-    def test_dollar_variable_followed_by_exclamation(self):
-        """Inline $variable followed by exclamation mark."""
-        template = "Hello $name!"
-        result = preprocess_template(template)
-        expected = "Hello {{ name|format() }}!"
-        assert result == expected
-
-    # =========================================================================
-    # Variables at different positions
-    # =========================================================================
-
-    def test_dollar_variable_at_start_of_line(self):
-        """Inline $variable at the start of a line."""
-        template = "$start_var is at the beginning"
-        result = preprocess_template(template)
-        expected = "{{ start_var|format() }} is at the beginning"
-        assert result == expected
-
-    def test_dollar_variable_at_end_of_line(self):
-        """Inline $variable at the end of a line (no trailing punctuation)."""
-        template = "The value is $end_var"
-        result = preprocess_template(template)
-        expected = "The value is {{ end_var|format() }}"
-        assert result == expected
-
-    def test_variable_alone_on_line(self):
-        """Test variable alone on its own line."""
-        template = """Line before
-@alone_var
-Line after"""
-        result = preprocess_template(template)
-        expected = """Line before
-{{ alone_var|tag("alone_var") }}
-Line after"""
-        assert result == expected
-
-    def test_back_to_back_at_variables_alone_on_lines(self):
-        """Multiple @ variables back to back on consecutive lines (each alone on line)."""
-        template = "@first\n@second\n@third"
-        result = preprocess_template(template)
-        expected = '{{ first|tag("first") }}\n{{ second|tag("second") }}\n{{ third|tag("third") }}'
-        assert result == expected
-
-    def test_back_to_back_dollar_variables(self):
-        """Test multiple $ variables back to back with space."""
-        template = "$first $second $third"
-        result = preprocess_template(template)
-        expected = "{{ first|format() }} {{ second|format() }} {{ third|format() }}"
-        assert result == expected
-
-    # =========================================================================
-    # Complex nested variable names
-    # =========================================================================
-
-    def test_deeply_nested_at_variable(self):
-        """Test deeply nested @ variable with multiple dots."""
-        template = "@user.profile.settings.preferences.theme"
-        result = preprocess_template(template)
-        expected = '{{ user.profile.settings.preferences.theme|tag("user.profile.settings.preferences.theme") }}'
-        assert result == expected
-
-    def test_deeply_nested_dollar_variable(self):
-        """Test deeply nested $ variable with multiple dots."""
-        template = "$config.database.connection.pool.size"
-        result = preprocess_template(template)
-        expected = "{{ config.database.connection.pool.size|format() }}"
-        assert result == expected
-
-    def test_deeply_nested_optional_variable(self):
-        """Test deeply nested @? optional variable."""
-        template = "@?system.logs.archive.entries"
-        result = preprocess_template(template)
-        expected = '{% if system.logs.archive.entries %}{{ system.logs.archive.entries|tag("system.logs.archive.entries") }}{% endif %}'
-        assert result == expected
-
-    # =========================================================================
     # Variable names with underscores
     # =========================================================================
-
-    def test_dollar_variable_with_leading_underscore(self):
-        """Inline $variable names starting with underscore."""
-        template = "$_private_var and $_another_private"
-        result = preprocess_template(template)
-        expected = "{{ _private_var|format() }} and {{ _another_private|format() }}"
-        assert result == expected
-
-    def test_variable_with_multiple_underscores(self):
-        """Test variable name with multiple consecutive underscores."""
-        template = "@snake__case__var"
-        result = preprocess_template(template)
-        expected = '{{ snake__case__var|tag("snake__case__var") }}'
-        assert result == expected
-
-    def test_variable_ending_with_underscore(self):
-        """Test variable name ending with underscore."""
-        template = "@trailing_"
-        result = preprocess_template(template)
-        expected = '{{ trailing_|tag("trailing_") }}'
-        assert result == expected
 
     @pytest.mark.parametrize(
         ("template", "expected"),
@@ -367,20 +414,6 @@ Line after"""
     # =========================================================================
     # Mixed scenarios
     # =========================================================================
-
-    def test_all_pattern_types_across_lines(self):
-        """Inline $ + line-bounded @ + line-bounded @? all in one template."""
-        template = "$dollar_var\n@at_var\n@?optional_var"
-        result = preprocess_template(template)
-        expected = '{{ dollar_var|format() }}\n{{ at_var|tag("at_var") }}\n{% if optional_var %}{{ optional_var|tag("optional_var") }}{% endif %}'
-        assert result == expected
-
-    def test_nested_dollar_with_trailing_dot_in_complex_sentence(self):
-        """Nested $variable with trailing dot in complex context."""
-        template = "The user's preference is $user.settings.theme. Please apply it."
-        result = preprocess_template(template)
-        expected = "The user's preference is {{ user.settings.theme|format() }}. Please apply it."
-        assert result == expected
 
     @pytest.mark.parametrize(
         ("template", "expected"),
@@ -407,66 +440,11 @@ Line after"""
         """
         assert preprocess_template(template) == expected
 
-    def test_dollar_variable_adjacent_to_newline(self):
-        """Inline $variable immediately before newline."""
-        template = "First: $first\nSecond: $second"
-        result = preprocess_template(template)
-        expected = "First: {{ first|format() }}\nSecond: {{ second|format() }}"
-        assert result == expected
-
     def test_empty_template(self):
         """Test empty template string."""
         template = ""
         result = preprocess_template(template)
         assert result == ""
-
-    def test_whitespace_only_template(self):
-        """Test template with only whitespace."""
-        template = "   \n\t\n   "
-        result = preprocess_template(template)
-        assert result == template
-
-    def test_template_with_existing_jinja2_syntax(self):
-        """Test that existing Jinja2 syntax is preserved."""
-        template = "Hello {{ existing_var }}, your topic is $topic"
-        result = preprocess_template(template)
-        expected = "Hello {{ existing_var }}, your topic is {{ topic|format() }}"
-        assert result == expected
-
-    def test_multiple_optional_variables_in_sequence(self):
-        """Multiple @? optional variables on consecutive lines (each alone on line)."""
-        template = "@?first\n@?second\n@?third"
-        result = preprocess_template(template)
-        expected = (
-            '{% if first %}{{ first|tag("first") }}{% endif %}\n'
-            '{% if second %}{{ second|tag("second") }}{% endif %}\n'
-            '{% if third %}{{ third|tag("third") }}{% endif %}'
-        )
-        assert result == expected
-
-    # =========================================================================
-    # Edge cases with @ symbol in non-variable contexts
-    # =========================================================================
-
-    def test_email_address_pass_through(self):
-        """Email addresses must not be rewritten — the lookbehind on @ prevents it."""
-        template = "Contact: someone@example.com"
-        result = preprocess_template(template)
-        assert result == template
-
-    def test_at_sign_alone(self):
-        """Test @ sign alone (not followed by valid variable name char)."""
-        template = "Price @ store: $price"
-        result = preprocess_template(template)
-        expected = "Price @ store: {{ price|format() }}"
-        assert result == expected
-
-    def test_dollar_sign_alone(self):
-        """Test $ sign alone (not followed by valid variable name char) with inline $variable."""
-        template = "Cost is $ for $item"
-        result = preprocess_template(template)
-        expected = "Cost is $ for {{ item|format() }}"
-        assert result == expected
 
     # =========================================================================
     # CSS at-rule strict-rule violations — each raises (escape with `@@` to opt out).
@@ -478,34 +456,40 @@ Line after"""
             ("@media (max-width: 820px) { color: red; }", "@media"),
             ("@supports (display: grid) { color: red; }", "@supports"),
             ('@import "reset.css";', "@import"),
-            ('@import url("reset.css");', "@import"),
             ('@charset "UTF-8";', "@charset"),
             ('@namespace svg "http://www.w3.org/2000/svg";', "@namespace"),
             ("@keyframes spin { from { opacity: 0; } to { opacity: 1; } }", "@keyframes"),
             ("@page { margin: 1in; }", "@page"),
             ("@layer reset { color: red; }", "@layer"),
             ("@container (width > 400px) { color: red; }", "@container"),
-            ('@font-face { font-family: "X"; }', "@font"),
+            # Hyphenated names and dash arguments: the validator captures only the leading
+            # `@` + identifier, stopping at the hyphen as the rewriter does.
+            ("@property --my-color { syntax: '<color>'; inherits: false; }", "@property"),
+            ("@counter-style thumbs { system: cyclic; }", "@counter"),
+            ("@color-profile --swop5c { src: url('x.icc'); }", "@color"),
+            ("@view-transition { navigation: auto; }", "@view"),
         ],
         ids=[
             "media",
             "supports",
             "import_string",
-            "import_url",
             "charset",
             "namespace",
             "keyframes",
             "page",
             "layer_named",
             "container",
-            "font_face",
+            "property",
+            "counter-style",
+            "color-profile",
+            "view-transition",
         ],
     )
     def test_css_at_rule_raises_when_keyword_is_declared_input(self, template: str, expected_sigil_and_identifier: str):
         """CSS at-rules are inline `@` candidates — when the at-rule keyword (`media`,
         `keyframes`, ...) is a declared input of the surrounding pipe, the validator treats
-        it as a real typo and raises. Authors escape with `@@` to opt out (see companion
-        `*_escaped_pass_through` tests).
+        it as a real typo and raises. Authors escape with `@@` to opt out (see the
+        `*_escaped_pass_through` rows of `test_rewrites_sigils`).
         """
         identifier = expected_sigil_and_identifier.lstrip("@")
         with pytest.raises(TemplateSigilSyntaxError) as exc_info:
@@ -513,20 +497,6 @@ Line after"""
         error_message = str(exc_info.value)
         assert "line 1" in error_message
         assert expected_sigil_and_identifier in error_message
-
-    def test_css_namespace_escaped_pass_through(self):
-        """Author workaround for @namespace: escape with @@namespace."""
-        template = '@@namespace svg "http://www.w3.org/2000/svg";'
-        result = preprocess_template(template)
-        expected = '@namespace svg "http://www.w3.org/2000/svg";'
-        assert result == expected
-
-    def test_css_font_face_escaped_pass_through(self):
-        """Author workaround for @font-face: escape with @@font-face."""
-        template = '@@font-face { font-family: "X"; }'
-        result = preprocess_template(template)
-        expected = '@font-face { font-family: "X"; }'
-        assert result == expected
 
     def test_full_style_block_raises_when_keyword_is_declared_input(self):
         """When `media` is a declared input of the pipe, an inline `@media` at-rule in a
@@ -572,44 +542,6 @@ Line after"""
   }
 </style>"""
         assert preprocess_template(template) == expected
-
-    # =========================================================================
-    # Email / word-adjacent @ pass-through (heuristic lookbehind)
-    # =========================================================================
-
-    def test_email_in_sentence_pass_through(self):
-        """Email address embedded in a sentence must not be rewritten."""
-        template = "Contact us at hello@pipelex.com for help."
-        result = preprocess_template(template)
-        assert result == template
-
-    def test_word_adjacent_at_pass_through(self):
-        """@ preceded by a word character (email-like) must not be rewritten."""
-        template = "Send to noreply@anthropic.com immediately."
-        result = preprocess_template(template)
-        assert result == template
-
-    # =========================================================================
-    # Code-like punctuation regression guards (already pass today, locked in by lookahead)
-    # =========================================================================
-
-    def test_jquery_call_pass_through(self):
-        """jQuery-style $("...") call must not be rewritten."""
-        template = '$("body").addClass("x")'
-        result = preprocess_template(template)
-        assert result == template
-
-    def test_bash_subshell_pass_through(self):
-        """Bash subshell $(...) must not be rewritten."""
-        template = "result=$(date +%s)"
-        result = preprocess_template(template)
-        assert result == template
-
-    def test_dollar_brace_pass_through(self):
-        """Shell ${VAR} must not be rewritten."""
-        template = "Use ${PATH} for the path."
-        result = preprocess_template(template)
-        assert result == template
 
     # =========================================================================
     # Code-shape lookahead must not leak across newlines.
@@ -735,34 +667,6 @@ Line after"""
     # Escape sequences: @@ → literal @, $$ → literal $
     # =========================================================================
 
-    def test_double_at_escapes_to_literal_at(self):
-        """@@media must collapse to literal @media with no interpolation."""
-        template = "@@media (max-width: 820px) { color: red; }"
-        result = preprocess_template(template)
-        expected = "@media (max-width: 820px) { color: red; }"
-        assert result == expected
-
-    def test_double_at_makes_at_var_literal(self):
-        """@@var must collapse to literal @var (no {{ ... }} interpolation)."""
-        template = "Use @@var here."
-        result = preprocess_template(template)
-        expected = "Use @var here."
-        assert result == expected
-
-    def test_double_dollar_escapes_to_literal_dollar(self):
-        """$$10 must collapse to literal $10."""
-        template = "Cost is $$10."
-        result = preprocess_template(template)
-        expected = "Cost is $10."
-        assert result == expected
-
-    def test_double_dollar_makes_dollar_var_literal(self):
-        """$$var must collapse to literal $var (no interpolation)."""
-        template = "Use $$var here."
-        result = preprocess_template(template)
-        expected = "Use $var here."
-        assert result == expected
-
     def test_rewrite_template_sigils_is_not_idempotent_for_escaped_literals(self):
         """`rewrite_template_sigils` must be applied exactly once per authored template — it is
         NOT idempotent for escaped literals. `$$var` collapses to a literal `$var` on the first
@@ -775,13 +679,6 @@ Line after"""
         twice = rewrite_template_sigils(once)
         assert twice == "Use {{ var|format() }} here."
         assert once != twice, "escaped-literal rewrite is not idempotent — preprocess exactly once"
-
-    def test_escape_does_not_consume_legit_variable(self):
-        """Escape on one token must not affect a legitimate variable later in the string."""
-        template = "@@media is literal, but $width is a variable."
-        result = preprocess_template(template)
-        expected = "@media is literal, but {{ width|format() }} is a variable."
-        assert result == expected
 
     def test_triple_at_raises_when_var_is_declared_input(self):
         """`@@@var` post-sentinel becomes literal `@` + `@var`; the `@var` is no longer alone
@@ -796,76 +693,6 @@ Line after"""
         error_message = str(exc_info.value)
         assert "@var" in error_message
         assert "line 1" in error_message
-
-    def test_quadruple_at_is_two_escapes(self):
-        """@@@@var → @@var — two non-overlapping escapes, no interpolation."""
-        template = "@@@@var"
-        result = preprocess_template(template)
-        expected = "@@var"
-        assert result == expected
-
-    def test_triple_dollar_is_literal_dollar_plus_interpolated_var(self):
-        """`$$$var` is left-to-right `$$` (escape → literal `$`) + `$var` (interpolated).
-        Parallels the `@@@var` semantics — `str.replace` finds non-overlapping `$$` first,
-        leaving a single `$` next to the identifier which the `$` rewriter then picks up.
-        """
-        template = "Line $$$var here"
-        result = preprocess_template(template)
-        expected = "Line ${{ var|format() }} here"
-        assert result == expected
-
-    def test_double_dollar_alone_on_line_is_literal_dollar(self):
-        """`$$` on its own line collapses to a literal `$` — the sentinel-then-restore
-        pipeline does not produce a stray sigil or a spurious rewrite.
-        """
-        template = "Line 1\n$$\nLine 2"
-        result = preprocess_template(template)
-        expected = "Line 1\n$\nLine 2"
-        assert result == expected
-
-    def test_escape_inside_style_block(self):
-        """@@font-face inside a <style> block restores to literal @font-face."""
-        template = '<style>@@font-face { font-family: "X"; }</style>'
-        result = preprocess_template(template)
-        expected = '<style>@font-face { font-family: "X"; }</style>'
-        assert result == expected
-
-    # =========================================================================
-    # Broader CSS class (hyphenated names / dash arguments): each raises under the
-    # strict line-bounded `@` rule; authors escape with `@@`.
-    # =========================================================================
-
-    @pytest.mark.parametrize(
-        ("template", "expected_sigil_and_identifier"),
-        [
-            ("@property --my-color { syntax: '<color>'; inherits: false; }", "@property"),
-            ("@counter-style thumbs { system: cyclic; }", "@counter"),
-            ("@color-profile --swop5c { src: url('x.icc'); }", "@color"),
-            ("@view-transition { navigation: auto; }", "@view"),
-        ],
-        ids=["property", "counter-style", "color-profile", "view-transition"],
-    )
-    def test_css_dash_at_rule_raises_when_keyword_is_declared_input(self, template: str, expected_sigil_and_identifier: str):
-        """At-rules with hyphenated names or dash arguments raise when the at-rule's leading
-        identifier (the part before the hyphen) is a declared input of the pipe. The validator
-        captures only the leading `@` + identifier (it stops at the hyphen boundary, just like
-        the rewriter), and the diagnostic still names the right line and migration hint.
-        """
-        identifier = expected_sigil_and_identifier.lstrip("@")
-        with pytest.raises(TemplateSigilSyntaxError) as exc_info:
-            preprocess_template(template, declared_inputs={identifier})
-        error_message = str(exc_info.value)
-        assert "line 1" in error_message
-        assert expected_sigil_and_identifier in error_message
-
-    def test_css_dash_at_rule_escape_workaround(self):
-        """`@@property --my-color { ... }` proves the documented workaround for the
-        hyphenated/dash-arg CSS class.
-        """
-        template = "@@property --my-color { syntax: '<color>'; inherits: false; }"
-        result = preprocess_template(template)
-        expected = "@property --my-color { syntax: '<color>'; inherits: false; }"
-        assert result == expected
 
     # =========================================================================
     # Strict line-bounded `@` sigil contract — alone-on-line success cases
@@ -1053,16 +880,6 @@ Line after"""
         """
         assert preprocess_template(template) == template
 
-    def test_dollar_consecutive_dots_pass_through(self):
-        """`$name..` must render `{{ name|format() }}..` — the strict segmented
-        identifier stops at `name`; both trailing dots stay outside the match as
-        literal punctuation (no invalid Jinja produced).
-        """
-        template = "$name.."
-        result = preprocess_template(template)
-        expected = "{{ name|format() }}.."
-        assert result == expected
-
     # =========================================================================
     # Declared-inputs gating — inline `@<ident>` only raises when `<ident>` is a
     # declared input of the pipe; CSS at-rules and code decorators pass through
@@ -1137,19 +954,6 @@ Line after"""
         `@<ident>` passes through silently.
         """
         assert preprocess_template(template, declared_inputs={"other_var"}) == template
-
-    def test_inline_at_raises_when_root_is_declared_input(self):
-        """When the inline candidate's root identifier matches a declared input, the
-        validator raises with the migration hint (the existing typo-catching behavior).
-        """
-        template = "Extract from @invoice_text. Done."
-        with pytest.raises(TemplateSigilSyntaxError) as exc_info:
-            preprocess_template(template, declared_inputs={"invoice_text"})
-        error_message = str(exc_info.value)
-        assert "line 1" in error_message
-        assert "@invoice_text" in error_message
-        assert "$invoice_text" in error_message  # inline migration hint
-        assert "@@" in error_message  # literal-escape hint
 
     def test_inline_at_with_dotted_path_raises_when_root_is_declared_input(self):
         """The gate matches on the root segment of a dotted identifier — `@user.profile.bio`

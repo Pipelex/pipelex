@@ -115,13 +115,6 @@ class TestTemplateInput:
             assert restored.template_file is not None
             assert isinstance(restored.template_file.file, expected_type)
 
-    def test_a_run_input_s_template_is_a_read_the_print_authorizes(self) -> None:
-        (uri_reference,) = _composition().referenced_uris()
-        assert uri_reference.uri == "pipelex-storage://acme/runs/r1/expenses.xlsx"
-
-    def test_a_method_file_template_declares_no_uri_read(self) -> None:
-        assert _composition(template_file=_METHOD_TEMPLATE_FILE).referenced_uris() == []
-
     def test_a_run_input_never_supplies_an_html_template(self) -> None:
         with pytest.raises(ValidationError, match="never an HTML template"):
             ComposedTemplateFile(

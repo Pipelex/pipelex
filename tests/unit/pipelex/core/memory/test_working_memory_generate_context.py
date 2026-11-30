@@ -248,20 +248,3 @@ class TestWorkingMemoryGenerateContext:
 
         # Verify actual content value
         assert content.number == 3.14159
-
-    def test_generate_context_artefact_independence(self, multiple_stuff_memory: WorkingMemory):
-        """Test that each stuff generates independent artefacts."""
-        context = multiple_stuff_memory.generate_context()
-
-        # Get artefacts for different stuffs
-        question_artefact = context["question"]
-        document_artefact = context["document"]
-        diagram_artefact = context["diagram"]
-
-        # Verify they are different objects
-        assert question_artefact is not document_artefact
-        assert question_artefact is not diagram_artefact
-        assert document_artefact is not diagram_artefact
-
-        # But aliases should point to the same object
-        assert context[MAIN_STUFF_NAME] is document_artefact

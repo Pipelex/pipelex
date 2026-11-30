@@ -87,16 +87,10 @@ class TestABackendFileIsADocumentNotAModel:
         """A backend file of comments only, and the loader loads it without complaint."""
         assert describe_model_spec_document_rejection(document={}) is None
 
-    @pytest.mark.parametrize(
-        "document",
-        [
-            {"defaults": "not a table"},
-            {"defaults": {"sdk": "openai"}, "gpt-4o": "not a table"},
-        ],
-        ids=["defaults", "model"],
-    )
-    def test_a_root_key_whose_value_is_not_a_table_is_refused(self, document: dict[str, Any]) -> None:
-        assert describe_model_spec_document_rejection(document=document) is not None
+    def test_a_model_whose_value_is_not_a_table_is_refused(self) -> None:
+        document: dict[str, Any] = {"defaults": {"sdk": "openai"}, "gpt-4o": "not a table"}
+
+        assert describe_model_spec_document_rejection(document=document) == "model 'gpt-4o' is not a table"
 
     @pytest.mark.parametrize(
         ("field_name", "value"),

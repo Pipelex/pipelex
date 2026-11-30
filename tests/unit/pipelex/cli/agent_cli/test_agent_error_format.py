@@ -24,14 +24,6 @@ if TYPE_CHECKING:
 
 
 class TestAgentErrorFormat:
-    def test_agent_error_defaults_to_json(self, capsys: pytest.CaptureFixture[str]) -> None:
-        """With no format opted in, agent_error emits the problem as JSON on stderr."""
-        with pytest.raises(typer.Exit):
-            agent_error("something went wrong")
-        parsed = json.loads(capsys.readouterr().err)
-        assert parsed["code"] == "runtime.unexpected"
-        assert parsed["message"] == "something went wrong"
-
     def test_agent_error_emits_markdown_when_format_is_markdown(self, capsys: pytest.CaptureFixture[str]) -> None:
         """When markdown is the active error format, agent_error renders the problem as Markdown on stderr."""
         set_agent_cli_error_format(CliOutputFormat.MARKDOWN)

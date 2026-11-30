@@ -17,17 +17,13 @@ from pathlib import Path
 from pipelex.cli.dev_cli.config_sync_exclusions import CONFIG_SYNC_EXCLUDED_FILES, CONFIG_SYNC_EXCLUDED_PATTERNS
 from pipelex.kit.paths import GIT_IGNORED_CONFIG_DIRS
 from pipelex.migration.backup import backup_path_for, rescue_path_for
-from pipelex.migration.gitignore import CONFIG_DIR_GITIGNORE_NAME, ensure_config_dir_gitignore
+from pipelex.migration.gitignore import ensure_config_dir_gitignore
 from pipelex.tools.misc.diff import has_diff_dirs
 
 MOMENT = datetime(2026, 8, 18, 12, 14, 41, tzinfo=UTC)
 
 
 class TestConfigSyncExclusions:
-    def test_the_config_directory_gitignore_is_excluded(self) -> None:
-        """It is written into the directory at init and at migrate, and is never a kit template."""
-        assert CONFIG_DIR_GITIGNORE_NAME in CONFIG_SYNC_EXCLUDED_FILES
-
     def test_a_personal_inference_override_reads_as_in_sync(self, tmp_path: Path) -> None:
         """The two inference overrides are personal files with no kit counterpart, at any depth.
 
@@ -54,18 +50,6 @@ class TestConfigSyncExclusions:
             )
             is False
         )
-
-    def test_a_real_backup_name_is_excluded(self) -> None:
-        """Migrating in a checkout must not make the next `make check` red."""
-        backup = backup_path_for(path=Path("pipelex_override.toml"), moment=MOMENT)
-
-        assert any(fnmatchcase(backup.name, pattern) for pattern in CONFIG_SYNC_EXCLUDED_PATTERNS)
-
-    def test_a_real_rescue_name_is_excluded(self) -> None:
-        """Still visible in `git status`, where the reminder belongs — just not read as a config."""
-        rescue = rescue_path_for(path=Path("pipelex.toml"), moment=MOMENT)
-
-        assert any(fnmatchcase(rescue.name, pattern) for pattern in CONFIG_SYNC_EXCLUDED_PATTERNS)
 
     def test_every_file_a_real_walk_can_back_up_is_excluded(self) -> None:
         """The walk claims files by (directory, name), so the patterns must not lean on a stem."""

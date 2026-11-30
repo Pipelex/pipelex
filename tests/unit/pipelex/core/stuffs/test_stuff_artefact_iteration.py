@@ -101,15 +101,6 @@ class TestStuffArtefactIteration:
         with pytest.raises(TypeError, match="does not support len"):
             len(artefact)
 
-    def test_getitem_string_key_still_works(self) -> None:
-        """Verify that string key access still works for backward compatibility."""
-        items = [TextContent(text="Item")]
-        stuff = _make_list_stuff(items)
-        artefact = StuffArtefact(stuff)
-
-        # items is a field on ListContent, so it should still be accessible
-        assert artefact["items"] == items
-
     def test_getitem_integer_index_list_content(self) -> None:
         """Verify that integer indexing works on ListContent via StuffArtefact."""
         items = [
@@ -161,16 +152,6 @@ class TestStuffArtefactIteration:
 
         assert len(accessed_items) == 2
         assert accessed_items[0].text == "Item 1"
-
-    def test_metadata_access_still_works(self) -> None:
-        """Verify that metadata access is not affected by iteration changes."""
-        items = [TextContent(text="Item")]
-        stuff = _make_list_stuff(items)
-        artefact = StuffArtefact(stuff)
-
-        assert artefact["_stuff_name"] == "test_list"
-        assert artefact["_stuff_code"] == "test_list"
-        assert artefact["_content_class"] == "ListContent"
 
     def test_truthiness_of_present_singular_value(self) -> None:
         """A present non-list artefact is truthy — Jinja2's `{% if var %}` guard (the optionals

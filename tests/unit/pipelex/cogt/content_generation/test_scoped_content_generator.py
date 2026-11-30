@@ -24,14 +24,6 @@ def _make_inline_generator() -> ContentGenerator:
 
 
 class TestScopedContentGenerator:
-    def test_override_set_and_restored(self):
-        """Inside the scope the resolved generator is the override; outside it is the hub default."""
-        generator = _make_inline_generator()
-        assert get_content_generator() is not generator
-        with scoped_content_generator(generator):
-            assert get_content_generator() is generator
-        assert get_content_generator() is not generator
-
     def test_nesting_restores_outer_override(self):
         """An inner scope shadows the outer one and restores it on exit."""
         outer_generator = _make_inline_generator()

@@ -1,7 +1,6 @@
 import datetime
 from typing import ClassVar
 
-from markupsafe import escape
 from mthds.protocol.pipeline_inputs import StuffContentOrData
 from pydantic import Field
 
@@ -16,7 +15,6 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.mermaid_content import MermaidContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff import DictStuff, Stuff
-from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.core.stuffs.yes_no_content import YesNoContent
 from pipelex.urls import URLs
@@ -905,46 +903,6 @@ ERROR_TEST_CASES: list[tuple[str, StuffContentOrData | DictStuff, str | None, st
         "ISO 8601",
     ),
 ]
-
-
-class RenderedHtmlCases:
-    HTML_INNER_HTML = "<h1>Title</h1><p>Hi <strong>there</strong>.</p>"
-    HTML_CSS_CLASS = 'report-content x" onclick="alert(1)'
-    HTML_EXPECTED = f'<div class="{escape(HTML_CSS_CLASS)!s}">{HTML_INNER_HTML}</div>'
-
-    IMAGE_URL = URLs.png_example_1
-    IMAGE_EXPECTED = f'<img src="{escape(IMAGE_URL)!s}" class="msg-img">'
-
-    MERMAID_CODE = 'graph TD; A-- "<b>&</b>" -->B'
-    MERMAID_EXPECTED = f'<div class="mermaid">{escape(MERMAID_CODE)!s}</div>'
-
-    DOCUMENT_URL = URLs.pdf_example_1
-    DOCUMENT_EXPECTED = f'<a href="{escape(DOCUMENT_URL)!s}" class="msg-document">{escape(DOCUMENT_URL)!s}</a>'
-
-    RENDERED_HTML_TEST_CASES: ClassVar[list[tuple[StuffContent, str]]] = [
-        (
-            HtmlContent(
-                inner_html=HTML_INNER_HTML,
-                css_class=HTML_CSS_CLASS,
-            ),
-            HTML_EXPECTED,
-        ),
-        (
-            ImageContent(url=IMAGE_URL),
-            IMAGE_EXPECTED,
-        ),
-        (
-            MermaidContent(
-                mermaid_code=MERMAID_CODE,
-                mermaid_url=URLs.svg_example,
-            ),
-            MERMAID_EXPECTED,
-        ),
-        (
-            DocumentContent(url=DOCUMENT_URL),
-            DOCUMENT_EXPECTED,
-        ),
-    ]
 
 
 class StuffViewerCases:

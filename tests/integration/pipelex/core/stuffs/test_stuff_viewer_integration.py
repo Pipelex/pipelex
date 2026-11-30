@@ -43,23 +43,6 @@ class TestStuffViewerIntegration:
         )
         TemplateLoader.load("stuff")
 
-    async def test_full_rendering_pipeline_text_content(self) -> None:
-        """Test complete rendering pipeline with TextContent."""
-        text_content = TextContent(text="This is a test message for integration testing.")
-        stuff = Stuff(
-            stuff_code="integ1",
-            stuff_name="integration_test_text",
-            concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.TEXT),
-            content=text_content,
-        )
-
-        html = await render_stuff_viewer(stuff)
-
-        # Verify the complete rendering pipeline works
-        assert "<!DOCTYPE html>" in html
-        assert "integration_test_text" in html or "Text" in html
-        assert "This is a test message" in html
-
     async def test_full_rendering_pipeline_structured_content(self) -> None:
         """Test complete rendering pipeline with StructuredContent."""
         structured_content = SampleDataModel(

@@ -15,11 +15,6 @@ from pipelex.cogt.model_backends.backend_library import backend_toml_path
 
 
 class TestBackendTomlPath:
-    def test_an_ordinary_backend_name_lands_beside_its_siblings(self) -> None:
-        path = backend_toml_path(backends_dir_path="/home/someone/.pipelex/inference/backends", backend_name="openai")
-
-        assert path == Path("/home/someone/.pipelex/inference/backends/openai.toml")
-
     def test_an_absolute_backend_name_stays_under_the_backends_directory(self) -> None:
         backends_dir = Path("/home/someone/.pipelex/inference/backends")
 

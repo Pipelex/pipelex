@@ -50,6 +50,7 @@ Execute a Pipelex pipeline with flexible inputs and wait for completion.
 - `method_key` (string, optional): **Pipelex-API extension.** Your own key of the stored method this run belongs to, sent beside the run's source — see [Run telemetry fields](#run-telemetry-fields).
 - `capture_pipe_codes` (boolean, optional): **Pipelex-API extension.** Whether this run's telemetry may carry its pipe codes, overriding the deployment's setting — see [Run telemetry fields](#run-telemetry-fields).
 - `max_declared_item_count` (integer, optional): **Pipelex-API extension.** The most items the method may declare for one slot, for this run alone, overriding the deployment's maximum — see [Declared item count](#declared-item-count-max_declared_item_count).
+- `template_bindings` (list, optional): **Pipelex-API extension.** The office templates the host binds, for this run, to the template roles the method's `PipeDocGen` steps name — see [Template bindings](#template-bindings-template_bindings).
 - `pipeline_run_id` (string, optional): **Pipelex-API extension on `/execute`.** The run's id, chosen by the caller as on `/start`: the response and the run's webhooks carry it, and a run still in flight under the same id refuses the request with a `409` `pipelex.run.already_exists`. When absent, the server generates one. It must be one to 128 ASCII letters, digits, `_` or `-`, and neither `untitled` nor `dry_run_untitled`, which are reserved: any other value is a `422` `request.invalid` naming `pipeline_run_id`, before the run is registered.
 - `callback_urls` (list[str], optional): **Pipelex-API extension.** The URLs that each receive the run's signed `run.finished` event once it ends, before the response is sent; their delivery never changes the response, but a receiver that never answers delays it by about 51 seconds at most, the delivery's three attempts of 15 seconds and its waits between them. See [Webhooks](webhooks.md).
 
@@ -172,6 +173,7 @@ Start a pipeline execution and get its `pipeline_run_id` back with a `202` ack.
 - `method_key` (string, optional): **Pipelex-API extension.** Your own key of the stored method this run belongs to, sent beside the run's source — see [Run telemetry fields](#run-telemetry-fields).
 - `capture_pipe_codes` (boolean, optional): **Pipelex-API extension.** Whether this run's telemetry may carry its pipe codes, overriding the deployment's setting — see [Run telemetry fields](#run-telemetry-fields).
 - `max_declared_item_count` (integer, optional): **Pipelex-API extension.** The most items the method may declare for one slot, for this run alone, overriding the deployment's maximum — see [Declared item count](#declared-item-count-max_declared_item_count).
+- `template_bindings` (list, optional): **Pipelex-API extension.** The office templates the host binds, for this run, to the template roles the method's `PipeDocGen` steps name — see [Template bindings](#template-bindings-template_bindings).
 - `callback_urls` (list[str], optional): **Pipelex-API extension.** The URLs that each receive the run's signed `run.finished` event once it ends. See [Webhooks](webhooks.md).
 
 **Validation Rules:**
@@ -438,6 +440,28 @@ A method declares a fixed number of items for one slot with `Concept[N]` on an i
 A method declaring more items for one slot than the maximum in force is refused with a `422` [`pipelex.deployment.declared_count_over_limit`](../errors/pipelex/deployment/declared_count_over_limit.md), whose parameters name the `slot`, the `count` and the `limit`, before the run starts. The run's own `output_multiplicity` is held to the same maximum: an integer above it is refused with the same `422`, its `slot` naming the run's output, before the run starts, since a live run would ask a model for that many items. The maximum travels with the run to every process that runs a part of it, so a worker's dry-run mock builders hold the request's maximum rather than their own deployment's. Whatever the maximum, an in-process dry run builds at most the deployment's `max_dry_run_mock_items` mock items in all, its mock inputs and its pipes together, past which it is refused with [`pipelex.deployment.dry_run_mock_budget_exceeded`](../errors/pipelex/deployment/dry_run_mock_budget_exceeded.md).
 
 The value must be a JSON integer, never a boolean or a string such as `"500"`, from 1 to the deployment's `[interpreter.method_limits] max_declared_item_count_ceiling`, 1,000 by default; any other is a `422` `request.invalid` naming the field. The field only raises the maximum, never lowers it: the maximum in force is the larger of the request's and the deployment's `max_declared_item_count`, so a value below the deployment's is accepted and changes nothing, and a method from the host's own library directories is never refused for what a request states. It raises the maximum only as far as the ceiling allows: the field arrives in the request's JSON, so by default no caller can raise its own limit. A deployment behind a trusted front that sets each request's maximum itself, such as a multi-tenant host sending the maximum of the caller's plan, raises the ceiling to the highest maximum that front sends. Omit the field, or send `null`, to keep the deployment's maximum. The same field is taken by [`/v1/validate`](pipe-validate.md) and by the method routes `/v1/resolve`, `/v1/codegen` and `/v1/pipe-io`.
+
+## Template bindings: `template_bindings`
+
+A `PipeDocGen` step may name a [template role](../building-methods/pipes/pipe-operators/PipeDocGen.md#a-template-the-host-binds-to-a-role), such as `letterhead`, rather than a file, so the host running the method chooses the file for each run: a multi-tenant host binds each organization's own letterhead, and one method prints every organization's documents on its own brand. `template_bindings` is that choice, a **Pipelex-API extension** the host computes, on both `/execute` and `/start`:
+
+```json
+{
+  "mthds_contents": ["..."],
+  "read_scope": "org_acme",
+  "template_bindings": [
+    { "role_key": "letterhead", "format": "docx", "sha256": "9f2c…" }
+  ]
+}
+```
+
+Each binding names a role, `role_key`, matched against a step's role by their fold (Unicode NFKC, then case folded, then trimmed), 1 to 128 characters with no control character; the file's `format`, `docx`, `xlsx` or `pptx`; and the file's `sha256`, 64 lowercase hexadecimal digits. A binding applies to the steps naming its role in its format, at most one file per role and format, and at most 64 bindings; anything else is a `422` `request.invalid` naming the field `template_bindings`, or a path into it.
+
+**The file is read by its hash, under the run's read scope.** The server reads a bound file through its method file store: from the files of the method it loaded, and otherwise from the blobs of the run's `read_scope`, the store [`POST /v1/blobs/missing`](#sending-files-by-hash) fills, so the host uploads the file there before the run; a deployment that identifies no caller runs a request sending no `read_scope` unscoped, and reads its bound files from the blobs that route keeps for it, under `single-tenant`. A deployment whose orchestrator claims the method file store, such as the hosted plane's workers, reads it from that store instead.
+
+**The file must be among the caller's own blobs.** Before the method is fetched, each binding's file is looked up among the blobs of the run's scope, those `POST /v1/blobs/missing` reports on: a hash they do not hold is a `422` `request.blobs_missing` whose `missing_blobs` parameter lists it, as a hash entry of a method tree is, so the host uploads it and sends the request again. A binding therefore never reaches a file another caller sent.
+
+**A file that does not fit never fails the run.** Before any step starts, each bound file is checked against every step naming its role with the step's engine's template checker. A step prints on a file that fits, and on its own `template_file` or its auto-layout when the file does not fit, is not of the step's format or cannot be read, with a warning logged with the run; a run binding nothing to a role prints on the fallback silently. The step's execution data records the file printed, or the fallback taken and why. The runtime carries the bindings with the run to every process that runs a part of it, and never reads a binding's meaning: what a role is, and whose file it binds, is the host's.
 
 ## Input Format: PipelineInputs
 

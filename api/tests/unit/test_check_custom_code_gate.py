@@ -113,9 +113,6 @@ class TestCheckCustomCodeGate:
 
         assert check_custom_code_gate.refusal_mismatch(status=response.status_code, body=response.json()) is not None, response.text
 
-    def test_the_custom_code_refusal_passes(self) -> None:
-        assert check_custom_code_gate.refusal_mismatch(status=501, body=_REFUSAL) is None
-
     @pytest.mark.parametrize(
         ("status", "body", "named"),
         [

@@ -49,11 +49,6 @@ class TestImgGenGeminiMapping:
         """The enum maps to Google's ratio string format, including the banner ratios."""
         assert ImgGenGeminiMapping.aspect_ratio_literal(aspect_ratio) == expected_literal
 
-    def test_aspect_ratio_literal_rejects_portrait_9_21(self) -> None:
-        """9:21 is not offered by any Google Gemini Image model."""
-        with pytest.raises(ImgGenParameterError, match="not supported by Google Gemini Image models"):
-            ImgGenGeminiMapping.aspect_ratio_literal(AspectRatio.PORTRAIT_9_21)
-
     def test_gemini_3_grids_are_consistent(self) -> None:
         """All Gemini 3 size grids cover the same ratio set, and the Pro subset is contained in it."""
         ratio_sets = [set(grid) for grid in ImgGenGeminiMapping.SIZE_TO_ASPECT_RATIO_TO_DIMENSIONS_GEMINI_3.values()]
@@ -72,11 +67,6 @@ class TestImgGenGeminiMapping:
     def test_image_size_for_tier(self, tier: SizeTier, expected_image_size: GeminiImageSize) -> None:
         """Portable size tiers map to Google's wire tokens."""
         assert ImgGenGeminiMapping.image_size_for_tier(tier) == expected_image_size
-
-    def test_image_size_for_tier_rejects_half_k(self) -> None:
-        """The 0.5k wire token is unverified — rejected until Google opens it."""
-        with pytest.raises(ImgGenParameterError, match=r"0\.5k"):
-            ImgGenGeminiMapping.image_size_for_tier(SizeTier.HALF_K)
 
     @pytest.mark.parametrize(
         ("aspect_ratio", "size", "expected_dimensions"),
@@ -113,14 +103,23 @@ class TestImgGenGeminiMapping:
         assert dimensions == expected_dimensions
 
     @pytest.mark.parametrize("aspect_ratio", BANNER_ASPECT_RATIOS)
-    def test_gemini_3_pro_rejects_banner_ratios(self, aspect_ratio: AspectRatio) -> None:
-        """Gemini 3 Pro publishes no banner ratios, so its taxonomy rejects them cleanly."""
+    @pytest.mark.parametrize(
+        ("taxonomy", "model_name"),
+        [
+            (AspectRatioTaxonomy.GEMINI_3_PRO, "nano-banana-pro"),
+            (AspectRatioTaxonomy.GEMINI_2_5, "nano-banana"),
+        ],
+    )
+    def test_banner_ratios_are_rejected_by_taxonomies_without_them(
+        self, taxonomy: AspectRatioTaxonomy, model_name: str, aspect_ratio: AspectRatio
+    ) -> None:
+        """Gemini 3 Pro publishes no banner ratios, nor does the Gemini 2.5 grid, so their taxonomies reject them cleanly."""
         with pytest.raises(ImgGenParameterError, match="not supported by model"):
             ImgGenGeminiMapping.dimensions_for_aspect_ratio_and_size(
-                AspectRatioTaxonomy.GEMINI_3_PRO,
+                taxonomy,
                 aspect_ratio=aspect_ratio,
                 size="1K",
-                model_name="nano-banana-pro",
+                model_name=model_name,
             )
 
     @pytest.mark.parametrize(
@@ -145,37 +144,22 @@ class TestImgGenGeminiMapping:
         )
         assert dimensions == expected_dimensions
 
-    @pytest.mark.parametrize("aspect_ratio", BANNER_ASPECT_RATIOS)
-    def test_gemini_2_5_rejects_banner_ratios(self, aspect_ratio: AspectRatio) -> None:
-        """The Gemini 2.5 grid has no banner ratios."""
-        with pytest.raises(ImgGenParameterError, match="not supported by model"):
-            ImgGenGeminiMapping.dimensions_for_aspect_ratio_and_size(
-                AspectRatioTaxonomy.GEMINI_2_5,
-                aspect_ratio=aspect_ratio,
-                size="1K",
-                model_name="nano-banana",
-            )
-
     @pytest.mark.parametrize("size", ["2K", "4K"])
-    def test_gemini_2_5_rejects_non_1k_sizes(self, size: GeminiImageSize) -> None:
-        """gemini_2_5 only offers the 1K size."""
+    @pytest.mark.parametrize(
+        ("taxonomy", "model_name"),
+        [
+            (AspectRatioTaxonomy.GEMINI_2_5, "nano-banana"),
+            (AspectRatioTaxonomy.GEMINI_3_FLASH_LITE, "nano-banana-2-lite"),
+        ],
+    )
+    def test_1k_only_taxonomies_reject_larger_sizes(self, taxonomy: AspectRatioTaxonomy, model_name: str, size: GeminiImageSize) -> None:
+        """gemini_2_5 and gemini_3_flash_lite only offer the 1K size."""
         with pytest.raises(ImgGenParameterError, match="does not support image size"):
             ImgGenGeminiMapping.dimensions_for_aspect_ratio_and_size(
-                AspectRatioTaxonomy.GEMINI_2_5,
+                taxonomy,
                 aspect_ratio=AspectRatio.SQUARE,
                 size=size,
-                model_name="nano-banana",
-            )
-
-    @pytest.mark.parametrize("size", ["2K", "4K"])
-    def test_gemini_3_flash_lite_rejects_non_1k_sizes(self, size: GeminiImageSize) -> None:
-        """gemini_3_flash_lite only offers the 1K size."""
-        with pytest.raises(ImgGenParameterError, match="does not support image size"):
-            ImgGenGeminiMapping.dimensions_for_aspect_ratio_and_size(
-                AspectRatioTaxonomy.GEMINI_3_FLASH_LITE,
-                aspect_ratio=AspectRatio.SQUARE,
-                size=size,
-                model_name="nano-banana-2-lite",
+                model_name=model_name,
             )
 
     @pytest.mark.parametrize(

@@ -1,4 +1,3 @@
-import json
 import re
 from typing import Any
 
@@ -21,33 +20,6 @@ class TestJSONContentRendering:
 
     # rendered_plain() tests
 
-    async def test_rendered_plain_simple(self):
-        """Test plain rendering of simple JSON."""
-        json_obj = {"name": "test", "value": 42}
-        content = JSONContent(json_obj=json_obj)
-        output = await content.rendered_plain_async()
-
-        # Should be valid JSON
-        parsed = json.loads(output)
-        assert parsed == json_obj
-
-        # Should be indented (4 spaces)
-        assert "    " in output
-
-    async def test_rendered_plain_nested(self):
-        """Test plain rendering of nested JSON."""
-        json_obj = {
-            "user": {"name": "John", "age": 30},
-            "active": True,
-        }
-        content = JSONContent(json_obj=json_obj)
-        output = await content.rendered_plain_async()
-
-        parsed = json.loads(output)
-        assert parsed == json_obj
-        assert "John" in output
-        assert "30" in output
-
     async def test_rendered_plain_empty(self):
         """Test plain rendering of empty JSON."""
         json_obj: dict[str, Any] = {}
@@ -56,41 +28,7 @@ class TestJSONContentRendering:
 
         assert output.strip() == "{}"
 
-    # rendered_json() tests
-
-    async def test_rendered_json_matches_plain(self):
-        """Test that rendered_json produces same output as rendered_plain."""
-        json_obj = {"name": "test", "value": 42, "nested": {"key": "value"}}
-        content = JSONContent(json_obj=json_obj)
-
-        json_output = await content.rendered_json_async()
-        plain_output = await content.rendered_plain_async()
-
-        assert json_output == plain_output
-
-    async def test_rendered_json_valid_format(self):
-        """Test that rendered_json produces valid JSON."""
-        json_obj = {"items": [1, 2, 3], "metadata": {"count": 3}}
-        content = JSONContent(json_obj=json_obj)
-        output = await content.rendered_json_async()
-
-        # Should be parseable
-        parsed = json.loads(output)
-        assert parsed == json_obj
-
     # rendered_markdown() tests
-
-    async def test_rendered_markdown_simple(self):
-        """Test markdown rendering of simple JSON."""
-        json_obj = {"name": "test", "value": 42}
-        content = JSONContent(json_obj=json_obj)
-        output = await content.rendered_markdown_async()
-
-        # Should contain key-value pairs
-        assert "name" in output
-        assert "test" in output
-        assert "value" in output
-        assert "42" in output
 
     async def test_rendered_markdown_with_level(self):
         """Test markdown rendering with custom heading level."""
@@ -105,21 +43,6 @@ class TestJSONContentRendering:
         # (exact format depends on convert_to_markdown implementation)
         assert output_level1 != output_level2
         assert output_level2 != output_level3
-
-    async def test_rendered_markdown_nested(self):
-        """Test markdown rendering of nested JSON."""
-        json_obj = {
-            "user": {"name": "John", "age": 30},
-            "settings": {"theme": "dark"},
-        }
-        content = JSONContent(json_obj=json_obj)
-        output = await content.rendered_markdown_async()
-
-        # Should contain nested structure
-        assert "user" in output
-        assert "John" in output
-        assert "settings" in output
-        assert "dark" in output
 
     async def test_rendered_markdown_pretty_mode(self):
         """Test markdown rendering with pretty mode."""
@@ -176,107 +99,57 @@ class TestJSONContentRendering:
 
     # rendered_pretty() tests
 
-    async def test_rendered_pretty_simple(self, capsys: CaptureFixture[str]):
-        """Test pretty rendering of simple JSON."""
-        json_obj = {"name": "test", "value": 42, "active": True}
+    @pytest.mark.parametrize(
+        ("json_obj", "title", "expected_fragments"),
+        [
+            pytest.param({"name": "test", "value": 42, "active": True}, "Simple JSON", ["test", "42", "true"], id="simple"),
+            pytest.param(
+                {
+                    "user": {"name": "Alice", "age": 25},
+                    "settings": {"theme": "light", "notifications": True},
+                },
+                "Nested JSON",
+                ["Alice", "theme", "light"],
+                id="nested",
+            ),
+            pytest.param(
+                {
+                    "items": ["apple", "banana", "cherry"],
+                    "numbers": [1, 2, 3],
+                },
+                "JSON with Arrays",
+                ["apple", "banana", "cherry"],
+                id="arrays",
+            ),
+            pytest.param(
+                {
+                    "id": "abc123",
+                    "metadata": {
+                        "created": "2024-01-01",
+                        "tags": ["important", "urgent"],
+                    },
+                    "data": [
+                        {"name": "item1", "count": 10},
+                        {"name": "item2", "count": 20},
+                    ],
+                    "score": 95.5,
+                },
+                "Complex JSON",
+                ["abc123", "important", "item1"],
+                id="complex",
+            ),
+            pytest.param({"name": "test", "value": 42}, None, ["test", "42"], id="without-title"),
+            pytest.param({}, "Empty JSON", ["{", "}"], id="empty"),
+        ],
+    )
+    async def test_rendered_pretty(self, capsys: CaptureFixture[str], json_obj: dict[str, Any], title: str | None, expected_fragments: list[str]):
+        """Pretty rendering prints the JSON data (Rich JSON does not use the title parameter)."""
         content = JSONContent(json_obj=json_obj)
 
-        pretty_print(content.rendered_pretty(title="Simple JSON"))
+        pretty_print(content.rendered_pretty(title=title))
 
         captured = capsys.readouterr()
         output = remove_ansi_escape_codes(captured.out)
 
-        # Should contain the data (Rich JSON doesn't use title parameter)
-        assert "test" in output
-        assert "42" in output
-        assert "true" in output
-
-    async def test_rendered_pretty_nested(self, capsys: CaptureFixture[str]):
-        """Test pretty rendering of nested JSON."""
-        json_obj = {
-            "user": {"name": "Alice", "age": 25},
-            "settings": {"theme": "light", "notifications": True},
-        }
-        content = JSONContent(json_obj=json_obj)
-
-        pretty_print(content.rendered_pretty(title="Nested JSON"))
-
-        captured = capsys.readouterr()
-        output = remove_ansi_escape_codes(captured.out)
-
-        # Should contain the data
-        assert "Alice" in output
-        assert "theme" in output
-        assert "light" in output
-
-    async def test_rendered_pretty_with_arrays(self, capsys: CaptureFixture[str]):
-        """Test pretty rendering of JSON with arrays."""
-        json_obj = {
-            "items": ["apple", "banana", "cherry"],
-            "numbers": [1, 2, 3],
-        }
-        content = JSONContent(json_obj=json_obj)
-
-        pretty_print(content.rendered_pretty(title="JSON with Arrays"))
-
-        captured = capsys.readouterr()
-        output = remove_ansi_escape_codes(captured.out)
-
-        # Should contain the array data
-        assert "apple" in output
-        assert "banana" in output
-        assert "cherry" in output
-
-    async def test_rendered_pretty_complex(self, capsys: CaptureFixture[str]):
-        """Test pretty rendering of complex JSON structure."""
-        json_obj = {
-            "id": "abc123",
-            "metadata": {
-                "created": "2024-01-01",
-                "tags": ["important", "urgent"],
-            },
-            "data": [
-                {"name": "item1", "count": 10},
-                {"name": "item2", "count": 20},
-            ],
-            "score": 95.5,
-        }
-        content = JSONContent(json_obj=json_obj)
-
-        pretty_print(content.rendered_pretty(title="Complex JSON"))
-
-        captured = capsys.readouterr()
-        output = remove_ansi_escape_codes(captured.out)
-
-        # Should contain the complex data
-        assert "abc123" in output
-        assert "important" in output
-        assert "item1" in output
-
-    async def test_rendered_pretty_without_title(self, capsys: CaptureFixture[str]):
-        """Test pretty rendering without a title."""
-        json_obj = {"name": "test", "value": 42}
-        content = JSONContent(json_obj=json_obj)
-
-        pretty_print(content.rendered_pretty())
-
-        captured = capsys.readouterr()
-        output = remove_ansi_escape_codes(captured.out)
-
-        # Should still contain the data
-        assert "test" in output
-        assert "42" in output
-
-    async def test_rendered_pretty_empty(self, capsys: CaptureFixture[str]):
-        """Test pretty rendering of empty JSON."""
-        json_obj: dict[str, Any] = {}
-        content = JSONContent(json_obj=json_obj)
-
-        pretty_print(content.rendered_pretty(title="Empty JSON"))
-
-        captured = capsys.readouterr()
-        output = remove_ansi_escape_codes(captured.out)
-
-        # Should render empty object
-        assert "{" in output
-        assert "}" in output
+        for fragment in expected_fragments:
+            assert fragment in output

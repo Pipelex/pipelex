@@ -28,8 +28,7 @@ class TestConceptFactory:
         expected_result: str,
     ):
         """Test make_refines method with different blueprint configurations."""
-        if not blueprint.refines:
-            pytest.skip("Test case has no refines")
+        assert blueprint.refines is not None, f"Every make_refine case sets refines: {test_name}"
         result = ConceptFactory.make_refine(refine=blueprint.refines, domain_code=domain_code)
         assert result == expected_result, f"Failed for test case: {test_name}"
 

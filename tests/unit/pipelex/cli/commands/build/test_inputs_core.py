@@ -13,6 +13,7 @@ from pipelex.cli.commands.build.inputs._inputs_core import (
     _generate_inputs_core,  # pyright: ignore[reportPrivateUsage]
 )
 from pipelex.core.pipes.inputs.exceptions import NoInputsRequiredError
+from pipelex.pipe_machinery.rendering.input_renderer import InputsTemplateFormat
 from pipelex.pipeline.exceptions import ValidateBundleError
 
 if TYPE_CHECKING:
@@ -22,11 +23,30 @@ if TYPE_CHECKING:
 
 MODULE = "pipelex.cli.commands.build.inputs._inputs_core"
 
+JSON_TEMPLATE = '{\n  "topic": "your topic"\n}'
+TOML_TEMPLATE = '[topic]\nconcept = "demo.Topic"\n'
+
+#: Each template format: the format passed (``None`` leaves the default), the default file name,
+#: the text written, the renderer that must run and the one that must not.
+TEMPLATE_FORMAT_ROWS = pytest.mark.parametrize(
+    ("template_format", "file_name", "template", "renderer", "other_renderer"),
+    [
+        (None, "inputs.json", JSON_TEMPLATE, "render_inputs", "render_inputs_toml"),
+        (InputsTemplateFormat.TOML, "inputs.toml", TOML_TEMPLATE, "render_inputs_toml", "render_inputs"),
+    ],
+    ids=["json-by-default", "toml"],
+)
+
+
+def _format_kwargs(template_format: InputsTemplateFormat | None) -> dict[str, Any]:
+    """The template_format keyword to pass, none at all for the default."""
+    return {} if template_format is None else {"template_format": template_format}
+
 
 class TestGenerateInputsCore:
     @pytest.fixture
     def core_mocks(self, mocker: MockerFixture) -> dict[str, Any]:
-        """Stub the library plumbing, bundle validation, pipe lookup and input rendering."""
+        """Stub the library plumbing, bundle validation, pipe lookup and both renderers."""
         library_manager = mocker.MagicMock()
         library_manager.open_library.return_value = ("lib_id", mocker.MagicMock())
         mocker.patch(f"{MODULE}.get_library_manager", return_value=library_manager)
@@ -37,18 +57,31 @@ class TestGenerateInputsCore:
             "library_manager": library_manager,
             "validate_bundle": mocker.patch(f"{MODULE}.validate_bundle", new=mocker.AsyncMock(return_value=validate_result)),
             "get_required_entry_pipe": mocker.patch(f"{MODULE}.get_required_entry_pipe", return_value=SimpleNamespace(code="bundle_main")),
-            "render_inputs": mocker.patch(f"{MODULE}.render_inputs", return_value='{\n  "topic": "your topic"\n}'),
+            "render_inputs": mocker.patch(f"{MODULE}.render_inputs", return_value=JSON_TEMPLATE),
+            "render_inputs_toml": mocker.patch(f"{MODULE}.render_inputs_toml", return_value=TOML_TEMPLATE),
         }
 
-    def test_bundle_main_pipe_writes_inputs_next_to_bundle(self, core_mocks: dict[str, Any], tmp_path: Path) -> None:
-        """Without --pipe, the bundle's main_pipe is used and inputs.json lands next to the bundle."""
+    @TEMPLATE_FORMAT_ROWS
+    def test_bundle_main_pipe_writes_inputs_next_to_bundle(
+        self,
+        core_mocks: dict[str, Any],
+        tmp_path: Path,
+        template_format: InputsTemplateFormat | None,
+        file_name: str,
+        template: str,
+        renderer: str,
+        other_renderer: str,
+    ) -> None:
+        """Without --pipe, the bundle's main_pipe is used and the format's default file lands next to the bundle, alone."""
         bundle_path = tmp_path / "demo.mthds"
 
-        asyncio.run(_generate_inputs_core(pipe_code=None, bundle_path=bundle_path))
+        asyncio.run(_generate_inputs_core(pipe_code=None, bundle_path=bundle_path, **_format_kwargs(template_format)))
 
         core_mocks["get_required_entry_pipe"].assert_called_once_with(pipe_code="bundle_main")
-        inputs_file = tmp_path / "inputs.json"
-        assert inputs_file.read_text(encoding="utf-8") == '{\n  "topic": "your topic"\n}'
+        assert [path.name for path in tmp_path.iterdir()] == [file_name]
+        assert (tmp_path / file_name).read_text(encoding="utf-8") == template
+        core_mocks[renderer].assert_called_once()
+        core_mocks[other_renderer].assert_not_called()
 
     def test_explicit_pipe_code_wins_over_main_pipe(self, core_mocks: dict[str, Any], tmp_path: Path) -> None:
         """With --pipe, the explicit pipe code is used even when the bundle has a main_pipe."""
@@ -102,20 +135,50 @@ class TestGenerateInputsCore:
 
         assert exc_info.value.exit_code == 0
 
-    @pytest.mark.usefixtures("core_mocks")
-    def test_explicit_output_path_wins(self, tmp_path: Path) -> None:
-        """An explicit output path is used verbatim, parents created."""
-        target_path = tmp_path / "deep" / "custom_inputs.json"
+    @TEMPLATE_FORMAT_ROWS
+    def test_explicit_output_path_wins(
+        self,
+        core_mocks: dict[str, Any],
+        tmp_path: Path,
+        template_format: InputsTemplateFormat | None,
+        file_name: str,
+        template: str,
+        renderer: str,
+        other_renderer: str,
+    ) -> None:
+        """An explicit output path is used verbatim, parents created, whatever the format's default file name."""
+        target_path = tmp_path / "deep" / f"custom_{file_name}"
 
-        asyncio.run(_generate_inputs_core(pipe_code="my_pipe", bundle_path=tmp_path / "demo.mthds", output_path=target_path))
+        asyncio.run(
+            _generate_inputs_core(
+                pipe_code="my_pipe",
+                bundle_path=tmp_path / "demo.mthds",
+                output_path=target_path,
+                **_format_kwargs(template_format),
+            )
+        )
 
-        assert target_path.read_text(encoding="utf-8") == '{\n  "topic": "your topic"\n}'
+        assert target_path.read_text(encoding="utf-8") == template
+        core_mocks[renderer].assert_called_once()
+        core_mocks[other_renderer].assert_not_called()
 
-    @pytest.mark.usefixtures("core_mocks")
-    def test_no_bundle_defaults_to_results_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """With only a pipe code, the file goes to results/inputs.json under the cwd."""
+    @TEMPLATE_FORMAT_ROWS
+    def test_no_bundle_defaults_to_results_dir(
+        self,
+        core_mocks: dict[str, Any],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        template_format: InputsTemplateFormat | None,
+        file_name: str,
+        template: str,
+        renderer: str,
+        other_renderer: str,
+    ) -> None:
+        """With only a pipe code, the format's default file goes to results/ under the cwd."""
         monkeypatch.chdir(tmp_path)
 
-        asyncio.run(_generate_inputs_core(pipe_code="my_pipe", bundle_path=None))
+        asyncio.run(_generate_inputs_core(pipe_code="my_pipe", bundle_path=None, **_format_kwargs(template_format)))
 
-        assert (tmp_path / "results" / "inputs.json").exists()
+        assert (tmp_path / "results" / file_name).read_text(encoding="utf-8") == template
+        core_mocks[renderer].assert_called_once()
+        core_mocks[other_renderer].assert_not_called()

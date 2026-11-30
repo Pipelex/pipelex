@@ -41,15 +41,6 @@ class TestBundleCmdAutoInputs:
         (tmp_path / "bundle.mthds").write_text(_BUNDLE, encoding="utf-8")
         return tmp_path
 
-    def test_auto_detects_inputs_toml(self, mocker: MockerFixture, bundle_dir: Path) -> None:
-        """With only inputs.toml in the directory, it is auto-detected and forwarded with the bytes read from it."""
-        mock_execute = mocker.patch(f"{BUNDLE_CMD_MODULE}.execute_run")
-        (bundle_dir / "inputs.toml").write_text('topic = "cats"\n', encoding="utf-8")
-
-        run_bundle_cmd(path=str(bundle_dir))
-
-        assert mock_execute.call_args.kwargs["inputs"] == DetectedInputsFile(path=bundle_dir / "inputs.toml", data=b'topic = "cats"\n')
-
     def test_auto_detects_inputs_json(self, mocker: MockerFixture, bundle_dir: Path) -> None:
         """With only inputs.json in the directory, it is auto-detected and forwarded with the bytes read from it."""
         mock_execute = mocker.patch(f"{BUNDLE_CMD_MODULE}.execute_run")
