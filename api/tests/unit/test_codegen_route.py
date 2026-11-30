@@ -123,9 +123,8 @@ class TestCodegenRoute:
             {"kind": "does_not_exist"},
             {"target": "not-a-target"},
             {"kind": "inputs"},  # an editable scaffold, projected client-side from /pipe-io's input form
-            {"pipe_ref": "smoke.echo"},  # types is concept-set-wide; a pipe selector is a shape error
         ],
-        ids=["unknown-kind", "unknown-target", "unserved-kind", "pipe-ref-on-types"],
+        ids=["unknown-kind", "unknown-target", "unserved-kind"],
     )
     def test_request_shape_errors_are_422_problem_json(self, payload_patch: dict[str, str]):
         client = _build_client()

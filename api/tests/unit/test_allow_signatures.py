@@ -32,14 +32,6 @@ def _build_client() -> TestClient:
 
 class TestAllowSignatures:
     @pytest.mark.parametrize("allow_signatures", [False, True], ids=["strict", "lenient"])
-    def test_signature_bundle_accepted_in_both_modes(self, allow_signatures: bool):
-        # An unimplemented signature is never a rejection (D-B): both modes answer 200. Strict no
-        # longer differs from lenient on acceptance.
-        client = _build_client()
-        response = client.post("/v1/validate", json={"mthds_contents": [SIGNATURE_MTHDS], "allow_signatures": allow_signatures})
-        assert response.status_code == 200, response.text
-
-    @pytest.mark.parametrize("allow_signatures", [False, True], ids=["strict", "lenient"])
     def test_validate_reports_pending_signature_in_both_modes(self, allow_signatures: bool):
         # The verdict is "valid but not runnable" regardless of the flag: the outstanding signature
         # rides `pending_signatures` + `is_runnable: false` on a 200 `ValidReport` (is_valid: true).

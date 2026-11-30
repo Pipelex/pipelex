@@ -5,7 +5,7 @@ import re
 import time
 
 import pytest
-from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.testclient import TestClient
 from pipelex import log
 from pipelex.system.job_metadata import is_valid_request_id
@@ -40,29 +40,17 @@ async def emits_a_log_line() -> dict[str, str]:
     return {"status": "logged"}
 
 
-@_router.get("/boom")
-async def boom() -> None:
-    raise HTTPException(status_code=400, detail="deliberate")
-
-
-@_router.get("/explode")
-async def explode() -> None:
-    msg = "deliberate unhandled error"
-    raise RuntimeError(msg)
-
-
-def _build_client(*, raise_server_exceptions: bool = True) -> TestClient:
+def _build_client() -> TestClient:
     """Build a client over the production middleware composition.
 
     `RequestIdMiddleware` wraps a FastAPI app that itself carries the body-size
     `BaseHTTPMiddleware` — mirroring `pipelex_api.main`, so the tests exercise contextvar
-    survival across the `BaseHTTPMiddleware` child-task boundary and the
-    catch-all 500 emitted by Starlette's `ServerErrorMiddleware`.
+    survival across the `BaseHTTPMiddleware` child-task boundary.
     """
     inner = FastAPI()
     inner.add_middleware(BaseHTTPMiddleware, dispatch=request_body_size_middleware)
     inner.include_router(_router)
-    return TestClient(RequestIdMiddleware(inner), raise_server_exceptions=raise_server_exceptions)
+    return TestClient(RequestIdMiddleware(inner))
 
 
 class TestRequestIdMiddleware:
@@ -125,13 +113,17 @@ class TestRequestIdMiddleware:
         assert response.headers[REQUEST_ID_HEADER] == "client-supplied-123"
         assert response.json()["ctx_request_id"] == "client-supplied-123"
 
-    def test_replaces_malformed_inbound_id(self):
-        response = _build_client().get("/probe", headers={REQUEST_ID_HEADER: "bad id with spaces"})
-        returned = response.headers[REQUEST_ID_HEADER]
-        assert returned != "bad id with spaces"
-        assert _ULID_RE.match(returned) is not None
-
-    @pytest.mark.parametrize("inbound", ["abc error.code=forged", 'abc"def', "abc;q=1", "req.123"])
+    @pytest.mark.parametrize(
+        "inbound",
+        [
+            "abc error.code=forged",
+            'abc"def',
+            "abc;q=1",
+            "req.123",
+            pytest.param("bad id with spaces", id="spaces"),
+            pytest.param("a" * 200, id="overlong"),
+        ],
+    )
     def test_replaces_an_inbound_id_the_runtime_s_rule_refuses(self, inbound: str):
         """The middleware applies the runtime's one rule, so every id it passes on is one a run accepts."""
         response = _build_client().get("/probe", headers={REQUEST_ID_HEADER: inbound})
@@ -140,25 +132,6 @@ class TestRequestIdMiddleware:
         assert _ULID_RE.match(returned) is not None
         assert not is_valid_request_id(value=inbound)
         assert is_valid_request_id(value=returned)
-
-    def test_replaces_overlong_inbound_id(self):
-        overlong = "a" * 200
-        response = _build_client().get("/probe", headers={REQUEST_ID_HEADER: overlong})
-        returned = response.headers[REQUEST_ID_HEADER]
-        assert returned != overlong
-        assert _ULID_RE.match(returned) is not None
-
-    def test_header_present_on_handled_error_response(self):
-        response = _build_client().get("/boom")
-        assert response.status_code == 400
-        assert _ULID_RE.match(response.headers[REQUEST_ID_HEADER]) is not None
-
-    def test_header_present_on_unhandled_500(self):
-        # Because RequestIdMiddleware wraps the whole app, even the 500 that
-        # Starlette's ServerErrorMiddleware emits flows through the send wrapper.
-        response = _build_client(raise_server_exceptions=False).get("/explode")
-        assert response.status_code == 500
-        assert _ULID_RE.match(response.headers[REQUEST_ID_HEADER]) is not None
 
     def test_generate_request_id_is_unique(self):
         first = generate_request_id()

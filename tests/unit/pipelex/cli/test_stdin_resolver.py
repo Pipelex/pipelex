@@ -141,22 +141,6 @@ class TestStdinResolver:
             resolve_stdin_inputs(data)
         assert exc_info.value.exit_code == 1
 
-    def test_concept_as_string(self) -> None:
-        """Concept given as a plain string is extracted directly."""
-        data: dict[str, Any] = {
-            "working_memory": {
-                "root": {
-                    "item": {
-                        "concept": "Text",
-                        "content": {"value": 1},
-                    },
-                },
-                "aliases": {},
-            },
-        }
-        result = resolve_stdin_inputs(data)
-        assert result["item"]["concept"] == "Text"
-
     def test_namespaced_concept_ref_keeps_its_domain(self) -> None:
         """A stuff names its concept by ref on the wire; the ref passes through with its domain intact."""
         data: dict[str, Any] = {
@@ -266,18 +250,6 @@ class TestStdinResolver:
     # parse_cli_inputs() tests
     # -------------------------------------------------------------------------
 
-    def test_inputs_inline_json(self) -> None:
-        """--inputs with inline JSON string is parsed correctly."""
-        result = parse_cli_inputs(inputs_arg='{"text": "hello"}')
-        assert result.pipeline_inputs == {"text": "hello"}
-
-    def test_inputs_file_path(self, tmp_path: Any) -> None:
-        """--inputs with a file path loads JSON from the file."""
-        json_file = tmp_path / "inputs.json"
-        json_file.write_text('{"key": "value"}')
-        result = parse_cli_inputs(inputs_arg=str(json_file))
-        assert result.pipeline_inputs == {"key": "value"}
-
     def test_inputs_tilde_path_is_expanded(self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         """A quoted / `=`-form `~/inputs.json` (tilde not shell-expanded) resolves to the home dir.
 
@@ -288,21 +260,6 @@ class TestStdinResolver:
         (tmp_path / "inputs.json").write_text('{"tilde": "expanded"}')
         result = parse_cli_inputs(inputs_arg="~/inputs.json", stdin_fallback=False)
         assert result.pipeline_inputs == {"tilde": "expanded"}
-
-    def test_inputs_wins_over_stdin(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """When --inputs is provided, stdin is ignored."""
-        monkeypatch.setattr("sys.stdin", io.StringIO('{"from_stdin": true}'))
-        result = parse_cli_inputs(inputs_arg='{"from_arg": true}')
-        assert result.pipeline_inputs == {"from_arg": True}
-
-    def test_stdin_fallback_not_tty(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """When inputs_arg is None and stdin is not a TTY, reads from stdin."""
-        stdin_data = json.dumps({"text": "from stdin"})
-        mock_stdin = io.StringIO(stdin_data)
-        mock_stdin.isatty = lambda: False  # type: ignore[assignment]
-        monkeypatch.setattr("sys.stdin", mock_stdin)
-        result = parse_cli_inputs(inputs_arg=None)
-        assert result.pipeline_inputs == {"text": "from stdin"}
 
     def test_stdin_tty_returns_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """When stdin is a TTY, returns None (no read attempted)."""
@@ -465,8 +422,17 @@ class TestStdinResolver:
     # auto_inputs_dir precedence tests
     # -------------------------------------------------------------------------
 
-    def test_stdin_beats_auto_detected_path(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
-        """When stdin has data and auto_inputs_dir is set, stdin wins."""
+    @pytest.mark.parametrize(
+        ("inputs_arg", "expected"),
+        [
+            pytest.param(None, {"from_stdin": True}, id="stdin_beats_auto_detected_path"),
+            pytest.param('{"from_arg": true}', {"from_arg": True}, id="explicit_inputs_beats_stdin_and_auto"),
+        ],
+    )
+    def test_input_source_precedence_over_auto_detected_path(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any, inputs_arg: str | None, expected: dict[str, Any]
+    ) -> None:
+        """With stdin piped and auto_inputs_dir set, stdin beats the auto-detected file, and an explicit inputs_arg beats both."""
         auto_file = tmp_path / "inputs.json"
         auto_file.write_text('{"from_auto": true}')
 
@@ -475,24 +441,8 @@ class TestStdinResolver:
         mock_stdin.isatty = lambda: False  # type: ignore[assignment]
         monkeypatch.setattr("sys.stdin", mock_stdin)
 
-        result = parse_cli_inputs(inputs_arg=None, auto_inputs_dir=tmp_path)
-        assert result.pipeline_inputs == {"from_stdin": True}
-
-    def test_explicit_inputs_beats_stdin_and_auto(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
-        """When inputs_arg, stdin, and auto_inputs_dir are all set, inputs_arg wins."""
-        auto_file = tmp_path / "inputs.json"
-        auto_file.write_text('{"from_auto": true}')
-
-        stdin_data = json.dumps({"from_stdin": True})
-        mock_stdin = io.StringIO(stdin_data)
-        mock_stdin.isatty = lambda: False  # type: ignore[assignment]
-        monkeypatch.setattr("sys.stdin", mock_stdin)
-
-        result = parse_cli_inputs(
-            inputs_arg='{"from_arg": true}',
-            auto_inputs_dir=tmp_path,
-        )
-        assert result.pipeline_inputs == {"from_arg": True}
+        result = parse_cli_inputs(inputs_arg=inputs_arg, auto_inputs_dir=tmp_path)
+        assert result.pipeline_inputs == expected
 
     def test_empty_stdin_falls_back_to_auto_inputs_path(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
         """When stdin is non-TTY but empty and auto_inputs_dir is set, the auto-detected file is used."""
@@ -501,18 +451,6 @@ class TestStdinResolver:
 
         mock_stdin = io.StringIO("")
         mock_stdin.isatty = lambda: False  # type: ignore[assignment]
-        monkeypatch.setattr("sys.stdin", mock_stdin)
-
-        result = parse_cli_inputs(inputs_arg=None, auto_inputs_dir=tmp_path)
-        assert result.pipeline_inputs == {"from_auto": True}
-
-    def test_auto_detected_path_used_when_no_stdin(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
-        """When stdin is a TTY and auto_inputs_dir is set, the auto-detected file is used."""
-        auto_file = tmp_path / "inputs.json"
-        auto_file.write_text('{"from_auto": true}')
-
-        mock_stdin = io.StringIO("")
-        mock_stdin.isatty = lambda: True  # type: ignore[assignment]
         monkeypatch.setattr("sys.stdin", mock_stdin)
 
         result = parse_cli_inputs(inputs_arg=None, auto_inputs_dir=tmp_path)

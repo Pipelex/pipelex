@@ -119,16 +119,15 @@ class TestReadiness:
         mocker.patch.object(Path, "exists", side_effect=OSError("probe failed"))
         assert _is_development_install() is False
 
-    def test_check_readiness_passes_for_dev_install_in_venv(self, mocker: MockerFixture) -> None:
-        """Dev install with an active venv passes silently."""
-        mocker.patch("pipelex.cli.readiness._is_development_install", return_value=True)
-        mocker.patch("pipelex.cli.readiness._is_in_virtual_environment", return_value=True)
-        check_readiness()
-
-    def test_check_readiness_passes_for_production_install(self, mocker: MockerFixture) -> None:
-        """Production installs are never gated on venv activation."""
-        mocker.patch("pipelex.cli.readiness._is_development_install", return_value=False)
-        mocker.patch("pipelex.cli.readiness._is_in_virtual_environment", return_value=False)
+    @pytest.mark.parametrize(
+        ("is_dev_install", "in_venv"),
+        [(True, True), (False, False)],
+        ids=["dev_install_in_venv", "production_install"],
+    )
+    def test_check_readiness_passes(self, is_dev_install: bool, in_venv: bool, mocker: MockerFixture) -> None:
+        """A dev install with an active venv passes silently, and a production install is never gated on venv activation."""
+        mocker.patch("pipelex.cli.readiness._is_development_install", return_value=is_dev_install)
+        mocker.patch("pipelex.cli.readiness._is_in_virtual_environment", return_value=in_venv)
         check_readiness()
 
     def test_check_readiness_raises_with_activation_instructions(self, mocker: MockerFixture) -> None:

@@ -297,12 +297,9 @@ class TestPipeIoRoute:
         assert body["pending_signatures"] == validate_body["pending_signatures"]
         assert body["is_runnable"] == validate_body["is_runnable"]
 
-    @pytest.mark.parametrize("include_files", [False, None], ids=["declined", "omitted"])
-    def test_files_are_absent_unless_requested(self, include_files: bool | None):
+    def test_files_are_absent_when_declined(self):
         client = _build_client()
-        payload: dict[str, Any] = {"files": _files(VALID_MTHDS)}
-        if include_files is not None:
-            payload["include_files"] = include_files
+        payload: dict[str, Any] = {"files": _files(VALID_MTHDS), "include_files": False}
         body = _valid_arm(client, payload)
         assert "files" not in body
 

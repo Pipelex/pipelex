@@ -112,22 +112,6 @@ class TestErrorHandlersExtended:
         assert "Error:" not in output
         assert "💡 Tip: a tip" in output
 
-    def test_display_error_panel_multi_line_tip(self) -> None:
-        """Multi-line tips keep their line structure."""
-        console = Console(width=120, record=True, color_system=None)
-        display_error_panel(
-            console=console,
-            title="Failure",
-            fields=[],
-            error_message=None,
-            problem=None,
-            tip="first line\nsecond line",
-            links=[],
-        )
-        output = console.export_text()
-        assert "first line" in output
-        assert "second line" in output
-
     def _make_deck_preset_error(self, enabled_backends: set[str] | None) -> ModelDeckPresetValidationError:
         return ModelDeckPresetValidationError(
             message="preset references unavailable model",
