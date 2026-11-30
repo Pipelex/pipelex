@@ -71,7 +71,7 @@ class ImgGenGeminiMapping:
     # Gemini 3 generation grid — shared by gemini_3_pro (1K/2K/4K, standard ratios only,
     # gated by GEMINI_3_PRO_ASPECT_RATIOS), gemini_3_flash (1K/2K/4K, all ratios) and
     # gemini_3_flash_lite (1K only, all ratios). Rows follow Google's published table order.
-    # The four 1K banner cells are the sizes the API returns, measured on gemini-3.1-flash-image
+    # The 1K banner cells are the sizes the API returns, measured on gemini-3.1-flash-image
     # and gemini-nano-banana-2.1 on 2026-11-30, where the published table gives 512x2048 and 384x3072.
     # The grid chooses the cell an exact size asks for; the size a worker reports is read from the image.
     ASPECT_RATIO_TO_DIMENSIONS_GEMINI_3_1K: ClassVar[AspectRatioToDimensions] = {

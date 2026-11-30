@@ -315,13 +315,12 @@ listed_constraints = ["thinking_cannot_be_disabled"]
 A model whose provider accepts only part of the reasoning scale declares the levels it takes as the `reasoning_levels` valued constraint, a list of words of the scale `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, each at most once:
 
 ```toml
-# google.toml
-["gemini-4-hydrogen"]
-listed_constraints = ["thinking_cannot_be_disabled"]
+# google.toml: a model refusing thinking level minimal
+["my-gemini-model"]
 valued_constraints = { reasoning_levels = ["low", "medium", "high", "xhigh"] }
 ```
 
-The words are the levels sent to the provider: Gemini's thinking levels on the `google` SDK in adaptive mode, OpenAI's reasoning efforts on the OpenAI SDKs. A requested effort whose level the model does not accept is sent as the nearest level it does accept, up for a level below the lowest and down for one above the highest, and a model that declares none is held to its provider's `default_reasoning_levels` in `pipelex.toml`. A word that is not on the scale, or named twice, fails the load; a word the model's provider has no level for, such as `max` on the `google` SDK, is refused when a method using the model loads. The [Reasoning Controls](../../under-the-hood/reasoning-controls.md#levels-a-model-accepts) page describes the clamping.
+The words are the levels sent to the provider: Gemini's thinking levels on the `google` SDK in adaptive mode, OpenAI's reasoning efforts on the OpenAI SDKs. A requested effort whose level the model does not accept is sent as the next level up that it accepts, or as its highest accepted level when none is above, and a model that declares none is held to its provider's `default_reasoning_levels` in `pipelex.toml`. A word that is not on the scale, or named twice, fails the load; a word the model's provider has no level for, such as `max` on the `google` SDK, is refused when a method whose LLM step uses the model loads, whatever the step's reasoning setting. The [Reasoning Controls](../../under-the-hood/reasoning-controls.md#levels-a-model-accepts) page describes the clamping.
 
 #### Sending extra request headers per model
 

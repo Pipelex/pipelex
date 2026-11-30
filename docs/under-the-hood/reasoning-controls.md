@@ -96,7 +96,7 @@ Effort maps directly to OpenAI's `reasoning_effort` parameter:
 model = { model = "gpt-5.4", temperature = 0.1, reasoning_effort = "max" }
 ```
 
-A model whose provider accepts only part of the effort scale declares the levels it takes, and Pipelex sends the nearest of them; see [Levels a Model Accepts](#levels-a-model-accepts).
+A model whose provider accepts only part of the effort scale declares the levels it takes, and Pipelex sends one of them; see [Levels a Model Accepts](#levels-a-model-accepts).
 
 !!! note "Structured Generation"
     Reasoning parameters apply to structured outputs as they do to text. See [Structured Generation](#structured-generation) for how each provider carries them.
@@ -194,7 +194,7 @@ max = "max"
 | `XHIGH` | `"xhigh"` |
 | `MAX` | `"max"`, or `"xhigh"` on a model that does not declare `max` |
 
-The value is then held to the levels the model accepts, as described in [Levels a Model Accepts](#levels-a-model-accepts). A model that declares none is taken to accept `inference.llm.openai.default_reasoning_levels`, every value but `max`, so `MAX` reaches it as `"xhigh"`, while `gpt-6.2-astra` and `gpt-6.2-sol`, which accept `low` to `max`, take `"max"` and get `"low"` for `NONE` and `MINIMAL`, which they refuse.
+The value is then held to the levels the model accepts, as described in [Levels a Model Accepts](#levels-a-model-accepts). A model that declares none is taken to accept `inference.llm.openai.default_reasoning_levels`, every value but `max`, so `MAX` reaches it as `"xhigh"`, while a model declaring `low` to `max` takes `"max"` and gets `"low"` for `NONE` and `MINIMAL`.
 
 !!! note
     OpenAI's `"none"` is a valid API value (sent to the SDK), not disabled. This is different from the `"disabled"` convention used by other providers.
@@ -264,7 +264,7 @@ If the level map returns `"disabled"` (e.g., for `NONE` effort), thinking is dis
 **ADAPTIVE mode** (Gemini 3 and later) sends a `thinking_level` value (e.g., `ThinkingLevel.LOW`, `ThinkingLevel.MEDIUM`, `ThinkingLevel.HIGH`, `ThinkingLevel.XHIGH`) mapped from the `effort_to_level_map` and held to the levels the model accepts. The Google SDK dynamically adjusts reasoning depth based on this level. No `thinking_budget` is set in adaptive mode.
 
 !!! note
-    `MINIMAL` and `LOW` map to distinct levels in the level map (`"minimal"` and `"low"`). In ADAPTIVE mode they produce different results — `ThinkingLevel.MINIMAL` vs `ThinkingLevel.LOW` — on a model that accepts `minimal`; Gemini 4 and Gemini 3.8 Flash refuse it, so they declare their levels and get `ThinkingLevel.LOW` for both. In MANUAL mode they are further differentiated by the budget map (512 vs 1024 tokens).
+    `MINIMAL` and `LOW` map to distinct levels in the level map (`"minimal"` and `"low"`). In ADAPTIVE mode they produce different results — `ThinkingLevel.MINIMAL` vs `ThinkingLevel.LOW` — on a model that accepts `minimal`; a model that refuses it declares its levels without `minimal` and gets `ThinkingLevel.LOW` for both. In MANUAL mode they are further differentiated by the budget map (512 vs 1024 tokens).
 
 **MANUAL mode** (Gemini 2.5) resolves effort to a `thinking_budget` (token count) via the `effort_to_budget_maps` config:
 
@@ -339,21 +339,21 @@ Whether a server behind the OpenAI chat-completions SDK accepts a reasoning effo
 
 ## Levels a Model Accepts
 
-Some models accept only part of their provider's scale: every Gemini 4 model and Gemini 3.8 Flash refuse thinking level `minimal`, only Gemini 4 Hydrogen and Neon accept `xhigh`, and `gpt-6.2-astra` and `gpt-6.2-sol` refuse efforts `none` and `minimal`. Each such model declares the levels it accepts in its backend file, as the `reasoning_levels` valued constraint, spelled on the reasoning scale `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`:
+Some models accept only part of their provider's scale: a Gemini model may refuse thinking level `minimal` or `xhigh`, and an OpenAI model efforts `none` and `minimal`. Such a model declares the levels it accepts in its backend file, as the `reasoning_levels` valued constraint, spelled on the reasoning scale `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`:
 
 ```toml
-# openai.toml
-["gpt-6.2-sol"]
-valued_constraints = { fixed_temperature = 1, reasoning_levels = ["low", "medium", "high", "xhigh", "max"] }
+# openai.toml: a model refusing efforts none and minimal, and accepting max
+["my-openai-model"]
+valued_constraints = { reasoning_levels = ["low", "medium", "high", "xhigh", "max"] }
 
-# google.toml
-["gemini-4-carbon"]
+# google.toml: a model refusing thinking levels minimal and xhigh
+["my-gemini-model"]
 valued_constraints = { reasoning_levels = ["low", "medium", "high"] }
 ```
 
-The levels are the ones sent to the provider, after the `effort_to_level_map`, so a model declares only words its provider has: Gemini's thinking levels (`minimal` to `xhigh`) on the `google` SDK, OpenAI's reasoning efforts (`none` to `max`) on the OpenAI SDKs. A declared word the provider lacks, such as `max` on a Gemini model, is a configuration error, raised when the method loads.
+The levels are the ones sent to the provider, after the `effort_to_level_map`, so a model declares only words its provider has: Gemini's thinking levels (`minimal` to `xhigh`) on the `google` SDK, OpenAI's reasoning efforts (`none` to `max`) on the OpenAI SDKs. A declared word the provider lacks, such as `max` on a Gemini model, is a configuration error, raised when a method whose LLM step uses the model loads, whatever the step's reasoning setting, and on a Gemini model whatever its thinking mode.
 
-The worker clamps the level the effort maps to onto the declared levels: a level the model accepts is sent as it is, a level below the lowest accepted one goes up to it, a level above the highest goes down to it, and a level inside the range that the model skips goes up to the next one it accepts. So `minimal` reaches Gemini 4 Carbon as `low` and `max` reaches it as `high`, and `none` reaches `gpt-6.2-sol` as `low`. A request is never refused for its level and never sent a level the model refuses.
+The worker clamps the level the effort maps to onto the declared levels, on the OpenAI SDKs and on the `google` SDK in adaptive mode, a Gemini model in manual mode being sent a budget rather than a level: a level the model accepts is sent as it is, a level below the lowest accepted one goes up to it, a level above the highest goes down to it, and a level inside the range that the model skips goes up to the next one it accepts. So `minimal` reaches the Gemini model above as `low` and `max` reaches it as `high`, and `none` reaches the OpenAI model as `low`. A request is never refused for its level and never sent a level the model refuses.
 
 A model that declares no `reasoning_levels` is held to its provider's `default_reasoning_levels` in `pipelex.toml`, the levels every model of that provider was sent before models declared their own, so its requests are unchanged:
 
@@ -468,7 +468,7 @@ Reasoning spends the same output budget as the answer, so a structured output on
 
 The behavior of `ReasoningEffort.NONE` varies by provider:
 
-- **OpenAI**: Sends `reasoning_effort="none"` to the API, which is a valid API value that minimizes reasoning. A model that does not accept `none`, such as `gpt-6.2-sol`, gets its lowest accepted level instead.
+- **OpenAI**: Sends `reasoning_effort="none"` to the API, which is a valid API value that minimizes reasoning. A model that does not declare `none` among its `reasoning_levels` gets its lowest accepted level instead.
 - **Anthropic**: Disabled via `effort_to_level_map` gate — no `thinking` parameter is sent.
 - **Google**: Disabled via `effort_to_level_map` gate, sets `thinking_budget=0`.
 - **Mistral**: Omits `reasoning_effort` (no reasoning).
