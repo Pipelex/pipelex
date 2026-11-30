@@ -210,7 +210,7 @@ from tests.integration.pipelex.fixtures.model_combo import ModelCombo
 LLM_COMBOS: list[ModelCombo] = [
     ModelCombo("claude-4.5-haiku", "anthropic"),
     ModelCombo("gemini-2.5-flash-lite", "google"),
-    ModelCombo("gpt-4o-mini", "openai"),
+    ModelCombo("gpt-6-luna", "openai"),
 ]
 
 IMG_GEN_COMBOS: list[ModelCombo] = [...]
@@ -248,7 +248,7 @@ pipelex-dev preprocess-test-models --generate-fixtures --profile dev --quiet
     [profiles.my_profile]
     description = "My custom profile for X testing"
     backends = ["anthropic", "openai"]
-    llm_models = ["claude-4.5-*", "gpt-4o-mini"]
+    llm_models = ["claude-4.5-*", "gpt-6-luna"]
     img_gen_models = []
     extract_models = []
     ```
@@ -298,7 +298,7 @@ This is useful for:
 [profiles.my_local]
 description = "My local testing profile"
 backends = ["anthropic", "openai"]
-llm_models = ["claude-4.5-sonnet", "gpt-4o"]
+llm_models = ["claude-4.5-sonnet", "gpt-6.1-sol"]
 img_gen_models = []
 extract_models = []
 

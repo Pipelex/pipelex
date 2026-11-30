@@ -157,8 +157,11 @@ default = "openrouter"
 
 [profiles.example_routing_using_patterns.routes]
 # Pattern matching: "model-pattern" = "backend-name"
-# An exact name wins over every pattern, and among patterns the first that matches wins,
-# so a narrow pattern goes above the broad one it carves out of
+# An exact name wins over every pattern, and among the patterns whose backend is enabled the
+# first that matches wins, so a narrow pattern goes above the broad one it carves out of.
+# The models only openai serves go to openai
+"gpt-5.5-pro" = "openai"
+"gpt-6.2-*" = "openai"
 "gpt-image-2.6-*" = "openai"
 "gpt-*" = "azure_openai"
 "claude-*" = "bedrock"

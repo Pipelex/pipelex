@@ -35,9 +35,9 @@ class TestRoutingProfileKitPatterns:
                         shadowed.append(f"{profile.name}: '{later_pattern}' sits behind '{earlier_pattern}'")
         assert not shadowed, shadowed
 
-    def test_the_pattern_example_routes_the_openai_only_image_models_to_openai(self) -> None:
+    def test_the_pattern_example_routes_the_openai_only_models_to_openai(self) -> None:
         (profile,) = [profile for profile in _kit_routing_profiles() if profile.name == "example_routing_using_patterns"]
-        for model_name in ("gpt-image-2.6-flare", "gpt-image-2.6-sunburst"):
+        for model_name in ("gpt-5.5-pro", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"):
             match = profile.get_backend_match_for_model(enabled_backends=["openai", "azure_openai", "openrouter"], model_name=model_name)
             assert match is not None
             assert match.backend_name == "openai", match

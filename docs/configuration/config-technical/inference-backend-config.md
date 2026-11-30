@@ -191,7 +191,7 @@ model_id = "gpt-6-luna"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 0.1, output = 0.5 }
-valued_constraints = { fixed_temperature = 1 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = ["none", "low", "medium", "high", "xhigh", "max"] }
 thinking_mode = "manual"
 
 ["gpt-5.4"]
@@ -421,7 +421,7 @@ The `default` backend only serves the models it declares: Anthropic serves Claud
 
 The routing system supports:
 
-- **Exact matches**: `"gpt-4o-mini" = "openai"`
+- **Exact matches**: `"gpt-6-luna" = "openai"`
 - **Wildcard patterns**: 
   - Prefix: `"gpt-*" = "openai"`
   - Suffix: `"*-turbo" = "openai"`

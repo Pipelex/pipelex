@@ -83,6 +83,37 @@ class TestImgGenParamSupportIntegration:
         assert check.is_supported is False
 
     @pytest.mark.parametrize(
+        "model_handle",
+        ["gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "gpt-image-2.6-sunburst", "gpt-image-2.6-flare"],
+    )
+    def test_gpt_image_2_5_and_2_6_accept_transparent_background(self, model_handle: str) -> None:
+        """Unlike gpt-image-2, the 2.5 and 2.6 models return a real alpha channel on both OpenAI and Azure."""
+        spec = get_model_deck().get_optional_inference_model(model_handle=model_handle, model_type=ModelType.IMG_GEN)
+        if spec is None or spec.rules is None:
+            pytest.skip(f"Model '{model_handle}' not in current deck")
+        check = ImgGenParamSupport.check_background(
+            rules=spec.rules,
+            background=Background.TRANSPARENT,
+            model_name=spec.name,
+        )
+        assert check.is_supported is True
+
+    @pytest.mark.parametrize(
+        "model_handle",
+        ["gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "gpt-image-2.6-sunburst", "gpt-image-2.6-flare"],
+    )
+    def test_gpt_image_2_5_and_2_6_reject_explicit_input_fidelity(self, model_handle: str) -> None:
+        spec = get_model_deck().get_optional_inference_model(model_handle=model_handle, model_type=ModelType.IMG_GEN)
+        if spec is None or spec.rules is None:
+            pytest.skip(f"Model '{model_handle}' not in current deck")
+        check = ImgGenParamSupport.check_input_fidelity(
+            rules=spec.rules,
+            input_fidelity=InputFidelity.HIGH,
+            model_name=spec.name,
+        )
+        assert check.is_supported is False
+
+    @pytest.mark.parametrize(
         "aspect_ratio",
         [
             AspectRatio.SQUARE,

@@ -62,7 +62,7 @@ Common image generation model handles:
 
 - `default-general`: General-purpose image generation model (alias for gpt-image-2)
 - `default-premium`: Premium image generation model (alias for gpt-image-2)
-- `default-small`: Small, fast image generation model (alias for gpt-image-2.5-flare, which refuses a transparent background and an input fidelity, and ignores a requested output format and compression)
+- `default-small`: Small, fast image generation model (alias for gpt-image-2.5-flare, which takes a transparent background and an output format but no input fidelity)
 - `best-gpt`: Best OpenAI image generation model (alias for gpt-image-2)
 
 Image generation presets are defined in your model deck configuration and can include parameters like `quality`, `guidance_scale`, and `safety_tolerance`.
