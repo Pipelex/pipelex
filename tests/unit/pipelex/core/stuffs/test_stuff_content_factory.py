@@ -146,41 +146,23 @@ class TestStuffContentFactory:
         assert isinstance(result, MockDueDate)
         assert result.date == datetime.date(2026, 8, 6)
 
-    def test_make_content_from_value_date_rejects_non_iso_string(self):
-        """A non-ISO string under a Date class is rejected (strict ISO, no loose formats)."""
-        with pytest.raises(StuffContentFactoryError):
-            StuffContentFactory.make_content_from_value(stuff_content_subclass=DateContent, value="March 7, 2026")
-
-    def test_make_content_from_value_date_rejects_all_digit_string(self):
-        """An all-digit string (basic-ISO/epoch-ambiguous) is rejected here too, matching DateContent's own guard."""
-        with pytest.raises(StuffContentFactoryError):
-            StuffContentFactory.make_content_from_value(stuff_content_subclass=DateContent, value="20260707")
-
     @pytest.mark.parametrize(
         "date_string",
         [
+            "March 7, 2026",  # non-ISO string — strict ISO, no loose formats
             "20260707T154000",  # compact/basic datetime — fromisoformat accepts it, but it is not extended ISO
             "2026-W27-2",  # ISO week-date — fromisoformat silently normalizes it to a calendar date
-            "20260707",  # compact/basic date (regression-lock: was already rejected by the all-digit guard)
-        ],
-    )
-    def test_make_content_from_value_date_rejects_non_extended_iso(self, date_string: str):
-        """Only extended-calendar ISO (YYYY-MM-DD[...]) is accepted; compact/basic and week-date forms are rejected (strict, no loose forms)."""
-        with pytest.raises(StuffContentFactoryError):
-            StuffContentFactory.make_content_from_value(stuff_content_subclass=DateContent, value=date_string)
-
-    @pytest.mark.parametrize(
-        "date_string",
-        [
+            "20260707",  # compact/basic date, all digits (basic-ISO/epoch-ambiguous), matching DateContent's own guard
             "2026-07-07T154000",  # basic time inside a combined datetime — the half `datetime.fromisoformat` used to swallow
             "2026-07-07T15:40:00+0200",  # basic UTC offset
             "2026-07-07T24:00:00",  # end-of-day form: accepted by Python 3.14, rejected by 3.11-3.13
             " 2026-07-07",  # padding is not part of the value
         ],
     )
-    def test_make_content_from_value_date_rejects_non_extended_time_half(self, date_string: str):
-        """The time half of an authored datetime is held to the same contract as a model-generated one.
+    def test_make_content_from_value_date_rejects_non_extended_forms(self, date_string: str):
+        """Only extended-calendar ISO (YYYY-MM-DD[...]) is accepted under a Date class; loose, compact/basic and week-date forms are rejected.
 
+        The time half of an authored datetime is held to the same contract as a model-generated one.
         It reaches `parse_iso_time` only because the string is split first — handing the whole value to
         `datetime.fromisoformat` is what let the basic and end-of-day spellings through.
         """

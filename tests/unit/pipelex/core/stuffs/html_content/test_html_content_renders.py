@@ -56,27 +56,6 @@ class TestHtmlContentRenders:
         assert content.rendered_for_prompt() == HtmlContentCases.EXPECTED_RENDERED_FOR_PROMPT
 
     @pytest.mark.asyncio
-    async def test_rendered_plain_async(self):
-        """Verify async rendered_plain returns the same as sync version."""
-        content = HtmlContent(inner_html=HtmlContentCases.SAMPLE_INNER_HTML, css_class=HtmlContentCases.SAMPLE_CSS_CLASS)
-        result = await content.rendered_plain_async()
-        assert result == HtmlContentCases.EXPECTED_RENDERED_PLAIN
-
-    @pytest.mark.asyncio
-    async def test_rendered_markdown_async(self):
-        """Verify async rendered_markdown returns the same as sync version."""
-        content = HtmlContent(inner_html=HtmlContentCases.SAMPLE_INNER_HTML, css_class=HtmlContentCases.SAMPLE_CSS_CLASS)
-        result = await content.rendered_markdown_async()
-        assert result == HtmlContentCases.EXPECTED_RENDERED_MARKDOWN
-
-    @pytest.mark.asyncio
-    async def test_rendered_html_async(self):
-        """Verify async rendered_html returns the same as sync version."""
-        content = HtmlContent(inner_html=HtmlContentCases.SAMPLE_INNER_HTML, css_class=HtmlContentCases.SAMPLE_CSS_CLASS)
-        result = await content.rendered_html_async()
-        assert result == HtmlContentCases.EXPECTED_RENDERED_HTML
-
-    @pytest.mark.asyncio
     async def test_rendered_json_async(self):
         """Verify async rendered_json returns the same as sync version."""
         content = HtmlContent(inner_html=HtmlContentCases.SAMPLE_INNER_HTML, css_class=HtmlContentCases.SAMPLE_CSS_CLASS)

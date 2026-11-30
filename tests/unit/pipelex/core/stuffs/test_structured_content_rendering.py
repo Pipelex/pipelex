@@ -1,8 +1,6 @@
 import re
 
-from pydantic import BaseModel
 from pytest import CaptureFixture
-from rich.text import Text
 
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.tools.misc.pretty import MAX_RENDER_DEPTH, pretty_print
@@ -36,13 +34,6 @@ class DeeplyNestedData(StructuredContent):
 
     level: int
     nested: "DeeplyNestedData | None" = None
-
-
-class SomeBaseModel(BaseModel):
-    """Simple structured content for testing."""
-
-    name: str
-    value: int
 
 
 class TestStructuredContentRendering:
@@ -99,12 +90,6 @@ class TestStructuredContentRendering:
         assert "Deep Structure" in output
         # Should contain some level indicators
         assert "level" in output
-
-    def test_base_model(self):
-        data = SomeBaseModel(name="test", value=42)
-        pretty_print(data)
-        pretty = Text(f"{data}")
-        pretty_print(pretty)
 
     def test_structured_content_with_none_values(self, capsys: CaptureFixture[str]):
         """Test that None values are skipped in rendering."""

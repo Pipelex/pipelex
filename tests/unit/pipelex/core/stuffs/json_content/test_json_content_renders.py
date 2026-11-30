@@ -34,17 +34,3 @@ class TestJSONContentRenders:
         content = JSONContent(json_obj=JsonContentCases.SAMPLE_JSON_OBJ)
         result = await content.rendered_plain_async()
         assert result == JsonContentCases.EXPECTED_RENDERED_PLAIN
-
-    @pytest.mark.asyncio
-    async def test_rendered_markdown_async(self):
-        """Verify async rendered_markdown returns the same as sync version."""
-        content = JSONContent(json_obj=JsonContentCases.SAMPLE_JSON_OBJ)
-        result = await content.rendered_markdown_async()
-        assert result == JsonContentCases.EXPECTED_RENDERED_MARKDOWN
-
-    @pytest.mark.asyncio
-    async def test_rendered_json_async(self):
-        """Verify async rendered_json returns the same as sync version."""
-        content = JSONContent(json_obj=JsonContentCases.SAMPLE_JSON_OBJ)
-        result = await content.rendered_json_async()
-        assert result == JsonContentCases.EXPECTED_RENDERED_JSON

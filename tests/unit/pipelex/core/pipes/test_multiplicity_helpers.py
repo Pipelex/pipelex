@@ -52,11 +52,14 @@ class TestMultiplicityHelpers:
         ("multiplicity", "expected"),
         [
             (None, None),
+            # `bool` is a subclass of `int` and `True == 1`, so `[]` must not collapse the way `[1]` does
             (True, True),
             (False, False),
             (1, None),
             (2, 2),
             (10, 10),
+            # `[0]` is invalid syntax the parser refuses; collapsing it here would hide that
+            (0, 0),
         ],
     )
     def test_normalize(self, multiplicity: VariableMultiplicity | None, expected: VariableMultiplicity | None):
@@ -80,11 +83,3 @@ class TestMultiplicityHelpers:
     def test_multiplicity_kind(self, multiplicity: VariableMultiplicity | None, expected: MethodOutputMultiplicityMismatchExpected):
         """The kind a multiplicity problem names: `[1]` is one item, `[]` a list, and a count above one a fixed-length list."""
         assert multiplicity_kind(multiplicity=multiplicity) == expected
-
-    def test_normalize_leaves_a_variable_list_alone(self):
-        """`bool` is a subclass of `int` and `True == 1`, so `[]` must not collapse the way `[1]` does."""
-        assert normalize_variable_multiplicity(multiplicity=True) is True
-
-    def test_normalize_does_not_silently_repair_an_invalid_count(self):
-        """`[0]` is invalid syntax the parser refuses; collapsing it here would hide that."""
-        assert normalize_variable_multiplicity(multiplicity=0) == 0
