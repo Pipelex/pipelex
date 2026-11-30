@@ -1,4 +1,5 @@
 import json
+from typing import Any
 
 import pytest
 
@@ -24,76 +25,46 @@ class TestJSONContentEdgeCases:
         html = await content.rendered_html_async()
         assert isinstance(html, str)
 
-    async def test_json_with_special_characters(self):
-        """Test JSONContent with special characters."""
-        json_obj = {
-            "quote": 'He said "hello"',
-            "newline": "line1\nline2",
-            "tab": "col1\tcol2",
-        }
-        content = JSONContent(json_obj=json_obj)
-
-        plain = await content.rendered_plain_async()
-        parsed = json.loads(plain)
-        assert parsed == json_obj
-
-    async def test_json_with_numbers(self):
-        """Test JSONContent with various number types."""
-        json_obj = {
-            "integer": 42,
-            "float": 3.14159,
-            "negative": -10,
-            "zero": 0,
-            "scientific": 1.23e-4,
-        }
-        content = JSONContent(json_obj=json_obj)
-
-        plain = await content.rendered_plain_async()
-        parsed = json.loads(plain)
-        assert parsed == json_obj
-
-    async def test_json_with_boolean_and_null(self):
-        """Test JSONContent with boolean and null values."""
-        json_obj = {
-            "is_active": True,
-            "is_deleted": False,
-            "data": None,
-        }
-        content = JSONContent(json_obj=json_obj)
-
-        plain = await content.rendered_plain_async()
-        parsed = json.loads(plain)
-        assert parsed == json_obj
-        assert parsed["is_active"] is True
-        assert parsed["is_deleted"] is False
-        assert parsed["data"] is None
-
-    async def test_json_with_deeply_nested_structure(self):
-        """Test JSONContent with deeply nested structure."""
-        json_obj = {
-            "level1": {
-                "level2": {
-                    "level3": {
-                        "level4": {
-                            "level5": {"value": "deep"},
+    @pytest.mark.parametrize(
+        "json_obj",
+        [
+            {
+                "quote": 'He said "hello"',
+                "newline": "line1\nline2",
+                "tab": "col1\tcol2",
+            },
+            {
+                "integer": 42,
+                "float": 3.14159,
+                "negative": -10,
+                "zero": 0,
+                "scientific": 1.23e-4,
+            },
+            {
+                "is_active": True,
+                "is_deleted": False,
+                "data": None,
+            },
+            {
+                "level1": {
+                    "level2": {
+                        "level3": {
+                            "level4": {
+                                "level5": {"value": "deep"},
+                            },
                         },
                     },
                 },
             },
-        }
+            {"numbers": list(range(100))},
+        ],
+        ids=["special characters", "numbers", "booleans and null", "deep nesting", "large array"],
+    )
+    async def test_json_roundtrips_through_rendered_plain(self, json_obj: dict[str, Any]):
+        """The plain rendering parses back to the same JSON, types included (`true` is never `1`)."""
         content = JSONContent(json_obj=json_obj)
 
         plain = await content.rendered_plain_async()
         parsed = json.loads(plain)
         assert parsed == json_obj
-        assert parsed["level1"]["level2"]["level3"]["level4"]["level5"]["value"] == "deep"
-
-    async def test_json_with_large_array(self):
-        """Test JSONContent with a large array."""
-        json_obj = {"numbers": list(range(100))}
-        content = JSONContent(json_obj=json_obj)
-
-        plain = await content.rendered_plain_async()
-        parsed = json.loads(plain)
-        assert parsed == json_obj
-        assert len(parsed["numbers"]) == 100
+        assert json.dumps(parsed, sort_keys=True) == json.dumps(json_obj, sort_keys=True)

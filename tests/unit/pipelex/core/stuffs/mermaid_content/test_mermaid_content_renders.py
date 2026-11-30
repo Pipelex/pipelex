@@ -22,6 +22,11 @@ class TestMermaidContentRenders:
         content = MermaidContent(mermaid_code=MermaidContentCases.SAMPLE_MERMAID_CODE, mermaid_url=MermaidContentCases.SAMPLE_MERMAID_URL)
         assert content.rendered_html() == MermaidContentCases.EXPECTED_RENDERED_HTML
 
+    def test_rendered_html_escapes_markup_in_the_code(self):
+        """Verify rendered_html escapes tags, ampersands and quotes in the code, so it cannot alter the surrounding HTML."""
+        content = MermaidContent(mermaid_code=MermaidContentCases.HOSTILE_MERMAID_CODE, mermaid_url=MermaidContentCases.SAMPLE_MERMAID_URL)
+        assert content.rendered_html() == MermaidContentCases.EXPECTED_HOSTILE_RENDERED_HTML
+
     def test_rendered_json(self):
         """Verify rendered_json returns JSON string with mermaid key."""
         content = MermaidContent(mermaid_code=MermaidContentCases.SAMPLE_MERMAID_CODE, mermaid_url=MermaidContentCases.SAMPLE_MERMAID_URL)

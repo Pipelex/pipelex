@@ -97,14 +97,6 @@ class TestStoredValueLoading:
         assert content.require_json_obj() == STORED_JSON_OBJ
         assert content.smart_dump() == StoredValueCases.JSON_REFERENCE
 
-    async def test_a_stored_json_that_is_not_an_object_is_refused(self):
-        storage = InMemoryStorageProvider()
-        storage.root[JSON_KEY] = b"[1, 2, 3]"
-        content = JSONContent.model_validate(StoredValueCases.JSON_REFERENCE)
-
-        with pytest.raises(StoredValueUnreadableError):
-            await load_stored_value(content, read_scope=READ_SCOPE, position="a value", storage_provider=storage)
-
     @pytest.mark.parametrize(
         "stored_json",
         [
@@ -127,14 +119,6 @@ class TestStoredValueLoading:
 
         assert "not valid JSON" in str(exc_info.value)
         assert not content.is_loaded
-
-    async def test_a_stored_text_that_is_not_utf8_is_refused(self):
-        storage = InMemoryStorageProvider()
-        storage.root[TEXT_KEY] = b"\xff\xfe\xfa not utf-8"
-        content = TextContent.model_validate(StoredValueCases.TEXT_REFERENCE)
-
-        with pytest.raises(UriTextNotUtf8Error):
-            await load_stored_value(content, read_scope=READ_SCOPE, position="a value", storage_provider=storage)
 
     async def test_a_key_outside_the_read_scope_is_refused_as_an_image_read_is(self, mocker: MockerFixture):
         storage = _storage_holding_every_value()

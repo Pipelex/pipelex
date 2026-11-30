@@ -12,20 +12,10 @@ class TestTextContentRenders:
         content = TextContent(text=TextContentCases.SAMPLE_TEXT)
         assert content.rendered_plain() == TextContentCases.EXPECTED_RENDERED_PLAIN
 
-    def test_rendered_markdown(self):
-        """Verify rendered_markdown returns the raw text."""
-        content = TextContent(text=TextContentCases.SAMPLE_TEXT)
-        assert content.rendered_markdown() == TextContentCases.EXPECTED_RENDERED_MARKDOWN
-
     def test_rendered_markdown_with_markdown_content(self):
         """Verify rendered_markdown preserves markdown formatting."""
         content = TextContent(text=TextContentCases.SAMPLE_TEXT_WITH_MARKDOWN)
         assert content.rendered_markdown() == TextContentCases.EXPECTED_RENDERED_MARKDOWN_WITH_MD
-
-    def test_rendered_html(self):
-        """Verify rendered_html escapes HTML special characters."""
-        content = TextContent(text=TextContentCases.SAMPLE_TEXT)
-        assert content.rendered_html() == TextContentCases.EXPECTED_RENDERED_HTML
 
     def test_rendered_html_escapes_special_characters(self):
         """Verify rendered_html properly escapes <, >, & characters."""
