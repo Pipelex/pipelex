@@ -176,12 +176,17 @@ openai = [
   "gpt-5.4-mini",
   "gpt-5.4-nano",
   "gpt-5.5",
+  "gpt-5.5-pro",
   "gpt-5.6-sol",
   "gpt-5.6-terra",
   "gpt-5.6-luna",
   "gpt-6-astra",
+  "gpt-6-sol",
   "gpt-6-luna",
   "gpt-6.1-sol",
+  "gpt-6.1-terra",
+  "gpt-6.2-astra",
+  "gpt-6.2-sol",
 ]
 
 # --- OpenAI OSS Models ---
@@ -222,7 +227,15 @@ fal = [
 ]
 
 # --- OpenAI Models ---
-openai = ["gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5", "gpt-image-2"]
+openai = [
+  "gpt-image-1-mini",
+  "gpt-image-1.5",
+  "gpt-image-2",
+  "gpt-image-2.5-sunburst",
+  "gpt-image-2.5-flare",
+  "gpt-image-2.6-sunburst",
+  "gpt-image-2.6-flare",
+]
 
 # --- Google Models ---
 google = ["nano-banana", "nano-banana-pro", "nano-banana-2"]
@@ -284,11 +297,11 @@ description = "Quick dev testing with fast and cheap models from key providers"
 backends = ["anthropic", "openai", "google", "mistral", "linkup", "internal"]
 llm_models = [
   "claude-4.5-haiku",
-  "gpt-4o-mini",
+  "gpt-6-luna",
   "linkup",
   "gemini-2.5-flash-lite",
 ]
-img_gen_models = ["gpt-image-1-mini"]
+img_gen_models = ["gpt-image-2.5-flare"]
 extract_models = ["@from_pdf", "linkup-fetch"]
 search_models = ["linkup-standard"]
 judgment_models = []
@@ -316,11 +329,11 @@ description = "One model per backend for coverage"
 backends = ["anthropic", "openai", "google", "mistral", "linkup", "internal"]
 llm_models = [
   "claude-4.5-haiku",
-  "gpt-4o-mini",
+  "gpt-6-luna",
   "gemini-2.5-flash-lite",
   "mistral-large",
 ]
-img_gen_models = ["gpt-image-1", "nano-banana"]
+img_gen_models = ["gpt-image-2.5-flare", "nano-banana"]
 extract_models = ["pypdfium2-extract-pdf"]
 search_models = ["linkup-standard"]
 judgment_models = []
@@ -355,8 +368,8 @@ judgment_models = []
 [profiles.all_backends]
 description = "Test select models across all backends"
 backends = ["@all"]
-llm_models = ["claude-4.5-haiku", "gpt-4o-mini", "gemini-2.5-flash-lite"]
-img_gen_models = ["gpt-image-1-mini"]
+llm_models = ["claude-4.5-haiku", "gpt-6-luna", "gemini-2.5-flash-lite"]
+img_gen_models = ["gpt-image-2.5-flare"]
 extract_models = ["@from_pdf"]
 search_models = ["@linkup"]
 judgment_models = []

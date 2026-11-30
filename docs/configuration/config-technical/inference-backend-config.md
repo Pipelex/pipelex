@@ -186,11 +186,11 @@ model_type = "llm"
 sdk = "openai_responses"
 structure_method = "instructor/openai_responses_tools"
 
-[gpt-4o-mini]
-model_id = "gpt-4o-mini"
-inputs = ["text", "images"]
+["gpt-6-luna"]
+model_id = "gpt-6-luna"
+inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
-costs = { input = 0.15, output = 0.6 }
+costs = { input = 0.1, output = 0.5 }
 
 ["gpt-5.4"]
 model_id = "gpt-5.4"
@@ -198,13 +198,13 @@ inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 2.5, output = 15.0 }
 
-[gpt-image-1]
-model_id = "gpt-image-1"
+[gpt-image-2]
+model_id = "gpt-image-2"
 sdk = "openai_img_gen"
 model_type = "img_gen"
-inputs = ["text"]
+inputs = ["text", "images"]
 outputs = ["image"]
-costs = { input = 0.04, output = 0.0 }
+costs = { input = 8, output = 30 }
 ```
 
 The `[defaults]` table applies to every model of the file, and a model table overrides any key of it.
@@ -338,7 +338,7 @@ x-portkey-provider = "@openai"   # forwarded as the `x-portkey-provider` request
 Because these strings go out over the network, an extra key is accepted as a header **only if it is shaped like one — it must contain a hyphen** (`x-portkey-provider`, `anthropic-beta`, `api-version`) **and its value must be a string** (quote it in TOML). Model-spec field names never contain a hyphen, so an unknown key without one is a misspelled setting or a field that no longer exists, and it is a configuration error rather than a header: the backend fails to load and the error names the key, the model and the file. A hyphenated spelling of a real field (`max-tokens` for `max_tokens`) is rejected the same way, with the field it resembles, and so is a header-shaped key whose value is not a string (`x-foo = 3`) — it is never stringified onto the wire. This holds in every boot mode, including the credential-free one used by `pipelex validate` and dry runs — a typo must never silently drop a backend and surface later as "model not found".
 
 ```text
-Unknown key on model 'gpt-4o' for backend 'openai' from file '.pipelex/inference/backends/openai.toml':
+Unknown key on model 'gpt-6-luna' for backend 'openai' from file '.pipelex/inference/backends/openai.toml':
 'max_tokns' is not a known model-spec field, and not header-shaped. A per-model key that is not a
 model-spec field is sent to the provider as a request header and must contain a hyphen
 (e.g. 'x-portkey-provider'): fix the typo, or name the key like a header if that is what it is meant to be.
@@ -347,7 +347,7 @@ model-spec field is sent to the provider as a request header and must contain a 
 A key that clears that gate must also be *usable* as a header, so the name and the value are checked against what HTTP itself allows. A header name may contain only letters, digits and the characters ``!#$%&'*+-.^_`|~`` — so a quoted key like `"x-foo bar"` is rejected — and a header value must be printable ASCII on a single line with no leading or trailing whitespace, which rules out a line break, a control character, an accented letter, and the invisible trailing space in `x-foo = "value "`. Without this check the backend loaded happily and the HTTP client refused the request on the first call to that model, far from the file that caused it.
 
 ```text
-Unknown key on model 'gpt-4o' for backend 'openai' from file '.pipelex/inference/backends/openai.toml':
+Unknown key on model 'gpt-6-luna' for backend 'openai' from file '.pipelex/inference/backends/openai.toml':
 'x-foo bar' cannot be a header name: ' ' is not allowed in one — a header name may contain only
 letters, digits and the characters !#$%&'*+-.^_`|~.
 ```

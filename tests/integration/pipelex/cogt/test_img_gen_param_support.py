@@ -26,7 +26,7 @@ class TestImgGenParamSupportIntegration:
 
     @pytest.mark.parametrize(
         "model_handle",
-        ["gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5"],
+        ["gpt-image-1-mini", "gpt-image-1.5"],
     )
     def test_legacy_openai_rejects_landscape_4_3(self, model_handle: str) -> None:
         spec = get_model_deck().get_optional_inference_model(model_handle=model_handle, model_type=ModelType.IMG_GEN)
@@ -44,7 +44,7 @@ class TestImgGenParamSupportIntegration:
 
     @pytest.mark.parametrize(
         "model_handle",
-        ["gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5"],
+        ["gpt-image-1-mini", "gpt-image-1.5"],
     )
     def test_legacy_openai_accepts_square(self, model_handle: str) -> None:
         spec = get_model_deck().get_optional_inference_model(model_handle=model_handle, model_type=ModelType.IMG_GEN)
@@ -106,9 +106,9 @@ class TestImgGenParamSupportIntegration:
 
     def test_check_job_params_legacy_openai_with_unsupported_combo(self) -> None:
         """Reproduces the C.2 probe failure for img_gen_job_params2 (LANDSCAPE_4_3, JPEG)."""
-        spec = get_model_deck().get_optional_inference_model(model_handle="gpt-image-1", model_type=ModelType.IMG_GEN)
+        spec = get_model_deck().get_optional_inference_model(model_handle="gpt-image-1-mini", model_type=ModelType.IMG_GEN)
         if spec is None or spec.rules is None:
-            pytest.skip("Model 'gpt-image-1' not in current deck")
+            pytest.skip("Model 'gpt-image-1-mini' not in current deck")
         params = ImgGenJobParams(
             aspect_ratio=AspectRatio.LANDSCAPE_4_3,
             background=Background.OPAQUE,
@@ -123,9 +123,9 @@ class TestImgGenParamSupportIntegration:
 
     def test_check_job_params_legacy_openai_with_supported_combo(self) -> None:
         """Square + opaque + PNG should be supported by every legacy OpenAI img-gen model."""
-        spec = get_model_deck().get_optional_inference_model(model_handle="gpt-image-1", model_type=ModelType.IMG_GEN)
+        spec = get_model_deck().get_optional_inference_model(model_handle="gpt-image-1-mini", model_type=ModelType.IMG_GEN)
         if spec is None or spec.rules is None:
-            pytest.skip("Model 'gpt-image-1' not in current deck")
+            pytest.skip("Model 'gpt-image-1-mini' not in current deck")
         params = ImgGenJobParams(
             aspect_ratio=AspectRatio.SQUARE,
             background=Background.OPAQUE,

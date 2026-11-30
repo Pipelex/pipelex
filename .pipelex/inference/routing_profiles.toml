@@ -163,7 +163,7 @@ default = "openrouter"
 "grok-*" = "xai"
 "*-sdxl" = "fal"
 "flux-*" = "fal"
-"gpt-image-1" = "openai"
+"gpt-image-2.6-*" = "openai"
 
 # =========================================================================================
 # Example of a custom routing profile with specific model matching
