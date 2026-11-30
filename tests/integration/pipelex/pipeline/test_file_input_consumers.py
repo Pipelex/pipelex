@@ -27,7 +27,7 @@ from pipelex.system.registries.func_registry import pipe_func
 
 PDF_ONLY_MODEL = "pypdfium2-extract-pdf"
 DOCLING_MODEL = "docling-extract-text"
-TEXT_ONLY_LLM = "gemini-2.5-flash"
+TEXT_ONLY_LLM = "gemini-3.5-flash-lite"
 DOCLING_FORMATS = frozenset({"pdf", "docx", "pptx", "xlsx", "html", "md", "csv", "txt", "vtt", "eml", "image"})
 
 _EXTRACTORS_MTHDS = f"""

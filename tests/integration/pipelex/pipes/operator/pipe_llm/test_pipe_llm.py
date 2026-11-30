@@ -75,8 +75,8 @@ class TestPipeLLMBasic:
         ("llm", "llm_to_structure"),
         [
             ("gpt-4o-mini", "gpt-4o-mini"),
-            # ("gemini-2.5-flash-lite", "gemini-2.5-flash-lite"),
-            # ("gemini-2.5-flash-lite", "gpt-4o-mini"),
+            # ("gemini-3.5-flash-lite", "gemini-3.5-flash-lite"),
+            # ("gemini-3.5-flash-lite", "gpt-4o-mini"),
         ],
     )
     async def test_pipe_llm_structured(
