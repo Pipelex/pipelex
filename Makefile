@@ -264,7 +264,7 @@ export HELP
 	test test-xdist t test-quiet tq test-with-prints tp test-inference ti \
 	test-llm tl test-img-gen tg test-extract te codex-tests gha-tests \
 	store-test-durations std store-test-durations-force stdf \
-	run-all-tests run-manual-trigger-gha-tests run-gha_disabled-tests \
+	run-all-tests run-manual-trigger-gha-tests \
 	validate v check c cc agent-check agent-test agent-test-debug atd api-agent-check api-agent-test local-test \
 	test-durations td test-durations-serial tds test-time tt test-time-serial tts \
 	merge-check-ruff-lint merge-check-ruff-format merge-check-mypy merge-check-pyright merge-check-plxt-format merge-check-plxt-lint \
@@ -739,11 +739,6 @@ run-manual-trigger-gha-tests: env
 	@echo "• Running GHA unit tests for inference, llm, and not gha_disabled"
 	$(VENV_PYTEST) --exitfirst --quiet -m "not (gha_disabled or pipelex_api) and (inference or llm)" || [ $$? = 5 ]
 
-run-gha_disabled-tests: env
-	$(call PRINT_TITLE,"Running GHA disabled tests")
-	@echo "• Running GHA disabled unit tests"
-	$(VENV_PYTEST) --exitfirst --quiet -m "gha_disabled" || [ $$? = 5 ]
-
 test: env
 	$(call PRINT_TITLE,"Unit testing without prints but displaying logs via pytest for WARNING level and above")
 	@echo "• Running unit tests"
@@ -954,12 +949,13 @@ agent-test: env
 
 # The tests no CI job runs (see LOCAL_TEST_PYTEST_MARKERS). A test lacking its credential skips with its
 # reason, so on success the target prints the skip reasons and the summary line, and on failure the whole
-# output. The api/ member has no gha_disabled test, so this target has no server half.
+# output. The set is never empty, so pytest's "no tests collected" (exit 5) fails the target: it means a
+# marker was renamed or a selection narrowed. The api/ member has no gha_disabled test, so this target has
+# no server half.
 local-test: env
 	@echo "• Running the tests no CI job runs (gha_disabled, inference excluded)..."
 	@tmpfile=$$(mktemp); \
 	$(call WAIT_WITH_HEARTBEAT,$(VENV_PYTEST) -n auto -m $(LOCAL_TEST_PYTEST_MARKERS) -k "$(LOCAL_TEST_DESELECT)" -o log_level=WARNING --tb=short -q -rs -p no:cacheprovider > "$$tmpfile" 2>&1,local-test); \
-	if [ $$exit_code -eq 5 ]; then exit_code=0; fi; \
 	if [ $$exit_code -ne 0 ]; then grep -vE '\[\s*[0-9]+%\]\s*$$' "$$tmpfile"; \
 	else grep -E '^SKIPPED|(passed|skipped|deselected).* in [0-9.]+s' "$$tmpfile" || true; echo "• All local tests passed."; fi; \
 	rm -f "$$tmpfile"; \

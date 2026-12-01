@@ -122,7 +122,7 @@ new_key    = "output"
 
 `introduced_in` is orientation only — nothing branches on it. A breaking entry
 ships in a **minor** bump per the house convention, so write the next minor above
-the current `pyproject.toml` version. `/release` step 3b confirms it against the
+the current `pyproject.toml` version. `/release`'s ledger-against-changelog cross-check confirms it against the
 version actually being cut.
 
 The operation vocabulary is structural only — `rename_table_key`, `move_key`,
@@ -197,7 +197,7 @@ Then the usual gates: `make agent-check`, `make local-test` (the `gha_disabled` 
 ## Step 7: The changelog
 
 The ledger and the changelog are deliberately separate artifacts saying the same
-thing to different readers, and `/release` step 3b is where they are checked
+thing to different readers, and `/release`'s ledger-against-changelog cross-check is where they are checked
 against each other. For each entry with `breaking = true`, add a bullet to
 `## [Unreleased]` beginning with the literal label:
 
