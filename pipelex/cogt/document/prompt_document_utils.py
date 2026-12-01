@@ -6,8 +6,9 @@ PreparedFile instances that can be consumed by LLM provider APIs.
 
 import base64
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from pipelex.cogt.document.prompt_document import (
     PromptDocument,
@@ -19,7 +20,14 @@ from pipelex.runtime_hub import get_storage_provider
 from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.misc.file_fetch_utils import fetch_file_from_url_httpx, fetching_for_input
 from pipelex.tools.misc.file_utils import load_binary_async
-from pipelex.tools.misc.filetype_utils import detect_file_type_from_base64, detect_file_type_from_bytes
+from pipelex.tools.misc.filetype_utils import (
+    FILE_HEAD_NB_BYTES,
+    FileType,
+    detect_file_type_from_base64,
+    detect_file_type_from_bytes,
+    identify_mime_type,
+    mime_type_to_extension,
+)
 from pipelex.tools.uri.prepared_file import PreparedFile, PreparedFileBase64, PreparedFileHttpUrl, PreparedFileStorageUri
 from pipelex.tools.uri.resolved_uri import (
     ResolvedBase64DataUrl,
@@ -31,6 +39,44 @@ from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+
+
+def _known_file_type(*, sniffed: FileType, known_mime_type: str | None) -> FileType:
+    """The file type a prepared document is sent as: what its bytes show, unless they show only a zip it is known not to be.
+
+    The byte sniffer recognises an Office file only when its identifying entry comes early in the zip, so a valid
+    Word, PowerPoint or Excel file repacked by a generic zip tool sniffs as a bare zip. The format check reads the type
+    the document is known to have, which a declared type or the file's name refines (`identify_mime_type`), and the
+    file is sent as that type, so a model that reads the format is never handed it as `application/zip`.
+    """
+    if known_mime_type is None or known_mime_type == sniffed.mime:
+        return sniffed
+    return FileType(extension=mime_type_to_extension(known_mime_type), mime=known_mime_type)
+
+
+def _loaded_file_type(*, raw_bytes: bytes, declared_mime_type: str | None, file_name: str | None) -> FileType:
+    """The file type of a document loaded from its URI, refined by the type run setup stamped on it and by its name."""
+    known_mime_type = identify_mime_type(head=raw_bytes[:FILE_HEAD_NB_BYTES], declared_mime_type=declared_mime_type, file_name=file_name)
+    return _known_file_type(sniffed=detect_file_type_from_bytes(raw_bytes), known_mime_type=known_mime_type)
+
+
+def _base64_file_type(*, prompt_document: PromptDocumentBase64 | PromptDocumentBinary) -> FileType:
+    """The file type of a document held as base64 or bytes, refined by the type it declares."""
+    return _known_file_type(sniffed=prompt_document.get_file_type(), known_mime_type=prompt_document.known_mime_type())
+
+
+def _url_file_name(*, url: str) -> str | None:
+    """The last segment of an HTTP URL's path, which may name the file's format, or `None` when the path has none."""
+    return PurePosixPath(urlsplit(url).path).name or None
+
+
+def _storage_file_name(*, storage_uri: str) -> str | None:
+    """The last segment of a storage key, which may name the file's format, read the way run setup reads it.
+
+    A storage key is a raw path, not a URL: `urlsplit` would take a single-segment key for a host and cut a `#` or a
+    `?` out of a name as a fragment or a query.
+    """
+    return PurePosixPath(storage_uri).name or None
 
 
 async def prepare_prompt_document(
@@ -55,14 +101,14 @@ async def prepare_prompt_document(
         case PromptDocumentBase64():
             prepared = PreparedFileBase64(
                 base64_data=prompt_document.base64_data,
-                file_type=prompt_document.get_file_type(),
+                file_type=_base64_file_type(prompt_document=prompt_document),
             )
 
         case PromptDocumentBinary():
             base64_data = base64.b64encode(prompt_document.raw_bytes).decode("ascii")
             prepared = PreparedFileBase64(
                 base64_data=base64_data,
-                file_type=prompt_document.get_file_type(),
+                file_type=_base64_file_type(prompt_document=prompt_document),
             )
 
         case PromptDocumentUri():
@@ -75,14 +121,18 @@ async def prepare_prompt_document(
                             raw_bytes = await fetch_file_from_url_httpx(url=resolved_uri.url)
                         prepared = PreparedFileBase64(
                             base64_data=base64.b64encode(raw_bytes).decode("ascii"),
-                            file_type=detect_file_type_from_bytes(raw_bytes),
+                            file_type=_loaded_file_type(
+                                raw_bytes=raw_bytes, declared_mime_type=prompt_document.mime_type, file_name=_url_file_name(url=resolved_uri.url)
+                            ),
                         )
 
                 case ResolvedLocalPath() as resolved_uri:
                     raw_bytes = await load_binary_async(Path(resolved_uri.path))
                     prepared = PreparedFileBase64(
                         base64_data=base64.b64encode(raw_bytes).decode("ascii"),
-                        file_type=detect_file_type_from_bytes(raw_bytes),
+                        file_type=_loaded_file_type(
+                            raw_bytes=raw_bytes, declared_mime_type=prompt_document.mime_type, file_name=Path(resolved_uri.path).name
+                        ),
                     )
 
                 case ResolvedPipelexStorage() as resolved_uri:
@@ -93,7 +143,11 @@ async def prepare_prompt_document(
                         raw_bytes = await storage.load(uri=resolved_uri.storage_uri)
                         prepared = PreparedFileBase64(
                             base64_data=base64.b64encode(raw_bytes).decode("ascii"),
-                            file_type=detect_file_type_from_bytes(raw_bytes),
+                            file_type=_loaded_file_type(
+                                raw_bytes=raw_bytes,
+                                declared_mime_type=prompt_document.mime_type,
+                                file_name=_storage_file_name(storage_uri=resolved_uri.storage_uri),
+                            ),
                         )
 
                 case ResolvedBase64DataUrl() as resolved_uri:
@@ -151,14 +205,14 @@ async def prepare_prompt_document_as_base64(prompt_document: PromptDocument) -> 
         case PromptDocumentBase64():
             return PreparedFileBase64(
                 base64_data=prompt_document.base64_data,
-                file_type=prompt_document.get_file_type(),
+                file_type=_base64_file_type(prompt_document=prompt_document),
             )
 
         case PromptDocumentBinary():
             base64_data = base64.b64encode(prompt_document.raw_bytes).decode("ascii")
             return PreparedFileBase64(
                 base64_data=base64_data,
-                file_type=prompt_document.get_file_type(),
+                file_type=_base64_file_type(prompt_document=prompt_document),
             )
 
         case PromptDocumentUri():
@@ -168,14 +222,18 @@ async def prepare_prompt_document_as_base64(prompt_document: PromptDocument) -> 
                         raw_bytes = await fetch_file_from_url_httpx(url=resolved_uri.url)
                     return PreparedFileBase64(
                         base64_data=base64.b64encode(raw_bytes).decode("ascii"),
-                        file_type=detect_file_type_from_bytes(raw_bytes),
+                        file_type=_loaded_file_type(
+                            raw_bytes=raw_bytes, declared_mime_type=prompt_document.mime_type, file_name=_url_file_name(url=resolved_uri.url)
+                        ),
                     )
 
                 case ResolvedLocalPath() as resolved_uri:
                     raw_bytes = await load_binary_async(Path(resolved_uri.path))
                     return PreparedFileBase64(
                         base64_data=base64.b64encode(raw_bytes).decode("ascii"),
-                        file_type=detect_file_type_from_bytes(raw_bytes),
+                        file_type=_loaded_file_type(
+                            raw_bytes=raw_bytes, declared_mime_type=prompt_document.mime_type, file_name=Path(resolved_uri.path).name
+                        ),
                     )
 
                 case ResolvedPipelexStorage() as resolved_uri:
@@ -183,7 +241,11 @@ async def prepare_prompt_document_as_base64(prompt_document: PromptDocument) -> 
                     raw_bytes = await storage.load(uri=resolved_uri.storage_uri)
                     return PreparedFileBase64(
                         base64_data=base64.b64encode(raw_bytes).decode("ascii"),
-                        file_type=detect_file_type_from_bytes(raw_bytes),
+                        file_type=_loaded_file_type(
+                            raw_bytes=raw_bytes,
+                            declared_mime_type=prompt_document.mime_type,
+                            file_name=_storage_file_name(storage_uri=resolved_uri.storage_uri),
+                        ),
                     )
 
                 case ResolvedBase64DataUrl() as resolved_uri:

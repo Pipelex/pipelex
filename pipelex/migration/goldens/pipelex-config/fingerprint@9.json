@@ -310,6 +310,24 @@
       "required": true,
       "open_node": false
     },
+    "inference.llm.google.default_reasoning_levels": {
+      "value_type": "list[enum]",
+      "required": true,
+      "enum_members": [
+        "high",
+        "low",
+        "medium",
+        "minimal",
+        "xhigh"
+      ],
+      "default": [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ],
+      "open_node": false
+    },
     "inference.llm.google.effort_to_level_map": {
       "value_type": "dict[str, str]",
       "required": true,
@@ -319,8 +337,8 @@
         "low": "low",
         "medium": "medium",
         "high": "high",
-        "xhigh": "high",
-        "max": "high"
+        "xhigh": "xhigh",
+        "max": "xhigh"
       },
       "open_node": true
     },
@@ -399,6 +417,27 @@
       "required": true,
       "open_node": false
     },
+    "inference.llm.openai.default_reasoning_levels": {
+      "value_type": "list[enum]",
+      "required": true,
+      "enum_members": [
+        "high",
+        "low",
+        "max",
+        "medium",
+        "minimal",
+        "none",
+        "xhigh"
+      ],
+      "default": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "open_node": false
+    },
     "inference.llm.openai.effort_to_level_map": {
       "value_type": "dict[str, str]",
       "required": true,
@@ -409,7 +448,7 @@
         "medium": "medium",
         "high": "high",
         "xhigh": "xhigh",
-        "max": "xhigh"
+        "max": "max"
       },
       "open_node": true
     },

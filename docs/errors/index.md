@@ -7,7 +7,7 @@ description: "Every Pipelex error code, with its title, domain, retry verdict an
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.123.1` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.124.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -66,6 +66,15 @@ Refusals of a request's shape that name a fact no core code carries.
 | Code | Title | Domain | Retry | Status |
 |---|---|---|---|---|
 | [`pipelex.request.dependency_key_mismatch`](pipelex/request/dependency_key_mismatch.md) | A dependency is keyed by another address than its manifest declares | `input` | `no` | `422` |
+
+## pipelex.input { #pipelex-input }
+
+Refusals of a run's input that name a fact no core code carries.
+
+| Code | Title | Domain | Retry | Status |
+|---|---|---|---|---|
+| [`pipelex.input.image_dimensions_unsupported`](pipelex/input/image_dimensions_unsupported.md) | An input image's dimensions are outside what the model reads | `input` | `no` | `422` |
+| [`pipelex.input.prompt_too_large`](pipelex/input/prompt_too_large.md) | A prompt's text and images together exceed what the model takes in one request | `input` | `no` | `422` |
 
 ## pipelex.storage { #pipelex-storage }
 

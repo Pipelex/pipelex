@@ -49,7 +49,13 @@ model_id = "gpt-5.3-codex-2026-02-24"
 inputs = ["text", "images"]
 outputs = ["text", "structured"]
 costs = { input = 1.75, output = 14.0 }
-valued_constraints = { fixed_temperature = 1 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 
 # --- GPT-5.4 Series -----------------------------------------------------------
@@ -58,6 +64,13 @@ model_id = "gpt-5.4-2026-03-05"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 2.5, output = 15.0 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 
 ["gpt-5.4-pro"]
@@ -65,7 +78,11 @@ model_id = "gpt-5.4-pro-2026-03-05"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 30.0, output = 180.0 }
-valued_constraints = { fixed_temperature = 1 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 
 ["gpt-5.4-mini"]
@@ -73,6 +90,13 @@ model_id = "gpt-5.4-mini-2026-03-17"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 0.75, output = 4.5 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 
 ["gpt-5.4-nano"]
@@ -80,6 +104,13 @@ model_id = "gpt-5.4-nano-2026-03-17"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 0.2, output = 1.25 }
+valued_constraints = { reasoning_levels = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 
 # --- GPT-5.5 Series -----------------------------------------------------------
@@ -88,7 +119,13 @@ model_id = "gpt-5.5-2026-04-24"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 5.0, output = 30.0 }
-valued_constraints = { fixed_temperature = 1 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] }
 thinking_mode = "manual"
 
 # --- GPT-5.6 Series -----------------------------------------------------------
@@ -97,7 +134,14 @@ model_id = "gpt-5.6-sol-2026-07-09"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 4.0, output = 20.0 }
-valued_constraints = { fixed_temperature = 1 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] }
 thinking_mode = "manual"
 
 ["gpt-5.6-terra"]
@@ -105,7 +149,14 @@ model_id = "gpt-5.6-terra-2026-07-09"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 2.0, output = 12.0 }
-valued_constraints = { fixed_temperature = 1 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] }
 thinking_mode = "manual"
 
 ["gpt-5.6-luna"]
@@ -113,7 +164,14 @@ model_id = "gpt-5.6-luna-2026-07-09"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 0.2, output = 1.2 }
-valued_constraints = { fixed_temperature = 1 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] }
 thinking_mode = "manual"
 
 # --- GPT-6 Series -------------------------------------------------------------
@@ -122,7 +180,28 @@ model_id = "gpt-6-astra-2026-09-03"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 10.0, output = 50.0 }
-valued_constraints = { fixed_temperature = 1 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] }
+thinking_mode = "manual"
+
+["gpt-6-sol"]
+model_id = "gpt-6-sol-2026-09-22"
+inputs = ["text", "images", "pdf"]
+outputs = ["text", "structured"]
+costs = { input = 2.0, output = 10.0 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] }
 thinking_mode = "manual"
 
 ["gpt-6-luna"]
@@ -130,7 +209,14 @@ model_id = "gpt-6-luna-2026-09-22"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 0.1, output = 0.5 }
-valued_constraints = { fixed_temperature = 1 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] }
 thinking_mode = "manual"
 
 # --- GPT-6.1 Series -----------------------------------------------------------
@@ -139,7 +225,28 @@ model_id = "gpt-6.1-sol-2026-09-29"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 2.0, output = 10.0 }
-valued_constraints = { fixed_temperature = 1 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] }
+thinking_mode = "manual"
+
+["gpt-6.1-terra"]
+model_id = "gpt-6.1-terra-2026-10-26"
+inputs = ["text", "images", "pdf"]
+outputs = ["text", "structured"]
+costs = { input = 1.0, output = 5.0 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] }
 thinking_mode = "manual"
 
 ################################################################################
@@ -147,26 +254,6 @@ thinking_mode = "manual"
 ################################################################################
 
 # --- OpenAI Image Generation --------------------------------------------------
-[gpt-image-1]
-sdk = "azure_rest_img_gen"
-model_type = "img_gen"
-model_id = "gpt-image-1-2025-04-15"
-inputs = ["text", "images"]
-outputs = ["image"]
-costs = { input = 10, output = 40 }
-
-[gpt-image-1.rules]
-prompt = "positive_only"
-num_images = "gpt_image"
-aspect_ratio = "gpt_image_legacy"
-background = "available"
-inference = "gpt_image"
-safety_checker = "unavailable"
-output_format = "gpt_image_legacy"
-output_compression = "gpt_image_legacy"
-input_images = "gpt_image"
-input_fidelity = "gpt_image_legacy"
-
 [gpt-image-1-mini]
 sdk = "azure_rest_img_gen"
 model_type = "img_gen"
@@ -182,7 +269,7 @@ aspect_ratio = "gpt_image_legacy"
 background = "available"
 inference = "gpt_image"
 safety_checker = "unavailable"
-output_format = "gpt_image_legacy"
+output_format = "azure_gpt_image"
 output_compression = "gpt_image_legacy"
 input_images = "gpt_image"
 input_fidelity = "gpt_image_legacy"
@@ -202,7 +289,7 @@ aspect_ratio = "gpt_image_legacy"
 background = "available"
 inference = "gpt_image"
 safety_checker = "unavailable"
-output_format = "gpt_image_legacy"
+output_format = "azure_gpt_image"
 output_compression = "gpt_image_legacy"
 input_images = "gpt_image"
 input_fidelity = "gpt_image_legacy"
@@ -223,5 +310,46 @@ inference = "gpt_image"
 safety_checker = "unavailable"
 output_format = "unavailable"
 output_compression = "unavailable"
+input_images = "gpt_image"
+input_fidelity = "unavailable"
+
+# --- GPT Image 2.5 Series -----------------------------------------------------
+["gpt-image-2.5-sunburst"]
+sdk = "azure_rest_img_gen"
+model_type = "img_gen"
+model_id = "gpt-image-2.5-sunburst-2026-09-08"
+inputs = ["text", "images"]
+outputs = ["image"]
+costs = { input = 8, output = 30 }
+
+["gpt-image-2.5-sunburst".rules]
+prompt = "positive_only"
+num_images = "gpt_image"
+aspect_ratio = "gpt_image_2"
+background = "available"
+inference = "gpt_image"
+safety_checker = "unavailable"
+output_format = "azure_gpt_image"
+output_compression = "gpt_image_legacy"
+input_images = "gpt_image"
+input_fidelity = "unavailable"
+
+["gpt-image-2.5-flare"]
+sdk = "azure_rest_img_gen"
+model_type = "img_gen"
+model_id = "gpt-image-2.5-flare-2026-09-08"
+inputs = ["text", "images"]
+outputs = ["image"]
+costs = { input = 8, output = 30 }
+
+["gpt-image-2.5-flare".rules]
+prompt = "positive_only"
+num_images = "gpt_image"
+aspect_ratio = "gpt_image_2"
+background = "available"
+inference = "gpt_image"
+safety_checker = "unavailable"
+output_format = "azure_gpt_image"
+output_compression = "gpt_image_legacy"
 input_images = "gpt_image"
 input_fidelity = "unavailable"

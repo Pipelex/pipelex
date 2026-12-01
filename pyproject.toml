@@ -1,6 +1,6 @@
 [project]
 name = "pipelex"
-version = "0.123.1"
+version = "0.124.0"
 description = "Execute composable AI methods declared in the MTHDS open standard"
 authors = [{ name = "Evotis S.A.S.", email = "oss@pipelex.com" }]
 maintainers = [{ name = "Pipelex staff", email = "oss@pipelex.com" }]
@@ -100,7 +100,8 @@ google = [
   "cryptography>=46.0.7",
 ]
 google-genai = [
-  "google-genai",
+  "google-genai>=3.3.0",
+  "httpx2>=2.0.0",
   "instructor[google-genai]",
   "cryptography>=46.0.7",
 ]
@@ -151,7 +152,7 @@ dev = [
   "types-regex>=2024.11.6.20241221",
 ]
 typesafe = [
-  "typesafe-sdk>=0.7.0",
+  "typesafe-sdk>=0.7.5",
 ]
 
 [project.scripts]

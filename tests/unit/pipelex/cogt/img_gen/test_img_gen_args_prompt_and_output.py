@@ -226,6 +226,26 @@ class TestImgGenArgsPromptAndOutput:
 
         assert result == {"output_format": output_format.value}
 
+    @pytest.mark.parametrize("output_format", [ImageFormat.PNG, ImageFormat.JPEG])
+    def test_output_format_azure_gpt_image_passes_png_and_jpeg(self, output_format: ImageFormat) -> None:
+        result = ImgGenArgsFactory.make_args_from_output_format(
+            output_format_taxonomy=OutputFormatTaxonomy.AZURE_GPT_IMAGE,
+            output_format=output_format,
+        )
+
+        assert result == {"output_format": output_format.value}
+
+    def test_output_format_azure_gpt_image_rejects_webp(self) -> None:
+        """Azure OpenAI's image API refuses WebP, so the request is refused before it is sent."""
+        with pytest.raises(ImgGenParameterError) as exc_info:
+            ImgGenArgsFactory.make_args_from_output_format(
+                output_format_taxonomy=OutputFormatTaxonomy.AZURE_GPT_IMAGE,
+                output_format=ImageFormat.WEBP,
+            )
+
+        assert "Azure" in str(exc_info.value)
+        assert "WebP" in str(exc_info.value)
+
     @pytest.mark.asyncio
     async def test_full_fal_flux_job_builds_complete_args_dict(self) -> None:
         """A full FAL Flux rule set dispatches every topic and assembles the complete args dict."""

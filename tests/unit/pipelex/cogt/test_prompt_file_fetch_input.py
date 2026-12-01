@@ -7,12 +7,12 @@ from pytest_mock import MockerFixture
 from pipelex.cogt.document import prompt_document_utils
 from pipelex.cogt.document.prompt_document_factory import PromptDocumentFactory
 from pipelex.cogt.document.prompt_document_utils import prepare_prompt_document, prepare_prompt_document_as_base64
-from pipelex.cogt.image import prompt_image_utils
 from pipelex.cogt.image.prompt_image_factory import PromptImageFactory
 from pipelex.cogt.image.prompt_image_utils import prepare_prompt_image, prepare_prompt_image_as_base64
 from pipelex.errors.problem import ProblemView
 from pipelex.tools.misc.exceptions import RemoteFileFetchError
 from pipelex.tools.misc.file_fetch_utils import fetching_for_input
+from pipelex.tools.uri import uri_bytes
 
 # The URL of a caller's input, which no message names.
 _URL = "https://files.example.com/jane-doe-scan.png"
@@ -51,8 +51,9 @@ class TestPromptFileFetchInput:
         self, mocker: MockerFixture, prepare: Callable[..., Awaitable[object]]
     ) -> None:
         """A prompt's image or document fetched from its URL: the failure names the input, never the URL."""
-        for module in (prompt_image_utils, prompt_document_utils):
-            mocker.patch.object(module, "fetch_file_from_url_httpx", side_effect=_unreachable())
+        # An image is read through the shared URI loader, a document through its own fetch.
+        mocker.patch.object(uri_bytes, "fetch_file_and_content_type_from_url_httpx", side_effect=_unreachable())
+        mocker.patch.object(prompt_document_utils, "fetch_file_from_url_httpx", side_effect=_unreachable())
 
         with pytest.raises(RemoteFileFetchError) as exc_info:
             await prepare(input_name="scans[2]")

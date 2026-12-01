@@ -125,12 +125,20 @@ class LLMDocumentTestCases:
         ("Job Offer PDF", DocumentTestCases.PDF_FILE_PATH_2),
     ]
 
-    # DOCX document paths - limited support (Anthropic supports, Google doesn't)
-    DOCX_DOCUMENT_PATHS: ClassVar[list[tuple[str, str]]] = [  # topic, document_path
-        ("CV DOCX", DocumentTestCases.DOCX_FILE_PATH_1),
+    # Office documents, for the models whose spec declares their format: each with the format key the spec declares, a
+    # question only the document answers, and the words of which the answer must hold one
+    OFFICE_DOCUMENT_CASES: ClassVar[list[tuple[str, str, str, str, tuple[str, ...]]]] = [  # topic, path, format, question, expected
+        ("CV DOCX", DocumentTestCases.DOCX_FILE_PATH_1, "docx", "Whose CV is this? Answer with the full name.", ("thorne",)),
+        (
+            "Quarterly review PPTX",
+            DocumentTestCases.PPTX_FILE_PATH_1,
+            "pptx",
+            "By how much did revenue grow, according to this presentation?",
+            ("twelve", "12"),
+        ),
+        ("Budget XLSX", DocumentTestCases.XLSX_FILE_PATH_1, "xlsx", "List the budget lines this spreadsheet holds.", ("salar",)),
     ]
 
-    # Document URLs - using remote URLs from DocumentTestCases
     DOCUMENT_URLS: ClassVar[list[tuple[str, str]]] = [  # topic, document_url
         ("Job Offer URL", DocumentTestCases.PDF_FILE_URL_1),
     ]
@@ -366,6 +374,17 @@ class JudgmentTestCases:
     EXPECTED_IS_URGENT_PROBABILITY = 0.98
     EXPECTED_TEAM = "payments"
     EXPECTED_SEVERITY_LEVEL = 2
+
+    # An image judged with nothing in the text to give it away: only a model that read the picture can
+    # answer the tower yes and the cat no. The PNG is inside every size limit TypeSafe sets for images.
+    IMAGE_PROMPT = JudgmentPrompt(
+        text="A photo to inspect: [Image 1]",
+        images=[PromptImageUri(uri=f"{ImageTestCases.TEST_IMAGE_DIRECTORY}/eiffel_tower.png")],
+    )
+    IMAGE_QUESTIONS: ClassVar[dict[str, JudgmentQuestion]] = {
+        "shows_tower": YesNoQuestion(instructions="Does [Image 1] show the Eiffel Tower?"),
+        "shows_cat": YesNoQuestion(instructions="Does [Image 1] show a cat?"),
+    }
 
 
 class JudgmentTestCharge(StructuredContent):

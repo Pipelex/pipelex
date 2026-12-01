@@ -179,14 +179,17 @@ class OutputFormatTaxonomy(StrEnum):
     - SDXL: uses `format`, supports png/jpeg only
     - FLUX_1: uses `output_format`, supports png/jpeg only
     - FLUX_2: uses `output_format`, supports png/jpeg/webp
-    - GPT_IMAGE_LEGACY: uses `output_format`, supports png/jpeg/webp (gpt-image-1 / -1-mini / -1.5).
-      gpt-image-2 ignores `output_format` and uses `OutputFormatTaxonomy.UNAVAILABLE` instead.
+    - GPT_IMAGE_LEGACY: uses `output_format`, supports png/jpeg/webp (gpt-image-1 / -1-mini / -1.5 and
+      gpt-image-2.5 / -2.6 on OpenAI). gpt-image-2 ignores `output_format` and uses
+      `OutputFormatTaxonomy.UNAVAILABLE` instead.
+    - AZURE_GPT_IMAGE: uses `output_format`, supports png/jpeg only, as Azure OpenAI's image API refuses webp
     """
 
     SDXL = "sdxl"
     FLUX_1 = "flux_1"
     FLUX_2 = "flux_2"
     GPT_IMAGE_LEGACY = "gpt_image_legacy"
+    AZURE_GPT_IMAGE = "azure_gpt_image"
     UNAVAILABLE = "unavailable"
 
 
@@ -194,8 +197,8 @@ class OutputCompressionTaxonomy(StrEnum):
     """Taxonomy for output compression parameters.
 
     - GPT_IMAGE_LEGACY: emits `output_compression = 100` for OpenAI gpt-image-1/-1-mini/-1.5
-      (lossless for PNG, max quality for JPEG/WEBP). gpt-image-2 does not expose this param
-      and uses `UNAVAILABLE` instead — hence the `_legacy` suffix.
+      and gpt-image-2.5/-2.6 (lossless for PNG, max quality for JPEG/WEBP). gpt-image-2 does not
+      expose this param and uses `UNAVAILABLE` instead — hence the `_legacy` suffix.
     - UNAVAILABLE: model does not expose `output_compression`; the parameter is skipped
     """
 

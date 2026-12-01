@@ -186,11 +186,13 @@ model_type = "llm"
 sdk = "openai_responses"
 structure_method = "instructor/openai_responses_tools"
 
-[gpt-4o-mini]
-model_id = "gpt-4o-mini"
-inputs = ["text", "images"]
+["gpt-6-luna"]
+model_id = "gpt-6-luna"
+inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
-costs = { input = 0.15, output = 0.6 }
+costs = { input = 0.1, output = 0.5 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = ["none", "low", "medium", "high", "xhigh", "max"] }
+thinking_mode = "manual"
 
 ["gpt-5.4"]
 model_id = "gpt-5.4"
@@ -198,13 +200,13 @@ inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 2.5, output = 15.0 }
 
-[gpt-image-1]
-model_id = "gpt-image-1"
+[gpt-image-2]
+model_id = "gpt-image-2"
 sdk = "openai_img_gen"
 model_type = "img_gen"
-inputs = ["text"]
+inputs = ["text", "images"]
 outputs = ["image"]
-costs = { input = 0.04, output = 0.0 }
+costs = { input = 8, output = 30 }
 ```
 
 The `[defaults]` table applies to every model of the file, and a model table overrides any key of it.
@@ -293,15 +295,15 @@ A reasoning setting drops the temperature too on some SDKs, whatever the constra
 A model that thinks on a token budget (`thinking_mode = "manual"` on the `anthropic`, `bedrock_anthropic` and `google` SDKs) may declare the range of budgets its provider accepts, as two valued constraints, both inclusive and both optional:
 
 ```toml
-# google.toml
-["gemini-2.5-flash-lite"]
-model_id = "gemini-2.5-flash-lite"
-valued_constraints = { min_thinking_budget = 512, max_thinking_budget = 24576 }
+# bedrock.toml
+[claude-4-sonnet]
+model_id = "us.anthropic.claude-sonnet-4-20250514-v1:0"
+valued_constraints = { min_thinking_budget = 1024 }
 ```
 
-A budget resolved from a reasoning effort, or set explicitly, is held within that range, and a `max_tokens` too small to hold the minimum beside the quarter kept for the answer is refused before the call is sent. The kit's Anthropic models declare Anthropic's minimum of 1,024 tokens, and its Gemini 2.5 models declare their ranges; a model that declares neither gets its budget fitted inside `max_tokens` alone.
+A budget resolved from a reasoning effort, or set explicitly, is held within that range, and a `max_tokens` too small to hold the minimum beside the quarter kept for the answer is refused before the call is sent. The kit's Anthropic models declare Anthropic's minimum of 1,024 tokens; a model that declares neither bound gets its budget fitted inside `max_tokens` alone.
 
-On the `google` SDK, a reasoning effort of `none` is sent as a thinking budget of 0, which turns thinking off. A Gemini model that always thinks refuses that budget, so it lists the `thinking_cannot_be_disabled` constraint, and `none` on it is refused before the call is sent. The kit declares it on Gemini 2.5 Pro, Gemini 3.1 Pro and the `-latest` aliases that currently resolve to a model that always thinks:
+On the `google` SDK, a reasoning effort of `none` is sent as a thinking budget of 0, which turns thinking off. A Gemini model that always thinks refuses that budget or ignores it, so it lists the `thinking_cannot_be_disabled` constraint, and `none` on it is refused before the call is sent. The kit declares it on Gemini 3.1 Pro, Gemini 3.5 Flash-Lite, Gemini 3.8 Flash, Gemini 4 Hydrogen, Gemini 4 Neon and the `-latest` aliases, which currently resolve to models that always think:
 
 ```toml
 # google.toml
@@ -309,6 +311,18 @@ On the `google` SDK, a reasoning effort of `none` is sent as a thinking budget o
 model_id = "gemini-3.1-pro-preview"
 listed_constraints = ["thinking_cannot_be_disabled"]
 ```
+
+#### Reasoning levels
+
+A model whose provider accepts only part of the reasoning scale declares the levels it takes as the `reasoning_levels` valued constraint, a list of words of the scale `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, each at most once:
+
+```toml
+# google.toml: Gemini 4 Hydrogen refuses thinking level minimal and accepts xhigh
+["gemini-4-hydrogen"]
+valued_constraints = { reasoning_levels = ["low", "medium", "high", "xhigh"] }
+```
+
+The words are the levels sent to the provider: Gemini's thinking levels on the `google` SDK in adaptive mode, OpenAI's reasoning efforts on the OpenAI SDKs. A requested effort whose level the model does not accept is sent as the next level up that it accepts, or as its highest accepted level when none is above, and a model that declares none is held to its provider's `default_reasoning_levels` in `pipelex.toml`. A word that is not on the scale, or named twice, fails the load. The runtime's boot refuses a declaration its worker would ignore or could not send: one naming a level the model's provider has no word for, such as `max` on the `google` SDK; one on a model whose SDK's worker does not read `reasoning_levels`, such as `anthropic`, `mistral` or the Bedrock SDKs; and one on a model in a thinking mode in which its worker sends no level, which is every mode but `manual` on the OpenAI SDKs and every mode but `adaptive` on `google`. The [Reasoning Controls](../../under-the-hood/reasoning-controls.md#levels-a-model-accepts) page describes the clamping.
 
 #### Sending extra request headers per model
 
@@ -326,7 +340,7 @@ x-portkey-provider = "@openai"   # forwarded as the `x-portkey-provider` request
 Because these strings go out over the network, an extra key is accepted as a header **only if it is shaped like one — it must contain a hyphen** (`x-portkey-provider`, `anthropic-beta`, `api-version`) **and its value must be a string** (quote it in TOML). Model-spec field names never contain a hyphen, so an unknown key without one is a misspelled setting or a field that no longer exists, and it is a configuration error rather than a header: the backend fails to load and the error names the key, the model and the file. A hyphenated spelling of a real field (`max-tokens` for `max_tokens`) is rejected the same way, with the field it resembles, and so is a header-shaped key whose value is not a string (`x-foo = 3`) — it is never stringified onto the wire. This holds in every boot mode, including the credential-free one used by `pipelex validate` and dry runs — a typo must never silently drop a backend and surface later as "model not found".
 
 ```text
-Unknown key on model 'gpt-4o' for backend 'openai' from file '.pipelex/inference/backends/openai.toml':
+Unknown key on model 'gpt-6-luna' for backend 'openai' from file '.pipelex/inference/backends/openai.toml':
 'max_tokns' is not a known model-spec field, and not header-shaped. A per-model key that is not a
 model-spec field is sent to the provider as a request header and must contain a hyphen
 (e.g. 'x-portkey-provider'): fix the typo, or name the key like a header if that is what it is meant to be.
@@ -335,7 +349,7 @@ model-spec field is sent to the provider as a request header and must contain a 
 A key that clears that gate must also be *usable* as a header, so the name and the value are checked against what HTTP itself allows. A header name may contain only letters, digits and the characters ``!#$%&'*+-.^_`|~`` — so a quoted key like `"x-foo bar"` is rejected — and a header value must be printable ASCII on a single line with no leading or trailing whitespace, which rules out a line break, a control character, an accented letter, and the invisible trailing space in `x-foo = "value "`. Without this check the backend loaded happily and the HTTP client refused the request on the first call to that model, far from the file that caused it.
 
 ```text
-Unknown key on model 'gpt-4o' for backend 'openai' from file '.pipelex/inference/backends/openai.toml':
+Unknown key on model 'gpt-6-luna' for backend 'openai' from file '.pipelex/inference/backends/openai.toml':
 'x-foo bar' cannot be a header name: ' ' is not allowed in one — a header name may contain only
 letters, digits and the characters !#$%&'*+-.^_`|~.
 ```
@@ -407,7 +421,7 @@ The `default` backend only serves the models it declares: Anthropic serves Claud
 
 The routing system supports:
 
-- **Exact matches**: `"gpt-4o-mini" = "openai"`
+- **Exact matches**: `"gpt-6-luna" = "openai"`
 - **Wildcard patterns**: 
   - Prefix: `"gpt-*" = "openai"`
   - Suffix: `"*-turbo" = "openai"`
@@ -446,13 +460,14 @@ Define user-friendly names that map to model names. Aliases are defined in the d
 ```toml
 [llm.aliases]
 # Simple aliases map to a single model
-best-gpt = "gpt-5.6-sol"
+best-gpt = "gpt-6.2-astra"
+best-gemini = "gemini-4-carbon"
 
 # Default aliases (used in presets)
-default-general = "gpt-5.6-terra"
-default-premium = "gpt-5.6-sol"
-default-large-context-text = "gpt-5.6-terra"
-default-small = "gpt-5.6-luna"
+default-general = "gpt-6.1-terra"
+default-premium = "gpt-6.2-sol"
+default-large-context-text = "gpt-6.1-terra"
+default-small = "gpt-6-luna"
 ```
 
 When using aliases in `.mthds` files or other configurations, prefix them with `@`:
@@ -468,7 +483,7 @@ Presets combine model selection with optimized parameters for specific tasks. De
 
 ```toml
 [llm.presets]
-# Every model this deck resolves to fixes its temperature at 1, so every preset
+# Every model the presets resolve to fixes its temperature at 1, so every preset
 # declares that value rather than one the worker would override.
 writing-factual = { model = "@default-premium", temperature = 1 }
 writing-creative = { model = "@default-premium", temperature = 1 }
@@ -513,14 +528,17 @@ model = "@default-text-from-pdf"      # Uses alias for basic PDF text extraction
 
 ### Image Generation Presets
 
-Image generation presets combine model selection with generation parameters. Defined in `.pipelex/inference/deck/2_img_gen_deck.toml`:
+Image generation presets combine model selection with generation parameters. Defined in `.pipelex/inference/deck/2_img_gen_deck.toml`, they go through aliases that name what the caller wants: `default-general` and `default-premium` for detailed work (GPT Image 2.6 Sunburst, the presets setting the quality apart), `default-fast` for fast iteration (GPT Image 2.6 Flare), `default-editing` for work from input images (GPT Image 2.6 Sunburst), and `default-small` for the cheapest images, since it spends the fewest image tokens (GPT Image 2.5 Flare):
 
 ```toml
 [img_gen.presets]
 # General purpose image generation
 gen-image = { model = "@default-general", quality = "medium" }
-gen-image-fast = { model = "@default-small", quality = "low" }
+gen-image-fast = { model = "@default-fast", quality = "low" }
 gen-image-high-quality = { model = "@default-premium", quality = "high" }
+
+# Editing from input images
+edit-image = { model = "@default-editing", quality = "medium" }
 ```
 
 When using image generation presets in `.mthds` files, prefix them with `$`:
@@ -529,6 +547,7 @@ When using image generation presets in `.mthds` files, prefix them with `$`:
 model = "$gen-image"              # Uses default image generation preset
 model = "$gen-image-fast"         # Uses fast image generation preset
 model = "$gen-image-high-quality" # Uses high quality image generation preset
+model = "$edit-image"             # Uses the image editing preset
 ```
 
 ### Search Presets
@@ -642,7 +661,7 @@ for_object = "@my-custom-alias"
 # Add custom waterfalls - lists of models tried in order
 [llm.waterfalls]
 premium-llm = ["claude-4.5-opus", "gemini-3.1-pro", "gpt-5.4"]
-small-llm = ["gemini-2.5-flash-lite", "gpt-4o-mini", "claude-3-haiku"]
+small-llm = ["gemini-3.5-flash-lite", "gpt-4o-mini", "claude-3-haiku"]
 ```
 
 **For Extract** (`.pipelex/inference/deck/x_custom_extract_deck.toml`):
@@ -656,7 +675,7 @@ When using waterfalls in `.mthds` files, prefix them with `~`:
 
 ```toml
 model = "~premium-llm"    # Will try claude-4.5-opus, then gemini-3.1-pro, then gpt-5.4
-model = "~small-llm"      # Will try gemini-2.5-flash-lite, then gpt-4o-mini, etc.
+model = "~small-llm"      # Will try gemini-3.5-flash-lite, then gpt-4o-mini, etc.
 ```
 
 ### Adding New Backends

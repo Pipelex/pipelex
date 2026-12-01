@@ -60,10 +60,15 @@ PipeImgGen uses the unified inference backend system to manage image generation 
 
 Common image generation model handles:
 
-- `default-general`: General-purpose image generation model (alias for gpt-image-2)
-- `default-premium`: Premium image generation model (alias for gpt-image-2)
-- `default-small`: Small, fast image generation model (alias for gpt-image-1-mini)
-- `best-gpt`: Best OpenAI image generation model (alias for gpt-image-2)
+- `default-general`: General-purpose image generation model (alias for gpt-image-2.6-sunburst)
+- `default-premium`: Premium image generation model (alias for gpt-image-2.6-sunburst; its presets ask for a higher quality)
+- `default-fast`: Fast image generation model, for quick iteration (alias for gpt-image-2.6-flare)
+- `default-editing`: Image model for work from input images, used by the `edit-image` preset (alias for gpt-image-2.6-sunburst)
+- `default-small`: The cheapest images, since it spends the fewest image tokens (alias for gpt-image-2.5-flare)
+- `best-gpt`: Best OpenAI image generation model (alias for gpt-image-2.6-sunburst)
+- `best-gemini`: Best Google image generation model, which needs a Google key (alias for nano-banana-2.1)
+
+The GPT Image 2.5 and 2.6 models take a transparent background, an output format and a compression level, but no input fidelity.
 
 Image generation presets are defined in your model deck configuration and can include parameters like `quality`, `guidance_scale`, and `safety_tolerance`.
 
@@ -77,14 +82,14 @@ A prompt or an input image a model's safety filter blocks fails the pipe with th
 | `description`           | string          | A description of the image generation operation.                                                                           | Yes      |
 | `inputs`                | dictionary      | The input concept(s) for the image generation operation, as a dictionary mapping input names to concept codes. Required when the prompt references variables. | No       |
 | `output`                | string          | The output concept produced by the image generation operation. Use bracket notation for multiple images: `"Image[3]"` generates exactly 3 images.                                                | Yes      |
-| `model`           | string          | The choice of image generation model name, setting, or preset to use (e.g., `"gpt-image-1"`). Defaults to the model specified in the global config.    | No       |
+| `model`           | string          | The choice of image generation model name, setting, or preset to use (e.g., `"gpt-image-2"`). Defaults to the model specified in the global config.    | No       |
 | `prompt`                | string          | The image generation prompt. Can be a static string or reference input variables using `$` prefix (e.g., `"$description"` or `"A sketch of: $subject"`). | Yes      |
 | `negative_prompt`       | string          | Optional negative prompt when supported by the selected model or provider.                                                    | No       |
 | `aspect_ratio`          | string          | The desired aspect ratio of the image. Valid values: `"square"`, `"landscape_4_3"`, `"landscape_3_2"`, `"landscape_16_9"`, `"landscape_21_9"`, `"landscape_4_1"`, `"landscape_8_1"`, `"portrait_3_4"`, `"portrait_2_3"`, `"portrait_9_16"`, `"portrait_9_21"`, `"portrait_1_4"`, `"portrait_1_8"`. The banner ratios (`landscape_4_1`, `landscape_8_1`, `portrait_1_4`, `portrait_1_8`) are only supported by Gemini 3.1 image models.                                                              | No       |
 | `size`                  | string          | Portable size intent: either a **size tier** (`"1k"`, `"2k"`, `"4k"`) or an **exact pixel size** like `"2048x1152"`. A tier composes with `aspect_ratio`; an exact size implies its own ratio, so setting both an exact `size` and `aspect_ratio` is a validation error. When unset, the model's provider default applies. See [Image size and portability](#image-size-and-portability). | No       |
 | `seed`                  | integer or "auto" | A seed for the random number generator to ensure reproducibility. `"auto"` uses a random seed.                                | No       |
 | `background`            | string          | Optional background setting when supported by the selected provider.                                                          | No       |
-| `output_format`         | string          | Optional output image format when supported by the selected provider.                                                         | No       |
+| `output_format`         | string          | Optional output image format when supported by the selected provider. Azure OpenAI's GPT Image models take png and jpeg only. | No       |
 | `is_raw`                | boolean         | Request a raw generation mode when supported by the selected provider.                                                        | No       |
 
 ### Image size and portability
@@ -92,7 +97,15 @@ A prompt or an input image a model's safety filter blocks fails the pipe with th
 The `size` parameter carries a size intent that stays portable when you switch the pipe's `model` between providers. It accepts two forms:
 
 - **A size tier** (`"1k"`, `"2k"`, `"4k"`): "produce this pixel class at my chosen `aspect_ratio`". A tier promises a pixel *class*, not identical dimensions across providers — `size = "2k"` at 16:9 yields 2752×1536 on `nano-banana-2` (Google's published grid) and 3072×1728 on `gpt-image-2` (computed from OpenAI's constraints). Both are 2K-class images; that is the abstraction. The `"0.5k"` tier token is reserved and currently rejected by every model.
-- **An exact pixel size** (`"2048x1152"`): "produce exactly these pixels". Deterministic everywhere it runs. Because an exact size implies its own ratio, combining it with `aspect_ratio` is a blueprint validation error. On tier-grid models (Gemini), an exact size runs only if it exactly matches a cell of the model's published grid — a near-miss is a validation error suggesting the nearest valid cells, never a silent snap.
+- **An exact pixel size** (`"2048x1152"`): "produce exactly these pixels". Deterministic everywhere it runs. Because an exact size implies its own ratio, combining it with `aspect_ratio` is a blueprint validation error. On tier-grid models (Gemini), an exact size runs only if it exactly matches a cell of the model's grid, which is Google's published one except for the banner ratios, whose cells are the sizes Gemini returns, given below — a near-miss is a validation error suggesting the nearest valid cells, never a silent snap.
+
+On Gemini, the width and height a generated image carries are the image's own, read from the file Gemini returned, so they are true even where its image departs from its published grid, as it does for the banner ratios, and those returned sizes are the cells an exact size names to get them:
+
+| Size | 1:4 | 4:1 | 1:8 | 8:1 |
+|------|-----|-----|-----|-----|
+| 1K | 512×2064 | 2064×512 | 352×2928 | 2928×352 |
+| 2K | 1024×4128 | 4128×1024 | 704×5856 | 5856×704 |
+| 4K | 2048×8256 | 8256×2048 | 1408×11712 | 11712×1408 |
 
 When `size` is unset, no size intent is sent: Gemini-routed jobs omit the `image_size` parameter entirely, and OpenAI models fall back to their fixed 1K-class preset for the chosen aspect ratio. Either way you stay at the provider's default resolution and cost — Pipelex never silently upgrades.
 
@@ -103,9 +116,10 @@ Per-model support:
 | `nano-banana` (Gemini 2.5 Flash Image) | `1k` | matching grid cells only |
 | `nano-banana-pro` (Gemini 3 Pro Image) | `1k`, `2k`, `4k` | matching grid cells only |
 | `nano-banana-2` (Gemini 3.1 Flash Image) | `1k`, `2k`, `4k` (all ratios incl. banners) | matching grid cells only |
+| `nano-banana-2.1` (Gemini Nano Banana 2.1) | `1k`, `2k`, `4k` (all ratios incl. banners) | matching grid cells only |
 | `nano-banana-2-lite` (Gemini 3.1 Flash Lite) | `1k` | matching grid cells only |
-| `gpt-image-2` | `1k`, `2k` | arbitrary within OpenAI's constraints (multiples of 16, ≤ 3:1 ratio, 0.65–8.29 MP) |
-| `gpt-image-1` / `-1-mini` / `-1.5` (legacy) | `1k` | the fixed OpenAI sizes only |
+| `gpt-image-2`, `gpt-image-2.5-sunburst` / `-flare`, `gpt-image-2.6-sunburst` / `-flare` | `1k`, `2k` | arbitrary within OpenAI's constraints (multiples of 16, ≤ 3:1 ratio, 0.65–8.29 MP) |
+| `gpt-image-1-mini` / `-1.5` (legacy, Azure OpenAI only) | `1k` | the fixed OpenAI sizes only |
 | Flux / Flux 1.1 Ultra / SDXL / Qwen | `1k` (no-op) | not supported |
 
 An unsatisfiable request is a **hard validation error**, never a warn-and-ignore: it fails at blueprint-load time when the pipe's `model` resolves to a concrete model with rules, or at runtime before any API call when the choice is a preset or alias resolved later. Worked examples of switching `model` on an otherwise unchanged pipe:

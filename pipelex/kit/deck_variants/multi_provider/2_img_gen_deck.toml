@@ -36,7 +36,9 @@ best-gemini = "nano-banana-2"
 
 default-general = "nano-banana"
 default-premium = "nano-banana-2"
-default-small = "gpt-image-1-mini"
+default-fast = "nano-banana-2-lite"
+default-editing = "nano-banana-pro"
+default-small = "gpt-image-2.5-flare"
 
 ####################################################################################################
 # Image Generation Presets
@@ -46,12 +48,15 @@ default-small = "gpt-image-1-mini"
 
 # General purpose
 gen-image = { model = "@default-general", quality = "medium", description = "Standard image generation" }
-gen-image-fast = { model = "@default-small", quality = "low", description = "Fast image generation with lower quality" }
+gen-image-fast = { model = "@default-fast", quality = "low", description = "Fast image generation with lower quality" }
 gen-image-high-quality = { model = "@default-premium", quality = "high", description = "High-quality image generation" }
+
+# Editing
+edit-image = { model = "@default-editing", quality = "medium", description = "Image editing from input images" }
 
 # Testing
 gen-image-testing = { model = "@default-small", quality = "low", description = "Testing preset for image generation" }
-gen-image-testing-img2img = { model = "nano-banana-pro", description = "Testing preset for image-to-image" }
+gen-image-testing-img2img = { model = "@default-editing", description = "Testing preset for image-to-image" }
 synthesize-photo = { model = "@default-small", quality = "low", description = "Synthesize realistic photos for testing" }
 synthesize-ui = { model = "nano-banana-pro", description = "Synthesize UI screenshots for testing" }
 synthesize-chart = { model = "nano-banana-pro", description = "Synthesize charts and graphs for testing" }

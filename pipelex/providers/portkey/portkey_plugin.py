@@ -1,13 +1,18 @@
 from pipelex.cogt.inference.inference_worker_abstract import InferenceWorkerAbstract
 from pipelex.cogt.llm.llm_job_components import LLMJobParams
+from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.backend import InferenceBackend
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.plugins.contract import PLUGIN_API_VERSION
-from pipelex.plugins.inference_backend_registry import InferenceFamily
+from pipelex.plugins.inference_backend_registry import InferenceFamily, ReasoningLevelVocabulary
 from pipelex.plugins.model_handle import ModelHandle
 from pipelex.plugins.registrar import PluginRegistrar
 from pipelex.plugins.sdk_client_registry import SdkClientRegistry
+from pipelex.providers.openai.openai_config import OPENAI_REASONING_LEVELS
 from pipelex.reporting.reporting_protocol import ReportingProtocol
+
+# The OpenAI workers send a manual model an effort, which its `reasoning_levels` may hold to part of OpenAI's
+_OPENAI_REASONING_VOCABULARY = ReasoningLevelVocabulary(levels=OPENAI_REASONING_LEVELS, thinking_mode=ThinkingMode.MANUAL)
 
 
 def _make_portkey_completions_worker(
@@ -80,10 +85,12 @@ class PortkeyPlugin:
             sdk="portkey_completions",
             make_worker=_make_portkey_completions_worker,
             check_llm_request=_check_portkey_completions_request,
+            reasoning_levels=_OPENAI_REASONING_VOCABULARY,
         )
         registrar.add_inference_backend(
             family=InferenceFamily.LLM,
             sdk="portkey_responses",
             make_worker=_make_portkey_responses_worker,
             check_llm_request=_check_portkey_responses_request,
+            reasoning_levels=_OPENAI_REASONING_VOCABULARY,
         )

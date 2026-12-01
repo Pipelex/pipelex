@@ -6,7 +6,7 @@ PipeValidationError at static-validation time (i.e. as soon as the
 blueprint is converted to a pipe — before any inference runs).
 
 These tests use a routing-override fixture to ensure model handles
-resolve to backends with up-to-date rules (the openai backend), not to
+resolve to backends with up-to-date rules (the azure_openai backend, which still serves a legacy GPT image model), not to
 backends whose rules predate the current taxonomy enums.
 """
 
@@ -36,13 +36,13 @@ from pipelex.tools.misc.toml_utils import load_toml_with_tomlkit, save_toml_to_p
 
 
 @pytest.fixture(scope="class")
-def pipelex_routed_to_openai() -> Iterator[None]:
-    """Reload Pipelex with routing forced to the openai backend so img-gen rules
-    come from the openai TOML (current taxonomies) rather than the gateway one.
+def pipelex_routed_to_azure_openai() -> Iterator[None]:
+    """Reload Pipelex with routing forced to the azure_openai backend so img-gen rules
+    come from the azure_openai TOML (current taxonomies) rather than the gateway one.
     """
     Pipelex.teardown_if_needed()
 
-    routing_profile_name = "all_openai"
+    routing_profile_name = "all_azure_openai"
     routing_monkeypatch = MonkeyPatch()
     routing_profiles_path = Path(config_manager.routing_profiles_file_path)
     routing_profiles_doc = load_toml_with_tomlkit(str(routing_profiles_path))
@@ -57,7 +57,7 @@ def pipelex_routed_to_openai() -> Iterator[None]:
         return [routing_override_path]
 
     routing_monkeypatch.setattr(type(config_manager), "routing_profiles_file_paths", pinned_routing_profile_paths)
-    get_console().print("[cyan]Routing to backend:[/cyan] openai (for blueprint-validation test)")
+    get_console().print("[cyan]Routing to backend:[/cyan] azure_openai (for blueprint-validation test)")
 
     try:
         integration_mode = IntegrationMode.CI if runtime_manager.is_ci_testing else IntegrationMode.PYTEST
@@ -74,7 +74,7 @@ def pipelex_routed_to_openai() -> Iterator[None]:
     shutil.rmtree(routing_override_dir, ignore_errors=True)
 
 
-@pytest.mark.usefixtures("pipelex_routed_to_openai")
+@pytest.mark.usefixtures("pipelex_routed_to_azure_openai")
 class TestPipeImgGenBlueprintValidation:
     """End-to-blueprint-load validation of PipeImgGen parameters against model rules."""
 
@@ -82,15 +82,15 @@ class TestPipeImgGenBlueprintValidation:
         self,
         load_empty_library: Callable[[], str],
     ) -> None:
-        """gpt-image-1 doesn't support landscape_4_3 — building the pipe must raise PipeValidationError."""
+        """gpt-image-1-mini doesn't support landscape_4_3 — building the pipe must raise PipeValidationError."""
         load_empty_library()
-        spec = get_model_deck().get_optional_inference_model(model_handle="gpt-image-1", model_type=ModelType.IMG_GEN)
+        spec = get_model_deck().get_optional_inference_model(model_handle="gpt-image-1-mini", model_type=ModelType.IMG_GEN)
         if spec is None or spec.rules is None:
-            pytest.skip("gpt-image-1 not available in current deck routing")
+            pytest.skip("gpt-image-1-mini not available in current deck routing")
 
         blueprint = PipeImgGenBlueprint(
             description="Bad config: legacy model + landscape_4_3",
-            model="gpt-image-1",
+            model="gpt-image-1-mini",
             output=NativeConceptCode.IMAGE,
             prompt="A test prompt",
             aspect_ratio=AspectRatio.LANDSCAPE_4_3,
@@ -104,7 +104,7 @@ class TestPipeImgGenBlueprintValidation:
             )
 
         msg = str(exc_info.value)
-        assert "gpt-image-1" in msg
+        assert "gpt-image-1-mini" in msg
         assert "landscape_4_3" in msg.lower()
 
     def test_legacy_model_with_supported_aspect_ratio_succeeds(
@@ -113,13 +113,13 @@ class TestPipeImgGenBlueprintValidation:
     ) -> None:
         """Same model with a supported aspect ratio (square) must build cleanly."""
         load_empty_library()
-        spec = get_model_deck().get_optional_inference_model(model_handle="gpt-image-1", model_type=ModelType.IMG_GEN)
+        spec = get_model_deck().get_optional_inference_model(model_handle="gpt-image-1-mini", model_type=ModelType.IMG_GEN)
         if spec is None or spec.rules is None:
-            pytest.skip("gpt-image-1 not available in current deck routing")
+            pytest.skip("gpt-image-1-mini not available in current deck routing")
 
         blueprint = PipeImgGenBlueprint(
             description="Good config: legacy model + square",
-            model="gpt-image-1",
+            model="gpt-image-1-mini",
             output=NativeConceptCode.IMAGE,
             prompt="A test prompt",
             aspect_ratio=AspectRatio.SQUARE,
@@ -167,13 +167,13 @@ class TestPipeImgGenBlueprintValidation:
     ) -> None:
         """If the blueprint defers all params to deck defaults, no early validation should fire."""
         load_empty_library()
-        spec = get_model_deck().get_optional_inference_model(model_handle="gpt-image-1", model_type=ModelType.IMG_GEN)
+        spec = get_model_deck().get_optional_inference_model(model_handle="gpt-image-1-mini", model_type=ModelType.IMG_GEN)
         if spec is None or spec.rules is None:
-            pytest.skip("gpt-image-1 not available in current deck routing")
+            pytest.skip("gpt-image-1-mini not available in current deck routing")
 
         blueprint = PipeImgGenBlueprint(
             description="Defers all params to deck defaults",
-            model="gpt-image-1",
+            model="gpt-image-1-mini",
             output=NativeConceptCode.IMAGE,
             prompt="A test prompt",
         )

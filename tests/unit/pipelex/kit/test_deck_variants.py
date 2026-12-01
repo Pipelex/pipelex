@@ -68,8 +68,7 @@ PermittedDrops = Mapping[VocabularyKey, frozenset[str]]
 # A variant absent from this mapping is held to strict equality.
 PERMITTED_DROPS_BY_VARIANT: dict[str, PermittedDrops] = {
     "multi_provider": {
-        ("llm", "aliases"): frozenset({"best-claude", "best-gemini", "best-mistral"}),
-        ("img_gen", "aliases"): frozenset({"best-gemini"}),
+        ("llm", "aliases"): frozenset({"best-claude", "best-mistral"}),
     },
 }
 

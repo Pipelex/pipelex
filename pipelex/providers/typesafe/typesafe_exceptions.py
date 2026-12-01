@@ -40,3 +40,27 @@ class TypesafeQuestionUnsupportedError(TypesafeError):
     """
 
     error_code = ErrorCodeSet(default=CoreCode.MODEL_CAPABILITY_UNSUPPORTED, others=(CoreCode.RUNTIME_UNEXPECTED,))
+
+
+class TypesafeImageUnsupportedError(TypesafeError):
+    """A judgment image this backend will not send: a format, a size or a weight past what TypeSafe Jev reads.
+
+    Jev reads still PNG and JPEG images between fixed pixel and byte limits, and the API refuses anything else
+    with a bare ``400`` or ``413`` that names no image. The image is the caller's file and changes from run to
+    run, so each refusal is an input error, raised before any request with the limit it broke: a format it does
+    not read is ``input.file_type_unsupported``, a file that does not decode ``input.file_unreadable``, an image
+    whose sides lie outside the pixels it reads ``pipelex.input.image_dimensions_unsupported``, one past the bytes
+    Jev reads per image ``input.too_large``, and images that each fit but together, with the text and the questions,
+    pass the bytes of one request ``pipelex.input.prompt_too_large``, which blames no single input. The raise site
+    chooses.
+    """
+
+    error_code = ErrorCodeSet(
+        default=CoreCode.INPUT_TOO_LARGE,
+        others=(
+            CoreCode.INPUT_FILE_TYPE_UNSUPPORTED,
+            CoreCode.INPUT_FILE_UNREADABLE,
+            PipelexErrorCode.INPUT_IMAGE_DIMENSIONS_UNSUPPORTED,
+            PipelexErrorCode.INPUT_PROMPT_TOO_LARGE,
+        ),
+    )

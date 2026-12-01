@@ -48,11 +48,11 @@ all = ["anthropic", "openai", "google", ...]
 
 [collections.llm]
 anthropic = ["claude-3-haiku", "claude-4-opus", "claude-4.5-sonnet", ...]
-openai = ["gpt-4o-mini", "gpt-4o", "gpt-5", ...]
-google = ["gemini-2.5-flash", "gemini-2.5-pro", ...]
+openai = ["gpt-5.6-luna", "gpt-6-luna", "gpt-6.1-terra", ...]
+google = ["gemini-3.8-flash", "gemini-4-hydrogen", ...]
 
 [collections.img_gen]
-openai = ["gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5"]
+openai = ["gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.6-sunburst", ...]
 fal = ["flux-pro", "flux-2", "flux-2-pro"]
 
 [collections.extract]
@@ -66,8 +66,8 @@ from_image = ["docling-extract-text", "mistral-ocr", "deepseek-ocr", ...]
 [profiles.dev]
 description = "Quick dev testing with fast and cheap models"
 backends = ["anthropic", "openai", "google", "mistral", "linkup", "internal"]
-llm_models = ["claude-4.5-haiku", "gpt-4o-mini", "gemini-2.5-flash-lite"]
-img_gen_models = ["gpt-image-1-mini"]
+llm_models = ["claude-4.5-haiku", "gpt-6-luna", "gemini-3.5-flash-lite"]
+img_gen_models = ["gpt-image-2.5-flare"]
 extract_models = ["@from_pdf"]
 
 [profiles.full]
@@ -103,7 +103,7 @@ llm_models = ["claude-4.5-*"]
 llm_models = ["gpt-*", "!*-codex", "!*-codex-*"]
 
 # Combine collection reference with specific models
-llm_models = ["@anthropic", "gpt-4o-mini", "gemini-2.5-flash"]
+llm_models = ["@anthropic", "gpt-4o-mini", "gemini-3.5-flash-lite"]
 
 # Use all models from the openai backend
 llm_models = ["openai:*"]
@@ -123,8 +123,8 @@ Quick development testing with fast, cheap models from key providers.
 ```toml
 [profiles.dev]
 backends = ["anthropic", "openai", "google", "mistral", "linkup", "internal"]
-llm_models = ["claude-4.5-haiku", "gpt-4o-mini", "gemini-2.5-flash-lite"]
-img_gen_models = ["gpt-image-1-mini"]
+llm_models = ["claude-4.5-haiku", "gpt-6-luna", "gemini-3.5-flash-lite"]
+img_gen_models = ["gpt-image-2.5-flare"]
 extract_models = ["@from_pdf"]
 ```
 
@@ -147,8 +147,8 @@ One model per backend for coverage testing.
 ```toml
 [profiles.coverage]
 backends = ["anthropic", "openai", "google", "mistral", "internal"]
-llm_models = ["claude-4.5-haiku", "gpt-4o-mini", "gemini-2.5-flash-lite", "mistral-large"]
-img_gen_models = ["gpt-image-1", "nano-banana"]
+llm_models = ["claude-4.5-haiku", "gpt-6-luna", "gemini-3.5-flash-lite", "mistral-large"]
+img_gen_models = ["gpt-image-2.5-flare", "nano-banana"]
 extract_models = ["pypdfium2-extract-pdf"]
 ```
 
@@ -168,8 +168,8 @@ Test select models across all backends.
 ```toml
 [profiles.all_backends]
 backends = ["@all"]
-llm_models = ["claude-4.5-haiku", "gpt-4o-mini", "gemini-2.5-flash-lite"]
-img_gen_models = ["gpt-image-1-mini"]
+llm_models = ["claude-4.5-haiku", "gpt-6-luna", "gemini-3.5-flash-lite"]
+img_gen_models = ["gpt-image-2.5-flare"]
 extract_models = ["@from_pdf"]
 ```
 
@@ -209,8 +209,8 @@ from tests.integration.pipelex.fixtures.model_combo import ModelCombo
 
 LLM_COMBOS: list[ModelCombo] = [
     ModelCombo("claude-4.5-haiku", "anthropic"),
-    ModelCombo("gemini-2.5-flash-lite", "google"),
-    ModelCombo("gpt-4o-mini", "openai"),
+    ModelCombo("gemini-3.5-flash-lite", "google"),
+    ModelCombo("gpt-6-luna", "openai"),
 ]
 
 IMG_GEN_COMBOS: list[ModelCombo] = [...]
@@ -248,7 +248,7 @@ pipelex-dev preprocess-test-models --generate-fixtures --profile dev --quiet
     [profiles.my_profile]
     description = "My custom profile for X testing"
     backends = ["anthropic", "openai"]
-    llm_models = ["claude-4.5-*", "gpt-4o-mini"]
+    llm_models = ["claude-4.5-*", "gpt-6-luna"]
     img_gen_models = []
     extract_models = []
     ```
@@ -298,7 +298,7 @@ This is useful for:
 [profiles.my_local]
 description = "My local testing profile"
 backends = ["anthropic", "openai"]
-llm_models = ["claude-4.5-sonnet", "gpt-4o"]
+llm_models = ["claude-4.5-sonnet", "gpt-6.1-sol"]
 img_gen_models = []
 extract_models = []
 
@@ -308,7 +308,7 @@ llm_models = ["claude-4.5-opus"]  # I prefer testing with opus locally
 
 # Extend a collection
 [collections.llm]
-my_favorites = ["claude-4.5-sonnet", "gpt-4o", "gemini-2.5-pro"]
+my_favorites = ["claude-4.5-sonnet", "gpt-4o", "gemini-4-hydrogen"]
 ```
 
 After creating or modifying your override file, regenerate fixtures:

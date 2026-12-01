@@ -4,13 +4,16 @@ from pathlib import Path
 
 import httpx
 import pytest
+from mthds.protocol.problem.registry import CoreCode
 from pytest_mock import MockerFixture
 
 from pipelex.tools.misc.exceptions import RemoteFileTooLargeError
 from pipelex.tools.misc.file_fetch_utils import fetch_file_and_content_type_from_url_httpx
 from pipelex.tools.storage.exceptions import StorageNotConfiguredError
-from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, StorageProviderAbstract, StoredData
+from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
+from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, CappedStoredData, StorageProviderAbstract, StoredData
 from pipelex.tools.uri import uri_bytes
+from pipelex.tools.uri.exceptions import UriContentTooLargeError
 from pipelex.tools.uri.uri_bytes import UriBytes, load_bytes_and_mime_type_from_any_uri, load_bytes_from_any_uri
 from tests.unit.pipelex.tools.misc.served_response import served_response
 
@@ -128,3 +131,94 @@ class TestLoadBytesAndMimeTypeFromAnyUri:
 
         assert exc_info.value.limit == len(CSS_BYTES) - 1
         assert exc_info.value.size == len(CSS_BYTES)
+
+    @pytest.mark.parametrize(
+        "uri_kind",
+        [
+            pytest.param("local", id="local"),
+            pytest.param("data_url", id="data_url"),
+        ],
+    )
+    async def test_a_caller_s_cap_refuses_a_local_file_or_a_data_url_by_its_size_unread(
+        self, mocker: MockerFixture, tmp_path: Path, uri_kind: str
+    ) -> None:
+        """A local file and a data URL past the cap are sized and refused, their bytes never read."""
+        reader = mocker.spy(uri_bytes, "load_binary_async")
+        decoder = mocker.spy(uri_bytes.base64, "b64decode")
+        uri: str
+        match uri_kind:
+            case "local":
+                stylesheet_path = tmp_path / "theme.css"
+                stylesheet_path.write_bytes(CSS_BYTES)
+                uri = str(stylesheet_path)
+            case _:
+                uri = _data_url(declared_type="text/css", body=CSS_BYTES)
+
+        with pytest.raises(UriContentTooLargeError) as exc_info:
+            await load_bytes_and_mime_type_from_any_uri(uri, max_bytes=len(CSS_BYTES) - 1, input_name="theme")
+
+        assert exc_info.value.resolve_error_code() == CoreCode.INPUT_TOO_LARGE
+        assert exc_info.value.problem_params() == {"input": "theme", "limit": len(CSS_BYTES) - 1, "size": len(CSS_BYTES)}
+        reader.assert_not_called()
+        decoder.assert_not_called()
+
+    async def test_a_caller_s_cap_reaches_the_storage_provider(self, mocker: MockerFixture) -> None:
+        """A stored object is read under the cap by its provider, which refuses one past it as far as it can unread."""
+        storage_provider = InMemoryStorageProvider({"scope/assets/theme.css": CSS_BYTES})
+        whole_read = mocker.spy(InMemoryStorageProvider, "_load_with_metadata")
+
+        with pytest.raises(UriContentTooLargeError) as exc_info:
+            await load_bytes_and_mime_type_from_any_uri(
+                f"{PIPELEX_STORAGE_SCHEME}scope/assets/theme.css", storage_provider=storage_provider, max_bytes=len(CSS_BYTES) - 1, input_name="theme"
+            )
+
+        assert exc_info.value.problem_params() == {"input": "theme", "limit": len(CSS_BYTES) - 1, "size": len(CSS_BYTES)}
+        whole_read.assert_not_called()
+
+    async def test_a_stored_object_whose_read_stopped_at_the_cap_is_refused_as_past_it(self, mocker: MockerFixture) -> None:
+        """When the provider only read to one byte past the cap, the refusal says the object is past it, not its size."""
+        storage_provider = mocker.MagicMock(spec=StorageProviderAbstract)
+        storage_provider.load_with_metadata_capped = mocker.AsyncMock(
+            return_value=CappedStoredData(stored=None, size=len(CSS_BYTES), is_size_exact=False)
+        )
+
+        with pytest.raises(UriContentTooLargeError, match=f"is more than {len(CSS_BYTES) - 1:,} bytes"):
+            await load_bytes_and_mime_type_from_any_uri(
+                f"{PIPELEX_STORAGE_SCHEME}scope/assets/theme.css", storage_provider=storage_provider, max_bytes=len(CSS_BYTES) - 1, input_name="theme"
+            )
+
+    @pytest.mark.parametrize(
+        ("body_length", "padding"),
+        [
+            pytest.param(18, 0, id="no_padding"),
+            pytest.param(20, 1, id="one_pad"),
+            pytest.param(19, 2, id="two_pads"),
+        ],
+    )
+    async def test_a_data_url_at_its_exact_size_is_read(self, body_length: int, padding: int) -> None:
+        """The cap reads a data URL's decoded length exactly, padding included, so a file at the cap is never refused."""
+        body = CSS_BYTES[:body_length]
+        data_url = _data_url(declared_type="text/css", body=body)
+        assert data_url.count("=") == padding
+
+        loaded = await load_bytes_and_mime_type_from_any_uri(data_url, max_bytes=len(body))
+
+        assert loaded.data == body
+
+    async def test_a_wrapped_data_url_is_sized_by_what_it_decodes_to(self) -> None:
+        """Line breaks in wrapped base64 are not data: a file at the cap is read, not refused for its wrapping."""
+        body = b"\x00" * 600
+        encoded = base64.b64encode(body).decode("ascii")
+        wrapped = "\n".join(encoded[index : index + 76] for index in range(0, len(encoded), 76))
+
+        loaded = await load_bytes_and_mime_type_from_any_uri(f"data:application/octet-stream;base64,{wrapped}", max_bytes=len(body))
+
+        assert loaded.data == body
+
+    async def test_a_refused_url_fetch_names_the_input(self, mocker: MockerFixture) -> None:
+        _serve_from(mocker=mocker, response=served_response(content=CSS_BYTES, headers={"Content-Type": "text/css"}))
+
+        with pytest.raises(RemoteFileTooLargeError) as exc_info:
+            await load_bytes_from_any_uri(STYLESHEET_URL, max_bytes=len(CSS_BYTES) - 1, input_name="theme")
+
+        assert exc_info.value.input_name == "theme"

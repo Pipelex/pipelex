@@ -30,33 +30,6 @@ thinking_mode = "manual"
 # LANGUAGE MODELS
 ################################################################################
 
-# --- Gemini 2.5 Series ----------------------------------------
-["gemini-2.5-pro"]
-model_id = "gemini-2.5-pro"
-inputs = ["text", "images", "pdf"]
-outputs = ["text", "structured"]
-max_prompt_images = 3000
-costs = { input = 1.25, output = 10.0 }
-valued_constraints = { min_thinking_budget = 128, max_thinking_budget = 32768 }
-# Gemini refuses a thinking budget of 0 for this model
-listed_constraints = ["thinking_cannot_be_disabled"]
-
-["gemini-2.5-flash"]
-model_id = "gemini-2.5-flash"
-inputs = ["text", "images", "pdf"]
-outputs = ["text", "structured"]
-max_prompt_images = 3000
-costs = { input = 0.30, output = 2.50 }
-valued_constraints = { max_thinking_budget = 24576 }
-
-["gemini-2.5-flash-lite"]
-model_id = "gemini-2.5-flash-lite"
-inputs = ["text", "images", "pdf"]
-outputs = ["text", "structured"]
-max_prompt_images = 3000
-costs = { input = 0.10, output = 0.40 }
-valued_constraints = { min_thinking_budget = 512, max_thinking_budget = 24576 }
-
 # --- Gemini 3.0 Series ----------------------------------------
 ["gemini-3.0-flash"]
 model_id = "gemini-3-flash-preview"
@@ -67,14 +40,16 @@ costs = { input = 0.5, output = 3.0 }
 thinking_mode = "adaptive"
 
 # --- Gemini 3.1 Series ----------------------------------------
+# Google shuts gemini-3.1-flash-lite down on 2027-05-07 and names gemini-3.5-flash-lite as its replacement
 ["gemini-3.1-flash-lite"]
-model_id = "gemini-3.1-flash-lite-preview"
+model_id = "gemini-3.1-flash-lite"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 max_prompt_images = 3000
 costs = { input = 0.25, output = 1.50 }
 thinking_mode = "adaptive"
 
+# Prompts above 200K tokens cost $4 / $18 per million tokens, which a flat cost entry cannot say
 ["gemini-3.1-pro"]
 model_id = "gemini-3.1-pro-preview"
 inputs = ["text", "images", "pdf"]
@@ -83,40 +58,131 @@ max_prompt_images = 3000
 costs = { input = 2, output = 12.0 }
 # Gemini refuses a thinking budget of 0 for this model
 listed_constraints = ["thinking_cannot_be_disabled"]
+# Gemini refuses thinking levels minimal and xhigh for this model
+valued_constraints = { reasoning_levels = ["low", "medium", "high"] }
 thinking_mode = "adaptive"
 
 # --- Gemini 3.5 Series ----------------------------------------
-["gemini-3.5-flash"]
-model_id = "gemini-3.5-flash"
-inputs = ["text", "images", "pdf"]
-outputs = ["text", "structured"]
-max_prompt_images = 3000
-costs = { input = 1.5, output = 9.0 }
-thinking_mode = "adaptive"
-
-# --- Latest Aliases (point to current generation, change over time) -----------
-["gemini-pro-latest"]
-inputs = ["text", "images", "pdf"]
-outputs = ["text", "structured"]
-max_prompt_images = 3000
-costs = { input = 1.25, output = 10.0 }
-# Gemini refuses a thinking budget of 0 for this model: the alias resolved to gemini-3.1-pro-preview, which always thinks, in October 2026
-listed_constraints = ["thinking_cannot_be_disabled"]
-thinking_mode = "adaptive"
-
-["gemini-flash-latest"]
+["gemini-3.5-flash-lite"]
+model_id = "gemini-3.5-flash-lite"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 max_prompt_images = 3000
 costs = { input = 0.30, output = 2.50 }
+# Gemini refuses a thinking budget of 0 for this model
+listed_constraints = ["thinking_cannot_be_disabled"]
+# Thinking levels minimal to high, Google's default set: xhigh is refused
 thinking_mode = "adaptive"
 
+# --- Gemini 3.6 Series ----------------------------------------
+# $0.75 / $3.75 until 2026-12-31, then $1.50 / $7.50
+["gemini-3.6-flash"]
+model_id = "gemini-3.6-flash"
+inputs = ["text", "images", "pdf"]
+outputs = ["text", "structured"]
+max_prompt_images = 3000
+costs = { input = 0.75, output = 3.75 }
+# Thinking levels minimal to high, Google's default set: xhigh is refused
+thinking_mode = "adaptive"
+
+# --- Gemini 3.8 Series ----------------------------------------
+# $0.75 / $3.75 until 2026-12-31, then $1.50 / $7.50
+["gemini-3.8-flash"]
+model_id = "gemini-3.8-flash"
+inputs = ["text", "images", "pdf"]
+outputs = ["text", "structured"]
+max_prompt_images = 3000
+costs = { input = 0.75, output = 3.75 }
+# Gemini accepts a thinking budget of 0 for this model but still thinks
+listed_constraints = ["thinking_cannot_be_disabled"]
+# Gemini refuses thinking levels minimal and xhigh for this model
+valued_constraints = { reasoning_levels = ["low", "medium", "high"] }
+thinking_mode = "adaptive"
+
+# --- Gemini 4 Series ----------------------------------------
+# Every Gemini 4 model has a 1,048,576-token context, reads Office documents, offers no context caching
+# and refuses the presence and frequency penalties, which pipelex never sends
+# 32,768 output tokens; $4 / $20 from 2026-12-01 ($2 / $10 before)
+["gemini-4-carbon"]
+model_id = "gemini-4-carbon"
+inputs = ["text", "images", "pdf", "docx", "pptx", "xlsx"]
+outputs = ["text", "structured"]
+max_prompt_images = 3000
+costs = { input = 4.0, output = 20.0 }
+# Gemini refuses thinking levels minimal and xhigh for this model
+valued_constraints = { reasoning_levels = ["low", "medium", "high"] }
+thinking_mode = "adaptive"
+
+# 32,768 output tokens; $4 / $20 from 2026-12-01 ($2 / $10 before)
+["gemini-4-argon"]
+model_id = "gemini-4-argon"
+inputs = ["text", "images", "pdf", "docx", "pptx", "xlsx"]
+outputs = ["text", "structured"]
+max_prompt_images = 3000
+costs = { input = 4.0, output = 20.0 }
+# Gemini refuses thinking levels minimal and xhigh for this model
+valued_constraints = { reasoning_levels = ["low", "medium", "high"] }
+thinking_mode = "adaptive"
+
+# 65,536 output tokens
+["gemini-4-neon"]
+model_id = "gemini-4-neon"
+inputs = ["text", "images", "pdf", "docx", "pptx", "xlsx"]
+outputs = ["text", "structured"]
+max_prompt_images = 3000
+costs = { input = 3.0, output = 15.0 }
+# Gemini accepts a thinking budget of 0 for this model but still thinks
+listed_constraints = ["thinking_cannot_be_disabled"]
+# Gemini refuses thinking level minimal for this model
+valued_constraints = { reasoning_levels = ["low", "medium", "high", "xhigh"] }
+thinking_mode = "adaptive"
+
+# 65,536 output tokens
+["gemini-4-hydrogen"]
+model_id = "gemini-4-hydrogen"
+inputs = ["text", "images", "pdf", "docx", "pptx", "xlsx"]
+outputs = ["text", "structured"]
+max_prompt_images = 3000
+costs = { input = 1.50, output = 7.50 }
+# Gemini accepts a thinking budget of 0 for this model but still thinks
+listed_constraints = ["thinking_cannot_be_disabled"]
+# Gemini refuses thinking level minimal for this model
+valued_constraints = { reasoning_levels = ["low", "medium", "high", "xhigh"] }
+thinking_mode = "adaptive"
+
+# --- Latest Aliases (point to current generation, change over time) -----------
+# Each alias carries the costs and constraints of the model it resolved to on 2026-11-30
+# Resolves to gemini-3.1-pro-preview; prompts above 200K tokens cost $4 / $18 per million tokens
+["gemini-pro-latest"]
+inputs = ["text", "images", "pdf"]
+outputs = ["text", "structured"]
+max_prompt_images = 3000
+costs = { input = 2, output = 12.0 }
+# Gemini refuses a thinking budget of 0 for this model
+listed_constraints = ["thinking_cannot_be_disabled"]
+# Gemini refuses thinking levels minimal and xhigh for this model
+valued_constraints = { reasoning_levels = ["low", "medium", "high"] }
+thinking_mode = "adaptive"
+
+# Resolves to gemini-3.8-flash: $0.75 / $3.75 until 2026-12-31, then $1.50 / $7.50
+["gemini-flash-latest"]
+inputs = ["text", "images", "pdf"]
+outputs = ["text", "structured"]
+max_prompt_images = 3000
+costs = { input = 0.75, output = 3.75 }
+# Gemini accepts a thinking budget of 0 for this model but still thinks
+listed_constraints = ["thinking_cannot_be_disabled"]
+# Gemini refuses thinking levels minimal and xhigh for this model
+valued_constraints = { reasoning_levels = ["low", "medium", "high"] }
+thinking_mode = "adaptive"
+
+# Resolves to gemini-3.5-flash-lite
 ["gemini-flash-lite-latest"]
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 max_prompt_images = 3000
-costs = { input = 0.10, output = 0.40 }
-# Gemini refuses a thinking budget of 0 for this model: the alias resolved to gemini-3.5-flash-lite, which always thinks, in October 2026
+costs = { input = 0.30, output = 2.50 }
+# Gemini refuses a thinking budget of 0 for this model
 listed_constraints = ["thinking_cannot_be_disabled"]
 thinking_mode = "adaptive"
 
@@ -124,6 +190,7 @@ thinking_mode = "adaptive"
 # IMAGE GENERATION MODELS (Nano Banana)
 ################################################################################
 
+# Google shuts gemini-2.5-flash-image down on 2027-03-15 and names gemini-3.1-flash-lite-image as its replacement
 [nano-banana]
 model_type = "img_gen"
 model_id = "gemini-2.5-flash-image"
@@ -135,9 +202,10 @@ costs = { input = 0.30, output = 30 }
 [nano-banana.rules]
 aspect_ratio = "gemini_2_5"
 
+# Gemini 3 Pro Image takes the standard aspect ratios only: it refuses the 1:4, 4:1, 1:8 and 8:1 banners
 [nano-banana-pro]
 model_type = "img_gen"
-model_id = "gemini-3-pro-image-preview"
+model_id = "gemini-3-pro-image"
 inputs = ["text", "images"]
 outputs = ["image"]
 thinking_mode = "none"
@@ -148,7 +216,7 @@ aspect_ratio = "gemini_3_pro"
 
 [nano-banana-2]
 model_type = "img_gen"
-model_id = "gemini-3.1-flash-image-preview"
+model_id = "gemini-3.1-flash-image"
 inputs = ["text", "images"]
 outputs = ["image"]
 thinking_mode = "none"
@@ -157,6 +225,20 @@ costs = { input = 0.50, output = 60 }
 [nano-banana-2.rules]
 aspect_ratio = "gemini_3_flash"
 
+# Thinks on every image, 300 to 750 thought tokens on top of the 1,120 image tokens of a 1K image
+["nano-banana-2.1"]
+model_type = "img_gen"
+model_id = "gemini-nano-banana-2.1"
+inputs = ["text", "images"]
+outputs = ["image"]
+thinking_mode = "none"
+max_prompt_images = 14
+costs = { input = 1.50, output = 30 }
+
+["nano-banana-2.1".rules]
+aspect_ratio = "gemini_3_flash"
+
+# Gemini 3.1 Flash-Lite Image is held to 1K: Gemini refuses 4K for it
 [nano-banana-2-lite]
 model_type = "img_gen"
 model_id = "gemini-3.1-flash-lite-image"

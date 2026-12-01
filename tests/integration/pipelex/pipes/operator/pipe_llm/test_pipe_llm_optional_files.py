@@ -18,7 +18,7 @@ type = "PipeLLM"
 description = "Describe a parcel's damage"
 inputs = { note = "Text", photo = "Image?", claim = "Document?" }
 output = "Text"
-model = "gemini-2.5-flash"
+model = "gemini-3.5-flash-lite"
 prompt = \"\"\"
 A claim note: $note
 @?photo

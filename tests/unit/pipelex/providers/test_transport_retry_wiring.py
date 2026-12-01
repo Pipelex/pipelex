@@ -93,13 +93,42 @@ class TestTransportRetryWiring:
         )
         mock_client = mocker.patch("pipelex.providers.google.google_factory.GoogleGenAiClient")
 
-        GoogleFactory.make_google_client(backend=mocker.MagicMock())
+        GoogleFactory.make_google_client(backend=mocker.MagicMock(), is_idempotent=True)
 
         mock_client.assert_called_once()
         http_options = mock_client.call_args.kwargs["http_options"]
         assert http_options.retry_options is not None
         # HttpRetryOptions.attempts counts the original attempt, so it is transport_max_retries + 1.
         assert http_options.retry_options.attempts == 5
+
+    def test_a_google_image_client_never_resends(self, mocker: MockerFixture) -> None:
+        """The SDK resends after a dropped connection the request may have crossed, which would bill an image twice.
+
+        `HttpRetryOptions(attempts=1)` rather than no options: without any, the SDK makes its own one-shot resend.
+        """
+        mocker.patch(
+            "pipelex.providers.google.google_factory.get_config",
+            return_value=_config_with(mocker, 4),
+        )
+        mock_client = mocker.patch("pipelex.providers.google.google_factory.GoogleGenAiClient")
+
+        GoogleFactory.make_google_client(backend=mocker.MagicMock(), is_idempotent=False)
+
+        http_options = mock_client.call_args.kwargs["http_options"]
+        assert http_options.retry_options is not None
+        assert http_options.retry_options.attempts == 1
+
+    def test_google_factory_pins_the_beta_api_version(self, mocker: MockerFixture) -> None:
+        """google-genai 3 defaults to the `v1` API, which serves neither the `-latest` aliases nor the preview models."""
+        mocker.patch(
+            "pipelex.providers.google.google_factory.get_config",
+            return_value=_config_with(mocker, 4),
+        )
+        mock_client = mocker.patch("pipelex.providers.google.google_factory.GoogleGenAiClient")
+
+        GoogleFactory.make_google_client(backend=mocker.MagicMock(), is_idempotent=True)
+
+        assert mock_client.call_args.kwargs["http_options"].api_version == "v1beta"
 
     def test_portkey_completions_factory_passes_max_retries(self, mocker: MockerFixture) -> None:
         mocker.patch(

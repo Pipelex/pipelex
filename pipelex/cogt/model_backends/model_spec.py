@@ -1,9 +1,10 @@
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from pydantic import Field, model_validator
 from typing_extensions import Self
 
 from pipelex.cogt.img_gen.img_gen_model_rules import ImgGenModelRules
+from pipelex.cogt.llm.llm_job_components import ReasoningEffort
 from pipelex.cogt.llm.structured_output import StructureMethod
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.constraints import ListedConstraint, ValuedConstraint
@@ -60,6 +61,39 @@ class InferenceModelSpec(ConfigModel):
             msg = f"Model '{self.name}' declares min_thinking_budget={min_budget} above max_thinking_budget={max_budget}"
             raise ValueError(msg)
         return self
+
+    @model_validator(mode="after")
+    def validate_reasoning_levels(self) -> Self:
+        declared: Any = self.valued_constraints.get(ValuedConstraint.REASONING_LEVELS)
+        if declared is None:
+            return self
+        items = cast("list[object]", declared) if isinstance(declared, list) else []
+        levels = [item for item in items if isinstance(item, str)]
+        if not levels or len(levels) != len(items):
+            msg = f"Model '{self.name}' declares reasoning_levels={declared!r}, which must be a non-empty list of reasoning levels"
+            raise ValueError(msg)
+        scale = [effort.value for effort in ReasoningEffort]
+        seen: set[str] = set()
+        for level in levels:
+            if level not in scale:
+                msg = (
+                    f"Model '{self.name}' declares reasoning_levels={declared!r}, which names '{level}', not a reasoning level: "
+                    f"the levels are {scale}"
+                )
+                raise ValueError(msg)
+            if level in seen:
+                msg = f"Model '{self.name}' declares reasoning_levels={declared!r}, which names '{level}' twice"
+                raise ValueError(msg)
+            seen.add(level)
+        return self
+
+    @property
+    def reasoning_levels(self) -> tuple[str, ...] | None:
+        """The reasoning levels the provider accepts for this model, in the reasoning scale's order, when it declares them."""
+        declared: list[str] | None = self.valued_constraints.get(ValuedConstraint.REASONING_LEVELS)
+        if declared is None:
+            return None
+        return tuple(effort.value for effort in ReasoningEffort if effort.value in declared)
 
     @property
     def min_thinking_budget(self) -> int | None:

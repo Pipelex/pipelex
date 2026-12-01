@@ -35,7 +35,7 @@ orchestration-venue sense and keeps the word for good.
 """
 
 import types
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
@@ -127,6 +127,7 @@ from pipelex.urls import URLs
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
     from pipelex.plugins.contract import PipelexPlugin
     from pipelex.plugins.plugin_group import PluginGroup
 
@@ -283,6 +284,19 @@ class RuntimeBoot(metaclass=MetaSingleton):
     def _get_config_file_not_found_error_msg(*, component: BootComponent) -> str:
         """Generate error message for missing config files."""
         return f"Config files are missing for the {component}. Run `pipelex init config` to generate the missing files."
+
+    @classmethod
+    def refuse_unread_reasoning_levels(cls, *, registry: InferenceBackendRegistry, model_specs: Iterable["InferenceModelSpec"]) -> None:
+        """Refuse the boot when a served model declares `reasoning_levels` its sdk's worker would ignore or could not send.
+
+        Raises:
+            PipelexSetupError: The backend library's refusal, naming the model, its backend and its sdk.
+        """
+        try:
+            registry.refuse_unread_reasoning_levels(model_specs=model_specs)
+        except InferenceBackendLibraryError as refusal:
+            msg = cls._get_validation_error_msg(component=BootComponent.INFERENCE_BACKEND_LIBRARY, validation_exc=refusal)
+            raise PipelexSetupError(msg) from refusal
 
     @staticmethod
     def _get_validation_error_msg(*, component: BootComponent, validation_exc: Exception) -> str:
@@ -587,9 +601,17 @@ If you need help, drop by our Discord: we're happy to assist: {URLs.discord}.
         # The orchestrator and bundle-validator registries are interpreter-contributed and therefore
         # empty on a kernel-only boot. That is fine and deliberate: nothing here resolves out of them,
         # they are looked up at run time by the interpreter.
-        self.runtime_hub.set_inference_backend_registry(
-            InferenceBackendRegistry(plugin_registrar.inference_backends, llm_request_checks=plugin_registrar.llm_request_checks)
+        inference_backend_registry = InferenceBackendRegistry(
+            plugin_registrar.inference_backends,
+            llm_request_checks=plugin_registrar.llm_request_checks,
+            llm_reasoning_levels=plugin_registrar.llm_reasoning_levels,
         )
+        # A model's `reasoning_levels` is read only by the workers whose backend registered the levels they send, so
+        # a declaration any other worker would ignore, or could not send, is refused before anything runs.
+        self.refuse_unread_reasoning_levels(
+            registry=inference_backend_registry, model_specs=self.models_manager.get_model_deck().inference_models.all_specs()
+        )
+        self.runtime_hub.set_inference_backend_registry(inference_backend_registry)
         self.runtime_hub.set_model_lister_registry(ModelListerRegistry(plugin_registrar.model_listers))
         self.runtime_hub.set_service_error_vocabulary(service_error_vocabulary=ServiceErrorVocabulary(plugin_registrar.service_error_codes))
         self.runtime_hub.set_orchestrator_registry(OrchestratorRegistry(plugin_registrar.orchestrators))

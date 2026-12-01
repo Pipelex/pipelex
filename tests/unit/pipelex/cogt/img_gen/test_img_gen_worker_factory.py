@@ -243,7 +243,7 @@ class TestImgGenWorkerFactory:
         ("sdk", "expected_extra"),
         [
             pytest.param("fal", "fal", id="fal"),
-            pytest.param("google", "google", id="google"),
+            pytest.param("google", "google-genai", id="google"),
             pytest.param("huggingface_img_gen", "huggingface", id="huggingface_img_gen"),
         ],
     )

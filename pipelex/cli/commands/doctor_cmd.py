@@ -65,6 +65,7 @@ from pipelex.migration.former_release_cleanup import clean_former_release
 from pipelex.migration.run import config_directories_to_migrate, migrate_config_directories, scan_config_surface
 from pipelex.plugins.discovery import build_registrar
 from pipelex.plugins.exceptions import PluginError
+from pipelex.plugins.inference_backend_registry import InferenceBackendRegistry
 from pipelex.plugins.log_sink_registry import LogSinkRegistry
 from pipelex.plugins.secrets_provider_registry import SecretsProviderRegistry
 from pipelex.runtime_hub import RuntimeHub, get_console, set_runtime_hub
@@ -1680,7 +1681,8 @@ def check_models(
     # The plugins' internal models and deck defaults are part of the deck boot builds, so the check builds it with them.
     # A registry that does not build is the Plugins row's to report; here it only means the deck cannot be checked.
     try:
-        plugin_model_declarations = build_doctor_registrar().make_model_declarations()
+        plugin_registrar = build_doctor_registrar()
+        plugin_model_declarations = plugin_registrar.make_model_declarations()
     except PluginError as exc:
         return (
             False,
@@ -1702,6 +1704,12 @@ def check_models(
             deck_dir_path=deck_dir_override,
         )
         models_manager.validate_model_deck()
+        # The boot refuses a `reasoning_levels` declaration its worker would ignore or could not send, so the check does too
+        InferenceBackendRegistry(
+            plugin_registrar.inference_backends,
+            llm_request_checks=plugin_registrar.llm_request_checks,
+            llm_reasoning_levels=plugin_registrar.llm_reasoning_levels,
+        ).refuse_unread_reasoning_levels(model_specs=models_manager.get_model_deck().inference_models.all_specs())
     except InferenceBackendLibraryError as exc:
         # The setup load resolves credentials, which the file probe does not, so it can still be the
         # first thing to name a broken backend. Attribution is the file probe's: the loader's own

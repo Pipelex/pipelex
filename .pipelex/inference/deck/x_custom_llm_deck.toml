@@ -34,38 +34,37 @@ for_object = "disabled"
 #
 # Example (uncomment to use):
 # [llm.waterfalls]
-# premium-llm = ["claude-4.5-opus", "gemini-3.1-pro", "gpt-5.4", "grok-4"]
+# premium-llm = ["claude-4.5-opus", "gemini-3.1-pro", "gpt-5.4", "grok-3"]
 # premium-llm-vision = [
 #     "claude-4.5-opus",
 #     "gemini-3.1-pro",
 #     "gpt-5.4",
-#     "grok-4-fast-reasoning",
+#     "grok-3-fast",
 # ]
 # premium-llm-structured = [
 #     "claude-4.5-opus",
 #     "gemini-3.1-pro",
 #     "gpt-5.4",
-#     "grok-4",
+#     "grok-3",
 # ]
 # large-context-llm-code = [
 #     "gemini-3.1-pro",
 #     "claude-4.5-opus",
 #     "gpt-5.4",
-#     "grok-4-fast-reasoning",
+#     "grok-3-fast",
 # ]
-# large-context-llm-text = ["gemini-2.5-flash", "claude-4.5-sonnet"]
+# large-context-llm-text = ["gemini-3.5-flash-lite", "claude-4.6-sonnet"]
 # small-llm = [
-#     "gemini-2.5-flash-lite",
-#     "gpt-4o-mini",
-#     "claude-3-haiku",
-#     "phi-4",
+#     "gemini-3.5-flash-lite",
+#     "gpt-6-luna",
+#     "claude-4.5-haiku",
 #     "grok-3-mini",
 # ]
 # small-llm-structured = [
-#     "gemini-2.5-flash-lite",
-#     "gpt-4o-mini",
-#     "claude-3-haiku",
+#     "gemini-3.5-flash-lite",
+#     "gpt-6-luna",
+#     "claude-4.5-haiku",
 # ]
-# small-llm-vision = ["gemini-2.5-flash-lite", "gpt-4o-mini", "claude-3-haiku"]
-# small-llm-creative = ["gemini-2.5-flash-lite", "gpt-4o-mini", "claude-3-haiku"]
+# small-llm-vision = ["gemini-3.5-flash-lite", "gpt-6-luna", "claude-4.5-haiku"]
+# small-llm-creative = ["gemini-3.5-flash-lite", "gpt-6-luna", "claude-4.5-haiku"]
 ####################################################################################################

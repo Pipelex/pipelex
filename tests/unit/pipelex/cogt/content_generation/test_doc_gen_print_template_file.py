@@ -23,6 +23,7 @@ from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.misc.exceptions import RemoteFileSizeBound, RemoteFileTooLargeError
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
+from pipelex.tools.uri import uri_bytes
 from pipelex.tools.uri.exceptions import UriReadRefusedError
 from tests.helpers.office_files import docx_bytes, office_package_bytes, xlsx_bytes
 
@@ -200,8 +201,9 @@ class TestDocGenPrintTemplateFile:
     async def test_a_template_input_past_the_fetch_cap_is_refused_before_it_is_loaded(self, mocker: MockerFixture, uri_kind: str) -> None:
         """A stored file is sized without being read, and a data URL by its text, each against `max_fetch_bytes`."""
         mocker.patch.object(doc_gen_template_input, "fetch_max_bytes", return_value=16)
-        load_spy = mocker.spy(doc_gen_template_input, "load_bytes_and_mime_type_from_any_uri")
         storage = InMemoryStorageProvider()
+        load_spy = mocker.spy(InMemoryStorageProvider, "load_with_metadata")
+        decode_spy = mocker.spy(uri_bytes.base64, "b64decode")
         workbook = xlsx_bytes()
         url: str
         match uri_kind:
@@ -219,8 +221,9 @@ class TestDocGenPrintTemplateFile:
         assert error.resolve_error_code() == CoreCode.INPUT_TOO_LARGE
         assert error.problem_params()["input"] == "workbook"
         assert error.problem_params()["limit"] == 16
-        assert error.problem_params()["size"] >= len(workbook) - 2
+        assert error.problem_params()["size"] == len(workbook)
         load_spy.assert_not_called()
+        decode_spy.assert_not_called()
 
     async def test_a_template_input_at_a_url_is_fetched_under_the_cap_naming_the_input(self, mocker: MockerFixture) -> None:
         mocker.patch.object(doc_gen_template_input, "fetch_max_bytes", return_value=16)

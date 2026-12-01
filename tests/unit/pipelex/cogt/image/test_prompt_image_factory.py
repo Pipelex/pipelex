@@ -1,9 +1,10 @@
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
-from pipelex.cogt.image.prompt_image import PromptImageBase64, PromptImageUri
+from pipelex.cogt.image.prompt_image import PromptImageBase64, PromptImageBinary, PromptImageUri
 from pipelex.cogt.image.prompt_image_factory import PromptImageFactory
 from pipelex.tools.misc.base64_utils import make_base64_url_from_path
 from pipelex.tools.misc.http_utils import URL_MAX_LENGTH
@@ -85,3 +86,22 @@ class TestPromptImageFactoryDataUrl:
 
         with pytest.raises(ValidationError, match="URI is too long"):
             PromptImageFactory.make_prompt_image(uri=long_http_url)
+
+
+class TestPromptImageFactoryInputName:
+    """Every kind of prompt image keeps the input it came from, which a backend's refusal of it names."""
+
+    @pytest.mark.parametrize(
+        ("factory_kwargs", "expected_class"),
+        [
+            pytest.param({"uri": "https://example.com/photo.png"}, PromptImageUri, id="url"),
+            pytest.param({"uri": "data:image/png;base64,iVBORw0KGgo="}, PromptImageBase64, id="data_url"),
+            pytest.param({"base64_data": "iVBORw0KGgo="}, PromptImageBase64, id="base64"),
+            pytest.param({"raw_bytes": b"\x89PNG\r\n\x1a\n"}, PromptImageBinary, id="bytes"),
+        ],
+    )
+    def test_the_input_name_is_kept_whatever_the_image_is_held_as(self, factory_kwargs: dict[str, Any], expected_class: type) -> None:
+        prompt_image = PromptImageFactory.make_prompt_image(**factory_kwargs, input_name="photo")
+
+        assert isinstance(prompt_image, expected_class)
+        assert prompt_image.input_name == "photo"

@@ -9,6 +9,12 @@ timeout, the retry policy carries its own beside it, and `system_one` takes a pe
 Both of the first two are set here, deliberately and to the same value, so that a retried request
 cannot outlive the budget the caller was promised. The per-call override is deliberately never
 passed: it exists to depart from the client's settings, and this backend has no call that should.
+
+**Request compression is off, explicitly.** The SDK compresses a request body with zstd by default
+wherever zstd is available, which is every Python 3.14 and an earlier one only with an optional extra,
+so left to itself the same judgment would go out compressed on one interpreter and plain on another. A
+judgment's text is small and its images are PNG or JPEG files that compress no further, so there is
+little to gain, and one wire on every interpreter is worth more.
 """
 
 from typesafe_sdk import AsyncTypeSafeClient, RetryPolicy
@@ -38,6 +44,7 @@ def make_typesafe_client(*, backend: InferenceBackend) -> AsyncTypeSafeClient:
         base_url=backend.endpoint,
         retry=make_typesafe_retry_policy(),
         timeout=TYPESAFE_REQUEST_TIMEOUT_SECONDS,
+        compression=False,
     )
 
 

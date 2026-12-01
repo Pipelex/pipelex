@@ -617,6 +617,14 @@ class ImgGenArgsFactory:
                     return {}
                 key = "output_format"
                 value = output_format.value
+            case OutputFormatTaxonomy.AZURE_GPT_IMAGE:
+                if output_format is None:
+                    return {}
+                if output_format == ImageFormat.WEBP:
+                    msg = "Output format WebP is not supported by Azure OpenAI image generation models"
+                    raise ImgGenParameterError(msg)
+                key = "output_format"
+                value = output_format.value
             case OutputFormatTaxonomy.UNAVAILABLE:
                 return {}
         return {key: value}

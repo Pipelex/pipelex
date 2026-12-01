@@ -93,6 +93,37 @@ class TestAMemberOfTheWrongTypeIsRefusedCleanly:
         assert model_spec.rules is not None
         assert all(type(key) is ImgGenArgTopic for key in model_spec.rules)
 
+    def test_reasoning_levels_load_from_a_model_table(self, tmp_path: Path) -> None:
+        """A backend file declares the levels a model accepts the way Phases 3 and 4 of the model refresh write them."""
+        library = load_library(
+            tmp_path,
+            backends_toml=BackendLibraryTomls.BACKENDS_TOML,
+            model_specs_toml=BackendLibraryTomls.model_specs_toml_with_member(
+                member_line='valued_constraints = { reasoning_levels = ["low", "medium", "high", "xhigh", "max"], fixed_temperature = 1 }'
+            ),
+            credentials=CredentialResolution.REQUIRE,
+        )
+
+        model_spec = required_backend(library).get_model_spec(model_type=ModelType.LLM, handle="acme-one")
+        assert model_spec is not None
+        assert model_spec.reasoning_levels == ("low", "medium", "high", "xhigh", "max")
+
+    @pytest.mark.parametrize("credentials", BOTH_MODES)
+    def test_an_unknown_reasoning_level_fails_the_load(self, tmp_path: Path, credentials: CredentialResolution) -> None:
+        with pytest.raises(InferenceBackendLibraryError) as exc_info:
+            load_library(
+                tmp_path,
+                backends_toml=BackendLibraryTomls.BACKENDS_TOML,
+                model_specs_toml=BackendLibraryTomls.model_specs_toml_with_member(
+                    member_line='valued_constraints = { reasoning_levels = ["low", "ultra"] }'
+                ),
+                credentials=credentials,
+            )
+
+        message = str(exc_info.value)
+        assert "acme-one" in message
+        assert "which names 'ultra', not a reasoning level" in message
+
     def test_a_model_may_leave_costs_out(self, tmp_path: Path) -> None:
         library = load_library(
             tmp_path,

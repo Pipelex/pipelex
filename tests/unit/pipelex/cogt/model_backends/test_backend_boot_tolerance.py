@@ -145,8 +145,8 @@ class TestAStaleBackendDirectory:
         openai_file = backends_dir / "openai.toml"
         portkey_file = backends_dir / "portkey.toml"
         plant_in_defaults(path=openai_file)
-        plant_on_model(path=portkey_file, table_header="[gpt-4o]")
-        plant_on_model(path=portkey_file, table_header='["gemini-2.5-pro"]')
+        plant_on_model(path=portkey_file, table_header='["gpt-4.1"]')
+        plant_on_model(path=portkey_file, table_header='["gemini-3.1-pro"]')
         return openai_file, portkey_file
 
     def _load(self, machine: Path, *, credentials: CredentialResolution) -> InferenceBackendLibrary:
@@ -206,7 +206,7 @@ class TestAStaleBackendDirectory:
         assert warning is not None
         logged = repr([stale_file.log_fields() for stale_file in warning.files])
         assert "gemini" not in logged
-        assert "gpt-4o" not in logged
+        assert "gpt-4.1" not in logged
 
     def test_nothing_is_written_to_disk(self, machine: Path) -> None:
         """Boot never writes — no rewrite, and no backup beside the file either."""
@@ -221,7 +221,7 @@ class TestAStaleBackendDirectory:
     @pytest.mark.parametrize("credentials", [CredentialResolution.SKIP, CredentialResolution.REQUIRE])
     def test_a_key_the_user_chose_to_have_is_still_fatal(self, machine: Path, credentials: CredentialResolution) -> None:
         """Tolerance is not a pass for any key: the ledger explains what *we* removed and nothing else."""
-        plant_on_model(path=self._backends_dir(machine) / "openai.toml", table_header="[gpt-4o]", key="foo", value="1")
+        plant_on_model(path=self._backends_dir(machine) / "openai.toml", table_header='["gpt-5.4"]', key="foo", value="1")
 
         with pytest.raises(InferenceBackendLibraryError) as exc_info:
             self._load(machine, credentials=credentials)
@@ -241,7 +241,7 @@ class TestAStaleBackendDirectory:
         they can act on; "migration did not help" would name nothing.
         """
         openai_file = self._backends_dir(machine) / "openai.toml"
-        plant_on_model(path=openai_file, table_header="[gpt-4o]", key="foo", value="1")
+        plant_on_model(path=openai_file, table_header='["gpt-5.4"]', key="foo", value="1")
         plant_on_model(path=openai_file, table_header='["gpt-5.5"]')
         retry = mocker.spy(InferenceBackendLibrary, "_local_model_specs_the_ledger_can_explain")
 

@@ -448,6 +448,7 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
         Raises:
             LLMCompletionTruncatedError: When the text was cut before the model finished it.
             LLMCompletionRefusedError: When the model refused, or a content filter stopped the text.
+            LLMCompletionError: With `provider.credential_refused`, when the provider limited or disabled the account.
         """
         outcome = classify_stop_reason(stop_reason=stop_reason, model_handle=self.inference_model.name)
         self._raise_for_completion_stop(llm_job=llm_job, outcome=outcome, stop_reason=stop_reason or "", max_tokens=max_tokens)

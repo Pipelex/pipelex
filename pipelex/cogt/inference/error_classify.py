@@ -169,11 +169,26 @@ _LOCAL_EXTRACT_BY_TYPE_NAME: dict[str, _StatuslessVerdict] = {
     "OSError": _StatuslessVerdict(InferenceErrorCategory.UNKNOWN, UserActionKind.CONTACT_SUPPORT, CoreCode.RUNTIME_UNEXPECTED),
 }
 
-# The httpx transport failures that fire before a request leaves this process: the connection was never
-# opened, or never taken from the pool. Nothing reached the provider, so even a call that is not
+# The transport failures that fire before a request leaves this process: the connection was never opened, or
+# never taken from the pool, by httpx (and httpx2, which shares its names) or by aiohttp, through which
+# google-genai sends whenever aiohttp is installed. Nothing reached the provider, so even a call that is not
 # idempotent may be sent again. Every other network failure may have fired after the provider took the
 # request, an SDK's own ``APIConnectionError`` included, since it wraps a read as well as a connect.
-_PRE_REQUEST_TRANSPORT_TYPE_NAMES: frozenset[str] = frozenset({"ConnectError", "ConnectTimeout", "PoolTimeout"})
+_PRE_REQUEST_TRANSPORT_TYPE_NAMES: frozenset[str] = frozenset(
+    {
+        "ConnectError",
+        "ConnectTimeout",
+        "PoolTimeout",
+        # aiohttp's connector failures and its connect timeout
+        "ClientConnectorError",
+        "ClientConnectorDNSError",
+        "ClientConnectorSSLError",
+        "ClientConnectorCertificateError",
+        "ClientProxyConnectionError",
+        "UnixClientConnectorError",
+        "ConnectionTimeoutError",
+    }
+)
 
 
 def _outcome_unknown() -> ClassificationResult:
