@@ -325,7 +325,7 @@ A worker implements the provider half of a call, `_gen_text` or `_extract_pages`
 | `OpenAIResponsesFactory` | `pipelex.providers.openai.openai_responses_factory` | extension base for a Responses service |
 | `OpenAICompletionsLLMWorker` | `pipelex.providers.openai.openai_completions_llm_worker` | the Chat Completions LLM worker, built with a factory |
 | `OpenAIResponsesLLMWorker` | `pipelex.providers.openai.openai_responses_llm_worker` | the Responses LLM worker, built with a factory |
-| `OPENAI_REASONING_LEVELS` | `pipelex.providers.openai.openai_config` | the reasoning efforts the OpenAI LLM workers send, the levels of the vocabulary a backend built on them registers |
+| `OPENAI_REASONING_LEVELS` | `pipelex.providers.openai.openai_config` | the reasoning efforts the OpenAI LLM workers send, the levels of the vocabulary a backend built on them registers with `thinking_mode=ThinkingMode.MANUAL`, the only mode those workers send an effort in |
 | `OpenAICompletionsImgGenWorker` | `pipelex.providers.openai.openai_completions_img_gen_worker` | the image worker over Chat Completions, built with a factory and, for a service with one, its fixed output format |
 | `AnthropicLLMWorker` | `pipelex.providers.anthropic.anthropic_llm_worker` | the Anthropic-protocol LLM worker, built with an optional extras factory |
 | `AnthropicFactory`, `AnthropicSdkVariant` | `pipelex.providers.anthropic.anthropic_factory` | the Anthropic-protocol client, for a variant named apart from the sdk token |
