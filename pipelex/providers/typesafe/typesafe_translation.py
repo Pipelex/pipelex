@@ -149,20 +149,32 @@ class TypesafeImageUnreadableReason(StrEnum):
 class TypesafeImageFile(BaseModel):
     """One image of a judgment's prompt, as its file bytes and the input it came from, when it came from one."""
 
-    model_config = ConfigDict(frozen=True)
+    # An image file is not UTF-8, so its JSON form is base64, which its schema names.
+    model_config = ConfigDict(frozen=True, ser_json_bytes="base64", val_json_bytes="base64")
 
     data: bytes
     input_name: str | None = None
 
 
 class TypesafeEvidence(BaseModel):
-    """What a judgment's prompt becomes on this wire: the state, the assets it references and the headers they need."""
+    """What a judgment's prompt becomes on this wire: the state, the assets it references and the headers they need.
 
-    model_config = ConfigDict(frozen=True)
+    Each asset is held as its image file's bytes, under the reference the state writes, and becomes the SDK's
+    `Image` only for the call, through `to_typesafe_assets`. The SDK's asset type validates as an instance check
+    and has no JSON Schema, so a field of that type would leave this model with none either: holding the bytes
+    keeps it a model with a real shape, and keeps the vendor's object out of it. An image file is not UTF-8, so the
+    bytes go to JSON as base64, which the schema names.
+    """
+
+    model_config = ConfigDict(frozen=True, ser_json_bytes="base64", val_json_bytes="base64")
 
     state: str
-    assets: dict[str, TypesafeImage]
+    assets: dict[str, bytes]
     headers: dict[str, str]
+
+    def to_typesafe_assets(self) -> dict[str, TypesafeImage]:
+        """The assets as the SDK takes them, each image file under the reference the state writes."""
+        return {reference: TypesafeImage(data) for reference, data in self.assets.items()}
 
 
 def references_written_in(*, request_text: str) -> frozenset[str]:
@@ -236,7 +248,7 @@ def to_typesafe_evidence(
     ]
     state = place_image_references(text=text, references=references)
     payload_bytes = len(to_json(state)) + len(questions_json)
-    assets: dict[str, TypesafeImage] = {}
+    assets: dict[str, bytes] = {}
     for image_number, image in enumerate(images, start=1):
         _check_image_is_read(image_number=image_number, image=image, model_name=model_name)
         payload_bytes += len(image.data) + _TYPESAFE_ASSET_ALLOWANCE_BYTES
@@ -253,7 +265,7 @@ def to_typesafe_evidence(
                 error_code=PipelexErrorCode.INPUT_PROMPT_TOO_LARGE,
                 remedy=f"Send fewer or lighter images, under {TYPESAFE_PAYLOAD_MAX_BYTES:,} bytes in all with the text and the questions.",
             ).with_params(model=model_name, limit=TYPESAFE_PAYLOAD_MAX_BYTES, size=payload_bytes)
-        assets[references[image_number - 1]] = TypesafeImage(image.data)
+        assets[references[image_number - 1]] = image.data
     return TypesafeEvidence(state=state, assets=assets, headers={TYPESAFE_DANGER_ZONE_IMAGES_HEADER: "true"})
 
 
