@@ -784,13 +784,13 @@ Learn more in our [Inference Backend Configuration](../configuration/config-tech
 
 The deck files `pipelex init` installs resolve their defaults to these models, and the default routing profile, `all_enabled_backends`, sends each model to the first enabled backend that serves it:
 
-- **Language models** — the whole ladder is the GPT-5.6 range, served by `openai` and `azure_openai`: the premium tier and `best-gpt` are GPT-5.6 Sol, the general and large-context tiers are GPT-5.6 Terra, and the small tiers are GPT-5.6 Luna.
-- **Image generation** — the general and premium tiers are GPT Image 2, the small tier is GPT Image 1 mini, both served by `openai` and `azure_openai`.
+- **Language models** — the whole ladder is the GPT-6 range: `best-gpt` is GPT-6.2 Astra and the premium tiers are GPT-6.2 Sol, both served by `openai` alone, while the general and large-context tiers are GPT-6.1 Terra and the small tiers are GPT-6 Luna, served by `openai` and `azure_openai`. `best-gemini`, which no preset uses, is Gemini 4 Carbon on `google`.
+- **Image generation** — the general, premium and editing tiers are GPT Image 2.6 Sunburst and the fast tier is GPT Image 2.6 Flare, served by `openai` alone; the small tier is GPT Image 2.5 Flare, served by `openai` and `azure_openai`. `best-gemini` is Nano Banana 2.1 on `google`.
 - **Document extraction** — `default-extract-document` tries Mistral OCR, which needs your Mistral key, and otherwise reads a PDF's text layer locally with pypdfium2, which needs no key but recovers no text from a scanned page. `default-extract-image` and `default-premium` are Mistral OCR only. `default-text-from-pdf` and `default-no-inference` always read the PDF locally and call no model. See [Document Extraction](../features/document-extraction.md#the-default-extractor).
 - **Web search and web pages** — everything in `4_search_deck.toml`, and `default-extract-web-page` in `3_extract_deck.toml`, resolve to Linkup, so a method that searches the web or extracts from a web page needs a Linkup key.
-- **Judgment** — the deck names no default judgment model, so a `PipeJudge` names its model. `default-judgment` is TypeSafe's `jev-1.13.0`, which needs a TypeSafe key and reads text alone. `default-judgment-vision`, for a judgment whose prompt presents an image, is OpenAI's `gpt-6-luna`, which no backend of Pipelex serves as a judgment model yet. See [PipeJudge](../building-methods/pipes/pipe-operators/PipeJudge.md#the-judgment-model).
+- **Judgment** — the deck names no default judgment model, so a `PipeJudge` names its model. `default-judgment` is TypeSafe's `jev-1.14.0`, which needs a TypeSafe key and reads text, and images too as a feature TypeSafe still calls its danger zone. `default-judgment-vision`, for a judgment whose prompt presents an image, is OpenAI's `gpt-6-luna`, which no backend of Pipelex serves as a judgment model yet. See [PipeJudge](../building-methods/pipes/pipe-operators/PipeJudge.md#the-judgment-model).
 
-With an OpenAI or Azure OpenAI key alone, the language and image defaults run as shipped. With any other provider, OpenRouter included, point the aliases at models it serves, as the next paragraph describes; the models each provider serves are listed under `~/.pipelex/inference/backends/`. A few presets name a model directly rather than through an alias, `retrieval-cheap`, `retrieval-premium`, `engineering-code-cheap` and `engineering-code-cheaper`, so they need overriding too. On OpenRouter, the presets that set a reasoning effort, `deep-analysis`, `quick-reasoning` and `retrieval-premium`, also need overriding without it, because its models are declared without reasoning support.
+With an OpenAI key, the language and image defaults run as shipped. With an Azure OpenAI key alone, the general, large-context and small tiers run, but Azure serves neither GPT-6.2 nor GPT Image 2.6, so point the premium tiers, `default-premium` among them, and `best-gpt` at `gpt-6.1-sol`, and the image tiers on 2.6 at `gpt-image-2.5-sunburst` and `gpt-image-2.5-flare`. With any other provider, OpenRouter included, point the aliases at models it serves, as the next paragraph describes; the models each provider serves are listed under `~/.pipelex/inference/backends/`. A few presets name a model directly rather than through an alias, `retrieval-cheap`, `retrieval-premium`, `engineering-code-cheap` and `engineering-code-cheaper`, so they need overriding too. On OpenRouter, the presets that set a reasoning effort, `deep-analysis`, `quick-reasoning` and `retrieval-premium`, also need overriding without it, because its models are declared without reasoning support.
 
 Nothing about this locks you in. The deck is a vocabulary of aliases and presets, not a provider commitment: point any of them at a model from any backend you have enabled, by editing `x_custom_llm_deck.toml`, which `pipelex update` never touches. That is also how you bring back an alias the shipped deck does not define.
 
@@ -1727,7 +1727,9 @@ PipeImgGen generates images from text prompts using state-of-the-art models. Gen
 
 ## Supported Models
 
-- **GPT-Image-2 / GPT-Image-1.5 / GPT-Image-1 / GPT-Image-1-mini** — OpenAI image generation models, served by the `openai` and `azure_openai` backends
+- **GPT-Image-2 / GPT-Image-2.5 Sunburst and Flare** — OpenAI image generation models, served by the `openai` and `azure_openai` backends
+- **GPT-Image-2.6 Sunburst and Flare** — OpenAI's newest image models, served by the `openai` backend only
+- **GPT-Image-1.5 / GPT-Image-1-mini** — earlier OpenAI image models, served by the `azure_openai` backend only
 - **Nano Banana / Nano Banana Pro / Nano Banana 2 / Nano Banana 2 Lite** — Google Gemini-based image generation, served by the `google` backend
 
 The backends that generate images, each with your own key:
@@ -1803,7 +1805,7 @@ Many steps of a method come down to a closed question: is this message urgent, w
 
 Put a PipeJudge where a method needs a decision, then route on the verdict: a `PipeCondition` whose expression is `routing.choice` sends each item to the branch its judgment chose, and one comparing `approved.probability` with a bound gates a step on the model's certainty. To judge every item of a list, map the PipeJudge over it with a `PipeBatch`.
 
-No judgment model is served out of the box: a judgment names its model, such as the deck's `@default-judgment` alias for TypeSafe's model, which needs a `TYPESAFE_API_KEY`. TypeSafe's model reads text alone, and a judgment whose prompt presents an image names the deck's `@default-judgment-vision` alias instead, for OpenAI's `gpt-6-luna`, which no inference backend of Pipelex serves on your own keys yet.
+No judgment model is served out of the box: a judgment names its model, such as the deck's `@default-judgment` alias for TypeSafe's model, which needs a `TYPESAFE_API_KEY`. TypeSafe's Jev models read PNG and JPEG images as well as text, but TypeSafe still calls images a danger-zone feature, so a judgment whose prompt presents an image names the deck's `@default-judgment-vision` alias, for OpenAI's `gpt-6-luna`, which no inference backend of Pipelex serves on your own keys yet. A step that names a Jev version, such as `jev-1.14.0`, or `@default-judgment`, which resolves to one, judges its images with TypeSafe (see [images on TypeSafe](../building-methods/pipes/pipe-operators/PipeJudge.md#images-on-typesafe)).
 
 ## Related Documentation
 
@@ -8238,10 +8240,15 @@ PipeImgGen uses the unified inference backend system to manage image generation 
 
 Common image generation model handles:
 
-- `default-general`: General-purpose image generation model (alias for gpt-image-2)
-- `default-premium`: Premium image generation model (alias for gpt-image-2)
-- `default-small`: Small, fast image generation model (alias for gpt-image-1-mini)
-- `best-gpt`: Best OpenAI image generation model (alias for gpt-image-2)
+- `default-general`: General-purpose image generation model (alias for gpt-image-2.6-sunburst)
+- `default-premium`: Premium image generation model (alias for gpt-image-2.6-sunburst; its presets ask for a higher quality)
+- `default-fast`: Fast image generation model, for quick iteration (alias for gpt-image-2.6-flare)
+- `default-editing`: Image model for work from input images, used by the `edit-image` preset (alias for gpt-image-2.6-sunburst)
+- `default-small`: The cheapest images, since it spends the fewest image tokens (alias for gpt-image-2.5-flare)
+- `best-gpt`: Best OpenAI image generation model (alias for gpt-image-2.6-sunburst)
+- `best-gemini`: Best Google image generation model, which needs a Google key (alias for nano-banana-2.1)
+
+The GPT Image 2.5 and 2.6 models take a transparent background, an output format and a compression level, but no input fidelity.
 
 Image generation presets are defined in your model deck configuration and can include parameters like `quality`, `guidance_scale`, and `safety_tolerance`.
 
@@ -8255,14 +8262,14 @@ A prompt or an input image a model's safety filter blocks fails the pipe with th
 | `description`           | string          | A description of the image generation operation.                                                                           | Yes      |
 | `inputs`                | dictionary      | The input concept(s) for the image generation operation, as a dictionary mapping input names to concept codes. Required when the prompt references variables. | No       |
 | `output`                | string          | The output concept produced by the image generation operation. Use bracket notation for multiple images: `"Image[3]"` generates exactly 3 images.                                                | Yes      |
-| `model`           | string          | The choice of image generation model name, setting, or preset to use (e.g., `"gpt-image-1"`). Defaults to the model specified in the global config.    | No       |
+| `model`           | string          | The choice of image generation model name, setting, or preset to use (e.g., `"gpt-image-2"`). Defaults to the model specified in the global config.    | No       |
 | `prompt`                | string          | The image generation prompt. Can be a static string or reference input variables using `$` prefix (e.g., `"$description"` or `"A sketch of: $subject"`). | Yes      |
 | `negative_prompt`       | string          | Optional negative prompt when supported by the selected model or provider.                                                    | No       |
 | `aspect_ratio`          | string          | The desired aspect ratio of the image. Valid values: `"square"`, `"landscape_4_3"`, `"landscape_3_2"`, `"landscape_16_9"`, `"landscape_21_9"`, `"landscape_4_1"`, `"landscape_8_1"`, `"portrait_3_4"`, `"portrait_2_3"`, `"portrait_9_16"`, `"portrait_9_21"`, `"portrait_1_4"`, `"portrait_1_8"`. The banner ratios (`landscape_4_1`, `landscape_8_1`, `portrait_1_4`, `portrait_1_8`) are only supported by Gemini 3.1 image models.                                                              | No       |
 | `size`                  | string          | Portable size intent: either a **size tier** (`"1k"`, `"2k"`, `"4k"`) or an **exact pixel size** like `"2048x1152"`. A tier composes with `aspect_ratio`; an exact size implies its own ratio, so setting both an exact `size` and `aspect_ratio` is a validation error. When unset, the model's provider default applies. See [Image size and portability](#image-size-and-portability). | No       |
 | `seed`                  | integer or "auto" | A seed for the random number generator to ensure reproducibility. `"auto"` uses a random seed.                                | No       |
 | `background`            | string          | Optional background setting when supported by the selected provider.                                                          | No       |
-| `output_format`         | string          | Optional output image format when supported by the selected provider.                                                         | No       |
+| `output_format`         | string          | Optional output image format when supported by the selected provider. Azure OpenAI's GPT Image models take png and jpeg only. | No       |
 | `is_raw`                | boolean         | Request a raw generation mode when supported by the selected provider.                                                        | No       |
 
 ### Image size and portability
@@ -8270,7 +8277,15 @@ A prompt or an input image a model's safety filter blocks fails the pipe with th
 The `size` parameter carries a size intent that stays portable when you switch the pipe's `model` between providers. It accepts two forms:
 
 - **A size tier** (`"1k"`, `"2k"`, `"4k"`): "produce this pixel class at my chosen `aspect_ratio`". A tier promises a pixel *class*, not identical dimensions across providers — `size = "2k"` at 16:9 yields 2752×1536 on `nano-banana-2` (Google's published grid) and 3072×1728 on `gpt-image-2` (computed from OpenAI's constraints). Both are 2K-class images; that is the abstraction. The `"0.5k"` tier token is reserved and currently rejected by every model.
-- **An exact pixel size** (`"2048x1152"`): "produce exactly these pixels". Deterministic everywhere it runs. Because an exact size implies its own ratio, combining it with `aspect_ratio` is a blueprint validation error. On tier-grid models (Gemini), an exact size runs only if it exactly matches a cell of the model's published grid — a near-miss is a validation error suggesting the nearest valid cells, never a silent snap.
+- **An exact pixel size** (`"2048x1152"`): "produce exactly these pixels". Deterministic everywhere it runs. Because an exact size implies its own ratio, combining it with `aspect_ratio` is a blueprint validation error. On tier-grid models (Gemini), an exact size runs only if it exactly matches a cell of the model's grid, which is Google's published one except for the banner ratios, whose cells are the sizes Gemini returns, given below — a near-miss is a validation error suggesting the nearest valid cells, never a silent snap.
+
+On Gemini, the width and height a generated image carries are the image's own, read from the file Gemini returned, so they are true even where its image departs from its published grid, as it does for the banner ratios, and those returned sizes are the cells an exact size names to get them:
+
+| Size | 1:4 | 4:1 | 1:8 | 8:1 |
+|------|-----|-----|-----|-----|
+| 1K | 512×2064 | 2064×512 | 352×2928 | 2928×352 |
+| 2K | 1024×4128 | 4128×1024 | 704×5856 | 5856×704 |
+| 4K | 2048×8256 | 8256×2048 | 1408×11712 | 11712×1408 |
 
 When `size` is unset, no size intent is sent: Gemini-routed jobs omit the `image_size` parameter entirely, and OpenAI models fall back to their fixed 1K-class preset for the chosen aspect ratio. Either way you stay at the provider's default resolution and cost — Pipelex never silently upgrades.
 
@@ -8281,9 +8296,10 @@ Per-model support:
 | `nano-banana` (Gemini 2.5 Flash Image) | `1k` | matching grid cells only |
 | `nano-banana-pro` (Gemini 3 Pro Image) | `1k`, `2k`, `4k` | matching grid cells only |
 | `nano-banana-2` (Gemini 3.1 Flash Image) | `1k`, `2k`, `4k` (all ratios incl. banners) | matching grid cells only |
+| `nano-banana-2.1` (Gemini Nano Banana 2.1) | `1k`, `2k`, `4k` (all ratios incl. banners) | matching grid cells only |
 | `nano-banana-2-lite` (Gemini 3.1 Flash Lite) | `1k` | matching grid cells only |
-| `gpt-image-2` | `1k`, `2k` | arbitrary within OpenAI's constraints (multiples of 16, ≤ 3:1 ratio, 0.65–8.29 MP) |
-| `gpt-image-1` / `-1-mini` / `-1.5` (legacy) | `1k` | the fixed OpenAI sizes only |
+| `gpt-image-2`, `gpt-image-2.5-sunburst` / `-flare`, `gpt-image-2.6-sunburst` / `-flare` | `1k`, `2k` | arbitrary within OpenAI's constraints (multiples of 16, ≤ 3:1 ratio, 0.65–8.29 MP) |
+| `gpt-image-1-mini` / `-1.5` (legacy, Azure OpenAI only) | `1k` | the fixed OpenAI sizes only |
 | Flux / Flux 1.1 Ultra / SDXL / Qwen | `1k` (no-op) | not supported |
 
 An unsatisfiable request is a **hard validation error**, never a warn-and-ignore: it fails at blueprint-load time when the pipe's `model` resolves to a concrete model with rules, or at runtime before any API call when the choice is a preset or alias resolved later. Worked examples of switching `model` on an otherwise unchanged pipe:
@@ -8557,7 +8573,7 @@ The output must be that native or a concept refining it, and `Dynamic` is neithe
 
 **The question is plain text.** `question` is a template as well, with the same shorthand, but it presents no file: it suits the instruction itself and a short parameter such as `"Is the message about $topic?"`. The evidence belongs in the prompt, and a question that reads an `Image` or a `Document` is refused when the method loads, since only the prompt presents files.
 
-**Images and documents are sent as files.** An `Image` or a `Document` the prompt reads, a single value or a list, reaches the model as a file rather than as text, and a numbered token such as `[Image 1]` marks the place in the rendered prompt where the prompt reads it. Whether a model reads files is stated in its model configuration, and a `PipeJudge` whose prompt reads an image or a document is refused when the method loads if its model does not read that kind of file, with a message naming the variable and what the model reads. An input declared `Dynamic` names no kind of value, so the prompt renders it as text, as a `PipeLLM`'s does, and an image it holds reaches the model as its address rather than as a file. A document given to the run in a format the model does not read is refused when the run starts, before any step spends anything. TypeSafe's model reads text only: a prompt that presents an image names `@default-judgment-vision`, the deck's alias for a judgment model that reads images (see [the judgment model](#the-judgment-model)), and a document is turned into text with a [`PipeExtract`](PipeExtract.md) step first.
+**Images and documents are sent as files.** An `Image` or a `Document` the prompt reads, a single value or a list, reaches the model as a file rather than as text, and a numbered token such as `[Image 1]` marks the place in the rendered prompt where the prompt reads it. Whether a model reads files is stated in its model configuration, and a `PipeJudge` whose prompt reads an image or a document is refused when the method loads if its model does not read that kind of file, with a message naming the variable and what the model reads. An input declared `Dynamic` names no kind of value, so the prompt renders it as text, as a `PipeLLM`'s does, and an image it holds reaches the model as its address rather than as a file. A document given to the run in a format the model does not read is refused when the run starts, before any step spends anything. TypeSafe's models read text and images but no document: a document is turned into text with a [`PipeExtract`](PipeExtract.md) step first, and a prompt that presents an image names either a Jev version, `@default-judgment` included, within [the limits TypeSafe sets on images](#images-on-typesafe), or `@default-judgment-vision`, the deck's alias for a judgment model that reads images (see [the judgment model](#the-judgment-model)).
 
 **The verdict.** A yes/no question's verdict follows from its probability: yes when the probability of yes is at least the `threshold`, which defaults to `0.5`. A model that reports no probability gives its own verdict, and a declared threshold then cannot apply, which the run logs as a warning. A choice's verdict is the key of the option chosen, with the model's `confidence` and the `probabilities` of every option when it reports them. A rating's verdict is the index of the level chosen, `0` being the first level declared, with the model's `confidence`, the `probabilities` of every level keyed by its index written as text, and a continuous `position` on the scale, when it reports them. When the scale's levels carry labels, the verdict's `label` is the label of the level chosen, copied from the pipe's declaration.
 
@@ -8619,7 +8635,19 @@ levels   = [{ label = "Minor" }, { label = "Major" }, { label = "Blocking" }]
 
 No judgment model is served out of the box: the model deck names no default for judgments, so a `PipeJudge` names its model in its `model` field, and a `PipeJudge` that names none is refused when the method loads. The deck's `@default-judgment` alias points at TypeSafe's model, which works once a `TYPESAFE_API_KEY` is set (see [the inference backend configuration](../../../configuration/config-technical/inference-backend-config.md)). To let your pipes leave `model` out, set a `choice_default` under `[judgment]` in your model deck.
 
-TypeSafe's model reads text alone, so the deck also names `@default-judgment-vision` for a `PipeJudge` whose prompt presents an image, as a `PipeExtract` over a web page names `@default-extract-web-page`. It points at OpenAI's `gpt-6-luna`, a judgment model that reads images through OpenAI's Decisions API. No inference backend of Pipelex calls that API yet, so on your own keys a step naming the alias finds no model when it runs.
+TypeSafe's models read images too, but as a feature TypeSafe does not yet call production-ready, so the deck also names `@default-judgment-vision` for a `PipeJudge` whose prompt presents an image, as a `PipeExtract` over a web page names `@default-extract-web-page`. It points at OpenAI's `gpt-6-luna`, a judgment model that reads images through OpenAI's Decisions API. No inference backend of Pipelex calls that API yet, so on your own keys a step naming the alias finds no model when it runs.
+
+#### Images on TypeSafe
+
+TypeSafe's Jev models, `jev-1.13.0` and `jev-1.14.0`, read images in what TypeSafe calls its danger zone: the feature works, and its format and limits may change between releases. A step judges images with TypeSafe by naming a Jev version in its `model` field. Pipelex sends each image the prompt presents as a file beside the prompt's text, under the `[Image N]` token the text names it by, and opts the request into the feature with the header TypeSafe requires.
+
+Jev reads still PNG and JPEG images within these limits, and Pipelex refuses an image outside them before it sends anything, with an error naming the image and the limit it breaks:
+
+- **Format** — PNG or JPEG, never animated; any other format is refused, and so is a file that does not decode
+- **Size** — between 280 and 1568 pixels on each side, so between 78,400 and 2,458,624 pixels in all; an image is never resized for you, and one outside these is refused with [`pipelex.input.image_dimensions_unsupported`](../../../errors/pipelex/input/image_dimensions_unsupported.md), which gives its width and height
+- **Weight** — at most 16 MiB for one image, and at most 31 MiB for all of a judgment's images, its text and its questions together, which leaves 1 MiB of TypeSafe's 32 MiB per request to the rest of the request; a judgment past the second is refused with [`pipelex.input.prompt_too_large`](../../../errors/pipelex/input/prompt_too_large.md), which blames no single image
+
+An image is billed as input tokens, at the model's usual input price, with no separate charge for it.
 
 ### MTHDS Parameters
 
@@ -10766,9 +10794,9 @@ An LLM handle can be either:
 
 ```toml
 [llm.aliases]
-best-gpt = "gpt-5.6-sol"
-default-general = "gpt-5.6-terra"
-default-small = "gpt-5.6-luna"
+best-gpt = "gpt-6.2-astra"
+default-general = "gpt-6.1-terra"
+default-small = "gpt-6-luna"
 ```
 
 A bare name in a pipe's `model` field is first looked up among the models the enabled backends serve as the pipe's model type, then among the aliases of that type, then among its waterfalls while model fallback is on. A model served as another type does not count: an LLM named in a `PipeImgGen` is refused when the bundle is validated or loaded, with an `unknown_model` item naming the pipe, the handle and the type the pipe needs. The deck's own presets and LLM overrides are held to the same rule when the runner boots. A sigiled name is looked up by its sigil alone, so `~name` is the waterfall even where a model or an alias shares its name. The system handles model routing through backends automatically.
@@ -11644,7 +11672,7 @@ The doctor checks the configuration a command run in the current directory would
 - **Plugins**, **Secrets Provider** and **Log Sink** - Whether the plugins, the secrets provider and the log sink your configuration names can be set up. These rows appear once the configuration loads.
 - **Pipelex API Key** - Whether hosted runs have a key to send. This row appears only when your runs execute on the hosted Pipelex API, as described below.
 - **Backend Credentials** - Whether the provider keys of the enabled inference backends are set. When some are missing, the row says how to set them, how to disable a backend you do not need, and that a run on the hosted Pipelex API needs none of them.
-- **Models** - Whether the inference backends and the models they declare load.
+- **Models** - Whether the inference backends and the models they declare load, as the runtime's boot would load them: a model whose `reasoning_levels` its worker would ignore or could not send fails this row, as it fails the boot.
 - **Model Deck** - Whether the model deck and `backends/internal.toml` match the installed pipelex version; [`pipelex update`](update.md) refreshes them.
 
 ## Where Your Runs Execute
@@ -11825,10 +11853,10 @@ Pipe Validation Errors:
    Pipe: write_tide_note
    Domain: tide_tables
    Field: model
-   → Pipe 'write_tide_note' (PipeLLM), field 'model': Alias 'best-sonet' was not found in the model deck
+   → Pipe 'write_tide_note' (PipeLLM), field 'model': Alias 'top-gpt' was not found in the model deck
 
 Did you mean: @best-gpt
-   💡 Suggested fix (unsafe, confirm before applying): Replace model '@best-sonet' of pipe 'write_tide_note' with '@best-gpt', its one close match in the model deck
+   💡 Suggested fix (unsafe, confirm before applying): Replace model '@top-gpt' of pipe 'write_tide_note' with '@best-gpt', its one close match in the model deck
    └─ Path: pipe.write_tide_note.model
 ```
 
@@ -14886,6 +14914,20 @@ When configuring LLM jobs, you can set:
 - `max_tokens` (optional int): Maximum tokens in response
 - `seed` (optional int): For reproducible outputs
 
+### Reasoning Levels per Provider
+
+Each provider that takes a reasoning setting has a subsection of `[inference.llm]` holding its `effort_to_level_map`, which maps each `reasoning_effort` to the provider's level, and the OpenAI and Google subsections also hold `default_reasoning_levels`, the levels a model is taken to accept when its backend file declares no `reasoning_levels`:
+
+```toml
+[inference.llm.openai]
+default_reasoning_levels = ["none", "low", "medium", "high", "xhigh"]
+
+[inference.llm.google]
+default_reasoning_levels = ["minimal", "low", "medium", "high"]
+```
+
+A level the effort maps to that the model does not accept is sent as the next level up that it accepts, or its highest accepted level when none is above, so with these defaults efforts `minimal` and `max` reach an OpenAI model as `low` and `xhigh`, and efforts `xhigh` and `max` reach a Gemini model as `high`, unless the model declares the higher level. The maps, the defaults and the clamping are described in [Reasoning Controls](../../under-the-hood/reasoning-controls.md#levels-a-model-accepts).
+
 ## Image Generation Configuration
 
 Configuration for image generation capabilities:
@@ -15227,11 +15269,13 @@ model_type = "llm"
 sdk = "openai_responses"
 structure_method = "instructor/openai_responses_tools"
 
-[gpt-4o-mini]
-model_id = "gpt-4o-mini"
-inputs = ["text", "images"]
+["gpt-6-luna"]
+model_id = "gpt-6-luna"
+inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
-costs = { input = 0.15, output = 0.6 }
+costs = { input = 0.1, output = 0.5 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = ["none", "low", "medium", "high", "xhigh", "max"] }
+thinking_mode = "manual"
 
 ["gpt-5.4"]
 model_id = "gpt-5.4"
@@ -15239,13 +15283,13 @@ inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 2.5, output = 15.0 }
 
-[gpt-image-1]
-model_id = "gpt-image-1"
+[gpt-image-2]
+model_id = "gpt-image-2"
 sdk = "openai_img_gen"
 model_type = "img_gen"
-inputs = ["text"]
+inputs = ["text", "images"]
 outputs = ["image"]
-costs = { input = 0.04, output = 0.0 }
+costs = { input = 8, output = 30 }
 ```
 
 The `[defaults]` table applies to every model of the file, and a model table overrides any key of it.
@@ -15334,15 +15378,15 @@ A reasoning setting drops the temperature too on some SDKs, whatever the constra
 A model that thinks on a token budget (`thinking_mode = "manual"` on the `anthropic`, `bedrock_anthropic` and `google` SDKs) may declare the range of budgets its provider accepts, as two valued constraints, both inclusive and both optional:
 
 ```toml
-# google.toml
-["gemini-2.5-flash-lite"]
-model_id = "gemini-2.5-flash-lite"
-valued_constraints = { min_thinking_budget = 512, max_thinking_budget = 24576 }
+# bedrock.toml
+[claude-4-sonnet]
+model_id = "us.anthropic.claude-sonnet-4-20250514-v1:0"
+valued_constraints = { min_thinking_budget = 1024 }
 ```
 
-A budget resolved from a reasoning effort, or set explicitly, is held within that range, and a `max_tokens` too small to hold the minimum beside the quarter kept for the answer is refused before the call is sent. The kit's Anthropic models declare Anthropic's minimum of 1,024 tokens, and its Gemini 2.5 models declare their ranges; a model that declares neither gets its budget fitted inside `max_tokens` alone.
+A budget resolved from a reasoning effort, or set explicitly, is held within that range, and a `max_tokens` too small to hold the minimum beside the quarter kept for the answer is refused before the call is sent. The kit's Anthropic models declare Anthropic's minimum of 1,024 tokens; a model that declares neither bound gets its budget fitted inside `max_tokens` alone.
 
-On the `google` SDK, a reasoning effort of `none` is sent as a thinking budget of 0, which turns thinking off. A Gemini model that always thinks refuses that budget, so it lists the `thinking_cannot_be_disabled` constraint, and `none` on it is refused before the call is sent. The kit declares it on Gemini 2.5 Pro, Gemini 3.1 Pro and the `-latest` aliases that currently resolve to a model that always thinks:
+On the `google` SDK, a reasoning effort of `none` is sent as a thinking budget of 0, which turns thinking off. A Gemini model that always thinks refuses that budget or ignores it, so it lists the `thinking_cannot_be_disabled` constraint, and `none` on it is refused before the call is sent. The kit declares it on Gemini 3.1 Pro, Gemini 3.5 Flash-Lite, Gemini 3.8 Flash, Gemini 4 Hydrogen, Gemini 4 Neon and the `-latest` aliases, which currently resolve to models that always think:
 
 ```toml
 # google.toml
@@ -15350,6 +15394,18 @@ On the `google` SDK, a reasoning effort of `none` is sent as a thinking budget o
 model_id = "gemini-3.1-pro-preview"
 listed_constraints = ["thinking_cannot_be_disabled"]
 ```
+
+#### Reasoning levels
+
+A model whose provider accepts only part of the reasoning scale declares the levels it takes as the `reasoning_levels` valued constraint, a list of words of the scale `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, each at most once:
+
+```toml
+# google.toml: Gemini 4 Hydrogen refuses thinking level minimal and accepts xhigh
+["gemini-4-hydrogen"]
+valued_constraints = { reasoning_levels = ["low", "medium", "high", "xhigh"] }
+```
+
+The words are the levels sent to the provider: Gemini's thinking levels on the `google` SDK in adaptive mode, OpenAI's reasoning efforts on the OpenAI SDKs. A requested effort whose level the model does not accept is sent as the next level up that it accepts, or as its highest accepted level when none is above, and a model that declares none is held to its provider's `default_reasoning_levels` in `pipelex.toml`. A word that is not on the scale, or named twice, fails the load. The runtime's boot refuses a declaration its worker would ignore or could not send: one naming a level the model's provider has no word for, such as `max` on the `google` SDK; one on a model whose SDK's worker does not read `reasoning_levels`, such as `anthropic`, `mistral` or the Bedrock SDKs; and one on a model in a thinking mode in which its worker sends no level, which is every mode but `manual` on the OpenAI SDKs and every mode but `adaptive` on `google`. The [Reasoning Controls](../../under-the-hood/reasoning-controls.md#levels-a-model-accepts) page describes the clamping.
 
 #### Sending extra request headers per model
 
@@ -15367,7 +15423,7 @@ x-portkey-provider = "@openai"   # forwarded as the `x-portkey-provider` request
 Because these strings go out over the network, an extra key is accepted as a header **only if it is shaped like one — it must contain a hyphen** (`x-portkey-provider`, `anthropic-beta`, `api-version`) **and its value must be a string** (quote it in TOML). Model-spec field names never contain a hyphen, so an unknown key without one is a misspelled setting or a field that no longer exists, and it is a configuration error rather than a header: the backend fails to load and the error names the key, the model and the file. A hyphenated spelling of a real field (`max-tokens` for `max_tokens`) is rejected the same way, with the field it resembles, and so is a header-shaped key whose value is not a string (`x-foo = 3`) — it is never stringified onto the wire. This holds in every boot mode, including the credential-free one used by `pipelex validate` and dry runs — a typo must never silently drop a backend and surface later as "model not found".
 
 ```text
-Unknown key on model 'gpt-4o' for backend 'openai' from file '.pipelex/inference/backends/openai.toml':
+Unknown key on model 'gpt-6-luna' for backend 'openai' from file '.pipelex/inference/backends/openai.toml':
 'max_tokns' is not a known model-spec field, and not header-shaped. A per-model key that is not a
 model-spec field is sent to the provider as a request header and must contain a hyphen
 (e.g. 'x-portkey-provider'): fix the typo, or name the key like a header if that is what it is meant to be.
@@ -15376,7 +15432,7 @@ model-spec field is sent to the provider as a request header and must contain a 
 A key that clears that gate must also be *usable* as a header, so the name and the value are checked against what HTTP itself allows. A header name may contain only letters, digits and the characters ``!#$%&'*+-.^_`|~`` — so a quoted key like `"x-foo bar"` is rejected — and a header value must be printable ASCII on a single line with no leading or trailing whitespace, which rules out a line break, a control character, an accented letter, and the invisible trailing space in `x-foo = "value "`. Without this check the backend loaded happily and the HTTP client refused the request on the first call to that model, far from the file that caused it.
 
 ```text
-Unknown key on model 'gpt-4o' for backend 'openai' from file '.pipelex/inference/backends/openai.toml':
+Unknown key on model 'gpt-6-luna' for backend 'openai' from file '.pipelex/inference/backends/openai.toml':
 'x-foo bar' cannot be a header name: ' ' is not allowed in one — a header name may contain only
 letters, digits and the characters !#$%&'*+-.^_`|~.
 ```
@@ -15448,7 +15504,7 @@ The `default` backend only serves the models it declares: Anthropic serves Claud
 
 The routing system supports:
 
-- **Exact matches**: `"gpt-4o-mini" = "openai"`
+- **Exact matches**: `"gpt-6-luna" = "openai"`
 - **Wildcard patterns**: 
   - Prefix: `"gpt-*" = "openai"`
   - Suffix: `"*-turbo" = "openai"`
@@ -15487,13 +15543,14 @@ Define user-friendly names that map to model names. Aliases are defined in the d
 ```toml
 [llm.aliases]
 # Simple aliases map to a single model
-best-gpt = "gpt-5.6-sol"
+best-gpt = "gpt-6.2-astra"
+best-gemini = "gemini-4-carbon"
 
 # Default aliases (used in presets)
-default-general = "gpt-5.6-terra"
-default-premium = "gpt-5.6-sol"
-default-large-context-text = "gpt-5.6-terra"
-default-small = "gpt-5.6-luna"
+default-general = "gpt-6.1-terra"
+default-premium = "gpt-6.2-sol"
+default-large-context-text = "gpt-6.1-terra"
+default-small = "gpt-6-luna"
 ```
 
 When using aliases in `.mthds` files or other configurations, prefix them with `@`:
@@ -15509,7 +15566,7 @@ Presets combine model selection with optimized parameters for specific tasks. De
 
 ```toml
 [llm.presets]
-# Every model this deck resolves to fixes its temperature at 1, so every preset
+# Every model the presets resolve to fixes its temperature at 1, so every preset
 # declares that value rather than one the worker would override.
 writing-factual = { model = "@default-premium", temperature = 1 }
 writing-creative = { model = "@default-premium", temperature = 1 }
@@ -15554,14 +15611,17 @@ model = "@default-text-from-pdf"      # Uses alias for basic PDF text extraction
 
 ### Image Generation Presets
 
-Image generation presets combine model selection with generation parameters. Defined in `.pipelex/inference/deck/2_img_gen_deck.toml`:
+Image generation presets combine model selection with generation parameters. Defined in `.pipelex/inference/deck/2_img_gen_deck.toml`, they go through aliases that name what the caller wants: `default-general` and `default-premium` for detailed work (GPT Image 2.6 Sunburst, the presets setting the quality apart), `default-fast` for fast iteration (GPT Image 2.6 Flare), `default-editing` for work from input images (GPT Image 2.6 Sunburst), and `default-small` for the cheapest images, since it spends the fewest image tokens (GPT Image 2.5 Flare):
 
 ```toml
 [img_gen.presets]
 # General purpose image generation
 gen-image = { model = "@default-general", quality = "medium" }
-gen-image-fast = { model = "@default-small", quality = "low" }
+gen-image-fast = { model = "@default-fast", quality = "low" }
 gen-image-high-quality = { model = "@default-premium", quality = "high" }
+
+# Editing from input images
+edit-image = { model = "@default-editing", quality = "medium" }
 ```
 
 When using image generation presets in `.mthds` files, prefix them with `$`:
@@ -15570,6 +15630,7 @@ When using image generation presets in `.mthds` files, prefix them with `$`:
 model = "$gen-image"              # Uses default image generation preset
 model = "$gen-image-fast"         # Uses fast image generation preset
 model = "$gen-image-high-quality" # Uses high quality image generation preset
+model = "$edit-image"             # Uses the image editing preset
 ```
 
 ### Search Presets
@@ -15683,7 +15744,7 @@ for_object = "@my-custom-alias"
 # Add custom waterfalls - lists of models tried in order
 [llm.waterfalls]
 premium-llm = ["claude-4.5-opus", "gemini-3.1-pro", "gpt-5.4"]
-small-llm = ["gemini-2.5-flash-lite", "gpt-4o-mini", "claude-3-haiku"]
+small-llm = ["gemini-3.5-flash-lite", "gpt-4o-mini", "claude-3-haiku"]
 ```
 
 **For Extract** (`.pipelex/inference/deck/x_custom_extract_deck.toml`):
@@ -15697,7 +15758,7 @@ When using waterfalls in `.mthds` files, prefix them with `~`:
 
 ```toml
 model = "~premium-llm"    # Will try claude-4.5-opus, then gemini-3.1-pro, then gpt-5.4
-model = "~small-llm"      # Will try gemini-2.5-flash-lite, then gpt-4o-mini, etc.
+model = "~small-llm"      # Will try gemini-3.5-flash-lite, then gpt-4o-mini, etc.
 ```
 
 ### Adding New Backends
@@ -16426,6 +16487,8 @@ The download is read as a stream. Pipelex follows redirects itself and closes ea
 Pipelex asks for `gzip` and `deflate` only, and reads a body in one of those codings or in none. A response in any other content coding, such as `br` or `zstd`, or with several codings stacked on one another, is refused before its body is read with `input.file_unreadable`, whose reason says the server answered in a content encoding the runtime does not read. A compressed body that does not decode is refused the same way, and so is one that stops before its compressed stream ends, as when the connection closes mid-body, or that carries anything after the end of a `deflate` stream. A `gzip` body may hold several members one after another, which are read in turn under the same cap, as the `gzip` format allows, and NUL bytes after a member are skipped as padding, as Python's own `gzip` module skips them, though they still count toward the compressed bound. A `deflate` body may be zlib-wrapped or raw, since servers send both under that name: Pipelex reads it as zlib-wrapped and, when that fails before any output, reads every byte received so far again as raw deflate, so the outcome does not depend on how the network split the body. An empty body labelled as compressed reads as empty.
 
 A refusal raises `RemoteFileTooLargeError` and fails the pipe that needed the bytes, with the code `input.too_large`, whose `limit` and `size` are in the unit of the bound that fired, which the error records as its `bound`. For the decoded bound, `limit` is the cap and `size` the declared length or the number of decoded bytes read when the read stopped; for the compressed bound, `limit` is the compressed bound, the cap plus 64 KiB, and `size` the compressed length declared or received, and the message says the body is compressed. The error is not retried, since the same URL would serve the same file. Its message names those two numbers and never the URL. A file an image-generation provider pointed at is the provider's answer rather than the caller's input, so a refusal there is coded `provider.response_invalid`, and where Pipelex would otherwise keep a generated image's remote URL after a failed download, it keeps the URL here too rather than storing a very large object.
+
+The same cap bounds a file that is not downloaded, where a step reads it whole: a table read from a stored or local file, a stored value read back as a text and a `PipeDocGen` template input. A stored file is sized by its storage provider, a local file by the file system and a data URL by the length of its text, each before any of it is read, and one past the cap fails the step with `input.too_large`, naming the input, the `limit` and the `size` in bytes.
 
 A step with a limit of its own downloads under the smaller of that limit and `max_fetch_bytes`: a step's limit can tighten the cap, never loosen it. The conversion of an Office file to PDF downloads a source at a URL under the smaller of its `max_source_bytes`, described in [Document conversion](document-conversion-config.md), and `max_fetch_bytes`, and reports a source past it as a conversion that is too large, naming the limit that applied and, in its message and in the advice a local run prints, the setting that set it.
 
@@ -18367,7 +18430,7 @@ Both façade calls take the concept and the output class the caller wants, defau
 | `pipelex.kernel.prompt_references` | `ImageReference` / `ImageReferenceKind`, `DocumentReference` / `DocumentReferenceKind` |
 | `pipelex.kernel.*_results` | The typed result envelopes |
 
-The two operator-specific `assemble_*` functions are there because `run_llm_text` and `run_img_gen` both take a *ready* prompt. A caller that could not build one would be holding an operator it cannot reach, which is what image generation was until `assemble_img_gen_prompt` existed: its only builder was an interpreter-layer blueprint. Both are thin over `pipelex.kernel.prompt_assembly`, the user-prompt assembly PipeLLM, PipeImgGen and PipeJudge share. It owns the part a caller must not re-derive: resolving `ImageReference` and `DocumentReference` out of working memory, numbering the files they name, substituting the `[Image N]` and `[Document N]` tokens for direct, list and dotted references, and handing the files over in the order their tokens number them, since a mismatch mislabels which file the prompt is describing and nothing downstream can detect it. Each file handed over carries the input it came from as its `input_name` (`photos[2]`, the first reference that numbered it), so a failed fetch of its URL names that input and never the URL; an image a filter registered while the template rendered carries none. A template the sandbox refuses while it renders is located on the field it is written in, `prompt` or `system_prompt` for an LLM prompt, `prompt` or `negative_prompt` for an image generation prompt, `prompt` for a judgment's evidence, and for a judgment's question the field it is written in, `question` for a step asking one and `questions.<name>.question` for a step asking several (`locating_template_refusal` in `pipelex/tools/jinja2/jinja2_rendering.py`), so the run's problem names the field to change. `assemble_user_prompt` assembles one template into an `AssembledUserPrompt`, its text with its ordered images and documents; `PromptFiles` is the same numbering shared by several templates of one prompt, a PipeLLM's system and user prompts or a PipeImgGen's positive and negative ones, whose references are all registered before the first renders so their tokens number one sequence. A reference whose root input is declared optional and was not given is skipped before numbering, taking no number and handing over no file, so the template's guard renders it out, while an absent required input is refused; the reference carries `is_optional`, which the factories set through the one analysis they share, `analyze_template_file_references` in `pipelex.pipe_operators.shared`, and the context answers presence through `ContextProviderAbstract.is_variable_present`. The caller's `extra_params` are copied, never written to.
+The two operator-specific `assemble_*` functions are there because `run_llm_text` and `run_img_gen` both take a *ready* prompt. A caller that could not build one would be holding an operator it cannot reach, which is what image generation was until `assemble_img_gen_prompt` existed: its only builder was an interpreter-layer blueprint. Both are thin over `pipelex.kernel.prompt_assembly`, the user-prompt assembly PipeLLM, PipeImgGen and PipeJudge share. It owns the part a caller must not re-derive: resolving `ImageReference` and `DocumentReference` out of working memory, numbering the files they name, substituting the `[Image N]` and `[Document N]` tokens for direct, list and dotted references, and handing the files over in the order their tokens number them, since a mismatch mislabels which file the prompt is describing and nothing downstream can detect it. Each file handed over carries the input it came from as its `input_name` (`photos[2]`, the first reference that numbered it), so a failed fetch of its URL, or a backend's refusal of the file, names that input and never the URL, whatever form the image is held in; an image a `with_images` filter registered while the template rendered carries the input the filter's value is, which the image registry records as it registers it, and when that value is no input, a field of one, an item of a list input or a name the template set, the input that holds the image, which the registry finds by the image's URL among the variables the render was given, indexed once per render. A template the sandbox refuses while it renders is located on the field it is written in, `prompt` or `system_prompt` for an LLM prompt, `prompt` or `negative_prompt` for an image generation prompt, `prompt` for a judgment's evidence, and for a judgment's question the field it is written in, `question` for a step asking one and `questions.<name>.question` for a step asking several (`locating_template_refusal` in `pipelex/tools/jinja2/jinja2_rendering.py`), so the run's problem names the field to change. `assemble_user_prompt` assembles one template into an `AssembledUserPrompt`, its text with its ordered images and documents; `PromptFiles` is the same numbering shared by several templates of one prompt, a PipeLLM's system and user prompts or a PipeImgGen's positive and negative ones, whose references are all registered before the first renders so their tokens number one sequence. A reference whose root input is declared optional and was not given is skipped before numbering, taking no number and handing over no file, so the template's guard renders it out, while an absent required input is refused; the reference carries `is_optional`, which the factories set through the one analysis they share, `analyze_template_file_references` in `pipelex.pipe_operators.shared`, and the context answers presence through `ContextProviderAbstract.is_variable_present`. The caller's `extra_params` are copied, never written to.
 
 An LLM prompt is not rendered where `run_llm_text` and `run_llm_object` run, since that may be workflow code, which performs no IO, while a `Text`, `Markdown`, `Html` or `JSON` input may hold its value in storage. `prepare_llm_prompt` does the operator's part, synchronously and without IO: it registers and numbers the files the references name, in the same order the one-process assembly does, and returns an `UnrenderedLLMPrompt` (`pipelex/cogt/llm/unrendered_llm_prompt.py`) holding the templates, the templating style, the registrations as a `PromptFileRegistrations`, the output structure prompt, the extra parameters and a working memory reduced to the stuffs the templates and references name, an alias kept beside its target, with every stored value still a reference. That memory is packed by the runtime hub's memory transport (`get_memory_transport().pack`) into a `TransportedMemory` (`pipelex/core/memory/memory_transport.py`), its transport dump with the run's concepts when a stuff needs them, and `render_llm_prompt` types it again through the same transport, so the prompt crosses into a leaf on another process intact. The prompt carries the dotted paths its templates read through, which `LlmPromptContent.read_paths` holds, parsed once per template source in a process and never held on the pipe, whose instance dictionary a host's data converter encodes (`parse_jinja2_read_paths`, caching `detect_jinja2_read_paths`: every attribute path a template names, and the object of every method it calls). The content-generation leaf calls `render_llm_prompt`, which loads, under the run's read scope, the stored values those paths read, at the path, above it or below it, compared segment by segment, then renders both templates against the registrations, so a figure a `with_images` filter reaches is numbered after every direct image, exactly as before. The prompt also says which fields of the pipe its templates are written in, `system_prompt` and `prompt` by default, and who wrote them (`template_owner`), so a refusal in the leaf is located and owned as it would be in the operator; `PromptFiles.render` takes the owner too. The leaf returns the rendered prompt beside what it generated as an `LLMPromptTrace`, each text past `TRACED_PROMPT_TEXT_MAX_BYTES` cut to a `PromptTextPreview` carrying its size and SHA-256, so a loaded stored text never comes back whole, and the operator records that trace in its execution data. `assemble_llm_prompt` keeps the one-process path, preparing and rendering in one call for a caller whose values are already loaded. `load_stored_values_through_leaf` is the load for a reader that renders in workflow code itself: it finds the unloaded stored values under the roots it is given that the reader's read paths read, loads them through the content generator's `load_stored_texts` leaf and keeps each text on its content, returning how many it loaded, none dispatched when there are none. `load_stored_values_read_from_memory` takes those roots from a working memory, each stuff a read path starts from, and is what the readers that render in the step call before they render: a `PipeCondition` expression, and the templates `assemble_img_gen_prompt`, `run_judgment`, `run_multi_judgment`, `run_search`, `run_compose_template` and the construct composer render. These kernel functions render over the memory they are handed and load nothing themselves, so a programmatic caller whose memory may hold stored values calls `load_stored_values_read_from_memory` first, with the paths its templates read (`TemplateBlueprint.read_paths`, or `detect_jinja2_read_paths` over a template's sigil-rewritten source), as each operator does with the paths its templates read, parsed once per template source in a process and never held on the pipe.
 
@@ -20817,22 +20880,23 @@ You can also override with an explicit budget, which forces `enabled` mode:
 model = { model = "claude-4.6-opus", temperature = 0.1, reasoning_budget = 16384 }
 ```
 
-**Gemini 2.5 Pro — manual mode**
-
-Effort is translated to a `thinking_budget` token count:
-
-```toml
-# Manual: effort "medium" -> thinking_budget = 5000 tokens
-model = { model = "gemini-2.5-pro", temperature = 0.3, reasoning_effort = "medium" }
-```
-
 **Gemini 3.1 Pro — adaptive mode**
 
-Effort maps to a `ThinkingLevel` enum sent to the Google SDK:
+Effort maps to a `ThinkingLevel` enum sent to the Google SDK, held to the levels the model accepts:
 
 ```toml
 # Adaptive: effort "high" -> ThinkingLevel.HIGH
 model = { model = "gemini-3.1-pro", temperature = 0.3, reasoning_effort = "high" }
+
+# Adaptive: effort "minimal" -> ThinkingLevel.LOW, since gemini-3.1-pro refuses minimal
+model = { model = "gemini-3.1-pro", temperature = 0.3, reasoning_effort = "minimal" }
+```
+
+**Gemini 4 Hydrogen — adaptive mode up to `xhigh`**
+
+```toml
+# Adaptive: effort "max" -> ThinkingLevel.XHIGH, since gemini-4-hydrogen accepts xhigh
+model = { model = "gemini-4-hydrogen", temperature = 0.3, reasoning_effort = "max" }
 ```
 
 **GPT-5.4 — manual mode**
@@ -20840,9 +20904,11 @@ model = { model = "gemini-3.1-pro", temperature = 0.3, reasoning_effort = "high"
 Effort maps directly to OpenAI's `reasoning_effort` parameter:
 
 ```toml
-# Manual: effort "max" -> reasoning_effort = "xhigh" in the SDK call
+# Manual: effort "max" -> reasoning_effort = "xhigh" in the SDK call, since gpt-5.4 declares no `max` level
 model = { model = "gpt-5.4", temperature = 0.1, reasoning_effort = "max" }
 ```
+
+A model whose provider accepts only part of the effort scale declares the levels it takes, and Pipelex sends one of them; see [Levels a Model Accepts](#levels-a-model-accepts).
 
 !!! note "Structured Generation"
     Reasoning parameters apply to structured outputs as they do to text. See [Structured Generation](#structured-generation) for how each provider carries them.
@@ -20865,7 +20931,7 @@ The `ReasoningEffort` enum (`pipelex/cogt/llm/llm_job_components.py`) defines th
 | `LOW` | `"low"` | Light reasoning |
 | `MEDIUM` | `"medium"` | Moderate reasoning |
 | `HIGH` | `"high"` | Heavy reasoning |
-| `XHIGH` | `"xhigh"` | Above `HIGH`, below `MAX`; maps to provider-specific xhigh value where supported (e.g. OpenAI) |
+| `XHIGH` | `"xhigh"` | Above `HIGH`, below `MAX`; maps to the provider's `xhigh` level (OpenAI, Anthropic and Gemini), sent to a model that accepts it |
 | `MAX` | `"max"` | Maximum reasoning budget |
 
 ### ThinkingMode
@@ -20927,7 +20993,7 @@ low = "low"
 medium = "medium"
 high = "high"
 xhigh = "xhigh"
-max = "xhigh"
+max = "max"
 ```
 
 | ReasoningEffort | OpenAI value |
@@ -20938,7 +21004,9 @@ max = "xhigh"
 | `MEDIUM` | `"medium"` |
 | `HIGH` | `"high"` |
 | `XHIGH` | `"xhigh"` |
-| `MAX` | `"xhigh"` |
+| `MAX` | `"max"`, or `"xhigh"` on a model that does not declare `max` |
+
+The value is then held to the levels the model accepts, as described in [Levels a Model Accepts](#levels-a-model-accepts). A model that declares none is taken to accept `inference.llm.openai.default_reasoning_levels`, every value but `minimal` and `max`, so `MINIMAL` reaches it as `"low"` and `MAX` as `"xhigh"`, while a model declaring `low` to `max` takes `"max"` and gets `"low"` for `NONE` and `MINIMAL`.
 
 !!! note
     OpenAI's `"none"` is a valid API value (sent to the SDK), not disabled. This is different from the `"disabled"` convention used by other providers.
@@ -20987,7 +21055,7 @@ When thinking is active, `temperature` is suppressed (Anthropic requires `temper
 
 ### Google Gemini
 
-Google models use either `thinking_mode = "manual"` (Gemini 2.5 series) or `thinking_mode = "adaptive"` (Gemini 3 series). Both modes use `inference.llm.google.effort_to_level_map` as a gate:
+Google models use either `thinking_mode = "manual"`, a thinking budget in tokens, or `thinking_mode = "adaptive"`, a thinking level. Every Gemini model the kit declares on the `google` backend, from Gemini 3 on, is adaptive; manual mode remains for a model thinking on a budget, as the Gemini 2.5 generation did. Both modes use `inference.llm.google.effort_to_level_map` as a gate:
 
 ```toml
 [inference.llm.google.effort_to_level_map]
@@ -20996,21 +21064,21 @@ minimal = "minimal"
 low = "low"
 medium = "medium"
 high = "high"
-xhigh = "high"
-max = "high"
+xhigh = "xhigh"
+max = "xhigh"
 ```
 
-If the level map returns `"disabled"` (e.g., for `NONE` effort), thinking is disabled with `thinking_budget=0` regardless of mode. Some Gemini models always think and refuse a budget of 0 with a 400 error, among them Gemini 2.5 Pro and 3.1 Pro: such a model lists the `thinking_cannot_be_disabled` constraint in its backend file, and `NONE` on it is refused with an `LLMCapabilityError` before the call is sent.
+If the level map returns `"disabled"` (e.g., for `NONE` effort), thinking is disabled with `thinking_budget=0` regardless of mode. Some Gemini models always think: Gemini 3.1 Pro and Gemini 3.5 Flash-Lite refuse a budget of 0 with a 400 error, and Gemini 3.8 Flash, Gemini 4 Hydrogen and Gemini 4 Neon accept it but think anyway. Such a model lists the `thinking_cannot_be_disabled` constraint in its backend file, and `NONE` on it is refused with an `LLMCapabilityError` before the call is sent, rather than failing at the provider or thinking when the pipe asked it not to.
 
 !!! note
-    `MAX` maps to `"high"` because Google's `ThinkingLevel` enum tops out at `HIGH` — there is no higher level.
+    `MAX` maps to `"xhigh"`, Google's highest `ThinkingLevel`. Few Gemini models accept `xhigh`, so the level is held to the levels the model accepts, as described in [Levels a Model Accepts](#levels-a-model-accepts): a model that declares none is taken to accept `inference.llm.google.default_reasoning_levels`, `minimal` to `high`, so `XHIGH` and `MAX` reach it as `ThinkingLevel.HIGH`.
 
-**ADAPTIVE mode** (Gemini 3) sends a `thinking_level` value (e.g., `ThinkingLevel.LOW`, `ThinkingLevel.MEDIUM`, `ThinkingLevel.HIGH`) mapped from the `effort_to_level_map`. The Google SDK dynamically adjusts reasoning depth based on this level. No `thinking_budget` is set in adaptive mode.
+**ADAPTIVE mode** (Gemini 3 and later) sends a `thinking_level` value (e.g., `ThinkingLevel.LOW`, `ThinkingLevel.MEDIUM`, `ThinkingLevel.HIGH`, `ThinkingLevel.XHIGH`) mapped from the `effort_to_level_map` and held to the levels the model accepts. The Google SDK dynamically adjusts reasoning depth based on this level. No `thinking_budget` is set in adaptive mode.
 
 !!! note
-    `MINIMAL` and `LOW` map to distinct levels in the level map (`"minimal"` and `"low"`). In ADAPTIVE mode they produce different results — `ThinkingLevel.MINIMAL` vs `ThinkingLevel.LOW`. In MANUAL mode they are further differentiated by the budget map (512 vs 1024 tokens).
+    `MINIMAL` and `LOW` map to distinct levels in the level map (`"minimal"` and `"low"`). In ADAPTIVE mode they produce different results — `ThinkingLevel.MINIMAL` vs `ThinkingLevel.LOW` — on a model that accepts `minimal`; a model that refuses it declares its levels without `minimal` and gets `ThinkingLevel.LOW` for both. In MANUAL mode they are further differentiated by the budget map (512 vs 1024 tokens).
 
-**MANUAL mode** (Gemini 2.5) resolves effort to a `thinking_budget` (token count) via the `effort_to_budget_maps` config:
+**MANUAL mode** (a Gemini model thinking on a budget) resolves effort to a `thinking_budget` (token count) via the `effort_to_budget_maps` config:
 
 | ReasoningEffort | thinking_budget |
 |-----------------|----------------|
@@ -21022,7 +21090,7 @@ If the level map returns `"disabled"` (e.g., for `NONE` effort), thinking is dis
 | `XHIGH` | `32768` |
 | `MAX` | `65536` |
 
-**`reasoning_budget`** (explicit) is sent as `thinking_budget`, fitted as described in [Fitting a Budget Inside max_tokens](#fitting-a-budget-inside-max_tokens): a quarter of `max_tokens` is kept for the answer when the request sets one, and the budget is held within the range the model accepts, which each Gemini 2.5 model declares in its spec (`gemini-2.5-pro` takes 128 to 32,768, `gemini-2.5-flash` at most 24,576 and `gemini-2.5-flash-lite` 512 to 24,576). The same fitting applies to a budget resolved from an effort, so `MAX` effort's 65,536 tokens are cut to the model's maximum even when no `max_tokens` is set.
+**`reasoning_budget`** (explicit) is sent as `thinking_budget`, fitted as described in [Fitting a Budget Inside max_tokens](#fitting-a-budget-inside-max_tokens): a quarter of `max_tokens` is kept for the answer when the request sets one, and the budget is held within the range the model accepts, when its spec declares one as `min_thinking_budget` and `max_thinking_budget`. The same fitting applies to a budget resolved from an effort, so `MAX` effort's 65,536 tokens are cut to the model's maximum even when no `max_tokens` is set.
 
 !!! note
     An explicit `reasoning_budget` always produces a `thinking_budget`-based config, even when the model uses `thinking_mode = "adaptive"`. This overrides the `thinking_level` approach that adaptive mode normally uses.
@@ -21081,6 +21149,38 @@ Whether a server behind the OpenAI chat-completions SDK accepts a reasoning effo
 
 ---
 
+## Levels a Model Accepts
+
+Some models accept only part of their provider's scale: a Gemini model may refuse thinking level `minimal` or `xhigh`, and an OpenAI model efforts `none` and `minimal`. Such a model declares the levels it accepts in its backend file, as the `reasoning_levels` valued constraint, spelled on the reasoning scale `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`:
+
+```toml
+# openai.toml: a model refusing efforts none and minimal, and accepting max
+["my-openai-model"]
+valued_constraints = { reasoning_levels = ["low", "medium", "high", "xhigh", "max"] }
+
+# google.toml: Gemini 3.8 Flash refuses thinking levels minimal and xhigh
+["gemini-3.8-flash"]
+valued_constraints = { reasoning_levels = ["low", "medium", "high"] }
+```
+
+The levels are the ones sent to the provider, after the `effort_to_level_map`, so a model declares only words its provider has: Gemini's thinking levels (`minimal` to `xhigh`) on the `google` SDK, OpenAI's reasoning efforts (`none` to `max`) on the OpenAI SDKs. A declared word the provider lacks, such as `max` on a Gemini model, is refused when the runtime boots, as described below, before any method loads.
+
+The worker clamps the level the effort maps to onto the declared levels, on the OpenAI SDKs and on the `google` SDK in adaptive mode, a Gemini model in manual mode being sent a budget rather than a level: a level the model accepts is sent as it is, a level below the lowest accepted one goes up to it, a level above the highest goes down to it, and a level inside the range that the model skips goes up to the next one it accepts. So `minimal` reaches the Gemini model above as `low` and `max` reaches it as `high`, and `none` reaches the OpenAI model as `low`. A request is never refused for its level and never sent a level the model refuses.
+
+A model that declares no `reasoning_levels` is held to its provider's `default_reasoning_levels` in `pipelex.toml`. OpenAI's leaves out `minimal`, which no GPT model from 5.1 on accepts, and every model the kit sends an OpenAI effort declares its own levels, so the default reaches only a model a project declares; Google's is the levels every Gemini model was sent before models declared their own:
+
+```toml
+[inference.llm.openai]
+default_reasoning_levels = ["none", "low", "medium", "high", "xhigh"]
+
+[inference.llm.google]
+default_reasoning_levels = ["minimal", "low", "medium", "high"]
+```
+
+The clamping applies where a level is sent: the OpenAI Responses and Chat Completions workers, which also serve Azure OpenAI, Portkey and the other OpenAI-compatible backends, and the Google worker in adaptive mode. A Gemini model in manual mode thinks on a budget, which its `min_thinking_budget` and `max_thinking_budget` bound instead. On the `google` SDK, effort `none` is never a level: it turns thinking off, and a model listing `thinking_cannot_be_disabled` still refuses it. The Anthropic and Mistral workers do not read `reasoning_levels`. Each worker that does registers the levels it sends and the thinking mode it sends them in, and the boot refuses a model whose declaration would be ignored or could not be sent: one whose SDK's worker does not read the levels, one in another thinking mode, such as a manual Gemini model, and one naming a level its provider has no word for.
+
+---
+
 ## Effort-to-Level Configuration
 
 Each provider has an `effort_to_level_map` in its subconfig within `pipelex.toml` that maps `ReasoningEffort` values to provider-specific level strings. Every `ReasoningEffort` key must be present in each map (enforced by a validator).
@@ -21121,7 +21221,7 @@ The budget is resolved at runtime via `LLMConfig.get_reasoning_budget()` (`pipel
 
 Anthropic and Gemini count the thinking budget against `max_tokens`, so a budget that fills it leaves the answer, a tool call on a structured output, nothing to be written in. Every manual budget, resolved from an effort or set explicitly, is therefore fitted by `fit_thinking_budget()` (`pipelex/cogt/llm/thinking_budget.py`) before it is sent:
 
-- The budget is held within the range the provider accepts for the model, which the model's spec declares as two valued constraints, `min_thinking_budget` and `max_thinking_budget`, both inclusive and both optional. The kit's Anthropic models declare Anthropic's minimum of 1,024, and its Gemini 2.5 models declare their ranges. A server reached through the `anthropic` SDK that is not Anthropic, such as MiniMax, declares no minimum and gets none.
+- The budget is held within the range the provider accepts for the model, which the model's spec declares as two valued constraints, `min_thinking_budget` and `max_thinking_budget`, both inclusive and both optional. The kit's Anthropic models declare Anthropic's minimum of 1,024. A server reached through the `anthropic` SDK that is not Anthropic, such as MiniMax, declares no minimum and gets none.
 - When the request sets `max_tokens`, a quarter of it, and never less than one token, is reserved for the answer, so the budget is cut to at most `max_tokens` minus that reserve.
 - When `max_tokens` cannot hold the model's minimum beside the reserve, or a single thinking token for a model that declares no minimum, the call is refused with an `LLMCapabilityError` naming `max_tokens`, the reserve and the minimum, rather than sent to fail at the provider.
 
@@ -21180,7 +21280,7 @@ Reasoning spends the same output budget as the answer, so a structured output on
 
 The behavior of `ReasoningEffort.NONE` varies by provider:
 
-- **OpenAI**: Sends `reasoning_effort="none"` to the API, which is a valid API value that minimizes reasoning.
+- **OpenAI**: Sends `reasoning_effort="none"` to the API, which is a valid API value that minimizes reasoning. A model that does not declare `none` among its `reasoning_levels` gets its lowest accepted level instead.
 - **Anthropic**: Disabled via `effort_to_level_map` gate — no `thinking` parameter is sent.
 - **Google**: Disabled via `effort_to_level_map` gate, sets `thinking_budget=0`.
 - **Mistral**: Omits `reasoning_effort` (no reasoning).
@@ -21203,6 +21303,7 @@ All reasoning-related errors use `LLMCapabilityError` (`pipelex/cogt/exceptions.
 | Any reasoning param on Bedrock (aiobotocore) models | "does not support reasoning parameters" |
 | A manual budget that `max_tokens` cannot hold beside the answer reserve, under the model's `min_thinking_budget` | "cannot think within max_tokens" |
 | `NONE` effort on a Gemini model that lists `thinking_cannot_be_disabled` | "cannot turn thinking off" |
+| A `reasoning_levels` declaration its worker would ignore or could not send | The boot fails with the inference backend library's refusal, naming the model, its backend and its SDK |
 | A reasoning setting on a Mistral structured output whose structure method is not `instructor/mistral_tools` | "cannot reason on a structured output" |
 | Both `reasoning_effort` and `reasoning_budget` set | `ValueError` / `LLMSettingValueError` (mutual exclusivity) |
 
@@ -21214,15 +21315,15 @@ All reasoning-related errors use `LLMCapabilityError` (`pipelex/cogt/exceptions.
 |------|---------|
 | `pipelex/cogt/llm/llm_job_components.py` | `ReasoningEffort` enum, `LLMJobParams` with mutual exclusivity validator |
 | `pipelex/cogt/llm/thinking_mode.py` | `ThinkingMode` enum |
-| `pipelex/cogt/llm/reasoning_config_base.py` | Shared helpers: `EffortToLevelMap`, `validate_effort_to_level_map()`, `get_reasoning_level_str()` |
+| `pipelex/cogt/llm/reasoning_config_base.py` | Shared helpers: `EffortToLevelMap`, `validate_effort_to_level_map()`, `get_reasoning_level_str()`, the reasoning scale, `clamp_reasoning_level()` and `resolve_reasoning_level_str()` |
 | `pipelex/cogt/llm/llm_setting.py` | `LLMSetting` with reasoning fields and `make_llm_job_params()` |
 | `pipelex/cogt/config_cogt.py` | `LLMConfig` with `get_reasoning_budget()` and effort-to-budget map validation |
 | `pipelex/cogt/llm/thinking_budget.py` | `fit_thinking_budget()`: the answer reserve and the model's budget bounds |
-| `pipelex/providers/openai/openai_config.py` | `OpenAIConfig` with `get_reasoning_level()` returning `ChatCompletionReasoningEffort \| None` |
+| `pipelex/providers/openai/openai_config.py` | `OpenAIConfig` with `default_reasoning_levels` and `get_reasoning_level()` returning `ChatCompletionReasoningEffort \| None` |
 | `pipelex/providers/anthropic/anthropic_config.py` | `AnthropicConfig` with `get_reasoning_level()` returning `AnthropicEffortLevel \| None` |
-| `pipelex/providers/google/google_config.py` | `GoogleConfig` with `get_reasoning_level()` returning `genai_types.ThinkingLevel \| None` |
+| `pipelex/providers/google/google_config.py` | `GoogleConfig` with `default_reasoning_levels` and `get_reasoning_level()` returning `genai_types.ThinkingLevel \| None` |
 | `pipelex/providers/mistral/mistral_config.py` | `MistralConfig` with `get_reasoning_level()` returning Mistral's `ReasoningEffort \| None` |
-| `pipelex/cogt/model_backends/model_spec.py` | `InferenceModelSpec.thinking_mode` field, and the `min_thinking_budget` and `max_thinking_budget` bounds read from its valued constraints |
+| `pipelex/cogt/model_backends/model_spec.py` | `InferenceModelSpec.thinking_mode` field, and the `min_thinking_budget` and `max_thinking_budget` bounds and the `reasoning_levels` read from its valued constraints |
 | `pipelex/providers/openai/openai_completions_llm_worker.py` | OpenAI Completions reasoning resolution |
 | `pipelex/providers/openai/openai_responses_llm_worker.py` | OpenAI Responses reasoning resolution |
 | `pipelex/providers/anthropic/anthropic_llm_worker.py` | Anthropic thinking params builder |
@@ -21765,11 +21866,11 @@ all = ["anthropic", "openai", "google", ...]
 
 [collections.llm]
 anthropic = ["claude-3-haiku", "claude-4-opus", "claude-4.5-sonnet", ...]
-openai = ["gpt-4o-mini", "gpt-4o", "gpt-5", ...]
-google = ["gemini-2.5-flash", "gemini-2.5-pro", ...]
+openai = ["gpt-5.6-luna", "gpt-6-luna", "gpt-6.1-terra", ...]
+google = ["gemini-3.8-flash", "gemini-4-hydrogen", ...]
 
 [collections.img_gen]
-openai = ["gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5"]
+openai = ["gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.6-sunburst", ...]
 fal = ["flux-pro", "flux-2", "flux-2-pro"]
 
 [collections.extract]
@@ -21783,8 +21884,8 @@ from_image = ["docling-extract-text", "mistral-ocr", "deepseek-ocr", ...]
 [profiles.dev]
 description = "Quick dev testing with fast and cheap models"
 backends = ["anthropic", "openai", "google", "mistral", "linkup", "internal"]
-llm_models = ["claude-4.5-haiku", "gpt-4o-mini", "gemini-2.5-flash-lite"]
-img_gen_models = ["gpt-image-1-mini"]
+llm_models = ["claude-4.5-haiku", "gpt-6-luna", "gemini-3.5-flash-lite"]
+img_gen_models = ["gpt-image-2.5-flare"]
 extract_models = ["@from_pdf"]
 
 [profiles.full]
@@ -21820,7 +21921,7 @@ llm_models = ["claude-4.5-*"]
 llm_models = ["gpt-*", "!*-codex", "!*-codex-*"]
 
 # Combine collection reference with specific models
-llm_models = ["@anthropic", "gpt-4o-mini", "gemini-2.5-flash"]
+llm_models = ["@anthropic", "gpt-4o-mini", "gemini-3.5-flash-lite"]
 
 # Use all models from the openai backend
 llm_models = ["openai:*"]
@@ -21840,8 +21941,8 @@ Quick development testing with fast, cheap models from key providers.
 ```toml
 [profiles.dev]
 backends = ["anthropic", "openai", "google", "mistral", "linkup", "internal"]
-llm_models = ["claude-4.5-haiku", "gpt-4o-mini", "gemini-2.5-flash-lite"]
-img_gen_models = ["gpt-image-1-mini"]
+llm_models = ["claude-4.5-haiku", "gpt-6-luna", "gemini-3.5-flash-lite"]
+img_gen_models = ["gpt-image-2.5-flare"]
 extract_models = ["@from_pdf"]
 ```
 
@@ -21864,8 +21965,8 @@ One model per backend for coverage testing.
 ```toml
 [profiles.coverage]
 backends = ["anthropic", "openai", "google", "mistral", "internal"]
-llm_models = ["claude-4.5-haiku", "gpt-4o-mini", "gemini-2.5-flash-lite", "mistral-large"]
-img_gen_models = ["gpt-image-1", "nano-banana"]
+llm_models = ["claude-4.5-haiku", "gpt-6-luna", "gemini-3.5-flash-lite", "mistral-large"]
+img_gen_models = ["gpt-image-2.5-flare", "nano-banana"]
 extract_models = ["pypdfium2-extract-pdf"]
 ```
 
@@ -21885,8 +21986,8 @@ Test select models across all backends.
 ```toml
 [profiles.all_backends]
 backends = ["@all"]
-llm_models = ["claude-4.5-haiku", "gpt-4o-mini", "gemini-2.5-flash-lite"]
-img_gen_models = ["gpt-image-1-mini"]
+llm_models = ["claude-4.5-haiku", "gpt-6-luna", "gemini-3.5-flash-lite"]
+img_gen_models = ["gpt-image-2.5-flare"]
 extract_models = ["@from_pdf"]
 ```
 
@@ -21926,8 +22027,8 @@ from tests.integration.pipelex.fixtures.model_combo import ModelCombo
 
 LLM_COMBOS: list[ModelCombo] = [
     ModelCombo("claude-4.5-haiku", "anthropic"),
-    ModelCombo("gemini-2.5-flash-lite", "google"),
-    ModelCombo("gpt-4o-mini", "openai"),
+    ModelCombo("gemini-3.5-flash-lite", "google"),
+    ModelCombo("gpt-6-luna", "openai"),
 ]
 
 IMG_GEN_COMBOS: list[ModelCombo] = [...]
@@ -21965,7 +22066,7 @@ pipelex-dev preprocess-test-models --generate-fixtures --profile dev --quiet
     [profiles.my_profile]
     description = "My custom profile for X testing"
     backends = ["anthropic", "openai"]
-    llm_models = ["claude-4.5-*", "gpt-4o-mini"]
+    llm_models = ["claude-4.5-*", "gpt-6-luna"]
     img_gen_models = []
     extract_models = []
     ```
@@ -22015,7 +22116,7 @@ This is useful for:
 [profiles.my_local]
 description = "My local testing profile"
 backends = ["anthropic", "openai"]
-llm_models = ["claude-4.5-sonnet", "gpt-4o"]
+llm_models = ["claude-4.5-sonnet", "gpt-6.1-sol"]
 img_gen_models = []
 extract_models = []
 
@@ -22025,7 +22126,7 @@ llm_models = ["claude-4.5-opus"]  # I prefer testing with opus locally
 
 # Extend a collection
 [collections.llm]
-my_favorites = ["claude-4.5-sonnet", "gpt-4o", "gemini-2.5-pro"]
+my_favorites = ["claude-4.5-sonnet", "gpt-4o", "gemini-4-hydrogen"]
 ```
 
 After creating or modifying your override file, regenerate fixtures:
@@ -23097,6 +23198,7 @@ registrar.add_inference_backend(
     sdk="acme",  # the model's `sdk` string
     make_worker=_make_acme_worker,  # a MakeWorkerFn (a plain callable)
     check_llm_request=_check_acme_request,  # optional, LLM family only: a CheckLLMRequestFn
+    reasoning_levels=_ACME_REASONING_VOCABULARY,  # optional, LLM family only: a ReasoningLevelVocabulary
 )
 ```
 
@@ -23110,6 +23212,14 @@ def _check_acme_request(*, inference_model: InferenceModelSpec, job_params: LLMJ
 ```
 
 An LLM backend that registers no check is held to `LLMWorkerAbstract.check_request`, the rule every worker shares: a model whose spec declares `thinking_mode = "none"` takes no reasoning setting. A worker that refuses more overrides `check_request` from the same helpers its calls resolve the request with, so validation and the call never disagree. A check raising `MissingDependencyError`, because the backend's SDK is not installed, leaves the step to the run. A plugin that builds one of the built-in workers for its own `sdk` registers a check calling that worker's `check_request`, as the built-in plugins do.
+
+`reasoning_levels` is for a worker that holds a request to the levels a model declares as its `reasoning_levels` valued constraint, as the built-in OpenAI and Google workers do. A `ReasoningLevelVocabulary` (`pipelex.plugins.inference_backend_registry`) gives the words of the reasoning scale the worker sends and the thinking mode it sends them in, since a worker reads the levels in one mode only:
+
+```python
+_ACME_REASONING_VOCABULARY = ReasoningLevelVocabulary(levels=frozenset({"low", "medium", "high"}), thinking_mode=ThinkingMode.ADAPTIVE)
+```
+
+Both `check_llm_request` and `reasoning_levels` are for the LLM family only, and a backend of another family passing either is refused with `InferenceBackendRegistrationError`. The boot, and `pipelex doctor`, read every model the deck serves and refuse one whose `reasoning_levels` would be ignored or could not be sent: a declaration on a model whose backend registered no vocabulary, one on a model in another thinking mode, and one naming a level the worker has no word for. The refusal is the inference backend library's, naming the model, its backend and its `sdk`. A plugin that builds one of the built-in workers for its own `sdk` registers the vocabulary that worker sends, as the built-in plugins do for every `sdk` they serve with it.
 
 A registry key is `(family, sdk)`. The same `sdk` string may appear in two families (e.g. `google` serves both `LLM` and `IMG_GEN`); they are distinct keys. A duplicate `(family, sdk)` fails loud with `DuplicateInferenceBackendError` naming **both** contributing plugins.
 
@@ -23543,7 +23653,7 @@ A plugin is any object with a `name`, a `targets_api` and a `register` method. `
 
 `add_inference_backend` registers a worker factory for one pair of family and `sdk` token, here the LLM family and `hello`. When a pipe first calls a model whose `sdk` is `hello`, Pipelex calls the factory with four keyword arguments: the resolved model spec, the backend's configuration, the process-wide cache of SDK clients, and the reporting delegate. The hello worker needs only the first and the last. The factory imports the worker module inside its body, so discovering the plugin imports nothing heavy.
 
-An LLM backend may also pass `check_llm_request`, a callable delegating to its worker's `check_request`, the check the worker runs before every call: bundle validation then runs it against the model a pipe's setting resolves to, so a method naming a setting the model refuses is refused when it loads ([Inference Backend Plugins](inference-backend-plugins.md#registering-an-inference-backend) shows one). The hello plugin registers none, so it is held to the rule every worker shares: a model whose spec declares `thinking_mode = "none"` takes no reasoning setting.
+An LLM backend may also pass `check_llm_request`, a callable delegating to its worker's `check_request`, the check the worker runs before every call: bundle validation then runs it against the model a pipe's setting resolves to, so a method naming a setting the model refuses is refused when it loads ([Inference Backend Plugins](inference-backend-plugins.md#registering-an-inference-backend) shows one). The hello plugin registers none, so it is held to the rule every worker shares: a model whose spec declares `thinking_mode = "none"` takes no reasoning setting. A backend whose worker holds a request to the levels a model declares also passes `reasoning_levels`, the levels it sends and the thinking mode it sends them in; the hello plugin sends none, so a model of its `sdk` that declares `reasoning_levels` is refused when the runtime boots.
 
 `add_model_lister` is optional. It registers the callable behind `pipelex show models`, which Pipelex awaits when you list the models of a backend whose models use the `hello` token.
 
@@ -24292,7 +24402,7 @@ The duplicate detection is the same fail-loud `_add` helper the inference/orches
 
 A third-party storage plugin is a distribution that:
 
-1. implements a `StorageProviderAbstract` subclass — the three hooks `_load_with_metadata`, `_store`, and `public_url` — deferring any SDK import into those methods (import-light); `_store` publishes the bytes whole or not at all, never leaving an object cut short under its key, and takes the bytes' SHA-256 as `checksum_sha256_hex`, which it sends when its storage can check a write's checksum and ignores otherwise (see [Checksums](#checksums)), and a provider that can read a byte range or an object's size without its bytes also overrides `_load_head` and `_load_size`, whose defaults load the whole object, one that can create an object only when its key is free also overrides `_store_if_absent` (see [Create-only writes](#create-only-writes)), one that can keep a few string pairs beside an object overrides `_store_with_metadata`, `_store_if_absent_with_metadata` and `_load_metadata` (see [Object metadata](#object-metadata)), and one that keeps a client open between operations closes it in `teardown` (see [Clients and teardown](#clients-and-teardown));
+1. implements a `StorageProviderAbstract` subclass — the three hooks `_load_with_metadata`, `_store`, and `public_url` — deferring any SDK import into those methods (import-light); `_store` publishes the bytes whole or not at all, never leaving an object cut short under its key, and takes the bytes' SHA-256 as `checksum_sha256_hex`, which it sends when its storage can check a write's checksum and ignores otherwise (see [Checksums](#checksums)), and a provider that can read a byte range or an object's size without its bytes also overrides `_load_head` and `_load_size`, whose defaults load the whole object (see [Capped reads](#capped-reads)), one that can create an object only when its key is free also overrides `_store_if_absent` (see [Create-only writes](#create-only-writes)), one that can keep a few string pairs beside an object overrides `_store_with_metadata`, `_store_if_absent_with_metadata` and `_load_metadata` (see [Object metadata](#object-metadata)), and one that keeps a client open between operations closes it in `teardown` (see [Clients and teardown](#clients-and-teardown));
 2. defines a plugin class (`name`, `targets_api`, `register`) whose `register` calls `add_storage_provider(method="<token>", factory=...)` — and nothing else;
 3. advertises itself under the `pipelex.plugins.kernel` entry-point group — a storage provider is kernel-layer, and the group is how a plugin declares that (see [Inference Backend Plugins](inference-backend-plugins.md#shipping-it-as-an-out-of-tree-plugin) for what each group means and what happens if you pick the wrong one; the pre-split `pipelex.plugins` group is retired and now fails startup):
 
@@ -24346,7 +24456,7 @@ The GCS provider needs none of this: its client is the synchronous `google-cloud
 
 ### Large texts
 
-Besides files, a provider holds the large texts of a run: every `Text`, `Markdown`, `Html` or `JSON` value past `[runtime.storage] inline_text_max_bytes` that a run receives or produces is written with `store`, under `{storage_scope}/assets/{hash}/value.{extension}` for an input and `{storage_scope}/generated/{hash}/value.{extension}` for a value the run generated, with the content type `text/plain; charset=utf-8`, `text/markdown; charset=utf-8`, `text/html; charset=utf-8` or `application/json; charset=utf-8` and the bytes' whole SHA-256 as its checksum (see [Distributed Content Generation](distributed-content-generation.md#large-texts-are-stored-where-they-are-produced)). These keys are composed in code and never read `uri_format`, so an external provider stores them too. Before a stored text is read back, its size is read with `load_size`, and one past `[runtime.network] max_fetch_bytes` is refused unread, so a provider's `_load_size` must answer the stored object's true length in bytes without reading it.
+Besides files, a provider holds the large texts of a run: every `Text`, `Markdown`, `Html` or `JSON` value past `[runtime.storage] inline_text_max_bytes` that a run receives or produces is written with `store`, under `{storage_scope}/assets/{hash}/value.{extension}` for an input and `{storage_scope}/generated/{hash}/value.{extension}` for a value the run generated, with the content type `text/plain; charset=utf-8`, `text/markdown; charset=utf-8`, `text/html; charset=utf-8` or `application/json; charset=utf-8` and the bytes' whole SHA-256 as its checksum (see [Distributed Content Generation](distributed-content-generation.md#large-texts-are-stored-where-they-are-produced)). These keys are composed in code and never read `uri_format`, so an external provider stores them too. A stored text is read back under `[runtime.network] max_fetch_bytes`, as every capped read is (see [Capped reads](#capped-reads)), so a provider's `_load_size` must answer the stored object's true length in bytes without reading it.
 
 ### A provider is not the tenant boundary
 
@@ -24388,6 +24498,10 @@ Only stored files change. An `https://` URL keeps following `is_http_url_enabled
 Turn it on only for a backend that really reads the storage the runtime writes to: the same bucket, under the same keys, with credentials that can read them. A model provider receiving a `pipelex-storage://` URI it cannot resolve refuses the request. Keeping a reference does not widen what a run may read: the content-generation leaf checks every prompt file against the run's read scope before it calls the worker, whether or not the bytes are then loaded (see [A provider is not the tenant boundary](#a-provider-is-not-the-tenant-boundary)).
 
 ---
+
+## Capped reads
+
+A reader that takes at most some number of bytes, such as a judgment's image, a stored text read back or a template file, reads a stored object through `load_with_metadata_capped`, which holds as little of an object past the cap as the provider allows. A provider that overrides `_load_size` has the object sized first and one past the cap refused without being read. One that overrides `_load_head` but not `_load_size` has the object read to one byte past the cap, so one past it is refused having read no more, and one within it is served from that read, without the content type the provider recorded. One that overrides neither can only read the object whole, which it does once, and an object past the cap is dropped once read. In every case the length read is checked against the cap as well, so a provider whose `_load_size` answers less than it serves, or an object that grew between the two reads, is still refused.
 
 ## Related
 
@@ -26000,7 +26114,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.123.1` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.124.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -26059,6 +26173,15 @@ Refusals of a request's shape that name a fact no core code carries.
 | Code | Title | Domain | Retry | Status |
 |---|---|---|---|---|
 | [`pipelex.request.dependency_key_mismatch`](pipelex/request/dependency_key_mismatch.md) | A dependency is keyed by another address than its manifest declares | `input` | `no` | `422` |
+
+## pipelex.input { #pipelex-input }
+
+Refusals of a run's input that name a fact no core code carries.
+
+| Code | Title | Domain | Retry | Status |
+|---|---|---|---|---|
+| [`pipelex.input.image_dimensions_unsupported`](pipelex/input/image_dimensions_unsupported.md) | An input image's dimensions are outside what the model reads | `input` | `no` | `422` |
+| [`pipelex.input.prompt_too_large`](pipelex/input/prompt_too_large.md) | A prompt's text and images together exceed what the model takes in one request | `input` | `no` | `422` |
 
 ## pipelex.storage { #pipelex-storage }
 
@@ -26523,7 +26646,7 @@ Every value is stored under `{storage_scope}/{leaf}/{hash}/value.{extension}`: t
 
 Workflow code never stores, so a `PipeCompose` output, which is assembled in the step, stays inline. A search's answer and a judgment's verdicts stay inline too, being plain strings. The `Text` fields of a structured output stay inline by design for now: structured generation runs in a leaf, which could store them, but this step stores only the leaves' text outputs, the pages of an extraction and a function's output.
 
-Reading a stored value back is bounded the same way as every read of a URL: `load_text_from_any_uri` (`pipelex/tools/uri/uri_text.py`) sizes a stored object or a data URL before reading it and refuses one past `[runtime.network] max_fetch_bytes` with `input.too_large`, and a text whose bytes are not UTF-8, or a JSON value that is not an object, is the caller's `input.file_unreadable`, naming the input the value belongs to. The loaders read a bounded number of values at a time (`MAX_CONCURRENT_URI_READS`), and so do the leaves that prepare a prompt's images and documents.
+Reading a stored value back is bounded the same way as every read of a URL: `load_text_from_any_uri` (`pipelex/tools/uri/uri_text.py`) reads through the shared URI loader (`pipelex/tools/uri/uri_bytes.py`), which sizes a stored object, a local file or a data URL before reading it and refuses one past the reader's cap, here `[runtime.network] max_fetch_bytes`, with `input.too_large`, and a text whose bytes are not UTF-8, or a JSON value that is not an object, is the caller's `input.file_unreadable`, naming the input the value belongs to. The loaders read a bounded number of values at a time (`MAX_CONCURRENT_URI_READS`), and so do the leaves that prepare a prompt's images and documents.
 
 ### What a leaf may read: the read scope
 
@@ -29679,7 +29802,7 @@ The Pipelex runtime loads `.toml` config files in a layered, deep-merged order. 
 
 In the official Docker image, the server's `.pipelex/` directory (`api/.pipelex/` in the pipelex repository) is copied to `/root/.pipelex` at build time, and the image holds no project-level `.pipelex/`. That means **`/root/.pipelex/` is the single config dir the runtime reads from**, and any file you mount there participates in the layering above. To override anything, you only need to provide the keys you want to change — the layering does the rest.
 
-**The inference tree the image ships is the defaults of the `pipelex` it runs.** The image is released together with `pipelex`, under the same version, and every file under `inference/backends/`, the routing profiles and the numbered model deck files are that release's defaults, unchanged, so the models an own-key backend offers are the ones that `pipelex` lists: read `api/.pipelex/inference/backends/<backend>.toml` in the pipelex repository at the image's tag to see them. Only two things are this image's own choice: the `enabled` switches in `inference/backends.toml`, which leave `openai` and the software-only `internal` backend on and every other backend off, and the `x_custom_*` deck overrides. A copy of `inference/backends.toml` you mount yourself therefore keeps the backend list of the release you took it from, so take it again when you move to a newer image. The numbered deck points its default language-model and image-generation tiers at models that only `openai` and `azure_openai` serve, so a deployment that runs on another provider also repoints those aliases in an `x_custom_llm_deck.toml` override of its own.
+**The inference tree the image ships is the defaults of the `pipelex` it runs.** The image is released together with `pipelex`, under the same version, and every file under `inference/backends/`, the routing profiles and the numbered model deck files are that release's defaults, unchanged, so the models an own-key backend offers are the ones that `pipelex` lists: read `api/.pipelex/inference/backends/<backend>.toml` in the pipelex repository at the image's tag to see them. Only two things are this image's own choice: the `enabled` switches in `inference/backends.toml`, which leave `openai` and the software-only `internal` backend on and every other backend off, and the `x_custom_*` deck overrides. A copy of `inference/backends.toml` you mount yourself therefore keeps the backend list of the release you took it from, so take it again when you move to a newer image. The numbered deck points its default language-model and image-generation tiers at OpenAI models. `azure_openai` serves the general, large-context and small language tiers and the small image tier too, but the premium language tiers and `best-gpt` name GPT-6.2 models and most image tiers GPT Image 2.6, which only `openai` serves, so a deployment on `azure_openai` alone repoints those, and a deployment on any other provider repoints every default alias, in `x_custom_*` deck overrides of its own.
 
 For the schema and meaning of every key in these files, see https://docs.pipelex.com.
 
@@ -31437,7 +31560,7 @@ A preset, checked in its category:
   "category": "llm",
   "resolution": "resolved",
   "matches": [
-    { "category": "llm", "resolves_to": "gpt-5.6-sol", "target": "@default-premium", "description": "Factual writing with high accuracy" }
+    { "category": "llm", "resolves_to": "gpt-6.2-sol", "target": "@default-premium", "description": "Factual writing with high accuracy" }
   ],
   "suggestions": [],
   "other_kinds": [],
