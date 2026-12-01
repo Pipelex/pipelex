@@ -297,8 +297,16 @@ than no bump.
 
 ```bash
 make agent-check
-make agent-test
+make local-test   # the gha_disabled tests no CI job runs
 ```
+
+Then run the tests that exercise what moved as a focused run: the files that
+import `mthds` or `pipelex_sdk` symbols the bump changed, plus whatever the
+adaptation touched. In this public repository the rest runs on CI, never locally: the draft pull
+request's CI runs the everyday selection, and the slow tests run only on the
+release's pull request into `main`. A pin move reaches everything, so keep the
+slow tests in the focused run (a targeted pytest run does) and name in the
+report what only the `main` gate will cover.
 
 `agent-check` includes `drift-check`, which reads the **git index**, not the
 working tree — so `git add` your changes before you trust its verdict. If it
@@ -376,8 +384,9 @@ Show the user:
 - The pin moves, old → new for `mthds` and for `pipelex-sdk`, and whether `uv.lock` actually followed.
 - Whether `MTHDS_STANDARD_VERSION` moved, and what that changes for users.
 - Every file you changed, separated from what was already dirty when you started.
-- The check results, honestly — if `agent-test` failed, say so with the output
-  rather than reporting a bump as done.
+- The check results, honestly — `agent-check`, `local-test` and the focused run;
+  if any failed, say so with the output rather than reporting a bump as done, and say
+  that the draft pull request's CI runs the everyday selection once it is pushed.
 - Whether the bump is **breaking for pipelex's own importers**, since that is
   what decides how the next release is written and who has to move after it.
 - Anything left for a human: an upstream change whose adaptation is a judgment

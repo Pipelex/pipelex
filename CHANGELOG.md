@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.124.1] - 2026-12-01
+
+### Added
+
+- **The reasoning-level vocabulary in the Inference SPI table**: `ReasoningLevelVocabulary` (`pipelex.plugins.inference_backend_registry`), `ThinkingMode` (`pipelex.cogt.llm.thinking_mode`) and `OPENAI_REASONING_LEVELS` (`pipelex.providers.openai.openai_config`) are now published in the table of `docs/under-the-hood/inference-backend-plugins.md`, so a backend plugin built outside Pipelex may import them to pass `reasoning_levels` to `PluginRegistrar.add_inference_backend`, the OpenAI levels being what a backend built on the OpenAI LLM workers registers, in thinking mode `manual`.
+- **`make local-test` (developer tooling)**: runs the tests marked `gha_disabled`, which no CI job runs, inference tests left out: the provider and AWS tests that need credentials and the end-to-end CLI subprocess runs. It is the one local test run in the routine of this repository, beside `make agent-check` before every push and among the release gates, and it prints why each skipped test skipped, a test whose credential is not set skipping rather than failing.
+
 ## [v0.124.0] - 2026-12-01
 
 ### Added

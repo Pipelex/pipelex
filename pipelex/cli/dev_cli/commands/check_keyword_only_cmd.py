@@ -201,7 +201,8 @@ def _run_fix(*, quiet: bool, grants: dict[str, SubjectGrant]) -> None:
         )
         _print_violation_lines(violations=fixed)
         console.print(
-            "[dim]Verify with `make agent-test` — the guard can't see framework-positional callers, "
+            "[dim]Verify with a focused run of the tests covering the fixed call sites, and let the pull request's CI "
+            "run the rest — the guard can't see framework-positional callers, "
             "so a wrongly keyword-only'd call site only fails at runtime. If a fixed def deserved its "
             "positional subject, revert it and record a grant (`make subject-grant`) instead.[/dim]"
         )

@@ -122,7 +122,7 @@ def _set_console_targets(pipelex_toml_path: Path, *, log_target: str, print_targ
     pipelex_toml_path.write_text("".join(lines), encoding="utf-8")
 
 
-@pytest.mark.gha_disabled  # Slow subprocess-based E2E; runs locally and on PR-gated workflows.
+@pytest.mark.gha_disabled  # Slow subprocess-based E2E; no CI workflow runs it, so it runs locally.
 class TestAgentCliStdoutIsCleanJson:
     def test_models_json_stdout_and_stderr_stay_clean_under_third_party_logger_enabled(
         self,

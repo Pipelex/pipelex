@@ -53,7 +53,7 @@ These are the numbers for the `make agent-test` selection, computed from the com
 
 At 0.5 seconds, one test in ten is skipped and the time left to run drops by a factor of six and a half. Going lower buys little more time for many more skipped tests, and going higher keeps twice as much time for half as many skipped tests. The slow tests are spread across the suite rather than confined to one directory: in that selection, 1,398 of them were unit tests, 668 integration tests and 178 end-to-end tests, the end-to-end tests being nearly all slow.
 
-The cost of skipping them is that a regression only a slow test catches surfaces on the full run, which is the gate on pull requests to `main`, rather than on the pull request into `dev`. Run `make agent-test SLOW_TEST_SECONDS=` before pushing a change that touches what the slow tests cover, such as whole-method runs and the CLI end to end.
+The cost of skipping them is that a regression only a slow test catches surfaces on the full run, which is the gate on pull requests to `main`, rather than on the pull request into `dev`. Before pushing a change that touches what the slow tests cover, such as whole-method runs and the CLI end to end, run the test files that cover it as a focused run: a targeted run passes no threshold, so it keeps their slow tests. In this public repository an agent does not run the whole suite locally, with or without the slow tests; the pull request's CI runs the everyday selection, and the pull request into `main` runs everything.
 
 The figures drift as the map is refreshed. To recompute them, collect the selection with `.venv/bin/pytest --collect-only -q -m "<expression>"` and add up the durations the map records for the collected node ids at each threshold.
 
