@@ -97,7 +97,7 @@ class TypesafeJudgmentWorker(JudgmentWorkerAbstract):
                     evidence.state,
                     typesafe_questions,
                     model=self.inference_model.model_id,
-                    assets=evidence.assets,
+                    assets=evidence.to_typesafe_assets(),
                     extra_headers=evidence.headers,
                 )
             else:

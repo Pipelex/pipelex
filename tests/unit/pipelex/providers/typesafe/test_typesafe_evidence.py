@@ -21,6 +21,7 @@ from pipelex.providers.typesafe.typesafe_translation import (
     TYPESAFE_IMAGE_MIN_SIDE_PX,
     TYPESAFE_PAYLOAD_MAX_BYTES,
     TYPESAFE_REQUEST_MAX_BYTES,
+    TypesafeEvidence,
     TypesafeImageFile,
     place_image_references,
     to_typesafe_evidence,
@@ -95,11 +96,35 @@ class TestTypesafeEvidence:
         first_reference = f"image-1-{hashlib.sha256(first_image).hexdigest()[:16]}"
         second_reference = f"image-2-{hashlib.sha256(second_image).hexdigest()[:16]}"
         assert evidence.state == f"Compare the two photos: [Image 1]{first_reference} and [Image 2]{second_reference}."
-        assert set(evidence.assets) == {first_reference, second_reference}
-        assert all(isinstance(asset, TypesafeImage) for asset in evidence.assets.values())
-        assert evidence.assets[first_reference].data == first_image
-        assert evidence.assets[second_reference].data == second_image
+        assert evidence.assets == {first_reference: first_image, second_reference: second_image}
         assert evidence.headers == {TYPESAFE_DANGER_ZONE_IMAGES_HEADER: "true"}
+
+    def test_the_vendor_assets_are_the_image_files_under_their_references(self) -> None:
+        """The evidence holds the files, and becomes the SDK's own assets only for the call, each file under its reference."""
+        first_image = _good_png()
+        second_image = encode_test_image(width=300, height=400, image_format="JPEG")
+        evidence = to_typesafe_evidence(
+            questions=QUESTIONS, text=PROMPT_TEXT, images=[_image(first_image), _image(second_image)], model_name=MODEL_NAME
+        )
+
+        typesafe_assets = evidence.to_typesafe_assets()
+
+        assert list(typesafe_assets) == list(evidence.assets)
+        assert all(isinstance(asset, TypesafeImage) for asset in typesafe_assets.values())
+        assert [asset.data for asset in typesafe_assets.values()] == [first_image, second_image]
+
+    def test_the_evidence_round_trips_through_json_as_its_schema_says(self) -> None:
+        """Image bytes are not UTF-8, so the evidence dumps them as base64, the encoding its JSON Schema names."""
+        evidence = to_typesafe_evidence(questions=QUESTIONS, text=PROMPT_TEXT, images=[_image(_good_png())], model_name=MODEL_NAME)
+
+        assert TypesafeEvidence.model_validate_json(evidence.model_dump_json()) == evidence
+        assets_schema = TypesafeEvidence.model_json_schema(mode="serialization")["properties"]["assets"]
+        assert assets_schema["additionalProperties"]["format"] == "base64url"
+
+    def test_an_image_file_round_trips_through_json(self) -> None:
+        image_file = _image(_good_png(), input_name="photo")
+
+        assert TypesafeImageFile.model_validate_json(image_file.model_dump_json()) == image_file
 
     def test_two_copies_of_one_file_keep_their_own_references(self) -> None:
         image = _good_png()
