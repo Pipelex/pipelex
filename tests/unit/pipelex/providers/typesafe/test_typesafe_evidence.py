@@ -21,6 +21,7 @@ from pipelex.providers.typesafe.typesafe_translation import (
     TYPESAFE_IMAGE_MIN_SIDE_PX,
     TYPESAFE_PAYLOAD_MAX_BYTES,
     TYPESAFE_REQUEST_MAX_BYTES,
+    TypesafeEvidence,
     TypesafeImageFile,
     place_image_references,
     to_typesafe_evidence,
@@ -111,6 +112,19 @@ class TestTypesafeEvidence:
         assert list(typesafe_assets) == list(evidence.assets)
         assert all(isinstance(asset, TypesafeImage) for asset in typesafe_assets.values())
         assert [asset.data for asset in typesafe_assets.values()] == [first_image, second_image]
+
+    def test_the_evidence_round_trips_through_json_as_its_schema_says(self) -> None:
+        """Image bytes are not UTF-8, so the evidence dumps them as base64, the encoding its JSON Schema names."""
+        evidence = to_typesafe_evidence(questions=QUESTIONS, text=PROMPT_TEXT, images=[_image(_good_png())], model_name=MODEL_NAME)
+
+        assert TypesafeEvidence.model_validate_json(evidence.model_dump_json()) == evidence
+        assets_schema = TypesafeEvidence.model_json_schema(mode="serialization")["properties"]["assets"]
+        assert assets_schema["additionalProperties"]["format"] == "base64url"
+
+    def test_an_image_file_round_trips_through_json(self) -> None:
+        image_file = _image(_good_png(), input_name="photo")
+
+        assert TypesafeImageFile.model_validate_json(image_file.model_dump_json()) == image_file
 
     def test_two_copies_of_one_file_keep_their_own_references(self) -> None:
         image = _good_png()
