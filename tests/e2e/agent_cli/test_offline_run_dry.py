@@ -100,7 +100,7 @@ def _parse_agent_json(output: str) -> dict[str, object]:
     raise AssertionError(msg)
 
 
-@pytest.mark.gha_disabled  # Slow subprocess-based E2E; runs locally and on PR-gated workflows.
+@pytest.mark.gha_disabled  # Slow subprocess-based E2E; no CI workflow runs it, so it runs locally.
 class TestOfflineDryRun:
     def test_parse_agent_json_returns_last_when_preamble_present(self) -> None:
         """Regression: a JSON-shaped log preamble must not shadow the real agent envelope.

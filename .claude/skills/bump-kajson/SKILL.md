@@ -287,8 +287,15 @@ the format, say that in one sentence and move on.
 
 ```bash
 make agent-check
-make agent-test
 ```
+
+Then run the tests that exercise kajson as a focused run: the files that import
+it or round-trip payloads through it (`grep -rl kajson tests`), plus whatever
+the adaptation touched. In this public repository the rest runs on CI, never locally: the draft pull
+request's CI runs the everyday selection, and the slow tests run only on the
+release's pull request into `main`. A pin move reaches everything, so keep the
+slow tests in the focused run (a targeted pytest run does) and name in the
+report what only the `main` gate will cover.
 
 `agent-check` includes `drift-check`, which reads the **git index**, not the
 working tree — so `git add` your changes before you trust its verdict. If it
@@ -353,8 +360,9 @@ Show the user:
   delete** — the two things a kajson bump is most often actually about.
 - The wire-format verdict from step 6, in both directions, or "format untouched".
 - Every file you changed, separated from what was already dirty when you started.
-- The check results, honestly — if `agent-test` failed, say so with the output
-  rather than reporting a bump as done.
+- The check results, honestly — `agent-check` and the focused run; if either
+  failed, say so with the output rather than reporting a bump as done, and say
+  that the draft pull request's CI runs the everyday selection once it is pushed.
 - Anything left for a human: an upstream change whose adaptation is a judgment
   call, or a version the sibling checkout has that PyPI doesn't yet.
 
