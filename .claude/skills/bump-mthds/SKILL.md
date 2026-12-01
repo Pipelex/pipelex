@@ -297,8 +297,13 @@ than no bump.
 
 ```bash
 make agent-check
-make agent-test
 ```
+
+Then run the tests that exercise what moved as a focused run: the files that
+import `mthds` or `pipelex_sdk` symbols the bump changed, plus whatever the
+adaptation touched. In this public repository the whole suite runs on the draft
+pull request's CI, never locally: a pin move reaches everything, and that CI is
+what validates it.
 
 `agent-check` includes `drift-check`, which reads the **git index**, not the
 working tree — so `git add` your changes before you trust its verdict. If it
@@ -376,8 +381,9 @@ Show the user:
 - The pin moves, old → new for `mthds` and for `pipelex-sdk`, and whether `uv.lock` actually followed.
 - Whether `MTHDS_STANDARD_VERSION` moved, and what that changes for users.
 - Every file you changed, separated from what was already dirty when you started.
-- The check results, honestly — if `agent-test` failed, say so with the output
-  rather than reporting a bump as done.
+- The check results, honestly — `agent-check` and the focused run; if either
+  failed, say so with the output rather than reporting a bump as done, and say
+  that the whole suite runs on the draft pull request's CI once it is pushed.
 - Whether the bump is **breaking for pipelex's own importers**, since that is
   what decides how the next release is written and who has to move after it.
 - Anything left for a human: an upstream change whose adaptation is a judgment

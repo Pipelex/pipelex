@@ -192,7 +192,7 @@ accounted for, and — the transform goldens — the operations *actually perfor
 migration from `defaults@N-1` to `defaults@N`, and the migrated document is
 accepted by the current model.
 
-Then the usual gates: `make agent-check`, and `make agent-test` before wrapping up.
+Then the usual gates: `make agent-check`, and a focused run of the tests that cover the model you migrated. In this public repository the whole suite runs on the draft pull request's CI, never locally.
 
 ## Step 7: The changelog
 
