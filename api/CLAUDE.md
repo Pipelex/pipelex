@@ -93,7 +93,7 @@ make docker-logs      # Tail Docker container logs
 ```
 
 **ALWAYS** run `make agent-check` after code changes (it supersedes `make fui && make c`).
-In this public repository an agent does not run the server's full suite locally: it runs the tests that cover its change (`make t TEST=<name>`), pushes, opens the pull request as a draft, and lets that draft's CI run the suite; the draft's green CI is the validation for landing. The server's `gha_disabled` tests, if any, run in no CI job, so whoever changes the code they cover runs them as a focused local run (`tests/CLAUDE.md` at the repository root).
+In this public repository an agent does not run the server's full suite locally: it runs the tests that cover its change (`make t TEST=<name>`), pushes, opens the pull request as a draft, and lets that draft's CI run the suite; the draft's green CI is the validation for landing. The server has no `gha_disabled` test (its `pyproject.toml` deselects the marker by default), so the root's `make local-test`, which runs the tests no CI job runs before every push, has no server half; a server test that CI cannot run would need one (`tests/CLAUDE.md` at the repository root).
 
 ---
 

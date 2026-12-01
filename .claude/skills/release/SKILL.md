@@ -61,7 +61,8 @@ The same goes for the server's two artifacts. A failed `publish-api-to-pypi` is 
 
 1. **`make agent-check`** — format, lint, pyright, mypy, plus the migration-ledger legality check, the keyword-only convention, the hub-layering check and the drift contracts. It **rewrites files** (`fix-unused-imports`, `fix-keyword-only`, `format`), so whatever it touched joins the release commit — and its `drift-check` reads the git index, so a rewrite made in the same run is invisible to it: stage what the fixers changed and run the target again, because CI reads the committed tree. Red blocks the release: fix the errors, never skip the target.
 2. **`make check-migration-schemas`** — the schema-coverage gate, which `make agent-check` does **not** run (it is a golden check and lives in `make check`), so without this step a moved configuration surface reaches a release with no migration to repair a user's file. Red blocks the release, and the cure is the **`add-migration`** skill: it derives the entry from the fingerprint diff the gate just printed, bumps the surface's schema version, regenerates the goldens and adds the changelog bullet. Then re-run the gate. Never run `make up-migration-schemas` to make it quiet — a green gate over an unaccounted removal is precisely the failure the gate exists to prevent.
-3. **The ledger-against-changelog cross-check**, once the gate is green. Diff the ledgers against the tag of the version the pre-flight read — the previous release. `origin/main` is not a safe baseline, and from `main` itself that diff is empty:
+3. **`make local-test`** — the `gha_disabled` tests, which no CI job runs, the release pull request's full matrix included: provider and AWS tests that need credentials, and the end-to-end CLI subprocess runs. It is a focused run, not the suite, so it runs on the laptop, through `test-gate` when the workspace's gate asks; a test whose credential is absent skips with its reason. Red blocks the release.
+4. **The ledger-against-changelog cross-check**, once the migration gate is green. Diff the ledgers against the tag of the version the pre-flight read — the previous release. `origin/main` is not a safe baseline, and from `main` itself that diff is empty:
 
    ```bash
    git diff v<current version> -- pipelex/migration/ledgers/
@@ -81,7 +82,7 @@ The same goes for the server's two artifacts. A failed `publish-api-to-pypi` is 
 
 ## CI on the release pull request
 
-No gate above runs the test suite on the laptop, and `make store-test-durations` runs tests only to measure the ones missing from the map, which is not a validation of the release: in this public repository the release pull request's green CI, the full test matrix included, is the test gate before the merge.
+No gate above runs the test suite on the laptop (`make local-test` runs only the tests no CI job runs), and `make store-test-durations` runs tests only to measure the ones missing from the map, which is not a validation of the release: in this public repository the release pull request's green CI, the full test matrix included, is the test gate before the merge.
 
 The checks that exist for the release:
 
