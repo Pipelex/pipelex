@@ -54,7 +54,7 @@ all = [
 
 [collections.llm]
 # --- Amazon Models (Nova) ---
-amazon = ["bedrock-nova-pro", "nova-lite-v1", "nova-micro-v1"]
+amazon = ["bedrock-nova-pro"]
 
 # --- Anthropic Models (Claude) ---
 anthropic = [
@@ -81,12 +81,8 @@ anthropic = [
 
 # --- DeepSeek Models ---
 deepseek = [
-  "deepseek-chat",
-  "deepseek-r1",
   "deepseek-v3.1",
   "deepseek-r1-distill-llama-70b",
-  "deepseek-v3.2",
-  "deepseek-v3.2-speciale",
 ]
 
 # --- Google Models (Gemini) ---
@@ -114,16 +110,9 @@ meta = [
   "bedrock-meta-llama-3-3-70b-instruct",
   "llama-3.1-8b-instant",
   "llama-3.1-8b-instruct",
-  "llama-3.2-11b-vision-instruct",
   "llama-3.3-70b-instruct",
-  "llama-3.3-70b-instruct-free",
-  "meta-llama/llama-4-maverick-17b-128e-instruct",
-  "meta-llama/llama-4-scout-17b-16e-instruct",
   "meta-llama/llama-guard-4-12b",
 ]
-
-# --- Microsoft Models ---
-microsoft = ["phi-4", "phi-4-multimodal"]
 
 # --- MiniMax Models ---
 minimax = [
@@ -154,17 +143,14 @@ mistralai = [
 ]
 
 # --- Moonshot AI Models ---
-moonshotai = ["kimi-k2-instruct-0905", "kimi-k2-thinking"]
+moonshotai = ["kimi-k2-instruct-0905"]
 
 # --- OpenAI Models ---
 openai = [
   "gpt-4o-mini",
   "gpt-4o",
-  "gpt-4.1-nano",
   "gpt-4.1-mini",
   "gpt-4.1",
-  "o1",
-  "o3-mini",
   "o3",
   "gpt-5-nano",
   "gpt-5-mini",
@@ -197,9 +183,7 @@ openai_oss = ["gpt-oss-20b", "gpt-oss-120b", "gpt-oss-safeguard-20b"]
 
 # --- Qwen Models ---
 qwen = [
-  "qwen-2.5-72b-instruct",
   "qwen3-32b",
-  "qwen2.5-vl-72b-instruct",
   "qwen3-vl-235b-a22b",
   "qwen3-235b-a22b-instruct-2507",
   "qwen3-coder-30b-a3b-instruct",
@@ -211,9 +195,6 @@ xai = [
   "grok-3-mini",
   "grok-3-fast",
   "grok-3-mini-fast",
-  "grok-4",
-  "grok-4-fast-reasoning",
-  "grok-4-fast-non-reasoning",
 ]
 
 [collections.img_gen]
@@ -226,7 +207,6 @@ fal = [
   "flux-pro/v1.1",
   "flux-pro/v1.1-ultra",
   "flux-2",
-  "flux-2-pro",
 ]
 
 # --- OpenAI Models ---
@@ -279,7 +259,6 @@ from_image = [
   "mistral-ocr",
   "mistral-ocr-2512",
   "mistral-ocr-4.1",
-  "deepseek-ocr",
 ]
 
 ################################################################################

@@ -135,10 +135,10 @@ Pipe Validation Errors:
    Pipe: write_tide_note
    Domain: tide_tables
    Field: model
-   → Pipe 'write_tide_note' (PipeLLM), field 'model': Alias 'best-sonet' was not found in the model deck
+   → Pipe 'write_tide_note' (PipeLLM), field 'model': Alias 'top-gpt' was not found in the model deck
 
 Did you mean: @best-gpt
-   💡 Suggested fix (unsafe, confirm before applying): Replace model '@best-sonet' of pipe 'write_tide_note' with '@best-gpt', its one close match in the model deck
+   💡 Suggested fix (unsafe, confirm before applying): Replace model '@top-gpt' of pipe 'write_tide_note' with '@best-gpt', its one close match in the model deck
    └─ Path: pipe.write_tide_note.model
 ```
 

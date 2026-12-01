@@ -82,7 +82,7 @@ A preset, checked in its category:
   "category": "llm",
   "resolution": "resolved",
   "matches": [
-    { "category": "llm", "resolves_to": "gpt-5.6-sol", "target": "@default-premium", "description": "Factual writing with high accuracy" }
+    { "category": "llm", "resolves_to": "gpt-6.2-sol", "target": "@default-premium", "description": "Factual writing with high accuracy" }
   ],
   "suggestions": [],
   "other_kinds": [],

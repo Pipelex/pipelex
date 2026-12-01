@@ -332,7 +332,7 @@ def _plant_a_stale_backend_directory(*, hermetic_home: Path) -> tuple[Path, Path
 
     per_model = portkey_file.read_text(encoding="utf-8")
     aged_models = per_model
-    for table_header in ("[gpt-4o]", '["gemini-2.5-pro"]'):
+    for table_header in ('["gpt-4.1"]', '["gemini-3.1-pro"]'):
         aged_models = aged_models.replace(f"{table_header}\n", f'{table_header}\n{RETIRED_BACKEND_KEY} = "{PLANTED_BACKEND_VALUE}"\n', 1)
     if aged_models == per_model:
         msg = f"the kit's portkey.toml no longer has the model tables this fixture ages: {portkey_file}"

@@ -460,13 +460,14 @@ Define user-friendly names that map to model names. Aliases are defined in the d
 ```toml
 [llm.aliases]
 # Simple aliases map to a single model
-best-gpt = "gpt-5.6-sol"
+best-gpt = "gpt-6.2-astra"
+best-gemini = "gemini-4-carbon"
 
 # Default aliases (used in presets)
-default-general = "gpt-5.6-terra"
-default-premium = "gpt-5.6-sol"
-default-large-context-text = "gpt-5.6-terra"
-default-small = "gpt-5.6-luna"
+default-general = "gpt-6.1-terra"
+default-premium = "gpt-6.2-sol"
+default-large-context-text = "gpt-6.1-terra"
+default-small = "gpt-6-luna"
 ```
 
 When using aliases in `.mthds` files or other configurations, prefix them with `@`:
@@ -482,7 +483,7 @@ Presets combine model selection with optimized parameters for specific tasks. De
 
 ```toml
 [llm.presets]
-# Every model this deck resolves to fixes its temperature at 1, so every preset
+# Every model the presets resolve to fixes its temperature at 1, so every preset
 # declares that value rather than one the worker would override.
 writing-factual = { model = "@default-premium", temperature = 1 }
 writing-creative = { model = "@default-premium", temperature = 1 }
@@ -527,14 +528,17 @@ model = "@default-text-from-pdf"      # Uses alias for basic PDF text extraction
 
 ### Image Generation Presets
 
-Image generation presets combine model selection with generation parameters. Defined in `.pipelex/inference/deck/2_img_gen_deck.toml`:
+Image generation presets combine model selection with generation parameters. Defined in `.pipelex/inference/deck/2_img_gen_deck.toml`, they go through aliases that name what the caller wants: `default-general` and `default-premium` for detailed work (GPT Image 2.6 Sunburst, the presets setting the quality apart), `default-fast` for fast iteration (GPT Image 2.6 Flare), `default-editing` for work from input images (GPT Image 2.6 Sunburst), and `default-small` for the cheapest images, since it spends the fewest image tokens (GPT Image 2.5 Flare):
 
 ```toml
 [img_gen.presets]
 # General purpose image generation
 gen-image = { model = "@default-general", quality = "medium" }
-gen-image-fast = { model = "@default-small", quality = "low" }
+gen-image-fast = { model = "@default-fast", quality = "low" }
 gen-image-high-quality = { model = "@default-premium", quality = "high" }
+
+# Editing from input images
+edit-image = { model = "@default-editing", quality = "medium" }
 ```
 
 When using image generation presets in `.mthds` files, prefix them with `$`:
@@ -543,6 +547,7 @@ When using image generation presets in `.mthds` files, prefix them with `$`:
 model = "$gen-image"              # Uses default image generation preset
 model = "$gen-image-fast"         # Uses fast image generation preset
 model = "$gen-image-high-quality" # Uses high quality image generation preset
+model = "$edit-image"             # Uses the image editing preset
 ```
 
 ### Search Presets
