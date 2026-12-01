@@ -58,6 +58,15 @@ GHA_PYTEST_MARKERS := "$(GHA_MARKER_SELECTION)"
 SLOW_TEST_SECONDS ?= 0.5
 SLOW_TEST_ARGS = $(if $(SLOW_TEST_SECONDS),--slow-test-seconds=$(SLOW_TEST_SECONDS))
 EVERYDAY_PYTEST_MARKERS := "($(USUAL_MARKER_SELECTION)) and not slow"
+
+# The tests no CI job runs that the everyday local selection covers: those marked gha_disabled (provider
+# and AWS tests that need credentials, end-to-end CLI subprocess runs that need a working .pipelex config),
+# kept within USUAL_MARKER_SELECTION so no inference test or live suite joins them. `make local-test` runs
+# exactly this set, beside `make agent-check`, before every push. The gha_disabled tests are absent from
+# .test_durations, which is measured against GHA_MARKER_SELECTION, so none of them is ever slow.
+# TestFundamentals is gha_disabled but left out: tests-check.yml runs it explicitly on every pull request.
+LOCAL_TEST_PYTEST_MARKERS := "($(USUAL_MARKER_SELECTION)) and gha_disabled"
+LOCAL_TEST_DESELECT := not TestFundamentals
 GHA_SELECTION_ARGS = $(if $(filter 1,$(SKIP_SLOW_TESTS)),-m "($(GHA_MARKER_SELECTION)) and not slow" $(SLOW_TEST_ARGS),-m $(GHA_PYTEST_MARKERS))
 
 define PRINT_TITLE
@@ -171,6 +180,7 @@ make test-xdist               - Run unit tests with xdist (no inference)
 make agent-test               - Run unit tests but the slow ones, silent on success, output on failure (for AI agents), then the server's (api-agent-test)
 make api-agent-check          - The api/ server's own gate: its install, ruff, pyright, mypy, OpenAPI and vendored-kit drift checks
 make api-agent-test           - The api/ server's unit tests, in its own environment
+make local-test               - Run the tests no CI job runs (gha_disabled, no inference), showing skip reasons; beside agent-check before every push
 make agent-test-debug         - Debug variant: cleanup + outer timeout + live log; use when agent-test hangs or fails opaquely
 make test-document-conversion - Convert Office files through soffice and Gotenberg (PIPELEX_TEST_GOTENBERG_URL); a missing backend skips
 make tdc                      - Shorthand -> test-document-conversion
@@ -254,8 +264,8 @@ export HELP
 	test test-xdist t test-quiet tq test-with-prints tp test-inference ti \
 	test-llm tl test-img-gen tg test-extract te codex-tests gha-tests \
 	store-test-durations std store-test-durations-force stdf \
-	run-all-tests run-manual-trigger-gha-tests run-gha_disabled-tests \
-	validate v check c cc agent-check agent-test agent-test-debug atd api-agent-check api-agent-test \
+	run-all-tests run-manual-trigger-gha-tests \
+	validate v check c cc agent-check agent-test agent-test-debug atd api-agent-check api-agent-test local-test \
 	test-durations td test-durations-serial tds test-time tt test-time-serial tts \
 	merge-check-ruff-lint merge-check-ruff-format merge-check-mypy merge-check-pyright merge-check-plxt-format merge-check-plxt-lint \
 	li check-unused-imports fix-unused-imports check-TODOs check-uv \
@@ -729,11 +739,6 @@ run-manual-trigger-gha-tests: env
 	@echo "• Running GHA unit tests for inference, llm, and not gha_disabled"
 	$(VENV_PYTEST) --exitfirst --quiet -m "not (gha_disabled or pipelex_api) and (inference or llm)" || [ $$? = 5 ]
 
-run-gha_disabled-tests: env
-	$(call PRINT_TITLE,"Running GHA disabled tests")
-	@echo "• Running GHA disabled unit tests"
-	$(VENV_PYTEST) --exitfirst --quiet -m "gha_disabled" || [ $$? = 5 ]
-
 test: env
 	$(call PRINT_TITLE,"Unit testing without prints but displaying logs via pytest for WARNING level and above")
 	@echo "• Running unit tests"
@@ -941,6 +946,20 @@ agent-test: env
 	if [ $$exit_code -eq 0 ]; then echo "• All tests passed."; fi; \
 	exit $$exit_code
 	@$(MAKE) --no-print-directory api-agent-test
+
+# The tests no CI job runs (see LOCAL_TEST_PYTEST_MARKERS). A test lacking its credential skips with its
+# reason, so on success the target prints the skip reasons and the summary line, and on failure the whole
+# output. The set is never empty, so pytest's "no tests collected" (exit 5) fails the target: it means a
+# marker was renamed or a selection narrowed. The api/ member has no gha_disabled test, so this target has
+# no server half.
+local-test: env
+	@echo "• Running the tests no CI job runs (gha_disabled, inference excluded)..."
+	@tmpfile=$$(mktemp); \
+	$(call WAIT_WITH_HEARTBEAT,$(VENV_PYTEST) -n auto -m $(LOCAL_TEST_PYTEST_MARKERS) -k "$(LOCAL_TEST_DESELECT)" -o log_level=WARNING --tb=short -q -rs -p no:cacheprovider > "$$tmpfile" 2>&1,local-test); \
+	if [ $$exit_code -ne 0 ]; then grep -vE '\[\s*[0-9]+%\]\s*$$' "$$tmpfile"; \
+	else grep -E '^SKIPPED|(passed|skipped|deselected).* in [0-9.]+s' "$$tmpfile" || true; echo "• All local tests passed."; fi; \
+	rm -f "$$tmpfile"; \
+	exit $$exit_code
 
 # The Pipelex API server is the `api/` workspace member (see api/CLAUDE.md). It keeps its own
 # environment (`api/.venv`, provisioned by its own `install` on the first run) and its own gates, which
