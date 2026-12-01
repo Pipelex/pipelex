@@ -263,6 +263,8 @@ What an out-of-tree backend plugin imports *is* the contract. The published surf
 | `PipelexPlugin`, `PLUGIN_API_VERSION` | `pipelex.plugins.contract` | the plugin protocol + version gate |
 | `PluginRegistrar` | `pipelex.plugins.registrar` | the accumulator `register` writes into |
 | `InferenceFamily`, `MakeWorkerFn`, `CheckLLMRequestFn`, `require_sdk` | `pipelex.plugins.inference_backend_registry` | family enum, the worker factory and LLM request check callable types, dependency guard |
+| `ReasoningLevelVocabulary` | `pipelex.plugins.inference_backend_registry` | the reasoning levels an LLM worker sends and the thinking mode it sends them in, passed as `reasoning_levels` to `add_inference_backend` |
+| `ThinkingMode` | `pipelex.cogt.llm.thinking_mode` | the thinking mode a model declares and a reasoning-level vocabulary names: `none`, `manual` or `adaptive` |
 | `ListModelsFn` | `pipelex.plugins.model_lister_registry` | the optional model-listing callable type |
 | `ModelListingUnsupportedError` | `pipelex.cogt.exceptions` | soft signal a lister raises when its client variant cannot list |
 | `ModelHandle` | `pipelex.plugins.model_handle` | the backend selector derived from a model spec |
@@ -323,6 +325,7 @@ A worker implements the provider half of a call, `_gen_text` or `_extract_pages`
 | `OpenAIResponsesFactory` | `pipelex.providers.openai.openai_responses_factory` | extension base for a Responses service |
 | `OpenAICompletionsLLMWorker` | `pipelex.providers.openai.openai_completions_llm_worker` | the Chat Completions LLM worker, built with a factory |
 | `OpenAIResponsesLLMWorker` | `pipelex.providers.openai.openai_responses_llm_worker` | the Responses LLM worker, built with a factory |
+| `OPENAI_REASONING_LEVELS` | `pipelex.providers.openai.openai_config` | the reasoning efforts the OpenAI LLM workers send, the levels of the vocabulary a backend built on them registers |
 | `OpenAICompletionsImgGenWorker` | `pipelex.providers.openai.openai_completions_img_gen_worker` | the image worker over Chat Completions, built with a factory and, for a service with one, its fixed output format |
 | `AnthropicLLMWorker` | `pipelex.providers.anthropic.anthropic_llm_worker` | the Anthropic-protocol LLM worker, built with an optional extras factory |
 | `AnthropicFactory`, `AnthropicSdkVariant` | `pipelex.providers.anthropic.anthropic_factory` | the Anthropic-protocol client, for a variant named apart from the sdk token |
