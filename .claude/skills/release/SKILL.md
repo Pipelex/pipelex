@@ -81,7 +81,7 @@ The same goes for the server's two artifacts. A failed `publish-api-to-pypi` is 
 
 ## CI on the release pull request
 
-No gate above runs a test suite, and none is run on the laptop: in this public repository the release pull request's green CI, the full test matrix included, is the test gate before the merge.
+No gate above runs the test suite on the laptop, and `make store-test-durations` runs tests only to measure the ones missing from the map, which is not a validation of the release: in this public repository the release pull request's green CI, the full test matrix included, is the test gate before the merge.
 
 The checks that exist for the release:
 

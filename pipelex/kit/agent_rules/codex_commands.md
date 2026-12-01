@@ -50,7 +50,7 @@
     # If some test fails, re-run it with `-s -vv` to see more details
     ```
 
-    That is for Codex Cloud's own sandbox. On a developer's machine, in this public repository, an agent runs only the tests that cover its change (`tests/CLAUDE.md` maps each source area to its tests), runs `make agent-check` before every push, and lets the CI on the draft pull request run the whole suite.
+    That is for Codex Cloud's own sandbox. On a developer's machine, in this public repository, an agent runs only the tests that cover its change (`tests/CLAUDE.md` maps each source area to its tests), runs `make agent-check` before every push, and lets the CI on the draft pull request run the everyday selection; the slow tests and the `gha_disabled` tests it skips are listed in `tests/CLAUDE.md`.
 
 ---
 

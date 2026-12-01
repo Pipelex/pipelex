@@ -291,9 +291,11 @@ make agent-check
 
 Then run the tests that exercise kajson as a focused run: the files that import
 it or round-trip payloads through it (`grep -rl kajson tests`), plus whatever
-the adaptation touched. In this public repository the whole suite runs on the
-draft pull request's CI, never locally: a pin move reaches everything, and that
-CI is what validates it.
+the adaptation touched. In this public repository the rest runs on CI, never locally: the draft pull
+request's CI runs the everyday selection, and the slow tests run only on the
+release's pull request into `main`. A pin move reaches everything, so keep the
+slow tests in the focused run (a targeted pytest run does) and name in the
+report what only the `main` gate will cover.
 
 `agent-check` includes `drift-check`, which reads the **git index**, not the
 working tree — so `git add` your changes before you trust its verdict. If it
@@ -360,7 +362,7 @@ Show the user:
 - Every file you changed, separated from what was already dirty when you started.
 - The check results, honestly — `agent-check` and the focused run; if either
   failed, say so with the output rather than reporting a bump as done, and say
-  that the whole suite runs on the draft pull request's CI once it is pushed.
+  that the draft pull request's CI runs the everyday selection once it is pushed.
 - Anything left for a human: an upstream change whose adaptation is a judgment
   call, or a version the sibling checkout has that PyPI doesn't yet.
 
