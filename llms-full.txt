@@ -23400,6 +23400,8 @@ What an out-of-tree backend plugin imports *is* the contract. The published surf
 | `PipelexPlugin`, `PLUGIN_API_VERSION` | `pipelex.plugins.contract` | the plugin protocol + version gate |
 | `PluginRegistrar` | `pipelex.plugins.registrar` | the accumulator `register` writes into |
 | `InferenceFamily`, `MakeWorkerFn`, `CheckLLMRequestFn`, `require_sdk` | `pipelex.plugins.inference_backend_registry` | family enum, the worker factory and LLM request check callable types, dependency guard |
+| `ReasoningLevelVocabulary` | `pipelex.plugins.inference_backend_registry` | the reasoning levels an LLM worker sends and the thinking mode it sends them in, passed as `reasoning_levels` to `add_inference_backend` |
+| `ThinkingMode` | `pipelex.cogt.llm.thinking_mode` | the thinking mode a model declares and a reasoning-level vocabulary names: `none`, `manual` or `adaptive` |
 | `ListModelsFn` | `pipelex.plugins.model_lister_registry` | the optional model-listing callable type |
 | `ModelListingUnsupportedError` | `pipelex.cogt.exceptions` | soft signal a lister raises when its client variant cannot list |
 | `ModelHandle` | `pipelex.plugins.model_handle` | the backend selector derived from a model spec |
@@ -23460,6 +23462,7 @@ A worker implements the provider half of a call, `_gen_text` or `_extract_pages`
 | `OpenAIResponsesFactory` | `pipelex.providers.openai.openai_responses_factory` | extension base for a Responses service |
 | `OpenAICompletionsLLMWorker` | `pipelex.providers.openai.openai_completions_llm_worker` | the Chat Completions LLM worker, built with a factory |
 | `OpenAIResponsesLLMWorker` | `pipelex.providers.openai.openai_responses_llm_worker` | the Responses LLM worker, built with a factory |
+| `OPENAI_REASONING_LEVELS` | `pipelex.providers.openai.openai_config` | the reasoning efforts the OpenAI LLM workers send, the levels of the vocabulary a backend built on them registers with `thinking_mode=ThinkingMode.MANUAL`, the only mode those workers send an effort in |
 | `OpenAICompletionsImgGenWorker` | `pipelex.providers.openai.openai_completions_img_gen_worker` | the image worker over Chat Completions, built with a factory and, for a service with one, its fixed output format |
 | `AnthropicLLMWorker` | `pipelex.providers.anthropic.anthropic_llm_worker` | the Anthropic-protocol LLM worker, built with an optional extras factory |
 | `AnthropicFactory`, `AnthropicSdkVariant` | `pipelex.providers.anthropic.anthropic_factory` | the Anthropic-protocol client, for a variant named apart from the sdk token |
@@ -26114,7 +26117,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.124.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.124.1` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -27061,7 +27064,7 @@ The guard runs at several gates:
 - `make check` — the heavy aggregate gate. It runs the **check-only** `check-keyword-only` (no rewriting), so CI-equivalent runs stay read-only.
 - CI — a dedicated lint job (`lint-keyword-only` in `.github/workflows/lint-check.yml`) gated by the required `Lint (all)` status check, so no non-compliant signature can merge. This is the hard guarantee; the hook and `make` gates are local conveniences layered on top. The registry diff in the PR is where grant judgment gets reviewed.
 
-When you add or change a signature, place the bare `*` after the subject and grant the subject (or make everything keyword-only — no grant needed). If the type checker is blind to how a function is called (a framework or the interpreter invokes it positionally — a Jinja2 filter, an `__import__` hook, an aiohttp route handler, a PostHog `on_error` callback), the guard cannot detect that statically; the carve-outs above cover the known cases, and a genuinely justified one-off uses the `# kw-only: ignore` escape hatch. `make agent-test` is the safety net for these dynamic call surfaces — pyright/mypy will pass a wrongly-keywordized callback that the suite then catches at runtime.
+When you add or change a signature, place the bare `*` after the subject and grant the subject (or make everything keyword-only — no grant needed). If the type checker is blind to how a function is called (a framework or the interpreter invokes it positionally — a Jinja2 filter, an `__import__` hook, an aiohttp route handler, a PostHog `on_error` callback), the guard cannot detect that statically; the carve-outs above cover the known cases, and a genuinely justified one-off uses the `# kw-only: ignore` escape hatch. The test suite is the safety net for these dynamic call surfaces — pyright/mypy will pass a wrongly-keywordized callback that the suite then catches at runtime, in the pull request's CI if not in a focused local run.
 
 ## Auto-fix
 
@@ -27075,7 +27078,7 @@ A few shapes the guard flags cannot be fixed by a single bare-`*` insert, and ar
 
 The `--fix` path is **non-gating**: it mutates and reports, but never exits non-zero on the violations it couldn't fix. The read-only `check-keyword-only` (no flag) owns the gating — it runs last in `agent-check` and is the variant `make check` / CI use. So `make fko` fixes what it can and prints the rest without failing your shell; run `make check-keyword-only` (alias `cko`) when you want the pass/fail gate. This split is deliberate: a tree-mutating step shouldn't also be the hard gate, or an abort could leave files rewritten-but-unformatted and mask the type-check phase.
 
-Auto-fix is not a substitute for review: the guard is blind to framework-positional callers (see the safety-net note above), so a signature it "fixes" might be one some framework invokes positionally. And a fixed `ungranted-subject` def might have *deserved* its positional subject — if so, revert the def and record the grant instead. `make agent-test` remains the safety net — verify after a bulk auto-fix.
+Auto-fix is not a substitute for review: the guard is blind to framework-positional callers (see the safety-net note above), so a signature it "fixes" might be one some framework invokes positionally. And a fixed `ungranted-subject` def might have *deserved* its positional subject — if so, revert the def and record the grant instead. The test suite remains the safety net — verify after a bulk auto-fix, with a focused run of the tests covering the fixed call sites and the pull request's CI for the rest.
 
 Run the guard directly to see the full picture:
 
@@ -27823,7 +27826,7 @@ These are the numbers for the `make agent-test` selection, computed from the com
 
 At 0.5 seconds, one test in ten is skipped and the time left to run drops by a factor of six and a half. Going lower buys little more time for many more skipped tests, and going higher keeps twice as much time for half as many skipped tests. The slow tests are spread across the suite rather than confined to one directory: in that selection, 1,398 of them were unit tests, 668 integration tests and 178 end-to-end tests, the end-to-end tests being nearly all slow.
 
-The cost of skipping them is that a regression only a slow test catches surfaces on the full run, which is the gate on pull requests to `main`, rather than on the pull request into `dev`. Run `make agent-test SLOW_TEST_SECONDS=` before pushing a change that touches what the slow tests cover, such as whole-method runs and the CLI end to end.
+The cost of skipping them is that a regression only a slow test catches surfaces on the full run, which is the gate on pull requests to `main`, rather than on the pull request into `dev`. Before pushing a change that touches what the slow tests cover, such as whole-method runs and the CLI end to end, run the test files that cover it as a focused run: a targeted run passes no threshold, so it keeps their slow tests. In this public repository an agent does not run the whole suite locally, with or without the slow tests; the pull request's CI runs the everyday selection, and the pull request into `main` runs everything.
 
 The figures drift as the map is refreshed. To recompute them, collect the selection with `.venv/bin/pytest --collect-only -q -m "<expression>"` and add up the durations the map records for the collected node ids at each threshold.
 
