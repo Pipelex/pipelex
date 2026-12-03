@@ -121,10 +121,12 @@ class TestTranscriptContent:
             TranscriptSegmentContent(text="Welcome aboard.", start_seconds=2.0, end_seconds=1.0)
 
     @pytest.mark.parametrize("field_name", ["start_seconds", "end_seconds"])
-    def test_segment_times_are_non_negative(self, field_name: str):
+    @pytest.mark.parametrize("seconds", [-0.5, float("inf")])
+    def test_segment_times_are_finite_and_non_negative(self, field_name: str, seconds: float):
         with pytest.raises(ValidationError):
-            TranscriptSegmentContent.model_validate({"text": "Welcome aboard.", field_name: -0.5})
+            TranscriptSegmentContent.model_validate({"text": "Welcome aboard.", field_name: seconds})
 
-    def test_duration_is_non_negative(self):
+    @pytest.mark.parametrize("duration_seconds", [-1.0, float("inf")])
+    def test_duration_is_finite_and_non_negative(self, duration_seconds: float):
         with pytest.raises(ValidationError):
-            TranscriptContent(text="", segments=[], duration_seconds=-1.0)
+            TranscriptContent(text="", segments=[], duration_seconds=duration_seconds)
