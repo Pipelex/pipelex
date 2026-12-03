@@ -146,7 +146,7 @@ The tests that convert real recordings run FFmpeg on this machine and skip when 
 .venv/bin/pytest -q tests/integration/pipelex/tools/audio_conversion
 ```
 
-They make a two-second tone with FFmpeg itself, convert it from M4A and WAV into each target format, check each conversion's length, and check that bytes that are no recording are refused as unreadable.
+They make a two-second tone with FFmpeg itself, convert it from M4A and WAV into each target format, check each conversion's length, and check that bytes that are no recording are refused as unreadable. The test shards of `tests-check.yml` and `tests-full-check.yml` install Ubuntu's FFmpeg before they run, so CI runs these tests rather than skipping them.
 
 ## Related Documentation
 

@@ -62,6 +62,11 @@ jobs:
         if: matrix.group == 1
         run: make tp TEST=TestFundamentals
 
+      # FFmpeg, so the audio conversion integration tests (tests/integration/pipelex/tools/audio_conversion/)
+      # run its real argument lines instead of skipping. Ubuntu's build carries libopus and libmp3lame.
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Run tests (shard ${{ matrix.group }}/8)
         run: SKIP_SLOW_TESTS=1 SPLITS=8 GROUP=${{ matrix.group }} make gha-tests
 
