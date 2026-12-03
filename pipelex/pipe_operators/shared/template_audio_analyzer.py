@@ -23,10 +23,12 @@ own factory error, since an inherited system prompt is located on the domain. `P
 prompt), `PipeSearch` (its prompt), `PipeJudge` (its prompt and every question) and `PipeSpeechGen` (its text) call
 `refuse_audio_reads`, which raises the shared `TemplateReadsUnspokenFileError` located on the template field.
 
-The same walk finds the reads of an `Image` or a `Document` through `find_file_variable_paths`, which `PipeSpeechGen`
-uses to refuse a text that would speak one, with the same allowance for a presence check, a count and a loop.
+The same walk finds the reads of an `Image` or a `Document` through `find_file_variable_paths`, and `refuse_file_reads`
+refuses them as `refuse_audio_reads` refuses a recording, with a finding of the caller's: `PipeSpeechGen` uses it to refuse a
+text that would speak one, with the same allowance for a presence check, a count and a loop.
 """
 
+from collections.abc import Callable
 from typing import Any
 
 from jinja2 import nodes
@@ -238,20 +240,57 @@ def refuse_audio_reads(
     Raises:
         TemplateReadsUnspokenFileError: A template reads a variable whose path reaches an `Audio`, `method.schema_violation`.
     """
+    refuse_file_reads(
+        pipe_code=pipe_code,
+        domain_code=domain_code,
+        input_specs=input_specs,
+        templates=templates,
+        template_category=template_category,
+        native_concept_code=NativeConceptCode.AUDIO,
+        content_class=AudioContent,
+        describe_finding=describe_audio_variable_finding,
+    )
+
+
+def refuse_file_reads(
+    *,
+    pipe_code: str,
+    domain_code: str,
+    input_specs: dict[str, str],
+    templates: list[tuple[str, str | None]],
+    template_category: TemplateCategory,
+    native_concept_code: NativeConceptCode,
+    content_class: type[StuffContent],
+    describe_finding: Callable[..., str],
+) -> None:
+    """Refuse the first template variable of a pipe whose path reaches a file of the kind given, located on its template field.
+
+    The kind is a native file concept and its content class, `Audio` and `AudioContent` for instance, and `describe_finding`
+    is called with the keyword `variable_path` to word the refusal, since each kind points to its own remedy. Templates are
+    given and skipped as `refuse_audio_reads` says.
+
+    Raises:
+        TemplateReadsUnspokenFileError: A template reads a variable whose path reaches such a file, `method.schema_violation`.
+    """
     if not input_specs:
         return
     for template_field, template_source in templates:
         if not template_source:
             continue
-        audio_paths = find_audio_variable_paths(
-            template_source=template_source, input_specs=input_specs, domain_code=domain_code, template_category=template_category
+        file_paths = find_file_variable_paths(
+            template_source=template_source,
+            input_specs=input_specs,
+            domain_code=domain_code,
+            template_category=template_category,
+            native_concept_code=native_concept_code,
+            content_class=content_class,
         )
-        if audio_paths:
+        if file_paths:
             raise TemplateReadsUnspokenFileError(
                 pipe_code=pipe_code,
                 domain_code=domain_code,
                 template_field=template_field,
-                finding=describe_audio_variable_finding(variable_path=audio_paths[0]),
+                finding=describe_finding(variable_path=file_paths[0]),
             )
 
 

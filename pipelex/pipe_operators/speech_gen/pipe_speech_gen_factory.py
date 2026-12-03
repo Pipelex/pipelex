@@ -1,3 +1,4 @@
+from functools import partial
 from typing import Any
 
 from typing_extensions import override
@@ -9,8 +10,7 @@ from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.pipe_machinery.pipe_factory import PipeFactoryProtocol
-from pipelex.pipe_operators.shared.exceptions import TemplateReadsUnspokenFileError
-from pipelex.pipe_operators.shared.template_audio_analyzer import find_file_variable_paths, refuse_audio_reads
+from pipelex.pipe_operators.shared.template_audio_analyzer import refuse_audio_reads, refuse_file_reads
 from pipelex.pipe_operators.speech_gen.pipe_speech_gen import PipeSpeechGen
 from pipelex.pipe_operators.speech_gen.pipe_speech_gen_blueprint import PipeSpeechGenBlueprint
 from pipelex.tools.jinja2.template_category import TemplateCategory
@@ -21,6 +21,14 @@ _UNSPOKEN_FILE_KINDS: tuple[tuple[NativeConceptCode, type[StuffContent], str], .
     (NativeConceptCode.IMAGE, ImageContent, "an Image"),
     (NativeConceptCode.DOCUMENT, DocumentContent, "a Document"),
 )
+
+
+def _describe_unspoken_file_finding(*, variable_path: str, file_kind: str) -> str:
+    """The finding of a refusal of an image or a document in a speech text: it names the variable and says to turn it into text."""
+    return (
+        f"the variable '{variable_path}' reaches {file_kind}, and a PipeSpeechGen speaks text only: "
+        "turn it into text with a step before this one, and read that text instead"
+    )
 
 
 class PipeSpeechGenFactory(PipeFactoryProtocol[PipeSpeechGenBlueprint, PipeSpeechGen]):
@@ -47,26 +55,17 @@ class PipeSpeechGenFactory(PipeFactoryProtocol[PipeSpeechGenBlueprint, PipeSpeec
             templates=[("text", blueprint.text)],
             template_category=TemplateCategory.BASIC,
         )
-        if input_specs:
-            for native_concept_code, content_class, file_kind in _UNSPOKEN_FILE_KINDS:
-                file_paths = find_file_variable_paths(
-                    template_source=blueprint.text,
-                    input_specs=input_specs,
-                    domain_code=domain_code,
-                    template_category=TemplateCategory.BASIC,
-                    native_concept_code=native_concept_code,
-                    content_class=content_class,
-                )
-                if file_paths:
-                    raise TemplateReadsUnspokenFileError(
-                        pipe_code=pipe_code,
-                        domain_code=domain_code,
-                        template_field="text",
-                        finding=(
-                            f"the variable '{file_paths[0]}' reaches {file_kind}, and a PipeSpeechGen speaks text only: "
-                            "turn it into text with a step before this one, and read that text instead"
-                        ),
-                    )
+        for native_concept_code, content_class, file_kind in _UNSPOKEN_FILE_KINDS:
+            refuse_file_reads(
+                pipe_code=pipe_code,
+                domain_code=domain_code,
+                input_specs=input_specs,
+                templates=[("text", blueprint.text)],
+                template_category=TemplateCategory.BASIC,
+                native_concept_code=native_concept_code,
+                content_class=content_class,
+                describe_finding=partial(_describe_unspoken_file_finding, file_kind=file_kind),
+            )
         return PipeSpeechGen(
             domain_code=domain_code,
             code=pipe_code,
