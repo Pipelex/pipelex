@@ -73,6 +73,7 @@ def _keep_no_metadata(*, mocker: MockerFixture) -> None:
         await provider.load_size(f"pipelex-storage://{key}")
 
     mocker.patch.object(InMemoryStorageProvider, "_load_metadata", autospec=True, side_effect=_no_metadata)
+    mocker.patch.object(InMemoryStorageProvider, "keeps_metadata", new_callable=mocker.PropertyMock, return_value=False)
 
 
 def _speech_assignment(*, speech_key: str) -> AudioConversionAssignment:
@@ -93,6 +94,7 @@ class _StubConverter:
         *,
         error: Exception | None = None,
         measure_error: Exception | None = None,
+        measure_errors: list[Exception | None] | None = None,
         answered_target: AudioTarget | None = None,
         duration_seconds: float = 7.5,
     ) -> None:
@@ -100,6 +102,8 @@ class _StubConverter:
         self.measurements: list[str | None] = []
         self._error = error
         self._measure_error = measure_error or error
+        # One per measurement, in order, before `measure_error` answers the rest: None for a measurement that succeeds.
+        self._measure_errors = list(measure_errors or [])
         self._answered_target = answered_target
         self._duration_seconds = duration_seconds
 
@@ -122,7 +126,11 @@ class _StubConverter:
 
     async def measure_audio(self, *, data: bytes, source_format: str | None) -> MeasuredAudio:
         self.measurements.append(source_format)
-        if self._measure_error is not None:
+        if self._measure_errors:
+            queued_error = self._measure_errors.pop(0)
+            if queued_error is not None:
+                raise queued_error
+        elif self._measure_error is not None:
             raise self._measure_error
         assert data
         return MeasuredAudio(duration_seconds=self._duration_seconds, converter_name=self.converter_name, converter_version=CONVERTER_VERSION)
@@ -469,13 +477,16 @@ class TestAudioConversionGenerate:
         assert converter.conversions == []
 
     async def test_a_kept_conversion_past_the_limit_beside_the_recording_takes_its_source_s_length(self, mocker: MockerFixture):
-        """A provider keeping no metadata holds a lossless conversion past the converter's size: never read, measured on its source."""
+        """A lossless conversion past the converter's size, its length unstated: never read, measured on its source."""
         converter = _StubConverter(duration_seconds=1800.0)
         storage = _wire(mocker=mocker, converter=converter, max_source_bytes=len(SOURCE_BYTES))
-        _keep_no_metadata(mocker=mocker)
         load_spy = mocker.spy(InMemoryStorageProvider, "_load_with_metadata")
         await storage.store(data=SOURCE_BYTES, key=SOURCE_KEY)
-        await storage.store(data=b"x" * (len(SOURCE_BYTES) + 1), key=BESIDE_KEY)
+        await storage.store_if_absent(
+            data=b"x" * (len(SOURCE_BYTES) + 1),
+            key=BESIDE_KEY,
+            metadata={AUDIO_METADATA_TARGET: "ogg-1ch-16000hz-16k", AUDIO_METADATA_SOURCE_SHA256: SOURCE_SHA256},
+        )
 
         readable_audio = await _convert(assignment=_assignment(), storage=storage)
 
@@ -515,12 +526,15 @@ class TestAudioConversionGenerate:
         assert converter.conversions == []
 
     async def test_a_kept_conversion_beside_the_recording_that_does_not_decode_sends_it_under_the_run(self, mocker: MockerFixture):
-        """A provider keeping no metadata holds an object the converter cannot decode: not this conversion, and not the caller's fault."""
+        """An object beside the recording, its length unstated, that the converter cannot decode: not this conversion, and not the caller's fault."""
         converter = _StubConverter(measure_error=AudioUnreadableByConverterError("damaged", format_key="ogg"))
         storage = _wire(mocker=mocker, converter=converter)
-        _keep_no_metadata(mocker=mocker)
         await storage.store(data=SOURCE_BYTES, key=SOURCE_KEY)
-        await storage.store(data=b"damaged ogg", key=BESIDE_KEY)
+        await storage.store_if_absent(
+            data=b"damaged ogg",
+            key=BESIDE_KEY,
+            metadata={AUDIO_METADATA_TARGET: "ogg-1ch-16000hz-16k", AUDIO_METADATA_SOURCE_SHA256: SOURCE_SHA256},
+        )
 
         readable_audio = await _convert(assignment=_assignment(), storage=storage)
 
@@ -542,6 +556,48 @@ class TestAudioConversionGenerate:
         assert isinstance(raised.value.__cause__, AudioUnreadableByConverterError)
         assert raised.value.to_problem(view=ProblemView.CALLER).code == CoreCode.RUNTIME_UNEXPECTED
         assert converter.conversions == []
+
+    async def test_a_kept_conversion_whose_measurement_runs_out_of_time_takes_its_source_s_length(self, mocker: MockerFixture):
+        """A kept object whose decoding runs out of time is not held against it: its source is measured instead."""
+        timed_out = AudioTooLargeToConvertError("timed out", format_key="ogg", limit_kind=ConversionLimitKind.SECONDS, limit=60, size=61)
+        converter = _StubConverter(measure_errors=[timed_out, None], duration_seconds=12.0)
+        storage = _wire(mocker=mocker, converter=converter)
+        _keep_no_metadata(mocker=mocker)
+        await storage.store(data=CONVERTED_BYTES, key=SCOPED_KEY)
+
+        readable_audio = await _convert(assignment=_assignment(audio=AudioContent(url=DATA_URL, mime_type="audio/mp4")), storage=storage)
+
+        assert converter.measurements == ["ogg", "m4a"]
+        assert converter.conversions == []
+        assert (readable_audio.origin, readable_audio.audio.duration_seconds) == (AudioOrigin.KEPT, 12.0)
+        assert readable_audio.audio.url == f"pipelex-storage://{SCOPED_KEY}"
+
+    async def test_a_provider_keeping_no_metadata_never_reads_an_object_beside_the_recording(self, mocker: MockerFixture):
+        """Nothing could say which recording an object beside it came from: the run keeps its conversion under its own scope."""
+        converter = _StubConverter()
+        storage = _wire(mocker=mocker, converter=converter)
+        _keep_no_metadata(mocker=mocker)
+        await storage.store(data=SOURCE_BYTES, key=SOURCE_KEY)
+        await storage.store(data=b"the conversion of the recording replaced at this key", key=BESIDE_KEY)
+
+        readable_audio = await _convert(assignment=_assignment(), storage=storage)
+
+        assert converter.conversions == [("m4a", "ogg-1ch-16000hz-16k")]
+        assert readable_audio.origin == AudioOrigin.MADE
+        assert readable_audio.audio.url == f"pipelex-storage://{SCOPED_KEY}"
+        assert storage.root[BESIDE_KEY] == b"the conversion of the recording replaced at this key"
+
+    async def test_a_provider_whose_create_only_write_is_not_atomic_keeps_nothing_beside_the_recording(self, mocker: MockerFixture):
+        """Two runs racing on a source replaced between them could each read the other's conversion beside it: the run keeps its own."""
+        converter = _StubConverter()
+        storage = _wire(mocker=mocker, converter=converter)
+        mocker.patch.object(InMemoryStorageProvider, "creates_only_when_absent", new_callable=mocker.PropertyMock, return_value=False)
+        await storage.store(data=SOURCE_BYTES, key=SOURCE_KEY)
+
+        readable_audio = await _convert(assignment=_assignment(), storage=storage)
+
+        assert readable_audio.audio.url == f"pipelex-storage://{SCOPED_KEY}"
+        assert BESIDE_KEY not in storage.root
 
     async def test_a_converter_answering_another_target_is_a_fault_of_the_converter(self, mocker: MockerFixture):
         converter = _StubConverter(answered_target=AudioTarget.for_transcription(target_format=AudioTargetFormat.MP3))

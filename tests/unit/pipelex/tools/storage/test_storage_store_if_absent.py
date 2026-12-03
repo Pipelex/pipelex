@@ -84,6 +84,12 @@ class TestStorageStoreIfAbsent:
         with pytest.raises(StorageFileNotFoundError):
             await provider.load_metadata(uri=f"{PIPELEX_STORAGE_SCHEME}scope/blobs/missing")
 
+    async def test_a_provider_says_whether_it_keeps_metadata_and_creates_only_when_absent(self, tmp_path: Path) -> None:
+        """The providers Pipelex ships do both; one implementing only the abstract reads and writes does neither."""
+        for provider in [InMemoryStorageProvider(), LocalStorageProvider(root_path=tmp_path)]:
+            assert (provider.keeps_metadata, provider.creates_only_when_absent) == (True, True)
+        assert (_PlainProvider().keeps_metadata, _PlainProvider().creates_only_when_absent) == (False, False)
+
     async def test_bytes_not_matching_their_checksum_are_refused_before_any_write(self, tmp_path: Path) -> None:
         for provider in _providers(tmp_path=tmp_path):
             with pytest.raises(StorageChecksumMismatchError, match="do not hash to the checksum"):

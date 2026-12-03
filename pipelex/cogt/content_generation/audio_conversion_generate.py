@@ -16,8 +16,12 @@ written to storage here and only its URI goes back, so no recording's bytes cros
   recording's only when its metadata names the SHA-256 of the recording's bytes: a source in storage can be replaced
   at the same key, and its kept conversion would then speak for the recording it replaced. An object at the
   conversion's key whose metadata names the same target and the same source is reused, whatever its converter's
-  version; one a provider keeping no metadata holds is reused too, its length measured again, since nothing there can
-  tell which recording it was converted from. A kept object whose length must be measured and that the converter
+  version. Only a provider that keeps metadata and creates an object only when its key is free keeps a conversion
+  beside its source: with one keeping no metadata nothing could tell which recording an object there was converted
+  from, and with one whose create-only write is a lookup then a write, two runs racing on a source replaced between
+  them could each be answered with the other's conversion. Under the run's storage scope the key itself names the
+  source's SHA-256, so an object a provider keeping no metadata holds there is reused, its length measured again. A
+  kept object whose length must be measured and that the converter
   cannot decode is not this conversion: beside a source in storage, the run then keeps its own under its storage
   scope, and under the run's own key, or won by a concurrent writer, it fails the step as a fault of the storage.
   Otherwise the recording is converted, and the conversion written create-only with its version, its target, its
@@ -173,6 +177,16 @@ class _ConversionJob:
         self._source_format: str | None = assignment.source_format.lower() if assignment.source_format else None
         self._input_name = assignment.input_name
 
+    @property
+    def _is_kept_beside_source(self) -> bool:
+        """Whether a conversion of a source in storage may be kept beside it: only when the provider can vouch for what is there.
+
+        An object beside a source is this recording's conversion only when its metadata names the recording's SHA-256,
+        which a provider keeping no metadata cannot say, and only when no racing writer can replace it, which a provider
+        whose create-only write is a lookup then a write cannot promise.
+        """
+        return self._storage_provider.keeps_metadata and self._storage_provider.creates_only_when_absent
+
     async def measured(self) -> ReadableAudio:
         """The original recording with its length measured; as it is, of unknown length, when the measurement cannot take it.
 
@@ -252,7 +266,7 @@ class _ConversionJob:
         source_bytes = await self._load_source()
         source_sha256 = hashlib.sha256(source_bytes).hexdigest()
         match resolve_uri(self._source.url):
-            case ResolvedPipelexStorage() as resolved_storage:
+            case ResolvedPipelexStorage() as resolved_storage if self._is_kept_beside_source:
                 beside_key = converted_audio_key_beside(
                     source_key=resolved_storage.storage_uri.removeprefix(PIPELEX_STORAGE_SCHEME),
                     target_label=target.label,
@@ -281,6 +295,10 @@ class _ConversionJob:
                         # Not this recording's conversion, and conversions are written create-only: the run keeps its own
                         # under its scope.
                         pass
+            case ResolvedPipelexStorage():
+                # The provider cannot vouch for an object beside the source, keeping no metadata or no create-only write:
+                # the conversion is kept under the run's storage scope, whose key names the source's SHA-256.
+                pass
             case ResolvedHttpUrl() | ResolvedLocalPath() | ResolvedBase64DataUrl():
                 # No key to stand beside: the conversion is kept under the run's storage scope.
                 pass
@@ -369,7 +387,8 @@ class _ConversionJob:
         except StorageFileNotFoundError:
             return _KeptAudioState(lookup=_KeptLookup.ABSENT)
         if metadata is None:
-            # The provider keeps no metadata: the conversion, of unknown version and length, which a plugin storage still reuses.
+            # The provider keeps no metadata, so this is the run's own key, which names the source's SHA-256 (a conversion
+            # is kept beside a source only with a provider keeping metadata): the conversion, of unknown version and length.
             return _KeptAudioState(lookup=_KeptLookup.KEPT)
         if metadata.get(AUDIO_METADATA_TARGET) != target.label or metadata.get(AUDIO_METADATA_SOURCE_SHA256) != source_sha256:
             return _KeptAudioState(lookup=_KeptLookup.FOREIGN)
@@ -387,11 +406,12 @@ class _ConversionJob:
         The kept object is measured when it is within the converter's size, and the measurement names no input: a kept
         object the converter cannot decode is the storage's, not the caller's, and fails as `KeptAudioConflictError`
         with `undecodable_msg`, which a caller beside a source answers by keeping its own conversion. A kept object
-        past that size, which a lossless conversion of a recording within it can be, is never read: its length is its
-        source's, measured on `source_bytes`, and a refusal of that measurement is the recording's, raised as it is.
+        past that size, which a lossless conversion of a recording within it can be, is never read, and one whose
+        measurement ran out of time or that the converter refuses as too large is not held against it: its length is
+        its source's, measured on `source_bytes`, and a refusal of that measurement is the recording's, raised as it is.
 
         Raises:
-            KeptAudioConflictError: The converter cannot decode the kept object, or its decoding ran out of time.
+            KeptAudioConflictError: The converter cannot decode the kept object.
             AudioUnreadableByConverterError: The converter cannot decode the source measured in place of the kept object.
             AudioTooLargeToConvertError: The source measured in place of the kept object is past the converter's size or
                 ran out of time.
@@ -401,11 +421,19 @@ class _ConversionJob:
         if duration_seconds is None:
             # Read under the converter's size, so an object of any size at the key is never read whole into memory.
             capped = await self._storage_provider.load_with_metadata_capped(uri, max_bytes=self._max_source_bytes)
+            measured: MeasuredAudio | None = None
             if capped.stored is not None:
                 try:
                     measured = await self._converter.measure_audio(data=capped.stored.data, source_format=target.target_format)
-                except (AudioUnreadableByConverterError, AudioTooLargeToConvertError) as exc:
+                except AudioUnreadableByConverterError as exc:
                     raise KeptAudioConflictError(undecodable_msg) from exc
+                except AudioTooLargeToConvertError as exc:
+                    # Its decoding ran out of time, or the converter takes less than it: that says nothing against the
+                    # kept object, and a conversion keeps its source's length, so the source is measured instead.
+                    log.info(
+                        "A kept conversion could not be measured, so its source is measured",
+                        fields={"input_path": self._input_name, "target": target.label, **error_fields(exc=exc)},
+                    )
             else:
                 # Past the converter's size, as a lossless conversion can be while its source is within it: a conversion
                 # keeps its source's length, so the source is measured instead.
@@ -413,6 +441,7 @@ class _ConversionJob:
                     "A kept conversion is too large to measure, so its source is measured",
                     fields={"input_path": self._input_name, "target": target.label, "kept_size": capped.size},
                 )
+            if measured is None:
                 measured = await self._measure(data=source_bytes, data_format=self._source_format)
             duration_seconds = measured.duration_seconds
         return ReadableAudio(

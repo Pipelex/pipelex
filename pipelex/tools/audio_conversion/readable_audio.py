@@ -1,11 +1,12 @@
 """The recording a step reads or delivers in place of the one it was given, and where a converted recording is kept.
 
 **Where a converted recording is kept.** A recording a model reads is converted once and kept: beside its source when
-the source is in storage, at `<source stem>--<source extension>--<target label>.<extension>` in the source's own
-directory, such as `memo--m4a--ogg-1ch-16000hz-16k.ogg` beside `memo.m4a`, so every step and every run that reads the
-same recording for a model of the same target reuses it; a source outside storage, an http(s) URL, a local path or a
-data URL, has no key to stand beside, so its conversion goes under the run's storage scope, named by the source's
-SHA-256, `<storage scope>/<sha256>--<source format>--<target label>.<extension>`.
+the source is in storage whose provider keeps metadata and writes create-only, at
+`<source stem>--<source extension>--<target label>.<extension>` in the source's own directory, such as `memo--m4a--ogg-1ch-16000hz-16k.ogg`
+beside `memo.m4a`, so every step and every run that reads the same recording for a model of the same target reuses it; a
+source outside storage, an http(s) URL, a local path or a data URL, has no key to stand beside, and a provider that
+cannot vouch for an object beside it offers none to trust, so its conversion goes under the run's storage scope, named
+by the source's SHA-256, `<storage scope>/<sha256>--<source format>--<target label>.<extension>`.
 
 **Why the names take that shape.** A kept conversion is an address a model reads, so it obeys the storage-URI grammar
 the hosted plane's readers hold every `pipelex-storage://` key to: every path segment and every filename stem within
