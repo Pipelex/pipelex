@@ -5,7 +5,6 @@ A Document or Image main output is otherwise saved only as JSON holding its URL,
 written beside `main_stuff.json` under the file's own name: `invoice-INV-2026-0142.pdf`, not a hash.
 """
 
-import mimetypes
 import urllib.parse
 from pathlib import Path, PurePosixPath
 
@@ -14,6 +13,7 @@ from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.runtime_hub import get_storage_provider
+from pipelex.tools.misc.filetype_utils import UNKNOWN_FILE_TYPE, mime_type_to_extension
 from pipelex.tools.uri.data_url import is_data_url
 from pipelex.tools.uri.uri_bytes import load_bytes_from_any_uri
 
@@ -31,8 +31,11 @@ def _main_stuff_file_name(*, url: str, filename: str | None, mime_type: str | No
     name = Path(filename).name if filename else _filename_from_url(url)
     if name:
         return name
-    extension = mimetypes.guess_extension(mime_type or "") or ".bin"
-    return f"{_FALLBACK_STEM}{extension}"
+    # The engine's own MIME database, which knows every audio format the standard library may not, such as `audio/wav`.
+    extension = mime_type_to_extension(mime_type) if mime_type else UNKNOWN_FILE_TYPE
+    if extension == UNKNOWN_FILE_TYPE:
+        extension = "bin"
+    return f"{_FALLBACK_STEM}.{extension}"
 
 
 def _free_target_path(*, output_dir: Path, name: str, reserved_names: frozenset[str]) -> Path:

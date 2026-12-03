@@ -31,6 +31,12 @@ class TestAudioFileTypes:
             (b"%PDF-1.7\n", None),
             (b"\x89PNG\r\n\x1a\n", None),
             (b"\xff\xe1\x00\x00", None),
+            ("Hello".encode("utf-16"), None),
+            (b"\xff\xfb\xf0\x00", None),
+            (b"\xff\xfb\x9c\x00", None),
+            (b"\x00\x00\x00\x18ftypheic\x00\x00", None),
+            (b"\x00\x00\x00\x1cftypavif\x00\x00", None),
+            (b"\x00\x00\x00\x14ftypqt  \x00\x00", None),
             (b"", None),
         ],
     )
@@ -56,8 +62,10 @@ class TestAudioFileTypes:
             (None, "video/webm", None, "audio/webm"),
             (b"%PDF-1.7\n%\xe2\xe3", "audio/wav", "meeting.wav", "application/pdf"),
             (None, None, None, None),
+            ("Hello".encode("utf-16"), "text/plain", "notes.txt", "text/plain"),
+            (b"\x00\x00\x00\x18ftypheic\x00\x00", "image/heic", "harbour.heic", "image/heic"),
         ],
-        ids=["sniff-wins", "declared-alias", "video-twin", "not-audio-kept", "unknown"],
+        ids=["sniff-wins", "declared-alias", "video-twin", "not-audio-kept", "unknown", "utf16-text-kept", "heic-image-kept"],
     )
     def test_identify_audio_mime_type(self, head: bytes | None, declared_mime_type: str | None, file_name: str | None, expected: str | None):
         assert identify_audio_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=file_name) == expected

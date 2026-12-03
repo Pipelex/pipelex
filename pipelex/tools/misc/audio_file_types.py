@@ -80,6 +80,10 @@ AUDIO_MIME_TYPE_ALIASES: Final[dict[str, str]] = {
 
 _ASF_HEADER_GUID: Final[bytes] = bytes.fromhex("3026b2758e66cf11a6d900aa0062ce6c")
 _EBML_MAGIC: Final[bytes] = b"\x1a\x45\xdf\xa3"
+# The major brands of an ISO base media file that holds MP4 audio, or MP4 video whose sound track a provider reads.
+_MP4_AUDIO_BRANDS: Final[frozenset[bytes]] = frozenset(
+    {b"M4A ", b"M4B ", b"M4P ", b"F4A ", b"F4B ", b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"dash", b"avc1"}
+)
 _ID3_HEADER_LENGTH: Final[int] = 10
 
 
@@ -120,9 +124,13 @@ def _sniff_container(*, head: bytes) -> str | None:
     if head.startswith(b"#!AMR"):
         return "audio/amr"
     if head[4:8] == b"ftyp":
-        if head[8:10] == b"3g":
+        # An ISO base media file is told apart by its major brand: HEIC and AVIF images, and QuickTime, are no recording.
+        major_brand = head[8:12]
+        if major_brand.startswith(b"3g"):
             return "audio/3gpp"
-        return "audio/mp4"
+        if major_brand in _MP4_AUDIO_BRANDS:
+            return "audio/mp4"
+        return None
     if head.startswith(_EBML_MAGIC):
         # The DocType sits in the EBML header, within the first few dozen bytes.
         if b"webm" in head[:64]:
@@ -135,13 +143,23 @@ def _sniff_container(*, head: bytes) -> str | None:
 
 def _sniff_frame_sync(*, head: bytes) -> str | None:
     """An MPEG audio frame or an ADTS frame: both open with eleven set bits, told apart by the layer bits."""
-    if len(head) < 2 or head[0] != 0xFF or (head[1] & 0xE0) != 0xE0:
+    if len(head) < 3 or head[0] != 0xFF or (head[1] & 0xE0) != 0xE0:
+        return None
+    if head[1] == 0xFE:
+        # The UTF-16LE byte-order mark, which text opens with; it also reads as an MPEG-1 Layer I frame with a CRC, a
+        # format no recording uses today, so the text reading wins.
         return None
     layer_bits = (head[1] >> 1) & 0b11
     if layer_bits == 0:
         # ADTS, which carries AAC, has twelve set bits and a layer of zero; a version field of `01` is reserved.
         if (head[1] & 0xF0) == 0xF0:
             return "audio/aac"
+        return None
+    version_bits = (head[1] >> 3) & 0b11
+    bitrate_index = head[2] >> 4
+    sample_rate_index = (head[2] >> 2) & 0b11
+    if version_bits == 0b01 or bitrate_index == 0b1111 or sample_rate_index == 0b11:
+        # A reserved version, a forbidden bitrate or a reserved sample rate: these bytes are no MPEG audio frame.
         return None
     return "audio/mpeg"
 

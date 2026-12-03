@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pipelex.cli.commands.run._main_stuff_file import save_main_stuff_file
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 
@@ -54,3 +55,16 @@ class TestMainStuffFile:
         saved_path = await save_main_stuff_file(content=passed_through, output_dir=tmp_path, reserved_names=frozenset({"working_memory.json"}))
 
         assert saved_path == tmp_path / "working_memory-1.json"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("mime_type", "expected_name"),
+        [("audio/wav", "main_stuff_file.wav"), ("audio/flac", "main_stuff_file.flac"), ("application/x-unheard-of", "main_stuff_file.bin")],
+    )
+    async def test_a_nameless_recording_takes_the_extension_of_its_type(self, tmp_path: Path, mime_type: str, expected_name: str) -> None:
+        # The standard library knows no extension for several canonical audio types, such as `audio/wav`.
+        recording = AudioContent(url=_data_url(mime_type=mime_type, data=b"audio bytes"), mime_type=mime_type)
+
+        saved_path = await save_main_stuff_file(content=recording, output_dir=tmp_path, reserved_names=frozenset())
+
+        assert saved_path == tmp_path / expected_name
