@@ -17,6 +17,7 @@ from typing import Any, Literal, Union
 from pydantic import BaseModel, Field
 
 from pipelex.cogt.doc_gen.plain_data import plain_data
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.choice_content import ChoiceContent
 from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.date_content import DateContent
@@ -53,7 +54,8 @@ class InputShape(BaseModel):
     """One value's shape as plain data.
 
     A structure lists its `fields`, which an image and a document also do (their URL among them, which an
-    engine reads through `RenderResources`); a list has its `item`; anything else is a leaf. `ANY` is a value
+    engine reads through `RenderResources`); a list has its `item`; anything else is a leaf. `DOCUMENT` is every
+    file that is not an image, a recording included, since an engine prints both the same way, as a linked file. `ANY` is a value
     whose shape is not declared, such as a JSON input, so a checker cannot tell what it holds. A native `Date`
     is `DATE`, and its plain data is a `datetime.date`, or a `datetime.datetime`, which is one too, when it
     carries a time of day.
@@ -115,7 +117,8 @@ def _shape_of_class(*, content_class: type[BaseModel], title: str | None, descri
     kind = InputShapeKind.STRUCTURE
     if issubclass(content_class, ImageContent):
         kind = InputShapeKind.IMAGE
-    elif issubclass(content_class, DocumentContent):
+    elif issubclass(content_class, (DocumentContent, AudioContent)):
+        # A recording is printed as a file, like a document: a name and an address, never a picture.
         kind = InputShapeKind.DOCUMENT
     fields: dict[str, InputShape] = {}
     for field_name, field_info in content_class.model_fields.items():

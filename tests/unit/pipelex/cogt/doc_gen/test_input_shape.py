@@ -5,8 +5,10 @@ from typing import Literal
 from pydantic import Field
 
 from pipelex.cogt.doc_gen.input_shape import InputShape, InputShapeKind, shape_of_class, shape_of_input
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.choice_content import ChoiceContent
 from pipelex.core.stuffs.composite_content import CompositeContent
+from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.markdown_content import MarkdownContent
 from pipelex.core.stuffs.rating_content import RatingContent
@@ -86,6 +88,15 @@ class TestInputShape:
         assert shape_of_class(ChoiceContent).kind == InputShapeKind.TEXT
         assert shape_of_class(RatingContent).kind == InputShapeKind.NUMBER
         assert "url" in shape_of_class(ImageContent).fields
+
+    def test_a_recording_is_a_file_like_a_document(self) -> None:
+        assert shape_of_class(DocumentContent).kind == InputShapeKind.DOCUMENT
+        audio_shape = shape_of_class(AudioContent)
+        assert audio_shape.kind == InputShapeKind.DOCUMENT
+        assert "url" in audio_shape.fields
+        recordings = shape_of_input(content_class=AudioContent, is_list=True)
+        assert recordings.item is not None
+        assert recordings.item.kind == InputShapeKind.DOCUMENT
 
     def test_a_recursive_structure_stops_where_it_repeats(self) -> None:
         children = shape_of_class(_Node).fields["children"]
