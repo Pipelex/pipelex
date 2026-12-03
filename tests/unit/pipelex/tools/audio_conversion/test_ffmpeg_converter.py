@@ -2,11 +2,13 @@ import sys
 from pathlib import Path
 
 import pytest
+from pytest_mock import MockerFixture
 
 from pipelex.tools.audio_conversion.audio_converter_protocol import AudioTarget, AudioTargetFormat
 from pipelex.tools.audio_conversion.exceptions import AudioTooLargeToConvertError, AudioUnreadableByConverterError
 from pipelex.tools.audio_conversion.ffmpeg_converter import (
     FfmpegConverter,
+    _FfmpegRun,  # pyright: ignore[reportPrivateUsage]
     ffmpeg_codec_arguments,
     ffmpeg_version_of,
     progress_duration_seconds,
@@ -105,3 +107,29 @@ class TestFfmpegConverter:
         measured = await converter.measure_audio(data=b"audio", source_format="wav")
 
         assert (measured.duration_seconds, measured.converter_name, measured.converter_version) == (61.25, "ffmpeg", "7.1.1")
+
+    @pytest.mark.parametrize(("output_size", "is_refused"), [(7, False), (8, True)], ids=["under-the-limit", "at-the-limit"])
+    async def test_a_conversion_reaching_the_size_limit_is_refused_rather_than_kept_truncated(
+        self, mocker: MockerFixture, tmp_path: Path, output_size: int, is_refused: bool
+    ) -> None:
+        """FFmpeg's `-fs` stops writing at the limit and exits 0, so the size of what it wrote is what tells a truncation."""
+        converter = FfmpegConverter(binary_path=tmp_path / "never-run", timeout_seconds=5, max_source_bytes=8)
+        mocker.patch.object(FfmpegConverter, "get_converter_version", new_callable=mocker.AsyncMock, return_value="7.1.1")
+        runs: list[list[str]] = []
+
+        def _write_the_output(*, arguments: list[str], work_dir: Path) -> _FfmpegRun:
+            runs.append(arguments)
+            (work_dir / Path(arguments[-1]).name).write_bytes(b"x" * output_size)
+            return _FfmpegRun(return_code=0, output="out_time_us=2000000\nprogress=end\n", error_output="")
+
+        mocker.patch.object(FfmpegConverter, "_run", side_effect=_write_the_output)
+
+        if is_refused:
+            with pytest.raises(AudioTooLargeToConvertError) as raised:
+                await converter.convert_audio(data=b"12345", source_format="m4a", target=OGG_TARGET)
+            assert (raised.value.limit_kind, raised.value.limit, raised.value.size) == (ConversionLimitKind.BYTES, 8, 8)
+        else:
+            converted = await converter.convert_audio(data=b"12345", source_format="m4a", target=OGG_TARGET)
+            assert (len(converted.data), converted.duration_seconds) == (7, 2.0)
+        fs_index = runs[0].index("-fs")
+        assert runs[0][fs_index + 1] == "8"

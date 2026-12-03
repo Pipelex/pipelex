@@ -7,7 +7,9 @@ other people's recordings uses an isolated converter, as the hosted plane does w
 What it limits all the same: the recording is read from a local file only (`-protocol_whitelist file`), and its
 demuxer is named from its format key rather than guessed, so a playlist or a concatenation list, which can name other
 files or addresses, is never opened as one. A recording of unknown format is refused. The process runs in a process
-group of its own, killed at the timeout.
+group of its own, killed at the timeout. What it writes is bounded by the same `max_source_bytes` as what it reads
+(`-fs`), so a conversion never fills the disk, and a conversion that reaches that size is refused as too large rather
+than handed on truncated.
 
 The length of the sound is measured by decoding it, FFmpeg's `-progress` report of the time it reached, so it is the
 sound that is there whatever the container's header claims.
@@ -192,6 +194,9 @@ class FfmpegConverter(AudioConverterProtocol):
                     "-map_metadata",
                     "-1",
                     *ffmpeg_codec_arguments(target=target),
+                    # The output is bounded as the source is: FFmpeg stops writing at the limit, and exits as if it finished.
+                    "-fs",
+                    str(self._max_source_bytes),
                     "-y",
                     str(output_path),
                 ],
@@ -199,6 +204,16 @@ class FfmpegConverter(AudioConverterProtocol):
             )
             elapsed = monotonic() - started
             self._refuse_failed_run(outcome=outcome, elapsed=elapsed, source_format=source_format)
+            output_size = await asyncio.to_thread(_size_if_written, path=output_path)
+            if output_size is not None and output_size >= self._max_source_bytes:
+                # `-fs` truncates the file at the limit and exits 0: a file that reaches it is not the whole conversion.
+                msg = (
+                    f"The conversion of a {source_format} recording to {target.label} reaches {output_size} bytes, "
+                    f"the converter's limit of {self._max_source_bytes} bytes: it was not kept."
+                )
+                raise AudioTooLargeToConvertError(
+                    msg, format_key=source_format, limit_kind=ConversionLimitKind.BYTES, limit=self._max_source_bytes, size=output_size
+                )
             converted_bytes = await asyncio.to_thread(_read_if_written, path=output_path)
         if not converted_bytes:
             msg = f"ffmpeg wrote no {target.target_format} file from a {source_format} recording."
@@ -335,6 +350,13 @@ async def _temporary_work_dir() -> AsyncGenerator[Path, None]:
     finally:
         # Shielded, so a cancelled conversion still leaves no directory behind.
         await asyncio.shield(asyncio.to_thread(shutil.rmtree, work_dir, ignore_errors=True))
+
+
+def _size_if_written(*, path: Path) -> int | None:
+    """The size of the file FFmpeg wrote, or None when it wrote none."""
+    if not path.is_file():
+        return None
+    return path.stat().st_size
 
 
 def _read_if_written(*, path: Path) -> bytes | None:
