@@ -1,0 +1,10 @@
+name = "native_transcript_segment_refund_request"
+description = "Whether one turn of a support call asks for a refund"
+
+validity = "valid"
+tier = "dry"
+granularity = "focused"
+
+covers = [
+  "native.transcript_segment",
+]
