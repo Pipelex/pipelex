@@ -661,9 +661,10 @@ class PipelineInputNotAnImageError(PipelineInputFormatError):
 class PipelineInputNotAnAudioError(PipelineInputFormatError):
     """An Audio input holds a file whose bytes identify it as something other than a recording.
 
-    Refused whatever will consume it, as an Image holding a PDF is: no consumer of an Audio reads a PDF, an
-    image or a text file. It fires only on a positive identification, so a recording the sniffers cannot
-    identify, and a type the caller merely declared, are left to their consumer.
+    Refused whatever will consume it, as an Image holding a PDF is: no consumer of an Audio reads a PDF or an
+    image. It fires only on a positive identification, so a recording the sniffers cannot identify, a file
+    whose bytes carry no signature such as plain text, and a type the caller merely declared, are left to
+    their consumer.
     """
 
     error_code = CoreCode.INPUT_FILE_TYPE_UNSUPPORTED
