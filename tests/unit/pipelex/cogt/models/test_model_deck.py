@@ -140,6 +140,22 @@ class TestModelDeckGetOptionalInferenceModel:
         ):
             model_deck.get_optional_inference_model("dummy-model-handle", model_type=ModelType.LLM)
 
+    def test_a_waterfall_none_of_whose_models_is_served_is_no_served_model(self):
+        model_deck = self._create_test_model_deck(
+            llm_waterfalls={"dummy-model-handle": ["nonexistent-1", "nonexistent-2"]},
+            is_model_fallback_enabled=True,
+        )
+
+        assert model_deck.get_served_inference_model(model_handle="dummy-model-handle", model_type=ModelType.LLM) is None
+        assert model_deck.get_served_inference_model(model_handle="nonexistent-1", model_type=ModelType.LLM) is None
+
+    def test_the_served_model_and_the_resolved_handle_follow_an_alias(self):
+        model_spec = self._create_test_model_spec("gpt-4")
+        model_deck = self._create_test_model_deck(inference_models=[model_spec], llm_aliases={"best-gpt": "gpt-4"})
+
+        assert model_deck.get_served_inference_model(model_handle="@best-gpt", model_type=ModelType.LLM) == model_spec
+        assert model_deck.get_resolved_model_handle(model_handle="@best-gpt", model_type=ModelType.LLM) == "gpt-4"
+
     def test_recursive_alias_resolution_success(self):
         # Arrange
         model_spec = self._create_test_model_spec("gpt-4")
