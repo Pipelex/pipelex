@@ -818,7 +818,9 @@ def _identify_file_input(
         if format_key is None:
             return audio_mime_type
         file_format = describe_file_format(format_key=format_key, mime_type=audio_mime_type)
-        msg = f"Input '{format_file_input_path(path)}' expects a recording, but the file is {file_format}. Give an audio file such as WAV, MP3 or M4A."
+        msg = (
+            f"Input '{format_file_input_path(path)}' expects a recording, but the file is {file_format}. Give an audio file such as WAV, MP3 or M4A."
+        )
         raise PipelineInputNotAnAudioError(msg, **_refused_file_input(path=path)).with_params(format=format_key)
     mime_type = identify_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=file_name)
     if not isinstance(content, ImageContent) or not head:

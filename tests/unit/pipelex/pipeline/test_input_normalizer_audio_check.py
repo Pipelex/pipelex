@@ -32,7 +32,9 @@ def _memory(*, name: str, content: AudioContent) -> WorkingMemory:
     memory = WorkingMemoryFactory.make_empty()
     memory.add_new_stuff(
         name=name,
-        stuff=StuffFactory.make_stuff(concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.AUDIO), content=content, name=name),
+        stuff=StuffFactory.make_stuff(
+            concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.AUDIO), content=content, name=name
+        ),
     )
     return memory
 
@@ -74,7 +76,9 @@ class TestInputNormalizerAudioCheck:
         uri = await storage.store(data=PNG_BYTES, key="org/uploads/call.wav")
 
         with pytest.raises(PipelineInputNotAnAudioError, match=re.escape("Input 'call' expects a recording, but the file is an image (image/png).")):
-            await prepare_file_inputs(_memory(name="call", content=AudioContent(url=uri)), storage_scope=STORAGE_SCOPE, read_scope=None, is_relocation_enabled=True)
+            await prepare_file_inputs(
+                _memory(name="call", content=AudioContent(url=uri)), storage_scope=STORAGE_SCOPE, read_scope=None, is_relocation_enabled=True
+            )
 
     async def test_a_wav_recording_is_accepted_under_its_canonical_name(self, storage: LocalStorageProvider):  # ruff: ignore[unused-method-argument]
         memory = _memory(name="recording", content=AudioContent(url=_data_url(mime_type="audio/x-wav", raw_bytes=WAV_BYTES)))
@@ -84,7 +88,9 @@ class TestInputNormalizerAudioCheck:
         assert memory.get_stuff(name="recording").content_as(AudioContent).mime_type == "audio/wav"
 
     async def test_bytes_no_sniffer_identifies_keep_the_declared_type(self, storage: LocalStorageProvider):  # ruff: ignore[unused-method-argument]
-        memory = _memory(name="recording", content=AudioContent(url=_data_url(mime_type="audio/mpeg", raw_bytes=b"\x00\x01\x02 not a known container")))
+        memory = _memory(
+            name="recording", content=AudioContent(url=_data_url(mime_type="audio/mpeg", raw_bytes=b"\x00\x01\x02 not a known container"))
+        )
 
         await prepare_file_inputs(memory, storage_scope=STORAGE_SCOPE, read_scope=None, is_relocation_enabled=False)
 

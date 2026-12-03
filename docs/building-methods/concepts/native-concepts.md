@@ -230,7 +230,7 @@ class AudioContent(StuffContent):
 
 **Use for:** Meeting recordings, calls, interviews, voice notes, podcasts.
 
-`Audio` is a file of its own kind: it refines neither `Image` nor `Document`, neither of them refines it, and their fields differ, so an `Audio` is never accepted where a `Document` is expected, nor a `Document` where an `Audio` is. A model does not listen to a recording through a prompt: a `PipeLLM` whose prompt or system prompt reads a variable that reaches an `Audio`, single or a list, such as `$recording` or `$meeting.recording`, is refused when the method loads, and the refusal points to `PipeTranscribe`, whose `Transcript` the prompt reads instead. A field of the recording that holds text, such as `$recording.title`, is read as text.
+`Audio` is a file of its own kind: it refines neither `Image` nor `Document`, neither of them refines it, and their fields differ, so an `Audio` is never accepted where a `Document` is expected, nor a `Document` where an `Audio` is. A model does not listen to a recording through a prompt: a `PipeLLM` whose prompt or system prompt reads a variable that reaches an `Audio`, single or a list, such as `$recording` or `$meeting.recording`, is refused when the method loads, however the template writes the path: through a loop variable (`{% for meeting in meetings %}{{ meeting.recording }}`), a constant subscript (`meeting['recording']`, `meetings[0].recording`) or a list field of recordings, and the refusal points to `PipeTranscribe`, whose `Transcript` the prompt reads instead. A field of the recording that holds text, such as `$recording.title`, is read as text.
 
 ### TranscriptContent
 
