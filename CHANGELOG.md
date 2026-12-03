@@ -1,5 +1,15 @@
 # Changelog
 
+## [v0.125.0] - 2026-12-04
+
+### Changed
+
+- **The class marker kajson writes (Breaking)**: through `kajson==0.10.0`, the `__class__` and `__module__` marker kajson writes for an object always names the object's own class, and a `__class__` or `__module__` key returned by an encoding function registered with kajson or by a `__json_encode__()` method is kept as data instead of replacing the marker. A project that relied on such a key to decode an object as another class registers a decoder for each concrete class instead.
+
+### Fixed
+
+- **`kajson` version, and contents keep every key through serialization**: the pin moves to `kajson==0.10.0`, and everyone downstream inherits that exact version. A content and a data dict now come back from kajson as they were written, with every key, `__class__`, `__module__` and `__kajson_escaped__` included, at any depth: a `Composite` with a component of one of those names, or a `JSON` content whose object holds one, survives a round trip across a process boundary, where it used to decode incorrectly or fail to decode. On the wire, kajson moves those keys into one `__kajson_escaped__` entry, a list of `[key, value]` pairs, which also shows in the JSON form of such a content, and it always writes an object's class marker from the object's own class. JSON without those keys is encoded as before, so it crosses between this version and the previous one in both directions; JSON holding them is read back correctly only by kajson 0.10.0.
+
 ## [v0.124.1] - 2026-12-01
 
 ### Added

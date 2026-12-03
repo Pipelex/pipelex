@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 import pytest
@@ -24,7 +25,7 @@ class TestKajsonMarkerIsolation:
 
     Pipelex's deferred-binding wire format uses __pipelex_class__/__pipelex_module__
     deliberately so kajson's decoder ignores it. These tests pin that contract:
-    if anyone ever re-collides the namespace, both tests catch it.
+    if anyone ever re-collides the namespace, they catch it.
     """
 
     def test_pipelex_markers_pass_through_unchanged(self) -> None:
@@ -52,12 +53,11 @@ class TestKajsonMarkerIsolation:
         assert isinstance(decoded, _Envelope)
         assert decoded.payload == envelope.payload
 
-    def test_kajson_markers_raise_for_unknown_class(self) -> None:
-        """Inverse oracle: __class__ / __module__ for an unknown class MUST raise.
+    def test_kajson_keys_in_data_round_trip_as_data(self) -> None:
+        """A dict's own __class__ / __module__ keys come back as data, never read as a class marker.
 
-        This is the original failure mode that triggered the rename. We keep this
-        test as a sanity check that kajson's decoder is still strict on its own
-        namespace — so any accidental re-collision shows up immediately.
+        The class name points at a name that is NOT registered anywhere: kajson writes such keys of data
+        in its escape entry, so the decoder puts them back as keys and never tries to resolve them.
         """
         envelope = _Envelope(
             payload={
@@ -72,6 +72,29 @@ class TestKajsonMarkerIsolation:
         )
 
         encoded = kajson.dumps(envelope)
+        decoded = kajson.loads(encoded)
+
+        assert isinstance(decoded, _Envelope)
+        assert decoded.payload == envelope.payload
+
+    def test_kajson_markers_raise_for_unknown_class(self) -> None:
+        """Inverse oracle: a class marker naming an unknown class MUST raise.
+
+        The JSON is written by hand, since kajson never writes a dict's own keys as a marker. We keep
+        this test as a sanity check that kajson's decoder is still strict on its own namespace, so any
+        accidental re-collision shows up immediately.
+        """
+        encoded = json.dumps(
+            {
+                "items": [
+                    {
+                        "text": "hello",
+                        "__class__": "DefinitelyNotRegistered__xyz",
+                        "__module__": "builtins",
+                    }
+                ]
+            }
+        )
 
         with pytest.raises(KajsonDecoderError):
             kajson.loads(encoded)
