@@ -1,0 +1,10 @@
+name = "native_transcript_board_minutes"
+description = "The minutes of a harbour board meeting written from its transcript"
+
+validity = "valid"
+tier = "dry"
+granularity = "focused"
+
+covers = [
+  "native.transcript",
+]

@@ -1,0 +1,12 @@
+domain      = "callback_queue"
+description = "Put a customer's voicemail on the callback queue under its title"
+main_pipe   = "queue_callback"
+
+# No model listens to audio through a template, so the recording is read here for its title alone,
+# by a PipeCompose, and the file itself travels with the run untouched.
+[pipe.queue_callback]
+type        = "PipeCompose"
+description = "Write the callback queue line for a customer's voicemail"
+inputs      = { voicemail = "Audio" }
+output      = "Text"
+template    = "Call back about the voicemail titled $voicemail.title"

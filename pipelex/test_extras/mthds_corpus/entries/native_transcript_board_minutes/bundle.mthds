@@ -1,0 +1,14 @@
+domain      = "harbour_board"
+description = "Write the minutes of a harbour board meeting from its transcript"
+main_pipe   = "write_minutes"
+
+[pipe.write_minutes]
+type = "PipeLLM"
+description = "Write the minutes of a meeting from its transcript"
+inputs = { meeting_transcript = "Transcript" }
+output = "Text"
+prompt = """
+Write the minutes of this harbour board meeting: the decisions taken and who will act on each.
+
+@meeting_transcript
+"""
