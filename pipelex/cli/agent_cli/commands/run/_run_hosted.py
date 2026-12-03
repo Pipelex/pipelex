@@ -37,15 +37,16 @@ from pipelex.cli.agent_cli.commands.agent_output import (
     agent_error_problem,
     agent_success_formatted,
 )
-from pipelex.cli.agent_cli.commands.run._output_helpers import build_run_output, format_run_markdown
+from pipelex.cli.agent_cli.commands.run._output_helpers import RUN_OUTPUT_FIELDS_TO_SKIP, build_run_output, format_run_markdown
 from pipelex.errors.problem import ProblemView
 from pipelex.hosted.client_factory import make_hosted_client
 from pipelex.hosted.error_rendering import describe_hosted_error
 from pipelex.hosted.exceptions import HostedRunError, HostedRunInterruptedError
 from pipelex.hosted.execution import resolve_run_execution
-from pipelex.hosted.hosted_run import HostedRunOutcome, HostedRunRequest, RunStartedCallback, run_hosted
+from pipelex.hosted.hosted_run import HostedRunOutcome, HostedRunRequest, MainStuffEncoding, RunStartedCallback, run_hosted
 from pipelex.hosted.run_config import RunExecution
 from pipelex.system.usage_stats.usage_stats_runs import sent_usage_stats_error, usage_stats_error
+from pipelex.tools.misc.json_utils import plain_data_from_kajson_json
 
 if TYPE_CHECKING:
     from pipelex_sdk.client import PipelexAPIClient
@@ -175,13 +176,14 @@ def _stored_text_warning(*, error: StoredTextLoadError, pipeline_run_id: str) ->
 def build_hosted_run_output(*, outcome: HostedRunOutcome, with_memory: bool) -> dict[str, Any]:
     """The run envelope of a hosted run, in the shape a local run's has.
 
-    Compact, it is the main output's content. With memory, `main_stuff.json` is that content (the hosted API renders
-    no Markdown or HTML, so the Markdown output falls back to it), `working_memory` is the whole working memory,
+    Compact, it is the main output's content, as its data (`hosted_main_output_data`). With memory, `main_stuff.json` is
+    that content (the hosted API renders no Markdown or HTML, so the Markdown output falls back to it), `working_memory`
+    is the whole working memory,
     `pipeline_run_id` names the run on the hosted API, and `warnings` names a stored text of the main output that could
     not be loaded (`stored_text_warnings`), present only then. Nothing is written to disk.
     """
     results = outcome.results
-    content: Any = results.main_stuff
+    content = hosted_main_output_data(outcome=outcome)
     compact_result: dict[str, Any] = cast("dict[str, Any]", content) if isinstance(content, dict) else {"result": content}
     working_memory_dump: dict[str, Any] = results.working_memory.model_dump(mode="json") if results.working_memory is not None else {}
     extra_metadata: dict[str, Any] = {"pipeline_run_id": results.pipeline_run_id}
@@ -197,6 +199,21 @@ def build_hosted_run_output(*, outcome: HostedRunOutcome, with_memory: bool) -> 
         compact_result=compact_result,
         extra_metadata=extra_metadata,
     )
+
+
+def hosted_main_output_data(*, outcome: HostedRunOutcome) -> Any:
+    """The main output's data as it is, every key under its own name, whichever way its JSON was written.
+
+    JSON kajson wrote, the durable route's delivery of most contents, is read back as the data it encodes, its class
+    markers off and the keys its escape entries hold put back; plain JSON, the blocking route's and a `JSON` content's,
+    is the data as it stands (`HostedRunOutcome.main_stuff_encoding`).
+    """
+    main_stuff = outcome.results.main_stuff
+    match outcome.main_stuff_encoding:
+        case MainStuffEncoding.KAJSON:
+            return plain_data_from_kajson_json(main_stuff)
+        case MainStuffEncoding.PLAIN:
+            return main_stuff
 
 
 async def _start_and_wait(*, client: PipelexAPIClient, request: HostedRunRequest, on_started: RunStartedCallback) -> HostedRunOutcome:
@@ -237,4 +254,4 @@ def run_hosted_for_agent(*, request: HostedRunRequest, base_url: str | None, wit
     result = build_hosted_run_output(outcome=outcome, with_memory=with_memory)
     # The compact output is the main output's content alone, so the Markdown is handed the warnings rather than reading them from it.
     markdown_renderer = functools.partial(format_run_markdown, with_memory=with_memory, warnings=stored_text_warnings(outcome=outcome))
-    agent_success_formatted(result, markdown_renderer=markdown_renderer, output_format=output_format)
+    agent_success_formatted(result, markdown_renderer=markdown_renderer, output_format=output_format, fields_to_skip=RUN_OUTPUT_FIELDS_TO_SKIP)

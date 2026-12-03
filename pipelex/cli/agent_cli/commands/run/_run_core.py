@@ -9,12 +9,13 @@ from typing import TYPE_CHECKING, Any
 
 from pipelex import log
 from pipelex.base_exceptions import PipelexError
-from pipelex.cli.agent_cli.commands.run._output_helpers import build_run_output
+from pipelex.cli.agent_cli.commands.run._output_helpers import RUN_OUTPUT_FIELDS_TO_SKIP, build_run_output
 from pipelex.cli.commands.run._run_output_folder import RUN_RESULTS_DIR_NAME, make_run_output_folder, run_output_label
 from pipelex.cogt.usage.cost_registry import CostRegistry
 from pipelex.config import get_config
 from pipelex.core.memory.absence import AbsenceRecord
 from pipelex.core.memory.absence_render import build_absence_html, build_absence_json, build_absence_markdown, build_absence_payload
+from pipelex.core.stuffs.rendered_json_encoding import is_rendered_json_kajson
 from pipelex.core.stuffs.stored_value_output import (
     load_stored_values_of_output,
     render_reference_form_json,
@@ -28,7 +29,7 @@ from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.usage_stats.usage_stats_contract import UsageStatsMethodSource
 from pipelex.system.usage_stats.usage_stats_runs import method_source_scope
 from pipelex.tools.log.error_fields import error_fields
-from pipelex.tools.misc.json_utils import clean_json_dumps
+from pipelex.tools.misc.json_utils import clean_json_dumps, plain_data_from_kajson_json
 
 if TYPE_CHECKING:
     from mthds.method_tree.models import MethodTree
@@ -157,18 +158,28 @@ async def run_pipeline_core(
             content=main_stuff.content, read_scope=runner.read_scope, storage_provider=get_storage_provider()
         )
         if is_main_output_loaded:
+            rendered_json = await main_stuff.content.rendered_json_async()
+            # The run shows the content's data as it is, every key under its own name. A JSON form kajson wrote is read
+            # back as the data it encodes, its class markers off and the keys its escape entries hold put back; a plain
+            # one, such as a `JSON` content's, is its data as it stands, whatever its keys are named.
+            if is_rendered_json_kajson(content=main_stuff.content):
+                compact_result = plain_data_from_kajson_json(json.loads(rendered_json))
+                rendered_json = json.dumps(compact_result, indent=4)
+            else:
+                compact_result = json.loads(rendered_json)
             main_stuff_json = {
-                "json": await main_stuff.content.rendered_json_async(),
+                "json": rendered_json,
                 "markdown": await main_stuff.content.rendered_markdown_async(),
                 "html": await main_stuff.content.rendered_html_async(),
             }
         else:
+            # The reference form and its description are plain JSON written by `clean_json_dumps`.
             main_stuff_json = {
                 "json": render_reference_form_json(content=main_stuff.content),
                 "markdown": render_unloaded_output_markdown(content=main_stuff.content),
                 "html": render_unloaded_output_html(content=main_stuff.content),
             }
-        compact_result = json.loads(main_stuff_json["json"])
+            compact_result = json.loads(main_stuff_json["json"])
 
     result = build_run_output(
         with_memory=with_memory,
@@ -273,7 +284,7 @@ async def run_pipeline_core(
     output_filename = "dry_run.json" if dry_run else "live_run.json"
     output_path = output_dir / output_filename
     disk_output = {**result, **side_effects}
-    output_path.write_text(clean_json_dumps(disk_output, indent=2), encoding="utf-8")
+    output_path.write_text(clean_json_dumps(disk_output, indent=2, fields_to_skip=RUN_OUTPUT_FIELDS_TO_SKIP), encoding="utf-8")
     side_effects["output_file"] = str(output_path)
 
     # In full mode, include side-effect metadata in the returned output;

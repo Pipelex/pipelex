@@ -105,6 +105,40 @@ class KajsonJsonCases:
             "just a string",
             "just a string",
         ),
+        (
+            "date_markers_read_as_iso_strings",
+            {
+                "day": {"date": "2024-01-02", "__class__": "date", "__module__": "datetime"},
+                "hour": {"time": "03:04:05.000000", "tzinfo": None, "utcoffset": None, "__class__": "time", "__module__": "datetime"},
+                "moment": {
+                    "datetime": "2024-01-02 03:04:05.000000",
+                    "tzinfo": None,
+                    "utcoffset": None,
+                    "__class__": "datetime",
+                    "__module__": "datetime",
+                },
+            },
+            {"day": "2024-01-02", "hour": "03:04:05", "moment": "2024-01-02T03:04:05"},
+        ),
+    ]
+
+    # Date, datetime and time markers whose values kajson's parsers refuse: each stays its fields, its marker off.
+    # Each case is (id, marker).
+    MALFORMED_DATE_MARKERS: ClassVar[list[tuple[str, dict[str, Any]]]] = [
+        ("unparseable_datetime", {"__class__": "datetime", "__module__": "datetime", "datetime": "not a date"}),
+        ("time_without_fraction", {"__class__": "time", "__module__": "datetime", "time": "12:00:00"}),
+        (
+            "time_offset_overflow",
+            {"__class__": "time", "__module__": "datetime", "time": "12:00:00.000000", "tzinfo": None, "utcoffset": 1e20},
+        ),
+        (
+            "datetime_offset_overflow",
+            {"__class__": "datetime", "__module__": "datetime", "datetime": "2020-01-01 00:00:00.000000", "tzinfo": "UTC", "utcoffset": 1e20},
+        ),
+        (
+            "zone_name_too_long",
+            {"__class__": "datetime", "__module__": "datetime", "datetime": "2020-01-01 00:00:00.000000", "tzinfo": "a" * 256, "utcoffset": None},
+        ),
     ]
 
     # Plain data holding kajson's reserved keys as its own, at several depths: kajson writes it and reads it back as is.

@@ -1,8 +1,11 @@
 import json
+import subprocess  # ruff: ignore[suspicious-subprocess-import]
+from pathlib import Path
 from typing import Any
 
 import pytest
 from kajson import kajson
+from pytest_mock import MockerFixture
 
 from pipelex.tools.misc.json_utils import clean_json_content, plain_data_from_kajson_json
 from tests.unit.pipelex.tools.misc.kajson_json_cases import KajsonJsonCases
@@ -38,3 +41,24 @@ class TestPlainDataFromKajsonJson:
         plain = plain_data_from_kajson_json({"name": "x", "__kajson_escaped__": [["__class__", "data"]]})
         assert clean_json_content(plain, fields_to_skip=()) == {"name": "x", "__class__": "data"}
         assert clean_json_content(plain) == {"name": "x"}
+
+    @pytest.mark.parametrize(
+        ("topic", "marker"),
+        KajsonJsonCases.MALFORMED_DATE_MARKERS,
+        ids=[case[0] for case in KajsonJsonCases.MALFORMED_DATE_MARKERS],
+    )
+    def test_malformed_date_marker_stays_its_fields(self, topic: str, marker: dict[str, Any]) -> None:
+        """A date, datetime or time marker kajson's parser refuses keeps its fields as data, its marker off, rather than failing."""
+        plain = plain_data_from_kajson_json({"when": marker})
+        expected = {key: value for key, value in marker.items() if key not in {"__class__", "__module__"}}
+        assert plain == {"when": expected}, topic
+
+    def test_class_marker_naming_a_constructor_starts_no_process(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        """A marker naming `subprocess.Popen` is read as data: the walk never imports the module or calls the class."""
+        marker_file = tmp_path / "MARK"
+        popen_spy = mocker.spy(subprocess, "Popen")
+        parsed = {"answer": 42, "items": [{"__class__": "Popen", "__module__": "subprocess", "args": ["touch", str(marker_file)]}]}
+        plain = plain_data_from_kajson_json(parsed)
+        assert popen_spy.call_count == 0
+        assert not marker_file.exists()
+        assert plain == {"answer": 42, "items": [{"args": ["touch", str(marker_file)]}]}

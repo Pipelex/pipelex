@@ -1,13 +1,14 @@
 import datetime
 import json
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 from typing import Any, Union, cast
 
 from kajson import kajson
-from kajson.exceptions import KajsonDecoderError, UnijsonEncoderError
+from kajson.exceptions import KajsonDecoderError, KajsonException, UnijsonEncoderError
+from kajson.kajson import json_decode_date, json_decode_datetime, json_decode_time
 from kajson.reserved_keys import CLASS_KEY, MODULE_KEY, pop_escaped_keys, restore_escaped_keys
 from mthds.protocol.problem.registry import CoreCode
 from pydantic import BaseModel
@@ -24,6 +25,14 @@ JsonContent = Union[dict[str, Any], list[Any]]
 # entry, a list of `[key, value]` pairs under the escape key.
 CLEAN_JSON_FIELDS_TO_SKIP = (CLASS_KEY, MODULE_KEY, "__pipelex_class__", "__pipelex_module__")
 
+# The only kajson class markers `plain_data_from_kajson_json` reads as values, each through kajson's own parser for that
+# type, which reads strings and numbers and never imports a module or calls a constructor the JSON names.
+_REVIVED_MARKERS: dict[tuple[str, str], Callable[[dict[str, Any]], datetime.date | datetime.time]] = {
+    ("datetime", "datetime"): json_decode_datetime,
+    ("datetime", "date"): json_decode_date,
+    ("datetime", "time"): json_decode_time,
+}
+
 
 def plain_data_from_kajson_json(content: Any) -> Any:
     """Turn data a plain JSON parser read from kajson's JSON into the data kajson encoded, without rebuilding any object.
@@ -31,8 +40,12 @@ def plain_data_from_kajson_json(content: Any) -> Any:
     kajson writes an object as a JSON object carrying its class marker, the class and module keys side by side, and
     writes a dict that is data with its own class, module and escape keys moved into one escape entry, a list of
     ``[key, value]`` pairs. This walk takes the marker off each object and puts the escaped pairs back as ordinary keys,
-    in that order, so a key put back is never read as a marker. Dicts and lists are walked at any depth, the values put
-    back included; any other value is returned as it is.
+    in that order, so a key put back is never read as a marker. A date, datetime or time marker is read through kajson's
+    parser for that type and becomes its ISO string. Dicts and lists are walked at any depth, the values put back
+    included; any other value is returned as it is.
+
+    Only JSON kajson wrote is read this way: plain JSON may hold those keys as data of its own, which this walk would
+    take for kajson's.
 
     An escape entry kajson's decoder would refuse, one that is not a list of ``[key, value]`` pairs of distinct reserved
     keys or whose keys the object already holds outside it, is not one kajson wrote, and stays in the object as data.
@@ -41,7 +54,8 @@ def plain_data_from_kajson_json(content: Any) -> Any:
         content: A value read with ``json.loads`` from JSON kajson wrote.
 
     Returns:
-        A copy of *content* with every class marker removed and every escaped key restored.
+        A copy of *content* with every class marker removed, every escaped key restored and every date, datetime or
+        time as its ISO string.
     """
     if isinstance(content, list):
         content_list = cast("list[Any]", content)
@@ -50,6 +64,10 @@ def plain_data_from_kajson_json(content: Any) -> Any:
         return content
     content_dict = cast("dict[str, Any]", content)
     has_marker = CLASS_KEY in content_dict and MODULE_KEY in content_dict
+    if has_marker:
+        revived = _revived_marker_value(marked=content_dict)
+        if revived is not None:
+            return revived
     plain_dict: dict[str, Any] = {}
     for key, value in content_dict.items():
         if has_marker and key in {CLASS_KEY, MODULE_KEY}:
@@ -59,6 +77,24 @@ def plain_data_from_kajson_json(content: Any) -> Any:
     for key, value in _with_escaped_keys_restored(the_dict=plain_dict).items():
         restored[key] = plain_data_from_kajson_json(value)
     return restored
+
+
+def _revived_marker_value(*, marked: dict[str, Any]) -> str | None:
+    """The ISO string of a date, datetime or time marker kajson wrote, or None for any other marker or one that does not parse."""
+    module_name = marked[MODULE_KEY]
+    class_name = marked[CLASS_KEY]
+    if not isinstance(module_name, str) or not isinstance(class_name, str):
+        return None
+    decoder = _REVIVED_MARKERS.get((module_name, class_name))
+    if decoder is None:
+        return None
+    try:
+        # A copy, since a parser may take keys off the dict it reads, and a marker it refuses is walked as data next.
+        return decoder(dict(marked)).isoformat()
+    # Everything kajson's three parsers raise on a malformed marker: a time with no fraction (`IndexError`), an offset no
+    # timedelta holds (`OverflowError`), a zone name the zone database cannot open (`OSError`).
+    except (KajsonException, ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, OSError):
+        return None
 
 
 def _with_escaped_keys_restored(*, the_dict: dict[str, Any]) -> dict[str, Any]:

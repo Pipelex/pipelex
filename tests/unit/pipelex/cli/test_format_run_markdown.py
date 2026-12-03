@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-import datetime
 import json
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from kajson import kajson
 
 from pipelex.cli.agent_cli.commands.run._output_helpers import format_run_markdown
-from pipelex.core.stuffs.composite_content import CompositeContent
-from tests.unit.pipelex.core.stuffs.composite_content_cases import CompositeContentCases
+from tests.unit.pipelex.cli.format_run_markdown_cases import FormatRunMarkdownCases
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -72,23 +69,20 @@ class TestFormatRunMarkdown:
         assert "_The pipeline produced no main output._" in markdown
         assert "run-456" not in markdown, "envelope metadata must not stand in for a missing result"
 
-    def test_empty_markdown_with_kajson_string_payload_is_decoded(self) -> None:
-        """When main_stuff['json'] is a kajson-encoded string (local runner shape), it is decoded
-        with kajson so the Result block shows structured JSON — not an escaped quoted string — and
-        custom types are reconstituted and rendered cleanly rather than left as raw tagged dicts.
+    def test_empty_markdown_with_json_string_payload_is_decoded(self) -> None:
+        """When main_stuff['json'] is a JSON string (a local run's shape), it is decoded so the Result block shows
+        structured JSON, not an escaped quoted string.
         """
-        payload = kajson.dumps({"answer": 42, "when": datetime.datetime(2024, 1, 2, 3, 4, 5)})
+        payload = json.dumps({"answer": 42, "when": "2024-01-02T03:04:05"}, indent=4)
         result: dict[str, Any] = {
             "main_stuff": {"json": payload, "markdown": "", "html": ""},
             "working_memory": {"root": {}},
         }
         markdown = format_run_markdown(result, with_memory=True)
         assert "## Result" in markdown
-        assert '"answer": 42' in markdown, "the kajson string payload must be rendered as structured JSON"
+        assert '"answer": 42' in markdown, "the string payload must be rendered as structured JSON"
         assert '\\"answer\\"' not in markdown, "the payload must be decoded, not escaped"
-        assert "2024-01-02T03:04:05" in markdown, "kajson custom types must be reconstituted and cleanly rendered"
-        assert "__class__" not in markdown, "kajson metadata must not leak into the rendered JSON"
-        assert '"tzinfo"' not in markdown, "the datetime must render as an ISO string, not a raw tagged dict"
+        assert '"when": "2024-01-02T03:04:05"' in markdown
 
     def test_class_marker_payload_starts_no_process(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """A `json` string naming `subprocess.Popen` through kajson class markers is rendered as plain data: the decoder
@@ -106,7 +100,7 @@ class TestFormatRunMarkdown:
         assert not marker_file.exists(), "the payload must not start a process"
         assert "## Result" in markdown
         assert '"touch"' in markdown, "the payload's data must still be rendered"
-        assert "__class__" not in markdown
+        assert '"__class__": "Popen"' in markdown, "the payload is plain data, rendered as it stands"
 
     def test_nested_class_marker_payload_starts_no_process(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """The same gadget nested inside a list in an otherwise ordinary result starts no process either."""
@@ -123,50 +117,20 @@ class TestFormatRunMarkdown:
         assert not marker_file.exists()
         assert '"answer": 42' in markdown
 
-    @pytest.mark.parametrize(
-        "marker",
-        [
-            {"__class__": "datetime", "__module__": "datetime", "datetime": "not a date"},
-            {"__class__": "time", "__module__": "datetime", "time": "12:00:00"},
-            {"__class__": "time", "__module__": "datetime", "time": "12:00:00.000000", "tzinfo": None, "utcoffset": 1e20},
-            {"__class__": "datetime", "__module__": "datetime", "datetime": "2020-01-01 00:00:00.000000", "tzinfo": "UTC", "utcoffset": 1e20},
-            {"__class__": "datetime", "__module__": "datetime", "datetime": "2020-01-01 00:00:00.000000", "tzinfo": "a" * 256, "utcoffset": None},
-        ],
-        ids=["unparseable_datetime", "time_without_fraction", "time_offset_overflow", "datetime_offset_overflow", "zone_name_too_long"],
-    )
-    def test_malformed_date_marker_is_rendered_as_data(self, marker: dict[str, Any]) -> None:
-        """A date, datetime or time marker whose values kajson cannot parse is left as plain data rather than failing the render."""
-        payload = json.dumps({"when": marker})
-        result: dict[str, Any] = {
-            "main_stuff": {"json": payload, "markdown": "", "html": ""},
-            "working_memory": {},
-        }
-        markdown = format_run_markdown(result, with_memory=True)
-        assert "## Result" in markdown
-        assert "__class__" not in markdown
-
-    @pytest.mark.parametrize(
-        ("components"),
-        [case[1] for case in CompositeContentCases.COMPONENTS_WITH_MARKER_NAMES],
-        ids=[case[0] for case in CompositeContentCases.COMPONENTS_WITH_MARKER_NAMES],
-    )
     @pytest.mark.parametrize("with_memory", [True, False], ids=["json_string", "compact_dict"])
-    def test_composite_with_components_named_like_kajson_keys_renders_every_component(self, components: dict[str, Any], with_memory: bool) -> None:
-        """A composite with a component named `__class__`, `__module__` or `__kajson_escaped__` renders each component under
-        its own name, from the kajson JSON string a local run carries and from the compact result parsed from it, with no
-        escape entry left.
+    def test_payload_keys_named_like_kajson_keys_are_rendered_as_they_stand(self, with_memory: bool) -> None:
+        """The payload is plain data at its source, so keys named `__class__`, `__module__` or `__kajson_escaped__` are the
+        content's own: each is rendered under its own name, nothing dropped and nothing read as an escape entry.
         """
-        composite = CompositeContent.model_validate(components)
-        rendered_json = composite.rendered_json()
+        payload = FormatRunMarkdownCases.PAYLOAD_WITH_KAJSON_KEY_NAMES
         result: dict[str, Any]
         if with_memory:
-            result = {"main_stuff": {"json": rendered_json, "markdown": "", "html": ""}, "working_memory": {}}
+            result = {"main_stuff": {"json": json.dumps(payload, indent=4), "markdown": "", "html": ""}, "working_memory": {}}
         else:
-            result = json.loads(rendered_json)
+            result = payload
         markdown = format_run_markdown(result, with_memory=with_memory)
         json_block = markdown.split("```json\n", 1)[1].split("\n```", 1)[0]
-        assert json.loads(json_block) == composite.smart_dump()
-        assert '"__kajson_escaped__": [' not in markdown, "the escape entry must give its keys back"
+        assert json.loads(json_block) == payload
 
     def test_compact_result_keeps_fields_colliding_with_envelope_keys(self) -> None:
         """In compact mode the result IS the concept JSON; a concept field whose name collides with

@@ -25,7 +25,7 @@ through :func:`agent_error_problem`: the problem was built elsewhere, so this mo
 
 import os
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from contextvars import ContextVar
 from enum import StrEnum
 from pathlib import Path
@@ -53,7 +53,7 @@ from pipelex.pipeline.validation_render import build_fix_command, count_applicab
 from pipelex.system.usage_stats.usage_stats_client import note_command_error
 from pipelex.system.usage_stats.usage_stats_contract import UsageStatsError
 from pipelex.system.usage_stats.usage_stats_runs import usage_stats_error_of_problem
-from pipelex.tools.misc.json_utils import clean_json_dumps
+from pipelex.tools.misc.json_utils import CLEAN_JSON_FIELDS_TO_SKIP, clean_json_dumps
 
 
 class CliOutputFormat(StrEnum):
@@ -493,13 +493,16 @@ def file_read_failure_reason(*, error: OSError | UnicodeDecodeError) -> str:
     return error.strerror.lower() if error.strerror else "cannot be opened"
 
 
-def agent_success(result: dict[str, Any]) -> None:
+def agent_success(result: dict[str, Any], *, fields_to_skip: Collection[str] = CLEAN_JSON_FIELDS_TO_SKIP) -> None:
     """Print a structured JSON success result to stdout.
 
     Args:
         result: Dictionary to serialize as JSON.
+        fields_to_skip: The keys dropped from every dict of ``result`` by name, by default the class markers
+            ``clean_json_dumps`` drops. A command whose result is plain data, where such a key is the data's own, passes
+            none.
     """
-    print(clean_json_dumps(result, indent=2))
+    print(clean_json_dumps(result, indent=2, fields_to_skip=fields_to_skip))
 
 
 def agent_success_formatted(
@@ -507,6 +510,7 @@ def agent_success_formatted(
     *,
     markdown_renderer: Callable[[dict[str, Any]], str],
     output_format: CliOutputFormat,
+    fields_to_skip: Collection[str] = CLEAN_JSON_FIELDS_TO_SKIP,
 ) -> None:
     """Emit a success result in the given CLI output format.
 
@@ -522,10 +526,11 @@ def agent_success_formatted(
         result: The structured result dict (the JSON-mode payload).
         markdown_renderer: Renders ``result`` into a markdown string.
         output_format: The success output format for this command invocation.
+        fields_to_skip: The keys the JSON format drops by name, as :func:`agent_success` takes them.
     """
     match output_format:
         case CliOutputFormat.JSON:
-            agent_success(result)
+            agent_success(result, fields_to_skip=fields_to_skip)
         case CliOutputFormat.MARKDOWN:
             print(markdown_renderer(result))
 
