@@ -35,7 +35,7 @@ class TestComputeTokensUsageCost:
     @pytest.mark.parametrize(
         "tokens_usage",
         UsageFixtures.all_variants(),
-        ids=["llm", "img_gen", "extract", "search", "judgment"],
+        ids=["llm", "img_gen", "extract", "search", "judgment", "transcription", "speech_gen"],
     )
     def test_parity_with_cost_registry_per_record(self, tokens_usage: AnyTokensUsage):
         """The wire cost equals the canonical CostRegistry total for the same record — one cost engine, no drift."""

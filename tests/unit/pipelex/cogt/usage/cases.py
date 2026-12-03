@@ -140,7 +140,15 @@ class UsageFixtures:
 
     @classmethod
     def all_variants(cls) -> list[AnyTokensUsage]:
-        return [cls.llm_usage(), cls.img_gen_usage(), cls.extract_usage(), cls.search_usage(), cls.judgment_usage()]
+        return [
+            cls.llm_usage(),
+            cls.img_gen_usage(),
+            cls.extract_usage(),
+            cls.search_usage(),
+            cls.judgment_usage(),
+            cls.transcription_usage(),
+            cls.speech_gen_usage(),
+        ]
 
     @classmethod
     def unrated_usage(cls) -> LLMTokensUsage:
