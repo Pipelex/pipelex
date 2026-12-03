@@ -362,7 +362,8 @@ class _ConversionJob:
 
     async def _look_up_kept(self, *, key: str, target: AudioTarget, source_sha256: str) -> _KeptAudioState:
         """What a conversion's key holds, read from its metadata alone: this recording's conversion into `target`, when
-        its metadata names that target and the SHA-256 of this recording's bytes."""
+        its metadata names that target and the SHA-256 of this recording's bytes.
+        """
         try:
             metadata = await self._storage_provider.load_metadata(_storage_uri(key=key))
         except StorageFileNotFoundError:

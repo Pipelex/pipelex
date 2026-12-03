@@ -1,8 +1,8 @@
 contract = "pipelex-kernel-docs"
-digest = "sha256:66e8915211d4bb04addc63968ec0d5aaecad65e9e2451db96f30e30ab5c5429d"
+digest = "sha256:6f956201ae261ced601f812d3c14666757f7a9a3d4832fab091d9bf52d7c96a7"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-03T06:26:30Z"
-rationale = "clean-pass: merging the runtime's deck-default voice naming fix into the seam; pipelex-kernel.md already describes check_deck_speech_voice"
+reviewed_at = "2026-12-03T17:33:01Z"
+rationale = "real-catch: run_speech_gen now marks a speech it converts as not delivered as written; pipelex-kernel.md Recordings paragraph names is_delivered_as_written and where the model's own speech is kept"
 
 [trigger_files]
 "pipelex/kernel/__init__.py" = "blob:c4f1b0fe2ccc17db9110733f71b612f4ac1ba4ce"
@@ -29,7 +29,7 @@ rationale = "clean-pass: merging the runtime's deck-default voice naming fix int
 "pipelex/kernel/prompt_references.py" = "blob:a4a8c5535c7e51a16ac6c8d1296439b331192a7f"
 "pipelex/kernel/search_ops.py" = "blob:30d2af78f0ef00c4d8b3647f52cc7cb4a01bf236"
 "pipelex/kernel/search_results.py" = "blob:101b70dc96cc5ee1721c9f6b1cb725a5ca78ff70"
-"pipelex/kernel/speech_gen_ops.py" = "blob:a453a78f0055ae3ddd842d84f26259851fd6339f"
+"pipelex/kernel/speech_gen_ops.py" = "blob:10623a41368df289b48d537c21b731cefe021f40"
 "pipelex/kernel/speech_gen_results.py" = "blob:541c702e4c0f77a5a4e48d533463431542781205"
 "pipelex/kernel/stored_value_ops.py" = "blob:9c5ca7b8ae72e9548d9c04de514ee8f2d41f76b2"
 "pipelex/kernel/templating_style_ops.py" = "blob:395473806d600dfc4f124c07f2afebb951fc086b"
