@@ -25,6 +25,7 @@ class TestAudioFileTypes:
             (b"\x00\x00\x00\x20ftypM4A \x00\x00", "audio/mp4"),
             (b"\x00\x00\x00\x20ftypiso5\x00\x00", "audio/mp4"),
             (b"\x00\x00\x00\x14ftyp3gp4\x00\x00", "audio/3gpp"),
+            (b"\x00\x00\x00\x14ftyp3g2a\x00\x00", "audio/3gpp2"),
             (b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\x82\x84webm", "audio/webm"),
             (b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\x82\x88matroska", "audio/x-matroska"),
             (_ASF_GUID + b"\x00\x00", "audio/x-ms-wma"),
