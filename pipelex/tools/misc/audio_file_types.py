@@ -7,7 +7,7 @@ type is read here first, from the container's own signature, and always under on
 the name every format check and every model's declared formats compare.
 
 The sniffer reads containers, never codecs: an Ogg file is `audio/ogg` whether it holds Opus or Vorbis, and an ISO base
-media file under an MP4 or 3GP brand is audio whatever the brand, an M4A recording and a fragmented MP4 alike, and an
+media file under an MP4, 3GP or 3GPP2 brand is audio whatever the brand, an M4A recording and a fragmented MP4 alike, and an
 image or movie brand (HEIC, AVIF, QuickTime) is not. A file the sniffer does not
 recognise is left to `filetype` and to what the caller declared (`identify_audio_mime_type` in `filetype_utils`).
 """
@@ -28,11 +28,12 @@ AUDIO_EXTENSION_BY_MIME_TYPE: Final[dict[str, str]] = {
     "audio/x-matroska": "mka",
     "audio/x-ms-wma": "wma",
     "audio/3gpp": "3gp",
+    "audio/3gpp2": "3g2",
     "audio/amr": "amr",
 }
 
 # The MIME type a file name's extension gives an audio file, for the extensions Python's own table lacks or names
-# otherwise on some of the versions this package supports. `.webm` and `.3gp` are left to that table, since a file of
+# otherwise on some of the versions this package supports. `.webm`, `.3gp` and `.3g2` are left to that table, since a file of
 # either name is as often a video, and an `Audio` input reads the video name as its audio twin anyway.
 AUDIO_MIME_TYPE_BY_EXTENSION: Final[dict[str, str]] = {
     ".wav": "audio/wav",
@@ -77,6 +78,7 @@ AUDIO_MIME_TYPE_ALIASES: Final[dict[str, str]] = {
     "video/x-ms-asf": "audio/x-ms-wma",
     "video/x-ms-wma": "audio/x-ms-wma",
     "video/3gpp": "audio/3gpp",
+    "video/3gpp2": "audio/3gpp2",
 }
 
 _ASF_HEADER_GUID: Final[bytes] = bytes.fromhex("3026b2758e66cf11a6d900aa0062ce6c")
@@ -127,6 +129,8 @@ def _sniff_container(*, head: bytes) -> str | None:
     if head[4:8] == b"ftyp":
         # An ISO base media file is told apart by its major brand: HEIC and AVIF images, and QuickTime, are no recording.
         major_brand = head[8:12]
+        if major_brand.startswith(b"3g2"):
+            return "audio/3gpp2"
         if major_brand.startswith(b"3g"):
             return "audio/3gpp"
         if major_brand in _MP4_AUDIO_BRANDS:

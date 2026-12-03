@@ -275,6 +275,7 @@ _FORMAT_KEY_DESCRIPTIONS: Final[dict[str, str]] = {
     "mka": "a Matroska recording",
     "wma": "a WMA recording",
     "3gp": "a 3GP recording",
+    "3g2": "a 3GPP2 recording",
     "amr": "an AMR recording",
 }
 
@@ -308,6 +309,7 @@ _FORMAT_KEY_LIST_NAMES: Final[dict[str, str]] = {
     "mka": "Matroska (.mka)",
     "wma": "WMA",
     "3gp": "3GP",
+    "3g2": "3GPP2",
     "amr": "AMR",
 }
 

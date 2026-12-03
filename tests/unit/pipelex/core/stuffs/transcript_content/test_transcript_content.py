@@ -24,6 +24,20 @@ class TestTranscriptContent:
         assert transcript.rendered_plain() == "Speaker 1: Welcome aboard.\nSpeaker 2: Thank you."
         assert transcript.rendered_markdown() == "**Speaker 1:** Welcome aboard.\n\n**Speaker 2:** Thank you."
 
+    def test_a_segment_without_speaker_renders_as_one_line_among_named_ones(self):
+        """The whitespace a segment keeps for rebuilding the text never indents its line or adds blank ones."""
+        transcript = TranscriptContent(
+            text="Hello there.\n\n  Thank you. Bye.",
+            segments=[
+                TranscriptSegmentContent(text="Hello there.", speaker="Alice"),
+                TranscriptSegmentContent(text="\n\n  Thank you."),
+                TranscriptSegmentContent(text=" Bye.", speaker="Bob"),
+            ],
+        )
+
+        assert transcript.rendered_plain() == "Alice: Hello there.\nThank you.\nBob: Bye."
+        assert transcript.rendered_markdown() == "**Alice:** Hello there.\n\nThank you.\n\n**Bob:** Bye."
+
     @pytest.mark.parametrize(
         ("text", "segment_texts", "expected_segment_texts"),
         [

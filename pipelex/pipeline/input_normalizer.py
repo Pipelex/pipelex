@@ -41,6 +41,7 @@ from pipelex.config import get_config
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.core.stuffs.file_content import FILE_CONTENT_CLASSES, FileContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.json_content import JSON_FILE_TYPE, JSONContent
 from pipelex.core.stuffs.list_content import ListContent
@@ -81,12 +82,6 @@ from pipelex.tools.uri.exceptions import STORED_TEXT_FILE_TYPE
 from pipelex.tools.uri.resolved_uri import ResolvedBase64DataUrl, ResolvedHttpUrl, ResolvedLocalPath, ResolvedPipelexStorage, UriKind
 from pipelex.tools.uri.uri_read_scope import authorize_uri_read
 from pipelex.tools.uri.uri_resolver import resolve_uri
-
-# Type alias for content types that can have their URLs normalized
-NormalizableContent = ImageContent | DocumentContent | AudioContent
-
-# The file inputs' classes, which every walk below visits: a class missing here would be skipped silently.
-_FILE_CONTENT_CLASSES: Final[tuple[type[NormalizableContent], ...]] = (ImageContent, DocumentContent, AudioContent)
 
 # Where a file sits in a run's inputs: the input's name, then field names and list indexes.
 # `("transcripts", 2)` is `transcripts[2]`, `("case", "attachment")` is `case.attachment`.
@@ -174,12 +169,12 @@ class FileInputUnreadableReason(StrEnum):
     PATH_UNREADABLE = "path_unreadable"
 
 
-def _file_type_of(*, content: NormalizableContent) -> str:
+def _file_type_of(*, content: FileContent) -> str:
     """The kind of file an input was read as, the `file_type` of `input.file_unreadable`: an image, a document or an audio."""
     return _file_input_kind_of(content=content)
 
 
-def _file_input_kind_of(*, content: NormalizableContent) -> FileInputKind:
+def _file_input_kind_of(*, content: FileContent) -> FileInputKind:
     """Which content class holds a file input."""
     match content:
         case ImageContent():
@@ -280,7 +275,7 @@ def collect_file_inputs(working_memory: WorkingMemory) -> list[IdentifiedFileInp
 
 
 def _collect_value(*, value: Any, path: FileInputPath, file_inputs: list[IdentifiedFileInput]) -> None:
-    if isinstance(value, _FILE_CONTENT_CLASSES):
+    if isinstance(value, FILE_CONTENT_CLASSES):
         file_inputs.append(
             IdentifiedFileInput(
                 path=path,
@@ -320,7 +315,7 @@ async def _gather_cancelling(*, coroutines: Sequence[Coroutine[Any, Any, _Result
 
 async def _prepare_value(*, value: Any, path: FileInputPath, context: _PreparationContext) -> tuple[Any, bool]:
     """Recursively prepare a value, returning the prepared value and whether it changed."""
-    if isinstance(value, _FILE_CONTENT_CLASSES):
+    if isinstance(value, FILE_CONTENT_CLASSES):
         prepared = await _prepare_url_content(content=value, path=path, context=context)
         return prepared, prepared is not value
 
@@ -419,10 +414,10 @@ async def _prepare_list(
 
 async def _prepare_url_content(
     *,
-    content: NormalizableContent,
+    content: FileContent,
     path: FileInputPath,
     context: _PreparationContext,
-) -> NormalizableContent:
+) -> FileContent:
     """Identify one ImageContent, DocumentContent or AudioContent, and relocate it when configured.
 
     Every form comes out with its `mime_type` established, and, when relocating, with a
@@ -555,9 +550,7 @@ def _check_stored_value_data_url(*, content: StoredValueContent, path: FileInput
         ) from exc
 
 
-def _prepare_http_url(
-    *, content: NormalizableContent, resolved_uri: ResolvedHttpUrl, path: FileInputPath, context: _PreparationContext
-) -> NormalizableContent:
+def _prepare_http_url(*, content: FileContent, resolved_uri: ResolvedHttpUrl, path: FileInputPath, context: _PreparationContext) -> FileContent:
     # Never fetched: setup makes no outbound request to a host the caller chose. The operator that
     # consumes the input fetches it and reports a real failure. Its format is only what the caller
     # declared: the checks compare a declared type, and leave a URL that declares none to the provider.
@@ -576,11 +569,11 @@ def _prepare_http_url(
 
 async def _prepare_storage_reference(
     *,
-    content: NormalizableContent,
+    content: FileContent,
     resolved_uri: ResolvedPipelexStorage,
     path: FileInputPath,
     context: _PreparationContext,
-) -> NormalizableContent:
+) -> FileContent:
     display_path = format_file_input_path(path)
     try:
         head = await context.storage.load_head(uri=resolved_uri.storage_uri, nb_bytes=FILE_HEAD_NB_BYTES)
@@ -632,7 +625,7 @@ def _refused_declaration(
     )
 
 
-def _with_declared_mime_type(*, content: NormalizableContent, path: FileInputPath) -> NormalizableContent:
+def _with_declared_mime_type(*, content: FileContent, path: FileInputPath) -> FileContent:
     """The content with its `mime_type` field reduced to its bare type, or the content itself when that changes nothing.
 
     Raises:
@@ -656,7 +649,7 @@ def _with_declared_mime_type(*, content: NormalizableContent, path: FileInputPat
     return content.model_copy(update={"mime_type": mime_type})
 
 
-def _declared_data_url_media_type(*, content: NormalizableContent, path: FileInputPath) -> str | None:
+def _declared_data_url_media_type(*, content: FileContent, path: FileInputPath) -> str | None:
     """The bare type a `data:` input's header declares, `None` when it declares none.
 
     Raises:
@@ -677,12 +670,12 @@ def _declared_data_url_media_type(*, content: NormalizableContent, path: FileInp
 
 async def _prepare_data_url(
     *,
-    content: NormalizableContent,
+    content: FileContent,
     resolved_uri: ResolvedBase64DataUrl,
     data_url_media_type: str | None,
     path: FileInputPath,
     context: _PreparationContext,
-) -> NormalizableContent:
+) -> FileContent:
     # Lenient on purpose, as it always was: characters outside the alphabet, such as the line breaks
     # of wrapped base64, are skipped. Only a payload that cannot decode at all is refused.
     # Bad padding raises a `binascii.Error`, and a character outside ASCII a plain `ValueError`, of which the first is a
@@ -732,11 +725,11 @@ async def _prepare_data_url(
 
 async def _prepare_local_path(
     *,
-    content: NormalizableContent,
+    content: FileContent,
     resolved_uri: ResolvedLocalPath,
     path: FileInputPath,
     context: _PreparationContext,
-) -> NormalizableContent:
+) -> FileContent:
     local_path = Path(resolved_uri.path)
     if not (context.is_relocation_enabled and get_config().runtime.storage.is_upload_local_content_enabled):
         # Kept for its consumer to read. A path that cannot be read here is left unidentified: whoever
@@ -788,7 +781,7 @@ async def _prepare_local_path(
 
 
 def _identify_file_input(
-    *, content: NormalizableContent, head: bytes | None, declared_mime_type: str | None, file_name: str | None, path: FileInputPath
+    *, content: FileContent, head: bytes | None, declared_mime_type: str | None, file_name: str | None, path: FileInputPath
 ) -> str | None:
     """The MIME type that describes a file input, refusing an Image or Audio input whose bytes identify another kind of file.
 
@@ -797,8 +790,8 @@ def _identify_file_input(
     `identify_audio_mime_type`, which reads the audio containers `filetype` misses and names every audio format by
     its canonical name. The refusal fires
     only when the bytes were identified, so an image the sniffer cannot identify, an SVG for one, is
-    left to its consumer, and so is a type the caller merely declared. A bare zip is not an image
-    whatever it holds, so it is refused even when its precise format stays unknown.
+    left to its consumer, and so is a type the caller merely declared. A bare zip is neither an image
+    nor a recording whatever it holds, so it is refused even when its precise format stays unknown.
 
     Raises:
         PipelineInputNotAnImageError: If the content is an ImageContent and its bytes identify a
@@ -809,15 +802,18 @@ def _identify_file_input(
     if isinstance(content, AudioContent):
         # A recording is read by the audio sniffer first, and named by its format's canonical name.
         audio_mime_type = identify_audio_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=file_name)
-        if not head or audio_mime_type is None or audio_mime_type.startswith("audio/"):
+        if not head or (audio_mime_type is not None and audio_mime_type.startswith("audio/")):
             return audio_mime_type
-        if guess_file_type_from_bytes(raw_bytes=head) is None:
+        sniffed_audio_input = guess_file_type_from_bytes(raw_bytes=head)
+        if sniffed_audio_input is None:
             # The bytes were not identified, so the type is only what the caller declared: left to the consumer.
             return audio_mime_type
-        format_key = format_key_from_mime_type(mime_type=audio_mime_type)
+        # A bare zip is not a recording whatever it holds, so it is refused even when its precise format stays unknown.
+        audio_mime_type_to_describe = audio_mime_type or sniffed_audio_input.mime
+        format_key = format_key_from_mime_type(mime_type=audio_mime_type_to_describe)
         if format_key is None:
             return audio_mime_type
-        file_format = describe_file_format(format_key=format_key, mime_type=audio_mime_type)
+        file_format = describe_file_format(format_key=format_key, mime_type=audio_mime_type_to_describe)
         msg = (
             f"Input '{format_file_input_path(path)}' expects a recording, but the file is {file_format}. Give an audio file such as WAV, MP3 or M4A."
         )

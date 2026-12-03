@@ -12,6 +12,11 @@ iterates (`{% for meeting in meetings %}{{ meeting.recording }}` reads `meetings
 for the field or the item it names (`meeting["recording"]`, `meetings[0].recording`), and a list field typed
 `ListContent[Audio]` for its items. A subscript whose key is computed is not followed past it.
 
+Only a read of the value counts. Asking whether a recording is there, as the test of an `if` or of a conditional
+expression (`{% if recording %}`, `recording is defined`, `not recording`), counting a list of recordings
+(`recordings|length`), and iterating one into a loop variable, whose own reads are judged through it, render no
+recording, so they are not refused: the guard an optional `Audio?` input needs before its title is read stays writable.
+
 The analysis is written to be shared by every such operator, each calling `find_audio_variable_paths` on its templates
 and raising its own factory error from the paths it returns. `PipeLLM` calls it today, on its prompt and on the system
 prompt it renders, its own or its domain's; the other operators that render a template for a model do not call it yet.
@@ -35,7 +40,7 @@ from pipelex.interpreter_hub import get_concept_library, get_native_concept, get
 from pipelex.tools.jinja2.exceptions import Jinja2DetectVariablesError, Jinja2StuffError
 from pipelex.tools.jinja2.jinja2_environment import make_jinja2_env_without_loader
 from pipelex.tools.jinja2.jinja2_parsing import read_jinja2_template
-from pipelex.tools.jinja2.jinja2_scopes import LIST_ITEM_SEGMENT, ScopeBindings, resolve_bound_path, walk_template_reads
+from pipelex.tools.jinja2.jinja2_scopes import LIST_ITEM_SEGMENT, ScopeBindings, attribute_chain, resolve_bound_path, walk_template_reads
 from pipelex.tools.jinja2.template_category import TemplateCategory
 
 
@@ -69,8 +74,17 @@ def find_audio_variable_paths(
         msg = f"Jinja2 detect Audio paths — the template does not parse: '{parse_error}', template_category: {template_category}"
         raise Jinja2DetectVariablesError(msg) from parse_error
     audio_paths: list[str] = []
+    unread_node_ids = _ids_of_chains_not_read_as_values(template=parsed_ast)
 
     def collect_audio_path(*, node: nodes.Node, bindings: ScopeBindings) -> bool:
+        if id(node) in unread_node_ids:
+            return True
+        if isinstance(node, nodes.Test) and node.name in _PRESENCE_TESTS and _read_chain(node=node.node) is not None:
+            # `recording is defined` asks whether the recording is there, and renders none of it
+            return True
+        if isinstance(node, nodes.Filter) and _is_count_of_chain(node=node):
+            # `recordings|length` counts the recordings, and renders none of them
+            return True
         if not isinstance(node, (nodes.Name, nodes.Getattr, nodes.Getitem)):
             return False
         chain = _read_chain(node=node)
@@ -88,6 +102,47 @@ def find_audio_variable_paths(
 
     walk_template_reads(template=parsed_ast, global_names=set(jinja2_env.globals), handle_read=collect_audio_path)
     return audio_paths
+
+
+_PRESENCE_TESTS = frozenset({"defined", "undefined", "none"})
+_COUNT_FILTERS = frozenset({"length", "count"})
+
+
+def _is_count_of_chain(*, node: nodes.Filter) -> bool:
+    """Whether the filter counts what a chain reads, `recordings|length`, with nothing else passed to it."""
+    if node.name not in _COUNT_FILTERS or node.node is None:
+        return False
+    if node.args or node.kwargs or node.dyn_args is not None or node.dyn_kwargs is not None:
+        return False
+    return _read_chain(node=node.node) is not None
+
+
+def _ids_of_chains_not_read_as_values(*, template: nodes.Template) -> set[int]:
+    """The nodes of chains the template uses without rendering their value.
+
+    A chain standing as the test of an `if` or of a conditional expression, alone or under `not`, `and` and `or`, is
+    asked whether it is there. A chain a `for` iterates into a single loop variable is not rendered by the loop: the
+    walk binds the variable to the chain's items, and what the body reads from the variable is judged through it.
+    """
+    unread_node_ids: set[int] = set()
+
+    def add_presence_probes(*, test: nodes.Node) -> None:
+        if isinstance(test, (nodes.Name, nodes.Getattr, nodes.Getitem)) and _read_chain(node=test) is not None:
+            unread_node_ids.add(id(test))
+        elif isinstance(test, nodes.Not):
+            add_presence_probes(test=test.node)
+        elif isinstance(test, (nodes.And, nodes.Or)):
+            add_presence_probes(test=test.left)
+            add_presence_probes(test=test.right)
+
+    for if_node in template.find_all(nodes.If):
+        add_presence_probes(test=if_node.test)
+    for conditional_node in template.find_all(nodes.CondExpr):
+        add_presence_probes(test=conditional_node.test)
+    for for_node in template.find_all(nodes.For):
+        if isinstance(for_node.target, nodes.Name) and attribute_chain(for_node.iter) is not None:
+            unread_node_ids.add(id(for_node.iter))
+    return unread_node_ids
 
 
 def _read_chain(*, node: nodes.Node) -> tuple[str, list[str], str] | None:

@@ -152,7 +152,7 @@ def ensure_contract_fact_sites_valid(*, qualified: QualifiedCrateContent, source
                         field_name="output_filename",
                         field_path=f"pipe.{pipe_code}.output_filename",
                         message=(
-                            f"`output_filename` is allowed only on an operator whose output is file-valued (an Image or a Document), "
+                            f"`output_filename` is allowed only on an operator whose output is file-valued (an Image, a Document or an Audio), "
                             f"and the output '{blueprint.output}' of pipe '{pipe_code}' is not"
                         ),
                     )

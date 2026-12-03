@@ -134,7 +134,7 @@ _FEATURE_TAGS: dict[str, str] = {
         '`activity = "Reading the lease"`, one line and never on a signature.'
     ),
     "output_filename": (
-        "An `output_filename` template on an operator whose output is an Image or a Document, naming the file it "
+        "An `output_filename` template on an operator whose output is an Image, a Document or an Audio, naming the file it "
         "writes from the inputs it reads, each optional one guarded."
     ),
     "outcome_labels": (

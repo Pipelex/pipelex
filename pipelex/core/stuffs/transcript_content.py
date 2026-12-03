@@ -70,13 +70,14 @@ class TranscriptSegmentContent(StuffContent):
     def rendered_plain(self) -> str:
         if self.speaker:
             return f"{self.speaker}: {self.text.strip()}"
-        return self.text
+        # The whitespace a segment keeps between its words and its neighbours' is for rebuilding the text, not for a line of its own.
+        return self.text.strip()
 
     @override
     def rendered_markdown(self, *, level: int = 1, is_pretty: bool = False) -> str:
         if self.speaker:
             return f"**{self.speaker}:** {self.text.strip()}"
-        return self.text
+        return self.text.strip()
 
     @override
     def rendered_html(self) -> str:
