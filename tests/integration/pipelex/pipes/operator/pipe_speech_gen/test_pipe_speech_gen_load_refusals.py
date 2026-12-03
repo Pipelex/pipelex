@@ -51,6 +51,7 @@ class TestPipeSpeechGenLoadRefusals:
     @pytest.mark.parametrize(
         ("inputs", "output", "text", "fields", "expected_code", "expected_text"),
         [
+            ('{ summary = "Text" }', "Audio", "", "", CoreCode.METHOD_SCHEMA_VIOLATION, "cannot be empty"),
             ('{ summary = "Text" }', "Audio", " ", "", CoreCode.METHOD_SCHEMA_VIOLATION, "cannot be empty"),
             ('{ summary = "Text" }', "Audio", "$summary", 'voice = " "', CoreCode.METHOD_SCHEMA_VIOLATION, "cannot be blank"),
             ('{ summary = "Text" }', "Audio", "$summary", "speed = 3", CoreCode.METHOD_SCHEMA_VIOLATION, "speed"),
@@ -59,7 +60,7 @@ class TestPipeSpeechGenLoadRefusals:
             ('{ summary = "Text", title = "Text" }', "Audio", "$summary", "", CoreCode.METHOD_INPUT_UNUSED, "never read"),
             ('{ summary = "Text" }', "Text", "$summary", "", CoreCode.METHOD_OUTPUT_CONCEPT_MISMATCH, "produces an Audio"),
         ],
-        ids=["empty-text", "blank-voice", "speed-out-of-range", "unknown-format", "list-output", "unread-input", "not-audio"],
+        ids=["empty-text", "blank-text", "blank-voice", "speed-out-of-range", "unknown-format", "list-output", "unread-input", "not-audio"],
     )
     async def test_a_pipe_breaking_the_language_s_rules_is_refused(
         self, tmp_path: Path, inputs: str, output: str, text: str, fields: str, expected_code: str, expected_text: str

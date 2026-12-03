@@ -9,7 +9,8 @@ from pipelex.pipeline.validate_bundle import validate_bundle
 from tests.integration.pipelex.fixtures.audio_fixtures import TRANSCRIPTION_MODEL, StubAudioPlugin
 
 
-def _bundle(*, inputs: str = '{ call = "Audio" }', output: str = "Transcript", fields: str = f'model = "{TRANSCRIPTION_MODEL}"') -> str:
+def _bundle(*, inputs: str | None = '{ call = "Audio" }', output: str = "Transcript", fields: str = f'model = "{TRANSCRIPTION_MODEL}"') -> str:
+    inputs_line = "" if inputs is None else f"inputs      = {inputs}"
     return f"""
 domain      = "harbour_calls"
 description = "Transcribe the harbour master's calls"
@@ -17,7 +18,7 @@ description = "Transcribe the harbour master's calls"
 [pipe.transcribe_call]
 type        = "PipeTranscribe"
 description = "Transcribe a call"
-inputs      = {inputs}
+{inputs_line}
 output      = "{output}"
 {fields}
 """
@@ -39,10 +40,13 @@ class TestPipeTranscribeLoadRefusals:
         ("inputs", "output", "fields", "expected_code", "expected_text"),
         [
             ('{ call = "Audio", note = "Text" }', "Transcript", "", CoreCode.METHOD_SCHEMA_VIOLATION, "exactly one input"),
+            ("{}", "Transcript", "", CoreCode.METHOD_SCHEMA_VIOLATION, "exactly one input"),
+            (None, "Transcript", "", CoreCode.METHOD_SCHEMA_VIOLATION, "inputs"),
             ('{ calls = "Audio[]" }', "Transcript", "", CoreCode.METHOD_SCHEMA_VIOLATION, "carries no multiplicity"),
             ('{ call = "Audio?" }', "Transcript", "", CoreCode.METHOD_SCHEMA_VIOLATION, "cannot be optional"),
             ('{ call = "Audio" }', "Transcript[]", "", CoreCode.METHOD_SCHEMA_VIOLATION, "PipeBatch"),
             ('{ call = "Audio" }', "Transcript", 'language = "en_US"', CoreCode.METHOD_SCHEMA_VIOLATION, "BCP 47"),
+            ('{ call = "Audio" }', "Transcript", 'language = ""', CoreCode.METHOD_SCHEMA_VIOLATION, "BCP 47"),
             ('{ call = "Audio" }', "Transcript", 'vocabulary = ["Lefèvre", " "]', CoreCode.METHOD_SCHEMA_VIOLATION, "blank"),
             ('{ call = "Audio" }', "Transcript", "vocabulary = []", CoreCode.METHOD_SCHEMA_VIOLATION, "vocabulary"),
             ('{ call = "Text" }', "Transcript", "", CoreCode.METHOD_INPUT_CONCEPT_MISMATCH, "reads a recording"),
@@ -51,10 +55,13 @@ class TestPipeTranscribeLoadRefusals:
         ],
         ids=[
             "two-inputs",
+            "no-input",
+            "missing-inputs",
             "list-input",
             "optional-input",
             "list-output",
             "language-tag",
+            "empty-language",
             "blank-vocabulary-entry",
             "empty-vocabulary",
             "not-audio",
@@ -63,7 +70,7 @@ class TestPipeTranscribeLoadRefusals:
         ],
     )
     async def test_a_pipe_breaking_the_language_s_rules_is_refused(
-        self, tmp_path: Path, inputs: str, output: str, fields: str, expected_code: str, expected_text: str
+        self, tmp_path: Path, inputs: str | None, output: str, fields: str, expected_code: str, expected_text: str
     ) -> None:
         code, message = await _refusal_code(
             directory=tmp_path, content=_bundle(inputs=inputs, output=output, fields=f'model = "$transcribe-speakers"\n{fields}')
