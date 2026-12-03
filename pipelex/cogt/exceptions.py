@@ -1093,6 +1093,54 @@ class JudgmentModelMissingError(PipelexError):
         return {"pipe": self.pipe_code, "model_type": ModelType.JUDGMENT}
 
 
+class TranscriptionModelMissingError(PipelexError):
+    """A transcription has no model to run on: the step names none, and the model deck names no default.
+
+    The deck serves no transcription model out of the box, since a transcription backend is one the user brings, so a
+    step that names no model is refused when its method loads, before a run spends anything, and by the kernel's
+    resolver for a programmatic caller. The message names only the step and the two remedies.
+    """
+
+    error_code = CoreCode.MODEL_UNSPECIFIED
+
+    def __init__(self, *, pipe_code: str | None = None):
+        self.pipe_code = pipe_code
+        step = f"PipeTranscribe '{pipe_code}'" if pipe_code else "This transcription"
+        message = (
+            f"{step} has no transcription model: it names none, and the model deck names no default for transcriptions. "
+            "Name the model in the step's `model` field, or set a `choice_default` under `[transcription]` in the model deck."
+        )
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"pipe": self.pipe_code, "model_type": ModelType.TRANSCRIPTION}
+
+
+class SpeechGenModelMissingError(PipelexError):
+    """A speech generation has no model to run on: the step names none, and the model deck names no default.
+
+    The deck serves no speech generation model out of the box, since a speech backend is one the user brings, so a step
+    that names no model is refused when its method loads, before a run spends anything, and by the kernel's resolver for
+    a programmatic caller. The message names only the step and the two remedies.
+    """
+
+    error_code = CoreCode.MODEL_UNSPECIFIED
+
+    def __init__(self, *, pipe_code: str | None = None):
+        self.pipe_code = pipe_code
+        step = f"PipeSpeechGen '{pipe_code}'" if pipe_code else "This speech generation"
+        message = (
+            f"{step} has no speech generation model: it names none, and the model deck names no default for speech generation. "
+            "Name the model in the step's `model` field, or set a `choice_default` under `[speech_gen]` in the model deck."
+        )
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"pipe": self.pipe_code, "model_type": ModelType.SPEECH_GEN}
+
+
 class RoutingProfileLibraryNotFoundError(CogtError):
     error_code = PipelexErrorCode.CONFIG_INVALID
 

@@ -79,6 +79,9 @@ AUDIO_MIME_TYPE_ALIASES: Final[dict[str, str]] = {
     "video/3gpp": "audio/3gpp",
 }
 
+# The format keys of the audio formats, which a transcription model's `inputs` declare to say it reads them.
+AUDIO_FORMAT_KEYS: Final[frozenset[str]] = frozenset(AUDIO_EXTENSION_BY_MIME_TYPE.values())
+
 _ASF_HEADER_GUID: Final[bytes] = bytes.fromhex("3026b2758e66cf11a6d900aa0062ce6c")
 _EBML_MAGIC: Final[bytes] = b"\x1a\x45\xdf\xa3"
 # The major brands of an ISO base media file that holds MP4 audio, or MP4 video whose sound track a provider reads.
@@ -94,6 +97,17 @@ def canonical_audio_mime_type(*, mime_type: str) -> str:
     A type that names no audio format this module knows is returned as it is.
     """
     return AUDIO_MIME_TYPE_ALIASES.get(mime_type, mime_type)
+
+
+def audio_format_key(*, mime_type: str | None) -> str | None:
+    """The format key of a recording of this type, under any of its names: `audio/x-wav` → `wav`, `audio/mp4` → `m4a`.
+
+    `None` for no type, or a type that names no audio format this module knows, whose format is then unknown.
+    """
+    if mime_type is None:
+        return None
+    base_type = mime_type.split(";", 1)[0].strip().lower()
+    return AUDIO_EXTENSION_BY_MIME_TYPE.get(canonical_audio_mime_type(mime_type=base_type))
 
 
 def sniff_audio_mime_type(*, head: bytes) -> str | None:

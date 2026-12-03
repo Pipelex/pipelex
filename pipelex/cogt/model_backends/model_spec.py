@@ -9,8 +9,10 @@ from pipelex.cogt.llm.structured_output import StructureMethod
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.constraints import ListedConstraint, ValuedConstraint
 from pipelex.cogt.model_backends.model_type import ModelType
+from pipelex.cogt.speech_gen.speech_gen_models import SpeechOutputFormat
 from pipelex.cogt.usage.cost_category import CostsByCategoryDict
 from pipelex.system.configuration.config_model import ConfigModel
+from pipelex.tools.misc.audio_file_types import AUDIO_FORMAT_KEYS
 from pipelex.tools.misc.filetype_utils import IMAGE_FORMAT_KEY
 from pipelex.tools.typing.pydantic_utils import empty_dict_factory_of, empty_list_factory_of
 
@@ -22,6 +24,10 @@ if TYPE_CHECKING:
 # (see `format_key_from_mime_type`). An LLM's vision flag stays spelled `images`, outside this vocabulary.
 _EXTRACT_FILE_FORMATS: Final[frozenset[str]] = frozenset({"pdf", "docx", "pptx", "xlsx", "html", "md", "csv", "txt", "vtt", "eml", IMAGE_FORMAT_KEY})
 _LLM_DOCUMENT_FORMATS: Final[frozenset[str]] = frozenset({"pdf", "docx", "pptx", "xlsx", "html"})
+# What a transcription model's `outputs` declares when it tells speakers apart, naming each segment's speaker.
+SPEAKERS_OUTPUT_KEY: Final[str] = "speakers"
+# The audio file formats a speech generation model's `outputs` may declare, the values of a step's `output_format`.
+_SPEECH_OUTPUT_FORMATS: Final[frozenset[str]] = frozenset(speech_output_format.value for speech_output_format in SpeechOutputFormat)
 
 
 class InferenceModelSpec(ConfigModel):
@@ -87,6 +93,26 @@ class InferenceModelSpec(ConfigModel):
             seen.add(level)
         return self
 
+    @model_validator(mode="after")
+    def validate_audio_constraints(self) -> Self:
+        """The audio constraints are well formed: positive bounds, a vocabulary bound of zero or more, voices named."""
+        max_duration: Any = self.valued_constraints.get(ValuedConstraint.MAX_AUDIO_DURATION_SECONDS)
+        if max_duration is not None and (isinstance(max_duration, bool) or not isinstance(max_duration, (int, float)) or max_duration <= 0):
+            msg = f"Model '{self.name}' declares max_audio_duration_seconds={max_duration!r}, which must be a positive number of seconds"
+            raise ValueError(msg)
+        for constraint, minimum in ((ValuedConstraint.MAX_VOCABULARY_ENTRIES, 0), (ValuedConstraint.MAX_CHARACTERS, 1)):
+            value: Any = self.valued_constraints.get(constraint)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < minimum):
+                msg = f"Model '{self.name}' declares {constraint}={value!r}, which must be an integer of at least {minimum}"
+                raise ValueError(msg)
+        voices: Any = self.valued_constraints.get(ValuedConstraint.VOICES)
+        if voices is not None:
+            items = cast("list[object]", voices) if isinstance(voices, list) else []
+            if not items or any(not isinstance(item, str) or not item.strip() for item in items):
+                msg = f"Model '{self.name}' declares voices={voices!r}, which must be a non-empty list of voice names"
+                raise ValueError(msg)
+        return self
+
     @property
     def reasoning_levels(self) -> tuple[str, ...] | None:
         """The reasoning levels the provider accepts for this model, in the reasoning scale's order, when it declares them."""
@@ -104,6 +130,49 @@ class InferenceModelSpec(ConfigModel):
     def max_thinking_budget(self) -> int | None:
         """The largest manual thinking budget the provider accepts for this model, when it declares one."""
         return self.valued_constraints.get(ValuedConstraint.MAX_THINKING_BUDGET)
+
+    @property
+    def readable_audio_formats(self) -> frozenset[str]:
+        """The audio formats this transcription model reads, as format keys: its declared wav, mp3, flac, ogg, m4a and the rest.
+
+        Empty when the spec declares none, which says nothing of what the model reads: a recording is then not checked.
+        """
+        return frozenset(self.inputs) & AUDIO_FORMAT_KEYS
+
+    @property
+    def tells_speakers_apart(self) -> bool:
+        """Whether this transcription model names the speaker of each segment: it declares `speakers` among its `outputs`."""
+        return SPEAKERS_OUTPUT_KEY in self.outputs
+
+    @property
+    def max_audio_duration_seconds(self) -> float | None:
+        """The longest recording this transcription model takes, in seconds, when it declares one."""
+        declared: int | float | None = self.valued_constraints.get(ValuedConstraint.MAX_AUDIO_DURATION_SECONDS)
+        return float(declared) if declared is not None else None
+
+    @property
+    def max_vocabulary_entries(self) -> int | None:
+        """The most words this transcription model takes in a vocabulary, 0 when it takes none, when it declares a bound."""
+        return self.valued_constraints.get(ValuedConstraint.MAX_VOCABULARY_ENTRIES)
+
+    @property
+    def speech_output_formats(self) -> frozenset[str]:
+        """The audio formats this speech generation model writes, as `output_format` values: mp3, wav and ogg_opus.
+
+        Empty when the spec declares none, which says nothing of what the model writes: a step's format is then not checked.
+        """
+        return frozenset(self.outputs) & _SPEECH_OUTPUT_FORMATS
+
+    @property
+    def max_speech_characters(self) -> int | None:
+        """The longest text this speech generation model speaks in one request, in characters, when it declares one."""
+        return self.valued_constraints.get(ValuedConstraint.MAX_CHARACTERS)
+
+    @property
+    def speech_voices(self) -> tuple[str, ...] | None:
+        """The voices this speech generation model speaks in, when its spec lists them; `None` leaves a voice unchecked."""
+        declared: list[str] | None = self.valued_constraints.get(ValuedConstraint.VOICES)
+        return tuple(declared) if declared is not None else None
 
     @property
     def accepts_temperature(self) -> bool:
