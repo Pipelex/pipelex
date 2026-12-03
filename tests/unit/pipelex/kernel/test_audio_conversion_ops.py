@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 _OPS_MODULE = "pipelex.kernel.audio_conversion_ops"
 M4A_MEMO = AudioContent(url="pipelex-storage://run/assets/memo.m4a", mime_type="audio/mp4", filename="memo.m4a")
 WAV_MEMO = AudioContent(url="pipelex-storage://run/assets/memo.wav", mime_type="audio/wav")
-CONVERTED_MEMO = AudioContent(url="pipelex-storage://run/assets/memo.m4a.ogg-1ch-16000hz-16k.ogg", mime_type="audio/ogg", duration_seconds=7.5)
+CONVERTED_MEMO = AudioContent(url="pipelex-storage://run/assets/memo--m4a--ogg-1ch-16000hz-16k.ogg", mime_type="audio/ogg", duration_seconds=7.5)
 
 
 def _model(*, model_type: ModelType, inputs: list[str], outputs: list[str], valued_constraints: dict[ValuedConstraint, Any]) -> InferenceModelSpec:

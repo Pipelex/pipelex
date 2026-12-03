@@ -57,8 +57,8 @@ SOURCE_BYTES = b"\x00\x00\x00\x20ftypM4A " + b"m4a recording" * 10
 CONVERTED_BYTES = b"OggS converted recording"
 CONVERTER_VERSION = "9.1"
 TARGET = AudioTarget.for_transcription(target_format=AudioTargetFormat.OGG)
-BESIDE_KEY = f"{SOURCE_KEY}.ogg-1ch-16000hz-16k.ogg"
-SCOPED_KEY = f"{STORAGE_SCOPE}/{hashlib.sha256(SOURCE_BYTES).hexdigest()}.m4a.ogg-1ch-16000hz-16k.ogg"
+BESIDE_KEY = "org/method/run/assets/memo--m4a--ogg-1ch-16000hz-16k.ogg"
+SCOPED_KEY = f"{STORAGE_SCOPE}/{hashlib.sha256(SOURCE_BYTES).hexdigest()}--m4a--ogg-1ch-16000hz-16k.ogg"
 DATA_URL = f"data:audio/mp4;base64,{base64.b64encode(SOURCE_BYTES).decode()}"
 AUDIO_MAX_SOURCE_BYTES_SETTING = "[runtime.audio_conversion] max_source_bytes"
 
@@ -220,7 +220,7 @@ class TestAudioConversionGenerate:
 
         readable_audio = await _convert(assignment=_assignment(), storage=storage)
 
-        scoped_key = f"{STORAGE_SCOPE}/{hashlib.sha256(SOURCE_BYTES).hexdigest()}.m4a.ogg-1ch-16000hz-16k.ogg"
+        scoped_key = f"{STORAGE_SCOPE}/{hashlib.sha256(SOURCE_BYTES).hexdigest()}--m4a--ogg-1ch-16000hz-16k.ogg"
         assert readable_audio.audio.url == f"pipelex-storage://{scoped_key}"
         assert readable_audio.origin == AudioOrigin.MADE
 
@@ -231,13 +231,13 @@ class TestAudioConversionGenerate:
 
         readable_audio = await _convert(assignment=_assignment(audio=AudioContent(url=data_url, mime_type="audio/mp4")), storage=storage)
 
-        scoped_key = f"{STORAGE_SCOPE}/{hashlib.sha256(SOURCE_BYTES).hexdigest()}.m4a.ogg-1ch-16000hz-16k.ogg"
+        scoped_key = f"{STORAGE_SCOPE}/{hashlib.sha256(SOURCE_BYTES).hexdigest()}--m4a--ogg-1ch-16000hz-16k.ogg"
         assert readable_audio.audio.url == f"pipelex-storage://{scoped_key}"
 
     async def test_the_run_s_own_key_holding_another_object_is_a_fault_of_the_storage(self, mocker: MockerFixture):
         storage = _wire(mocker=mocker, converter=_StubConverter())
         data_url = f"data:audio/mp4;base64,{base64.b64encode(SOURCE_BYTES).decode()}"
-        scoped_key = f"{STORAGE_SCOPE}/{hashlib.sha256(SOURCE_BYTES).hexdigest()}.m4a.ogg-1ch-16000hz-16k.ogg"
+        scoped_key = f"{STORAGE_SCOPE}/{hashlib.sha256(SOURCE_BYTES).hexdigest()}--m4a--ogg-1ch-16000hz-16k.ogg"
         await storage.store_if_absent(data=b"something else", key=scoped_key, metadata={AUDIO_METADATA_TARGET: "wav-1ch-16000hz"})
 
         with pytest.raises(KeptAudioConflictError):

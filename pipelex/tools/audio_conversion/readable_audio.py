@@ -1,18 +1,29 @@
 """The recording a step reads or delivers in place of the one it was given, and where a converted recording is kept.
 
 **Where a converted recording is kept.** A recording a model reads is converted once and kept: beside its source when
-the source is in storage, at `<source key>.<target label>.<extension>`, such as `memo.m4a.ogg-1ch-16000hz-16k.ogg`, so
-every step and every run that reads the same recording for a model of the same target reuses it; a source outside
-storage, an http(s) URL, a local path or a data URL, has no key to stand beside, so its conversion goes under the run's
-storage scope, named by the source's SHA-256, `<storage scope>/<sha256>.<source format>.<target label>.<extension>`.
-The dotted names keep either out of a hosted run's files, since the platform's storage-URI parser refuses a final
-segment whose stem holds a dot. Speech converted into the format a step asks for is the step's output, not a derived
-object, so it is stored as any generated file is, under the run's `generated/` prefix.
+the source is in storage, at `<source stem>--<source extension>--<target label>.<extension>` in the source's own
+directory, such as `memo--m4a--ogg-1ch-16000hz-16k.ogg` beside `memo.m4a`, so every step and every run that reads the
+same recording for a model of the same target reuses it; a source outside storage, an http(s) URL, a local path or a
+data URL, has no key to stand beside, so its conversion goes under the run's storage scope, named by the source's
+SHA-256, `<storage scope>/<sha256>--<source format>--<target label>.<extension>`.
+
+**Why the names take that shape.** A kept conversion is an address a model reads, so it obeys the storage-URI grammar
+the hosted plane's readers hold every `pipelex-storage://` key to: every path segment and every filename stem within
+`[A-Za-z0-9_-]`, so `.` and `..` are unrepresentable, and one alphanumeric extension. The source's extension therefore
+moves into the stem, joined by `--`, which no target label holds, so two sources differing only by extension keep
+apart. A source whose filename is not a path-safe stem and one alphanumeric extension, which no hosted key is, has its
+conversion named by the SHA-256 of that filename instead, still beside it and still the same at every run. A
+conversion beside a source is therefore a readable file of the source's directory, as any other object there is.
+
+Speech converted into the format a step asks for is the step's output, not a derived object, so it is stored as any
+generated file is, under the run's `generated/` prefix.
 
 **What a kept conversion carries.** The object metadata `converter-version`, `audio-target`, the target's label, and
 `duration-seconds`, written with the file, create-only.
 """
 
+import hashlib
+import re
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -69,11 +80,37 @@ class ReadableAudio(BaseModel):
     """How long the conversion or the measurement took; None when the conversion was kept."""
 
 
+# What joins the parts of a kept conversion's stem. No target label holds it, its parts being joined by single hyphens.
+_CONVERTED_AUDIO_KEY_JOINER = "--"
+# The storage-URI grammar a kept conversion's filename obeys: a path-safe stem and one alphanumeric extension.
+_PATH_SAFE_STEM = re.compile(r"[A-Za-z0-9_-]+")
+_ALPHANUMERIC_EXTENSION = re.compile(r"[A-Za-z0-9]+")
+_UNKNOWN_SOURCE_FORMAT = "audio"
+
+
 def converted_audio_key_beside(*, source_key: str, target_label: str, extension: str) -> str:
-    """The key of a recording's conversion kept beside its source: `<source key>.<target label>.<extension>`."""
-    return f"{source_key}.{target_label}.{extension}"
+    """The key of a recording's conversion kept beside its source, in the source's directory.
+
+    `<source stem>--<source extension>--<target label>.<extension>`: `org/assets/memo.m4a` converted to
+    `ogg-1ch-16000hz-16k` is kept at `org/assets/memo--m4a--ogg-1ch-16000hz-16k.ogg`. A source filename that is not a
+    path-safe stem and one alphanumeric extension is replaced in the stem by its SHA-256, so the key still obeys the
+    storage-URI grammar and is still the same for the same source.
+    """
+    directory, slash, source_filename = source_key.rpartition("/")
+    source_stem, dot, source_extension = source_filename.rpartition(".")
+    stem_head: str
+    if dot and _PATH_SAFE_STEM.fullmatch(source_stem) and _ALPHANUMERIC_EXTENSION.fullmatch(source_extension):
+        stem_head = f"{source_stem}{_CONVERTED_AUDIO_KEY_JOINER}{source_extension}"
+    else:
+        stem_head = hashlib.sha256(source_filename.encode()).hexdigest()
+    return f"{directory}{slash}{stem_head}{_CONVERTED_AUDIO_KEY_JOINER}{target_label}.{extension}"
 
 
 def scoped_converted_audio_key(*, storage_scope: str, source_sha256: str, source_format: str | None, target_label: str, extension: str) -> str:
-    """The key of the conversion of a recording outside storage, under the run's storage scope."""
-    return f"{storage_scope}/{source_sha256}.{source_format or 'audio'}.{target_label}.{extension}"
+    """The key of the conversion of a recording outside storage, under the run's storage scope.
+
+    `<storage scope>/<sha256>--<source format>--<target label>.<extension>`, the format being `audio` when it is unknown
+    or not alphanumeric, so the key obeys the storage-URI grammar.
+    """
+    format_part = source_format if source_format and _ALPHANUMERIC_EXTENSION.fullmatch(source_format) else _UNKNOWN_SOURCE_FORMAT
+    return f"{storage_scope}/{source_sha256}{_CONVERTED_AUDIO_KEY_JOINER}{format_part}{_CONVERTED_AUDIO_KEY_JOINER}{target_label}.{extension}"

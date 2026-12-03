@@ -18,7 +18,7 @@ _PIPELINE_RUN_ID = "run_audio_conversion_001"
 _GRAPH_ID = "graph-audio-conversion"
 _T0 = datetime(2026, 12, 3, 9, 0, 0, tzinfo=UTC)
 _CONVERTED = ReadableAudio(
-    audio=AudioContent(url="pipelex-storage://run/assets/memo.m4a.ogg-1ch-16000hz-16k.ogg", mime_type="audio/ogg", duration_seconds=7.5),
+    audio=AudioContent(url="pipelex-storage://run/assets/memo--m4a--ogg-1ch-16000hz-16k.ogg", mime_type="audio/ogg", duration_seconds=7.5),
     origin=AudioOrigin.MADE,
     source_format="m4a",
     target_label="ogg-1ch-16000hz-16k",
