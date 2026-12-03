@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any, Union, cast
 
 from kajson import kajson
-from kajson.exceptions import UnijsonEncoderError
+from kajson.exceptions import KajsonDecoderError, UnijsonEncoderError
+from kajson.reserved_keys import CLASS_KEY, MODULE_KEY, pop_escaped_keys, restore_escaped_keys
 from mthds.protocol.problem.registry import CoreCode
 from pydantic import BaseModel
 
@@ -18,15 +19,10 @@ from pipelex.tools.typing.pydantic_utils import CustomBaseModel
 JsonContent = Union[dict[str, Any], list[Any]]
 
 
-# The keys kajson reserves in a JSON object, as its wire format documents them (kajson's `docs/pages/api/encoder.md`); the
-# package does not export them. The encoder marks an object it writes with the class and module keys, and moves those keys
-# and the escape key of a dict that is data into one escape entry, a list of `[key, value]` pairs under the escape key.
-KAJSON_CLASS_KEY = "__class__"
-KAJSON_MODULE_KEY = "__module__"
-KAJSON_ESCAPE_KEY = "__kajson_escaped__"
-KAJSON_RESERVED_KEYS = (KAJSON_CLASS_KEY, KAJSON_MODULE_KEY, KAJSON_ESCAPE_KEY)
-
-CLEAN_JSON_FIELDS_TO_SKIP = (KAJSON_CLASS_KEY, KAJSON_MODULE_KEY, "__pipelex_class__", "__pipelex_module__")
+# The keys kajson reserves in a JSON object come from kajson's own `kajson.reserved_keys`: the encoder marks an object it
+# writes with the class and module keys, and moves those keys and the escape key of a dict that is data into one escape
+# entry, a list of `[key, value]` pairs under the escape key.
+CLEAN_JSON_FIELDS_TO_SKIP = (CLASS_KEY, MODULE_KEY, "__pipelex_class__", "__pipelex_module__")
 
 
 def plain_data_from_kajson_json(content: Any) -> Any:
@@ -38,8 +34,8 @@ def plain_data_from_kajson_json(content: Any) -> Any:
     in that order, so a key put back is never read as a marker. Dicts and lists are walked at any depth, the values put
     back included; any other value is returned as it is.
 
-    An escape entry that is not a list of ``[key, value]`` pairs of distinct reserved keys, or whose keys the object
-    already holds outside it, is not one kajson wrote, and stays in the object as data.
+    An escape entry kajson's decoder would refuse, one that is not a list of ``[key, value]`` pairs of distinct reserved
+    keys or whose keys the object already holds outside it, is not one kajson wrote, and stays in the object as data.
 
     Args:
         content: A value read with ``json.loads`` from JSON kajson wrote.
@@ -53,47 +49,32 @@ def plain_data_from_kajson_json(content: Any) -> Any:
     if not isinstance(content, dict):
         return content
     content_dict = cast("dict[str, Any]", content)
-    has_marker = KAJSON_CLASS_KEY in content_dict and KAJSON_MODULE_KEY in content_dict
+    has_marker = CLASS_KEY in content_dict and MODULE_KEY in content_dict
     plain_dict: dict[str, Any] = {}
     for key, value in content_dict.items():
-        if has_marker and key in {KAJSON_CLASS_KEY, KAJSON_MODULE_KEY}:
+        if has_marker and key in {CLASS_KEY, MODULE_KEY}:
             continue
         plain_dict[key] = value
-    escaped_keys = _kajson_escaped_keys(entry=plain_dict.get(KAJSON_ESCAPE_KEY), object_keys=plain_dict.keys())
-    if escaped_keys is not None:
-        del plain_dict[KAJSON_ESCAPE_KEY]
     restored: dict[str, Any] = {}
-    for key, value in plain_dict.items():
-        restored[key] = plain_data_from_kajson_json(value)
-    for key, value in (escaped_keys or {}).items():
+    for key, value in _with_escaped_keys_restored(the_dict=plain_dict).items():
         restored[key] = plain_data_from_kajson_json(value)
     return restored
 
 
-def _kajson_escaped_keys(*, entry: Any, object_keys: Collection[str]) -> dict[str, Any] | None:
-    """The keys and values an escape entry kajson wrote holds, or None when *entry* is not one.
+def _with_escaped_keys_restored(*, the_dict: dict[str, Any]) -> dict[str, Any]:
+    """*the_dict* with the keys its escape entry holds put back as ordinary keys, through kajson's own decoding steps.
 
-    Args:
-        entry: The value under the escape key, or None when the object has none.
-        object_keys: The keys of the object holding the entry, the entry's own included.
-
-    Returns:
-        The escaped keys in the entry's order, or None for a value that is no escape entry.
+    The steps run on a copy, so an entry kajson's decoder refuses leaves *the_dict* as it is, its entry kept as data.
     """
-    if not isinstance(entry, list):
-        return None
-    escaped_keys: dict[str, Any] = {}
-    for pair in cast("list[Any]", entry):
-        if not isinstance(pair, list) or len(cast("list[Any]", pair)) != 2:
-            return None
-        key, value = cast("list[Any]", pair)
-        if not isinstance(key, str) or key not in KAJSON_RESERVED_KEYS or key in escaped_keys:
-            return None
-        # The escape key itself is freed when the entry is taken out; any other key the object already holds is a clash.
-        if key in object_keys and key != KAJSON_ESCAPE_KEY:
-            return None
-        escaped_keys[key] = value
-    return escaped_keys
+    restored = dict(the_dict)
+    try:
+        escaped_keys = pop_escaped_keys(restored)
+        if escaped_keys is None:
+            return the_dict
+        restore_escaped_keys(restored, escaped_keys)
+    except KajsonDecoderError:
+        return the_dict
+    return restored
 
 
 def clean_json_content(content: Any, *, fields_to_skip: Collection[str] = CLEAN_JSON_FIELDS_TO_SKIP) -> Any:
