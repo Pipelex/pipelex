@@ -25,6 +25,7 @@ With no template, the step lays its inputs out by itself, which is called the au
 - a `Text` input prints as paragraphs, and a [`Markdown`](../../concepts/native-concepts.md) input prints formatted, with its headings, emphasis, lists, tables, code blocks and links;
 - an `Html` input prints as its text with the tags removed, since the auto-layout does not interpret HTML, a table row on one line with its cells separated by `|`;
 - an `Image` prints as a picture, with its caption;
+- a `Document` or an `Audio` prints as its title, else its file name, beside the address it opens at, its public URL or else its URL; a file given as a `data:` URL is named by its type rather than printed whole, such as `embedded audio/wav`;
 - a verdict prints as its verdict alone, like any scalar: a `YesNo` as its answer, a `Choice` as its option key and a `Rating` as its level, without the probability or confidence a producer reported;
 - a list of images, of `Markdown` texts or of other native values prints item by item, each as it would print alone.
 
