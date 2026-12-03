@@ -77,8 +77,9 @@ class TestPipeSpeechGenLoadRefusals:
             ('{ meeting = "Meeting" }', "$meeting.title: $meeting.recording", "meeting.recording", "PipeTranscribe"),
             ('{ photo = "Image" }', "Look: $photo", "photo", "speaks text only"),
             ('{ report = "Document" }', "Read: $report", "report", "speaks text only"),
+            ('{ photos = "Image[]" }', "Look: {{ photos[0] }}", "photos[0]", "speaks text only"),
         ],
-        ids=["audio", "nested-audio", "image", "document"],
+        ids=["audio", "nested-audio", "image", "document", "image-item"],
     )
     async def test_a_text_reaching_a_file_is_refused(self, tmp_path: Path, inputs: str, text: str, variable_path: str, points_to: str) -> None:
         """Only text is spoken: the text reaching an Audio, an Image or a Document is refused on its `text` field."""
@@ -92,6 +93,21 @@ class TestPipeSpeechGenLoadRefusals:
     async def test_a_field_of_a_recording_holding_text_is_spoken(self, tmp_path: Path) -> None:
         bundle_path = tmp_path / "bundle.mthds"
         bundle_path.write_text(_bundle(inputs='{ recording = "Audio" }', text="Now playing: $recording.title"), encoding="utf-8")
+        await validate_bundle(mthds_file_path=bundle_path, library_dirs=[tmp_path])
+
+    @pytest.mark.parametrize(
+        ("inputs", "text"),
+        [
+            ('{ summary = "Text", photo = "Image?" }', "$summary{% if photo %} A photo came with it.{% endif %}"),
+            ('{ photos = "Image[]" }', "There are {{ photos|length }} photos."),
+            ('{ report = "Document?" }', "{% if report is defined %}A report came with it.{% endif %}"),
+        ],
+        ids=["image-presence", "image-count", "document-presence"],
+    )
+    async def test_a_text_asking_whether_a_file_is_there_or_counting_files_is_spoken(self, tmp_path: Path, inputs: str, text: str) -> None:
+        """A presence check and a count render no file, so they are spoken, as they are for a recording."""
+        bundle_path = tmp_path / "bundle.mthds"
+        bundle_path.write_text(_bundle(inputs=inputs, text=text), encoding="utf-8")
         await validate_bundle(mthds_file_path=bundle_path, library_dirs=[tmp_path])
 
     async def test_a_step_naming_no_model_where_the_deck_names_none_is_refused(self, tmp_path: Path) -> None:
