@@ -125,12 +125,23 @@ def check_deck_speech_voice(*, speech_gen_choice: SpeechGenModelChoice | None, s
     inference_model = served_speech_gen_model(model_handle=speech_gen_setting.model)
     if inference_model is None or (voices := inference_model.speech_voices) is None or voice in voices:
         return
-    if speech_gen_choice:
-        deck_setting = f"speech_gen.presets.{ensure_model_reference(speech_gen_choice).name}.voice"
-    else:
-        # The deck's default is itself a reference into the deck, so the voice is that of the preset it names.
-        deck_setting = "speech_gen.choice_default"
-    raise SpeechGenDeckVoiceError(deck_setting=deck_setting, model_handle=inference_model.name, voice=voice, voices=voices)
+    raise SpeechGenDeckVoiceError(
+        deck_setting=_deck_voice_setting(speech_gen_choice=speech_gen_choice or get_model_deck().speech_gen_choice_default),
+        model_handle=inference_model.name,
+        voice=voice,
+        voices=voices,
+    )
+
+
+def _deck_voice_setting(*, speech_gen_choice: SpeechGenModelChoice | None) -> str:
+    """The deck setting that holds the voice a deck choice carries: a preset's `voice`, or the inline default's.
+
+    Only a preset or an inline setting carries a voice: an alias, a waterfall or a bare handle resolves to a setting with
+    none, so it never reaches the refusal that names this setting.
+    """
+    if speech_gen_choice is None or isinstance(speech_gen_choice, SpeechGenSetting):
+        return "speech_gen.choice_default.voice"
+    return f"speech_gen.presets.{ensure_model_reference(speech_gen_choice).name}.voice"
 
 
 def check_speech_gen_capabilities(*, inference_model: InferenceModelSpec, job_params: SpeechGenJobParams, pipe_code: str | None) -> None:

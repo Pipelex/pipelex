@@ -211,15 +211,19 @@ class TestAudioCapabilityChecks:
         }
 
     @pytest.mark.parametrize(
-        ("speech_gen_choice", "setting"),
+        ("speech_gen_choice", "deck_choice_default", "setting"),
         [
-            (parse_model_reference("$speech-narration-fr"), "speech_gen.presets.speech-narration-fr.voice"),
-            (None, "speech_gen.choice_default"),
+            (parse_model_reference("$speech-narration-fr"), None, "speech_gen.presets.speech-narration-fr.voice"),
+            (None, parse_model_reference("$speech-narration-fr"), "speech_gen.presets.speech-narration-fr.voice"),
+            (None, SpeechGenSetting(model="speech-neural", voice="fr-FR-DeniseNeural"), "speech_gen.choice_default.voice"),
         ],
-        ids=["preset", "deck-default"],
+        ids=["preset", "deck-default-preset", "deck-default-inline"],
     )
-    def test_a_deck_voice_its_model_does_not_speak_is_the_deck_s_fault(self, mocker: MockerFixture, speech_gen_choice: Any, setting: str) -> None:
+    def test_a_deck_voice_its_model_does_not_speak_is_the_deck_s_fault(
+        self, mocker: MockerFixture, speech_gen_choice: Any, deck_choice_default: Any, setting: str
+    ) -> None:
         mocker.patch("pipelex.kernel.speech_gen_ops.served_speech_gen_model", return_value=_speech_model(voices=["en-US-AvaNeural"]))
+        mocker.patch("pipelex.kernel.speech_gen_ops.get_model_deck", return_value=mocker.Mock(speech_gen_choice_default=deck_choice_default))
         with pytest.raises(SpeechGenDeckVoiceError) as raised:
             check_deck_speech_voice(
                 speech_gen_choice=speech_gen_choice,
