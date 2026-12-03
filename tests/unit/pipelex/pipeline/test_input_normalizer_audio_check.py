@@ -5,8 +5,10 @@ identification: bytes no sniffer recognises keep the type the caller declared, f
 """
 
 import base64
+import io
 import re
 import struct
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -79,6 +81,21 @@ class TestInputNormalizerAudioCheck:
             await prepare_file_inputs(
                 _memory(name="call", content=AudioContent(url=uri)), storage_scope=STORAGE_SCOPE, read_scope=None, is_relocation_enabled=True
             )
+
+    @pytest.mark.parametrize("declared_mime_type", ["application/octet-stream", "audio/mpeg"])
+    async def test_a_bare_zip_given_to_an_audio_input_is_refused_whatever_its_declared_type(
+        self,
+        storage: LocalStorageProvider,  # ruff: ignore[unused-method-argument]
+        declared_mime_type: str,
+    ):
+        """A zip whose precise format stays unknown is still no recording, as it is no image."""
+        zip_buffer = io.BytesIO()
+        with zipfile.ZipFile(zip_buffer, "w") as zip_file:
+            zip_file.writestr("hello.txt", "hello world")
+        memory = _memory(name="recording", content=AudioContent(url=_data_url(mime_type=declared_mime_type, raw_bytes=zip_buffer.getvalue())))
+
+        with pytest.raises(PipelineInputNotAnAudioError, match=re.escape("Input 'recording' expects a recording, but the file is")):
+            await prepare_file_inputs(memory, storage_scope=STORAGE_SCOPE, read_scope=None, is_relocation_enabled=False)
 
     async def test_a_wav_recording_is_accepted_under_its_canonical_name(self, storage: LocalStorageProvider):  # ruff: ignore[unused-method-argument]
         memory = _memory(name="recording", content=AudioContent(url=_data_url(mime_type="audio/x-wav", raw_bytes=WAV_BYTES)))

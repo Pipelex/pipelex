@@ -8,10 +8,11 @@ from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.core.stuffs.file_content import FileContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.pipeline.exceptions import PipelineInputContentError
-from pipelex.pipeline.input_normalizer import NormalizableContent, prepare_file_inputs
+from pipelex.pipeline.input_normalizer import prepare_file_inputs
 from pipelex.tools.storage.exceptions import StorageInvalidUriError
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 
@@ -26,7 +27,7 @@ STORED_INPUT_HEAD = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
 CONTENT_CLASSES = [ImageContent, DocumentContent]
 
 
-def _memory_with_content(content: NormalizableContent) -> WorkingMemory:
+def _memory_with_content(content: FileContent) -> WorkingMemory:
     native_concept_code = NativeConceptCode.IMAGE if isinstance(content, ImageContent) else NativeConceptCode.DOCUMENT
     stuff = StuffFactory.make_stuff(
         concept=ConceptFactory.make_native_concept(native_concept_code=native_concept_code),
@@ -36,7 +37,7 @@ def _memory_with_content(content: NormalizableContent) -> WorkingMemory:
     return WorkingMemoryFactory.make_from_single_stuff(stuff)
 
 
-async def _normalized_content(content: NormalizableContent) -> Any:
+async def _normalized_content(content: FileContent) -> Any:
     memory = await prepare_file_inputs(_memory_with_content(content), storage_scope="test/scope", read_scope=None, is_relocation_enabled=True)
     return memory.get_stuff("visual").content
 
@@ -53,7 +54,7 @@ class TestInputNormalizerPublicUrl:
         return storage
 
     @pytest.mark.parametrize("content_class", CONTENT_CLASSES)
-    async def test_stored_reference_gets_a_signed_public_url(self, mock_storage: Any, content_class: type[NormalizableContent]) -> None:
+    async def test_stored_reference_gets_a_signed_public_url(self, mock_storage: Any, content_class: type[FileContent]) -> None:
         """A pipelex-storage:// input is signed through the storage provider, and its url stays the durable reference."""
         normalized = await _normalized_content(content_class(url=STORED_INPUT_URI))
 
@@ -65,7 +66,7 @@ class TestInputNormalizerPublicUrl:
 
     @pytest.mark.parametrize("content_class", CONTENT_CLASSES)
     @pytest.mark.usefixtures("mock_storage")
-    async def test_stored_reference_replaces_a_carried_public_url(self, content_class: type[NormalizableContent]) -> None:
+    async def test_stored_reference_replaces_a_carried_public_url(self, content_class: type[FileContent]) -> None:
         """A link carried beside a reference, as a previous run's output passed back in carries one, may have expired: it is re-signed."""
         normalized = await _normalized_content(content_class(url=STORED_INPUT_URI, public_url=STALE_SIGNED_URL))
 
@@ -76,7 +77,7 @@ class TestInputNormalizerPublicUrl:
     async def test_stored_reference_keeps_its_link_when_the_provider_has_none(
         self,
         mock_storage: Any,
-        content_class: type[NormalizableContent],
+        content_class: type[FileContent],
     ) -> None:
         """A provider that cannot link, in-memory storage for one, leaves whatever link the input carried."""
         mock_storage.public_url.return_value = None
@@ -91,7 +92,7 @@ class TestInputNormalizerPublicUrl:
     async def test_stored_reference_the_provider_refuses_is_an_input_error(
         self,
         mock_storage: Any,
-        content_class: type[NormalizableContent],
+        content_class: type[FileContent],
     ) -> None:
         """A reference the provider refuses as a key, a path escaping local storage for one, is the caller's input fault."""
         mock_storage.public_url.side_effect = StorageInvalidUriError("Invalid key '../../etc/passwd': path traversal detected")
@@ -102,7 +103,7 @@ class TestInputNormalizerPublicUrl:
         assert isinstance(exc_info.value.__cause__, StorageInvalidUriError)
 
     @pytest.mark.parametrize("content_class", CONTENT_CLASSES)
-    async def test_http_url_is_its_own_public_url(self, mock_storage: Any, content_class: type[NormalizableContent]) -> None:
+    async def test_http_url_is_its_own_public_url(self, mock_storage: Any, content_class: type[FileContent]) -> None:
         """An http(s) input with no public_url is already public: the url itself becomes the link, with no storage call."""
         normalized = await _normalized_content(content_class(url=HTTP_INPUT_URL))
 
@@ -114,7 +115,7 @@ class TestInputNormalizerPublicUrl:
 
     @pytest.mark.parametrize("content_class", CONTENT_CLASSES)
     @pytest.mark.usefixtures("mock_storage")
-    async def test_http_url_keeps_a_caller_supplied_public_url(self, content_class: type[NormalizableContent]) -> None:
+    async def test_http_url_keeps_a_caller_supplied_public_url(self, content_class: type[FileContent]) -> None:
         """A caller who names a different public link for an http(s) input keeps it."""
         normalized = await _normalized_content(content_class(url=HTTP_INPUT_URL, public_url=CALLER_PUBLIC_URL))
 

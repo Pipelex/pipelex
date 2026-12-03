@@ -59,8 +59,20 @@ class TestAudioTemplateRefusal:
             ('{ meeting = "Meeting" }', "Summarize {{ meeting['recording'] }}", "prompt", "meeting.recording"),
             ('{ meetings = "Meeting[]" }', "{% for item in meetings %}{{ item.recording }}{% endfor %}", "prompt", "item.recording"),
             ('{ meetings = "Meeting[]" }', "Summarize {{ meetings[0].recording }}", "prompt", "meetings[0].recording"),
+            ('{ recordings = "Audio[]" }', "{% for item in recordings %}{{ item }}{% endfor %}", "prompt", "item"),
+            ('{ recording = "Audio?" }', "{% if recording %}Summarize {{ recording }}{% endif %}", "prompt", "recording"),
         ],
-        ids=["single", "list", "nested-field", "system-prompt", "string-subscript", "loop-variable", "index-subscript"],
+        ids=[
+            "single",
+            "list",
+            "nested-field",
+            "system-prompt",
+            "string-subscript",
+            "loop-variable",
+            "index-subscript",
+            "loop-variable-over-recordings",
+            "guarded-optional-rendered",
+        ],
     )
     async def test_a_prompt_reaching_an_audio_is_refused_pointing_to_pipe_transcribe(
         self, tmp_path: Path, inputs: str, prompt: str, field: str, variable_path: str
@@ -113,8 +125,22 @@ class TestAudioTemplateRefusal:
             ('{ recording = "Audio" }', "Name this meeting from its title: $recording.title"),
             ('{ meeting = "Meeting" }', "Summarize the meeting titled $meeting.title"),
             ('{ meetings = "Meeting[]" }', "{% for item in meetings %}{{ item.title }}{% endfor %}"),
+            ('{ recording = "Audio?" }', "{% if recording %}Name this meeting from its title: {{ recording.title }}{% endif %}"),
+            ('{ recording = "Audio?" }', "{% if recording is defined %}Name this meeting from its title: {{ recording.title }}{% endif %}"),
+            ('{ recording = "Audio?" }', "{{ recording.title if recording else 'No recording' }}"),
+            ('{ recordings = "Audio[]" }', "{% for item in recordings %}{{ item.title }}{% endfor %}"),
+            ('{ recordings = "Audio[]" }', "There are {{ recordings|length }} recordings."),
         ],
-        ids=["text-field-of-audio", "text-field-beside-audio", "text-field-through-loop-variable"],
+        ids=[
+            "text-field-of-audio",
+            "text-field-beside-audio",
+            "text-field-through-loop-variable",
+            "presence-guard-on-optional-audio",
+            "defined-guard-on-optional-audio",
+            "conditional-expression-guard",
+            "loop-over-recordings-reading-titles",
+            "count-of-recordings",
+        ],
     )
     async def test_a_text_field_reached_through_an_audio_is_read(self, tmp_path: Path, inputs: str, prompt: str) -> None:
         bundle_path = _write_bundle(directory=tmp_path, content=_bundle(inputs=inputs, prompt=prompt))
