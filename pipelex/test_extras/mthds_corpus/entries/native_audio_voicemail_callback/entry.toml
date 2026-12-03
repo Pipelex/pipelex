@@ -1,0 +1,10 @@
+name = "native_audio_voicemail_callback"
+description = "A callback queue line written for a customer's voicemail recording"
+
+validity = "valid"
+tier = "dry"
+granularity = "focused"
+
+covers = [
+  "native.audio",
+]
