@@ -1,6 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [v0.125.0] - 2026-12-04
+
+### Changed
+
+- **The class marker kajson writes (Breaking)**: through `kajson==0.10.0`, the `__class__` and `__module__` marker kajson writes for an object always names the object's own class, and a `__class__` or `__module__` key returned by an encoding function registered with kajson or by a `__json_encode__()` method is kept as data instead of replacing the marker. A project that relied on such a key to decode an object as another class registers a decoder for each concrete class instead.
 
 ### Fixed
 
