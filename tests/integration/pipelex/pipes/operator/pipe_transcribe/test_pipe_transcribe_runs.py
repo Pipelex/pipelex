@@ -2,6 +2,7 @@ import base64
 import io
 import wave
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
@@ -12,6 +13,7 @@ from pipelex.errors.problem import ProblemView
 from pipelex.pipeline.exceptions import PipelineExecutionError
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME
 from tests.integration.pipelex.fixtures.audio_fixtures import TRANSCRIPTION_MODEL, StubAudioPlugin
 
 
@@ -46,8 +48,13 @@ def _flac_data_url() -> str:
     return f"data:audio/flac;base64,{base64.b64encode(flac_bytes).decode()}"
 
 
-async def _run(*, bundle: str, run_mode: PipeRunMode, call: dict[str, Any]) -> Any:
-    protocol = PipelexMTHDSProtocol(pipe_run_mode=run_mode)
+async def _run(*, bundle: str, run_mode: PipeRunMode, call: dict[str, Any], read_scope: str | None = None) -> Any:
+    protocol: PipelexMTHDSProtocol
+    if read_scope is None:
+        protocol = PipelexMTHDSProtocol(pipe_run_mode=run_mode)
+    else:
+        storage_scope = f"{read_scope}/mt_harbour_calls/run_{uuid4().hex}"
+        protocol = PipelexMTHDSProtocol(pipe_run_mode=run_mode, storage_scope=storage_scope, read_scope=read_scope)
     return await protocol.execute(pipe_code="transcribe_call", mthds_contents=[bundle], inputs={"call": call})
 
 
@@ -122,3 +129,19 @@ class TestPipeTranscribeRuns:
         assert problem.params.as_wire() == expected_params
         assert stub_audio_plugin.transcription_jobs == []
         assert stub_audio_plugin.reported_jobs == []
+
+    @pytest.mark.parametrize("run_mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
+    async def test_a_run_with_a_read_scope_reads_its_own_relocated_recording(self, stub_audio_plugin: StubAudioPlugin, run_mode: PipeRunMode) -> None:
+        """The recording moved to the run's storage is read by its own key, whatever link the storage provider signed for it."""
+        result = await _run(
+            bundle=_bundle(model=TRANSCRIPTION_MODEL), run_mode=run_mode, call={"url": _wav_data_url()}, read_scope="test_transcribe_reads"
+        )
+
+        transcript = result.pipe_output.main_stuff.content
+        assert isinstance(transcript, TranscriptContent)
+        if run_mode.is_dry:
+            assert stub_audio_plugin.transcription_jobs == []
+        else:
+            (job,) = stub_audio_plugin.transcription_jobs
+            assert job.audio.url.startswith(f"{PIPELEX_STORAGE_SCHEME}test_transcribe_reads/mt_harbour_calls/")
+            assert transcript.text == "Hello. Bonjour."

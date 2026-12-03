@@ -363,16 +363,13 @@ class TranscriptionAssignment(BaseModel):
         return self.transcription_setting.model
 
     def referenced_uris(self) -> list[UriReference]:
-        """The URLs the leaf may read for this assignment: the recording's, and its public URL when it has one.
+        """The URL the leaf reads for this assignment: the recording's own, as an image's is authorized for a prompt.
 
-        A worker reads the recording by its URL or hands its provider the public URL, so both are authorized.
+        The public URL is a link the storage provider signed for that same file, which a worker hands to its provider as it
+        is and never reads itself, so it is not authorized: a local storage provider signs it as a ``file://`` URI, which a
+        run with a read scope would refuse, though the file it names is the run's own recording.
         """
-        uri_references = [UriReference(uri=self.audio.url, position="the recording to transcribe", input_name=self.audio_input_name)]
-        if self.audio.public_url and self.audio.public_url != self.audio.url:
-            uri_references.append(
-                UriReference(uri=self.audio.public_url, position="the public URL of the recording to transcribe", input_name=self.audio_input_name)
-            )
-        return uri_references
+        return [UriReference(uri=self.audio.url, position="the recording to transcribe", input_name=self.audio_input_name)]
 
 
 class SpeechGenAssignment(BaseModel):

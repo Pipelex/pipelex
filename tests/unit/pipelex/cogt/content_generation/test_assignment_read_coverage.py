@@ -77,6 +77,8 @@ URL_FIELD_INVENTORY: dict[type[BaseModel], set[str]] = {
     SearchAssignment: set(),
     SearchObjectAssignment: set(),
     JudgmentAssignment: {"prompt.images.uri", "prompt.documents.uri"},
+    # The recording's public URL is a link its storage provider signed for the same file, handed to a provider and never read,
+    # so its sample below declares the recording's own URL alone.
     TranscriptionAssignment: {"audio.url", "audio.public_url"},
     SpeechGenAssignment: set(),
 }
@@ -251,7 +253,7 @@ URL_BEARING_SAMPLES: dict[type[BaseModel], tuple[_DeclaresReads, set[str]]] = {
             job_params=TranscriptionJobParams(),
             transcription_setting=TranscriptionSetting(model="h"),
         ),
-        {"pipelex-storage://s/meeting.m4a", "https://example.com/signed/meeting.m4a"},
+        {"pipelex-storage://s/meeting.m4a"},
     ),
 }
 
