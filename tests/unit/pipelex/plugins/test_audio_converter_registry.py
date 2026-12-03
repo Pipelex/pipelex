@@ -25,7 +25,7 @@ def _make_registrar() -> PluginRegistrar:
 
 def _fake_factory(config: AudioConversionConfig) -> AudioConverterProtocol:
     """Stand-in factory: identity is all the registry tests assert."""
-    return FfmpegConverter(binary_path=Path("/opt/ffmpeg"), timeout_seconds=1, max_source_bytes=config.max_source_bytes)
+    return FfmpegConverter(binary_path=Path("/opt/ffmpeg"), timeout_seconds=1, max_source_bytes=config.max_source_bytes, max_output_bytes=100)
 
 
 class TestAudioConverterRegistry:

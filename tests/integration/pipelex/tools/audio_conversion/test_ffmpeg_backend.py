@@ -54,7 +54,7 @@ class TestFfmpegBackend:
         assert _FFMPEG is not None
         binary = Path(_FFMPEG)
         source = await _tone(binary=binary, tmp_path=tmp_path, extension=source_extension)
-        converter = FfmpegConverter(binary_path=binary, timeout_seconds=60, max_source_bytes=10_000_000)
+        converter = FfmpegConverter(binary_path=binary, timeout_seconds=60, max_source_bytes=10_000_000, max_output_bytes=100_000_000)
 
         converted = await converter.convert_audio(
             data=source, source_format=source_format, target=AudioTarget.for_transcription(target_format=target_format)
@@ -71,7 +71,7 @@ class TestFfmpegBackend:
 
     async def test_bytes_that_are_no_recording_are_refused_as_unreadable(self) -> None:
         assert _FFMPEG is not None
-        converter = FfmpegConverter(binary_path=Path(_FFMPEG), timeout_seconds=60, max_source_bytes=10_000_000)
+        converter = FfmpegConverter(binary_path=Path(_FFMPEG), timeout_seconds=60, max_source_bytes=10_000_000, max_output_bytes=100_000_000)
 
         with pytest.raises(AudioUnreadableByConverterError):
             await converter.convert_audio(

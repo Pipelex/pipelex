@@ -199,6 +199,6 @@ class AudioConverterProtocol(Protocol):
             AudioUnreadableByConverterError: The converter could not read the recording as audio, or it holds no sound.
             AudioTooLargeToConvertError: The recording is past the converter's size, or its decoding ran out of time.
             AudioConverterUnavailableError: The converter is busy or unreachable.
-            AudioConverterAnswerError: The converter answered no length.
+            AudioConverterAnswerError: The converter answered something that is not a measurement.
         """
         ...

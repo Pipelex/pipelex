@@ -54,6 +54,7 @@ def make_optional_audio_converter_from_config(
             binary_path=Path(found_binary).resolve(),
             timeout_seconds=ffmpeg_config.timeout_seconds,
             max_source_bytes=config.max_source_bytes,
+            max_output_bytes=ffmpeg_config.max_output_bytes,
         )
     factory = plugin_factories.get(backend)
     if factory is None:

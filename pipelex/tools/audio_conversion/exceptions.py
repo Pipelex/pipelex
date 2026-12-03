@@ -136,7 +136,11 @@ class AudioConverterUnavailableError(ToolError):
 
 
 class AudioConverterAnswerError(ToolError):
-    """The converter said it converted the recording but answered something else, such as no length: a fault of the converter."""
+    """The converter answered something other than what it was asked, or could not write its output: a fault of the converter or its machine.
+
+    Such as a converter answering a recording in another target than the one asked, or the `ffmpeg` backend stopped by
+    a full disk. Never the recording's fault, so it blames no input.
+    """
 
     error_code = CoreCode.RUNTIME_UNEXPECTED
 
@@ -155,7 +159,8 @@ class AudioConverterMisconfiguredError(ToolError):
     """The configured audio conversion backend cannot be used: an FFmpeg binary not found, or a backend no plugin registers.
 
     Raised at boot, so the operator learns it when the runtime starts rather than at the first recording. Also raised
-    by a step that asks for a conversion where no converter is configured, or whose content generator cannot convert.
+    by a step that asks for a conversion where no converter is configured, or whose content generator cannot convert,
+    and by the `ffmpeg` backend when its build lacks the encoder a target needs, which only a conversion reveals.
     """
 
     error_code = CoreCode.RUNTIME_MISCONFIGURED

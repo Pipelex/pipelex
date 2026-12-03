@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:781bf00e84f316bd7469afb25f8af71a45dce77d320753e50c914ae25c66871a"
+digest = "sha256:88718ac2e1ac1c8b2beaee0ff0f4edefa67cbda0fdf2ba78315092ff393bb651"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-03T05:12:04Z"
-rationale = "real-catch: the new [runtime.audio_conversion] table (backend, max_source_bytes, ffmpeg.binary, ffmpeg.timeout_seconds) gets its own page, audio-conversion-config.md, listed in the configuration index and the nav; an added table with defaults needs no migration ledger entry, and its only narrowing (timeout_seconds > 0, max_source_bytes >= 1) lives in Field annotations, no validator"
+reviewed_at = "2026-12-03T06:15:28Z"
+rationale = "real-catch: the new [runtime.audio_conversion.ffmpeg] max_output_bytes key gets its row in audio-conversion-config.md and its example, and max_source_bytes no longer claims to bound the ffmpeg output; an added key with a shipped default needs no migration ledger entry, and its only narrowing (>= 1) lives in a Field annotation, no validator"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "real-catch: the new [runtime.audio_conversion] table (backend, max_
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:fe212069db0beb1f99d0dc702c6a8001cf05ade7"
+"pipelex/pipelex.toml" = "blob:2923c63a4f50aff1f09fde1e8b68bac95904a8c8"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"

@@ -32,7 +32,7 @@ A backend that is named but cannot be used stops Pipelex at startup with `runtim
 
 ## The backends
 
-- **ffmpeg** runs [FFmpeg](https://ffmpeg.org) on this machine, once per conversion, in a temporary directory, reading only the file it is given (`-protocol_whitelist file`, so a playlist or any format naming other files is refused), keeping the first audio stream and dropping video, subtitles and metadata, writing no more than `max_source_bytes` (`-fs`, so a conversion cannot fill the disk, and one that reaches that size is refused as too large rather than kept truncated), and killing its whole process group at the timeout. It is meant for a developer's machine and for tests. It is **not an isolation boundary**: FFmpeg reads the file with the rights of the process that runs Pipelex, so never use it on a server that converts recordings you did not make. The FFmpeg build must have the encoders of the formats your models read: `libopus` for Ogg Opus, `libmp3lame` for MP3.
+- **ffmpeg** runs [FFmpeg](https://ffmpeg.org) on this machine, once per conversion, in a temporary directory, reading only the file it is given (`-protocol_whitelist file`, so a playlist or any format naming other files is refused), keeping the first audio stream and dropping video, subtitles and metadata, writing no more than `max_output_bytes` (`-fs`, so a conversion cannot fill the disk, and one that reaches that size is refused as too large rather than kept truncated), and killing its whole process group at the timeout. It is meant for a developer's machine and for tests. It is **not an isolation boundary**: FFmpeg reads the file with the rights of the process that runs Pipelex, so never use it on a server that converts recordings you did not make. The FFmpeg build must have the encoders of the formats your models read: `libopus` for Ogg Opus, `libmp3lame` for MP3. A conversion that needs an encoder the build lacks fails with `runtime.misconfigured`, and one stopped by a full disk with `runtime.unexpected`, so neither blames a valid recording.
 - **A plugin's backend** converts in whatever way the plugin chooses. Pipelex's hosted platform registers one that calls its own converter service, which runs FFmpeg in an isolated container. See [Writing a converter plugin](#writing-a-converter-plugin).
 
 Each conversion is stamped with the version of the converter that made it, as its `converter-version` metadata: for the `ffmpeg` backend, the version `ffmpeg -version` names on its first line, read once and kept for the life of the process.
@@ -92,17 +92,18 @@ A conversion adds no error code: each outcome takes the code the error model alr
 
 | What happened | Code |
 |---|---|
-| The converter could not read the recording: damaged, not audio at all, holding no sound, of a format the backend does not read, or FFmpeg exiting with an error | `input.file_unreadable`, its `reason` being `conversion_failed` |
+| The converter could not read the recording: damaged, not audio at all, holding no sound (FFmpeg decoding it reaches no time), of a format the backend does not read, or FFmpeg exiting with any error other than the machine's below | `input.file_unreadable`, its `reason` being `conversion_failed` |
 | The source is larger than `max_source_bytes`: refused before it is read when it is in storage, a local file or a data URL; downloaded under that limit, or under `[runtime.network] max_fetch_bytes` when that is smaller, when it is at a URL. Its advice names the setting whose limit applied | `input.too_large`, with `limit` and `size` in the `unit` `bytes` |
-| The conversion reaches `max_source_bytes` as the `ffmpeg` backend writes it | `input.too_large`, with `limit` and `size` in the `unit` `bytes` |
+| The conversion reaches `max_output_bytes` as the `ffmpeg` backend writes it | `input.too_large`, with `limit` and `size` in the `unit` `bytes` |
 | The conversion ran out of time: FFmpeg was killed at its timeout, or the converter service gave up | `input.too_large`, with neither `limit`, `size` nor `unit`, since the seconds spent converting are no length of the recording |
 | The recording, converted or measured, is longer than the transcription model takes | `input.too_large`, with `limit` and `size` in the `unit` `seconds` |
 | The converter is busy or unreachable after the backend's own retries | `runtime.unavailable`, naming the dependency `audio_converter`; an orchestrator retries the step as it retries that code |
 | The converter could not read the speech a model wrote | `provider.response_invalid`, naming the speech model's provider, its `defect` being `malformed` |
-| The speech a model wrote is larger than `max_source_bytes`, or its conversion ran out of time or reached that size | `runtime.unexpected` |
-| The converter answered something that is not the file it was asked for, such as no length or a conversion into another target, or the key a run keeps a conversion under holds another target's object or one the converter cannot decode | `runtime.unexpected` |
+| The speech a model wrote is larger than `max_source_bytes`, or its conversion ran out of time or reached `max_output_bytes` | `runtime.unexpected` |
+| The converter answered something that is not the file it was asked for, such as a conversion into another target, the `ffmpeg` backend could not write its output because the disk is full, or the key a run keeps a conversion under holds another target's object or one the converter cannot decode | `runtime.unexpected` |
 | A step needs a conversion in a process that has no converter, or on a host whose content generator does not convert | `runtime.misconfigured`, naming the component `runtime.audio_conversion` |
 | The configured backend cannot be used at startup | `runtime.misconfigured`, at startup |
+| The `ffmpeg` build lacks the encoder a conversion needs, such as `libopus` | `runtime.misconfigured`, naming the component `runtime.audio_conversion` |
 
 Without a converter, a recording a transcription model cannot read is refused as before with `input.file_type_unsupported`, and a speech format its model does not write with `model.capability_unsupported`.
 

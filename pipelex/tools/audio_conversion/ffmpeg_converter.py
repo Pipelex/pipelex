@@ -7,9 +7,10 @@ other people's recordings uses an isolated converter, as the hosted plane does w
 What it limits all the same: the recording is read from a local file only (`-protocol_whitelist file`), and its
 demuxer is named from its format key rather than guessed, so a playlist or a concatenation list, which can name other
 files or addresses, is never opened as one. A recording of unknown format is refused. The process runs in a process
-group of its own, killed at the timeout. What it writes is bounded by the same `max_source_bytes` as what it reads
-(`-fs`), so a conversion never fills the disk, and a conversion that reaches that size is refused as too large rather
-than handed on truncated.
+group of its own, killed at the timeout. What it writes is bounded by `max_output_bytes` (`-fs`), so a conversion never
+fills the disk, and a conversion that reaches that size is refused as too large rather than handed on truncated. The
+bound is its own, not `max_source_bytes`, since a lossless target such as WAV writes many times the bytes of the
+compressed recording it converts.
 
 The length of the sound is measured by decoding it, FFmpeg's `-progress` report of the time it reached, so it is the
 sound that is there whatever the container's header claims.
@@ -39,6 +40,7 @@ from pipelex.tools.audio_conversion.audio_converter_protocol import (
 )
 from pipelex.tools.audio_conversion.exceptions import (
     AudioConverterAnswerError,
+    AudioConverterMisconfiguredError,
     AudioConverterUnavailableError,
     AudioTooLargeToConvertError,
     AudioUnreadableByConverterError,
@@ -71,6 +73,10 @@ _OUTPUT_EXCERPT_CHARS = 500
 # The key of FFmpeg's `-progress` report that holds the time the decoding reached, in microseconds.
 _PROGRESS_TIME_KEY = "out_time_us"
 _MICROSECONDS_PER_SECOND = 1_000_000
+# What FFmpeg's error output says when its build lacks the encoder a target needs, across the versions it words it in.
+_MISSING_ENCODER_MARKERS: Final[tuple[str, ...]] = ("Unknown encoder", "Encoder not found", "Error selecting an encoder")
+# What FFmpeg's error output says when the machine, not the recording, stops it writing.
+_MACHINE_FAULT_MARKERS: Final[tuple[str, ...]] = ("No space left on device",)
 _SOURCE_STEM = "source"
 _OUTPUT_STEM = "converted"
 
@@ -130,17 +136,19 @@ def ffmpeg_version_of(*, version_output: str) -> str | None:
 class FfmpegConverter(AudioConverterProtocol):
     """Converts and measures recordings with the `ffmpeg` executable at `binary_path`."""
 
-    def __init__(self, *, binary_path: Path, timeout_seconds: float, max_source_bytes: int) -> None:
+    def __init__(self, *, binary_path: Path, timeout_seconds: float, max_source_bytes: int, max_output_bytes: int) -> None:
         """Set up the backend; FFmpeg is first run by the first conversion, measurement or version request.
 
         Args:
             binary_path: The `ffmpeg` executable, already found, as an absolute path.
             timeout_seconds: How long one run may last before its process group is killed.
             max_source_bytes: The largest recording handed to FFmpeg; a larger one is refused before anything runs.
+            max_output_bytes: The most FFmpeg writes in one conversion; a conversion that reaches it is refused as too large.
         """
         self._binary_path = binary_path
         self._timeout_seconds = timeout_seconds
         self._max_source_bytes = max_source_bytes
+        self._max_output_bytes = max_output_bytes
         self._version_cache = ConverterVersionCache()
 
     @property
@@ -194,9 +202,9 @@ class FfmpegConverter(AudioConverterProtocol):
                     "-map_metadata",
                     "-1",
                     *ffmpeg_codec_arguments(target=target),
-                    # The output is bounded as the source is: FFmpeg stops writing at the limit, and exits as if it finished.
+                    # The output has its own bound: FFmpeg stops writing at the limit, and exits as if it finished.
                     "-fs",
-                    str(self._max_source_bytes),
+                    str(self._max_output_bytes),
                     "-y",
                     str(output_path),
                 ],
@@ -205,14 +213,14 @@ class FfmpegConverter(AudioConverterProtocol):
             elapsed = monotonic() - started
             self._refuse_failed_run(outcome=outcome, elapsed=elapsed, source_format=source_format)
             output_size = await asyncio.to_thread(_size_if_written, path=output_path)
-            if output_size is not None and output_size >= self._max_source_bytes:
+            if output_size is not None and output_size >= self._max_output_bytes:
                 # `-fs` truncates the file at the limit and exits 0: a file that reaches it is not the whole conversion.
                 msg = (
                     f"The conversion of a {source_format} recording to {target.label} reaches {output_size} bytes, "
-                    f"the converter's limit of {self._max_source_bytes} bytes: it was not kept."
+                    f"the limit of {self._max_output_bytes} bytes set in [runtime.audio_conversion.ffmpeg] max_output_bytes: it was not kept."
                 )
                 raise AudioTooLargeToConvertError(
-                    msg, format_key=source_format, limit_kind=ConversionLimitKind.BYTES, limit=self._max_source_bytes, size=output_size
+                    msg, format_key=source_format, limit_kind=ConversionLimitKind.BYTES, limit=self._max_output_bytes, size=output_size
                 )
             converted_bytes = await asyncio.to_thread(_read_if_written, path=output_path)
         if not converted_bytes:
@@ -247,8 +255,10 @@ class FfmpegConverter(AudioConverterProtocol):
             self._refuse_failed_run(outcome=outcome, elapsed=elapsed, source_format=source_format)
         duration_seconds = progress_duration_seconds(progress_output=outcome.output if outcome else "")
         if duration_seconds is None:
-            msg = f"ffmpeg decoded a {source_format} recording without reporting how long it lasts."
-            raise AudioConverterAnswerError(msg)
+            # FFmpeg reaches no time when the stream holds no sample, such as a WAV that is only its header: a recording
+            # holding no sound, which the protocol refuses as unreadable.
+            msg = f"ffmpeg decoded no sound from the {source_format} recording: it holds no audio samples."
+            raise AudioUnreadableByConverterError(msg, format_key=source_format)
         return MeasuredAudio(duration_seconds=duration_seconds, converter_name=FFMPEG_CONVERTER_NAME, converter_version=converter_version)
 
     def _checked_demuxer(self, *, data: bytes, source_format: str | None) -> str:
@@ -289,9 +299,14 @@ class FfmpegConverter(AudioConverterProtocol):
     def _refuse_failed_run(self, *, outcome: _FfmpegRun | None, elapsed: float, source_format: str | None) -> None:
         """Raise what a run that was killed, or that failed, means for the recording.
 
+        A failure FFmpeg's error output names as the machine's, an encoder this build lacks or a disk that is full, is not
+        the recording's: it is raised as the runtime's own fault, so a valid recording is never blamed for it.
+
         Raises:
             AudioTooLargeToConvertError: The run was killed at its timeout.
-            AudioUnreadableByConverterError: FFmpeg exited with an error, which it does for a file it cannot read as audio.
+            AudioConverterMisconfiguredError: This FFmpeg build lacks the encoder the target needs.
+            AudioConverterAnswerError: FFmpeg could not write its output, the machine's disk being full.
+            AudioUnreadableByConverterError: FFmpeg exited with any other error, which it does for a file it cannot read as audio.
         """
         if outcome is None:
             msg = f"The conversion ran past its time limit of {self._timeout_seconds:.0f} seconds: ffmpeg was killed."
@@ -300,6 +315,15 @@ class FfmpegConverter(AudioConverterProtocol):
             )
         if outcome.return_code != 0:
             error_excerpt = outcome.error_output[-_OUTPUT_EXCERPT_CHARS:]
+            if any(marker in outcome.error_output for marker in _MISSING_ENCODER_MARKERS):
+                msg = (
+                    f"The ffmpeg at {self._binary_path} lacks an encoder this conversion needs (exit code {outcome.return_code}, "
+                    f"{error_excerpt!r}): install an FFmpeg build with libopus and libmp3lame."
+                )
+                raise AudioConverterMisconfiguredError(msg)
+            if any(marker in outcome.error_output for marker in _MACHINE_FAULT_MARKERS):
+                msg = f"ffmpeg could not write its output on this machine: exit code {outcome.return_code}, {error_excerpt!r}."
+                raise AudioConverterAnswerError(msg)
             msg = f"ffmpeg could not read the {source_format} recording: exit code {outcome.return_code}, {error_excerpt!r}."
             raise AudioUnreadableByConverterError(msg, format_key=source_format)
 

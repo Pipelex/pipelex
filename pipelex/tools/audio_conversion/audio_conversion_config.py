@@ -19,6 +19,8 @@ class FfmpegConversionConfig(ConfigModel):
     binary: str
     # How long one conversion or measurement may run before its process is killed.
     timeout_seconds: Annotated[float, Field(gt=0)]
+    # The most one conversion writes, its own bound since a lossless target writes many times its compressed source.
+    max_output_bytes: Annotated[int, Field(ge=1)]
 
 
 class AudioConversionConfig(ConfigModel):

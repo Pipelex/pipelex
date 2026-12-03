@@ -61,6 +61,7 @@ max_source_bytes = 50_000_000
 [runtime.audio_conversion.ffmpeg]
 binary = "ffmpeg"
 timeout_seconds = 300
+max_output_bytes = 500_000_000
 
 # How large a spreadsheet a PipeStructure step or a table run input reads into records. An Excel workbook is refused
 # when its parts, decompressed, would hold more than max_workbook_uncompressed_bytes, and the table read, a workbook's
