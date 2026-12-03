@@ -28,7 +28,7 @@ speakers    = true
 
 | Field | What it asks |
 | ----- | ------------ |
-| `language` | The language spoken, as a BCP 47 tag such as `fr` or `en-US`. Left out, the model detects it. The transcript's `language` is the one the model reports, else this one. |
+| `language` | The language spoken, as a BCP 47 tag such as `fr` or `en-US`. Any tag well-formed by the grammar of RFC 5646 is taken, private-use and grandfathered tags included; whether its subtags are registered is not checked. Left out, the model detects it. The transcript's `language` is the one the model reports, else this one. |
 | `vocabulary` | The words and phrases the recording is expected to hold, such as names and terms of the trade, which the model is primed with. No entry may be blank. |
 | `speakers` | Whether each segment names its speaker, `false` by default. A `Text` has nowhere to put a speaker, so a step setting `speakers = true` must produce a `Transcript`. |
 

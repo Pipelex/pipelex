@@ -10,10 +10,63 @@ from pipelex.cogt.transcription.transcription_setting import TranscriptionModelC
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
 from pipelex.pipe_machinery.pipe_blueprint import InputSlotBlueprint, PipeBlueprint
 
-# A BCP 47 language tag as a method writes one: a primary language subtag of letters, then subtags of letters and
-# digits, each joined by a hyphen (`fr`, `en-US`, `zh-Hant-TW`). The check is of the shape, not of the registry. The
-# pattern is anchored because the field publishes it in the JSON schema, where a `pattern` matches anywhere in the string.
-LANGUAGE_TAG_PATTERN = r"^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$"
+# A well-formed BCP 47 language tag, by the grammar of RFC 5646 section 2.1: a `langtag` (`fr`, `en-US`, `zh-Hant-TW`,
+# `es-419`, `sl-rozaj-biske`, `en-a-bbb`, `de-CH-x-phonebk`), a private-use tag (`x-acme`) or one of the grandfathered
+# tags of section 2.2.8 (`i-klingon`, `en-GB-oed`). The check is of the shape, not of the registry: a tag naming no
+# registered language passes. Tags are case-insensitive, so letters are matched by character classes rather than an
+# inline flag, and the pattern uses only what ECMA-262 shares with Python, because the field publishes it in the JSON
+# schema. It is anchored because a JSON schema `pattern` matches anywhere in the string.
+_ALPHANUM = "[A-Za-z0-9]"
+_LANGUAGE = "(?:[A-Za-z]{2,3}(?:-[A-Za-z]{3}){0,3}|[A-Za-z]{4}|[A-Za-z]{5,8})"
+_SCRIPT = "(?:-[A-Za-z]{4})?"
+_REGION = "(?:-(?:[A-Za-z]{2}|[0-9]{3}))?"
+_VARIANTS = f"(?:-(?:{_ALPHANUM}{{5,8}}|[0-9]{_ALPHANUM}{{3}}))*"
+_EXTENSIONS = f"(?:-[0-9A-WY-Za-wy-z](?:-{_ALPHANUM}{{2,8}})+)*"
+_PRIVATE_USE = f"[xX](?:-{_ALPHANUM}{{1,8}})+"
+_LANGTAG = f"{_LANGUAGE}{_SCRIPT}{_REGION}{_VARIANTS}{_EXTENSIONS}(?:-{_PRIVATE_USE})?"
+_GRANDFATHERED_TAGS = (
+    # Irregular: not well-formed by the `langtag` grammar.
+    "en-GB-oed",
+    "i-ami",
+    "i-bnn",
+    "i-default",
+    "i-enochian",
+    "i-hak",
+    "i-klingon",
+    "i-lux",
+    "i-mingo",
+    "i-navajo",
+    "i-pwn",
+    "i-tao",
+    "i-tay",
+    "i-tsu",
+    "sgn-BE-FR",
+    "sgn-BE-NL",
+    "sgn-CH-DE",
+    # Regular: well-formed, but their subtags are not registered as what their place says.
+    "art-lojban",
+    "cel-gaulish",
+    "no-bok",
+    "no-nyn",
+    "zh-guoyu",
+    "zh-hakka",
+    "zh-min",
+    "zh-min-nan",
+    "zh-xiang",
+)
+
+
+def _caseless(*, literal: str) -> str:
+    """Spell a literal tag as a pattern matching it in any case, without an inline flag.
+
+    A tag holds only letters, digits and hyphens, so the hyphens stay as they are: escaped, they would be an invalid
+    escape in an ECMA-262 pattern read in Unicode mode.
+    """
+    return "".join(f"[{char.upper()}{char.lower()}]" if char.isalpha() else char for char in literal)
+
+
+_GRANDFATHERED = "(?:" + "|".join(_caseless(literal=tag) for tag in _GRANDFATHERED_TAGS) + ")"
+LANGUAGE_TAG_PATTERN = f"^(?:{_LANGTAG}|{_PRIVATE_USE}|{_GRANDFATHERED})$"
 _LANGUAGE_TAG_REGEX = re.compile(LANGUAGE_TAG_PATTERN)
 
 

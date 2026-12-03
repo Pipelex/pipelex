@@ -10,6 +10,7 @@ import pytest
 from pipelex.language.mthds_schema_generator import generate_mthds_schema
 from pipelex.pipe_machinery.pipe_blueprint import PipeType
 from pipelex.pipe_signature.pipe_signature_blueprint import PipeSignatureBlueprint
+from tests.unit.pipelex.pipe_operators.pipe_transcribe.data import LanguageTagCases
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -398,11 +399,6 @@ class TestMthdsSchemaGeneration:
     @pytest.mark.parametrize(
         ("pipe_type", "fields", "should_validate"),
         [
-            pytest.param("PipeTranscribe", {"language": "fr"}, True, id="transcribe-language-tag"),
-            pytest.param("PipeTranscribe", {"language": "zh-Hant-TW"}, True, id="transcribe-language-tag-with-subtags"),
-            pytest.param("PipeTranscribe", {"language": ""}, False, id="transcribe-empty-language"),
-            pytest.param("PipeTranscribe", {"language": "en_US"}, False, id="transcribe-underscored-language"),
-            pytest.param("PipeTranscribe", {"language": "Speak French please"}, False, id="transcribe-sentence-as-language"),
             pytest.param("PipeTranscribe", {"inputs": {}}, False, id="transcribe-no-input"),
             pytest.param("PipeTranscribe", {"inputs": {"call": "Audio", "note": "Text"}}, False, id="transcribe-two-inputs"),
             pytest.param("PipeSpeechGen", {"text": ""}, False, id="speech-gen-empty-text"),
@@ -414,12 +410,22 @@ class TestMthdsSchemaGeneration:
     ) -> None:
         """A structural check refuses what the runtime refuses when a PipeTranscribe or a PipeSpeechGen loads.
 
-        A PipeTranscribe's `language` is a BCP 47 tag, matched whole, and it reads exactly one input; a PipeSpeechGen's
-        `text` is never empty. Whether the one input is an Audio stays the runtime's check.
+        A PipeTranscribe reads exactly one input and a PipeSpeechGen's `text` is never empty. Whether the one input is an
+        Audio stays the runtime's check.
         """
         validator = _pipe_union_oneof_validator(schema)
         table = {**_minimal_pipe_table(pipe_type), **fields}
         assert validator.is_valid(table) is should_validate, f"{pipe_type} {fields!r} should {'' if should_validate else 'not '}validate"
+
+    @pytest.mark.parametrize(
+        ("language", "should_validate"),
+        [(language, True) for language in LanguageTagCases.WELL_FORMED] + [(language, False) for language in LanguageTagCases.MALFORMED],
+    )
+    def test_a_transcribe_language_is_a_well_formed_bcp_47_tag(self, schema: dict[str, Any], language: str, should_validate: bool) -> None:
+        """A PipeTranscribe's `language` is a well-formed BCP 47 tag, matched whole, as the runtime checks it when the method loads."""
+        validator = _pipe_union_oneof_validator(schema)
+        table = {**_minimal_pipe_table("PipeTranscribe"), "language": language}
+        assert validator.is_valid(table) is should_validate, f"language={language!r} should {'' if should_validate else 'not '}validate"
 
     def test_a_transcribe_table_without_inputs_is_refused(self, schema: dict[str, Any]) -> None:
         """A PipeTranscribe's `inputs` is required: without it the pipe has no recording to transcribe."""
