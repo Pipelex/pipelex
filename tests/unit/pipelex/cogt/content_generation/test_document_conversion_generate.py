@@ -285,7 +285,7 @@ class TestDocumentConversionGenerate:
         assert converter.calls == []
         wire = exc_info.value.to_problem(view=ProblemView.CALLER).to_wire()
         assert wire.get("code") == CoreCode.INPUT_TOO_LARGE
-        assert wire.get("params") == {"input": "report", "limit": 1000, "size": len(DOCX_BYTES)}, wire
+        assert wire.get("params") == {"input": "report", "limit": 1000, "size": len(DOCX_BYTES), "unit": "bytes"}, wire
 
     @pytest.mark.parametrize(
         ("max_source_bytes", "max_fetch_bytes", "expected_limit", "expected_setting"),
@@ -318,7 +318,7 @@ class TestDocumentConversionGenerate:
         assert f"past the {expected_limit} bytes" in error.message
         wire = error.to_problem(view=ProblemView.CALLER).to_wire()
         assert wire.get("code") == CoreCode.INPUT_TOO_LARGE
-        assert wire.get("params") == {"input": "report", "limit": expected_limit, "size": len(DOCX_BYTES)}, wire
+        assert wire.get("params") == {"input": "report", "limit": expected_limit, "size": len(DOCX_BYTES), "unit": "bytes"}, wire
         # The advice a local CLI prints names the setting whose limit applied.
         advice = error.advised_action()
         assert advice is not None
@@ -344,7 +344,7 @@ class TestDocumentConversionGenerate:
         assert error.limit == raw_bound_of(limit=1000)
         assert "compressed" in error.message
         wire = error.to_problem(view=ProblemView.CALLER).to_wire()
-        assert wire.get("params") == {"input": "report", "limit": raw_bound_of(limit=1000), "size": len(endless_header)}, wire
+        assert wire.get("params") == {"input": "report", "limit": raw_bound_of(limit=1000), "size": len(endless_header), "unit": "bytes"}, wire
 
     async def test_a_conversion_failure_keeps_its_code_and_names_the_input(self, mocker: MockerFixture):
         converter = _StubConverter(error=DocumentUnreadableByConverterError("The converter could not read the file.", format_key="docx"))

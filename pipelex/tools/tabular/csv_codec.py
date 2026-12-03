@@ -23,7 +23,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Literal, Union, get_args, get_origin
 
-from mthds.protocol.problem.registry import CoreCode
+from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
 
 from pipelex.config import table_reading_limits
 from pipelex.core.stuffs.list_content import ListContent
@@ -219,7 +219,7 @@ def _parse_csv_rows(*, raw_bytes: bytes, delimiter: str, encoding: str, subject:
                     f"{sentence_subject(subject=subject)} holds more than the {max_table_cells} cells a table is read with "
                     "([runtime.table_reading] max_table_cells): read a smaller table."
                 )
-                raise TableTooLargeError(msg)
+                raise TableTooLargeError(msg, limit=max_table_cells, size=nb_cells, unit=InputTooLargeUnit.CELLS)
             numbered_rows.append((reader.line_num, row))
     except csv.Error as exc:
         # The csv module's own wording, which names the dialect's characters and never a cell.

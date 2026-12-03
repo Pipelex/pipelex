@@ -1,6 +1,6 @@
 from typing import Any, ClassVar, Self
 
-from mthds.protocol.problem.registry import CoreCode
+from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
 from typing_extensions import override
 
 from pipelex.errors.error_code_declaration import ErrorCodeDeclaration, ErrorCodeSet
@@ -165,22 +165,22 @@ class TableReaderMisconfiguredError(ToolError):
 class TableTooLargeError(CsvError):
     """Raised when a spreadsheet is larger than the runtime reads, before its cells are read.
 
-    ``input.too_large``, the input's fault: a workbook whose parts, decompressed, would pass
-    ``[runtime.table_reading] max_workbook_uncompressed_bytes``, refused with ``limit`` and ``size`` in bytes, or a
-    Table spanning more cells than ``max_table_cells``, a count of cells the code's sentence would read as a size, so
-    that refusal withholds both and its sentence says the input is too large for the step.
+    ``input.too_large``, the input's fault, with ``limit`` and ``size`` in the ``unit`` the bound counts: ``bytes`` for a
+    workbook whose parts, decompressed, would pass ``[runtime.table_reading] max_workbook_uncompressed_bytes``, and
+    ``cells`` for a region spanning more cells than ``max_table_cells``, as the standard counts them: its header row and
+    data rows times its columns. A CSV file is counted as it is parsed and refused at the first record past the bound, so
+    its ``size`` is the cells counted so far, already past ``limit``.
     """
 
     error_code = CoreCode.INPUT_TOO_LARGE
 
-    def __init__(self, message: str, *, limit_bytes: int | None = None, size_bytes: int | None = None):
+    def __init__(self, message: str, *, limit: int, size: int, unit: InputTooLargeUnit):
         super().__init__(message)
-        # The bound the workbook passed and its decompressed size, in bytes, or None for a refusal counted in cells.
-        self.limit_bytes = limit_bytes
-        self.size_bytes = size_bytes
+        # The bound the spreadsheet passed, and how far it went past it, both counted in `unit`.
+        self.limit = limit
+        self.size = size
+        self.unit = unit
 
     @override
     def problem_params(self) -> dict[str, Any]:
-        if self.limit_bytes is None or self.size_bytes is None:
-            return {"input": self.input_name}
-        return {"input": self.input_name, "limit": self.limit_bytes, "size": self.size_bytes}
+        return {"input": self.input_name, "limit": self.limit, "size": self.size, "unit": self.unit}

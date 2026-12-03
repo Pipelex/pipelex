@@ -128,7 +128,9 @@ class TestTableReadGenerate:
 
         wire = exc_info.value.to_problem(view=ProblemView.CALLER).to_wire()
         assert wire.get("code") == CoreCode.INPUT_TOO_LARGE
-        assert wire.get("params") == {"input": "budget"}, wire
+        # The header row and both data rows, times two columns.
+        assert wire.get("params") == {"input": "budget", "limit": 4, "size": 6, "unit": "cells"}, wire
+        assert wire.get("detail") == "The input 'budget' reaches 6 cells, past the limit of 4 cells."
 
     async def test_a_pdf_is_refused_as_an_unsupported_file_type_naming_the_input(self, mocker: MockerFixture) -> None:
         key = f"{STORAGE_SCOPE}/assets/budget.pdf"

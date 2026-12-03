@@ -180,8 +180,8 @@ class TestGotenbergConverter:
         assert problem.params is not None
         # The converter's own limit is not known, and the runtime's was checked before sending: no limit is invented.
         assert exc_info.value.limit is None
-        assert problem.params.as_wire() == {"input": "budget", "size": len(SOURCE_BYTES)}
-        assert problem.detail == f"The input 'budget' reaches {len(SOURCE_BYTES)}, past what the step that reads it accepts."
+        assert problem.params.as_wire() == {"input": "budget", "size": len(SOURCE_BYTES), "unit": "bytes"}
+        assert problem.detail == f"The input 'budget' reaches {len(SOURCE_BYTES)} bytes, past what the step that reads it accepts."
 
     async def test_a_503_is_the_conversion_out_of_time_and_final(self, mocker: MockerFixture) -> None:
         _patch_elapsed(mocker=mocker, elapsed=124.0)

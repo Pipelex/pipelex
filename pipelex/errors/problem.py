@@ -361,11 +361,16 @@ _GENERIC_STEP_SENTENCES: dict[StepKind, str] = {
 
 
 class _CodeSentences(NamedTuple):
-    """The templates of a code's sentences: its ``detail``, its actor's step and any other reader's step."""
+    """The templates of a code's sentences: its ``detail``, its actor's step and any other reader's step.
+
+    ``excused`` names the further parameters whose absence, beside the ones these sentences are keyed by, is no raise
+    site's fault either, because the parameters withheld leave nothing for them to qualify.
+    """
 
     detail: str
     actor_step_detail: str
     other_step_detail: str
+    excused: frozenset[str] = frozenset()
 
 
 # The sentences of a code whose required parameter a runner withholds by rule, keyed by the code and the parameters it
@@ -377,19 +382,33 @@ class _CodeSentences(NamedTuple):
 # raise site is at fault for a parameter withheld by rule, so its absence is not logged (`missing_required_params`); any
 # other parameter the code requires still is.
 #
-# `input.too_large` requires `limit` and `size`, two integers its sentence reads as a size and its bound. A raise site
-# that knows no bound, such as a converter refusing a body under a limit it does not say, withholds `limit`; one whose
-# bound is not a size, such as a conversion that ran out of time, where both are seconds, withholds both, and its
-# sentences say the input was too large or too slow to process. The entry withholding both comes first, since one
-# withholding `limit` alone matches it too.
+# `input.too_large` requires `limit` and `size`, two integers counted in its `unit`, one of `bytes`, `cells` and
+# `seconds`. A raise site that knows no bound, such as a converter refusing a body under a limit it does not say,
+# withholds `limit`; one whose bound is no size of the input, such as a conversion that ran out of time, withholds
+# `limit` and `size`, and then `unit` qualifies nothing, so its absence is excused too, and its sentences say the input
+# was too large or too slow to process. A raise site whose count is in none of the registry's units withholds `unit`
+# alone, or with `limit`, and its sentences name the count without a unit: a `PipeBatch` refused for the width of its
+# list counts the list's items (`pipelex.pipe_controllers.exceptions`). An entry is picked when none of the parameters
+# it withholds is given, so an entry withholding more comes before one withholding a part of the same parameters.
 _WITHHELD_PARAM_SENTENCES: dict[tuple[str, frozenset[str]], _CodeSentences] = {
     ("input.too_large", frozenset({"limit", "size"})): _CodeSentences(
         detail="The input '{input}' is too large for the step that reads it, in size or in the time it takes to process.",
         actor_step_detail="Make the input '{input}' smaller or simpler, then send the request again.",
         other_step_detail="Pass this to the caller, who must make the input '{input}' smaller or simpler.",
+        excused=frozenset({"unit"}),
+    ),
+    ("input.too_large", frozenset({"limit", "unit"})): _CodeSentences(
+        detail="The input '{input}' reaches {size}, past what the step that reads it accepts.",
+        actor_step_detail="Make the input '{input}' smaller, then send the request again.",
+        other_step_detail="Pass this to the caller, who must make the input '{input}' smaller.",
+    ),
+    ("input.too_large", frozenset({"unit"})): _CodeSentences(
+        detail="The input '{input}' reaches {size}, past the limit of {limit}.",
+        actor_step_detail="Make the input '{input}' smaller than {limit}, then send the request again.",
+        other_step_detail="Pass this to the caller, who must make the input '{input}' smaller than {limit}.",
     ),
     ("input.too_large", frozenset({"limit"})): _CodeSentences(
-        detail="The input '{input}' reaches {size}, past what the step that reads it accepts.",
+        detail="The input '{input}' reaches {size} {unit}, past what the step that reads it accepts.",
         actor_step_detail="Make the input '{input}' smaller, then send the request again.",
         other_step_detail="Pass this to the caller, who must make the input '{input}' smaller.",
     ),
@@ -609,9 +628,9 @@ def missing_required_params(*, code: ErrorCode, params: Mapping[str, Any]) -> li
         The names of the required parameters ``params`` lacks, sorted; empty when it gives them all.
     """
     missing = error_code_spec(code).required_params - params.keys()
-    for withheld_code, withheld in _WITHHELD_PARAM_SENTENCES:
+    for (withheld_code, withheld), sentences in _WITHHELD_PARAM_SENTENCES.items():
         if withheld_code == code and withheld <= missing:
-            missing -= withheld
+            missing -= withheld | sentences.excused
     return sorted(missing)
 
 

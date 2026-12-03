@@ -2,7 +2,7 @@ from enum import StrEnum
 from typing import Any
 
 from mthds.protocol.problem.models import ProblemLocation
-from mthds.protocol.problem.registry import CoreCode
+from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
 from typing_extensions import override
 
 from pipelex.base_exceptions import SecurityError
@@ -147,7 +147,7 @@ class UriTextTooLargeError(ToolError):
 
     @override
     def problem_params(self) -> dict[str, Any]:
-        return {"input": self.input_name, "limit": self.limit, "size": self.size}
+        return {"input": self.input_name, "limit": self.limit, "size": self.size, "unit": InputTooLargeUnit.BYTES}
 
     @override
     def problem_location(self) -> ProblemLocation | None:
@@ -177,7 +177,7 @@ class UriContentTooLargeError(ToolError):
 
     @override
     def problem_params(self) -> dict[str, Any]:
-        return {"input": self.input_name, "limit": self.limit, "size": self.size}
+        return {"input": self.input_name, "limit": self.limit, "size": self.size, "unit": InputTooLargeUnit.BYTES}
 
     @override
     def problem_location(self) -> ProblemLocation | None:

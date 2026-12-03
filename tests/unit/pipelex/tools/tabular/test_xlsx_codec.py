@@ -4,7 +4,7 @@ import zipfile
 from datetime import datetime
 
 import pytest
-from mthds.protocol.problem.registry import CoreCode
+from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
 
 from pipelex.config import TABLE_READING_FALLBACK
 from pipelex.tools.tabular.exceptions import CsvReadError, TableSelectionError, TableTooLargeError
@@ -160,8 +160,8 @@ class TestXlsxCodec:
 
         assert time.monotonic() - started_at < 2
         assert exc_info.value.error_code == CoreCode.INPUT_TOO_LARGE
-        # A count of cells is no size in bytes, so the problem withholds both numbers.
-        assert exc_info.value.problem_params() == {"input": None}
+        # The region is refused for its cells, counted as its header and data rows times its columns.
+        assert exc_info.value.problem_params() == {"input": None, "limit": 2_000_000, "size": 2_097_152, "unit": InputTooLargeUnit.CELLS}
 
     def test_a_table_declaring_rows_past_its_sheet_reads_them_without_touching_the_sheet(self) -> None:
         """The declared rows past the sheet are empty data rows, made without creating a cell for each."""
@@ -220,7 +220,7 @@ class TestXlsxCodec:
         with pytest.raises(TableTooLargeError, match=r"once decompressed, more than the") as exc_info:
             read_xlsx_raw_table(binding=TableBinding.STEP, raw_bytes=raw_bytes, table_selector=TableSelector(), limits=limits, subject=SUBJECT)
 
-        assert exc_info.value.problem_params() == {"input": None, "limit": declared_size - 1, "size": declared_size}
+        assert exc_info.value.problem_params() == {"input": None, "limit": declared_size - 1, "size": declared_size, "unit": InputTooLargeUnit.BYTES}
 
     @pytest.mark.parametrize(
         "part_name",
