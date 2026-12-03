@@ -251,7 +251,7 @@ class _ConversionJob:
                 match beside_state.lookup:
                     case _KeptLookup.KEPT:
                         try:
-                            return await self._kept_readable_audio(key=beside_key, target=target, kept_state=beside_state)
+                            return await self._kept_readable_audio(key=beside_key, target=target, kept_state=beside_state, source_bytes=None)
                         except (AudioUnreadableByConverterError, AudioTooLargeToConvertError) as exc:
                             # Not a conversion the step can read, and it cannot be replaced: the run keeps its own, as below.
                             log.warning(
@@ -279,7 +279,7 @@ class _ConversionJob:
         match scoped_state.lookup:
             case _KeptLookup.KEPT:
                 try:
-                    return await self._kept_readable_audio(key=scoped_key, target=target, kept_state=scoped_state)
+                    return await self._kept_readable_audio(key=scoped_key, target=target, kept_state=scoped_state, source_bytes=source_bytes)
                 except (AudioUnreadableByConverterError, AudioTooLargeToConvertError) as exc:
                     # Only the runtime writes the run's own key, and it cannot be replaced: a fault of the storage, not
                     # of the input, whose recording is not to be called damaged.
@@ -358,28 +358,37 @@ class _ConversionJob:
             duration_seconds=_duration_of(raw_value=metadata.get(AUDIO_METADATA_DURATION_SECONDS)),
         )
 
-    async def _kept_readable_audio(self, *, key: str, target: AudioTarget, kept_state: _KeptAudioState) -> ReadableAudio:
+    async def _kept_readable_audio(self, *, key: str, target: AudioTarget, kept_state: _KeptAudioState, source_bytes: bytes | None) -> ReadableAudio:
         """The conversion kept at `key`, its length measured again when its metadata does not say it.
 
-        The measurement names no input: a kept object the converter cannot decode is the storage's, not the caller's.
+        The kept object is measured when it is within the converter's size, and the measurement names no input: a kept
+        object the converter cannot decode is the storage's, not the caller's. A kept object past that size, which a
+        lossless conversion of a recording within it can be, is never read: its length is its source's, measured on
+        `source_bytes`, or on the source loaded now when they are None.
 
         Raises:
             AudioUnreadableByConverterError: The converter cannot decode the kept object, which the caller treats as not
-                this conversion.
-            AudioTooLargeToConvertError: The kept object is past the converter's size, or its decoding ran out of time,
-                which the caller treats the same way.
+                this conversion, or the source it measures instead.
+            AudioTooLargeToConvertError: The decoding of the kept object ran out of time, which the caller treats the same
+                way, or the source it measures instead is past the converter's size.
         """
         uri = _storage_uri(key=key)
         duration_seconds = kept_state.duration_seconds
         if duration_seconds is None:
             # Read under the converter's size, so an object of any size at the key is never read whole into memory.
             capped = await self._storage_provider.load_with_metadata_capped(uri, max_bytes=self._max_source_bytes)
-            if capped.stored is None:
-                msg = f"The object kept at a recording's conversion key is past the converter's limit of {self._max_source_bytes} bytes."
-                raise AudioTooLargeToConvertError(
-                    msg, format_key=target.target_format, limit_kind=ConversionLimitKind.BYTES, limit=self._max_source_bytes, size=capped.size
+            if capped.stored is not None:
+                measured = await self._converter.measure_audio(data=capped.stored.data, source_format=target.target_format)
+            else:
+                # Past the converter's size, as a lossless conversion can be while its source is within it: a conversion
+                # keeps its source's length, so the source is measured instead.
+                log.info(
+                    "A kept conversion is too large to measure, so its source is measured",
+                    fields={"input_path": self._input_name, "target": target.label, "kept_size": capped.size},
                 )
-            measured = await self._converter.measure_audio(data=capped.stored.data, source_format=target.target_format)
+                if source_bytes is None:
+                    source_bytes = await self._load_source()
+                measured = await self._measure(data=source_bytes, data_format=self._source_format)
             duration_seconds = measured.duration_seconds
         return ReadableAudio(
             audio=await self._converted_audio_content(uri=uri, target=target, duration_seconds=duration_seconds),
@@ -419,7 +428,7 @@ class _ConversionJob:
             match winner_state.lookup:
                 case _KeptLookup.KEPT:
                     try:
-                        return await self._kept_readable_audio(key=key, target=target, kept_state=winner_state)
+                        return await self._kept_readable_audio(key=key, target=target, kept_state=winner_state, source_bytes=source_bytes)
                     except (AudioUnreadableByConverterError, AudioTooLargeToConvertError) as exc:
                         raise KeptAudioConflictError(msg) from exc
                 case _KeptLookup.FOREIGN | _KeptLookup.ABSENT:

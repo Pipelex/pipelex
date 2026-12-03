@@ -427,19 +427,35 @@ class TestAudioConversionGenerate:
         assert (raised.value.limit, raised.value.size) == (10, len(SOURCE_BYTES))
         assert converter.conversions == []
 
-    async def test_a_kept_object_past_the_limit_is_set_aside_without_being_read_whole(self, mocker: MockerFixture):
-        """A provider keeping no metadata holds an object past the converter's size at the key: never measured, not this conversion."""
-        converter = _StubConverter()
+    async def test_a_kept_conversion_past_the_limit_beside_the_recording_takes_its_source_s_length(self, mocker: MockerFixture):
+        """A provider keeping no metadata holds a lossless conversion past the converter's size: never read, measured on its source."""
+        converter = _StubConverter(duration_seconds=1800.0)
         storage = _wire(mocker=mocker, converter=converter, max_source_bytes=len(SOURCE_BYTES))
         _keep_no_metadata(mocker=mocker)
+        load_spy = mocker.spy(InMemoryStorageProvider, "_load_with_metadata")
         await storage.store(data=SOURCE_BYTES, key=SOURCE_KEY)
         await storage.store(data=b"x" * (len(SOURCE_BYTES) + 1), key=BESIDE_KEY)
 
         readable_audio = await _convert(assignment=_assignment(), storage=storage)
 
-        assert converter.measurements == []
-        assert converter.conversions == [("m4a", "ogg-1ch-16000hz-16k")]
-        assert readable_audio.origin == AudioOrigin.MADE
+        assert converter.measurements == ["m4a"]
+        assert converter.conversions == []
+        assert (readable_audio.origin, readable_audio.audio.duration_seconds) == (AudioOrigin.KEPT, 1800.0)
+        assert readable_audio.audio.url == f"pipelex-storage://{BESIDE_KEY}"
+        assert all(call.args[1] != BESIDE_KEY for call in load_spy.call_args_list)
+
+    async def test_a_conversion_kept_under_the_run_past_the_limit_takes_its_source_s_length(self, mocker: MockerFixture):
+        """The run's own key holds a conversion larger than the converter's size: reused, never a fault of the storage."""
+        converter = _StubConverter(duration_seconds=1800.0)
+        storage = _wire(mocker=mocker, converter=converter, max_source_bytes=len(SOURCE_BYTES))
+        _keep_no_metadata(mocker=mocker)
+        await storage.store(data=b"x" * (len(SOURCE_BYTES) + 1), key=SCOPED_KEY)
+
+        readable_audio = await _convert(assignment=_assignment(audio=AudioContent(url=DATA_URL, mime_type="audio/mp4")), storage=storage)
+
+        assert converter.measurements == ["m4a"]
+        assert converter.conversions == []
+        assert (readable_audio.origin, readable_audio.audio.duration_seconds) == (AudioOrigin.KEPT, 1800.0)
         assert readable_audio.audio.url == f"pipelex-storage://{SCOPED_KEY}"
 
     async def test_a_kept_conversion_beside_the_recording_that_does_not_decode_sends_it_under_the_run(self, mocker: MockerFixture):
