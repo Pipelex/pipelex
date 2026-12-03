@@ -120,3 +120,18 @@ class TestAudioTemplateRefusal:
         bundle_path = _write_bundle(directory=tmp_path, content=_bundle(inputs=inputs, prompt=prompt))
 
         await validate_bundle(mthds_file_path=bundle_path, library_dirs=[tmp_path])
+
+    @pytest.mark.parametrize(
+        ("inputs", "prompt"),
+        [
+            ('{ payload = "Anything" }', "Summarize {{ payload['title'] }}"),
+            ('{ payloads = "Anything[]" }', "{% for item in payloads %}{{ item.title }}{% endfor %}"),
+            ('{ payloads = "Anything[]" }', "Summarize {{ payloads[0].title }}"),
+        ],
+        ids=["constant-subscript", "loop-variable", "constant-index"],
+    )
+    async def test_a_field_read_from_an_anything_input_loads(self, tmp_path: Path, inputs: str, prompt: str) -> None:
+        """An Anything input has no structure class, so a field read from it reaches no Audio and the method loads."""
+        bundle_path = _write_bundle(directory=tmp_path, content=_bundle(inputs=inputs, prompt=prompt))
+
+        await validate_bundle(mthds_file_path=bundle_path, library_dirs=[tmp_path])

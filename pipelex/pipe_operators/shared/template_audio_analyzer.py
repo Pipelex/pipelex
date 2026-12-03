@@ -156,6 +156,9 @@ def _path_reaches_audio(*, segments: tuple[str, ...], root_concept: Concept) -> 
             wanted_concept=get_native_concept(NativeConceptCode.AUDIO),
             strict=True,
         )
+    if not root_concept.declares_a_structure_class:
+        # A concept with no structure class, such as Anything, has no fields to follow: a field read from it is no Audio.
+        return False
     annotation: Any = concept_library.get_structure_class(concept=root_concept)
     for field_name in field_names:
         model_class = _model_class_of(annotation=annotation)
