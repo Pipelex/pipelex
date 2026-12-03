@@ -231,7 +231,7 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
             case InferenceOutputType.TEXT | InferenceOutputType.OBJECT:
                 pass
             case InferenceOutputType.IMAGE | InferenceOutputType.PAGES | InferenceOutputType.AUDIO:
-                msg = "Image output type is not supported for LLM span"
+                msg = f"{output_type} output type is not supported for LLM span"
                 raise NotImplementedError(msg)
 
         request_attributes: dict[str, OTelAttributeValue] = {GenAISpanAttr.REQUEST_TEMPERATURE: job_params.temperature}
