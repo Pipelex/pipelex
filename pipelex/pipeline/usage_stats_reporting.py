@@ -212,11 +212,14 @@ def _contents_of(*, content: StuffContent) -> Iterator[StuffContent]:
 
 
 def _nested_contents_of(*, value: Any) -> Iterator[StuffContent]:
-    """The contents a structure's field holds: the field itself when it is one, or the items of a plain list of them."""
+    """The contents a structure's field holds: the field itself when it is one, or the items of a plain list or dict of them."""
     if isinstance(value, StuffContent):
         yield from _contents_of(content=value)
     elif isinstance(value, list):
         for item in cast("list[Any]", value):
+            yield from _nested_contents_of(value=item)
+    elif isinstance(value, dict):
+        for item in cast("dict[Any, Any]", value).values():
             yield from _nested_contents_of(value=item)
 
 

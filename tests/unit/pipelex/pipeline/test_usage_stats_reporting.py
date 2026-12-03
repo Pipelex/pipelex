@@ -138,10 +138,11 @@ def _answered_refusal(*, status: int, body: str) -> ApiResponseError:
 
 
 class _BoardMeeting(StructuredContent):
-    """A structured input holding a recording in a field and documents in a plain list."""
+    """A structured input holding a recording in a field, documents in a plain list and photos in a plain dict."""
 
     recording: AudioContent
     papers: list[DocumentContent]
+    photos: dict[str, ImageContent]
 
 
 class TestUsageStatsReporting:
@@ -283,13 +284,15 @@ class TestUsageStatsReporting:
         assert input_kinds_of(working_memory=None) == RunInputKinds()
 
     def test_a_file_in_a_structure_s_fields_counts_as_an_input_of_its_kind(self, mocker: MockerFixture) -> None:
-        """A recording in a structure's field and a document in a plain list of its fields count as audio and document inputs."""
+        """A recording in a structure's field, a document in a plain list and a photo in a plain dict count as inputs of their kind."""
         meeting = _BoardMeeting(
-            recording=AudioContent(url="pipelex-storage://scope/meeting.wav"), papers=[DocumentContent(url="pipelex-storage://scope/agenda.pdf")]
+            recording=AudioContent(url="pipelex-storage://scope/meeting.wav"),
+            papers=[DocumentContent(url="pipelex-storage://scope/agenda.pdf")],
+            photos={"quay": ImageContent(url="pipelex-storage://scope/quay.png")},
         )
         working_memory = mocker.MagicMock()
         working_memory.root = {"meeting": mocker.MagicMock(content=meeting)}
-        assert input_kinds_of(working_memory=working_memory) == RunInputKinds(has_image=False, has_document=True, has_audio=True)
+        assert input_kinds_of(working_memory=working_memory) == RunInputKinds(has_image=True, has_document=True, has_audio=True)
 
     def test_usage_unknown_sends_no_counts_and_no_model_used(self, mocker: MockerFixture) -> None:
         """With tracing or usage events off, the run says its usage is unknown and nothing else."""
