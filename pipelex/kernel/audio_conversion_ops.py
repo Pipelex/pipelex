@@ -9,7 +9,14 @@ the checks that refuse before it runs, so a recording a check accepts is one the
 
 **The length.** A recording that passes through the converter carries its length, measured by decoding it, so the
 transcription model's length limit applies to it; and a recording the model reads as it is, whose length it does not
-state, is measured when the model limits the length, so the limit applies to every recording the seam sees.
+state, is measured when the model limits the length, so the limit applies to every recording the seam sees. A recording
+the measurement cannot take, past the conversion's size or one the converter cannot decode, goes to the model as it is,
+of unknown length, as it would with no converter.
+
+**Speech the converter refuses.** The speech a model wrote is no caller's input: speech the converter cannot read is the
+provider's answer the runtime cannot use, `provider.response_invalid`, naming the speech model's provider, and speech
+too large or too slow to convert is `runtime.unexpected`. Speech whose format the runtime cannot tell is delivered as it
+is, with a warning, since a converter cannot read a recording of unknown format.
 
 **Where it runs.** Finding, making or measuring reads and writes storage and calls the converter, so it is a leaf of the
 content generator (`ContentGeneratorProtocol.make_readable_audio`): inline in a direct run, dispatched as a leaf
@@ -34,6 +41,7 @@ from pipelex.runtime_hub import get_content_generator, get_optional_audio_conver
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.system.trace_context import TraceContext
 from pipelex.tools.audio_conversion.audio_converter_protocol import AudioTarget, is_convertible_audio_format_key
+from pipelex.tools.audio_conversion.exceptions import SpeechUnconvertibleError
 from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose, ReadableAudio
 from pipelex.tools.misc.audio_file_types import audio_format_key
 
@@ -134,16 +142,25 @@ async def delivered_speech(
     *,
     speech: AudioContent,
     asked_format: SpeechOutputFormat | None,
+    speech_provider: str,
     job_metadata: JobMetadata,
     cogt_run_params: CogtRunParams,
 ) -> AudioContent:
     """The speech a step delivers: its model's, converted into the format the step asks for when the model wrote another.
 
-    The model's own when the step asks for no format, the model wrote the one asked, the runtime has no converter, or
-    the run is dry.
+    The model's own when the step asks for no format, the model wrote the one asked, the runtime has no converter, the
+    run is dry, or the format the model wrote is unknown, which a converter cannot read.
+
+    Args:
+        speech: The speech the model wrote.
+        asked_format: The format the step asks for, None when it asks for none.
+        speech_provider: The provider of the model that wrote the speech, which a refusal of its speech names.
+        job_metadata: The step's job metadata.
+        cogt_run_params: The step's run parameters.
 
     Raises:
-        AudioConversionError: The conversion refused the speech.
+        SpeechUnconvertibleError: The converter could not read the speech, `provider.response_invalid`, or it is past the
+            converter's size or ran out of time, `runtime.unexpected`.
         AudioConverterUnavailableError: The converter is busy or unreachable.
     """
     with job_metadata.log_context():
@@ -153,15 +170,25 @@ async def delivered_speech(
         written_format = audio_format_key(mime_type=speech.mime_type)
         if written_format == target_format:
             return speech
-        readable_audio = await read_audio(
-            audio=speech,
-            source_format=written_format,
-            target=AudioTarget.for_speech(target_format=target_format),
-            purpose=AudioConversionPurpose.SPEECH_OUTPUT,
-            input_name=None,
-            job_metadata=job_metadata,
-            cogt_run_params=cogt_run_params,
-        )
+        if written_format is None:
+            log.warning(
+                "Speech of an unknown format is delivered as its model wrote it",
+                fields={"pipe_code": job_metadata.pipe_code, "mime_type": speech.mime_type, "asked_format": asked_format},
+            )
+            return speech
+        try:
+            readable_audio = await read_audio(
+                audio=speech,
+                source_format=written_format,
+                target=AudioTarget.for_speech(target_format=target_format),
+                purpose=AudioConversionPurpose.SPEECH_OUTPUT,
+                input_name=None,
+                job_metadata=job_metadata,
+                cogt_run_params=cogt_run_params,
+            )
+        except SpeechUnconvertibleError as exc:
+            exc.with_provider(provider=speech_provider)
+            raise
         return readable_audio.audio
 
 

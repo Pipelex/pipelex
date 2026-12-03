@@ -388,6 +388,7 @@ SpeechGenModelMissingError | model.unspecified
 SpeechGenModelNotFoundError | model.unavailable
 SpeechTextEmptyError | pipe.prompt_empty
 SpeechTextTooLongError | pipe.prompt_too_long
+SpeechUnconvertibleError | one of provider.response_invalid, runtime.unexpected
 SsrfBlockedError | one of security.input_url_refused, security.method_url_refused, security.provider_url_refused
 StorageChecksumMismatchError | runtime.unexpected
 StorageConfigError | pipelex.config.invalid

@@ -4,14 +4,16 @@ The conversion adds no code to the MTHDS registry, as the Office conversion adds
 not read is ``input.file_unreadable``, one too large, or too slow to convert, ``input.too_large``, a converter busy or
 unreachable ``runtime.unavailable``, and a backend named but unusable ``runtime.misconfigured``. The converter does not
 know which input the recording came from; the step that converts names it with :meth:`AudioConversionError.with_input`.
+Speech a model wrote is no input, so its conversion's refusals blame none: :class:`SpeechUnconvertibleError` is the
+provider's answer that could not be used, or the runtime's own limit.
 """
 
 from typing import Any, ClassVar, Self
 
-from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
+from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit, ProviderResponseInvalidDefect
 from typing_extensions import override
 
-from pipelex.errors.error_code_declaration import ABSTRACT_ERROR, ErrorCodeDeclaration
+from pipelex.errors.error_code_declaration import ABSTRACT_ERROR, ErrorCodeDeclaration, ErrorCodeSet
 from pipelex.errors.problem import ProblemLocation, make_location
 from pipelex.system.exceptions import ToolError
 from pipelex.tools.document_conversion.exceptions import CONVERSION_FAILED_REASON, ConversionLimitKind
@@ -85,6 +87,39 @@ class AudioTooLargeToConvertError(AudioConversionError):
                 return {"input": self.input_name, "limit": self.limit, "size": self.size, "unit": InputTooLargeUnit.BYTES}
             case ConversionLimitKind.SECONDS:
                 return {"input": self.input_name}
+
+
+class SpeechUnconvertibleError(ToolError):
+    """The speech a model wrote could not be converted into the format its step delivers.
+
+    The speech is the model's answer, not a caller's input, so no input is blamed. Speech the converter cannot read is
+    ``provider.response_invalid`` (the default): the speech model answered something the runtime cannot use. Speech past
+    the converter's size, or too slow to convert, is ``runtime.unexpected``, which its raise site chooses: the runtime's
+    own limits refused what its model answered. The leaf that converts does not know the speech model's provider; the
+    step that delivers the speech names it with :meth:`with_provider`.
+    """
+
+    error_code = ErrorCodeSet(default=CoreCode.PROVIDER_RESPONSE_INVALID, others=(CoreCode.RUNTIME_UNEXPECTED,))
+
+    def __init__(self, message: str, *, format_key: str | None):
+        super().__init__(message)
+        # The format the model wrote the speech in, such as `wav`, None when it is unknown.
+        self.format_key = format_key
+        # The provider of the model that wrote the speech, which the step that delivers it gives.
+        self.provider: str | None = None
+
+    def with_provider(self, *, provider: str) -> Self:
+        """Name, where it is caught, the provider of the model whose speech could not be converted.
+
+        Returns:
+            This error, so that the catch site can re-raise it.
+        """
+        self.provider = provider
+        return self
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"provider": self.provider, "defect": ProviderResponseInvalidDefect.MALFORMED}
 
 
 class AudioConverterUnavailableError(ToolError):

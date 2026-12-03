@@ -212,7 +212,12 @@ async def run_speech_gen(
         )
         audio_content = await get_content_generator().make_speech_audio(speech_gen_assignment)
         audio_content = await delivered_speech(
-            speech=audio_content, asked_format=job_params.output_format, job_metadata=job_metadata, cogt_run_params=cogt_run_params
+            speech=audio_content,
+            asked_format=job_params.output_format,
+            # The backend that serves the model, or the model's handle when this boot does not serve it.
+            speech_provider=inference_model.backend_name if inference_model is not None else speech_gen_setting.model,
+            job_metadata=job_metadata,
+            cogt_run_params=cogt_run_params,
         )
         content = output_class.model_validate(audio_content.smart_dump())
         return SpeechGenStepResult(

@@ -8,19 +8,29 @@ written to storage here and only its URI goes back, so no recording's bytes cros
 **What it does, by the assignment** (`pipelex.tools.audio_conversion.readable_audio` says where a conversion is kept):
 
 - **No target: a measurement.** The recording is read and its length measured by the converter, which decodes it; the
-  original goes back with its `duration_seconds` set, so a transcription model's length limit applies to it.
+  original goes back with its `duration_seconds` set, so a transcription model's length limit applies to it. A
+  recording the measurement cannot take, past `max_source_bytes` or one the converter cannot decode, goes back as it
+  is, of unknown length, with a warning: the model reads it as it would with no converter, and its provider answers
+  for it.
 - **A target, for a model: a conversion kept.** An object at the conversion's key whose metadata names the same target
   is reused, whatever its converter's version; one a provider keeping no metadata holds is reused too, its length
-  measured again. Otherwise the recording is read and converted, and the conversion written create-only with its
-  version, its target and its length. A source in storage whose key beside it holds another object has its conversion
-  kept under the run's storage scope instead, as a source outside storage does; the run's own key holding another
-  object fails the step as a fault of the storage, `runtime.unexpected`, since only the runtime writes there.
+  measured again. A kept object whose length must be measured and that the converter cannot decode is not this
+  conversion: beside a source in storage, the run then keeps its own under its storage scope, and under the run's own
+  key, or won by a concurrent writer, it fails the step as a fault of the storage. Otherwise the recording is read and
+  converted, and the conversion written create-only with its version, its target and its length. A source in storage
+  whose key beside it holds another object has its conversion kept under the run's storage scope instead, as a source
+  outside storage does; the run's own key holding another object fails the step as a fault of the storage,
+  `runtime.unexpected`, since only the runtime writes there.
 - **A target, for speech: the step's output.** The model's speech is converted into the format the step asks for and
-  stored as a generated file, which the step delivers with the text it speaks.
+  stored as a generated file, which the step delivers with the text it speaks. Speech the converter cannot read is the
+  model's answer the runtime cannot use, `provider.response_invalid`, and speech too large or too slow to convert is
+  `runtime.unexpected`: neither blames an input.
 
-A source in storage is sized first, and one past `max_source_bytes` fails as too large without being read; a source at
-a URL is fetched under the same limit, or the fetch's own cap when it is smaller; a local path or a data URL is read, and
-the converter refuses it past its own size. Every refusal names the input the recording came from. Nothing is retried
+The source is read under `max_source_bytes` by the conversions' shared reader (`pipelex.tools.uri.conversion_source`): a
+source in storage is sized first, and one past it fails as too large without being read; a source at a URL is fetched
+under the same limit, or the fetch's own cap when it is smaller; a local path or a data URL is refused by its size
+before it is read. A converter that answers a recording in another target than the one asked fails the step as a fault
+of the converter, `runtime.unexpected`. Every refusal of a recording names the input it came from. Nothing is retried
 here: the backend retries what its converter's answers say is worth a retry, and a busy converter is
 `runtime.unavailable`, which the orchestrator may retry as it retries that code.
 """
@@ -31,6 +41,9 @@ import time
 from enum import StrEnum
 from typing import NamedTuple
 
+from mthds.protocol.problem.registry import CoreCode
+
+from pipelex import log
 from pipelex.cogt.content_generation.assignment_models import AudioConversionAssignment
 from pipelex.cogt.content_generation.generated_content_factory import GeneratedContentFactory
 from pipelex.cogt.content_generation.read_authorization import authorize_assignment_reads
@@ -48,9 +61,12 @@ from pipelex.tools.audio_conversion.audio_converter_protocol import (
 )
 from pipelex.tools.audio_conversion.exceptions import (
     AudioConversionError,
+    AudioConverterAnswerError,
     AudioConverterMisconfiguredError,
     AudioTooLargeToConvertError,
+    AudioUnreadableByConverterError,
     KeptAudioConflictError,
+    SpeechUnconvertibleError,
 )
 from pipelex.tools.audio_conversion.readable_audio import (
     AudioConversionPurpose,
@@ -60,13 +76,17 @@ from pipelex.tools.audio_conversion.readable_audio import (
     scoped_converted_audio_key,
 )
 from pipelex.tools.document_conversion.exceptions import ConversionLimitKind
-from pipelex.tools.misc.exceptions import RemoteFileTooLargeError
-from pipelex.tools.misc.file_fetch_utils import fetching_for_input
+from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.storage.exceptions import StorageFileNotFoundError
 from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, StorageProviderAbstract
+from pipelex.tools.uri.conversion_source import ConversionSourceTerms, load_conversion_source
 from pipelex.tools.uri.resolved_uri import ResolvedBase64DataUrl, ResolvedHttpUrl, ResolvedLocalPath, ResolvedPipelexStorage
-from pipelex.tools.uri.uri_bytes import load_bytes_from_any_uri
 from pipelex.tools.uri.uri_resolver import resolve_uri
+
+# How a refusal of the recording words it, and the setting of the conversion's own limit, which its advice names.
+_SOURCE_TERMS = ConversionSourceTerms(
+    subject="recording", conversion="a conversion", max_source_bytes_setting="[runtime.audio_conversion] max_source_bytes"
+)
 
 
 class _KeptLookup(StrEnum):
@@ -100,7 +120,9 @@ async def readable_audio_of_recording(
         AudioTooLargeToConvertError: The recording is past `max_source_bytes` or the converter's size, or ran out of time.
         AudioConverterUnavailableError: The converter is busy or unreachable.
         AudioConverterAnswerError: The converter answered something that is not what it was asked for.
-        KeptAudioConflictError: The run's own key, or the key a concurrent writer won, holds another object.
+        SpeechUnconvertibleError: The model's speech could not be converted into the format its step delivers.
+        KeptAudioConflictError: The run's own key, or the key a concurrent writer won, holds another object, or a kept
+            conversion the converter cannot decode.
         RemoteFileFetchError: The recording could not be fetched.
     """
     authorize_assignment_reads(job_metadata=conversion_assignment.job_metadata, uri_references=conversion_assignment.referenced_uris())
@@ -147,10 +169,29 @@ class _ConversionJob:
         self._input_name = assignment.input_name
 
     async def measured(self) -> ReadableAudio:
-        """The original recording with its length measured."""
-        source_bytes = await self._load_source()
+        """The original recording with its length measured; as it is, of unknown length, when the measurement cannot take it.
+
+        A recording past `max_source_bytes`, or one the converter cannot decode, is what the model would read with no
+        converter: it goes to the model as it is, whose provider answers for it, rather than failing the step here.
+        """
         started_at = time.monotonic()
-        measured = await self._measure(data=source_bytes, data_format=self._source_format)
+        try:
+            source_bytes = await self._load_source()
+            measured = await self._measure(data=source_bytes, data_format=self._source_format)
+        except (AudioTooLargeToConvertError, AudioUnreadableByConverterError) as exc:
+            log.warning(
+                "A recording could not be measured, so the model reads it of unknown length",
+                fields={"input_path": self._input_name, "source_format": self._source_format, **error_fields(exc=exc)},
+            )
+            return ReadableAudio(
+                audio=self._source,
+                origin=AudioOrigin.MEASURED,
+                source_format=self._source_format,
+                target_label=None,
+                converter_name=self._converter.converter_name,
+                converter_version=None,
+                conversion_seconds=time.monotonic() - started_at,
+            )
         return ReadableAudio(
             audio=self._source.model_copy(update={"duration_seconds": measured.duration_seconds}),
             origin=AudioOrigin.MEASURED,
@@ -162,10 +203,22 @@ class _ConversionJob:
         )
 
     async def converted_speech(self, *, target: AudioTarget, generated_content_factory: GeneratedContentFactory) -> ReadableAudio:
-        """The model's speech converted into `target` and stored as the step's output."""
-        source_bytes = await self._load_source()
+        """The model's speech converted into `target` and stored as the step's output.
+
+        Raises:
+            SpeechUnconvertibleError: The converter could not read the speech, `provider.response_invalid`, or it is past
+                the converter's size or ran out of time, `runtime.unexpected`.
+        """
         started_at = time.monotonic()
-        converted = await self._convert(data=source_bytes, target=target)
+        try:
+            source_bytes = await self._load_source()
+            converted = await self._convert(data=source_bytes, target=target)
+        except AudioUnreadableByConverterError as exc:
+            msg = f"The converter could not read the speech its model wrote in the format '{self._source_format}': {exc.message}"
+            raise SpeechUnconvertibleError(msg, format_key=self._source_format) from exc
+        except AudioTooLargeToConvertError as exc:
+            msg = f"The speech its model wrote could not be converted to {target.label} within the converter's limits: {exc.message}"
+            raise SpeechUnconvertibleError(msg, format_key=self._source_format).with_error_code(CoreCode.RUNTIME_UNEXPECTED) from exc
         conversion_seconds = time.monotonic() - started_at
         delivered = await generated_content_factory.make_converted_speech_content(
             storage_scope=self._assignment.job_metadata.run_metadata.storage_scope,
@@ -197,7 +250,15 @@ class _ConversionJob:
                 beside_state = await self._look_up_kept(key=beside_key, target=target)
                 match beside_state.lookup:
                     case _KeptLookup.KEPT:
-                        return await self._kept_readable_audio(key=beside_key, target=target, kept_state=beside_state)
+                        try:
+                            return await self._kept_readable_audio(key=beside_key, target=target, kept_state=beside_state)
+                        except (AudioUnreadableByConverterError, AudioTooLargeToConvertError) as exc:
+                            # Not a conversion the step can read, and it cannot be replaced: the run keeps its own, as below.
+                            log.warning(
+                                "A kept recording does not decode, so the run keeps a conversion of its own",
+                                fields={"input_path": self._input_name, "target": target.label, **error_fields(exc=exc)},
+                            )
+                            source_bytes = await self._load_source()
                     case _KeptLookup.ABSENT:
                         source_bytes = await self._load_source()
                         return await self._convert_and_keep(source_bytes=source_bytes, key=beside_key, target=target)
@@ -217,7 +278,13 @@ class _ConversionJob:
         scoped_state = await self._look_up_kept(key=scoped_key, target=target)
         match scoped_state.lookup:
             case _KeptLookup.KEPT:
-                return await self._kept_readable_audio(key=scoped_key, target=target, kept_state=scoped_state)
+                try:
+                    return await self._kept_readable_audio(key=scoped_key, target=target, kept_state=scoped_state)
+                except (AudioUnreadableByConverterError, AudioTooLargeToConvertError) as exc:
+                    # Only the runtime writes the run's own key, and it cannot be replaced: a fault of the storage, not
+                    # of the input, whose recording is not to be called damaged.
+                    msg = f"The conversion a run keeps for input '{self._input_name}' does not decode, and it cannot be replaced."
+                    raise KeptAudioConflictError(msg) from exc
             case _KeptLookup.FOREIGN:
                 msg = f"The key a run keeps the conversion of input '{self._input_name}' under holds an object that is not that conversion."
                 raise KeptAudioConflictError(msg)
@@ -231,27 +298,14 @@ class _ConversionJob:
             AudioTooLargeToConvertError: The recording is past the limit.
             RemoteFileFetchError: The recording could not be fetched.
         """
-        source_uri = self._source.url
-        match resolve_uri(source_uri):
-            case ResolvedPipelexStorage() as resolved_storage:
-                source_size = await self._storage_provider.load_size(resolved_storage.storage_uri)
-                if source_size > self._max_source_bytes:
-                    msg = f"The recording is {source_size} bytes, past the {self._max_source_bytes} bytes a conversion takes: it was not read."
-                    raise self._too_large(msg=msg, limit=self._max_source_bytes, size=source_size)
-                return await self._storage_provider.load(resolved_storage.storage_uri)
-            case ResolvedHttpUrl():
-                try:
-                    with fetching_for_input(input_name=self._input_name):
-                        return await load_bytes_from_any_uri(source_uri, max_bytes=self._max_source_bytes)
-                except RemoteFileTooLargeError as exc:
-                    msg = (
-                        f"The recording reaches {exc.size} bytes, past the {exc.limit} bytes a fetch for a conversion reads: it was not read in full."
-                    )
-                    raise self._too_large(msg=msg, limit=exc.limit, size=exc.size) from exc
-            case ResolvedLocalPath() | ResolvedBase64DataUrl():
-                # Neither is fetched: a local path is read under the run's read scope, and a data URL arrives inside the
-                # request, which the server bounds. The converter refuses either past its own size.
-                return await load_bytes_from_any_uri(source_uri)
+        return await load_conversion_source(
+            source_uri=self._source.url,
+            storage_provider=self._storage_provider,
+            max_source_bytes=self._max_source_bytes,
+            input_name=self._input_name,
+            terms=_SOURCE_TERMS,
+            too_large=self._too_large,
+        )
 
     def _too_large(self, *, msg: str, limit: int, size: int) -> AudioTooLargeToConvertError:
         too_large = AudioTooLargeToConvertError(msg, format_key=self._source_format, limit_kind=ConversionLimitKind.BYTES, limit=limit, size=size)
@@ -260,12 +314,24 @@ class _ConversionJob:
         return too_large
 
     async def _convert(self, *, data: bytes, target: AudioTarget) -> ConvertedAudio:
+        """The recording converted into `target`, the refusal naming its input.
+
+        Raises:
+            AudioConverterAnswerError: The converter answered a recording converted into another target.
+        """
         try:
-            return await self._converter.convert_audio(data=data, source_format=self._source_format, target=target)
+            converted = await self._converter.convert_audio(data=data, source_format=self._source_format, target=target)
         except AudioConversionError as exc:
             if self._input_name is not None:
                 exc.with_input(input_name=self._input_name)
             raise
+        if converted.target != target:
+            msg = (
+                f"The converter '{converted.converter_name}' answered a recording converted to {converted.target.label}, "
+                f"not the {target.label} it was asked for."
+            )
+            raise AudioConverterAnswerError(msg)
+        return converted
 
     async def _measure(self, *, data: bytes, data_format: str | None) -> MeasuredAudio:
         try:
@@ -293,12 +359,22 @@ class _ConversionJob:
         )
 
     async def _kept_readable_audio(self, *, key: str, target: AudioTarget, kept_state: _KeptAudioState) -> ReadableAudio:
-        """The conversion kept at `key`, its length measured again when its metadata does not say it."""
+        """The conversion kept at `key`, its length measured again when its metadata does not say it.
+
+        The measurement names no input: a kept object the converter cannot decode is the storage's, not the caller's.
+
+        Raises:
+            AudioUnreadableByConverterError: The converter cannot decode the kept object, which the caller treats as not
+                this conversion.
+            AudioTooLargeToConvertError: The kept object is past the converter's size, or its decoding ran out of time,
+                which the caller treats the same way.
+        """
         uri = _storage_uri(key=key)
         duration_seconds = kept_state.duration_seconds
         if duration_seconds is None:
             kept_bytes = await self._storage_provider.load(uri)
-            duration_seconds = (await self._measure(data=kept_bytes, data_format=target.target_format)).duration_seconds
+            measured = await self._converter.measure_audio(data=kept_bytes, source_format=target.target_format)
+            duration_seconds = measured.duration_seconds
         return ReadableAudio(
             audio=await self._converted_audio_content(uri=uri, target=target, duration_seconds=duration_seconds),
             origin=AudioOrigin.KEPT,
@@ -313,7 +389,8 @@ class _ConversionJob:
         """Convert the recording and write the conversion create-only, with its version, its target and its length.
 
         Raises:
-            KeptAudioConflictError: A concurrent writer won the key with an object that is not this conversion.
+            KeptAudioConflictError: A concurrent writer won the key with an object that is not this conversion, or that
+                the converter cannot decode.
         """
         started_at = time.monotonic()
         converted = await self._convert(data=source_bytes, target=target)
@@ -332,11 +409,14 @@ class _ConversionJob:
         if not is_stored:
             # A concurrent writer kept the same conversion since the lookup: the step reads the stored one.
             winner_state = await self._look_up_kept(key=key, target=target)
+            msg = "A concurrent writer won the key of a recording's conversion with an object that is not that conversion."
             match winner_state.lookup:
                 case _KeptLookup.KEPT:
-                    return await self._kept_readable_audio(key=key, target=target, kept_state=winner_state)
+                    try:
+                        return await self._kept_readable_audio(key=key, target=target, kept_state=winner_state)
+                    except (AudioUnreadableByConverterError, AudioTooLargeToConvertError) as exc:
+                        raise KeptAudioConflictError(msg) from exc
                 case _KeptLookup.FOREIGN | _KeptLookup.ABSENT:
-                    msg = "A concurrent writer won the key of a recording's conversion with an object that is not that conversion."
                     raise KeptAudioConflictError(msg)
         return ReadableAudio(
             audio=await self._converted_audio_content(uri=_storage_uri(key=key), target=target, duration_seconds=converted.duration_seconds),
