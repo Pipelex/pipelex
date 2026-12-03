@@ -5,6 +5,7 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field
 
 from pipelex.tools.audio_conversion.audio_converter_protocol import AudioTargetFormat
+from pipelex.tools.misc.audio_file_types import audio_format_key
 
 
 class SpeechOutputFormat(StrEnum):
@@ -35,6 +36,25 @@ class SpeechOutputFormat(StrEnum):
                 return AudioTargetFormat.WAV
             case SpeechOutputFormat.OGG_OPUS:
                 return AudioTargetFormat.OGG
+
+
+def is_speech_delivered_as_written(*, mime_type: str | None, delivered_format: SpeechOutputFormat | None) -> bool:
+    """Whether a step delivers its model's speech as the model wrote it, read from what the model wrote.
+
+    True when the step converts no speech (`delivered_format` None), when the model wrote the format the step delivers,
+    and when the runtime cannot tell the format the model wrote, which no converter reads; otherwise the speech is
+    converted into `delivered_format`, and the model's own is a derived object. The leaf that stores the speech and the
+    step that converts it both decide from this, so the speech a step delivers is always stored as one of its run's
+    generated files.
+
+    Args:
+        mime_type: The media type of the speech the model wrote, None when it states none.
+        delivered_format: The format the step delivers when it converts its model's speech, None when it converts none.
+    """
+    if delivered_format is None:
+        return True
+    written_format = audio_format_key(mime_type=mime_type)
+    return written_format is None or written_format == delivered_format.audio_target_format
 
 
 class GeneratedSpeech(BaseModel):

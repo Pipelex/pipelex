@@ -243,8 +243,9 @@ async def run_speech_gen(
             text=rendered_text,
             job_params=job_params.model_copy(update={"output_format": generation_format}),
             speech_gen_setting=speech_gen_setting,
-            # Speech asked for in another format than the step's is converted, so the model's own is not the output.
-            is_delivered_as_written=generation_format == job_params.output_format,
+            # A step that converts delivers its own format; the leaf reads it against what the model wrote, so speech
+            # the step will convert is kept apart from the run's generated files, which hold what a step delivers.
+            delivered_format=job_params.output_format if is_convertible and not cogt_run_params.run_mode.is_dry else None,
         )
         audio_content = await get_content_generator().make_speech_audio(speech_gen_assignment)
         audio_content = await delivered_speech(

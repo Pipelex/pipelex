@@ -34,7 +34,7 @@ from pipelex import log
 from pipelex.cogt.content_generation.assignment_models import AudioConversionAssignment
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
-from pipelex.cogt.speech_gen.speech_gen_models import SpeechOutputFormat
+from pipelex.cogt.speech_gen.speech_gen_models import SpeechOutputFormat, is_speech_delivered_as_written
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
 from pipelex.runtime_hub import get_content_generator, get_optional_audio_converter
@@ -45,9 +45,11 @@ from pipelex.tools.audio_conversion.exceptions import SpeechUnconvertibleError
 from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose, ReadableAudio
 from pipelex.tools.misc.audio_file_types import audio_format_key
 
-# The order a speech model's own formats are tried in when it does not write the one a step asks for: lossless first,
-# so the one conversion the speech goes through is its only loss.
-_SPEECH_SOURCE_PREFERENCE: tuple[SpeechOutputFormat, ...] = (SpeechOutputFormat.WAV, SpeechOutputFormat.OGG_OPUS, SpeechOutputFormat.MP3)
+# The order a speech model's own formats are tried in when it does not write the one a step asks for: compressed first,
+# WAV last. The speech is read whole under `max_source_bytes` before it is converted, after its model has been paid,
+# and uncompressed speech reaches that limit many times sooner; a step asking for no WAV loses quality to its own
+# lossy format anyway, so a second lossy encoding at speech bitrates costs it little.
+_SPEECH_SOURCE_PREFERENCE: tuple[SpeechOutputFormat, ...] = (SpeechOutputFormat.OGG_OPUS, SpeechOutputFormat.MP3, SpeechOutputFormat.WAV)
 
 
 def can_convert_audio() -> bool:
@@ -75,9 +77,9 @@ def speech_generation_format(
     """The format a speech model is asked to write: the step's own, or, when its model does not write it and the runtime
     converts, the format of the model's that the speech is converted from.
 
-    Its own formats are tried lossless first. A step asking for no format, a model this boot does not serve or whose
-    spec lists no format, and a runtime with no converter all keep the step's format, which the capability check then
-    judges.
+    Its own formats are tried compressed first, WAV last, so long speech stays within what the converter reads. A step
+    asking for no format, a model this boot does not serve or whose spec lists no format, and a runtime with no
+    converter all keep the step's format, which the capability check then judges.
     """
     if asked_format is None or inference_model is None or not is_convertible:
         return asked_format
@@ -166,16 +168,15 @@ async def delivered_speech(
     with job_metadata.log_context():
         if asked_format is None or not can_convert_audio() or cogt_run_params.run_mode.is_dry:
             return speech
-        target_format = asked_format.audio_target_format
         written_format = audio_format_key(mime_type=speech.mime_type)
-        if written_format == target_format:
+        if is_speech_delivered_as_written(mime_type=speech.mime_type, delivered_format=asked_format):
+            if written_format is None:
+                log.warning(
+                    "Speech of an unknown format is delivered as its model wrote it",
+                    fields={"pipe_code": job_metadata.pipe_code, "mime_type": speech.mime_type, "asked_format": asked_format},
+                )
             return speech
-        if written_format is None:
-            log.warning(
-                "Speech of an unknown format is delivered as its model wrote it",
-                fields={"pipe_code": job_metadata.pipe_code, "mime_type": speech.mime_type, "asked_format": asked_format},
-            )
-            return speech
+        target_format = asked_format.audio_target_format
         try:
             readable_audio = await read_audio(
                 audio=speech,

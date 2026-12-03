@@ -19,6 +19,7 @@ from pipelex.cogt.llm.llm_prompt import LLMPrompt
 from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.cogt.search.search_setting import SearchSetting
 from pipelex.cogt.speech_gen.speech_gen_job import SpeechGenJobParams
+from pipelex.cogt.speech_gen.speech_gen_models import SpeechOutputFormat
 from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenSetting
 from pipelex.cogt.transcription.transcription_job import TranscriptionJobParams
 from pipelex.cogt.transcription.transcription_setting import TranscriptionSetting
@@ -418,10 +419,12 @@ class SpeechGenAssignment(BaseModel):
     text: str = Field(min_length=1)
     job_params: SpeechGenJobParams
     speech_gen_setting: SpeechGenSetting
-    # False when the step delivers the speech converted into another format than the one the model is asked for: the
-    # model's own speech is then a derived object, kept under the run's storage scope beside the conversions rather
-    # than among the run's generated files, which hold what a step delivers.
-    is_delivered_as_written: bool = True
+    # The format the step delivers the speech in when it converts its model's speech, None when it converts none (no
+    # converter, a dry run, no format asked). The leaf reads it against the format the model actually wrote, since a
+    # model may not write the one it was asked for: speech the step will convert is a derived object, kept under the
+    # run's storage scope beside the conversions rather than among the run's generated files, which hold what a step
+    # delivers (`is_speech_delivered_as_written`).
+    delivered_format: SpeechOutputFormat | None = Field(default=None, strict=False)
 
     @property
     def speech_gen_handle(self) -> str:

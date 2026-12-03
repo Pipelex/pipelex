@@ -10,7 +10,7 @@ from pipelex.cogt.model_backends.constraints import ValuedConstraint
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.speech_gen.speech_gen_job import SpeechGenJobParams
-from pipelex.cogt.speech_gen.speech_gen_models import SpeechOutputFormat
+from pipelex.cogt.speech_gen.speech_gen_models import SpeechOutputFormat, is_speech_delivered_as_written
 from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenSetting
 from pipelex.cogt.transcription.transcription_job import TranscriptionJobParams
 from pipelex.cogt.transcription.transcription_setting import TranscriptionSetting
@@ -216,11 +216,11 @@ class TestAudioConversionOps:
             readable_audio=_readable(audio=delivered, origin=AudioOrigin.MADE, target_label="mp3-1ch-24000hz-64k"),
         )
 
-        result = await _speak(mocker=mocker, model=_speech_model(outputs=["wav", "ogg_opus"]), output_format=SpeechOutputFormat.MP3)
+        result = await _speak(mocker=mocker, model=_speech_model(outputs=["wav"]), output_format=SpeechOutputFormat.MP3)
 
         speech_gen: SpeechGenAssignment = content_generator.make_speech_audio.call_args.args[0]
         assert speech_gen.job_params.output_format == SpeechOutputFormat.WAV
-        assert speech_gen.is_delivered_as_written is False
+        assert speech_gen.delivered_format == SpeechOutputFormat.MP3
         conversion: AudioConversionAssignment = content_generator.make_readable_audio.call_args.args[0]
         assert conversion.target is not None
         assert (conversion.source_format, conversion.target.label) == ("wav", "mp3-1ch-24000hz-64k")
@@ -272,7 +272,8 @@ class TestAudioConversionOps:
         content_generator.make_readable_audio.assert_not_called()
         assert result.content == spoken
         speech_gen: SpeechGenAssignment = content_generator.make_speech_audio.call_args.args[0]
-        assert speech_gen.is_delivered_as_written is True
+        assert speech_gen.delivered_format == SpeechOutputFormat.MP3
+        assert is_speech_delivered_as_written(mime_type=spoken.mime_type, delivered_format=speech_gen.delivered_format) is True
 
     @pytest.mark.parametrize(
         ("audio_format", "model", "expected_label"),
@@ -295,14 +296,15 @@ class TestAudioConversionOps:
     @pytest.mark.parametrize(
         ("asked_format", "outputs", "is_convertible", "expected"),
         [
-            (SpeechOutputFormat.MP3, ["ogg_opus", "wav"], True, SpeechOutputFormat.WAV),
-            (SpeechOutputFormat.MP3, ["ogg_opus"], True, SpeechOutputFormat.OGG_OPUS),
+            (SpeechOutputFormat.MP3, ["wav", "ogg_opus"], True, SpeechOutputFormat.OGG_OPUS),
+            (SpeechOutputFormat.OGG_OPUS, ["wav", "mp3"], True, SpeechOutputFormat.MP3),
+            (SpeechOutputFormat.MP3, ["wav"], True, SpeechOutputFormat.WAV),
             (SpeechOutputFormat.MP3, ["mp3", "wav"], True, SpeechOutputFormat.MP3),
             (SpeechOutputFormat.MP3, ["wav"], False, SpeechOutputFormat.MP3),
             (SpeechOutputFormat.MP3, [], True, SpeechOutputFormat.MP3),
             (None, ["wav"], True, None),
         ],
-        ids=["lossless-first", "ogg-when-no-wav", "written", "no-converter", "no-formats-listed", "no-format-asked"],
+        ids=["compressed-first", "mp3-before-wav", "wav-when-nothing-else", "written", "no-converter", "no-formats-listed", "no-format-asked"],
     )
     def test_the_format_a_speech_model_is_asked_for(
         self, asked_format: SpeechOutputFormat | None, outputs: list[str], is_convertible: bool, expected: SpeechOutputFormat | None

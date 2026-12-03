@@ -223,7 +223,7 @@ class TestAudioInferenceFamilies:
             text="Hello there.",
             job_params=SpeechGenJobParams(output_format=SpeechOutputFormat.WAV),
             speech_gen_setting=SpeechGenSetting(model=SPEECH_GEN_MODEL),
-            is_delivered_as_written=False,
+            delivered_format=SpeechOutputFormat.MP3,
         )
 
         audio = await content_generator.make_speech_audio(assignment)
