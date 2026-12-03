@@ -252,3 +252,12 @@ prompt      = "Read aloud: $minutes"
         (item,) = raised.value.validation_error_items()
         assert item.pipe_code == "speak_minutes"
         assert "PipeSpeechGen" in item.message
+
+    async def test_a_pipe_llm_producing_a_structure_holding_an_audio_field_loads(self, tmp_path: Path) -> None:
+        """The refusal is of an output that is an Audio, not of a structure that merely holds one among its fields."""
+        content = _bundle(inputs='{ notes = "Text" }', prompt="Name this meeting from its notes: $notes").replace(
+            'output      = "Text"', 'output      = "Meeting"'
+        )
+        bundle_path = _write_bundle(directory=tmp_path, content=content)
+
+        await validate_bundle(mthds_file_path=bundle_path, library_dirs=[tmp_path])

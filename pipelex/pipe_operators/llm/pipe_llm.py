@@ -167,8 +167,11 @@ class PipeLLM(PipeOperator[PipeLLMOutput]):
             ).with_params(declared=self.output.concept.concept_ref, pipe_type=self.type)
 
         # A language model writes text, never a recording: speech is a PipeSpeechGen's, which a PipeLLM may write the text of.
+        # Strict, so a structure that merely holds an optional Audio field is not mistaken for an Audio.
         audio_concept = get_native_concept(native_concept=NativeConceptCode.AUDIO)
-        if not is_dynamic_output and get_concept_library().is_compatible(tested_concept=self.output.concept, wanted_concept=audio_concept):
+        if not is_dynamic_output and get_concept_library().is_compatible(
+            tested_concept=self.output.concept, wanted_concept=audio_concept, strict=True
+        ):
             msg = (
                 f"The output of the PipeLLM '{self.code}' cannot be an Audio: its output concept is '{self.output.concept.concept_ref}'. "
                 "Use a PipeSpeechGen to turn a text into speech. You can use a PipeLLM to write the text it speaks."
