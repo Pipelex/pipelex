@@ -1,8 +1,8 @@
 contract = "pipelex-kernel-docs"
-digest = "sha256:944ac3bab8853a586cc021c849a3dbde140cdaed2b8633897b7c9f38343bc489"
+digest = "sha256:66e8915211d4bb04addc63968ec0d5aaecad65e9e2451db96f30e30ab5c5429d"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-03T06:22:04Z"
-rationale = "clean-pass: merging the runtime's check_deck_speech_voice into the seam's speech conversion; pipelex-kernel.md now lists both and describes both checks"
+reviewed_at = "2026-12-03T06:26:30Z"
+rationale = "clean-pass: merging the runtime's deck-default voice naming fix into the seam; pipelex-kernel.md already describes check_deck_speech_voice"
 
 [trigger_files]
 "pipelex/kernel/__init__.py" = "blob:c4f1b0fe2ccc17db9110733f71b612f4ac1ba4ce"
@@ -29,7 +29,7 @@ rationale = "clean-pass: merging the runtime's check_deck_speech_voice into the 
 "pipelex/kernel/prompt_references.py" = "blob:a4a8c5535c7e51a16ac6c8d1296439b331192a7f"
 "pipelex/kernel/search_ops.py" = "blob:30d2af78f0ef00c4d8b3647f52cc7cb4a01bf236"
 "pipelex/kernel/search_results.py" = "blob:101b70dc96cc5ee1721c9f6b1cb725a5ca78ff70"
-"pipelex/kernel/speech_gen_ops.py" = "blob:502157c59f855ea5df0bfb15a616fecc92cbb6e8"
+"pipelex/kernel/speech_gen_ops.py" = "blob:a453a78f0055ae3ddd842d84f26259851fd6339f"
 "pipelex/kernel/speech_gen_results.py" = "blob:541c702e4c0f77a5a4e48d533463431542781205"
 "pipelex/kernel/stored_value_ops.py" = "blob:9c5ca7b8ae72e9548d9c04de514ee8f2d41f76b2"
 "pipelex/kernel/templating_style_ops.py" = "blob:395473806d600dfc4f124c07f2afebb951fc086b"
