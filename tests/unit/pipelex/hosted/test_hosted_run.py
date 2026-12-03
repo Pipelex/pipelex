@@ -33,15 +33,8 @@ from pipelex.hosted.exceptions import (
     HostedRunOutcomeUnknownError,
     HostedRunPollingError,
 )
-from pipelex.hosted.hosted_run import HostedRunRequest, MainStuffEncoding, answered_main_stuff_encoding, run_hosted
-from tests.unit.pipelex.hosted.cases import (
-    HostedDescriptors,
-    HostedMainOutputs,
-    HostedPipeIoRefusals,
-    HostedPipeIoVerdicts,
-    HostedStoredTexts,
-    HostedVersions,
-)
+from pipelex.hosted.hosted_run import HostedRunRequest, run_hosted
+from tests.unit.pipelex.hosted.cases import HostedDescriptors, HostedPipeIoRefusals, HostedPipeIoVerdicts, HostedStoredTexts, HostedVersions
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -681,40 +674,3 @@ class TestHostedRun:
         """A bundle, a published address or a stored method: one of the three, never none or several."""
         with pytest.raises(ValidationError, match="exactly one"):
             HostedRunRequest.model_validate(source)
-
-    @pytest.mark.parametrize(
-        ("topic", "results", "is_blocking_route", "encoding"),
-        HostedMainOutputs.ENCODINGS,
-        ids=[case[0] for case in HostedMainOutputs.ENCODINGS],
-    )
-    def test_the_main_output_s_encoding_is_read_off_the_answered_results(
-        self, topic: str, results: dict[str, Any], is_blocking_route: bool, encoding: str
-    ) -> None:
-        """Kajson's form only for a durable run's output whose content kajson writes; plain for a `JSON` content, a text,
-        an output holding a stored text's reference, and the blocking route's dump.
-        """
-        answered = RunResults.model_validate(results)
-        assert answered_main_stuff_encoding(results=answered, is_blocking_route=is_blocking_route) == MainStuffEncoding(encoding), topic
-
-    @pytest.mark.asyncio
-    async def test_a_followed_run_s_outcome_names_its_main_output_s_encoding(self, mocker: MockerFixture) -> None:
-        """A durable run of a `Composite` relays kajson's form, which the outcome names, beside the output as answered."""
-        client = _mocked_client(mocker)
-        client.wait_for_result.return_value = RunResults.model_validate(HostedMainOutputs.DURABLE_COMPOSITE_RESULTS)
-
-        outcome = await run_hosted(client=client, request=HostedRunRequest(contents=BUNDLE_CONTENTS))
-
-        assert outcome.main_stuff_encoding == MainStuffEncoding.KAJSON
-        assert outcome.results.main_stuff == HostedMainOutputs.COMPOSITE_KAJSON_FORM
-
-    @pytest.mark.asyncio
-    async def test_a_blocking_run_s_outcome_names_a_plain_main_output(self, mocker: MockerFixture) -> None:
-        """The blocking route resolves the main output from the working memory, a plain dump, whatever its keys."""
-        client = _mocked_client(mocker, version=HostedVersions.BARE_RUNNER)
-        mocker.patch(
-            f"{HOSTED_RUN_MODULE}.results_from_execute", return_value=RunResults.model_validate(HostedMainOutputs.BLOCKING_COMPOSITE_RESULTS)
-        )
-
-        outcome = await run_hosted(client=client, request=HostedRunRequest(contents=BUNDLE_CONTENTS))
-
-        assert outcome.main_stuff_encoding == MainStuffEncoding.PLAIN

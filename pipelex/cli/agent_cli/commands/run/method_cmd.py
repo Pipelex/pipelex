@@ -17,7 +17,7 @@ from pipelex.cli.agent_cli.commands.agent_output import (
     agent_success_formatted,
     use_agent_cli_error_format,
 )
-from pipelex.cli.agent_cli.commands.run._output_helpers import RUN_OUTPUT_FIELDS_TO_SKIP, format_run_markdown
+from pipelex.cli.agent_cli.commands.run._output_helpers import format_run_markdown
 from pipelex.cli.agent_cli.commands.run._run_core import run_pipeline_core
 from pipelex.cli.agent_cli.commands.run._run_hosted import (
     BASE_URL_OPTION_HELP,
@@ -216,10 +216,7 @@ def run_method_cmd(
             )
         )
         agent_success_formatted(
-            result,
-            markdown_renderer=functools.partial(format_run_markdown, with_memory=with_memory),
-            output_format=output_format,
-            fields_to_skip=RUN_OUTPUT_FIELDS_TO_SKIP,
+            result, markdown_renderer=functools.partial(format_run_markdown, with_memory=with_memory), output_format=output_format
         )
 
     except PipelineExecutionError as exc:

@@ -3,17 +3,24 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, cast
+
+from kajson.exceptions import KajsonException
+from kajson.kajson import json_decode_date, json_decode_datetime, json_decode_time
 
 from pipelex.tools.misc.json_utils import clean_json_dumps
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
-#: The keys a run's outputs drop by name: none. Every payload a run outputs is plain data at its source (the main output
-#: as `_run_core.py` and `_run_hosted.py` read it, the working memory's dump), so a key named `__class__`, `__module__` or
-#: `__kajson_escaped__` there is the content's own, and the `--format json` output, the Markdown and `live_run.json` keep it.
-RUN_OUTPUT_FIELDS_TO_SKIP: Final[tuple[str, ...]] = ()
+# The only kajson class markers the renderer revives, each through kajson's own parser for that type, which reads
+# strings and numbers and never imports a module or calls a constructor the payload names. Every other marker stays
+# plain data, and `clean_json_dumps` drops its marker keys.
+_REVIVED_MARKERS: dict[tuple[str, str], Callable[[dict[str, Any]], Any]] = {
+    ("datetime", "datetime"): json_decode_datetime,
+    ("datetime", "date"): json_decode_date,
+    ("datetime", "time"): json_decode_time,
+}
 
 
 def build_run_output(
@@ -54,20 +61,40 @@ def build_run_output(
     return {}
 
 
-def _render_json_payload_lines(result_payload: Any) -> list[str]:
-    """Render a structured payload as a fenced ``## Result`` json block, as it stands.
+def _revive_safe_marker(obj: dict[str, Any]) -> Any:
+    """`json.loads` object hook: turn a kajson date, datetime or time marker back into its value, leave every other object as it is."""
+    module_name = obj.get("__module__")
+    class_name = obj.get("__class__")
+    if not isinstance(module_name, str) or not isinstance(class_name, str):
+        return obj
+    decoder = _REVIVED_MARKERS.get((module_name, class_name))
+    if decoder is None:
+        return obj
+    try:
+        return decoder(obj)
+    # Everything kajson's three parsers raise on a malformed marker, a value the payload chose: a time with no fraction
+    # (`IndexError`), an offset no timedelta holds (`OverflowError`), a zone name the zone database cannot open (`OSError`).
+    except (KajsonException, ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, OSError):
+        return obj
 
-    The payload is the main output's data as its source read it, plain data in which every key is the content's own:
-    the local compact result and a hosted run's content are already parsed, and a local run's ``main_stuff.json`` is
-    their JSON text, decoded here with plain ``json.loads``. Nothing is dropped by name and no class marker is read. A
-    string that does not decode is rendered as-is.
+
+def _render_json_payload_lines(result_payload: Any) -> list[str]:
+    """Render a structured payload as a fenced ``## Result`` json block.
+
+    The local runner stores ``json`` as a kajson-encoded string (kajson.dumps of smart_dump, carrying ``__class__``
+    metadata for custom types), and a hosted run's ``json`` is whatever the server sent. The string is decoded with plain
+    ``json.loads``, never ``kajson.loads``: kajson imports the module a ``__module__`` key names and calls the class a
+    ``__class__`` key names, so a payload naming ``subprocess.Popen`` would start a process on this machine. Only the
+    date, datetime and time markers are revived, through kajson's parsers for them, so they render as ISO strings; every
+    other marker stays plain data whose marker keys ``clean_json_dumps`` drops. A string that does not decode is
+    rendered as-is.
     """
     if isinstance(result_payload, str):
         try:
-            result_payload = json.loads(result_payload)
+            result_payload = json.loads(result_payload, object_hook=_revive_safe_marker)
         except (json.JSONDecodeError, RecursionError):
             pass
-    return ["## Result", "", "```json", clean_json_dumps(result_payload, indent=2, fields_to_skip=RUN_OUTPUT_FIELDS_TO_SKIP), "```"]
+    return ["## Result", "", "```json", clean_json_dumps(result_payload, indent=2), "```"]
 
 
 def format_run_markdown(result: dict[str, Any], *, with_memory: bool, warnings: Sequence[Mapping[str, Any]] = ()) -> str:

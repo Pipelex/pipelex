@@ -20,23 +20,16 @@ A long `Text`, `Markdown`, `Html` or `JSON` value of the run's main output trave
 inline form (`{text}`, `{inner_html}`, `{json_obj}`) through pipelex-sdk's `load_stored_texts`, on both routes. The run
 has completed by then, so a text that cannot be loaded costs it nothing: the outcome keeps the wire shape and names the
 failure as its `stored_text_error`.
-
-The JSON of the main output is written two ways, which the outcome names as its `main_stuff_encoding`. The blocking route
-resolves it from the working memory the runner answered, a plain dump. The durable route relays the delivery's
-`main_stuff.json`: the content's JSON form, which kajson writes for most contents, with class markers on some objects and
-a dict's own `__class__`, `__module__` and `__kajson_escaped__` keys moved into one escape entry, but which a `JSON`
-content writes as plain JSON, and the reference form of an output holding stored texts, plain too.
 """
 
 from collections.abc import Sequence
-from enum import StrEnum
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol, Self
 
 import httpx
 from mthds.protocol.exceptions import PipelineRequestError
 from mthds.protocol.problem.registry import RetryVerdict
-from pipelex_sdk.artifacts import load_stored_texts, may_hold_stored_texts
+from pipelex_sdk.artifacts import load_stored_texts
 from pipelex_sdk.client import PipelexAPIClient
 from pipelex_sdk.errors import (
     ApiUnreachableError,
@@ -48,7 +41,6 @@ from pipelex_sdk.errors import (
 )
 from pipelex_sdk.execute_result import results_from_execute
 from pipelex_sdk.runs import RunResults
-from pipelex_sdk.stored_texts import StoredTextKind, main_stuff_node, stored_text_kind_of_node
 from pipelex_sdk.upload import UploadRecord
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
@@ -97,17 +89,6 @@ class HostedRunRequest(BaseModel):
         return self
 
 
-class MainStuffEncoding(StrEnum):
-    """How the JSON of a hosted run's main output, `RunResults.main_stuff`, was written, which decides how it reads as data."""
-
-    #: kajson's JSON form of the content: an object may carry a class marker, and a dict's own `__class__`, `__module__`
-    #: and `__kajson_escaped__` keys sit in one `__kajson_escaped__` entry
-    #: (`pipelex.tools.misc.json_utils.plain_data_from_kajson_json` reads it back).
-    KAJSON = "kajson"
-    #: Plain JSON: every key is the content's own, so it is the data as it stands.
-    PLAIN = "plain"
-
-
 class HostedRunOutcome(NamedTuple):
     """A completed hosted run: its results, the files uploaded for it, and the qualified pipe its inputs were read for.
 
@@ -123,9 +104,6 @@ class HostedRunOutcome(NamedTuple):
     pipe_ref: str | None = None
     #: The stored text of the main output that could not be loaded, `None` when every one was, or when there was none.
     stored_text_error: StoredTextLoadError | None = None
-    #: How the JSON of `results.main_stuff` was written (`answered_main_stuff_encoding`); plain, shown as it stands, unless
-    #: the run says otherwise.
-    main_stuff_encoding: MainStuffEncoding = MainStuffEncoding.PLAIN
 
 
 class _LoadedResults(NamedTuple):
@@ -133,31 +111,6 @@ class _LoadedResults(NamedTuple):
 
     results: RunResults
     stored_text_error: StoredTextLoadError | None
-
-
-def answered_main_stuff_encoding(*, results: RunResults, is_blocking_route: bool) -> MainStuffEncoding:
-    """How the JSON of a completed run's main output was written, read off the results as answered, before any stored text is loaded.
-
-    The blocking route resolves the main output from the working memory, a plain dump. The durable route relays the
-    delivery's `main_stuff.json`, which is the reference form, plain JSON, for an output holding stored texts (a value
-    there shaped like a stored text's reference), and otherwise the content's own JSON form: plain for a `JSON` content
-    and a text, kajson's for every other content but the fixed-field natives, such as a number or a date, whose plain
-    form holds no key of kajson's and so reads the same either way.
-
-    Args:
-        results: The results as the hosted API answered them.
-        is_blocking_route: Whether they came from the blocking `POST /v1/execute`.
-
-    Returns:
-        The encoding of `results.main_stuff`.
-    """
-    if is_blocking_route or may_hold_stored_texts(results.main_stuff):
-        return MainStuffEncoding.PLAIN
-    match stored_text_kind_of_node(main_stuff_node(results)):
-        case StoredTextKind.JSON | StoredTextKind.TEXT:
-            return MainStuffEncoding.PLAIN
-        case StoredTextKind.HTML | None:
-            return MainStuffEncoding.KAJSON
 
 
 async def _serves_run_lifecycle(*, client: PipelexAPIClient) -> bool:
@@ -313,21 +266,11 @@ async def run_hosted(*, client: PipelexAPIClient, request: HostedRunRequest, on_
     )
     run_id_or_results = await _start_or_execute(client=client, request=request, inputs=prepared.inputs)
 
-    is_blocking_route: bool
     if isinstance(run_id_or_results, RunResults):
         results = run_id_or_results
-        is_blocking_route = True
     else:
         if on_started is not None:
             on_started(pipeline_run_id=run_id_or_results)
         results = await _follow(client=client, run_id=run_id_or_results)
-        is_blocking_route = False
-    main_stuff_encoding = answered_main_stuff_encoding(results=results, is_blocking_route=is_blocking_route)
     loaded = await _load_stored_texts(client=client, results=results)
-    return HostedRunOutcome(
-        results=loaded.results,
-        uploads=prepared.uploads,
-        pipe_ref=prepared.pipe_ref,
-        stored_text_error=loaded.stored_text_error,
-        main_stuff_encoding=main_stuff_encoding,
-    )
+    return HostedRunOutcome(results=loaded.results, uploads=prepared.uploads, pipe_ref=prepared.pipe_ref, stored_text_error=loaded.stored_text_error)

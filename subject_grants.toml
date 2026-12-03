@@ -124,6 +124,10 @@ rationale = "Runs the given plxt subcommand; single operand."
 param = "result_payload"
 rationale = "Renders the result_payload; single operand."
 
+["pipelex/cli/agent_cli/commands/run/_output_helpers.py::_revive_safe_marker"]
+param = "obj"
+rationale = "json.loads calls its object_hook positionally with the decoded object, so the one parameter must stay positional"
+
 ["pipelex/cli/agent_cli/commands/run/_output_helpers.py::format_run_markdown"]
 param = "result"
 rationale = "Renders the result; single operand."
@@ -6055,10 +6059,6 @@ rationale = "Parses/reads the path; single operand."
 ["pipelex/tools/misc/json_utils.py::load_json_list_from_path"]
 param = "path"
 rationale = "Parses/reads the path; single operand."
-
-["pipelex/tools/misc/json_utils.py::plain_data_from_kajson_json"]
-param = "content"
-rationale = "Reads as a verb-object sentence over the one value parsed from kajson's JSON, and recurses on it."
 
 ["pipelex/tools/misc/json_utils.py::pure_json_str"]
 param = "data"
