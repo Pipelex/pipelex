@@ -25,7 +25,7 @@ output_filename = "{{ ferry_name }} departure notice"
 
 **One text in, one recording out.** The output is an `Audio` or a concept refining it, and is not a list. To speak every text of a list, map the `PipeSpeechGen` over it with a [`PipeBatch`](../pipe-controllers/PipeBatch.md). The produced `Audio` carries the text it speaks as its `source_text`.
 
-**How it is spoken.** Three optional fields say how:
+**How it is spoken.** Optional fields say how:
 
 | Field | What it sets |
 | ----- | ------------ |
