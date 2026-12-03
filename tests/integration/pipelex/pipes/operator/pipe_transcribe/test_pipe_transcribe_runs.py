@@ -6,12 +6,16 @@ from uuid import uuid4
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
+from pytest_mock import MockerFixture
 
+from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.core.stuffs.transcript_content import TranscriptContent
 from pipelex.errors.problem import ProblemView
+from pipelex.pipeline.dry_run_pipeline import dry_run_pipeline
 from pipelex.pipeline.exceptions import PipelineExecutionError
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
+from pipelex.runtime_hub import get_model_deck
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME
 from tests.integration.pipelex.fixtures.audio_fixtures import TRANSCRIPTION_MODEL, StubAudioPlugin
@@ -21,6 +25,7 @@ def _bundle(*, model: str, output: str = "Transcript", extra: str = "") -> str:
     return f"""
 domain      = "harbour_calls"
 description = "Transcribe the harbour master's calls"
+main_pipe   = "transcribe_call"
 
 [pipe.transcribe_call]
 type        = "PipeTranscribe"
@@ -145,3 +150,16 @@ class TestPipeTranscribeRuns:
             (job,) = stub_audio_plugin.transcription_jobs
             assert job.audio.url.startswith(f"{PIPELEX_STORAGE_SCHEME}test_transcribe_reads/mt_harbour_calls/")
             assert transcript.text == "Hello. Bonjour."
+
+    async def test_a_dry_run_s_mock_recording_is_not_held_to_the_model_s_formats(
+        self, stub_audio_plugin: StubAudioPlugin, mocker: MockerFixture
+    ) -> None:
+        """The dry run's mock recording is a WAV whatever the model reads, so a model that reads no WAV still validates."""
+        served_spec = get_model_deck().get_required_inference_model(model_handle=TRANSCRIPTION_MODEL, model_type=ModelType.TRANSCRIPTION)
+        mp3_only_spec = served_spec.model_copy(update={"inputs": ["audio", "mp3"]})
+        mocker.patch("pipelex.kernel.transcription_ops.served_transcription_model", return_value=mp3_only_spec)
+
+        _, pipe_ref = await dry_run_pipeline(mthds_contents=[_bundle(model=TRANSCRIPTION_MODEL)])
+
+        assert pipe_ref.endswith("transcribe_call")
+        assert stub_audio_plugin.transcription_jobs == []

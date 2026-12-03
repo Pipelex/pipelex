@@ -16,7 +16,7 @@ from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.stuff_content import StuffContent
 
 
-class SpeechGenResult(BaseModel):
+class SpeechGenStepResult(BaseModel):
     """The outcome of a kernel speech generation call: `content` is the generated `Audio`, re-validated onto the output's class."""
 
     model_config = ConfigDict(frozen=True)

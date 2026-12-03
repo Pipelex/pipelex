@@ -16,7 +16,7 @@ from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.transcript_content import TranscriptContent
 
 
-class TranscriptionResult(BaseModel):
+class TranscriptionStepResult(BaseModel):
     """The outcome of a kernel transcription call.
 
     `content` is what was stored: the transcript, or its text when the step's output is a `Text`. `transcript` is the

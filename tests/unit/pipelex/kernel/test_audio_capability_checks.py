@@ -134,12 +134,26 @@ class TestAudioCapabilityChecks:
             (AudioContent(url="pipelex-storage://scope/a.bin", mime_type="audio/x-wav"), "wav"),
             (AudioContent(url="pipelex-storage://scope/a.bin", mime_type="audio/mpeg; charset=binary"), "mp3"),
             (AudioContent(url="pipelex-storage://scope/a", filename="interview.M4A"), "m4a"),
+            (AudioContent(url="pipelex-storage://scope/a", filename="call.mp3"), "mp3"),
+            (AudioContent(url="pipelex-storage://scope/a", filename="memo.webm"), "webm"),
             (AudioContent(url="pipelex-storage://scope/a"), None),
         ],
-        ids=["alias", "parameters", "extension", "unknown"],
+        ids=["alias", "parameters", "extension", "extension-mp3", "extension-webm", "unknown"],
     )
     def test_a_recording_s_format_is_read_from_its_type_else_its_name(self, recording: AudioContent, expected_format: str | None) -> None:
         assert recording_format(audio=recording) == expected_format
+
+    @pytest.mark.parametrize(
+        "max_duration", [float("nan"), float("inf"), 0, -1, True, "3600"], ids=["nan", "inf", "zero", "negative", "bool", "text"]
+    )
+    def test_a_duration_limit_that_is_not_a_finite_positive_number_is_refused(self, max_duration: Any) -> None:
+        with pytest.raises(ValueError, match="finite positive number of seconds"):
+            _spec(
+                model_type=ModelType.TRANSCRIPTION,
+                inputs=["audio", "wav"],
+                outputs=["transcript"],
+                valued_constraints={ValuedConstraint.MAX_AUDIO_DURATION_SECONDS: max_duration},
+            )
 
     def test_a_recording_whose_format_and_length_are_unknown_reaches_the_model(self) -> None:
         recording = AudioContent(url="pipelex-storage://scope/a")

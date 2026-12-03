@@ -30,7 +30,7 @@ from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.kernel.exceptions import AudioModelCapabilityError, SpeechTextEmptyError, SpeechTextTooLongError
 from pipelex.kernel.memory_ops import store_result
-from pipelex.kernel.speech_gen_results import SpeechGenResult
+from pipelex.kernel.speech_gen_results import SpeechGenStepResult
 from pipelex.runtime_hub import get_content_generator, get_model_deck
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.tools.jinja2.jinja2_rendering import locating_template_refusal
@@ -165,7 +165,7 @@ async def run_speech_gen(
     cogt_run_params: CogtRunParams,
     result_name: str | None = None,
     result_code: str | None = None,
-) -> SpeechGenResult:
+) -> SpeechGenStepResult:
     """A whole speech generation step: render the text, check it and the model, speak it, re-validate onto the output class, store.
 
     The text renders as a `BASIC` template against memory, its inputs as plain text with no tags. When this boot serves
@@ -195,7 +195,7 @@ async def run_speech_gen(
         )
         audio_content = await get_content_generator().make_speech_audio(speech_gen_assignment)
         content = output_class.model_validate(audio_content.smart_dump())
-        return SpeechGenResult(
+        return SpeechGenStepResult(
             memory=store_result(memory=memory, concept=concept, content=content, result_name=result_name, result_code=result_code),
             content=content,
             rendered_text=rendered_text,

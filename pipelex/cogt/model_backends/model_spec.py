@@ -1,3 +1,4 @@
+import math
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from pydantic import Field, model_validator
@@ -97,8 +98,10 @@ class InferenceModelSpec(ConfigModel):
     def validate_audio_constraints(self) -> Self:
         """The audio constraints are well formed: positive bounds, a vocabulary bound of zero or more, voices named."""
         max_duration: Any = self.valued_constraints.get(ValuedConstraint.MAX_AUDIO_DURATION_SECONDS)
-        if max_duration is not None and (isinstance(max_duration, bool) or not isinstance(max_duration, (int, float)) or max_duration <= 0):
-            msg = f"Model '{self.name}' declares max_audio_duration_seconds={max_duration!r}, which must be a positive number of seconds"
+        if max_duration is not None and (
+            isinstance(max_duration, bool) or not isinstance(max_duration, (int, float)) or not math.isfinite(max_duration) or max_duration <= 0
+        ):
+            msg = f"Model '{self.name}' declares max_audio_duration_seconds={max_duration!r}, which must be a finite positive number of seconds"
             raise ValueError(msg)
         for constraint, minimum in ((ValuedConstraint.MAX_VOCABULARY_ENTRIES, 0), (ValuedConstraint.MAX_CHARACTERS, 1)):
             value: Any = self.valued_constraints.get(constraint)

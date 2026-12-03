@@ -17,6 +17,7 @@ from functools import partial
 
 from pipelex.cogt.content_generation.assignment_models import TranscriptionAssignment
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
+from pipelex.cogt.content_generation.dry_run_factory import MOCK_AUDIO_DATA_URL
 from pipelex.cogt.exceptions import ModelNotFoundError, TranscriptionModelMissingError
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.model_backends.model_type import ModelType
@@ -31,10 +32,11 @@ from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.kernel.exceptions import AudioModelCapabilityError, RecordingFormatUnsupportedError, RecordingTooLongError
 from pipelex.kernel.memory_ops import store_result
-from pipelex.kernel.transcription_results import TranscriptionResult
+from pipelex.kernel.transcription_results import TranscriptionStepResult
 from pipelex.runtime_hub import get_content_generator, get_model_deck
 from pipelex.system.job_metadata import JobMetadata
-from pipelex.tools.misc.audio_file_types import AUDIO_MIME_TYPE_BY_EXTENSION, audio_format_key
+from pipelex.tools.misc.audio_file_types import audio_format_key
+from pipelex.tools.misc.filetype_utils import mime_type_of_file_name
 
 
 def transcription_setting_of_choice(
@@ -131,10 +133,10 @@ def recording_format(*, audio: AudioContent) -> str | None:
     """The format key of a recording, read from its declared media type, else from its file name's extension; `None` when neither tells."""
     if format_key := audio_format_key(mime_type=audio.mime_type):
         return format_key
-    if audio.filename is None or "." not in audio.filename:
+    if audio.filename is None:
         return None
-    extension = "." + audio.filename.rsplit(".", 1)[-1].lower()
-    return audio_format_key(mime_type=AUDIO_MIME_TYPE_BY_EXTENSION.get(extension))
+    # The whole file-type table, not the audio one alone, which leaves `.mp3`, `.aac`, `.webm`, `.3gp` and `.3g2` to it.
+    return audio_format_key(mime_type=mime_type_of_file_name(file_name=audio.filename))
 
 
 def check_recording_for_model(*, audio: AudioContent, input_name: str, inference_model: InferenceModelSpec) -> None:
@@ -174,11 +176,13 @@ async def run_transcription(
     cogt_run_params: CogtRunParams,
     result_name: str | None = None,
     result_code: str | None = None,
-) -> TranscriptionResult:
+) -> TranscriptionStepResult:
     """A whole transcription step: check the model and the recording, transcribe, shape the output, store.
 
     When this boot serves the model, what the step asks and the recording are checked against its spec before the call,
-    in a dry run as in a live one, so a dry run refuses what a live one would. The transcription goes through the same
+    in a dry run as in a live one, so a dry run refuses what a live one would. The one recording left unchecked is the
+    dry run's own mock, a WAV whatever the model reads, which stands for a recording no caller has given yet. The
+    transcription goes through the same
     content-generation seam as every other leaf: direct inline, an activity when in-workflow, or a dry mock.
 
     The transcript's language is the model's, else the one the step asked for. The content stored is the transcript
@@ -189,7 +193,9 @@ async def run_transcription(
     with job_metadata.log_context():
         if inference_model := served_transcription_model(model_handle=transcription_setting.model):
             check_transcription_capabilities(inference_model=inference_model, job_params=job_params, pipe_code=job_metadata.pipe_code)
-            check_recording_for_model(audio=audio, input_name=audio_input_name, inference_model=inference_model)
+            is_mock_recording = cogt_run_params.run_mode.is_dry and audio.url == MOCK_AUDIO_DATA_URL
+            if not is_mock_recording:
+                check_recording_for_model(audio=audio, input_name=audio_input_name, inference_model=inference_model)
         transcription_assignment = TranscriptionAssignment(
             job_metadata=job_metadata,
             cogt_run_params=cogt_run_params,
@@ -206,7 +212,7 @@ async def run_transcription(
             content = output_class(text=transcript.text)
         else:
             content = output_class.model_validate(transcript.smart_dump())
-        return TranscriptionResult(
+        return TranscriptionStepResult(
             memory=store_result(memory=memory, concept=concept, content=content, result_name=result_name, result_code=result_code),
             content=content,
             transcript=transcript,
