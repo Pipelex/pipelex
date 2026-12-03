@@ -254,7 +254,7 @@ class TranscriptContent(StuffContent):
 **Fields of a `Transcript`:**
 
 - `text`: The whole transcript
-- `segments`: The segments of the transcript, in the order spoken. Always present: the segments' texts, concatenated in order with nothing put between them, give `text` exactly, so a producer that does not split its text gives a single segment holding all of it, and a recording in which nothing is said gives an empty `text` and no segment
+- `segments`: The segments of the transcript, in the order spoken, keeping the spaces and punctuation around their words, so that their texts concatenated with nothing between them give `text` exactly. Always present: a producer that does not split its text gives a single segment holding all of it, and a recording in which nothing is said gives an empty `text` and no segment. Segments that miss only the whitespace `text` holds between them, as a structuring model's answer often does, are given it back rather than refused: `text` set to `A. B.` with the segments `A.` and `B.` becomes the segments `A.` and ` B.`. Any other difference is refused
 - `language`: The language spoken in the recording, as a BCP 47 language tag such as `fr` or `en-US`, when the producer reports or was given one
 - `duration_seconds`: The length of the recording, in seconds, when the producer reports one
 

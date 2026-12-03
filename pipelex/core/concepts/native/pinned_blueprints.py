@@ -197,7 +197,10 @@ def _pinned_structure(native_code: NativeConceptCode) -> dict[str, ConceptStruct
             return {
                 "text": _text_field(description="The whole transcript", required=True),
                 "segments": ConceptStructureBlueprint(
-                    description="The segments of the transcript, in the order spoken",
+                    description=(
+                        "The segments of the transcript, in the order spoken, keeping the spaces and punctuation around their words, "
+                        "so that their texts concatenated with nothing between them give text exactly"
+                    ),
                     type=ConceptStructureBlueprintFieldType.LIST,
                     item_type="concept",
                     item_concept_ref=NativeConceptCode.TRANSCRIPT_SEGMENT.concept_ref,

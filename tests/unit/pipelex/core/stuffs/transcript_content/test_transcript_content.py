@@ -1,6 +1,8 @@
 import pytest
 from pydantic import ValidationError
 
+from pipelex.cogt.content_generation.object_revalidation import revalidate_leaf_object
+from pipelex.cogt.content_generation.schema_to_model_factory import SchemaToModelFactory
 from pipelex.core.stuffs.transcript_content import TranscriptContent, TranscriptSegmentContent
 
 
@@ -23,9 +25,57 @@ class TestTranscriptContent:
         assert transcript.rendered_markdown() == "**Speaker 1:** Welcome aboard.\n\n**Speaker 2:** Thank you."
 
     @pytest.mark.parametrize(
+        ("text", "segment_texts", "expected_segment_texts"),
+        [
+            ("Welcome aboard. Thank you.", ["Welcome aboard.", "Thank you."], ["Welcome aboard.", " Thank you."]),
+            ("Welcome aboard.\n\n  Thank you.", ["Welcome aboard.", " Thank you."], ["Welcome aboard.", "\n\n  Thank you."]),
+            (" Welcome aboard. Thank you. ", ["Welcome aboard.", "Thank you."], [" Welcome aboard.", " Thank you. "]),
+            ("A. B. C.", ["A.", "B. ", "C."], ["A.", " B. ", "C."]),
+        ],
+        ids=["space-between", "line-breaks-between", "around-the-text", "some-spaces-kept"],
+    )
+    def test_segments_missing_only_whitespace_get_it_back(self, text: str, segment_texts: list[str], expected_segment_texts: list[str]):
+        """A structuring model's segments that drop the whitespace between them are mended from the text, their other fields kept."""
+        transcript = TranscriptContent.model_validate(
+            {
+                "text": text,
+                "segments": [
+                    {"text": segment_text, "speaker": f"Speaker {index_segment + 1}", "start_seconds": float(index_segment)}
+                    for index_segment, segment_text in enumerate(segment_texts)
+                ],
+            }
+        )
+
+        assert transcript.text == text
+        assert [segment.text for segment in transcript.segments] == expected_segment_texts
+        assert "".join(segment.text for segment in transcript.segments) == text
+        assert [segment.speaker for segment in transcript.segments] == [f"Speaker {index + 1}" for index in range(len(segment_texts))]
+        assert [segment.start_seconds for segment in transcript.segments] == [float(index) for index in range(len(segment_texts))]
+
+    def test_a_worker_answer_missing_whitespace_is_mended_on_the_way_back(self):
+        """A worker's rebuilt class holds no validator, so the mending happens when its answer is validated into the native class."""
+        rebuilt_class = SchemaToModelFactory.make_from_json_schema(TranscriptContent.model_json_schema(), class_name="TranscriptContent")
+        worker_answer = rebuilt_class.model_validate(
+            {"text": "Welcome aboard. Thank you.", "segments": [{"text": "Welcome aboard."}, {"text": "Thank you."}]}
+        )
+
+        transcript = revalidate_leaf_object(worker_answer, object_class=TranscriptContent, is_mock_built=False, dump_mode="json")
+
+        assert isinstance(transcript, TranscriptContent)
+        assert [segment.text for segment in transcript.segments] == ["Welcome aboard.", " Thank you."]
+
+    @pytest.mark.parametrize(
         "segment_texts",
-        [["Welcome aboard."], ["Welcome aboard.", "Thank you."], []],
-        ids=["missing-segment", "separator-not-in-text", "no-segment"],
+        [
+            ["Welcome aboard."],
+            ["Welcome aboard.", "Thank you!"],
+            ["Welcome aboard.", "Thank you.", "Bye."],
+            ["Welcome aboard.", "  Thank you."],
+            ["Welcome aboard.", "Thank", "you"],
+            ["Thank you.", "Welcome aboard."],
+            [],
+        ],
+        ids=["missing-segment", "words-differ", "extra-segment", "whitespace-not-in-text", "punctuation-missing", "out-of-order", "no-segment"],
     )
     def test_segments_that_do_not_rebuild_the_text_are_refused(self, segment_texts: list[str]):
         with pytest.raises(ValidationError, match="concatenated in order"):
