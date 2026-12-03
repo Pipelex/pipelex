@@ -9,6 +9,7 @@ a plain native model, so the in-process arm and the boundary arm are the same fu
 from pipelex.cogt.content_generation.assignment_models import TranscriptionAssignment
 from pipelex.cogt.content_generation.dry_mock import dry_transcription_transcript
 from pipelex.cogt.content_generation.read_authorization import authorize_assignment_reads
+from pipelex.cogt.exceptions import CogtError
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.transcription.transcription_job_factory import TranscriptionJobFactory
 from pipelex.cogt.transcription.transcription_worker_factory import TranscriptionWorkerFactory
@@ -33,4 +34,9 @@ async def transcription_gen_transcript(transcription_assignment: TranscriptionAs
         job_params=transcription_assignment.job_params,
         job_metadata=transcription_assignment.job_metadata,
     )
-    return await worker.transcribe(transcription_job)
+    try:
+        return await worker.transcribe(transcription_job)
+    except CogtError as exc:
+        # The model reads one recording, so an input code its provider answered names the step's recording input.
+        exc.fill_input(input_name=transcription_assignment.audio_input_name)
+        raise

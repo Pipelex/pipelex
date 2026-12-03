@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- **A provider's refusal of a step's document or recording names its input**: an extraction or a transcription failing with an input code its provider or its inference gateway answered, such as `input.reference_not_found` or `input.file_unreadable`, now gives the problem's `input` parameter, the step's document or recording input, where it gave none and its sentences could not be rendered; the new `CogtError.fill_input` fills it when nothing along the error's chain named one.
 - **A `PipeLLM` that inherits its domain's system prompt now sends the images and documents that prompt reads**: the prompt's file references were registered only from a system prompt of the pipe's own, so an `Image` or a `Document` input read by the domain's prompt reached the model as its rendered text rather than as an attachment.
 
 ## [v0.124.1] - 2026-12-01

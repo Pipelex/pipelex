@@ -100,6 +100,40 @@ class TestAudioInferenceFamilies:
 
         assert exc_info.value.segment_index == 1
 
+    @pytest.mark.parametrize(
+        ("error_code", "expected_input"),
+        [
+            (CoreCode.INPUT_REFERENCE_NOT_FOUND, "recording"),
+            (CoreCode.INPUT_FILE_UNREADABLE, "recording"),
+            (CoreCode.PROVIDER_FAILED, None),
+        ],
+    )
+    async def test_an_input_code_the_provider_answers_names_the_recording_input(
+        self,
+        content_generator: ContentGeneratorProtocol,
+        stub_audio_plugin: StubAudioPlugin,
+        error_code: CoreCode,
+        expected_input: str | None,
+    ):
+        """A provider's refusal classified with an input code names the step's recording input, which its plugin cannot know."""
+        stub_audio_plugin.transcription_error = TranscriptionJobFailureError("The gateway refused the recording's address.").with_error_code(
+            error_code
+        )
+        assignment = TranscriptionAssignment(
+            job_metadata=_job_metadata(),
+            cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
+            audio=_recording(),
+            job_params=TranscriptionJobParams(),
+            transcription_setting=TranscriptionSetting(model=TRANSCRIPTION_MODEL),
+            audio_input_name="recording",
+        )
+
+        with pytest.raises(TranscriptionJobFailureError) as exc_info:
+            await content_generator.make_transcript(assignment)
+
+        assert exc_info.value.resolve_error_code() == error_code
+        assert exc_info.value.caller_params().get("input") == expected_input
+
     async def test_a_transcript_that_does_not_hold_together_fails_as_an_invalid_answer(
         self, content_generator: ContentGeneratorProtocol, stub_audio_plugin: StubAudioPlugin
     ):
