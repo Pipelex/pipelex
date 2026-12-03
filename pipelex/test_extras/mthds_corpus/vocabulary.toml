@@ -29,6 +29,15 @@ code = "Image"
 [native.document]
 code = "Document"
 
+[native.audio]
+code = "Audio"
+
+[native.transcript]
+code = "Transcript"
+
+[native.transcript_segment]
+code = "TranscriptSegment"
+
 [native.html]
 code = "Html"
 
@@ -312,7 +321,7 @@ description = "An input declared optional with the `?` suffix, so a run that has
 description = "A PipeCondition outcome written as a table, `high = { pipe = \"detailed_check\", label = \"Detailed check\" }`, giving the route the words a timeline shows, each label unique within the condition."
 
 [feature.output_filename]
-description = "An `output_filename` template on an operator whose output is an Image or a Document, naming the file it writes from the inputs it reads, each optional one guarded."
+description = "An `output_filename` template on an operator whose output is an Image, a Document or an Audio, naming the file it writes from the inputs it reads, each optional one guarded."
 
 [feature.smart_inputs]
 description = "Bare caller values — a string, a number, a dict, a list — interpreted top-down against the entry pipe's declared signature, so a caller need not wrap each one in its concept envelope."
