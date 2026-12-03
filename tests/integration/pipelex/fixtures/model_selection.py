@@ -124,6 +124,34 @@ def get_judgment_combos() -> list[ModelCombo]:
 
 
 @cache
+def get_transcription_combos() -> list[ModelCombo]:
+    """Get the list of valid (transcription_model, backend) combinations.
+
+    Returns:
+        List of ModelCombo(handle, backend).
+
+    Raises:
+        FileNotFoundError: If the generated fixtures file does not exist.
+        ImportError: If the generated fixtures file predates this set.
+    """
+    return _or_skip(_load_generated_combos(name="TRANSCRIPTION_COMBOS"), "transcription")
+
+
+@cache
+def get_speech_gen_combos() -> list[ModelCombo]:
+    """Get the list of valid (speech_gen_model, backend) combinations.
+
+    Returns:
+        List of ModelCombo(handle, backend).
+
+    Raises:
+        FileNotFoundError: If the generated fixtures file does not exist.
+        ImportError: If the generated fixtures file predates this set.
+    """
+    return _or_skip(_load_generated_combos(name="SPEECH_GEN_COMBOS"), "speech generation")
+
+
+@cache
 def get_search_combos() -> list[ModelCombo]:
     """Get the list of valid (search_model, backend) combinations.
 

@@ -276,6 +276,8 @@ img_gen_models = []
 extract_models = []
 search_models = []
 judgment_models = []
+transcription_models = []
+speech_gen_models = []
 
 ################################################################################
 # Dev Profile
@@ -293,6 +295,8 @@ img_gen_models = ["gpt-image-2.5-flare"]
 extract_models = ["@from_pdf", "linkup-fetch"]
 search_models = ["linkup-standard"]
 judgment_models = []
+transcription_models = []
+speech_gen_models = []
 
 ################################################################################
 # TypeSafe Profile
@@ -308,6 +312,8 @@ img_gen_models = []
 extract_models = []
 search_models = []
 judgment_models = ["@typesafe"]
+transcription_models = []
+speech_gen_models = []
 
 ################################################################################
 # Coverage Profile
@@ -325,6 +331,8 @@ img_gen_models = ["gpt-image-2.5-flare", "nano-banana"]
 extract_models = ["pypdfium2-extract-pdf"]
 search_models = ["linkup-standard"]
 judgment_models = []
+transcription_models = []
+speech_gen_models = []
 
 ################################################################################
 # Claude Latest Profile
@@ -337,6 +345,8 @@ img_gen_models = []
 extract_models = []
 search_models = []
 judgment_models = []
+transcription_models = []
+speech_gen_models = []
 
 ################################################################################
 # GPT No Codex Profile
@@ -349,6 +359,8 @@ img_gen_models = ["gpt-image-*"]
 extract_models = []
 search_models = []
 judgment_models = []
+transcription_models = []
+speech_gen_models = []
 
 ################################################################################
 # All Backends Profile - Test across all backends with select models
@@ -361,6 +373,8 @@ img_gen_models = ["gpt-image-2.5-flare"]
 extract_models = ["@from_pdf"]
 search_models = ["@linkup"]
 judgment_models = []
+transcription_models = []
+speech_gen_models = []
 
 ################################################################################
 # Full Profile - All available models (use with caution)

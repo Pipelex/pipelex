@@ -15,6 +15,8 @@ from pipelex.cogt.models.model_deck import ModelDeck
 from pipelex.cogt.models.model_reference import ModelReferenceKind, ensure_model_reference
 from pipelex.cogt.models.model_suggestion import suggest_model_alternatives
 from pipelex.cogt.search.search_setting import SearchModelChoice, SearchSetting
+from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenModelChoice, SpeechGenSetting
+from pipelex.cogt.transcription.transcription_setting import TranscriptionModelChoice, TranscriptionSetting
 from pipelex.runtime_hub import get_model_deck
 
 
@@ -366,6 +368,130 @@ def check_judgment_choice_with_deck(judgment_choice: JudgmentModelChoice) -> Non
                 name=ref.name,
                 reference_kind=ModelReferenceKind.HANDLE,
                 available_options=model_deck.inference_models.handles_of_type(model_type=ModelType.JUDGMENT),
+            )
+
+
+def check_transcription_choice_with_deck(transcription_choice: TranscriptionModelChoice) -> None:
+    if isinstance(transcription_choice, TranscriptionSetting):
+        return
+
+    model_deck = get_model_deck()
+    ref = ensure_model_reference(transcription_choice)
+
+    match ref.kind:
+        case ModelReferenceKind.PRESET:
+            if ref.name in model_deck.transcription_presets:
+                return
+            msg = f"Transcription preset '{ref.name}' was not found in the model deck"
+            _raise_model_choice_not_found(
+                msg,
+                model_deck=model_deck,
+                model_type=ModelType.TRANSCRIPTION,
+                raw_choice=ref.raw,
+                name=ref.name,
+                reference_kind=ModelReferenceKind.PRESET,
+                available_options=list(model_deck.transcription_presets.keys()),
+            )
+        case ModelReferenceKind.ALIAS:
+            if ref.name in model_deck.transcription_aliases:
+                return
+            msg = f"Alias '{ref.name}' was not found in the model deck"
+            _raise_model_choice_not_found(
+                msg,
+                model_deck=model_deck,
+                model_type=ModelType.TRANSCRIPTION,
+                raw_choice=ref.raw,
+                name=ref.name,
+                reference_kind=ModelReferenceKind.ALIAS,
+                available_options=list(model_deck.transcription_aliases.keys()),
+            )
+        case ModelReferenceKind.WATERFALL:
+            if ref.name in model_deck.transcription_waterfalls:
+                return
+            msg = f"Waterfall '{ref.name}' was not found in the model deck"
+            _raise_model_choice_not_found(
+                msg,
+                model_deck=model_deck,
+                model_type=ModelType.TRANSCRIPTION,
+                raw_choice=ref.raw,
+                name=ref.name,
+                reference_kind=ModelReferenceKind.WATERFALL,
+                available_options=list(model_deck.transcription_waterfalls.keys()),
+            )
+        case ModelReferenceKind.HANDLE:
+            if model_deck.is_bare_handle_resolvable(name=ref.name, model_type=ModelType.TRANSCRIPTION):
+                return
+            msg = model_deck.unresolved_handle_sentence(name=ref.name, model_type=ModelType.TRANSCRIPTION)
+            _raise_model_choice_not_found(
+                msg,
+                model_deck=model_deck,
+                model_type=ModelType.TRANSCRIPTION,
+                raw_choice=ref.raw,
+                name=ref.name,
+                reference_kind=ModelReferenceKind.HANDLE,
+                available_options=model_deck.inference_models.handles_of_type(model_type=ModelType.TRANSCRIPTION),
+            )
+
+
+def check_speech_gen_choice_with_deck(speech_gen_choice: SpeechGenModelChoice) -> None:
+    if isinstance(speech_gen_choice, SpeechGenSetting):
+        return
+
+    model_deck = get_model_deck()
+    ref = ensure_model_reference(speech_gen_choice)
+
+    match ref.kind:
+        case ModelReferenceKind.PRESET:
+            if ref.name in model_deck.speech_gen_presets:
+                return
+            msg = f"Speech generation preset '{ref.name}' was not found in the model deck"
+            _raise_model_choice_not_found(
+                msg,
+                model_deck=model_deck,
+                model_type=ModelType.SPEECH_GEN,
+                raw_choice=ref.raw,
+                name=ref.name,
+                reference_kind=ModelReferenceKind.PRESET,
+                available_options=list(model_deck.speech_gen_presets.keys()),
+            )
+        case ModelReferenceKind.ALIAS:
+            if ref.name in model_deck.speech_gen_aliases:
+                return
+            msg = f"Alias '{ref.name}' was not found in the model deck"
+            _raise_model_choice_not_found(
+                msg,
+                model_deck=model_deck,
+                model_type=ModelType.SPEECH_GEN,
+                raw_choice=ref.raw,
+                name=ref.name,
+                reference_kind=ModelReferenceKind.ALIAS,
+                available_options=list(model_deck.speech_gen_aliases.keys()),
+            )
+        case ModelReferenceKind.WATERFALL:
+            if ref.name in model_deck.speech_gen_waterfalls:
+                return
+            msg = f"Waterfall '{ref.name}' was not found in the model deck"
+            _raise_model_choice_not_found(
+                msg,
+                model_deck=model_deck,
+                model_type=ModelType.SPEECH_GEN,
+                raw_choice=ref.raw,
+                name=ref.name,
+                reference_kind=ModelReferenceKind.WATERFALL,
+                available_options=list(model_deck.speech_gen_waterfalls.keys()),
+            )
+        case ModelReferenceKind.HANDLE:
+            if model_deck.is_bare_handle_resolvable(name=ref.name, model_type=ModelType.SPEECH_GEN):
+                return
+            msg = model_deck.unresolved_handle_sentence(name=ref.name, model_type=ModelType.SPEECH_GEN)
+            _raise_model_choice_not_found(
+                msg,
+                model_deck=model_deck,
+                model_type=ModelType.SPEECH_GEN,
+                raw_choice=ref.raw,
+                name=ref.name,
+                reference_kind=ModelReferenceKind.HANDLE,
+                available_options=model_deck.inference_models.handles_of_type(model_type=ModelType.SPEECH_GEN),
             )
 
 

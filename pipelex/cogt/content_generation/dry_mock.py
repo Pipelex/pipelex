@@ -52,7 +52,9 @@ from pipelex.cogt.content_generation.assignment_models import (
     ObjectAssignment,
     RenderDocumentAssignment,
     SearchObjectAssignment,
+    SpeechGenAssignment,
     TemplatingAssignment,
+    TranscriptionAssignment,
 )
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
@@ -76,12 +78,14 @@ from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict, TokenCategory
 from pipelex.config import get_config
 from pipelex.core.pipes.declared_item_count import capped_synthetic_mock_count, ensure_mock_item_count_allowed, spend_dry_run_mock_items
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.page_content import PageContent
 from pipelex.core.stuffs.search_result_content import SearchResultContent
 from pipelex.core.stuffs.text_and_images_content import TextAndImagesContent
 from pipelex.core.stuffs.text_content import TextContent
+from pipelex.core.stuffs.transcript_content import TranscriptContent, TranscriptSegmentContent
 from pipelex.runtime_hub import get_report_delegate
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.tools.jinja2.jinja2_parsing import check_jinja2_parsing
@@ -441,6 +445,44 @@ def dry_judgment_gen_answers(judgment_assignment: JudgmentAssignment) -> dict[st
             case RatingQuestion():
                 answers[question_key] = RatingAnswer(level=0)
     return answers
+
+
+def dry_transcription_transcript(transcription_assignment: TranscriptionAssignment) -> TranscriptContent:
+    """Dry leaf for a transcription: a one-segment transcript of the recording, no provider, no storage IO.
+
+    Its language is the one the step asked for, when it asked for one, and its duration the recording's, as a live
+    worker fills them; a step that asks for speakers gets its one segment told by the first speaker, so a dry run hands
+    the step the shape a live one would. It is one mock item of the budget.
+    """
+    spend_dry_run_mock_items(count=1, slot="a dry run's mock transcript")
+    job_params = transcription_assignment.job_params
+    segment = TranscriptSegmentContent(
+        text="DRY RUN: transcript",
+        speaker="Speaker 1" if job_params.speakers else None,
+    )
+    return TranscriptContent(
+        text=segment.text,
+        segments=[segment],
+        language=job_params.language,
+        duration_seconds=transcription_assignment.audio.duration_seconds,
+    )
+
+
+def dry_speech_gen_audio(speech_gen_assignment: SpeechGenAssignment) -> AudioContent:
+    """Dry leaf for a speech generation: a tenth of a second of silence speaking the text, no provider, no storage IO.
+
+    Sits at the ``*_and_store`` layer, as the image mock does, so a dry run never touches the storage provider. It
+    carries the text it would have spoken, which marks it as speech. It is one mock item of the budget.
+    """
+    spend_dry_run_mock_items(count=1, slot="a dry run's mock speech")
+    mock_url = DryRunFactory.generate_mock_audio_url()
+    return AudioContent(
+        url=mock_url,
+        public_url=mock_url,
+        mime_type="audio/wav",
+        duration_seconds=DryRunFactory.generate_mock_audio_duration(),
+        source_text=speech_gen_assignment.text,
+    )
 
 
 def dry_search_gen_structured(search_object_assignment: SearchObjectAssignment) -> dict[str, Any]:

@@ -10,6 +10,8 @@ from .fixtures.combo_fixtures import (
     judgment_combo,
     llm_combo,
     search_combo,
+    speech_gen_combo,
+    transcription_combo,
 )
 from .fixtures.extract_fixtures import (
     extract_choice_for_image,
@@ -37,6 +39,8 @@ __all__ = [
     "extract_combo",
     "search_combo",
     "judgment_combo",
+    "transcription_combo",
+    "speech_gen_combo",
     # Model handle fixtures
     "model_handle_for_openai",
     "model_handle_for_anthropic",

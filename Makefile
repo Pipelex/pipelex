@@ -41,7 +41,7 @@ TS_TOOLCHAIN_ZOD_VERSION ?= 4.5.4
 
 UV_MIN_VERSION = $(shell grep -m1 'required-version' pyproject.toml | sed -E 's/.*= *"([^<>=, ]+).*/\1/')
 
-USUAL_MARKER_SELECTION := (dry_runnable or not (inference or llm or img_gen or extract or search or judgment)) and not (pipelex_api or document_conversion)
+USUAL_MARKER_SELECTION := (dry_runnable or not (inference or llm or img_gen or extract or search or judgment or transcription or speech_gen)) and not (pipelex_api or document_conversion)
 USUAL_PYTEST_MARKERS := "$(USUAL_MARKER_SELECTION)"
 # The selection the sharded CI job runs. Shared by gha-tests and store-test-durations so the map
 # can never be balanced against a different set of tests than the one it is measured from.

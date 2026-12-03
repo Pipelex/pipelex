@@ -19,7 +19,7 @@ from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.models.deck_manifest import KitManagedArea, kit_deck_dir, list_managed_kit_files
 from pipelex.cogt.models.model_deck import JudgmentDeckBlueprint
 from pipelex.cogt.models.model_reference import ModelReference, ModelReferenceKind
-from tests.unit.pipelex.cogt.models.model_deck_validation_utils import ALIASES_AWAITING_A_KIT_BACKEND
+from tests.unit.pipelex.cogt.models.model_deck_validation_utils import ALIASES_AWAITING_A_KIT_BACKEND, FAMILIES_SERVED_ONLY_BY_PLUGINS
 from tests.unit.pipelex.kit.test_deck_variants import (
     FAMILY_MODEL_TYPES,
     DeckFamilyBlueprint,
@@ -42,6 +42,8 @@ def _shipped_family_blueprints() -> dict[str, AnyFamilyBlueprint]:
         "search": blueprint.search,
         "doc_gen": blueprint.doc_gen,
         "judgment": blueprint.judgment,
+        "transcription": blueprint.transcription,
+        "speech_gen": blueprint.speech_gen,
     }
 
 
@@ -104,6 +106,23 @@ class TestShippedDeckDefaults:
         shipped_defaults = {(FAMILY_MODEL_TYPES[family], default_alias) for family, default_alias in _default_aliases()}
         assert (model_type, alias) in shipped_defaults, (
             f"{model_type} alias '{alias}' is listed as awaiting a kit backend, but the shipped deck defines no such default"
+        )
+
+    @pytest.mark.parametrize("model_type", sorted(FAMILIES_SERVED_ONLY_BY_PLUGINS))
+    def test_a_family_served_only_by_plugins_stays_unserved_by_the_kit(self, model_type: ModelType) -> None:
+        """A family only plugins serve has no default, and no backend file of the kit declares a model of its type.
+
+        The day a kit backend declares one, the family's entry in `FAMILIES_SERVED_ONLY_BY_PLUGINS` is stale, and its
+        aliases go back under the reference checks every other family's are held to.
+        """
+        family = next(family for family, family_model_type in FAMILY_MODEL_TYPES.items() if family_model_type == model_type)
+        family_blueprint = _shipped_family_blueprints()[family]
+        assert not any(alias.startswith(DEFAULT_ALIAS_PREFIX) for alias in family_blueprint.aliases), (
+            f"the {family} family is served only by plugins, so its deck defines no default alias"
+        )
+        kit_declared = sorted(handle for declared_type, handle in list_declared_backend_models() if declared_type == model_type)
+        assert not kit_declared, (
+            f"a backend file of the kit now declares {kit_declared} as '{model_type}': remove the family from FAMILIES_SERVED_ONLY_BY_PLUGINS"
         )
 
     def test_a_judgment_default_naming_a_handle_the_kit_declares_only_as_an_llm_is_refused(self) -> None:

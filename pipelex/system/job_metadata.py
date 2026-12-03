@@ -131,6 +131,8 @@ class JobCategory(StrEnum):
     EXTRACT_JOB = "extract_job"
     SEARCH_JOB = "search_job"
     JUDGMENT_JOB = "judgment_job"
+    TRANSCRIPTION_JOB = "transcription_job"
+    SPEECH_GEN_JOB = "speech_gen_job"
 
 
 class UnitJobId(StrEnum):
@@ -141,6 +143,8 @@ class UnitJobId(StrEnum):
     SEARCH_SOURCED_ANSWER = "search_sourced_answer"
     SEARCH_STRUCTURED = "search_structured"
     JUDGMENT_ANSWER = "judgment_answer"
+    TRANSCRIPTION_TRANSCRIBE = "transcription_transcribe"
+    SPEECH_GEN_SPEAK = "speech_gen_speak"
 
     @property
     def model_kind(self) -> str:
@@ -155,6 +159,10 @@ class UnitJobId(StrEnum):
                 return "Search"
             case UnitJobId.JUDGMENT_ANSWER:
                 return "Judgment"
+            case UnitJobId.TRANSCRIPTION_TRANSCRIBE:
+                return "Transcription"
+            case UnitJobId.SPEECH_GEN_SPEAK:
+                return "SpeechGen"
 
 
 class RunMetadata(BaseModel):

@@ -11,6 +11,8 @@ from pipelex.cogt.img_gen.img_gen_report import ImgGenTokenCostReport
 from pipelex.cogt.judgment.judgment_report import JudgmentTokenCostReport, JudgmentTokenCostReportField
 from pipelex.cogt.llm.llm_report import LLMTokenCostReport, LLMTokenCostReportField, LLMTokensUsage
 from pipelex.cogt.search.search_report import SearchTokenCostReport
+from pipelex.cogt.speech_gen.speech_gen_report import SpeechGenTokenCostReport
+from pipelex.cogt.transcription.transcription_report import TranscriptionTokenCostReport
 from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.cogt.usage.cost_registry import CostRegistry, ModelUsageKey
 from pipelex.cogt.usage.token_category import TokenCategory
@@ -566,8 +568,10 @@ class TestCostRegistry:
             (UsageFixtures.extract_usage(), ExtractTokenCostReport),
             (UsageFixtures.search_usage(), SearchTokenCostReport),
             (UsageFixtures.judgment_usage(), JudgmentTokenCostReport),
+            (UsageFixtures.transcription_usage(), TranscriptionTokenCostReport),
+            (UsageFixtures.speech_gen_usage(), SpeechGenTokenCostReport),
         ],
-        ids=["llm", "img_gen", "extract", "search", "judgment"],
+        ids=["llm", "img_gen", "extract", "search", "judgment", "transcription", "speech_gen"],
     )
     def test_every_family_gets_its_own_cost_report(self, tokens_usage: AnyTokensUsage, expected_report_class: type[BaseModel]):
         """No family falls through to an extract report.

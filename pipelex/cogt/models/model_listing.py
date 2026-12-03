@@ -20,6 +20,8 @@ class ModelCategory(StrEnum):
     IMG_GEN = "img_gen"
     SEARCH = "search"
     JUDGMENT = "judgment"
+    TRANSCRIPTION = "transcription"
+    SPEECH_GEN = "speech_gen"
 
 
 CATEGORY_TO_MODEL_TYPE: dict[ModelCategory, ModelType] = {
@@ -28,6 +30,8 @@ CATEGORY_TO_MODEL_TYPE: dict[ModelCategory, ModelType] = {
     ModelCategory.IMG_GEN: ModelType.IMG_GEN,
     ModelCategory.SEARCH: ModelType.SEARCH,
     ModelCategory.JUDGMENT: ModelType.JUDGMENT,
+    ModelCategory.TRANSCRIPTION: ModelType.TRANSCRIPTION,
+    ModelCategory.SPEECH_GEN: ModelType.SPEECH_GEN,
 }
 
 
@@ -207,6 +211,14 @@ def list_models(
         presets["judgment"] = _build_presets_for_category(model_deck=model_deck, category=ModelCategory.JUDGMENT, backend=backend)
         aliases["judgment"] = _build_aliases_for_category(model_deck=model_deck, category=ModelCategory.JUDGMENT, backend=backend)
         waterfalls["judgment"] = _build_waterfalls_for_category(model_deck=model_deck, category=ModelCategory.JUDGMENT, backend=backend)
+    if _should_include(ModelCategory.TRANSCRIPTION, categories=categories):
+        presets["transcription"] = _build_presets_for_category(model_deck=model_deck, category=ModelCategory.TRANSCRIPTION, backend=backend)
+        aliases["transcription"] = _build_aliases_for_category(model_deck=model_deck, category=ModelCategory.TRANSCRIPTION, backend=backend)
+        waterfalls["transcription"] = _build_waterfalls_for_category(model_deck=model_deck, category=ModelCategory.TRANSCRIPTION, backend=backend)
+    if _should_include(ModelCategory.SPEECH_GEN, categories=categories):
+        presets["speech_gen"] = _build_presets_for_category(model_deck=model_deck, category=ModelCategory.SPEECH_GEN, backend=backend)
+        aliases["speech_gen"] = _build_aliases_for_category(model_deck=model_deck, category=ModelCategory.SPEECH_GEN, backend=backend)
+        waterfalls["speech_gen"] = _build_waterfalls_for_category(model_deck=model_deck, category=ModelCategory.SPEECH_GEN, backend=backend)
 
     return {
         "presets": presets,
@@ -221,6 +233,8 @@ CATEGORY_DISPLAY_NAMES: dict[str, str] = {
     "extract": "Extract",
     "search": "Search",
     "judgment": "Judgment",
+    "transcription": "Transcription",
+    "speech_gen": "Speech Generation",
 }
 
 

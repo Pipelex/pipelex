@@ -182,7 +182,7 @@ def start_inference_span(
 def record_inference_span_usage(*, span: Span | None, tokens_usage: TokensUsage | None) -> None:
     """Record the usage the call recorded on its span, the tokens in and out and what they cost, each when it is known.
 
-    A usage priced by the request or by the page counts units, not tokens, so it gives its cost and no counts, as the
+    A usage priced by the request, the page, the second or the character counts units, not tokens, so it gives its cost and no counts, as the
     call's summary event does. A usage the cost engine cannot price leaves the span without it, never fails the call.
     """
     if span is None or not span.is_recording() or tokens_usage is None or not tokens_usage.nb_tokens_by_category:

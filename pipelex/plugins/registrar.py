@@ -287,7 +287,15 @@ class PluginRegistrar:
                     self.llm_request_checks[sdk] = LLMRequestCheck(check=check_llm_request, is_builtin=self._active.origin == PluginOrigin.BUILTIN)
                 if reasoning_levels is not None:
                     self.llm_reasoning_levels[sdk] = reasoning_levels
-            case InferenceFamily.IMG_GEN | InferenceFamily.EXTRACT | InferenceFamily.SEARCH | InferenceFamily.DOC_GEN | InferenceFamily.JUDGMENT:
+            case (
+                InferenceFamily.IMG_GEN
+                | InferenceFamily.EXTRACT
+                | InferenceFamily.SEARCH
+                | InferenceFamily.DOC_GEN
+                | InferenceFamily.JUDGMENT
+                | InferenceFamily.TRANSCRIPTION
+                | InferenceFamily.SPEECH_GEN
+            ):
                 pass
 
     def add_model_lister(self, *, sdk: str, lister: ListModelsFn) -> None:

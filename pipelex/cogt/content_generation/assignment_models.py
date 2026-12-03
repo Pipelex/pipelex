@@ -18,6 +18,11 @@ from pipelex.cogt.llm.llm_job_components import LLMJobParams
 from pipelex.cogt.llm.llm_prompt import LLMPrompt
 from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.cogt.search.search_setting import SearchSetting
+from pipelex.cogt.speech_gen.speech_gen_job import SpeechGenJobParams
+from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenSetting
+from pipelex.cogt.transcription.transcription_job import TranscriptionJobParams
+from pipelex.cogt.transcription.transcription_setting import TranscriptionSetting
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.stored_value_content import generation_schema
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.tools.jinja2.template_category import TemplateCategory
@@ -334,3 +339,60 @@ class JudgmentAssignment(BaseModel):
             if isinstance(document, PromptDocumentUri)
         )
         return uri_references
+
+
+class TranscriptionAssignment(BaseModel):
+    """Serializable unit for a single transcription leaf call.
+
+    Carries everything the framework-agnostic ``transcription_generate`` core needs to rebuild the
+    ``TranscriptionJob`` on the other side of a distributed boundary: the recording, by its URL, what the step asks of
+    the transcript, and the fully resolved ``transcription_setting`` (its ``model`` is the resolved provider handle,
+    also the routing key). A transcript is a plain native model, so it crosses a boundary as it is.
+    """
+
+    job_metadata: JobMetadata
+    cogt_run_params: CogtRunParams
+    audio: AudioContent
+    job_params: TranscriptionJobParams
+    transcription_setting: TranscriptionSetting
+    # The input the recording is, which a refusal to read it names, when the caller knows it.
+    audio_input_name: str | None = None
+
+    @property
+    def transcription_handle(self) -> str:
+        return self.transcription_setting.model
+
+    def referenced_uris(self) -> list[UriReference]:
+        """The URLs the leaf may read for this assignment: the recording's, and its public URL when it has one.
+
+        A worker reads the recording by its URL or hands its provider the public URL, so both are authorized.
+        """
+        uri_references = [UriReference(uri=self.audio.url, position="the recording to transcribe", input_name=self.audio_input_name)]
+        if self.audio.public_url and self.audio.public_url != self.audio.url:
+            uri_references.append(
+                UriReference(uri=self.audio.public_url, position="the public URL of the recording to transcribe", input_name=self.audio_input_name)
+            )
+        return uri_references
+
+
+class SpeechGenAssignment(BaseModel):
+    """Serializable unit for a single speech generation leaf call.
+
+    Carries the rendered text, exactly as the model is given it, how it is spoken, and the fully resolved
+    ``speech_gen_setting`` (its ``model`` is the resolved provider handle, also the routing key). The leaf stores the
+    audio and returns an ``Audio`` that points at it, so the audio's bytes never cross a distributed boundary.
+    """
+
+    job_metadata: JobMetadata
+    cogt_run_params: CogtRunParams
+    text: str = Field(min_length=1)
+    job_params: SpeechGenJobParams
+    speech_gen_setting: SpeechGenSetting
+
+    @property
+    def speech_gen_handle(self) -> str:
+        return self.speech_gen_setting.model
+
+    def referenced_uris(self) -> list[UriReference]:
+        """The URLs the leaf reads for this assignment: none, since it speaks a text and reads no file."""
+        return []

@@ -230,7 +230,7 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
         match output_type:
             case InferenceOutputType.TEXT | InferenceOutputType.OBJECT:
                 pass
-            case InferenceOutputType.IMAGE | InferenceOutputType.PAGES:
+            case InferenceOutputType.IMAGE | InferenceOutputType.PAGES | InferenceOutputType.AUDIO:
                 msg = "Image output type is not supported for LLM span"
                 raise NotImplementedError(msg)
 

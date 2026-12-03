@@ -9,6 +9,8 @@ class ModelType(StrEnum):
     SEARCH = "search"
     DOC_GEN = "doc_gen"
     JUDGMENT = "judgment"
+    TRANSCRIPTION = "transcription"
+    SPEECH_GEN = "speech_gen"
 
     @property
     def indefinite_description(self) -> str:
@@ -26,6 +28,10 @@ class ModelType(StrEnum):
                 return "a document-generation engine"
             case ModelType.JUDGMENT:
                 return "a judgment model"
+            case ModelType.TRANSCRIPTION:
+                return "a transcription model"
+            case ModelType.SPEECH_GEN:
+                return "a speech generation model"
 
 
 DEFAULT_MODEL_TYPE: Final[ModelType] = ModelType.LLM

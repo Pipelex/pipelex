@@ -32,7 +32,7 @@ TEST_PROFILES_PATH = Path(ConfigPaths.DEV_CONFIG_DIR_PATH) / "test_profiles.toml
 TEST_PROFILES_OVERRIDE_PATH = Path(ConfigPaths.DEV_CONFIG_DIR_PATH) / "test_profiles_override.toml"
 
 # Model types we care about
-MODEL_TYPES = ["llm", "img_gen", "text_extractor", "search", "judgment"]
+MODEL_TYPES = ["llm", "img_gen", "text_extractor", "search", "judgment", "transcription", "speech_gen"]
 
 
 def _group_handles_by_model_type(*, document: dict[str, Any]) -> dict[str, list[str]]:
@@ -95,6 +95,8 @@ def _collect_all_model_availability() -> dict[str, Any]:
         "text_extractor": {},
         "search": {},
         "judgment": {},
+        "transcription": {},
+        "speech_gen": {},
     }
 
     backends_dir = config_manager.backends_dir_path
@@ -311,6 +313,8 @@ def _filter_models_by_profile(
         "text_extractor": [],
         "search": [],
         "judgment": [],
+        "transcription": [],
+        "speech_gen": [],
     }
 
     # If include_all is set, return all valid pairs
@@ -362,6 +366,8 @@ def _filter_models_by_profile(
         "extract_models": "text_extractor",
         "search_models": "search",
         "judgment_models": "judgment",
+        "transcription_models": "transcription",
+        "speech_gen_models": "speech_gen",
     }
 
     # Model type to collection type mapping (internal name -> TOML section name)
@@ -371,6 +377,8 @@ def _filter_models_by_profile(
         "text_extractor": "extract",
         "search": "search",
         "judgment": "judgment",
+        "transcription": "transcription",
+        "speech_gen": "speech_gen",
     }
 
     # Resolve model lists from profile using advanced specifiers
@@ -484,6 +492,22 @@ def _generate_fixtures_python(
     lines.append("]")
     lines.append("")
 
+    # Transcription combos
+    transcription_pairs = combo_pairs.get("transcription", [])
+    lines.append("TRANSCRIPTION_COMBOS: list[ModelCombo] = [")
+    for model, backend in sorted(transcription_pairs):
+        lines.append(f"    ModelCombo({model!r}, {backend!r}),")
+    lines.append("]")
+    lines.append("")
+
+    # Speech generation combos
+    speech_gen_pairs = combo_pairs.get("speech_gen", [])
+    lines.append("SPEECH_GEN_COMBOS: list[ModelCombo] = [")
+    for model, backend in sorted(speech_gen_pairs):
+        lines.append(f"    ModelCombo({model!r}, {backend!r}),")
+    lines.append("]")
+    lines.append("")
+
     return "\n".join(lines)
 
 
@@ -526,12 +550,16 @@ def _display_summary(
     extract_total = sum(len(models) for models in availability.get("text_extractor", {}).values())
     search_total = sum(len(models) for models in availability.get("search", {}).values())
     judgment_total = sum(len(models) for models in availability.get("judgment", {}).values())
+    transcription_total = sum(len(models) for models in availability.get("transcription", {}).values())
+    speech_gen_total = sum(len(models) for models in availability.get("speech_gen", {}).values())
 
     table.add_row("LLM Models", str(llm_total), str(len(combo_pairs.get("llm", []))))
     table.add_row("Image Gen Models", str(img_gen_total), str(len(combo_pairs.get("img_gen", []))))
     table.add_row("Extract Models", str(extract_total), str(len(combo_pairs.get("text_extractor", []))))
     table.add_row("Search Models", str(search_total), str(len(combo_pairs.get("search", []))))
     table.add_row("Judgment Models", str(judgment_total), str(len(combo_pairs.get("judgment", []))))
+    table.add_row("Transcription Models", str(transcription_total), str(len(combo_pairs.get("transcription", []))))
+    table.add_row("Speech Generation Models", str(speech_gen_total), str(len(combo_pairs.get("speech_gen", []))))
     table.add_row("", "", "")
     table.add_row("Total Backends", str(len(total_backends)), "-")
     table.add_row("Total Model/Backend Pairs", str(total_models), str(filtered_models))

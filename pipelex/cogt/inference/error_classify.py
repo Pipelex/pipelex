@@ -44,19 +44,28 @@ class InferenceErrorFamily(StrEnum):
     EXTRACT = "extract"
     SEARCH = "search"
     JUDGMENT = "judgment"
+    TRANSCRIPTION = "transcription"
+    SPEECH_GEN = "speech_gen"
 
     @property
     def is_idempotent(self) -> bool:
         """Whether repeating a call that may have taken effect is harmless.
 
         An image generation is billed per image produced and its result is not kept by the provider for a
-        repeat to find, so a call that may have run cannot be sent again blind. A text, extraction, search
-        or judgment call answers the same question again.
+        repeat to find, so a call that may have run cannot be sent again blind, and a speech generation is
+        billed per character spoken in the same way. A text, extraction, search, judgment or transcription
+        call answers the same question again.
         """
         match self:
-            case InferenceErrorFamily.LLM | InferenceErrorFamily.EXTRACT | InferenceErrorFamily.SEARCH | InferenceErrorFamily.JUDGMENT:
+            case (
+                InferenceErrorFamily.LLM
+                | InferenceErrorFamily.EXTRACT
+                | InferenceErrorFamily.SEARCH
+                | InferenceErrorFamily.JUDGMENT
+                | InferenceErrorFamily.TRANSCRIPTION
+            ):
                 return True
-            case InferenceErrorFamily.IMG_GEN:
+            case InferenceErrorFamily.IMG_GEN | InferenceErrorFamily.SPEECH_GEN:
                 return False
 
 

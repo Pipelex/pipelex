@@ -1787,9 +1787,11 @@ paths:
           anyOf:
           - type: string
           - type: 'null'
-          description: 'Filter by model category: llm, extract, img_gen, search, judgment. Single value (protocol arity).'
+          description: 'Filter by model category: llm, extract, img_gen, search, judgment, transcription, speech_gen. Single
+            value (protocol arity).'
           title: Type
-        description: 'Filter by model category: llm, extract, img_gen, search, judgment. Single value (protocol arity).'
+        description: 'Filter by model category: llm, extract, img_gen, search, judgment, transcription, speech_gen. Single
+          value (protocol arity).'
       responses:
         '200':
           description: Successful Response
@@ -1880,11 +1882,11 @@ paths:
           anyOf:
           - type: string
           - type: 'null'
-          description: 'The category to check in: llm, extract, img_gen, search, judgment or doc_gen. When absent, the check
-            is made in every one of them. Single value.'
+          description: 'The category to check in: llm, extract, img_gen, search, judgment, transcription, speech_gen or doc_gen.
+            When absent, the check is made in every one of them. Single value.'
           title: Type
-        description: 'The category to check in: llm, extract, img_gen, search, judgment or doc_gen. When absent, the check
-          is made in every one of them. Single value.'
+        description: 'The category to check in: llm, extract, img_gen, search, judgment, transcription, speech_gen or doc_gen.
+          When absent, the check is made in every one of them. Single value.'
       responses:
         '200':
           description: Successful Response
@@ -5734,15 +5736,14 @@ components:
       - img_gen
       - search
       - judgment
+      - transcription
+      - speech_gen
       - doc_gen
       title: ModelCheckCategory
       description: 'The categories the model reference check covers, in the order every list it returns follows.
 
 
-        These are the MTHDS Protocol''s model categories this runtime serves models for, in the protocol''s order, so not
-        yet
-
-        `transcription` nor `speech_gen`, then `doc_gen`, the family
+        These are the MTHDS Protocol''s model categories, in the protocol''s order, then `doc_gen`, the family
 
         of `PipeDocGen`. The protocol defines no category for `doc_gen`, so the model listing leaves it out,
 

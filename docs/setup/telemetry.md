@@ -111,17 +111,17 @@ Every `$ai_span` and `$ai_generation` carries `$ai_latency`, the seconds it took
 
 ## What an inference call reports
 
-Every inference call opens one **generation span**, whatever kind of inference it is: an LLM call, an image generation, an extraction or OCR, a search, a judgment, and the print of a document by its engine. The span is an OpenTelemetry span, so your Langfuse and every `[[otlp]]` exporter receive it as it is, and your PostHog stream receives it as an `$ai_generation`. It follows the OpenTelemetry GenAI semantic conventions where they define an attribute, and carries Pipelex's own beside them:
+Every inference call opens one **generation span**, whatever kind of inference it is: an LLM call, an image generation, an extraction or OCR, a search, a judgment, a transcription, a speech generation, and the print of a document by its engine. The span is an OpenTelemetry span, so your Langfuse and every `[[otlp]]` exporter receive it as it is, and your PostHog stream receives it as an `$ai_generation`. It follows the OpenTelemetry GenAI semantic conventions where they define an attribute, and carries Pipelex's own beside them:
 
 | Span attribute | What it holds |
 |---|---|
-| `gen_ai.operation.name` | The operation: `chat` for an LLM call, otherwise `img_gen`, `extract`, `search`, `judgment` or `doc_gen`, the same value the call's summary log event names |
+| `gen_ai.operation.name` | The operation: `chat` for an LLM call, otherwise `img_gen`, `extract`, `search`, `judgment`, `transcription`, `speech_gen` or `doc_gen`, the same value the call's summary log event names |
 | `gen_ai.provider.name` | The serving provider, the Pipelex backend the call was sent to, which may differ from the model's maker |
 | `gen_ai.request.model`, `gen_ai.response.model` | The model id the backend was asked for, and the one that served the call, read again when the call ends |
-| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | The tokens the call recorded, summed over every attempt of a structured generation |
+| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | The tokens the call recorded, summed over every attempt of a structured generation; absent for a call priced by another unit, a request, a page, a second of audio or a character spoken |
 | `pipelex.cost.input_usd`, `pipelex.cost.output_usd`, `pipelex.cost.total_usd` | The cost of those tokens at the rates the model declares, absent for a model that declares none |
 | `pipelex.inference.attempt_count` | How many times the call asked the model, a structured generation's re-asks included |
-| `pipelex.inference.kind` | `llm`, `img_gen`, `extract`, `search`, `judge` or `doc_render` |
+| `pipelex.inference.kind` | `llm`, `img_gen`, `extract`, `search`, `judge`, `transcribe`, `speech_gen` or `doc_render` |
 | `pipelex.inference.backend`, `pipelex.model.handle` | The Pipelex backend and the model handle your method named |
 | `pipelex.unit_job_id` | The step the span is about, `llm_gen_text` for instance |
 | `pipelex.run.method_id`, `pipelex.pipe.id` | The run's method and the `pipe_id` of the pipe that made the call, each absent when there is none (see [Stable pipe identifiers](#stable-pipe-identifiers)) |

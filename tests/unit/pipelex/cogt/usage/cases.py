@@ -5,8 +5,12 @@ from pipelex.cogt.img_gen.img_gen_report import ImgGenTokensUsage
 from pipelex.cogt.judgment.judgment_report import JudgmentTokensUsage
 from pipelex.cogt.llm.llm_report import LLMTokensUsage
 from pipelex.cogt.search.search_report import SearchTokensUsage
+from pipelex.cogt.speech_gen.speech_gen_report import SpeechGenTokensUsage
+from pipelex.cogt.transcription.transcription_report import TranscriptionTokensUsage
 from pipelex.cogt.usage.cost_category import CostCategory, CostsByCategoryDict
+from pipelex.cogt.usage.pricing_unit import PricingUnit
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict, TokenCategory
+from pipelex.cogt.usage.usage_cost import record_unit_priced_usage
 from pipelex.reporting.reporting_types import AnyTokensUsage
 from pipelex.system.job_metadata import JobCategory, JobMetadata, RunMetadata, UnitJobId
 
@@ -23,6 +27,14 @@ RATED_UNIT_COSTS: CostsByCategoryDict = {
 # (600 non-cached × $2.5/M) + (400 cached × $1.25/M) + (250 output × $10/M), written in the
 # exact per-token arithmetic the cost engine performs so equality asserts hold bit-for-bit.
 RATED_EXPECTED_COST = 600 * (2.5 / 1_000_000) + 400 * (1.25 / 1_000_000) + 250 * (10.0 / 1_000_000)
+
+
+# A transcription billed $0.36 an hour, $0.0001 a second, stated as one unit's `input` plus `output`; and a speech
+# generation billed $16 per million characters, $0.000016 a character.
+TRANSCRIPTION_UNIT_COSTS: CostsByCategoryDict = {CostCategory.INPUT: 0.00006, CostCategory.OUTPUT: 0.00004}
+TRANSCRIPTION_BILLED_SECONDS = 62
+SPEECH_GEN_UNIT_COSTS: CostsByCategoryDict = {CostCategory.INPUT: 0.000016}
+SPEECH_GEN_BILLED_CHARACTERS = 1500
 
 
 class UsageFixtures:
@@ -99,6 +111,32 @@ class UsageFixtures:
             nb_tokens_by_category=dict(RATED_NB_TOKENS),
             unit_costs=dict(RATED_UNIT_COSTS),
         )
+
+    @classmethod
+    def transcription_usage(cls) -> TranscriptionTokensUsage:
+        """A transcription priced in seconds: `TRANSCRIPTION_BILLED_SECONDS` of audio, recorded as a worker records them."""
+        usage = TranscriptionTokensUsage(
+            job_metadata=cls.full_job_metadata(unit_job_id=UnitJobId.TRANSCRIPTION_TRANSCRIBE, job_category=JobCategory.TRANSCRIPTION_JOB),
+            inference_model_name="mai-transcribe-2",
+            inference_model_id="mai-transcribe-2",
+            nb_tokens_by_category={},
+            unit_costs=dict(TRANSCRIPTION_UNIT_COSTS),
+        )
+        record_unit_priced_usage(tokens_usage=usage, pricing_unit=PricingUnit.SECOND, nb_units=TRANSCRIPTION_BILLED_SECONDS)
+        return usage
+
+    @classmethod
+    def speech_gen_usage(cls) -> SpeechGenTokensUsage:
+        """A speech generation priced in characters: `SPEECH_GEN_BILLED_CHARACTERS` spoken, recorded as a worker records them."""
+        usage = SpeechGenTokensUsage(
+            job_metadata=cls.full_job_metadata(unit_job_id=UnitJobId.SPEECH_GEN_SPEAK, job_category=JobCategory.SPEECH_GEN_JOB),
+            inference_model_name="azure-neural-voices",
+            inference_model_id="azure-neural-voices",
+            nb_tokens_by_category={},
+            unit_costs=dict(SPEECH_GEN_UNIT_COSTS),
+        )
+        record_unit_priced_usage(tokens_usage=usage, pricing_unit=PricingUnit.CHARACTER, nb_units=SPEECH_GEN_BILLED_CHARACTERS)
+        return usage
 
     @classmethod
     def all_variants(cls) -> list[AnyTokensUsage]:

@@ -76,7 +76,9 @@
         "judgment",
         "llm",
         "search",
-        "text_extractor"
+        "speech_gen",
+        "text_extractor",
+        "transcription"
       ],
       "open_node": false
     },

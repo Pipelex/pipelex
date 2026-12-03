@@ -168,7 +168,15 @@ def make_doc_gen_backends(*, registrar: PluginRegistrar) -> dict[str, MakeWorker
         match family:
             case InferenceFamily.DOC_GEN:
                 backends[sdk] = make_worker
-            case InferenceFamily.LLM | InferenceFamily.IMG_GEN | InferenceFamily.EXTRACT | InferenceFamily.SEARCH | InferenceFamily.JUDGMENT:
+            case (
+                InferenceFamily.LLM
+                | InferenceFamily.IMG_GEN
+                | InferenceFamily.EXTRACT
+                | InferenceFamily.SEARCH
+                | InferenceFamily.JUDGMENT
+                | InferenceFamily.TRANSCRIPTION
+                | InferenceFamily.SPEECH_GEN
+            ):
                 pass
     return backends
 
