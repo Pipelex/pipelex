@@ -4,6 +4,7 @@ This conftest.py imports fixtures from organized modules, making them available 
 """
 
 # Import all fixtures from fixture modules
+from .fixtures.audio_fixtures import stub_audio_plugin
 from .fixtures.combo_fixtures import (
     extract_combo,
     img_gen_combo,
@@ -28,6 +29,8 @@ from .fixtures.model_handle_fixtures import model_handle_for_anthropic, model_ha
 
 # Make fixtures available (prevent unused import warnings)
 __all__ = [
+    # Audio fixtures
+    "stub_audio_plugin",
     # Model combo type
     "ModelCombo",
     # LLM fixtures

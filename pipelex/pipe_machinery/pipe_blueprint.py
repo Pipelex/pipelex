@@ -144,6 +144,8 @@ class PipeType(StrEnum):
     PIPE_STRUCTURE = "PipeStructure"
     PIPE_DOC_GEN = "PipeDocGen"
     PIPE_JUDGE = "PipeJudge"
+    PIPE_TRANSCRIBE = "PipeTranscribe"
+    PIPE_SPEECH_GEN = "PipeSpeechGen"
     # Pipe Controller
     PIPE_BATCH = "PipeBatch"
     PIPE_CONDITION = "PipeCondition"
@@ -174,6 +176,10 @@ class PipeType(StrEnum):
             case PipeType.PIPE_DOC_GEN:
                 return PipeCategory.PIPE_OPERATOR
             case PipeType.PIPE_JUDGE:
+                return PipeCategory.PIPE_OPERATOR
+            case PipeType.PIPE_TRANSCRIBE:
+                return PipeCategory.PIPE_OPERATOR
+            case PipeType.PIPE_SPEECH_GEN:
                 return PipeCategory.PIPE_OPERATOR
             case PipeType.PIPE_BATCH:
                 return PipeCategory.PIPE_CONTROLLER

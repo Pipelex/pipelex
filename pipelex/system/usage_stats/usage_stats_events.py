@@ -183,6 +183,7 @@ class RunCompletedProperties(UsageStatsProperties):
     feature_structured_output: bool
     feature_image_input: bool
     feature_document_input: bool
+    feature_audio_input: bool
     usage_known: bool
     pipes_llm: int | None = None
     pipes_extract: int | None = None
@@ -192,6 +193,8 @@ class RunCompletedProperties(UsageStatsProperties):
     pipes_structure: int | None = None
     pipes_doc_gen: int | None = None
     pipes_judge: int | None = None
+    pipes_transcribe: int | None = None
+    pipes_speech_gen: int | None = None
     pipes_func: int | None = None
     pipes_sequence: int | None = None
     pipes_parallel: int | None = None

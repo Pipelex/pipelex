@@ -27,7 +27,7 @@ from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenModelChoice, Spe
 from pipelex.cogt.templating.template_rendering import render_template
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.memory.working_memory import WorkingMemory
-from pipelex.core.stuffs.audio_content import AudioContent
+from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.kernel.exceptions import AudioModelCapabilityError, SpeechTextEmptyError, SpeechTextTooLongError
 from pipelex.kernel.memory_ops import store_result
 from pipelex.kernel.speech_gen_results import SpeechGenResult
@@ -160,7 +160,7 @@ async def run_speech_gen(
     job_params: SpeechGenJobParams,
     speech_gen_setting: SpeechGenSetting,
     concept: Concept,
-    output_class: type[AudioContent],
+    output_class: type[StuffContent],
     job_metadata: JobMetadata,
     cogt_run_params: CogtRunParams,
     result_name: str | None = None,

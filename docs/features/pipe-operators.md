@@ -1,6 +1,6 @@
 ---
 title: "Pipe Operators Overview"
-description: "Pipe operators are the building blocks of Pipelex methods: PipeLLM, PipeStructure, PipeExtract, PipeImgGen, PipeSearch, PipeJudge, PipeCompose, PipeDocGen, and PipeFunc — each handling a specific type of AI processing."
+description: "Pipe operators are the building blocks of Pipelex methods: PipeLLM, PipeStructure, PipeExtract, PipeImgGen, PipeSearch, PipeJudge, PipeTranscribe, PipeSpeechGen, PipeCompose, PipeDocGen, and PipeFunc — each handling a specific type of AI processing."
 ---
 
 # Pipe Operators
@@ -9,7 +9,7 @@ The workers that perform the actual processing in your pipelines.
 
 ## Overview
 
-Pipe operators are the building blocks of Pipelex methods. Each operator performs a specific type of work: calling an LLM, structuring text into typed data, extracting text from documents, generating images, searching the web, judging, composing data, or running custom code. Operators declare their input and output concepts, and the runtime validates type compatibility at definition time.
+Pipe operators are the building blocks of Pipelex methods. Each operator performs a specific type of work: calling an LLM, structuring text into typed data, extracting text from documents, generating images, searching the web, judging, transcribing recordings, speaking text, composing data, or running custom code. Operators declare their input and output concepts, and the runtime validates type compatibility at definition time.
 
 ## PipeLLM
 
@@ -46,6 +46,18 @@ See [PipeSearch reference](../building-methods/pipes/pipe-operators/PipeSearch.m
 A closed question asked of a judgment model about the evidence the step's prompt renders: yes or no, one option out of a set, or a level on a scale. The verdict comes back as a typed `YesNo`, `Choice` or `Rating` carrying the probabilities the model measured, ready to route a `PipeCondition` or gate a step on a threshold. A step may also ask several such questions about the same evidence in one request, and fill a structure with one verdict per question.
 
 See [PipeJudge reference](../building-methods/pipes/pipe-operators/PipeJudge.md).
+
+## PipeTranscribe
+
+Turns a recording, an `Audio`, into a `Transcript` with its segments, their times and, when asked, who speaks each one, or into the `Text` of its words, with a transcription model brought by an inference backend plugin. A step may name the language spoken and the names and terms the recording is expected to hold.
+
+See [PipeTranscribe reference](../building-methods/pipes/pipe-operators/PipeTranscribe.md).
+
+## PipeSpeechGen
+
+Speaks a text rendered from the step's inputs with a speech generation model, and produces the `Audio` of the speech, in the voice, at the pace and in the file format the step asks for.
+
+See [PipeSpeechGen reference](../building-methods/pipes/pipe-operators/PipeSpeechGen.md).
 
 ## PipeCompose
 

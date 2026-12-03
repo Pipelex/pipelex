@@ -21,7 +21,7 @@ from pipelex.pipe_run.pipe_run_protocol import PipeRunProtocol
 from pipelex.pipe_run.result_line import result_line_of_run
 from pipelex.pipe_run.tracing_assembly import RunTraceEvents, assemble_tracing_on_output, read_run_trace_events
 from pipelex.pipeline.build_pipe_io_artifacts import build_pipe_io_artifacts
-from pipelex.pipeline.usage_stats_reporting import RunUsageFacts, input_kinds_of, report_run_usage
+from pipelex.pipeline.usage_stats_reporting import RunInputKinds, RunUsageFacts, input_kinds_of, report_run_usage
 from pipelex.system.error_tracking.error_report import ErrorReportKind, operator_problem_of
 from pipelex.system.error_tracking.error_tracking import has_error_trackers, reaches_error_trackers, report_exception
 from pipelex.system.usage_stats.usage_stats_client import usage_stats_are_enabled
@@ -165,7 +165,7 @@ class PipeRun(PipeRunProtocol):
         try:
             # The run's statistics: its inputs are read before the run adds its own outputs to its working memory.
             usage_tally = RunInferenceTally() if self._reports_usage_stats and usage_stats_are_enabled() else None
-            input_kinds = input_kinds_of(working_memory=pipe_job.working_memory) if usage_tally is not None else (False, False)
+            input_kinds = input_kinds_of(working_memory=pipe_job.working_memory) if usage_tally is not None else RunInputKinds()
             started_at = time.monotonic()
 
             try:
@@ -281,7 +281,7 @@ class PipeRun(PipeRunProtocol):
         run_was_cancelled: bool,
         finished_at: datetime,
         started_at: float,
-        input_kinds: tuple[bool, bool],
+        input_kinds: RunInputKinds,
         usage_tally: RunInferenceTally | None,
     ) -> None:
         """The run's tail, once the pipe executed, failed or was cancelled: close its trace, assemble it, count it, deliver it.
@@ -300,7 +300,7 @@ class PipeRun(PipeRunProtocol):
             run_was_cancelled: Whether the run ended with neither a result nor an error, cancelled or interrupted.
             finished_at: When the run ended, which a caller's webhook event states.
             started_at: When the run started, on the monotonic clock, for its statistics.
-            input_kinds: Whether the run's inputs held an image, and whether they held a document.
+            input_kinds: Which kinds of file the run's inputs held: an image, a document, a recording.
             usage_tally: The run's inference calls, when its statistics are reported.
         """
         pipeline_run_id = pipe_job.job_metadata.run_metadata.pipeline_run_id
@@ -425,7 +425,7 @@ class PipeRun(PipeRunProtocol):
         outcome: UsageStatsOutcome,
         execution_error: Exception | None,
         duration_seconds: float,
-        input_kinds: tuple[bool, bool],
+        input_kinds: RunInputKinds,
         trace_events: RunTraceEvents | None,
         closed_graph: GraphSpec | None,
         usage_tally: RunInferenceTally,
@@ -437,7 +437,6 @@ class PipeRun(PipeRunProtocol):
         to build it is logged and the event is not sent: a failure it expects at debug level, and any other, a fault of
         the statistics' own, at warning level by its class and code, never its text, which can quote the run's data.
         """
-        has_image_input, has_document_input = input_kinds
         try:
             report_run_usage(
                 facts=RunUsageFacts(
@@ -448,8 +447,9 @@ class PipeRun(PipeRunProtocol):
                     main_pipe=pipe_job.pipe,
                     own_pipes=get_own_pipes(),
                     own_concepts=get_concept_library().list_own_concepts(),
-                    has_image_input=has_image_input,
-                    has_document_input=has_document_input,
+                    has_image_input=input_kinds.has_image,
+                    has_document_input=input_kinds.has_document,
+                    has_audio_input=input_kinds.has_audio,
                     events=trace_events.events if trace_events is not None else None,
                     closed_graph=closed_graph,
                     tally=usage_tally,

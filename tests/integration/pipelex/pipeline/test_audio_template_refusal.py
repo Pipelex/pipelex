@@ -1,7 +1,8 @@
-"""Pin: no language model listens to audio through a template.
+"""Pin: no model listens to audio through a template.
 
 A ``PipeLLM`` prompt variable whose path reaches an ``Audio``, a single value or a list, is refused when the bundle
-loads, as ``method.schema_violation`` located on the template field, its finding pointing to PipeTranscribe. What is
+loads, as ``method.schema_violation`` located on the template field, its finding pointing to PipeTranscribe; so is one in
+a template of a ``PipeImgGen``, a ``PipeSearch`` or a ``PipeJudge``, and a ``PipeLLM`` cannot produce an ``Audio``. What is
 refused is the path, not the root input: a field of the recording that holds text, such as ``$recording.title``, is
 read as text (MTHDS ``mthds-format.md``, "No model listens to audio through a template").
 """
@@ -14,6 +15,7 @@ from mthds.protocol.problem.registry import CoreCode
 from pipelex.core.pipes.exceptions import PipeLoadRefusalError
 from pipelex.errors.problem import ProblemView
 from pipelex.pipe_operators.llm.exceptions import PipeLLMFactoryError
+from pipelex.pipe_operators.shared.exceptions import TemplateReadsUnspokenFileError
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.validate_bundle import validate_bundle
 
@@ -161,3 +163,92 @@ class TestAudioTemplateRefusal:
         bundle_path = _write_bundle(directory=tmp_path, content=_bundle(inputs=inputs, prompt=prompt))
 
         await validate_bundle(mthds_file_path=bundle_path, library_dirs=[tmp_path])
+
+    @pytest.mark.parametrize(
+        ("pipe_table", "field_path"),
+        [
+            ('type = "PipeImgGen"\noutput = "Image"\nprompt = "A harbour painted from $recording"', "prompt"),
+            ('type = "PipeImgGen"\noutput = "Image"\nprompt = "A harbour"\nnegative_prompt = "Nothing like $recording"', "negative_prompt"),
+            ('type = "PipeSearch"\noutput = "SearchResult"\nprompt = "News about $recording"', "prompt"),
+            ('type = "PipeJudge"\noutput = "YesNo"\nprompt = "The call: $recording"\nquestion = "Is it about the quay?"', "prompt"),
+            ('type = "PipeJudge"\noutput = "YesNo"\nprompt = "The call: $recording.title"\nquestion = "Is $recording about the quay?"', "question"),
+        ],
+        ids=["img-gen-prompt", "img-gen-negative-prompt", "search-prompt", "judge-prompt", "judge-question"],
+    )
+    async def test_every_operator_rendering_a_template_for_a_model_refuses_an_audio(self, tmp_path: Path, pipe_table: str, field_path: str) -> None:
+        content = f"""
+domain      = "{_DOMAIN}"
+description = "Read the harbour board's meetings"
+
+[pipe.use_recording]
+description = "Use the recording"
+inputs      = {{ recording = "Audio" }}
+{pipe_table}
+"""
+        bundle_path = _write_bundle(directory=tmp_path, content=content)
+
+        with pytest.raises(ValidateBundleError) as raised:
+            await validate_bundle(mthds_file_path=bundle_path, library_dirs=[tmp_path])
+
+        assert isinstance(raised.value.__cause__, PipeLoadRefusalError)
+        refusal = raised.value.__cause__.__cause__
+        assert isinstance(refusal, TemplateReadsUnspokenFileError)
+        (problem_item,) = raised.value.to_problem(view=ProblemView.CALLER).errors or []
+        assert problem_item.code == CoreCode.METHOD_SCHEMA_VIOLATION
+        assert problem_item.params is not None
+        params = problem_item.params.as_wire()
+        assert params["field_path"] == f"pipe.use_recording.{field_path}"
+        assert "'recording'" in params["finding"]
+        assert "PipeTranscribe" in params["finding"]
+
+    async def test_a_judge_question_among_several_reaching_an_audio_is_refused(self, tmp_path: Path) -> None:
+        content = f"""
+domain      = "{_DOMAIN}"
+description = "Read the harbour board's meetings"
+
+[concept.CallReview]
+description = "A review of a call"
+
+[concept.CallReview.structure]
+on_topic = {{ type = "concept", concept_ref = "native.YesNo", description = "Whether the call is on topic", required = true }}
+
+[pipe.review_call]
+type        = "PipeJudge"
+description = "Review the call"
+inputs      = {{ recording = "Audio" }}
+output      = "CallReview"
+prompt      = "The call titled $recording.title"
+questions   = {{ on_topic = {{ question = "Does $recording stay on topic?" }} }}
+"""
+        bundle_path = _write_bundle(directory=tmp_path, content=content)
+
+        with pytest.raises(ValidateBundleError) as raised:
+            await validate_bundle(mthds_file_path=bundle_path, library_dirs=[tmp_path])
+
+        (problem_item,) = raised.value.to_problem(view=ProblemView.CALLER).errors or []
+        assert problem_item.code == CoreCode.METHOD_SCHEMA_VIOLATION
+        assert problem_item.params is not None
+        assert problem_item.params.as_wire()["field_path"] == "pipe.review_call.questions.on_topic.question"
+
+    async def test_a_pipe_llm_producing_an_audio_is_refused_pointing_to_pipe_speech_gen(self, tmp_path: Path) -> None:
+        content = f"""
+domain      = "{_DOMAIN}"
+description = "Read the harbour board's meetings"
+
+[pipe.speak_minutes]
+type        = "PipeLLM"
+description = "Speak the minutes"
+inputs      = {{ minutes = "Text" }}
+output      = "Audio"
+prompt      = "Read aloud: $minutes"
+"""
+        bundle_path = _write_bundle(directory=tmp_path, content=content)
+
+        with pytest.raises(ValidateBundleError) as raised:
+            await validate_bundle(mthds_file_path=bundle_path, library_dirs=[tmp_path])
+
+        (problem_item,) = raised.value.to_problem(view=ProblemView.CALLER).errors or []
+        assert problem_item.code == CoreCode.METHOD_OUTPUT_CONCEPT_MISMATCH
+        (item,) = raised.value.validation_error_items()
+        assert item.pipe_code == "speak_minutes"
+        assert "PipeSpeechGen" in item.message

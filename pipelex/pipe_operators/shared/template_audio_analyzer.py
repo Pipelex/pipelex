@@ -17,9 +17,11 @@ expression (`{% if recording %}`, `recording is defined`, `not recording`), coun
 (`recordings|length`), and iterating one into a loop variable, whose own reads are judged through it, render no
 recording, so they are not refused: the guard an optional `Audio?` input needs before its title is read stays writable.
 
-The analysis is written to be shared by every such operator, each calling `find_audio_variable_paths` on its templates
-and raising its own factory error from the paths it returns. `PipeLLM` calls it today, on its prompt and on the system
-prompt it renders, its own or its domain's; the other operators that render a template for a model do not call it yet.
+Every operator that renders a template for a model refuses through this analysis when its pipe is built. `PipeLLM` calls
+`find_audio_variable_paths` on its prompt and on the system prompt it renders, its own or its domain's, and raises its
+own factory error, since an inherited system prompt is located on the domain. `PipeImgGen` (its prompt and negative
+prompt), `PipeSearch` (its prompt), `PipeJudge` (its prompt and every question) and `PipeSpeechGen` (its text) call
+`refuse_audio_reads`, which raises the shared `TemplateReadsUnspokenFileError` located on the template field.
 """
 
 from typing import Any
@@ -37,6 +39,7 @@ from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multipli
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_required_concept
+from pipelex.pipe_operators.shared.exceptions import TemplateReadsUnspokenFileError
 from pipelex.tools.jinja2.exceptions import Jinja2DetectVariablesError, Jinja2StuffError
 from pipelex.tools.jinja2.jinja2_environment import make_jinja2_env_without_loader
 from pipelex.tools.jinja2.jinja2_parsing import read_jinja2_template
@@ -180,6 +183,40 @@ def describe_audio_variable_finding(*, variable_path: str) -> str:
         f"the variable '{variable_path}' reaches an Audio, which no model reads through a template: "
         "transcribe the recording with a PipeTranscribe and read its Transcript instead"
     )
+
+
+def refuse_audio_reads(
+    *,
+    pipe_code: str,
+    domain_code: str,
+    input_specs: dict[str, str],
+    templates: list[tuple[str, str | None]],
+    template_category: TemplateCategory,
+) -> None:
+    """Refuse the first template variable of a pipe whose path reaches an `Audio`, located on the template field reading it.
+
+    Each template is given with the blueprint field that holds it, its key path under the pipe: `prompt`, `question`,
+    `questions.<name>.question`, `text`. A template that is absent is skipped, and so is every template of a pipe that
+    declares no input, since nothing it reads can then reach an `Audio`.
+
+    Raises:
+        TemplateReadsUnspokenFileError: A template reads a variable whose path reaches an `Audio`, `method.schema_violation`.
+    """
+    if not input_specs:
+        return
+    for template_field, template_source in templates:
+        if not template_source:
+            continue
+        audio_paths = find_audio_variable_paths(
+            template_source=template_source, input_specs=input_specs, domain_code=domain_code, template_category=template_category
+        )
+        if audio_paths:
+            raise TemplateReadsUnspokenFileError(
+                pipe_code=pipe_code,
+                domain_code=domain_code,
+                template_field=template_field,
+                finding=describe_audio_variable_finding(variable_path=audio_paths[0]),
+            )
 
 
 def _resolve_concept(*, concept_spec: str, domain_code: str) -> Concept:

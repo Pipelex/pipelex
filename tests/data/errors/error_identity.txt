@@ -19,6 +19,7 @@ AnthropicWorkerConfigurationError | pipelex.config.invalid
 ArgumentTypeError | runtime.unexpected
 AsyncExecutionNotEnabledError | runtime.unsupported
 AudioGeneratorMisconfiguredError | runtime.misconfigured
+AudioModelCapabilityError | model.capability_unsupported
 AutoDetectedInputsFileError | request.invalid
 AwsCredentialsError | pipelex.config.credential_missing
 AzureCredentialsError | pipelex.config.credential_missing
@@ -353,6 +354,8 @@ PromptImageFactoryError | runtime.unexpected
 PromptImageFormatError | input.file_type_unsupported
 QualifiedRefError | method.schema_violation
 ReadinessCheckError | runtime.misconfigured
+RecordingFormatUnsupportedError | input.file_type_unsupported
+RecordingTooLongError | input.too_large
 RemoteFileFetchError | one of input.file_unreadable, input.url_unreachable, provider.response_invalid
 RemoteFileTooLargeError | one of input.too_large, provider.response_invalid
 ReservedServiceErrorCodeError | pipelex.plugin.broken
@@ -372,7 +375,10 @@ SecurityError | abstract
 SemVerError | method.package_invalid
 SpeechGenHandleNotFoundError | pipelex.config.invalid
 SpeechGenJobFailureError | inherits cause, else provider.outcome_unknown; or chosen: runtime.unexpected, runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted
+SpeechGenModelMissingError | model.unspecified
 SpeechGenModelNotFoundError | model.unavailable
+SpeechTextEmptyError | pipe.prompt_empty
+SpeechTextTooLongError | pipe.prompt_too_long
 SsrfBlockedError | one of security.input_url_refused, security.method_url_refused, security.provider_url_refused
 StorageChecksumMismatchError | runtime.unexpected
 StorageConfigError | pipelex.config.invalid
@@ -407,6 +413,7 @@ TableTooLargeError | input.too_large
 TelemetryApiKeyMissingError | pipelex.config.variable_missing
 TelemetryConfigError | abstract
 TelemetryConfigValidationError | pipelex.config.invalid
+TemplateReadsUnspokenFileError | method.schema_violation
 TemplateSigilSyntaxError | method.syntax
 TemplateUrlRefusedError | security.method_path_refused
 TomlError | one of pipelex.config.syntax, request.malformed, method.syntax
@@ -416,6 +423,7 @@ TraceEventModeError | runtime.unexpected
 TraceEventTooLargeError | runtime.unexpected
 TranscriptionHandleNotFoundError | pipelex.config.invalid
 TranscriptionJobFailureError | inherits cause, else runtime.unexpected; or chosen: runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, provider.outcome_unknown, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted
+TranscriptionModelMissingError | model.unspecified
 TranscriptionModelNotFoundError | model.unavailable
 TranscriptionSpeakerMissingError | model.speaker_missing
 TreeModuleShadowingError | method.name_conflict

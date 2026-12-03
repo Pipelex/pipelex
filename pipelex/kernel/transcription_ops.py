@@ -29,7 +29,6 @@ from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.text_content import TextContent
-from pipelex.core.stuffs.transcript_content import TranscriptContent
 from pipelex.kernel.exceptions import AudioModelCapabilityError, RecordingFormatUnsupportedError, RecordingTooLongError
 from pipelex.kernel.memory_ops import store_result
 from pipelex.kernel.transcription_results import TranscriptionResult

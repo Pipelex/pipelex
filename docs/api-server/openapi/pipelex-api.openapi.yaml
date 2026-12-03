@@ -8264,6 +8264,89 @@ components:
         that an in-progress pipeline can be validated (dry-run mocks the declared output)
 
         before all its pipes are implemented.'
+    PipeSpeechGenBlueprint:
+      properties:
+        source:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Source
+        pipe_category:
+          type: string
+          const: PipeOperator
+          title: Pipe Category
+          default: PipeOperator
+        type:
+          type: string
+          const: PipeSpeechGen
+          title: Type
+          default: PipeSpeechGen
+        description:
+          type: string
+          title: Description
+        inputs:
+          anyOf:
+          - additionalProperties:
+              anyOf:
+              - type: string
+              - $ref: '#/components/schemas/InputSlotBlueprint'
+            type: object
+          - type: 'null'
+          title: Inputs
+        output:
+          type: string
+          title: Output
+        activity:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Activity
+        output_filename:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Output Filename
+        text:
+          type: string
+          title: Text
+        model:
+          anyOf:
+          - $ref: '#/components/schemas/SpeechGenSetting'
+          - type: string
+          - $ref: '#/components/schemas/ModelReference'
+          - type: 'null'
+          title: Model
+        voice:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+          title: Voice
+        speed:
+          anyOf:
+          - type: number
+            maximum: 2.0
+            minimum: 0.5
+          - type: 'null'
+          title: Speed
+        output_format:
+          anyOf:
+          - $ref: '#/components/schemas/SpeechOutputFormat'
+          - type: 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - description
+      - output
+      - text
+      title: PipeSpeechGenBlueprint
+      description: 'Turns a text into spoken audio with a speech generation model (MTHDS `mthds-format.md`, "Operator: PipeSpeechGen").
+
+
+        `text` is a template over the pipe''s inputs, rendered as plain text with no tags and spoken as rendered. `voice`
+        and
+
+        `speed` override the ones the model reference sets, and `output_format` asks for a file format.'
     PipeStructureBlueprint:
       properties:
         source:
@@ -8333,6 +8416,87 @@ components:
       - description
       - output
       title: PipeStructureBlueprint
+    PipeTranscribeBlueprint:
+      properties:
+        source:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Source
+        pipe_category:
+          type: string
+          const: PipeOperator
+          title: Pipe Category
+          default: PipeOperator
+        type:
+          type: string
+          const: PipeTranscribe
+          title: Type
+          default: PipeTranscribe
+        description:
+          type: string
+          title: Description
+        inputs:
+          anyOf:
+          - additionalProperties:
+              anyOf:
+              - type: string
+              - $ref: '#/components/schemas/InputSlotBlueprint'
+            type: object
+          - type: 'null'
+          title: Inputs
+        output:
+          type: string
+          title: Output
+        activity:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Activity
+        output_filename:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Output Filename
+        model:
+          anyOf:
+          - $ref: '#/components/schemas/TranscriptionSetting'
+          - type: string
+          - $ref: '#/components/schemas/ModelReference'
+          - type: 'null'
+          title: Model
+        language:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Language
+        vocabulary:
+          anyOf:
+          - items:
+              type: string
+              minLength: 1
+            type: array
+            minItems: 1
+          - type: 'null'
+          title: Vocabulary
+        speakers:
+          type: boolean
+          title: Speakers
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - description
+      - output
+      title: PipeTranscribeBlueprint
+      description: 'Turns a recording into text with a transcription model (MTHDS `mthds-format.md`, "Operator: PipeTranscribe").
+
+
+        The pipe reads exactly one `Audio` and produces a `Transcript`, which keeps the segments, the speakers and the
+
+        times the model gives, or a `Text`, which keeps the words alone. `language`, `vocabulary` and `speakers` are what
+
+        the step asks of the transcript; `vocabulary` is written in the method and is not a template.'
     PipeType:
       type: string
       enum:
@@ -8345,6 +8509,8 @@ components:
       - PipeStructure
       - PipeDocGen
       - PipeJudge
+      - PipeTranscribe
+      - PipeSpeechGen
       - PipeBatch
       - PipeCondition
       - PipeParallel
@@ -8505,6 +8671,8 @@ components:
               - $ref: '#/components/schemas/PipeExtractBlueprint'
               - $ref: '#/components/schemas/PipeSearchBlueprint'
               - $ref: '#/components/schemas/PipeJudgeBlueprint'
+              - $ref: '#/components/schemas/PipeTranscribeBlueprint'
+              - $ref: '#/components/schemas/PipeSpeechGenBlueprint'
               - $ref: '#/components/schemas/PipeStructureBlueprint'
               - $ref: '#/components/schemas/PipeDocGenBlueprint'
               - $ref: '#/components/schemas/PipeBatchBlueprint'
@@ -8528,7 +8696,9 @@ components:
                   PipeSearch: '#/components/schemas/PipeSearchBlueprint'
                   PipeSequence: '#/components/schemas/PipeSequenceBlueprint'
                   PipeSignature: '#/components/schemas/PipeSignatureBlueprint'
+                  PipeSpeechGen: '#/components/schemas/PipeSpeechGenBlueprint'
                   PipeStructure: '#/components/schemas/PipeStructureBlueprint'
+                  PipeTranscribe: '#/components/schemas/PipeTranscribeBlueprint'
             type: object
           - type: 'null'
           title: Pipe
@@ -9826,6 +9996,49 @@ components:
       - fail
       - continue
       title: SpecialOutcome
+    SpeechGenSetting:
+      properties:
+        model:
+          type: string
+          title: Model
+        voice:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+          title: Voice
+        speed:
+          anyOf:
+          - type: number
+            maximum: 2.0
+            minimum: 0.5
+          - type: 'null'
+          title: Speed
+        description:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Description
+      additionalProperties: false
+      type: object
+      required:
+      - model
+      title: SpeechGenSetting
+      description: 'The MTHDS standard''s `SpeechGenSetting`: a speech generation model, with the voice and the pace it speaks
+        at.
+
+
+        A preset combines a model, a voice and its settings. A `voice` or a `speed` the step sets overrides the one the
+
+        setting carries, which the operator decides before it builds the job.'
+    SpeechOutputFormat:
+      type: string
+      enum:
+      - mp3
+      - wav
+      - ogg_opus
+      title: SpeechOutputFormat
+      description: The audio file formats the MTHDS standard lets a `PipeSpeechGen` ask for, its `output_format` values.
     StepKind:
       type: string
       enum:
@@ -10281,6 +10494,27 @@ components:
       title: Tone
       description: 'How a choice option or a condition''s outcome reads to a person. Never a colour: each consumer maps it
         to its own palette.'
+    TranscriptionSetting:
+      properties:
+        model:
+          type: string
+          title: Model
+        description:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Description
+      additionalProperties: false
+      type: object
+      required:
+      - model
+      title: TranscriptionSetting
+      description: 'The MTHDS standard''s `TranscriptionSetting`: a transcription model, and nothing to tune.
+
+
+        What a transcription asks for, its language, its vocabulary and whether it tells speakers apart, is the step''s,
+
+        never the model setting''s, so a preset names a model and describes it.'
     TreeFileRead:
       properties:
         tree_path:

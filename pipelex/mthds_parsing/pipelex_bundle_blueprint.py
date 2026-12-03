@@ -29,7 +29,9 @@ from pipelex.pipe_operators.img_gen.pipe_img_gen_blueprint import PipeImgGenBlue
 from pipelex.pipe_operators.judge.pipe_judge_blueprint import PipeJudgeBlueprint
 from pipelex.pipe_operators.llm.pipe_llm_blueprint import PipeLLMBlueprint
 from pipelex.pipe_operators.search.pipe_search_blueprint import PipeSearchBlueprint
+from pipelex.pipe_operators.speech_gen.pipe_speech_gen_blueprint import PipeSpeechGenBlueprint
 from pipelex.pipe_operators.structure.pipe_structure_blueprint import PipeStructureBlueprint
+from pipelex.pipe_operators.transcribe.pipe_transcribe_blueprint import PipeTranscribeBlueprint
 from pipelex.pipe_signature.pipe_signature_blueprint import PipeSignatureBlueprint
 from pipelex.urls import URLs
 
@@ -74,6 +76,8 @@ PipeBlueprintUnion = Annotated[
     | PipeExtractBlueprint
     | PipeSearchBlueprint
     | PipeJudgeBlueprint
+    | PipeTranscribeBlueprint
+    | PipeSpeechGenBlueprint
     | PipeStructureBlueprint
     | PipeDocGenBlueprint
     | PipeBatchBlueprint

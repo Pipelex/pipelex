@@ -24,6 +24,7 @@ from pipelex.cogt.usage.token_category import TokenCategory
 from pipelex.cogt.usage.usage_cost import compute_tokens_usage_cost
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
@@ -90,6 +91,8 @@ PIPE_TYPE_COUNT_FIELDS: dict[str, str] = {
     "PipeStructure": "pipes_structure",
     "PipeDocGen": "pipes_doc_gen",
     "PipeJudge": "pipes_judge",
+    "PipeTranscribe": "pipes_transcribe",
+    "PipeSpeechGen": "pipes_speech_gen",
     "PipeFunc": "pipes_func",
     "PipeSequence": "pipes_sequence",
     "PipeParallel": "pipes_parallel",
@@ -203,17 +206,27 @@ def _contents_of(*, content: StuffContent) -> Iterator[StuffContent]:
             yield from _contents_of(content=item)
 
 
-def input_kinds_of(*, working_memory: WorkingMemory | None) -> tuple[bool, bool]:
-    """Whether the run's inputs hold an image, and whether they hold a document."""
+class RunInputKinds(NamedTuple):
+    """Which kinds of file a run's inputs hold, which its `run_completed` reports as `feature_*_input`."""
+
+    has_image: bool = False
+    has_document: bool = False
+    has_audio: bool = False
+
+
+def input_kinds_of(*, working_memory: WorkingMemory | None) -> RunInputKinds:
+    """Whether the run's inputs hold an image, a document and a recording, nested in a structure or a list included."""
     if working_memory is None:
-        return False, False
+        return RunInputKinds()
     has_image = False
     has_document = False
+    has_audio = False
     for stuff in working_memory.root.values():
         for content in _contents_of(content=stuff.content):
             has_image = has_image or isinstance(content, ImageContent)
             has_document = has_document or isinstance(content, DocumentContent)
-    return has_image, has_document
+            has_audio = has_audio or isinstance(content, AudioContent)
+    return RunInputKinds(has_image=has_image, has_document=has_document, has_audio=has_audio)
 
 
 # -------------------------------------------------------------------------------------------------
@@ -355,6 +368,7 @@ class RunUsageFacts(NamedTuple):
     own_concepts: Sequence[Concept]
     has_image_input: bool
     has_document_input: bool
+    has_audio_input: bool
     events: Sequence[TraceEvent] | None
     closed_graph: GraphSpec | None
     tally: RunInferenceTally | None
@@ -382,6 +396,7 @@ def build_run_usage_events(*, facts: RunUsageFacts) -> list[UsageStatsEvent]:
         feature_structured_output=features.structured_output,
         feature_image_input=facts.has_image_input,
         feature_document_input=facts.has_document_input,
+        feature_audio_input=facts.has_audio_input,
         usage_known=is_usage_known,
     )
     if facts.events is None:

@@ -82,6 +82,9 @@ _KERNEL_CALL_SCRIPT = textwrap.dedent(
     from pipelex.cogt.judgment.judgment_setting import JudgmentSetting
     from pipelex.cogt.llm.llm_setting import LLMSetting
     from pipelex.cogt.search.search_setting import SearchSetting
+    from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenSetting
+    from pipelex.cogt.transcription.transcription_job import TranscriptionJobParams
+    from pipelex.cogt.transcription.transcription_setting import TranscriptionSetting
     from pipelex.cogt.templating.template_blueprint import TemplateBlueprint
     from pipelex.core.concepts.concept import Concept
     from pipelex.core.concepts.concept_factory import ConceptFactory
@@ -91,6 +94,7 @@ _KERNEL_CALL_SCRIPT = textwrap.dedent(
     from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
     from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
     from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
+    from pipelex.core.stuffs.audio_content import AudioContent
     from pipelex.core.stuffs.choice_content import ChoiceContent
     from pipelex.core.stuffs.image_content import ImageContent
     from pipelex.core.stuffs.list_content import ListContent
@@ -99,6 +103,7 @@ _KERNEL_CALL_SCRIPT = textwrap.dedent(
     from pipelex.core.stuffs.stuff_content import StuffContent
     from pipelex.core.stuffs.stuff_factory import StuffFactory
     from pipelex.core.stuffs.text_content import TextContent
+    from pipelex.core.stuffs.transcript_content import TranscriptContent
     from pipelex.kernel.compose_ops import run_compose_template
     from pipelex.kernel.extract_ops import build_extract_job_params, run_extract
     from pipelex.kernel.func_ops import run_func
@@ -117,6 +122,8 @@ _KERNEL_CALL_SCRIPT = textwrap.dedent(
     from pipelex.kernel.prompt_assembly import UserPromptContent
     from pipelex.kernel.prompt_references import ImageReference, ImageReferenceKind
     from pipelex.kernel.search_ops import run_search
+    from pipelex.kernel.speech_gen_ops import build_speech_gen_job_params, run_speech_gen
+    from pipelex.kernel.transcription_ops import run_transcription
     from pipelex.kernel.stored_value_ops import load_stored_values_through_leaf
     from pipelex.kernel.templating_style_ops import resolve_templating_style
     from pipelex.runtime_boot import RuntimeBoot
@@ -396,6 +403,47 @@ _KERNEL_CALL_SCRIPT = textwrap.dedent(
     if judgment_result.rendered_question != "Which team handles My invoice is wrong.?":
         fail(f"run_judgment rendered {judgment_result.rendered_question!r}, not the question over its memory")
     check_stored(judgment_result, "run_judgment", ChoiceContent)
+
+    # The audio pair. The recording is handed over as content, as a caller holding a stored file would hand it, and the
+    # speech's text renders against memory, which is where a function-local interpreter import would hide.
+    transcription_result = asyncio.run(
+        run_transcription(
+            memory=WorkingMemoryFactory.make_empty(),
+            audio=AudioContent(url="https://example.com/kernel-boot-contract.wav", mime_type="audio/wav"),
+            audio_input_name="recording",
+            job_params=TranscriptionJobParams(language="en"),
+            transcription_setting=TranscriptionSetting(model="kernel-boot-contract-transcription-model"),
+            concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.TRANSCRIPT),
+            output_class=TranscriptContent,
+            job_metadata=kernel.make_step_metadata(),
+            cogt_run_params=kernel.cogt_run_params,
+            result_name="transcript",
+        )
+    )
+    check_stored(transcription_result, "run_transcription", TranscriptContent)
+
+    speech_gen_setting = SpeechGenSetting(model="kernel-boot-contract-speech-model", voice="kernel-boot-contract-voice")
+    speech_memory = WorkingMemoryFactory.make_from_single_stuff(
+        stuff=StuffFactory.make_stuff(concept=text_concept, content=TextContent(text="the ferry"), name="ferry")
+    )
+    speech_gen_result = asyncio.run(
+        run_speech_gen(
+            memory=speech_memory,
+            text_template="Boarding for {{ ferry }} now.",
+            job_params=build_speech_gen_job_params(speech_gen_setting=speech_gen_setting),
+            speech_gen_setting=speech_gen_setting,
+            concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.AUDIO),
+            output_class=AudioContent,
+            job_metadata=kernel.make_step_metadata(),
+            cogt_run_params=kernel.cogt_run_params,
+            result_name="announcement",
+        )
+    )
+    if speech_gen_result.rendered_text != "Boarding for the ferry now.":
+        fail(f"run_speech_gen rendered {speech_gen_result.rendered_text!r}, not the text over its memory")
+    if speech_gen_result.job_params.voice != "kernel-boot-contract-voice":
+        fail(f"build_speech_gen_job_params gave the voice {speech_gen_result.job_params.voice!r}, not the setting's")
+    check_stored(speech_gen_result, "run_speech_gen", AudioContent)
 
     composed_text = "Composed on a kernel-only boot."
     compose_result = asyncio.run(

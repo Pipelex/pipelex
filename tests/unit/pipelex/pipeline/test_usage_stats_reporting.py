@@ -9,12 +9,17 @@ from mthds.runners.api.exceptions import ApiResponseError
 from pytest_mock import MockerFixture
 
 from pipelex.base_exceptions import PipelexError
+from pipelex.core.stuffs.audio_content import AudioContent
+from pipelex.core.stuffs.image_content import ImageContent
+from pipelex.core.stuffs.list_content import ListContent
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.usage_stats_reporting import (
     CodeGenerationReport,
     MethodValidationReport,
+    RunInputKinds,
     RunUsageFacts,
     build_run_usage_events,
+    input_kinds_of,
     reported_model,
     shipped_backend_models,
     usage_stats_codegen_target,
@@ -58,6 +63,7 @@ def _facts(
         own_concepts=[],
         has_image_input=True,
         has_document_input=False,
+        has_audio_input=True,
         events=events,
         closed_graph=None,
         tally=tally,
@@ -242,6 +248,30 @@ class TestUsageStatsReporting:
         assert set(models) == {_SHIPPED_ANTHROPIC_MODEL, "other"}
         assert models["other"]["provider"] == "custom"
         assert "cost_usd" not in models["other"]
+
+    def test_an_audio_run_counts_its_audio_pipes_and_its_recording(self, mocker: MockerFixture) -> None:
+        """Version 3: a transcription and a speech generation are counted under their own fields, and a recording input is reported."""
+        events: list[TraceEvent] = [
+            pipe_start_event(pipe_type="PipeSequence", sequence=0),
+            pipe_start_event(pipe_type="PipeTranscribe", sequence=1),
+            pipe_start_event(pipe_type="PipeSpeechGen", sequence=2),
+        ]
+        (run_event,) = build_run_usage_events(facts=_facts(mocker=mocker, events=events, tally=RunInferenceTally()))
+        run = _properties(usage_event=run_event)
+        assert run["schema"] == 3
+        assert run["feature_audio_input"] is True
+        assert (run["pipes_sequence"], run["pipes_transcribe"], run["pipes_speech_gen"], run["pipes_other"]) == (1, 1, 1, 0)
+
+    def test_a_recording_in_a_list_counts_as_an_audio_input(self, mocker: MockerFixture) -> None:
+        """A recording among a run's inputs, a list's item included, is an audio input, and an image beside it an image input."""
+        recordings = ListContent[AudioContent](items=[AudioContent(url="pipelex-storage://scope/meeting.wav")])
+        working_memory = mocker.MagicMock()
+        working_memory.root = {
+            "recordings": mocker.MagicMock(content=recordings),
+            "photo": mocker.MagicMock(content=ImageContent(url="pipelex-storage://scope/photo.png")),
+        }
+        assert input_kinds_of(working_memory=working_memory) == RunInputKinds(has_image=True, has_document=False, has_audio=True)
+        assert input_kinds_of(working_memory=None) == RunInputKinds()
 
     def test_usage_unknown_sends_no_counts_and_no_model_used(self, mocker: MockerFixture) -> None:
         """With tracing or usage events off, the run says its usage is unknown and nothing else."""

@@ -1,0 +1,10 @@
+name = "native_transcript_segment_key_quote"
+description = "The one stretch of a meeting's transcript worth quoting in the minutes"
+
+validity = "valid"
+tier = "inference"
+granularity = "focused"
+
+covers = [
+  "native.transcript_segment",
+]
