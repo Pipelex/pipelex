@@ -20,7 +20,7 @@ from pipelex.cli.dev_cli.commands.generate_projection_corpus_cmd import (
     DivergenceCollector,
 )
 from pipelex.core.pipes.variable_multiplicity import PresenceMarker
-from pipelex.pipeline.input_form import ListField, ObjectField, ObjectItem, PipeInputFormDescriptor, TextItem, UnknownField
+from pipelex.pipeline.input_form import ListField, ObjectField, ObjectItem, PipeInputFormDescriptor, TextField, TextItem, UnknownField
 
 
 def _list_slot_descriptor(*, name: str, item_count: int | None) -> PipeInputFormDescriptor:
@@ -60,6 +60,22 @@ def _json_slots_descriptor() -> PipeInputFormDescriptor:
                 item=ObjectItem(required=True, concept_ref="native.JSON", fields=[UnknownField(name="json_obj", required=True)]),
                 item_count=None,
             ),
+        ]
+    )
+
+
+def _transcript_slot_descriptor() -> PipeInputFormDescriptor:
+    """A descriptor with one `Transcript` slot: an object native, whose compact template keeps its envelope."""
+    return PipeInputFormDescriptor(
+        fields=[
+            ObjectField(
+                name="transcript_in",
+                required=True,
+                presence=PresenceMarker.PLAIN,
+                gating=False,
+                concept_ref="native.Transcript",
+                fields=[TextField(name="text", required=True)],
+            )
         ]
     )
 
@@ -212,5 +228,48 @@ class TestTheDivergenceGateSeesEveryDifference:
         )
 
         assert "unknown-empty-object" not in collector.counts
+        with pytest.raises(ValueError, match="Undeclared divergence class"):
+            collector.declared()
+
+    def test_a_kept_envelope_beside_the_engines_bare_object_keeps_its_class(self) -> None:
+        """An object native's compact slot: the engine unwraps it, the projection keeps the envelope, and the content inside is compared."""
+        collector = DivergenceCollector()
+        collector.register_kept_envelopes(pipe_ref="scaffold.scaffold_recording_natives", descriptor=_transcript_slot_descriptor())
+
+        collector.compare(
+            engine_value={"text": "text_value"},
+            projected_value={"concept": "native.Transcript", "content": {"text": "text_value", "language": "language_value"}},
+            path=["scaffold.scaffold_recording_natives", COMPACT_SHAPE, "transcript_in"],
+        )
+
+        assert collector.counts == {"object-native-keeps-envelope": 1, "optional-field-included": 1}
+        assert collector.examples["optional-field-included"][0].path == "transcript_in.content.language"
+        assert not collector.unclassified
+
+    def test_a_wrong_value_inside_a_kept_envelope_is_not_absorbed(self) -> None:
+        """The envelope is the declared difference, not the content: a regressed value inside it is still unclassified."""
+        collector = DivergenceCollector()
+        collector.register_kept_envelopes(pipe_ref="scaffold.scaffold_recording_natives", descriptor=_transcript_slot_descriptor())
+
+        collector.compare(
+            engine_value={"text": "text_value"},
+            projected_value={"concept": "native.Transcript", "content": {"text": "WRONG"}},
+            path=["scaffold.scaffold_recording_natives", COMPACT_SHAPE, "transcript_in"],
+        )
+
+        assert collector.counts == {"object-native-keeps-envelope": 1}
+        assert any("transcript_in.content.text" in site for site in collector.unclassified), collector.unclassified
+
+    def test_an_unregistered_envelope_is_not_absorbed(self) -> None:
+        """Without the descriptor's word, two keys named like the envelope are fields the engine never rendered."""
+        collector = DivergenceCollector()
+
+        collector.compare(
+            engine_value={"text": "text_value"},
+            projected_value={"concept": "native.Transcript", "content": {"text": "text_value"}},
+            path=["scaffold.scaffold_recording_natives", COMPACT_SHAPE, "transcript_in"],
+        )
+
+        assert "object-native-keeps-envelope" not in collector.counts
         with pytest.raises(ValueError, match="Undeclared divergence class"):
             collector.declared()
