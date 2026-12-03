@@ -18,11 +18,10 @@ from functools import partial
 from pipelex.cogt.content_generation.assignment_models import TranscriptionAssignment
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.content_generation.dry_run_factory import MOCK_AUDIO_DATA_URL
-from pipelex.cogt.exceptions import ModelNotFoundError, TranscriptionModelMissingError
+from pipelex.cogt.exceptions import TranscriptionModelMissingError
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.models.model_deck import resolve_deck_choice
-from pipelex.cogt.models.model_reference import write_model_handle
 from pipelex.cogt.transcription.transcription_job import TranscriptionJobParams
 from pipelex.cogt.transcription.transcription_setting import TranscriptionModelChoice, TranscriptionSetting
 from pipelex.core.concepts.concept import Concept
@@ -61,15 +60,8 @@ def transcription_setting_of_choice(
 
 
 def served_transcription_model(*, model_handle: str) -> InferenceModelSpec | None:
-    """The spec of the transcription model a handle resolves to on this boot, `None` when no backend serves one.
-
-    The deck answers `None` for a handle it does not serve, but raises for a waterfall none of whose models it serves:
-    here the two mean the same thing, a model whose capabilities this boot does not know.
-    """
-    try:
-        return get_model_deck().get_optional_inference_model(model_handle=model_handle, model_type=ModelType.TRANSCRIPTION)
-    except ModelNotFoundError:
-        return None
+    """The spec of the transcription model a handle resolves to on this boot, `None` when no backend serves one."""
+    return get_model_deck().get_served_inference_model(model_handle=model_handle, model_type=ModelType.TRANSCRIPTION)
 
 
 def resolve_transcription_setting(
@@ -85,9 +77,7 @@ def resolve_transcription_setting(
     if is_dry and served_transcription_model(model_handle=transcription_setting.model) is None:
         return transcription_setting
 
-    inference_model = model_deck.get_required_inference_model(model_handle=transcription_setting.model, model_type=ModelType.TRANSCRIPTION)
-    # Pinned as a reference that parses back to the resolved handle, whatever its spelling, since every lookup reads it again.
-    resolved_handle = write_model_handle(name=inference_model.name)
+    resolved_handle = model_deck.get_resolved_model_handle(model_handle=transcription_setting.model, model_type=ModelType.TRANSCRIPTION)
     if resolved_handle != transcription_setting.model:
         transcription_setting = transcription_setting.model_copy(update={"model": resolved_handle})
     return transcription_setting

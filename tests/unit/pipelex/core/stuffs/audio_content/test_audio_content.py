@@ -20,7 +20,7 @@ class TestAudioContent:
     def test_filename_is_read_from_a_local_path(self, tmp_path: Path):
         assert AudioContent(url=str(tmp_path / "recordings" / "meeting.wav")).filename == "meeting.wav"
 
-    @pytest.mark.parametrize("duration_seconds", [-1.0, "12"])
+    @pytest.mark.parametrize("duration_seconds", [-1.0, "12", float("inf"), float("nan")])
     def test_duration_is_a_non_negative_number(self, duration_seconds: object):
         with pytest.raises(ValidationError):
             AudioContent.model_validate({"url": "https://example.com/meeting.wav", "duration_seconds": duration_seconds})

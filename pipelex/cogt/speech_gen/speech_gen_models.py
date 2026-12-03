@@ -49,7 +49,7 @@ class GeneratedSpeech(BaseModel):
 
     data: bytes = Field(min_length=1)
     mime_type: str = Field(min_length=1)
-    duration_seconds: float | None = Field(default=None, ge=0)
+    duration_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class SpeechGenResult(BaseModel):

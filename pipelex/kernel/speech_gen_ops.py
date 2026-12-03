@@ -17,11 +17,10 @@ from functools import partial
 
 from pipelex.cogt.content_generation.assignment_models import SpeechGenAssignment
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
-from pipelex.cogt.exceptions import ModelNotFoundError, SpeechGenModelMissingError
+from pipelex.cogt.exceptions import SpeechGenModelMissingError
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.models.model_deck import resolve_deck_choice
-from pipelex.cogt.models.model_reference import write_model_handle
 from pipelex.cogt.speech_gen.speech_gen_job import SpeechGenJobParams
 from pipelex.cogt.speech_gen.speech_gen_models import SpeechOutputFormat
 from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenModelChoice, SpeechGenSetting
@@ -64,10 +63,7 @@ def speech_gen_setting_of_choice(*, speech_gen_choice: SpeechGenModelChoice | No
 
 def served_speech_gen_model(*, model_handle: str) -> InferenceModelSpec | None:
     """The spec of the speech generation model a handle resolves to on this boot, `None` when no backend serves one."""
-    try:
-        return get_model_deck().get_optional_inference_model(model_handle=model_handle, model_type=ModelType.SPEECH_GEN)
-    except ModelNotFoundError:
-        return None
+    return get_model_deck().get_served_inference_model(model_handle=model_handle, model_type=ModelType.SPEECH_GEN)
 
 
 def resolve_speech_gen_setting(
@@ -84,9 +80,7 @@ def resolve_speech_gen_setting(
     if is_dry and served_speech_gen_model(model_handle=speech_gen_setting.model) is None:
         return speech_gen_setting
 
-    inference_model = model_deck.get_required_inference_model(model_handle=speech_gen_setting.model, model_type=ModelType.SPEECH_GEN)
-    # Pinned as a reference that parses back to the resolved handle, whatever its spelling, since every lookup reads it again.
-    resolved_handle = write_model_handle(name=inference_model.name)
+    resolved_handle = model_deck.get_resolved_model_handle(model_handle=speech_gen_setting.model, model_type=ModelType.SPEECH_GEN)
     if resolved_handle != speech_gen_setting.model:
         speech_gen_setting = speech_gen_setting.model_copy(update={"model": resolved_handle})
     return speech_gen_setting

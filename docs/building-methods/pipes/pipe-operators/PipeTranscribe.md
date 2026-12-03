@@ -24,7 +24,7 @@ speakers    = true
 
 **One recording in, one transcript out.** A `PipeTranscribe` declares exactly one input, an `Audio` or a concept refining it, which is neither a list nor optional, since there is nothing to transcribe without it. Its output is a `Transcript` or a `Text`, or a concept refining one, and is not a list either. To transcribe every recording of a list, map the `PipeTranscribe` over it with a [`PipeBatch`](../pipe-controllers/PipeBatch.md).
 
-**What the step asks of the transcript.** Three optional fields say what the step expects, and are written in the method rather than rendered from the inputs:
+**What the step asks of the transcript.** Optional fields say what the step expects, and are written in the method rather than rendered from the inputs:
 
 | Field | What it asks |
 | ----- | ------------ |

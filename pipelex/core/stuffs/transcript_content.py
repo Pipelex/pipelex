@@ -41,12 +41,14 @@ class TranscriptSegmentContent(StuffContent):
     start_seconds: float | None = Field(
         default=None,
         ge=0,
+        allow_inf_nan=False,
         strict=True,
         description="When the segment starts, in seconds from the start of the recording, when the producer reports it",
     )
     end_seconds: float | None = Field(
         default=None,
         ge=0,
+        allow_inf_nan=False,
         strict=True,
         description="When the segment ends, in seconds from the start of the recording, when the producer reports it",
     )
@@ -99,7 +101,7 @@ class TranscriptContent(StuffContent):
         description="The language spoken in the recording, as a BCP 47 language tag such as fr or en-US, when the producer reports or was given one",
     )
     duration_seconds: float | None = Field(
-        default=None, ge=0, strict=True, description="The length of the recording, in seconds, when the producer reports one"
+        default=None, ge=0, allow_inf_nan=False, strict=True, description="The length of the recording, in seconds, when the producer reports one"
     )
 
     @model_validator(mode="after")

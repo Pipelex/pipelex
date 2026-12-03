@@ -1,6 +1,6 @@
 """What a kernel transcription call hands back.
 
-Two intermediates ride along because the interpreter's execution-graph tracer records them: the whole transcript the
+The intermediates ride along because the interpreter's execution-graph tracer records them: the whole transcript the
 model gave, which a `Text` output reduces to its text, and the `TranscriptionSetting` *after* handle resolution. The
 memory contract holds as everywhere else: **the returned `memory` is the result**.
 
