@@ -240,7 +240,13 @@ class DryRunFactory:
 
     @classmethod
     def _is_named_class(cls, *, object_class: type[BaseModel], model_class: type[BaseModel], field_name: str) -> bool:
-        """Whether a class is the model class, a subclass of it, or a copy of it rebuilt from a JSON schema."""
+        """Whether a class is the model class, a subclass of it, or a copy of it rebuilt from a JSON schema.
+
+        A worker that runs a dry model call out of process gets no class, only the output's JSON
+        schema, and rebuilds the classes from it: the nested class it builds is no subclass of the
+        real one, but it keeps the real one's name, which the schema carries as the definition's
+        title, and its fields, of which ``field_name`` is one the real class always has.
+        """
         if issubclass(object_class, model_class):
             return True
         return object_class.__name__ == model_class.__name__ and field_name in object_class.model_fields
@@ -255,11 +261,11 @@ class DryRunFactory:
         image inside a structure a dry model call returned. An https URL or a data URL is read by
         nobody's leave, so it is what a mock carries.
         """
-        if cls._is_file_class(object_class=object_class, file_class=ImageContent):
+        if cls._is_named_class(object_class=object_class, model_class=ImageContent, field_name="url"):
             return {"url": Use(cls.generate_mock_image_url)}
-        if cls._is_file_class(object_class=object_class, file_class=DocumentContent):
+        if cls._is_named_class(object_class=object_class, model_class=DocumentContent, field_name="url"):
             return {"url": Use(cls.generate_mock_document_url)}
-        if cls._is_file_class(object_class=object_class, file_class=AudioContent):
+        if cls._is_named_class(object_class=object_class, model_class=AudioContent, field_name="url"):
             # A mock is a recording, never generated speech: `source_text` marks speech a producer synthesized.
             return {
                 "url": Use(cls.generate_mock_audio_url),
@@ -313,19 +319,6 @@ class DryRunFactory:
     def _admits_none(cls, *, field_info: FieldInfo) -> bool:
         """Whether a field's annotation admits None, as `X | None` or `Optional[X]` does."""
         return type(None) in get_args(field_info.annotation)
-
-    @classmethod
-    def _is_file_class(cls, *, object_class: type[BaseModel], file_class: type[BaseModel]) -> bool:
-        """Whether a class is the file class, a subclass of it, or a copy of it rebuilt from a JSON schema.
-
-        A worker that runs a dry model call out of process gets no class, only the output's JSON
-        schema, and rebuilds the classes from it: the nested file class it builds is no subclass of
-        the real one, but it keeps the real one's name, which the schema carries as the definition's
-        title, and its ``url`` field.
-        """
-        if issubclass(object_class, file_class):
-            return True
-        return object_class.__name__ == file_class.__name__ and "url" in object_class.model_fields
 
     @classmethod
     def _get_examples_from_field(cls, field_info: FieldInfo) -> list[Any] | None:
