@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from functools import cache
 from types import TracebackType
-from typing import NamedTuple, Self, cast
+from typing import Any, NamedTuple, Self, cast
 
 import tomli
 
@@ -28,6 +28,7 @@ from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.graph.graphspec import GraphSpec
 from pipelex.interpreter_hub import get_concept_library
@@ -199,11 +200,24 @@ def bundle_features_of(*, pipes: Sequence[PipeAbstract]) -> BundleFeatureFlags:
 
 
 def _contents_of(*, content: StuffContent) -> Iterator[StuffContent]:
+    """The content and every content nested in it: a list's items, and a structure's fields, plain lists of them included."""
     yield content
     if isinstance(content, ListContent):
         list_content = cast("ListContent[StuffContent]", content)
         for item in list_content.items:
             yield from _contents_of(content=item)
+    elif isinstance(content, StructuredContent):
+        for _field_name, field_value in content:
+            yield from _nested_contents_of(value=field_value)
+
+
+def _nested_contents_of(*, value: Any) -> Iterator[StuffContent]:
+    """The contents a structure's field holds: the field itself when it is one, or the items of a plain list of them."""
+    if isinstance(value, StuffContent):
+        yield from _contents_of(content=value)
+    elif isinstance(value, list):
+        for item in cast("list[Any]", value):
+            yield from _nested_contents_of(value=item)
 
 
 class RunInputKinds(NamedTuple):

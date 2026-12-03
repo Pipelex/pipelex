@@ -10,8 +10,10 @@ from pytest_mock import MockerFixture
 
 from pipelex.base_exceptions import PipelexError
 from pipelex.core.stuffs.audio_content import AudioContent
+from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.usage_stats_reporting import (
     CodeGenerationReport,
@@ -133,6 +135,13 @@ def _answered_refusal(*, status: int, body: str) -> ApiResponseError:
         status_text="",
         response_body=body,
     )
+
+
+class _BoardMeeting(StructuredContent):
+    """A structured input holding a recording in a field and documents in a plain list."""
+
+    recording: AudioContent
+    papers: list[DocumentContent]
 
 
 class TestUsageStatsReporting:
@@ -272,6 +281,15 @@ class TestUsageStatsReporting:
         }
         assert input_kinds_of(working_memory=working_memory) == RunInputKinds(has_image=True, has_document=False, has_audio=True)
         assert input_kinds_of(working_memory=None) == RunInputKinds()
+
+    def test_a_file_in_a_structure_s_fields_counts_as_an_input_of_its_kind(self, mocker: MockerFixture) -> None:
+        """A recording in a structure's field and a document in a plain list of its fields count as audio and document inputs."""
+        meeting = _BoardMeeting(
+            recording=AudioContent(url="pipelex-storage://scope/meeting.wav"), papers=[DocumentContent(url="pipelex-storage://scope/agenda.pdf")]
+        )
+        working_memory = mocker.MagicMock()
+        working_memory.root = {"meeting": mocker.MagicMock(content=meeting)}
+        assert input_kinds_of(working_memory=working_memory) == RunInputKinds(has_image=False, has_document=True, has_audio=True)
 
     def test_usage_unknown_sends_no_counts_and_no_model_used(self, mocker: MockerFixture) -> None:
         """With tracing or usage events off, the run says its usage is unknown and nothing else."""
