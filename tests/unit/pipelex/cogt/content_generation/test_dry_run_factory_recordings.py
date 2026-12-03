@@ -2,7 +2,9 @@ import base64
 import io
 import wave
 
+from pipelex.cogt.content_generation.dry_mock import build_mock_object
 from pipelex.cogt.content_generation.dry_run_factory import MOCK_AUDIO_DATA_URL, MOCK_AUDIO_DURATION_SECONDS, DryRunFactory
+from pipelex.cogt.content_generation.schema_to_model_factory import SchemaToModelFactory
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.transcript_content import TranscriptContent
@@ -39,3 +41,11 @@ class TestDryRunFactoryRecordings:
 
         assert meeting.recording.url == MOCK_AUDIO_DATA_URL
         assert "".join(segment.text for segment in meeting.transcript.segments) == meeting.transcript.text
+
+    def test_a_transcript_rebuilt_from_its_json_schema_is_mocked_too(self) -> None:
+        # A worker without the class in hand rebuilds it, segment class included, from the output's JSON schema.
+        rebuilt_class = SchemaToModelFactory.make_from_json_schema(schema=TranscriptContent.model_json_schema(), class_name="TranscriptContent")
+
+        transcript = build_mock_object(rebuilt_class)
+
+        TranscriptContent.model_validate(transcript.model_dump())

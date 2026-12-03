@@ -173,9 +173,13 @@ class DryRunFactory:
         return MOCK_AUDIO_DURATION_SECONDS
 
     @classmethod
-    def generate_mock_transcript_segments(cls) -> list[TranscriptSegmentContent]:
-        """The segments of a mocked transcript: what one producer telling no speakers apart and reporting no times gives."""
-        return [TranscriptSegmentContent(text=segment_text) for segment_text in _MOCK_TRANSCRIPT_SEGMENT_TEXTS]
+    def generate_mock_transcript_segments(cls) -> list[dict[str, Any]]:
+        """The segments of a mocked transcript: what one producer telling no speakers apart and reporting no times gives.
+
+        They are plain mappings rather than `TranscriptSegmentContent` objects, so a transcript class rebuilt from a JSON
+        schema, whose segment class is its own rebuilt copy, validates them as the real class does.
+        """
+        return [{"text": segment_text} for segment_text in _MOCK_TRANSCRIPT_SEGMENT_TEXTS]
 
     @staticmethod
     def _transcript_text_from_segments(  # kw-only: ignore -- polyfactory PostGenerated invokes it positionally

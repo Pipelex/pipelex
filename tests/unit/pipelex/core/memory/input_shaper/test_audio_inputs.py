@@ -1,10 +1,11 @@
 import pytest
 from mthds.protocol.pipeline_inputs import StuffContentOrData
 
+from pipelex.core.memory.exceptions import StructureValidationError
 from pipelex.core.memory.input_shaper import InputShaper
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.exceptions import StuffFactoryError
-from pipelex.core.stuffs.transcript_content import TranscriptContent
+from pipelex.core.stuffs.transcript_content import TranscriptContent, TranscriptSegmentContent
 from pipelex.interpreter_hub import get_concept_library
 from tests.unit.pipelex.core.memory.input_shaper.data import build_input_specs
 
@@ -62,6 +63,32 @@ class TestAudioInputs:
             InputShaper.shape(
                 {"transcript": {"concept": "native.Transcript", "content": {"text": "Welcome aboard.", "segments": []}}},
                 input_specs=input_specs,
+                concept_provider=get_concept_library(),
+                read_scope=None,
+            )
+
+    def test_a_bare_transcript_is_read_as_the_input_form_states_it(self):
+        # The input form states a Transcript as a plain object over its pinned fields, with no envelope.
+        working_memory = InputShaper.shape(
+            {
+                "transcript": {"text": "Welcome aboard.", "segments": [{"text": "Welcome aboard."}]},
+                "segment": {"text": "Welcome aboard.", "speaker": "Captain"},
+            },
+            input_specs=build_input_specs([("transcript", "native.Transcript", None), ("segment", "native.TranscriptSegment", None)]),
+            concept_provider=get_concept_library(),
+            read_scope=None,
+        )
+
+        transcript = working_memory.get_stuff("transcript")
+        assert isinstance(transcript.content, TranscriptContent)
+        assert transcript.concept.concept_ref == "native.Transcript"
+        assert isinstance(working_memory.get_stuff("segment").content, TranscriptSegmentContent)
+
+    def test_a_bare_transcript_is_held_to_its_invariants(self):
+        with pytest.raises(StructureValidationError):
+            InputShaper.shape(
+                {"transcript": {"text": "Welcome aboard.", "segments": []}},
+                input_specs=build_input_specs([("transcript", "native.Transcript", None)]),
                 concept_provider=get_concept_library(),
                 read_scope=None,
             )
