@@ -1,3 +1,4 @@
+import hashlib
 import math
 
 import pytest
@@ -210,6 +211,25 @@ class TestAudioInferenceFamilies:
         assert audio.url.endswith(".wav")
         assert stub_audio_plugin.speech_gen_jobs[0].job_params.voice == "en-US-AvaNeural"
         assert stub_audio_plugin.speech_gen_jobs[0].job_params.speed == 1.25
+        assert audio.url.startswith("pipelex-storage://test/audio/generated/")
+
+    async def test_speech_converted_after_it_is_spoken_is_kept_outside_the_run_s_generated_files(
+        self, content_generator: ContentGeneratorProtocol, stub_audio_plugin: StubAudioPlugin
+    ):
+        """The model's speech that the step delivers converted is a derived object, not one of the run's generated files."""
+        assignment = SpeechGenAssignment(
+            job_metadata=_job_metadata(),
+            cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
+            text="Hello there.",
+            job_params=SpeechGenJobParams(output_format=SpeechOutputFormat.WAV),
+            speech_gen_setting=SpeechGenSetting(model=SPEECH_GEN_MODEL),
+            is_delivered_as_written=False,
+        )
+
+        audio = await content_generator.make_speech_audio(assignment)
+
+        assert audio.url == f"pipelex-storage://test/audio/{hashlib.sha256(stub_audio_plugin.speech_bytes).hexdigest()}--speech.wav"
+        assert audio.source_text == "Hello there."
 
     async def test_the_cost_report_prices_the_seconds_heard_and_the_characters_spoken(
         self, content_generator: ContentGeneratorProtocol, stub_audio_plugin: StubAudioPlugin

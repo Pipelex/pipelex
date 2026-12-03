@@ -54,4 +54,5 @@ async def speech_gen_audio_and_store(
         storage_scope=speech_gen_assignment.job_metadata.run_metadata.storage_scope,
         speech=speech,
         source_text=speech_gen_assignment.text,
+        is_delivered=speech_gen_assignment.is_delivered_as_written,
     )

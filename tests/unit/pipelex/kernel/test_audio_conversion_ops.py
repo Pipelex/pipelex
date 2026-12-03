@@ -220,6 +220,7 @@ class TestAudioConversionOps:
 
         speech_gen: SpeechGenAssignment = content_generator.make_speech_audio.call_args.args[0]
         assert speech_gen.job_params.output_format == SpeechOutputFormat.WAV
+        assert speech_gen.is_delivered_as_written is False
         conversion: AudioConversionAssignment = content_generator.make_readable_audio.call_args.args[0]
         assert conversion.target is not None
         assert (conversion.source_format, conversion.target.label) == ("wav", "mp3-1ch-24000hz-64k")
@@ -270,6 +271,8 @@ class TestAudioConversionOps:
 
         content_generator.make_readable_audio.assert_not_called()
         assert result.content == spoken
+        speech_gen: SpeechGenAssignment = content_generator.make_speech_audio.call_args.args[0]
+        assert speech_gen.is_delivered_as_written is True
 
     @pytest.mark.parametrize(
         ("audio_format", "model", "expected_label"),

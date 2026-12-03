@@ -418,6 +418,10 @@ class SpeechGenAssignment(BaseModel):
     text: str = Field(min_length=1)
     job_params: SpeechGenJobParams
     speech_gen_setting: SpeechGenSetting
+    # False when the step delivers the speech converted into another format than the one the model is asked for: the
+    # model's own speech is then a derived object, kept under the run's storage scope beside the conversions rather
+    # than among the run's generated files, which hold what a step delivers.
+    is_delivered_as_written: bool = True
 
     @property
     def speech_gen_handle(self) -> str:

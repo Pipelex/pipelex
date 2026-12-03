@@ -16,7 +16,8 @@ conversion named by the SHA-256 of that filename instead, still beside it and st
 conversion beside a source is therefore a readable file of the source's directory, as any other object there is.
 
 Speech converted into the format a step asks for is the step's output, not a derived object, so it is stored as any
-generated file is, under the run's `generated/` prefix.
+generated file is, under the run's `generated/` prefix; the model's own speech it was converted from is the derived
+object, kept under the run's storage scope as `<sha256>--speech.<extension>`.
 
 **What a kept conversion carries.** The object metadata `converter-version`, `audio-target`, the target's label,
 `duration-seconds` and `source-sha256`, the SHA-256 of the recording it was converted from, written with the file,
