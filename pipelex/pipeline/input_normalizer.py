@@ -790,8 +790,8 @@ def _identify_file_input(
     `identify_audio_mime_type`, which reads the audio containers `filetype` misses and names every audio format by
     its canonical name. The refusal fires
     only when the bytes were identified, so an image the sniffer cannot identify, an SVG for one, is
-    left to its consumer, and so is a type the caller merely declared. A bare zip is not an image
-    whatever it holds, so it is refused even when its precise format stays unknown.
+    left to its consumer, and so is a type the caller merely declared. A bare zip is neither an image
+    nor a recording whatever it holds, so it is refused even when its precise format stays unknown.
 
     Raises:
         PipelineInputNotAnImageError: If the content is an ImageContent and its bytes identify a
@@ -802,15 +802,18 @@ def _identify_file_input(
     if isinstance(content, AudioContent):
         # A recording is read by the audio sniffer first, and named by its format's canonical name.
         audio_mime_type = identify_audio_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=file_name)
-        if not head or audio_mime_type is None or audio_mime_type.startswith("audio/"):
+        if not head or (audio_mime_type is not None and audio_mime_type.startswith("audio/")):
             return audio_mime_type
-        if guess_file_type_from_bytes(raw_bytes=head) is None:
+        sniffed_audio_input = guess_file_type_from_bytes(raw_bytes=head)
+        if sniffed_audio_input is None:
             # The bytes were not identified, so the type is only what the caller declared: left to the consumer.
             return audio_mime_type
-        format_key = format_key_from_mime_type(mime_type=audio_mime_type)
+        # A bare zip is not a recording whatever it holds, so it is refused even when its precise format stays unknown.
+        audio_mime_type_to_describe = audio_mime_type or sniffed_audio_input.mime
+        format_key = format_key_from_mime_type(mime_type=audio_mime_type_to_describe)
         if format_key is None:
             return audio_mime_type
-        file_format = describe_file_format(format_key=format_key, mime_type=audio_mime_type)
+        file_format = describe_file_format(format_key=format_key, mime_type=audio_mime_type_to_describe)
         msg = (
             f"Input '{format_file_input_path(path)}' expects a recording, but the file is {file_format}. Give an audio file such as WAV, MP3 or M4A."
         )
