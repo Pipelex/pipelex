@@ -1,0 +1,154 @@
+"""The file types of audio recordings, read by our own sniffer.
+
+`filetype`, which identifies every other file input, is not enough for audio: it calls an audio-only WebM, a WMA file and
+a fragmented MP4 a video, does not recognise CAF at all, nor the WebM Azure Speech writes, and names two of the formats
+it does recognise `audio/x-wav` and `audio/x-flac`. An `Audio` input is a recording whatever its container says, so its
+type is read here first, from the container's own signature, and always under one canonical name per format, which is
+the name every format check and every model's declared formats compare.
+
+The sniffer reads containers, never codecs: an Ogg file is `audio/ogg` whether it holds Opus or Vorbis, and an ISO base
+media file is `audio/mp4` whatever its brand, an M4A recording and a fragmented MP4 alike. A file the sniffer does not
+recognise is left to `filetype` and to what the caller declared (`identify_audio_mime_type` in `filetype_utils`).
+"""
+
+from typing import Final
+
+# The canonical MIME type of each audio format, and the extension, which is also its format key.
+AUDIO_EXTENSION_BY_MIME_TYPE: Final[dict[str, str]] = {
+    "audio/wav": "wav",
+    "audio/mpeg": "mp3",
+    "audio/flac": "flac",
+    "audio/ogg": "ogg",
+    "audio/mp4": "m4a",
+    "audio/aac": "aac",
+    "audio/aiff": "aiff",
+    "audio/x-caf": "caf",
+    "audio/webm": "webm",
+    "audio/x-matroska": "mka",
+    "audio/x-ms-wma": "wma",
+    "audio/3gpp": "3gp",
+    "audio/amr": "amr",
+}
+
+# The MIME type a file name's extension gives an audio file, for the extensions Python's own table lacks or names
+# otherwise on some of the versions this package supports. `.webm` and `.3gp` are left to that table, since a file of
+# either name is as often a video, and an `Audio` input reads the video name as its audio twin anyway.
+AUDIO_MIME_TYPE_BY_EXTENSION: Final[dict[str, str]] = {
+    ".wav": "audio/wav",
+    ".flac": "audio/flac",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".aif": "audio/aiff",
+    ".aiff": "audio/aiff",
+    ".caf": "audio/x-caf",
+    ".weba": "audio/webm",
+    ".mka": "audio/x-matroska",
+    ".wma": "audio/x-ms-wma",
+    ".amr": "audio/amr",
+}
+
+# The other names of each format, which a caller may declare, `filetype` may give, or a video container's name takes,
+# read at an `Audio` input as the canonical name of the recording's format.
+AUDIO_MIME_TYPE_ALIASES: Final[dict[str, str]] = {
+    "audio/x-wav": "audio/wav",
+    "audio/wave": "audio/wav",
+    "audio/vnd.wave": "audio/wav",
+    "audio/x-pn-wav": "audio/wav",
+    "audio/mp3": "audio/mpeg",
+    "audio/x-mp3": "audio/mpeg",
+    "audio/mpeg3": "audio/mpeg",
+    "audio/x-mpeg": "audio/mpeg",
+    "audio/x-flac": "audio/flac",
+    "application/ogg": "audio/ogg",
+    "video/ogg": "audio/ogg",
+    "audio/opus": "audio/ogg",
+    "audio/vorbis": "audio/ogg",
+    "audio/m4a": "audio/mp4",
+    "audio/x-m4a": "audio/mp4",
+    "video/mp4": "audio/mp4",
+    "audio/aacp": "audio/aac",
+    "audio/x-aac": "audio/aac",
+    "audio/x-aiff": "audio/aiff",
+    "video/webm": "audio/webm",
+    "video/x-matroska": "audio/x-matroska",
+    "video/x-ms-asf": "audio/x-ms-wma",
+    "video/x-ms-wma": "audio/x-ms-wma",
+    "video/3gpp": "audio/3gpp",
+}
+
+_ASF_HEADER_GUID: Final[bytes] = bytes.fromhex("3026b2758e66cf11a6d900aa0062ce6c")
+_EBML_MAGIC: Final[bytes] = b"\x1a\x45\xdf\xa3"
+_ID3_HEADER_LENGTH: Final[int] = 10
+
+
+def canonical_audio_mime_type(*, mime_type: str) -> str:
+    """The canonical name of an audio format, given any of its names: `audio/x-wav` → `audio/wav`.
+
+    A type that names no audio format this module knows is returned as it is.
+    """
+    return AUDIO_MIME_TYPE_ALIASES.get(mime_type, mime_type)
+
+
+def sniff_audio_mime_type(*, head: bytes) -> str | None:
+    """The canonical type of the audio container the leading bytes open, or `None` when they open none this sniffer knows.
+
+    An ID3 tag, which MP3 files and some FLAC files begin with, is skipped when the head holds what follows it; when it
+    does not, the file is taken for an MP3, by far the most common file to carry one.
+    """
+    if head.startswith(b"ID3") and len(head) >= _ID3_HEADER_LENGTH:
+        tag_length = _ID3_HEADER_LENGTH + _synchsafe_integer(raw_bytes=head[6:10])
+        after_tag = head[tag_length:]
+        if after_tag.startswith(b"fLaC"):
+            return "audio/flac"
+        return "audio/mpeg"
+    return _sniff_container(head=head)
+
+
+def _sniff_container(*, head: bytes) -> str | None:
+    if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+        return "audio/wav"
+    if head[:4] == b"FORM" and head[8:12] in {b"AIFF", b"AIFC"}:
+        return "audio/aiff"
+    if head.startswith(b"fLaC"):
+        return "audio/flac"
+    if head.startswith(b"OggS"):
+        return "audio/ogg"
+    if head.startswith(b"caff"):
+        return "audio/x-caf"
+    if head.startswith(b"#!AMR"):
+        return "audio/amr"
+    if head[4:8] == b"ftyp":
+        if head[8:10] == b"3g":
+            return "audio/3gpp"
+        return "audio/mp4"
+    if head.startswith(_EBML_MAGIC):
+        # The DocType sits in the EBML header, within the first few dozen bytes.
+        if b"webm" in head[:64]:
+            return "audio/webm"
+        return "audio/x-matroska"
+    if head.startswith(_ASF_HEADER_GUID):
+        return "audio/x-ms-wma"
+    return _sniff_frame_sync(head=head)
+
+
+def _sniff_frame_sync(*, head: bytes) -> str | None:
+    """An MPEG audio frame or an ADTS frame: both open with eleven set bits, told apart by the layer bits."""
+    if len(head) < 2 or head[0] != 0xFF or (head[1] & 0xE0) != 0xE0:
+        return None
+    layer_bits = (head[1] >> 1) & 0b11
+    if layer_bits == 0:
+        # ADTS, which carries AAC, has twelve set bits and a layer of zero; a version field of `01` is reserved.
+        if (head[1] & 0xF0) == 0xF0:
+            return "audio/aac"
+        return None
+    return "audio/mpeg"
+
+
+def _synchsafe_integer(*, raw_bytes: bytes) -> int:
+    """An ID3 size: four bytes of seven bits each."""
+    value = 0
+    for byte in raw_bytes:
+        value = (value << 7) | (byte & 0x7F)
+    return value

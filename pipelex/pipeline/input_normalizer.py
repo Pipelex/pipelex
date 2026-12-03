@@ -1,7 +1,7 @@
 """Prepare a run's file inputs: establish each one's format, and relocate it to storage when configured.
 
-This module walks the WorkingMemory a run starts from and visits every ImageContent and
-DocumentContent, including list items and the fields nested in structured content. It does two
+This module walks the WorkingMemory a run starts from and visits every ImageContent, DocumentContent
+and AudioContent, including list items and the fields nested in structured content. It does two
 things to each:
 
 - **Identification**, always (mock inputs aside, which the caller skips): the content's `mime_type`
@@ -39,6 +39,7 @@ from pydantic import BaseModel, ConfigDict
 
 from pipelex.config import get_config
 from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.json_content import JSON_FILE_TYPE, JSONContent
@@ -54,6 +55,7 @@ from pipelex.pipeline.exceptions import (
 )
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.system.storage_scope import INPUT_ASSETS_LEAF
+from pipelex.tools.misc.audio_file_types import canonical_audio_mime_type
 from pipelex.tools.misc.exceptions import DeclaredMediaTypeError
 from pipelex.tools.misc.file_utils import load_binary_async
 from pipelex.tools.misc.filetype_utils import (
@@ -64,6 +66,7 @@ from pipelex.tools.misc.filetype_utils import (
     describe_file_format,
     format_key_from_mime_type,
     guess_file_type_from_bytes,
+    identify_audio_mime_type,
     identify_mime_type,
     mime_type_to_extension,
 )
@@ -79,7 +82,10 @@ from pipelex.tools.uri.uri_read_scope import authorize_uri_read
 from pipelex.tools.uri.uri_resolver import resolve_uri
 
 # Type alias for content types that can have their URLs normalized
-NormalizableContent = ImageContent | DocumentContent
+NormalizableContent = ImageContent | DocumentContent | AudioContent
+
+# The file inputs' classes, which every walk below visits: a class missing here would be skipped silently.
+_FILE_CONTENT_CLASSES: Final[tuple[type[NormalizableContent], ...]] = (ImageContent, DocumentContent, AudioContent)
 
 # Where a file sits in a run's inputs: the input's name, then field names and list indexes.
 # `("transcripts", 2)` is `transcripts[2]`, `("case", "attachment")` is `case.attachment`.
@@ -97,6 +103,7 @@ class FileInputKind(StrEnum):
 
     IMAGE = "image"
     DOCUMENT = "document"
+    AUDIO = "audio"
 
 
 class IdentifiedFileInput(BaseModel):
@@ -167,12 +174,19 @@ class FileInputUnreadableReason(StrEnum):
 
 
 def _file_type_of(*, content: NormalizableContent) -> str:
-    """The kind of file an input was read as, the `file_type` of `input.file_unreadable`: an image or a document."""
+    """The kind of file an input was read as, the `file_type` of `input.file_unreadable`: an image, a document or an audio."""
+    return _file_input_kind_of(content=content)
+
+
+def _file_input_kind_of(*, content: NormalizableContent) -> FileInputKind:
+    """Which content class holds a file input."""
     match content:
         case ImageContent():
-            return "image"
+            return FileInputKind.IMAGE
         case DocumentContent():
-            return "document"
+            return FileInputKind.DOCUMENT
+        case AudioContent():
+            return FileInputKind.AUDIO
 
 
 def format_file_input_path(path: FileInputPath) -> str:
@@ -198,7 +212,7 @@ async def prepare_file_inputs(
 ) -> WorkingMemory:
     """Establish the format of every file input, and relocate it to storage when configured.
 
-    Visits every ImageContent and DocumentContent in the working memory, including the items of a
+    Visits every ImageContent, DocumentContent and AudioContent in the working memory, including the items of a
     list and the fields of a structured content, recursively, and every TextContent, HtmlContent and
     JSONContent (`_prepare_stored_value_content`). The images inside a
     TextAndImagesContent are not reached, and keep their url, public_url and mime_type as given.
@@ -264,11 +278,11 @@ def collect_file_inputs(working_memory: WorkingMemory) -> list[IdentifiedFileInp
 
 
 def _collect_value(*, value: Any, path: FileInputPath, file_inputs: list[IdentifiedFileInput]) -> None:
-    if isinstance(value, (ImageContent, DocumentContent)):
+    if isinstance(value, _FILE_CONTENT_CLASSES):
         file_inputs.append(
             IdentifiedFileInput(
                 path=path,
-                kind=FileInputKind.IMAGE if isinstance(value, ImageContent) else FileInputKind.DOCUMENT,
+                kind=_file_input_kind_of(content=value),
                 uri_kind=resolve_uri(value.url).kind,
                 mime_type=value.mime_type,
                 file_name=value.filename,
@@ -304,7 +318,7 @@ async def _gather_cancelling(*, coroutines: Sequence[Coroutine[Any, Any, _Result
 
 async def _prepare_value(*, value: Any, path: FileInputPath, context: _PreparationContext) -> tuple[Any, bool]:
     """Recursively prepare a value, returning the prepared value and whether it changed."""
-    if isinstance(value, (ImageContent, DocumentContent)):
+    if isinstance(value, _FILE_CONTENT_CLASSES):
         prepared = await _prepare_url_content(content=value, path=path, context=context)
         return prepared, prepared is not value
 
@@ -322,7 +336,7 @@ async def _prepare_value(*, value: Any, path: FileInputPath, context: _Preparati
             context=context,
         )
 
-    # Plain lists, which might contain ImageContent, DocumentContent, or StructuredContent
+    # Plain lists, which might contain ImageContent, DocumentContent, AudioContent, or StructuredContent
     if isinstance(value, list):
         return await _prepare_list(
             items=value,  # pyright: ignore[reportUnknownArgumentType]
@@ -379,6 +393,8 @@ async def _prepare_list_content(
         return ListContent[ImageContent](items=cast("list[ImageContent]", prepared_items)), True
     if isinstance(first_item, DocumentContent):
         return ListContent[DocumentContent](items=cast("list[DocumentContent]", prepared_items)), True
+    if isinstance(first_item, AudioContent):
+        return ListContent[AudioContent](items=cast("list[AudioContent]", prepared_items)), True
 
     # For other types (e.g., StructuredContent subclasses), use generic ListContent
     return ListContent(items=prepared_items), True
@@ -405,7 +421,7 @@ async def _prepare_url_content(
     path: FileInputPath,
     context: _PreparationContext,
 ) -> NormalizableContent:
-    """Identify one ImageContent or DocumentContent, and relocate it when configured.
+    """Identify one ImageContent, DocumentContent or AudioContent, and relocate it when configured.
 
     Every form comes out with its `mime_type` established, and, when relocating, with a
     `public_url` a template can render:
@@ -630,6 +646,9 @@ def _with_declared_mime_type(*, content: NormalizableContent, path: FileInputPat
         raise _refused_declaration(
             file_type=_file_type_of(content=content), path=path, field=_MIME_TYPE_FIELD, reason=FileInputUnreadableReason.INVALID_MEDIA_TYPE, msg=msg
         ) from exc
+    if mime_type is not None and isinstance(content, AudioContent):
+        # An http(s) recording is never fetched, so the type its caller declared is the one its checks compare.
+        mime_type = canonical_audio_mime_type(mime_type=mime_type)
     if mime_type == content.mime_type:
         return content
     return content.model_copy(update={"mime_type": mime_type})
@@ -772,7 +791,9 @@ def _identify_file_input(
     """The MIME type that describes a file input, refusing an Image input whose bytes are not an image.
 
     The type comes from `identify_mime_type`: the sniffed type wins, the declared one stands when the
-    sniff fails, and a bare zip is narrowed by the declared type or the file's name. The refusal fires
+    sniff fails, and a bare zip is narrowed by the declared type or the file's name. An Audio input's type comes from
+    `identify_audio_mime_type`, which reads the audio containers `filetype` misses and names every audio format by
+    its canonical name. The refusal fires
     only when the bytes were identified, so an image the sniffer cannot identify, an SVG for one, is
     left to its consumer, and so is a type the caller merely declared. A bare zip is not an image
     whatever it holds, so it is refused even when its precise format stays unknown.
@@ -781,6 +802,9 @@ def _identify_file_input(
         PipelineInputNotAnImageError: If the content is an ImageContent and its bytes identify a
             format other than an image.
     """
+    if isinstance(content, AudioContent):
+        # A recording is read by the audio sniffer first, and named by its format's canonical name.
+        return identify_audio_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=file_name)
     mime_type = identify_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=file_name)
     if not isinstance(content, ImageContent) or not head:
         return mime_type

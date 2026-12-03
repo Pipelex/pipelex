@@ -1,0 +1,98 @@
+"""Pin: no language model listens to audio through a template.
+
+A ``PipeLLM`` prompt variable whose path reaches an ``Audio``, a single value or a list, is refused when the bundle
+loads, as ``method.schema_violation`` located on the template field, its finding pointing to PipeTranscribe. What is
+refused is the path, not the root input: a field of the recording that holds text, such as ``$recording.title``, is
+read as text (MTHDS ``mthds-format.md``, "No model listens to audio through a template").
+"""
+
+from pathlib import Path
+
+import pytest
+from mthds.protocol.problem.registry import CoreCode
+
+from pipelex.core.pipes.exceptions import PipeLoadRefusalError
+from pipelex.errors.problem import ProblemView
+from pipelex.pipe_operators.llm.exceptions import PipeLLMFactoryError
+from pipelex.pipeline.exceptions import ValidateBundleError
+from pipelex.pipeline.validate_bundle import validate_bundle
+
+_DOMAIN = "harbour_meetings"
+
+
+def _bundle(*, inputs: str, prompt: str, field: str = "prompt") -> str:
+    return f"""
+domain      = "{_DOMAIN}"
+description = "Read the harbour board's meetings"
+
+[concept.Meeting]
+description = "A meeting of the harbour board"
+
+[concept.Meeting.structure]
+title     = {{ type = "text", description = "The title of the meeting", required = true }}
+recording = {{ type = "concept", concept_ref = "native.Audio", description = "The recording of the meeting" }}
+
+[pipe.summarize_meeting]
+type        = "PipeLLM"
+description = "Summarize the meeting"
+inputs      = {inputs}
+output      = "Text"
+{field}     = "{prompt}"
+"""
+
+
+def _write_bundle(*, directory: Path, content: str) -> Path:
+    bundle_path = directory / "bundle.mthds"
+    bundle_path.write_text(content, encoding="utf-8")
+    return bundle_path
+
+
+@pytest.mark.asyncio(loop_scope="class")
+class TestAudioTemplateRefusal:
+    @pytest.mark.parametrize(
+        ("inputs", "prompt", "field", "variable_path"),
+        [
+            ('{ recording = "Audio" }', "Summarize this meeting: $recording", "prompt", "recording"),
+            ('{ recordings = "Audio[]" }', "Summarize these meetings: $recordings", "prompt", "recordings"),
+            ('{ meeting = "Meeting" }', "Summarize $meeting.title from its recording: $meeting.recording", "prompt", "meeting.recording"),
+            ('{ recording = "Audio" }', "You summarize this meeting: $recording", "system_prompt", "recording"),
+        ],
+        ids=["single", "list", "nested-field", "system-prompt"],
+    )
+    async def test_a_prompt_reaching_an_audio_is_refused_pointing_to_pipe_transcribe(
+        self, tmp_path: Path, inputs: str, prompt: str, field: str, variable_path: str
+    ) -> None:
+        content = _bundle(inputs=inputs, prompt=prompt, field=field)
+        if field == "system_prompt":
+            content += 'prompt      = "Write the summary."\n'
+        bundle_path = _write_bundle(directory=tmp_path, content=content)
+
+        with pytest.raises(ValidateBundleError) as raised:
+            await validate_bundle(mthds_file_path=bundle_path, library_dirs=[tmp_path])
+
+        assert isinstance(raised.value.__cause__, PipeLoadRefusalError)
+        refusal = raised.value.__cause__.__cause__
+        assert isinstance(refusal, PipeLLMFactoryError)
+        assert refusal.to_problem(view=ProblemView.CALLER).code == CoreCode.METHOD_SCHEMA_VIOLATION
+        assert refusal.given_params["field_path"] == f"pipe.summarize_meeting.{field}"
+        finding = refusal.given_params["finding"]
+        assert f"'{variable_path}'" in finding
+        assert "PipeTranscribe" in finding
+        (problem_item,) = raised.value.to_problem(view=ProblemView.CALLER).errors or []
+        assert problem_item.code == CoreCode.METHOD_SCHEMA_VIOLATION
+        (item,) = raised.value.validation_error_items()
+        assert item.pipe_code == "summarize_meeting"
+        assert "PipeTranscribe" in item.message
+
+    @pytest.mark.parametrize(
+        ("inputs", "prompt"),
+        [
+            ('{ recording = "Audio" }', "Name this meeting from its title: $recording.title"),
+            ('{ meeting = "Meeting" }', "Summarize the meeting titled $meeting.title"),
+        ],
+        ids=["text-field-of-audio", "text-field-beside-audio"],
+    )
+    async def test_a_text_field_reached_through_an_audio_is_read(self, tmp_path: Path, inputs: str, prompt: str) -> None:
+        bundle_path = _write_bundle(directory=tmp_path, content=_bundle(inputs=inputs, prompt=prompt))
+
+        await validate_bundle(mthds_file_path=bundle_path, library_dirs=[tmp_path])

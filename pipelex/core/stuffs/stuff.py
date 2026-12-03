@@ -9,6 +9,7 @@ from typing_extensions import override
 
 from pipelex import log
 from pipelex.core.concepts.concept import Concept
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.choice_content import ChoiceContent
 from pipelex.core.stuffs.date_content import DateContent
 from pipelex.core.stuffs.document_content import DocumentContent
@@ -24,6 +25,7 @@ from pipelex.core.stuffs.stuff_artefact import StuffArtefact
 from pipelex.core.stuffs.stuff_content import StuffContent, StuffContentType
 from pipelex.core.stuffs.text_and_images_content import TextAndImagesContent
 from pipelex.core.stuffs.text_content import TextContent
+from pipelex.core.stuffs.transcript_content import TranscriptContent
 from pipelex.core.stuffs.yes_no_content import YesNoContent
 from pipelex.tools.misc.pretty import PrettyRenderable
 from pipelex.tools.misc.string_utils import pascal_case_to_snake_case
@@ -91,6 +93,14 @@ class Stuff(PrettyRenderable, CustomBaseModel, StuffAbstract[Concept, StuffConte
     @property
     def is_document(self) -> bool:
         return isinstance(self.content, DocumentContent)
+
+    @property
+    def is_audio(self) -> bool:
+        return isinstance(self.content, AudioContent)
+
+    @property
+    def is_transcript(self) -> bool:
+        return isinstance(self.content, TranscriptContent)
 
     @property
     def is_text(self) -> bool:
@@ -233,6 +243,16 @@ class Stuff(PrettyRenderable, CustomBaseModel, StuffAbstract[Concept, StuffConte
     def as_document(self) -> DocumentContent:
         """Get content as DocumentContent if applicable."""
         return self.content_as(content_type=DocumentContent)
+
+    @property
+    def as_audio(self) -> AudioContent:
+        """Get content as AudioContent if applicable."""
+        return self.content_as(content_type=AudioContent)
+
+    @property
+    def as_transcript(self) -> TranscriptContent:
+        """Get content as TranscriptContent if applicable."""
+        return self.content_as(content_type=TranscriptContent)
 
     @property
     def as_text_and_image(self) -> TextAndImagesContent:

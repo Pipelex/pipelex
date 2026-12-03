@@ -2596,6 +2596,10 @@ rationale = "Memory getter keyed by the stuff name; single operand."
 param = "name"
 rationale = "Memory getter keyed by the stuff name; content type stays keyword."
 
+["pipelex/core/memory/working_memory.py::WorkingMemory.get_stuff_as_audio"]
+param = "name"
+rationale = "Memory getter keyed by the stuff name; single operand."
+
 ["pipelex/core/memory/working_memory.py::WorkingMemory.get_stuff_as_choice"]
 param = "name"
 rationale = "Entity-keyed getter on working memory."
@@ -2641,6 +2645,10 @@ param = "name"
 rationale = "Memory getter keyed by the stuff name; single operand."
 
 ["pipelex/core/memory/working_memory.py::WorkingMemory.get_stuff_as_text_and_image"]
+param = "name"
+rationale = "Memory getter keyed by the stuff name; single operand."
+
+["pipelex/core/memory/working_memory.py::WorkingMemory.get_stuff_as_transcript"]
 param = "name"
 rationale = "Memory getter keyed by the stuff name; single operand."
 

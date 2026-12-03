@@ -9,6 +9,7 @@ import mimetypes
 import urllib.parse
 from pathlib import Path, PurePosixPath
 
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.stuff_content import StuffContent
@@ -56,7 +57,7 @@ def _free_target_path(*, output_dir: Path, name: str, reserved_names: frozenset[
 
 
 async def save_main_stuff_file(*, content: StuffContent, output_dir: Path, reserved_names: frozenset[str]) -> Path | None:
-    """Write a Document or Image main output's bytes into `output_dir`, and return the file's path.
+    """Write a Document, Image or Audio main output's bytes into `output_dir`, and return the file's path.
 
     The file never replaces one already in `output_dir`, nor takes one of `reserved_names`, the files the run writes
     there afterwards. Returns None when the content is not file-shaped. Loading can fail like any fetch, which the
@@ -65,7 +66,7 @@ async def save_main_stuff_file(*, content: StuffContent, output_dir: Path, reser
     url: str
     name: str
     match content:
-        case DocumentContent():
+        case DocumentContent() | AudioContent():
             url = content.url
             name = _main_stuff_file_name(url=url, filename=content.filename, mime_type=content.mime_type)
         case ImageContent():

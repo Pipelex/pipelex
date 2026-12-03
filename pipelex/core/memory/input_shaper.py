@@ -66,8 +66,8 @@ class InputKind(StrEnum):
     ``native.Anything``: it takes any JSON value but an array or a null, held as the natural content
     for the value's JSON type while the stuff keeps the declared concept (R1). ``JSON`` takes a JSON
     object as it is (R7). ``DYNAMIC`` is the bottom-up fallback used for ``Dynamic`` and the natives
-    no arm reads top-down (Html, Page, TextAndImages, SearchResult, Composite, Choice, Rating): the
-    shape-driven ``StuffFactory`` path reads the whole value there. Only a ``Dynamic`` input keeps
+    no arm reads top-down (Html, Page, TextAndImages, SearchResult, Composite, Choice, Rating, Transcript,
+    TranscriptSegment): the shape-driven ``StuffFactory`` path reads the whole value there. Only a ``Dynamic`` input keeps
     whatever it builds; any other is compatibility-checked, and a value with no reading, or one read
     as a concept the input does not accept, is refused naming the input (R8).
     """
@@ -79,6 +79,7 @@ class InputKind(StrEnum):
     TIME = "time"
     IMAGE = "image"
     DOCUMENT = "document"
+    AUDIO = "audio"
     STRUCTURED = "structured"
     JSON = "json"
     ANYTHING = "anything"
@@ -98,6 +99,7 @@ class InputKind(StrEnum):
                 | InputKind.TIME
                 | InputKind.IMAGE
                 | InputKind.DOCUMENT
+                | InputKind.AUDIO
                 | InputKind.JSON
                 | InputKind.ANYTHING
                 | InputKind.DYNAMIC
@@ -122,6 +124,7 @@ class InputKind(StrEnum):
                 | InputKind.TIME
                 | InputKind.IMAGE
                 | InputKind.DOCUMENT
+                | InputKind.AUDIO
                 | InputKind.STRUCTURED
                 | InputKind.DYNAMIC
             ):
@@ -307,6 +310,7 @@ class InputShaper:
                 | InputKind.TIME
                 | InputKind.IMAGE
                 | InputKind.DOCUMENT
+                | InputKind.AUDIO
                 | InputKind.STRUCTURED
                 | InputKind.JSON
                 | InputKind.ANYTHING
@@ -344,6 +348,7 @@ class InputShaper:
             (NativeConceptCode.NUMBER, InputKind.NUMBER),
             (NativeConceptCode.IMAGE, InputKind.IMAGE),
             (NativeConceptCode.DOCUMENT, InputKind.DOCUMENT),
+            (NativeConceptCode.AUDIO, InputKind.AUDIO),
             (NativeConceptCode.TEXT, InputKind.TEXT),
             (NativeConceptCode.JSON, InputKind.JSON),
         ]
@@ -354,7 +359,7 @@ class InputShaper:
 
         # A user (non-native) concept whose structure is StructuredContent dispatches its dict
         # top-down. Everything else — the natives no arm reads top-down (Html/Page/TextAndImages/
-        # SearchResult/Composite/Choice/Rating) — falls back to bottom-up building.
+        # SearchResult/Composite/Choice/Rating/Transcript/TranscriptSegment) — falls back to bottom-up building.
         if not Concept.is_native_concept(concept=concept):
             if issubclass(concept_provider.get_structure_class(concept=concept), StructuredContent):
                 return InputKind.STRUCTURED
@@ -653,7 +658,7 @@ class InputShaper:
                         value=value,
                     )
                 return cls._make_content(concept, concept_provider=concept_provider, value=value, stuff_spec=stuff_spec, variable_name=variable_name)
-            case InputKind.IMAGE | InputKind.DOCUMENT:
+            case InputKind.IMAGE | InputKind.DOCUMENT | InputKind.AUDIO:
                 canonical: dict[str, Any]
                 if isinstance(value, str):
                     # (D3) A bare relative local path resolves against the inputs file's directory;

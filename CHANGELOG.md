@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **The `Audio`, `Transcript` and `TranscriptSegment` natives**: a method may declare an input or a field as `Audio`, a recording held by `AudioContent` (`url`, `public_url`, `mime_type`, `filename`, `title`, `duration_seconds` and `source_text`, which only generated speech carries), as `Transcript`, held by `TranscriptContent` (`text`, `segments`, `language`, `duration_seconds`), or as `TranscriptSegment` (`text`, `speaker`, `start_seconds`, `end_seconds`), as the MTHDS standard 10.0.0 pins them. An `Audio` input takes a URL, a local path or a data URL like an `Image` or a `Document`, is relocated to storage at the start of a run, dry runs included, and is identified by the runtime's own reading of its container, which names it under one canonical type per format (`audio/wav`, `audio/mpeg`, `audio/flac`, `audio/ogg`, `audio/mp4`, `audio/aac`, `audio/aiff`, `audio/x-caf`, `audio/webm`, `audio/x-matroska`, `audio/x-ms-wma`, `audio/3gpp`, `audio/amr`). A transcript whose segments do not rebuild its text exactly, or a segment that starts after it ends, is refused naming the input. `Audio` refines neither `Image` nor `Document`, so neither passes for the other. The input form describes an `Audio` input as the `audio` kind, dry runs mock both natives with valid values, and `pipelex run --save-main-stuff` copies an `Audio` main output into the output directory as its file.
+- **A prompt that reads an `Audio` is refused when the method loads**: a `PipeLLM` whose `prompt` or `system_prompt` reads a variable reaching an `Audio`, single or a list, such as `$recording` or `$meeting.recording`, is refused as `method.schema_violation`, its `field_path` the template field and its finding pointing to PipeTranscribe; a text field of a recording, such as `$recording.title`, is read as text.
+
+### Changed
+
+- **The pinned natives move to MTHDS standard 10.0.0 (Breaking)**: `Audio`, `Transcript` and `TranscriptSegment` join the native concepts, so a method naming a concept `Audio`, `Transcript` or `TranscriptSegment` without a domain now names the native, and `mthds` must be a release carrying standard 10.0.0. The model listing answers an empty list for the `transcription` and `speech_gen` categories, which no model of this release serves.
+
 ## [v0.124.1] - 2026-12-01
 
 ### Added

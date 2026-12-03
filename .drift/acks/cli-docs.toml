@@ -1,8 +1,8 @@
 contract = "cli-docs"
-digest = "sha256:c18727ca2c0bd130ddd5e5ff02e1fe68b3e8aba50e743bb637f546e9032e43b0"
-reviewed_by = "Claude (Opus 5.5)"
-reviewed_at = "2026-11-30T19:59:22Z"
-rationale = "real-catch: pipelex doctor's Models row now runs the boot's reasoning_levels check; docs/tools/cli/doctor.md says a declaration the boot refuses fails the row"
+digest = "sha256:eddf175f7ca73f964476128efbb04a4f396eca2921a2e406b169d4fdbf53fb98"
+reviewed_by = "Louis Choquel"
+reviewed_at = "2026-12-02T23:59:02Z"
+rationale = "real-catch: pipelex run --save-main-stuff now copies an Audio main output as its file; docs/tools/cli/run.md names Audio beside Document and Image"
 
 [trigger_files]
 "pipelex/cli/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
@@ -110,7 +110,7 @@ rationale = "real-catch: pipelex doctor's Models row now runs the boot's reasoni
 "pipelex/cli/commands/run/_hosted_sources.py" = "blob:2a5a8066e28bdb7c1990a53e780956b7dff4c2d9"
 "pipelex/cli/commands/run/_inputs_file_loader.py" = "blob:8039ca6b29f4f9091d0ea7406c8b8a4590848131"
 "pipelex/cli/commands/run/_inputs_path_resolver.py" = "blob:c8ec89d98718e18af7aaaded44c9f545be60adab"
-"pipelex/cli/commands/run/_main_stuff_file.py" = "blob:e663aaa7d0564115266f34cef6c045f9b0561b12"
+"pipelex/cli/commands/run/_main_stuff_file.py" = "blob:9fb11b9d44e56f4f7999403f9bd86cdde2c82e3b"
 "pipelex/cli/commands/run/_run_core.py" = "blob:5fffa6f2e17b046ca3fc7ef0bcfc0e6c44a8255e"
 "pipelex/cli/commands/run/_run_hosted.py" = "blob:cf2298c0ff154a9c1c6a09c115f3bc3c3ed1bef9"
 "pipelex/cli/commands/run/_run_output_folder.py" = "blob:6f3b237849d9b6498a4dbf5cb81ceea948c91782"

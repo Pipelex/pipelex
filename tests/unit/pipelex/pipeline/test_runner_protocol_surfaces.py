@@ -57,6 +57,10 @@ def _assert_the_files_map_refusal(*, error: PipelineRequestError) -> None:
     assert problem.model_dump(mode="json")["params"] == {"field": "files", "reason": METHOD_FILES_UNSUPPORTED_REASON}
 
 
+# The protocol's categories whose models no family of this runtime serves yet: its model listing holds no such category.
+_CATEGORIES_WITHOUT_MODELS = {MthdsModelCategory.TRANSCRIPTION, MthdsModelCategory.SPEECH_GEN}
+
+
 @pytest.mark.asyncio(loop_scope="class")
 class TestRunnerProtocolSurfaces:
     async def test_execute_rejects_extra_args_listing_keys_sorted(self) -> None:
@@ -197,7 +201,22 @@ class TestRunnerProtocolSurfaces:
 
         assert [(model_info.name, model_info.type) for model_info in deck.models] == [("some_preset", MthdsModelCategory(listing_category))]
 
-    @pytest.mark.parametrize("protocol_category", list(MthdsModelCategory))
+    @pytest.mark.parametrize("protocol_category", sorted(_CATEGORIES_WITHOUT_MODELS))
+    async def test_models_category_filter_of_a_family_without_models_is_an_empty_deck(
+        self,
+        mocker: MockerFixture,
+        protocol_category: MthdsModelCategory,
+    ) -> None:
+        """A category the protocol names and no model of this runtime serves answers an empty deck, never asking the listing."""
+        list_models_mock = mocker.patch("pipelex.pipeline.runner.list_models")
+        runner = PipelexMTHDSProtocol()
+
+        deck = await runner.models(category=protocol_category)
+
+        list_models_mock.assert_not_called()
+        assert deck == PipelexModelDeck(models=[], aliases={}, waterfalls={})
+
+    @pytest.mark.parametrize("protocol_category", [category for category in MthdsModelCategory if category not in _CATEGORIES_WITHOUT_MODELS])
     async def test_models_category_filter_translates_to_listing_enum(
         self,
         mocker: MockerFixture,

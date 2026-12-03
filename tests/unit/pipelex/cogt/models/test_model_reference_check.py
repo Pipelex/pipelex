@@ -219,7 +219,11 @@ def _assert_not_found(verdict: ModelReferenceVerdict) -> None:
 
 class TestModelReferenceCheck:
     def test_categories_are_the_protocols_in_its_order_then_doc_gen(self) -> None:
-        assert [category.value for category in ModelCheckCategory] == [*(category.value for category in MthdsModelCategory), "doc_gen"]
+        """The protocol's categories whose models no family of this runtime serves yet, `transcription` and `speech_gen`, are not checked."""
+        served_protocol_categories = [
+            category.value for category in MthdsModelCategory if category not in {MthdsModelCategory.TRANSCRIPTION, MthdsModelCategory.SPEECH_GEN}
+        ]
+        assert [category.value for category in ModelCheckCategory] == [*served_protocol_categories, "doc_gen"]
 
     @pytest.mark.parametrize(
         ("reference", "expected_match"),

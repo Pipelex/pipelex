@@ -263,3 +263,22 @@ class TestConceptLibraryCompatibility:
 
         assert library.is_compatible(tested_concept=with_nested_image, wanted_concept=native_image, strict=True) is False
         assert library.is_compatible(tested_concept=with_nested_image, wanted_concept=native_image, strict=False) is True
+
+    @pytest.mark.parametrize("strict", [False, True])
+    @pytest.mark.parametrize(
+        ("tested_code", "wanted_code"),
+        [
+            (NativeConceptCode.AUDIO, NativeConceptCode.DOCUMENT),
+            (NativeConceptCode.DOCUMENT, NativeConceptCode.AUDIO),
+            (NativeConceptCode.AUDIO, NativeConceptCode.IMAGE),
+            (NativeConceptCode.IMAGE, NativeConceptCode.AUDIO),
+        ],
+    )
+    def test_audio_is_its_own_file_native(self, tested_code: NativeConceptCode, wanted_code: NativeConceptCode, strict: bool):
+        """An Audio never passes for a Document or an Image, nor either of them for an Audio, by declaration or by structure."""
+        library = ConceptLibrary.make_empty_with_native_concepts()
+        tested = library.get_native_concept(native_concept=tested_code)
+        wanted = library.get_native_concept(native_concept=wanted_code)
+
+        assert library.is_compatible(tested_concept=tested, wanted_concept=wanted, strict=strict) is False
+        assert library.is_compatible(tested_concept=tested, wanted_concept=tested, strict=strict) is True

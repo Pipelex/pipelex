@@ -165,6 +165,7 @@ def _delighten_entry(entry: dict[str, Any], *, kind: InputKind) -> Any:
             | InputKind.TIME
             | InputKind.IMAGE
             | InputKind.DOCUMENT
+            | InputKind.AUDIO
             | InputKind.JSON
         ):
             return _unwrap_scalar_content(entry["content"], envelope=entry)

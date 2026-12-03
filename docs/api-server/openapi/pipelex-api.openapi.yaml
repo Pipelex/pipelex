@@ -2,8 +2,8 @@
 openapi: 3.1.0
 info:
   title: Pipelex API
-  summary: The source-available Pipelex runner — implements MTHDS Protocol v2.0.1.
-  description: 'This server implements the [MTHDS Protocol](https://mthds.ai) v2.0.1 (`POST /execute`, `POST /start`, `POST
+  summary: The source-available Pipelex runner — implements MTHDS Protocol v2.1.0.
+  description: 'This server implements the [MTHDS Protocol](https://mthds.ai) v2.1.0 (`POST /execute`, `POST /start`, `POST
     /validate`, `GET /models`, `GET /version` — marked `x-mthds-protocol: true`) plus the Pipelex API extensions: resolve
     and codegen (`/resolve`, `/codegen`), the pipe I/O route (`/pipe-io`), the model reference check (`/models/check`), editor
     tooling (`/lint`, `/format`), and the storage transport that reads back what a run stores (`/resolve-storage-url/bulk`
@@ -2351,6 +2351,153 @@ components:
       - portrait_1_4
       - portrait_1_8
       title: AspectRatio
+    AudioField:
+      properties:
+        title:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Title
+        concept_ref:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Concept Ref
+        refines:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Refines
+        description:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Description
+        required:
+          type: boolean
+          title: Required
+        presence:
+          anyOf:
+          - $ref: '#/components/schemas/PresenceMarker'
+          - type: 'null'
+        gating:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Gating
+        default_value:
+          title: Default Value
+        examples:
+          anyOf:
+          - items:
+              anyOf:
+              - type: string
+              - type: integer
+              - type: number
+            type: array
+            minItems: 1
+          - type: 'null'
+          title: Examples
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
+        kind:
+          type: string
+          const: audio
+          title: Kind
+          default: audio
+        name:
+          type: string
+          title: Name
+      additionalProperties: false
+      type: object
+      required:
+      - required
+      - name
+      title: AudioField
+      description: '`audio` at a named position.'
+    AudioItem:
+      properties:
+        title:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Title
+        concept_ref:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Concept Ref
+        refines:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Refines
+        description:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Description
+        required:
+          type: boolean
+          title: Required
+        presence:
+          anyOf:
+          - $ref: '#/components/schemas/PresenceMarker'
+          - type: 'null'
+        gating:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Gating
+        default_value:
+          title: Default Value
+        examples:
+          anyOf:
+          - items:
+              anyOf:
+              - type: string
+              - type: integer
+              - type: number
+            type: array
+            minItems: 1
+          - type: 'null'
+          title: Examples
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
+        kind:
+          type: string
+          const: audio
+          title: Kind
+          default: audio
+      additionalProperties: false
+      type: object
+      required:
+      - required
+      title: AudioItem
+      description: '`audio` — an audio recording supplied as a file or a URL, which a renderer may play.
+
+
+        `native.Audio`, or a concept refining it, since MTHDS standard `10.0.0`. Like `document` and
+
+        `image`, it carries no accept-list and no upload affordance. A `Transcript` or a
+
+        `TranscriptSegment` is not an `audio` node: both are `object` nodes whose fields come from the
+
+        pinned definitions.'
     Background:
       type: string
       enum:
@@ -5041,6 +5188,7 @@ components:
           - $ref: '#/components/schemas/EnumItem'
           - $ref: '#/components/schemas/DocumentItem'
           - $ref: '#/components/schemas/ImageItem'
+          - $ref: '#/components/schemas/AudioItem'
           - $ref: '#/components/schemas/ObjectItem'
           - $ref: '#/components/schemas/ListItem'
           - $ref: '#/components/schemas/UnknownItem'
@@ -5048,6 +5196,7 @@ components:
           discriminator:
             propertyName: kind
             mapping:
+              audio: '#/components/schemas/AudioItem'
               boolean: '#/components/schemas/BooleanItem'
               date: '#/components/schemas/DateItem'
               document: '#/components/schemas/DocumentItem'
@@ -5146,6 +5295,7 @@ components:
           - $ref: '#/components/schemas/EnumItem'
           - $ref: '#/components/schemas/DocumentItem'
           - $ref: '#/components/schemas/ImageItem'
+          - $ref: '#/components/schemas/AudioItem'
           - $ref: '#/components/schemas/ObjectItem'
           - $ref: '#/components/schemas/ListItem'
           - $ref: '#/components/schemas/UnknownItem'
@@ -5153,6 +5303,7 @@ components:
           discriminator:
             propertyName: kind
             mapping:
+              audio: '#/components/schemas/AudioItem'
               boolean: '#/components/schemas/BooleanItem'
               date: '#/components/schemas/DateItem'
               document: '#/components/schemas/DocumentItem'
@@ -5553,6 +5704,8 @@ components:
       - img_gen
       - search
       - judgment
+      - transcription
+      - speech_gen
       title: ModelCategory
       description: 'The protocol''s model categories: what a deck entry''s `type` reports and the `GET /models?type=` filter
         accepts.
@@ -5566,9 +5719,13 @@ components:
 
         `img_gen` (`ImgGenSetting`, `PipeImgGen`), `search` (`SearchSetting`,
 
-        `PipeSearch`) and `judgment` (`JudgmentSetting`, `PipeJudge`). A settings
+        `PipeSearch`), `judgment` (`JudgmentSetting`, `PipeJudge`), and, since
 
-        family the standard adds brings a category in the next protocol minor.'
+        protocol `2.1.0`, `transcription` (`TranscriptionSetting`, `PipeTranscribe`)
+
+        and `speech_gen` (`SpeechGenSetting`, `PipeSpeechGen`). A settings family the
+
+        standard adds brings a category in the next protocol minor.'
     ModelCheckCategory:
       type: string
       enum:
@@ -5582,7 +5739,10 @@ components:
       description: 'The categories the model reference check covers, in the order every list it returns follows.
 
 
-        These are the MTHDS Protocol''s model categories, in the protocol''s order, then `doc_gen`, the family
+        These are the MTHDS Protocol''s model categories this runtime serves models for, in the protocol''s order, so not
+        yet
+
+        `transcription` nor `speech_gen`, then `doc_gen`, the family
 
         of `PipeDocGen`. The protocol defines no category for `doc_gen`, so the model listing leaves it out,
 
@@ -6338,12 +6498,14 @@ components:
             - $ref: '#/components/schemas/EnumField'
             - $ref: '#/components/schemas/DocumentField'
             - $ref: '#/components/schemas/ImageField'
+            - $ref: '#/components/schemas/AudioField'
             - $ref: '#/components/schemas/ObjectField'
             - $ref: '#/components/schemas/ListField'
             - $ref: '#/components/schemas/UnknownField'
             discriminator:
               propertyName: kind
               mapping:
+                audio: '#/components/schemas/AudioField'
                 boolean: '#/components/schemas/BooleanField'
                 date: '#/components/schemas/DateField'
                 document: '#/components/schemas/DocumentField'
@@ -6440,12 +6602,14 @@ components:
             - $ref: '#/components/schemas/EnumField'
             - $ref: '#/components/schemas/DocumentField'
             - $ref: '#/components/schemas/ImageField'
+            - $ref: '#/components/schemas/AudioField'
             - $ref: '#/components/schemas/ObjectField'
             - $ref: '#/components/schemas/ListField'
             - $ref: '#/components/schemas/UnknownField'
             discriminator:
               propertyName: kind
               mapping:
+                audio: '#/components/schemas/AudioField'
                 boolean: '#/components/schemas/BooleanField'
                 date: '#/components/schemas/DateField'
                 document: '#/components/schemas/DocumentField'
@@ -7451,12 +7615,14 @@ components:
             - $ref: '#/components/schemas/EnumField'
             - $ref: '#/components/schemas/DocumentField'
             - $ref: '#/components/schemas/ImageField'
+            - $ref: '#/components/schemas/AudioField'
             - $ref: '#/components/schemas/ObjectField'
             - $ref: '#/components/schemas/ListField'
             - $ref: '#/components/schemas/UnknownField'
             discriminator:
               propertyName: kind
               mapping:
+                audio: '#/components/schemas/AudioField'
                 boolean: '#/components/schemas/BooleanField'
                 date: '#/components/schemas/DateField'
                 document: '#/components/schemas/DocumentField'
@@ -7748,6 +7914,7 @@ components:
           - $ref: '#/components/schemas/EnumField'
           - $ref: '#/components/schemas/DocumentField'
           - $ref: '#/components/schemas/ImageField'
+          - $ref: '#/components/schemas/AudioField'
           - $ref: '#/components/schemas/ObjectField'
           - $ref: '#/components/schemas/ListField'
           - $ref: '#/components/schemas/UnknownField'
@@ -7755,6 +7922,7 @@ components:
           discriminator:
             propertyName: kind
             mapping:
+              audio: '#/components/schemas/AudioField'
               boolean: '#/components/schemas/BooleanField'
               date: '#/components/schemas/DateField'
               document: '#/components/schemas/DocumentField'

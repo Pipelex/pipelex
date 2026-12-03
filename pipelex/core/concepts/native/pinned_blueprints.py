@@ -14,7 +14,7 @@ standard's page itself, read live from the sibling `mthds/` checkout (the `MTHDS
 conformance` CI workflow runs it against a fresh checkout on every pull request), so the day the
 standard moves a definition, this repo goes red instead of a downstream port.
 
-The set below is the one the standard pinned at MTHDS 9.0.0, named by
+The set below is the one the standard pinned at MTHDS 10.0.0, named by
 `PINNED_NATIVES_MTHDS_VERSION`. Version-keyed lookup can come when a second pinned set exists;
 until then an implementation of standard version `V` materializes the greatest pinned set not
 above `V`, and this is the only one there is.
@@ -33,7 +33,7 @@ from pipelex.core.stuffs.stored_value_content import STORED_VALUE_REFERENCE_FIEL
 # is the latest release of the standard. `tests/unit/pipelex/core/concepts/test_pinned_natives_vs_standard.py`
 # holds this value to the page; `test_pinned_natives_version.py` beside it holds it to the standard
 # version this engine implements, which is the reading that needs no sibling checkout.
-PINNED_NATIVES_MTHDS_VERSION = "9.0.0"
+PINNED_NATIVES_MTHDS_VERSION = "10.0.0"
 
 
 def make_pinned_native_blueprint(native_code: NativeConceptCode) -> ConceptBlueprint:
@@ -104,6 +104,12 @@ def _pinned_description(native_code: NativeConceptCode) -> str:
             return "An image"
         case NativeConceptCode.DOCUMENT:
             return "A document"
+        case NativeConceptCode.AUDIO:
+            return "An audio recording"
+        case NativeConceptCode.TRANSCRIPT:
+            return "The text of a recording, in segments"
+        case NativeConceptCode.TRANSCRIPT_SEGMENT:
+            return "A stretch of a transcript"
         case NativeConceptCode.HTML:
             return "HTML content"
         case NativeConceptCode.TEXT_AND_IMAGES:
@@ -176,6 +182,47 @@ def _pinned_structure(native_code: NativeConceptCode) -> dict[str, ConceptStruct
                 "filename": _text_field(description="The original filename of the document"),
                 "title": _text_field(description="The title of the document or source"),
                 "snippet": _text_field(description="A text snippet or excerpt from the document"),
+            }
+        case NativeConceptCode.AUDIO:
+            return {
+                "url": _text_field(description="The audio file URL: a storage URI, an HTTP(S) URL, or a base64 data URL", required=True),
+                "public_url": _text_field(description="The public HTTPS URL of the audio file"),
+                "mime_type": _text_field(description="The MIME type of the audio file"),
+                "filename": _text_field(description="The original filename of the audio file"),
+                "title": _text_field(description="The title of the recording"),
+                "duration_seconds": _seconds_field(description="The length of the recording, in seconds"),
+                "source_text": _text_field(description="The text that was spoken to generate the audio, present only on generated speech"),
+            }
+        case NativeConceptCode.TRANSCRIPT:
+            return {
+                "text": _text_field(description="The whole transcript", required=True),
+                "segments": ConceptStructureBlueprint(
+                    description="The segments of the transcript, in the order spoken",
+                    type=ConceptStructureBlueprintFieldType.LIST,
+                    item_type="concept",
+                    item_concept_ref=NativeConceptCode.TRANSCRIPT_SEGMENT.concept_ref,
+                    required=True,
+                ),
+                "language": _text_field(
+                    description=(
+                        "The language spoken in the recording, as a BCP 47 language tag such as fr or en-US, "
+                        "when the producer reports or was given one"
+                    )
+                ),
+                "duration_seconds": _seconds_field(description="The length of the recording, in seconds, when the producer reports one"),
+            }
+        case NativeConceptCode.TRANSCRIPT_SEGMENT:
+            return {
+                "text": _text_field(description="The words of the segment", required=True),
+                "speaker": _text_field(
+                    description="Who speaks in the segment: a label such as Speaker 1, or a name, when the producer tells speakers apart"
+                ),
+                "start_seconds": _seconds_field(
+                    description="When the segment starts, in seconds from the start of the recording, when the producer reports it"
+                ),
+                "end_seconds": _seconds_field(
+                    description="When the segment ends, in seconds from the start of the recording, when the producer reports it"
+                ),
             }
         case NativeConceptCode.HTML:
             # As Text: the HTML inline or a URL to it, exactly one; `css_class` stays inline in both forms.
@@ -322,6 +369,11 @@ def _text_field(*, description: str, required: bool = False) -> ConceptStructure
 
 def _number_field(*, description: str) -> ConceptStructureBlueprint:
     return ConceptStructureBlueprint(description=description, type=ConceptStructureBlueprintFieldType.NUMBER)
+
+
+def _seconds_field(*, description: str) -> ConceptStructureBlueprint:
+    """A length or an offset in seconds, never negative: the standard pins it with `minimum = 0`."""
+    return ConceptStructureBlueprint(description=description, type=ConceptStructureBlueprintFieldType.NUMBER, minimum=0)
 
 
 def _number_dict_field(*, description: str) -> ConceptStructureBlueprint:
