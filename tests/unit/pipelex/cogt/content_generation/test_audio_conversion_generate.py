@@ -414,6 +414,34 @@ class TestAudioConversionGenerate:
         assert advice is not None
         assert AUDIO_MAX_SOURCE_BYTES_SETTING in advice.detail
 
+    async def test_a_recording_in_storage_whose_size_is_under_reported_is_still_refused_once_read(self, mocker: MockerFixture):
+        """The size a provider reports can be less than what it serves: what was read is checked against the limit again."""
+        converter = _StubConverter()
+        storage = _wire(mocker=mocker, converter=converter, max_source_bytes=10)
+        await storage.store(data=SOURCE_BYTES, key=SOURCE_KEY)
+        mocker.patch.object(InMemoryStorageProvider, "_load_size", autospec=True, return_value=1)
+
+        with pytest.raises(AudioTooLargeToConvertError) as raised:
+            await _convert(assignment=_assignment(), storage=storage)
+
+        assert (raised.value.limit, raised.value.size) == (10, len(SOURCE_BYTES))
+        assert converter.conversions == []
+
+    async def test_a_kept_object_past_the_limit_is_set_aside_without_being_read_whole(self, mocker: MockerFixture):
+        """A provider keeping no metadata holds an object past the converter's size at the key: never measured, not this conversion."""
+        converter = _StubConverter()
+        storage = _wire(mocker=mocker, converter=converter, max_source_bytes=len(SOURCE_BYTES))
+        _keep_no_metadata(mocker=mocker)
+        await storage.store(data=SOURCE_BYTES, key=SOURCE_KEY)
+        await storage.store(data=b"x" * (len(SOURCE_BYTES) + 1), key=BESIDE_KEY)
+
+        readable_audio = await _convert(assignment=_assignment(), storage=storage)
+
+        assert converter.measurements == []
+        assert converter.conversions == [("m4a", "ogg-1ch-16000hz-16k")]
+        assert readable_audio.origin == AudioOrigin.MADE
+        assert readable_audio.audio.url == f"pipelex-storage://{SCOPED_KEY}"
+
     async def test_a_kept_conversion_beside_the_recording_that_does_not_decode_sends_it_under_the_run(self, mocker: MockerFixture):
         """A provider keeping no metadata holds an object the converter cannot decode: not this conversion, and not the caller's fault."""
         converter = _StubConverter(measure_error=AudioUnreadableByConverterError("damaged", format_key="ogg"))

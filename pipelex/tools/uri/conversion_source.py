@@ -3,7 +3,9 @@
 The conversions the runtime runs on a step's input, an Office file's into a PDF and a recording's into another format,
 read their source the same way, so this is their one reader:
 
-- **A source in storage** is sized first, and one past `max_source_bytes` is refused without being read.
+- **A source in storage** is read under `max_source_bytes`: sized first and refused unread where the provider sizes an
+  object without reading it, and checked again once read, so an object that grows between the two, or a provider that
+  under-reports its size, is still refused.
 - **A source at an http(s) URL** is fetched under `max_source_bytes`, or under the fetch's own cap,
   `[runtime.network] max_fetch_bytes`, when it is smaller: a declared length past it is refused before the body is
   read, and a body that passes it is stopped as it streams. The refusal names the limit that applied, in the unit of
@@ -66,11 +68,14 @@ async def load_conversion_source(
     """
     match resolve_uri(source_uri):
         case ResolvedPipelexStorage() as resolved_storage:
-            source_size = await storage_provider.load_size(resolved_storage.storage_uri)
-            if source_size > max_source_bytes:
-                msg = f"The {terms.subject} is {source_size} bytes, past the {max_source_bytes} bytes {terms.conversion} takes: it was not read."
-                raise _with_conversion_advice(refusal=too_large(msg=msg, limit=max_source_bytes, size=source_size), terms=terms)
-            return await storage_provider.load(resolved_storage.storage_uri)
+            # The capped read sizes the object unread where the provider can, and checks what it read against the cap
+            # again, since a provider can under-report a size and an object can grow between the sizing and the read.
+            capped = await storage_provider.load_with_metadata_capped(resolved_storage.storage_uri, max_bytes=max_source_bytes)
+            if capped.stored is None:
+                size_wording = f"{capped.size} bytes" if capped.is_size_exact else f"over {max_source_bytes} bytes"
+                msg = f"The {terms.subject} is {size_wording}, past the {max_source_bytes} bytes {terms.conversion} takes: it was not read."
+                raise _with_conversion_advice(refusal=too_large(msg=msg, limit=max_source_bytes, size=capped.size), terms=terms)
+            return capped.stored.data
         case ResolvedHttpUrl():
             return await _load_url_source(
                 source_uri=source_uri, max_source_bytes=max_source_bytes, input_name=input_name, terms=terms, too_large=too_large

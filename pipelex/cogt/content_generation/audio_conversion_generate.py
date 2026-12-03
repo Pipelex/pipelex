@@ -372,8 +372,14 @@ class _ConversionJob:
         uri = _storage_uri(key=key)
         duration_seconds = kept_state.duration_seconds
         if duration_seconds is None:
-            kept_bytes = await self._storage_provider.load(uri)
-            measured = await self._converter.measure_audio(data=kept_bytes, source_format=target.target_format)
+            # Read under the converter's size, so an object of any size at the key is never read whole into memory.
+            capped = await self._storage_provider.load_with_metadata_capped(uri, max_bytes=self._max_source_bytes)
+            if capped.stored is None:
+                msg = f"The object kept at a recording's conversion key is past the converter's limit of {self._max_source_bytes} bytes."
+                raise AudioTooLargeToConvertError(
+                    msg, format_key=target.target_format, limit_kind=ConversionLimitKind.BYTES, limit=self._max_source_bytes, size=capped.size
+                )
+            measured = await self._converter.measure_audio(data=capped.stored.data, source_format=target.target_format)
             duration_seconds = measured.duration_seconds
         return ReadableAudio(
             audio=await self._converted_audio_content(uri=uri, target=target, duration_seconds=duration_seconds),
