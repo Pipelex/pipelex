@@ -1,13 +1,14 @@
 import base64
 import io
 import wave
+from typing import cast, get_args
 
 from pipelex.cogt.content_generation.dry_mock import build_mock_object
 from pipelex.cogt.content_generation.dry_run_factory import MOCK_AUDIO_DATA_URL, MOCK_AUDIO_DURATION_SECONDS, DryRunFactory
 from pipelex.cogt.content_generation.schema_to_model_factory import SchemaToModelFactory
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.structured_content import StructuredContent
-from pipelex.core.stuffs.transcript_content import TranscriptContent
+from pipelex.core.stuffs.transcript_content import TranscriptContent, TranscriptSegmentContent
 
 
 class Meeting(StructuredContent):
@@ -36,6 +37,17 @@ class TestDryRunFactoryRecordings:
                 if segment.start_seconds is not None and segment.end_seconds is not None:
                     assert segment.start_seconds <= segment.end_seconds
 
+    def test_a_transcript_mocked_without_validation_holds_segment_objects(self) -> None:
+        # A dry run's mock input is assembled by `model_construct`, which validates nothing: the segments must already be
+        # segment objects, or reading the transcript (its speakers, its rendering) fails on a mapping.
+        transcript = DryRunFactory.make_dry_run_factory(TranscriptContent).build(factory_use_construct=True)
+
+        assert transcript.segments
+        assert all(isinstance(segment, TranscriptSegmentContent) for segment in transcript.segments)
+        assert "".join(segment.text for segment in transcript.segments) == transcript.text
+        assert not transcript.has_speakers
+        assert transcript.rendered_plain() == transcript.text
+
     def test_nested_recordings_are_mocked_the_same_way(self) -> None:
         meeting = DryRunFactory.make_dry_run_factory(Meeting).build()
 
@@ -49,3 +61,11 @@ class TestDryRunFactoryRecordings:
         transcript = build_mock_object(rebuilt_class)
 
         TranscriptContent.model_validate(transcript.model_dump())
+        # Its segments are objects of its own rebuilt segment class, whether or not the build validates them.
+        (segment_class,) = get_args(rebuilt_class.model_fields["segments"].annotation)
+        assert segment_class is not TranscriptSegmentContent
+        constructed = DryRunFactory.make_dry_run_factory(rebuilt_class).build(factory_use_construct=True)
+        for mocked in (transcript, constructed):
+            segments = cast("list[object]", vars(mocked)["segments"])
+            assert segments
+            assert all(isinstance(segment, segment_class) for segment in segments)

@@ -173,13 +173,27 @@ class DryRunFactory:
         return MOCK_AUDIO_DURATION_SECONDS
 
     @classmethod
-    def generate_mock_transcript_segments(cls) -> list[dict[str, Any]]:
+    def generate_mock_transcript_segments(cls, *, segment_class: type[BaseModel] | None) -> list[Any]:
         """The segments of a mocked transcript: what one producer telling no speakers apart and reporting no times gives.
 
-        They are plain mappings rather than `TranscriptSegmentContent` objects, so a transcript class rebuilt from a JSON
-        schema, whose segment class is its own rebuilt copy, validates them as the real class does.
+        Each segment is an instance of the segment class the transcript's own `segments` field names, so the mock holds
+        segment objects however the transcript is built: validated, or assembled by `model_construct`, which validates
+        nothing and would leave a mapping as a mapping. A transcript class rebuilt from a JSON schema names its own
+        rebuilt copy of the segment class, and gets instances of that copy. Only a `segments` field naming no model
+        class, which no transcript class has, gets plain mappings.
         """
-        return [{"text": segment_text} for segment_text in _MOCK_TRANSCRIPT_SEGMENT_TEXTS]
+        if segment_class is None:
+            return [{"text": segment_text} for segment_text in _MOCK_TRANSCRIPT_SEGMENT_TEXTS]
+        return [segment_class(text=segment_text) for segment_text in _MOCK_TRANSCRIPT_SEGMENT_TEXTS]
+
+    @staticmethod
+    def _segment_class_of(*, transcript_class: type[BaseModel]) -> type[BaseModel] | None:
+        """The model class a transcript class's `segments` field holds a list of, or None when it names no model class."""
+        segments_annotation = transcript_class.model_fields["segments"].annotation
+        for item_annotation in get_args(segments_annotation):
+            if isinstance(item_annotation, type) and issubclass(item_annotation, BaseModel):
+                return item_annotation
+        return None
 
     @staticmethod
     def _transcript_text_from_segments(  # kw-only: ignore -- polyfactory PostGenerated invokes it positionally
@@ -217,7 +231,7 @@ class DryRunFactory:
         """
         if cls._is_named_class(object_class=object_class, model_class=TranscriptContent, field_name="segments"):
             return {
-                "segments": Use(cls.generate_mock_transcript_segments),
+                "segments": Use(cls.generate_mock_transcript_segments, segment_class=cls._segment_class_of(transcript_class=object_class)),
                 "text": PostGenerated(cls._transcript_text_from_segments),
             }
         if cls._is_named_class(object_class=object_class, model_class=TranscriptSegmentContent, field_name="text"):
