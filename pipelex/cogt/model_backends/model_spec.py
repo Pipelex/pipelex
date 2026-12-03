@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 # (see `format_key_from_mime_type`). An LLM's vision flag stays spelled `images`, outside this vocabulary.
 _EXTRACT_FILE_FORMATS: Final[frozenset[str]] = frozenset({"pdf", "docx", "pptx", "xlsx", "html", "md", "csv", "txt", "vtt", "eml", IMAGE_FORMAT_KEY})
 _LLM_DOCUMENT_FORMATS: Final[frozenset[str]] = frozenset({"pdf", "docx", "pptx", "xlsx", "html"})
+# The kind a transcription model's `inputs` or a speech model's `outputs` names beside its formats.
+_AUDIO_KIND_KEY: Final[str] = "audio"
 # What a transcription model's `outputs` declares when it tells speakers apart, naming each segment's speaker.
 SPEAKERS_OUTPUT_KEY: Final[str] = "speakers"
 # The audio file formats a speech generation model's `outputs` may declare, the values of a step's `output_format`.
@@ -114,7 +116,32 @@ class InferenceModelSpec(ConfigModel):
             if not items or any(not isinstance(item, str) or not item.strip() for item in items):
                 msg = f"Model '{self.name}' declares voices={voices!r}, which must be a non-empty list of voice names"
                 raise ValueError(msg)
+        self._refuse_unknown_audio_format_keys()
         return self
+
+    def _refuse_unknown_audio_format_keys(self) -> None:
+        """Refuse a format a transcription model's `inputs` or a speech model's `outputs` spells otherwise than the runtime.
+
+        The format checks compare a recording or a step's `output_format` with the keys a spec declares, so an entry spelled
+        another way (`mp4` for `m4a`, `opus` for `ogg`) would be dropped without a word, and the format it meant refused.
+        """
+        declared: list[str]
+        field_name: str
+        allowed: frozenset[str]
+        match self.model_type:
+            case ModelType.TRANSCRIPTION:
+                declared, field_name, allowed = self.inputs, "inputs", AUDIO_FORMAT_KEYS | {_AUDIO_KIND_KEY}
+            case ModelType.SPEECH_GEN:
+                declared, field_name, allowed = self.outputs, "outputs", _SPEECH_OUTPUT_FORMATS | {_AUDIO_KIND_KEY}
+            case ModelType.LLM | ModelType.TEXT_EXTRACTOR | ModelType.IMG_GEN | ModelType.SEARCH | ModelType.DOC_GEN | ModelType.JUDGMENT:
+                return
+        unknown = [entry for entry in declared if entry not in allowed]
+        if unknown:
+            msg = (
+                f"Model '{self.name}' declares {field_name}={declared!r}, whose {unknown!r} is not a format key this runtime reads: "
+                f"the keys are {sorted(allowed)}"
+            )
+            raise ValueError(msg)
 
     @property
     def reasoning_levels(self) -> tuple[str, ...] | None:

@@ -155,6 +155,21 @@ class TestAudioCapabilityChecks:
                 valued_constraints={ValuedConstraint.MAX_AUDIO_DURATION_SECONDS: max_duration},
             )
 
+    @pytest.mark.parametrize(
+        ("model_type", "inputs", "outputs", "unknown"),
+        [
+            (ModelType.TRANSCRIPTION, ["audio", "mp3", "mp4"], ["transcript"], "mp4"),
+            (ModelType.TRANSCRIPTION, ["audio", "opus"], ["transcript"], "opus"),
+            (ModelType.SPEECH_GEN, ["text"], ["audio", "opus"], "opus"),
+        ],
+        ids=["transcription-mp4", "transcription-opus", "speech-opus"],
+    )
+    def test_a_format_spelled_otherwise_than_the_runtime_is_refused(
+        self, model_type: ModelType, inputs: list[str], outputs: list[str], unknown: str
+    ) -> None:
+        with pytest.raises(ValueError, match=f"'{unknown}'"):
+            _spec(model_type=model_type, inputs=inputs, outputs=outputs, valued_constraints={})
+
     def test_a_recording_whose_format_and_length_are_unknown_reaches_the_model(self) -> None:
         recording = AudioContent(url="pipelex-storage://scope/a")
         check_recording_for_model(audio=recording, input_name="call", inference_model=_transcription_model())
