@@ -21,6 +21,7 @@ from pipelex.cogt.exceptions import SpeechGenModelMissingError
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.models.model_deck import resolve_deck_choice
+from pipelex.cogt.models.model_reference import ensure_model_reference
 from pipelex.cogt.speech_gen.speech_gen_job import SpeechGenJobParams
 from pipelex.cogt.speech_gen.speech_gen_models import SpeechOutputFormat
 from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenModelChoice, SpeechGenSetting
@@ -29,7 +30,7 @@ from pipelex.core.concepts.concept import Concept
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.kernel.audio_conversion_ops import can_convert_audio, delivered_speech, speech_generation_format
-from pipelex.kernel.exceptions import AudioModelCapabilityError, SpeechTextEmptyError, SpeechTextTooLongError
+from pipelex.kernel.exceptions import AudioModelCapabilityError, SpeechGenDeckVoiceError, SpeechTextEmptyError, SpeechTextTooLongError
 from pipelex.kernel.memory_ops import store_result
 from pipelex.kernel.speech_gen_results import SpeechGenStepResult
 from pipelex.runtime_hub import get_content_generator, get_model_deck
@@ -62,8 +63,12 @@ def speech_gen_setting_of_choice(*, speech_gen_choice: SpeechGenModelChoice | No
 
 
 def served_speech_gen_model(*, model_handle: str) -> InferenceModelSpec | None:
-    """The spec of the speech generation model a handle resolves to on this boot, `None` when no backend serves one."""
-    return get_model_deck().get_served_inference_model(model_handle=model_handle, model_type=ModelType.SPEECH_GEN)
+    """The spec of the speech generation model a handle resolves to on this boot, `None` when no backend serves one.
+
+    The lookup is the quiet one: a pipe's load-time check calls it, and must neither log a waterfall's fallback as if a run
+    had taken it nor use up the one-time notice the first run that falls back owes its log.
+    """
+    return get_model_deck().peek_inference_model(model_handle=model_handle, model_type=ModelType.SPEECH_GEN)
 
 
 def resolve_speech_gen_setting(
@@ -104,6 +109,30 @@ def build_speech_gen_job_params(
         speed=speed if speed is not None else speech_gen_setting.speed,
         output_format=output_format,
     )
+
+
+def check_deck_speech_voice(*, speech_gen_choice: SpeechGenModelChoice | None, speech_gen_setting: SpeechGenSetting, step_voice: str | None) -> None:
+    """Refuse a voice the deck chose that its model does not speak with, as the deck's fault rather than the method's.
+
+    The voice is the deck's when the step sets none and its model choice is a reference into the deck, a preset or the
+    deck's default; a setting the method writes inline carries the method's own voice, which
+    `check_speech_gen_capabilities` refuses as `model.capability_unsupported`. Read only when this boot serves the model
+    and its spec lists its voices, like every capability check here.
+
+    Raises:
+        SpeechGenDeckVoiceError: The deck pairs its model with a voice the model does not speak with, `config.invalid`.
+    """
+    if step_voice is not None or isinstance(speech_gen_choice, SpeechGenSetting) or (voice := speech_gen_setting.voice) is None:
+        return
+    inference_model = served_speech_gen_model(model_handle=speech_gen_setting.model)
+    if inference_model is None or (voices := inference_model.speech_voices) is None or voice in voices:
+        return
+    if speech_gen_choice:
+        deck_setting = f"speech_gen.presets.{ensure_model_reference(speech_gen_choice).name}.voice"
+    else:
+        # The deck's default is itself a reference into the deck, so the voice is that of the preset it names.
+        deck_setting = "speech_gen.choice_default"
+    raise SpeechGenDeckVoiceError(deck_setting=deck_setting, model_handle=inference_model.name, voice=voice, voices=voices)
 
 
 def check_speech_gen_capabilities(

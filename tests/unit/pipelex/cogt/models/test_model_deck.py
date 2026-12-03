@@ -1,4 +1,5 @@
 import pytest
+from pytest_mock import MockerFixture
 
 from pipelex.cogt.config_cogt import ModelDeckConfig
 from pipelex.cogt.exceptions import ModelChoiceNotFoundError, ModelWaterfallError
@@ -146,14 +147,30 @@ class TestModelDeckGetOptionalInferenceModel:
             is_model_fallback_enabled=True,
         )
 
-        assert model_deck.get_served_inference_model(model_handle="dummy-model-handle", model_type=ModelType.LLM) is None
-        assert model_deck.get_served_inference_model(model_handle="nonexistent-1", model_type=ModelType.LLM) is None
+        assert model_deck.peek_inference_model(model_handle="dummy-model-handle", model_type=ModelType.LLM) is None
+        assert model_deck.peek_inference_model(model_handle="nonexistent-1", model_type=ModelType.LLM) is None
+
+    def test_the_served_model_lookup_leaves_the_fallback_notice_to_the_run(self, mocker: MockerFixture):
+        served_spec = self._create_test_model_spec("served-model")
+        model_deck = self._create_test_model_deck(
+            inference_models=[served_spec],
+            llm_waterfalls={"best-waterfall": ["absent-model", "served-model"]},
+            is_model_fallback_enabled=True,
+        )
+        log_info = mocker.patch("pipelex.cogt.models.model_deck.log.info")
+
+        assert model_deck.peek_inference_model(model_handle="~best-waterfall", model_type=ModelType.LLM) == served_spec
+        log_info.assert_not_called()
+
+        assert model_deck.get_resolved_model_handle(model_handle="~best-waterfall", model_type=ModelType.LLM) == "served-model"
+        log_info.assert_called_once()
+        assert log_info.call_args.args[0] == "A fallback model replaces a waterfall's first model, which the deck lacks"
 
     def test_the_served_model_and_the_resolved_handle_follow_an_alias(self):
         model_spec = self._create_test_model_spec("gpt-4")
         model_deck = self._create_test_model_deck(inference_models=[model_spec], llm_aliases={"best-gpt": "gpt-4"})
 
-        assert model_deck.get_served_inference_model(model_handle="@best-gpt", model_type=ModelType.LLM) == model_spec
+        assert model_deck.peek_inference_model(model_handle="@best-gpt", model_type=ModelType.LLM) == model_spec
         assert model_deck.get_resolved_model_handle(model_handle="@best-gpt", model_type=ModelType.LLM) == "gpt-4"
 
     def test_recursive_alias_resolution_success(self):

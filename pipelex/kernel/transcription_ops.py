@@ -60,8 +60,12 @@ def transcription_setting_of_choice(
 
 
 def served_transcription_model(*, model_handle: str) -> InferenceModelSpec | None:
-    """The spec of the transcription model a handle resolves to on this boot, `None` when no backend serves one."""
-    return get_model_deck().get_served_inference_model(model_handle=model_handle, model_type=ModelType.TRANSCRIPTION)
+    """The spec of the transcription model a handle resolves to on this boot, `None` when no backend serves one.
+
+    The lookup is the quiet one: a pipe's load-time check calls it, and must neither log a waterfall's fallback as if a run
+    had taken it nor use up the one-time notice the first run that falls back owes its log.
+    """
+    return get_model_deck().peek_inference_model(model_handle=model_handle, model_type=ModelType.TRANSCRIPTION)
 
 
 def resolve_transcription_setting(

@@ -16,6 +16,7 @@ from pipelex.interpreter_hub import get_concept_library, get_native_concept
 from pipelex.kernel.audio_conversion_ops import can_convert_audio
 from pipelex.kernel.speech_gen_ops import (
     build_speech_gen_job_params,
+    check_deck_speech_voice,
     check_speech_gen_capabilities,
     resolve_speech_gen_setting,
     run_speech_gen,
@@ -90,6 +91,7 @@ class PipeSpeechGen(PipeOperator[PipeSpeechGenOutput]):
         """
         with self.locating_model_choice(field_name="model"):
             speech_gen_setting = speech_gen_setting_of_choice(speech_gen_choice=self.speech_gen_choice, pipe_code=self.code)
+        check_deck_speech_voice(speech_gen_choice=self.speech_gen_choice, speech_gen_setting=speech_gen_setting, step_voice=self.voice)
         if inference_model := served_speech_gen_model(model_handle=speech_gen_setting.model):
             job_params = build_speech_gen_job_params(
                 speech_gen_setting=speech_gen_setting, voice=self.voice, speed=self.speed, output_format=self.output_format
@@ -135,6 +137,7 @@ class PipeSpeechGen(PipeOperator[PipeSpeechGenOutput]):
         speech_gen_setting = resolve_speech_gen_setting(
             speech_gen_choice=self.speech_gen_choice, pipe_code=self.code, is_dry=pipe_run_params.run_mode.is_dry
         )
+        check_deck_speech_voice(speech_gen_choice=self.speech_gen_choice, speech_gen_setting=speech_gen_setting, step_voice=self.voice)
         job_params = build_speech_gen_job_params(
             speech_gen_setting=speech_gen_setting, voice=self.voice, speed=self.speed, output_format=self.output_format
         )

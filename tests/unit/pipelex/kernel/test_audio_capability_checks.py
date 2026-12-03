@@ -2,12 +2,14 @@ from typing import Any
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
+from pytest_mock import MockerFixture
 
 from pipelex.base_exceptions import PipelexError
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.constraints import ValuedConstraint
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.model_backends.model_type import ModelType
+from pipelex.cogt.models.model_reference import parse_model_reference
 from pipelex.cogt.speech_gen.speech_gen_job import SpeechGenJobParams
 from pipelex.cogt.speech_gen.speech_gen_models import SpeechOutputFormat
 from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenSetting
@@ -15,14 +17,21 @@ from pipelex.cogt.transcription.transcription_job import TranscriptionJobParams
 from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.errors.problem import ProblemView
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.kernel.exceptions import (
     AudioModelCapabilityError,
     RecordingFormatUnsupportedError,
     RecordingTooLongError,
+    SpeechGenDeckVoiceError,
     SpeechTextEmptyError,
     SpeechTextTooLongError,
 )
-from pipelex.kernel.speech_gen_ops import build_speech_gen_job_params, check_speech_gen_capabilities, check_speech_text
+from pipelex.kernel.speech_gen_ops import (
+    build_speech_gen_job_params,
+    check_deck_speech_voice,
+    check_speech_gen_capabilities,
+    check_speech_text,
+)
 from pipelex.kernel.transcription_ops import check_recording_for_model, check_transcription_capabilities, recording_format
 
 
@@ -200,6 +209,43 @@ class TestAudioCapabilityChecks:
             "model": "stub-audio-model",
             "capability": capability,
         }
+
+    @pytest.mark.parametrize(
+        ("speech_gen_choice", "setting"),
+        [
+            (parse_model_reference("$speech-narration-fr"), "speech_gen.presets.speech-narration-fr.voice"),
+            (None, "speech_gen.choice_default"),
+        ],
+        ids=["preset", "deck-default"],
+    )
+    def test_a_deck_voice_its_model_does_not_speak_is_the_deck_s_fault(self, mocker: MockerFixture, speech_gen_choice: Any, setting: str) -> None:
+        mocker.patch("pipelex.kernel.speech_gen_ops.served_speech_gen_model", return_value=_speech_model(voices=["en-US-AvaNeural"]))
+        with pytest.raises(SpeechGenDeckVoiceError) as raised:
+            check_deck_speech_voice(
+                speech_gen_choice=speech_gen_choice,
+                speech_gen_setting=SpeechGenSetting(model="speech-neural", voice="fr-FR-DeniseNeural"),
+                step_voice=None,
+            )
+        assert raised.value.to_problem(view=ProblemView.CALLER).code == PipelexErrorCode.CONFIG_INVALID
+        assert raised.value.setting == setting
+
+    @pytest.mark.parametrize(
+        ("speech_gen_choice", "step_voice"),
+        [
+            (parse_model_reference("$speech-narration-fr"), "en-US-AvaNeural"),
+            (SpeechGenSetting(model="speech-neural", voice="fr-FR-DeniseNeural"), None),
+        ],
+        ids=["the-step-s-own-voice", "an-inline-setting"],
+    )
+    def test_a_voice_the_method_chose_is_left_to_the_capability_check(
+        self, mocker: MockerFixture, speech_gen_choice: Any, step_voice: str | None
+    ) -> None:
+        mocker.patch("pipelex.kernel.speech_gen_ops.served_speech_gen_model", return_value=_speech_model(voices=["en-US-AvaNeural"]))
+        check_deck_speech_voice(
+            speech_gen_choice=speech_gen_choice,
+            speech_gen_setting=SpeechGenSetting(model="speech-neural", voice="fr-FR-DeniseNeural"),
+            step_voice=step_voice,
+        )
 
     def test_a_voice_is_unchecked_when_the_model_lists_none(self) -> None:
         check_speech_gen_capabilities(

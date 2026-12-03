@@ -4,8 +4,9 @@ from typing import Any
 from mthds.protocol.problem.registry import CoreCode
 from typing_extensions import override
 
-from pipelex.base_exceptions import PipelexError
+from pipelex.base_exceptions import PipelexConfigError, PipelexError
 from pipelex.errors.error_code_declaration import ErrorCodeSet
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 
 
 class PromptContentError(PipelexError):
@@ -76,6 +77,27 @@ class AudioModelCapabilityError(PipelexError):
     @override
     def problem_params(self) -> dict[str, Any]:
         return {"model": self.model_handle, "capability": self.capability}
+
+
+class SpeechGenDeckVoiceError(PipelexConfigError):
+    """A voice the model deck chose for a speech generation, which the model the deck pairs it with does not speak.
+
+    ``pipelex.config.invalid``, the deployment's to fix: a preset, or the deck's default, combines a model with a voice,
+    and a step that sets no voice of its own speaks with the deck's. The method can change nothing about that pairing,
+    so the refusal names the deck's setting rather than the step. Raised when the method loads, for a model this
+    runtime serves, and again before the model is called.
+    """
+
+    error_code = PipelexErrorCode.CONFIG_INVALID
+
+    def __init__(self, *, deck_setting: str, model_handle: str, voice: str, voices: tuple[str, ...]):
+        self.model_handle = model_handle
+        self.voice = voice
+        message = (
+            f"The model deck's setting {deck_setting} chooses the voice '{voice}', which its model '{model_handle}' does not speak with: "
+            f"it speaks with {', '.join(voices)}."
+        )
+        super().__init__(message, surface="inference", setting=deck_setting)
 
 
 class RecordingFormatUnsupportedError(PipelexError):
