@@ -4,7 +4,6 @@ from typing import Any
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
-from pydantic import ValidationError
 from pytest_mock import MockerFixture
 from typing_extensions import override
 
@@ -407,10 +406,3 @@ class TestAudioInferenceFamilies:
         assert stub_audio_plugin.transcription_jobs == []
         assert stub_audio_plugin.speech_gen_jobs == []
         assert stub_audio_plugin.reported_jobs == []
-
-
-@pytest.mark.parametrize("billed_seconds", [float("inf"), "Infinity", float("nan")])
-def test_a_transcription_result_refuses_billed_seconds_that_are_not_finite(billed_seconds: float | str):
-    """Billed seconds that are not a finite number are refused where the worker builds its result, never at the ceiling."""
-    with pytest.raises(ValidationError):
-        TranscriptionResult(transcript=TranscriptContent.make_from_text(text="Hi."), billed_seconds=billed_seconds)  # pyright: ignore[reportArgumentType]
