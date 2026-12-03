@@ -57,9 +57,10 @@ class TestAudioConversionTarget:
             (ModelType.TRANSCRIPTION, ["audio", "ogg"], ["transcript"], "aac", "must be one of ogg, mp3, wav, flac"),
             (ModelType.TRANSCRIPTION, ["audio", "ogg"], ["transcript"], 3, "must be one of"),
             (ModelType.TRANSCRIPTION, ["audio", "ogg"], ["transcript"], "mp3", "a format its inputs ['ogg'] do not list"),
+            (ModelType.TRANSCRIPTION, ["audio"], ["transcript"], "ogg", "a format its inputs [] do not list"),
             (ModelType.SPEECH_GEN, ["text"], ["audio", "mp3"], "mp3", "only a transcription model reads"),
         ],
-        ids=["unknown-format", "not-a-string", "unread-format", "not-transcription"],
+        ids=["unknown-format", "not-a-string", "unread-format", "no-formats-listed", "not-transcription"],
     )
     def test_a_conversion_target_the_model_cannot_use_is_refused(
         self, model_type: ModelType, inputs: list[str], outputs: list[str], conversion_target: Any, message: str

@@ -131,8 +131,9 @@ class InferenceModelSpec(ConfigModel):
             raise ValueError(msg)
         match self.model_type:
             case ModelType.TRANSCRIPTION:
+                # A model listing no audio format at all reads no converted recording either, so any target is refused.
                 readable_formats = self.readable_audio_formats
-                if readable_formats and declared not in readable_formats:
+                if declared not in readable_formats:
                     msg = f"Model '{self.name}' declares conversion_target={declared!r}, a format its inputs {sorted(readable_formats)} do not list"
                     raise ValueError(msg)
             case (
