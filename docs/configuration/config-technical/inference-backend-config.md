@@ -622,11 +622,12 @@ A transcription or speech model states what it can do in its spec, and `PipeTran
 
 | Family | Key | What it states |
 | ------ | --- | -------------- |
-| transcription | `inputs` | The recording formats the model reads, among `wav`, `mp3`, `flac`, `ogg`, `m4a`, `aac`, `aiff`, `caf`, `webm`, `mka`, `wma`, `3gp`, `3g2` and `amr`, beside the kind `audio`; a recording in another format is refused with `input.file_type_unsupported`, and a spec spelling a format otherwise, such as `mp4` or `opus`, fails to load |
+| transcription | `inputs` | The recording formats the model reads, among `wav`, `mp3`, `flac`, `ogg`, `m4a`, `aac`, `aiff`, `caf`, `webm`, `mka`, `wma`, `3gp`, `3g2` and `amr`, beside the kind `audio`; a recording in another format is refused with `input.file_type_unsupported`, unless the runtime has an audio converter, which converts it, and a spec spelling a format otherwise, such as `mp4` or `opus`, fails to load |
 | transcription | `outputs` | `speakers` when the model names the speaker of each segment; a step asking for `speakers` from a model that does not is refused |
-| transcription | `max_audio_duration_seconds` (valued constraint) | The longest recording the model takes, in seconds; a longer one is refused with `input.too_large`, when the recording states its length |
+| transcription | `max_audio_duration_seconds` (valued constraint) | The longest recording the model takes, in seconds; a longer one is refused with `input.too_large`, when the recording states its length or, with an audio converter, once the converter has measured it |
+| transcription | `conversion_target` (valued constraint) | The format a recording the model cannot read is converted into when the runtime has an audio converter, one of `ogg`, `mp3`, `wav` and `flac`, which must be among the formats the model reads; left out, Ogg Opus when the model reads `ogg`, else the first of MP3, FLAC and WAV it reads (see [Audio Conversion](../../features/audio-conversion.md)) |
 | transcription | `max_vocabulary_entries` (valued constraint) | The most vocabulary entries the model takes, `0` when it takes none |
-| speech generation | `outputs` | The file formats the model writes, among `mp3`, `wav` and `ogg_opus`, beside the kind `audio`; a spec spelling a format otherwise fails to load |
+| speech generation | `outputs` | The file formats the model writes, among `mp3`, `wav` and `ogg_opus`, beside the kind `audio`; a step asking for another is refused, unless the runtime has an audio converter, which converts the model's speech into it; a spec spelling a format otherwise fails to load |
 | speech generation | `max_characters` (valued constraint) | The longest text the model speaks in one request, in characters; a longer rendered text is refused with `pipe.prompt_too_long` |
 | speech generation | `voices` (valued constraint) | The voices the model speaks with; a step or preset naming another is refused |
 

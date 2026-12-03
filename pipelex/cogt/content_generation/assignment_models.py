@@ -25,6 +25,8 @@ from pipelex.cogt.transcription.transcription_setting import TranscriptionSettin
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.stored_value_content import generation_schema
 from pipelex.system.job_metadata import JobMetadata
+from pipelex.tools.audio_conversion.audio_converter_protocol import AudioTarget
+from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.tabular.table_selector import TableSelector
 from pipelex.tools.templating.templating_style import TemplatingStyle
@@ -197,6 +199,28 @@ class DocumentConversionAssignment(BaseModel):
     def referenced_uris(self) -> list[UriReference]:
         """The URL the leaf reads for this assignment: the Office file it converts, or whose kept PDF it looks up."""
         return [UriReference(uri=self.source_uri, position="the document to convert to PDF")]
+
+
+class AudioConversionAssignment(BaseModel):
+    """Serializable unit for the recording a step reads or delivers in place of the one it has: converted, or measured.
+
+    ``source_format`` is the recording's format key as the step established it, None when unknown; ``target`` what it
+    is converted into, or None when the step only needs its length measured; ``purpose`` whether the conversion feeds
+    a model, kept beside its source and reused, or is the speech a step delivers, stored as its output; ``input_name``
+    the recording's input, which a refusal names.
+    """
+
+    job_metadata: JobMetadata
+    cogt_run_params: CogtRunParams
+    audio: AudioContent
+    source_format: str | None = None
+    target: AudioTarget | None = None
+    purpose: AudioConversionPurpose = Field(strict=False)
+    input_name: str | None = None
+
+    def referenced_uris(self) -> list[UriReference]:
+        """The URL the leaf reads for this assignment: the recording it converts or measures."""
+        return [UriReference(uri=self.audio.url, position="the recording to convert", input_name=self.input_name)]
 
 
 class TableReadAssignment(BaseModel):

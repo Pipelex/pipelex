@@ -4,6 +4,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from pipelex.tools.audio_conversion.audio_converter_protocol import AudioTargetFormat
+
 
 class SpeechOutputFormat(StrEnum):
     """The audio file formats the MTHDS standard lets a `PipeSpeechGen` ask for, its `output_format` values."""
@@ -22,6 +24,17 @@ class SpeechOutputFormat(StrEnum):
                 return "audio/wav"
             case SpeechOutputFormat.OGG_OPUS:
                 return "audio/ogg"
+
+    @property
+    def audio_target_format(self) -> AudioTargetFormat:
+        """The converter's format a file of this format is written in, when speech is converted into it."""
+        match self:
+            case SpeechOutputFormat.MP3:
+                return AudioTargetFormat.MP3
+            case SpeechOutputFormat.WAV:
+                return AudioTargetFormat.WAV
+            case SpeechOutputFormat.OGG_OPUS:
+                return AudioTargetFormat.OGG
 
 
 class GeneratedSpeech(BaseModel):

@@ -41,6 +41,7 @@ There is deliberately **no** `pipelex.hub`. It was deleted rather than kept as a
 | system registries | `get_class_registry` |
 | storage | `get_storage_provider` |
 | document conversion | `get_optional_document_converter` |
+| audio conversion | `get_optional_audio_converter` |
 | method files | `get_method_file_store`, `get_template_file_stage` |
 | memory transport | `get_memory_transport` |
 | telemetry | `get_telemetry_manager`, `get_otel_tracer` |

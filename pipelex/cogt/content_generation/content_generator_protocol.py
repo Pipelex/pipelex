@@ -2,7 +2,13 @@ from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
 from typing import Any, ParamSpec, Protocol, TypeVar
 
-from pipelex.cogt.content_generation.assignment_models import JudgmentAssignment, SearchAssignment, SpeechGenAssignment, TranscriptionAssignment
+from pipelex.cogt.content_generation.assignment_models import (
+    AudioConversionAssignment,
+    JudgmentAssignment,
+    SearchAssignment,
+    SpeechGenAssignment,
+    TranscriptionAssignment,
+)
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.content_generation.exceptions import AudioGeneratorMisconfiguredError
 from pipelex.cogt.doc_gen.doc_gen_setting import DocGenSetting
@@ -22,6 +28,8 @@ from pipelex.core.stuffs.page_content import PageContent
 from pipelex.core.stuffs.search_result_content import SearchResultContent
 from pipelex.core.stuffs.transcript_content import TranscriptContent
 from pipelex.system.job_metadata import JobMetadata
+from pipelex.tools.audio_conversion.exceptions import AudioConverterMisconfiguredError
+from pipelex.tools.audio_conversion.readable_audio import ReadableAudio
 from pipelex.tools.document_conversion.exceptions import DocumentConverterMisconfiguredError
 from pipelex.tools.document_conversion.readable_pdf import ReadablePdf
 from pipelex.tools.jinja2.template_category import TemplateCategory
@@ -313,3 +321,24 @@ class ContentGeneratorProtocol(Protocol):
             "update the plugin providing the orchestrator, or run on an orchestrator whose content generator speaks."
         )
         raise AudioGeneratorMisconfiguredError(msg)
+
+    def make_readable_audio(
+        self,
+        conversion_assignment: AudioConversionAssignment,  # ruff: ignore[unused-method-argument] - the default refuses whatever it is given
+    ) -> Coroutine[Any, Any, ReadableAudio]:
+        """The recording a step reads or delivers in place of the one it has: converted, found kept, or its length measured.
+
+        A leaf operation, since it reads and writes storage and calls the audio converter: a host runtime's content
+        generator dispatches it as it dispatches every other leaf, and gets back the recording's URI, never its bytes. This
+        body is what a content generator gets that does not implement it, a host runtime's included until it does: the
+        step asked for a conversion its orchestrator cannot run, a fault of the deployment, which configured an audio
+        converter its orchestrator cannot reach.
+
+        Raises:
+            AudioConverterMisconfiguredError: This content generator does not convert audio.
+        """
+        msg = (
+            f"The content generator '{type(self).__name__}' cannot convert or measure a recording, and an audio converter is configured: "
+            "unset [runtime.audio_conversion] backend, or run on an orchestrator whose content generator converts audio."
+        )
+        raise AudioConverterMisconfiguredError(msg)

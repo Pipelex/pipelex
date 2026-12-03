@@ -1078,6 +1078,46 @@
       "required": true,
       "open_node": false
     },
+    "runtime.audio_conversion": {
+      "value_type": "table",
+      "required": true,
+      "open_node": false
+    },
+    "runtime.audio_conversion.backend": {
+      "value_type": "str",
+      "required": true,
+      "default": "none",
+      "open_node": false
+    },
+    "runtime.audio_conversion.ffmpeg": {
+      "value_type": "table",
+      "required": true,
+      "open_node": false
+    },
+    "runtime.audio_conversion.ffmpeg.binary": {
+      "value_type": "str",
+      "required": true,
+      "default": "ffmpeg",
+      "open_node": false
+    },
+    "runtime.audio_conversion.ffmpeg.timeout_seconds": {
+      "value_type": "float",
+      "required": true,
+      "default": 300,
+      "open_node": false,
+      "constraints": {
+        "gt": 0
+      }
+    },
+    "runtime.audio_conversion.max_source_bytes": {
+      "value_type": "int",
+      "required": true,
+      "default": 50000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
     "runtime.aws": {
       "value_type": "table",
       "required": true,

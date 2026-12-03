@@ -49,6 +49,7 @@ from pipelex.system.console_target import ConsoleTarget
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.registries.class_registry_access import get_class_registry as _get_active_class_registry
 from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
+from pipelex.tools.audio_conversion.audio_converter_protocol import AudioConverterProtocol
 from pipelex.tools.document_conversion.document_converter_protocol import DocumentConverterProtocol
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
 from pipelex.tools.misc.pretty import PrettyPrinter, PrettyPrintMode
@@ -116,6 +117,8 @@ class RuntimeHub:
         self._storage_provider: StorageProviderAbstract | None = None
         # The converter `[runtime.document_conversion]` names, None when it names none; set at every boot.
         self._document_converter: DocumentConverterProtocol | None = None
+        # The converter `[runtime.audio_conversion]` names, None when it names none; set at every boot.
+        self._audio_converter: AudioConverterProtocol | None = None
         # Where an activity reads a method file, by its tree's digest: the local store unless a plugin claims
         # HubSlot.METHOD_FILE_STORE for a host whose activities run apart from the process that listed the trees.
         self._method_file_store: MethodFileStoreProtocol = LOCAL_METHOD_FILES
@@ -285,6 +288,9 @@ class RuntimeHub:
     def set_document_converter(self, *, document_converter: DocumentConverterProtocol | None) -> None:
         self._document_converter = document_converter
 
+    def set_audio_converter(self, *, audio_converter: AudioConverterProtocol | None) -> None:
+        self._audio_converter = audio_converter
+
     def set_method_file_store(self, *, method_file_store: MethodFileStoreProtocol) -> None:
         self._method_file_store = method_file_store
 
@@ -409,6 +415,9 @@ class RuntimeHub:
 
     def get_optional_document_converter(self) -> DocumentConverterProtocol | None:
         return self._document_converter
+
+    def get_optional_audio_converter(self) -> AudioConverterProtocol | None:
+        return self._audio_converter
 
     def get_method_file_store(self) -> MethodFileStoreProtocol:
         return self._method_file_store
@@ -540,6 +549,11 @@ def get_storage_provider() -> StorageProviderAbstract:
 def get_optional_document_converter() -> DocumentConverterProtocol | None:
     """The converter that makes the PDF of an Office file a step reads, None when `[runtime.document_conversion]` names none."""
     return get_runtime_hub().get_optional_document_converter()
+
+
+def get_optional_audio_converter() -> AudioConverterProtocol | None:
+    """The converter that converts a recording a model cannot read or write, None when `[runtime.audio_conversion]` names none."""
+    return get_runtime_hub().get_optional_audio_converter()
 
 
 def get_method_file_store() -> MethodFileStoreProtocol:

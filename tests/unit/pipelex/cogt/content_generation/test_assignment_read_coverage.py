@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from pipelex.cogt.content_generation import assignment_models
 from pipelex.cogt.content_generation.assignment_models import (
+    AudioConversionAssignment,
     DocumentConversionAssignment,
     ExtractAssignment,
     ImgGenAssignment,
@@ -54,6 +55,8 @@ from pipelex.core.method_trees.tree_bundle import MethodFileRef
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.tools.audio_conversion.audio_converter_protocol import AudioTarget, AudioTargetFormat
+from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose
 from pipelex.tools.uri.uri_read_scope import UriReference
 
 URL_FIELD_NAME = re.compile(r"(^|_)(uri|url)$")
@@ -81,6 +84,8 @@ URL_FIELD_INVENTORY: dict[type[BaseModel], set[str]] = {
     # so its sample below declares the recording's own URL alone.
     TranscriptionAssignment: {"audio.url", "audio.public_url"},
     SpeechGenAssignment: set(),
+    # As for a transcription, the recording's public URL is never read: the leaf reads the recording's own URL.
+    AudioConversionAssignment: {"audio.url", "audio.public_url"},
 }
 
 
@@ -254,6 +259,18 @@ URL_BEARING_SAMPLES: dict[type[BaseModel], tuple[_DeclaresReads, set[str]]] = {
             transcription_setting=TranscriptionSetting(model="h"),
         ),
         {"pipelex-storage://s/meeting.m4a"},
+    ),
+    AudioConversionAssignment: (
+        AudioConversionAssignment(
+            job_metadata=_job_metadata(),
+            cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
+            audio=AudioContent(url="pipelex-storage://s/memo.m4a", public_url="https://example.com/signed/memo.m4a"),
+            source_format="m4a",
+            target=AudioTarget.for_transcription(target_format=AudioTargetFormat.OGG),
+            purpose=AudioConversionPurpose.MODEL_INPUT,
+            input_name="memo",
+        ),
+        {"pipelex-storage://s/memo.m4a"},
     ),
 }
 

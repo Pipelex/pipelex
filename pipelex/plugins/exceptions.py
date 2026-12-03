@@ -170,6 +170,37 @@ class DuplicateStorageProviderError(PluginError):
         super().__init__(message)
 
 
+class DuplicateAudioConverterError(PluginError):
+    """Two plugins registered an audio converter for the same backend name."""
+
+    error_code = PipelexErrorCode.PLUGIN_CONFLICT
+
+    def __init__(self, *, method: str, first_plugin: str, second_plugin: str):
+        self.method = method
+        self.first_plugin = first_plugin
+        self.second_plugin = second_plugin
+        message = (
+            f"Audio converter for backend '{method}' is registered by both plugin "
+            f"'{first_plugin}' and plugin '{second_plugin}'. Each backend must have a single converter."
+        )
+        super().__init__(message)
+
+
+class ReservedAudioConverterMethodError(PluginError):
+    """A plugin registered an audio converter under a backend name the runtime gives its own meaning, `none` or `ffmpeg`."""
+
+    error_code = PipelexErrorCode.PLUGIN_BROKEN
+
+    def __init__(self, *, method: str, plugin: str):
+        self.method = method
+        self.plugin = plugin
+        message = (
+            f"Plugin '{plugin}' registers an audio converter under the backend name '{method}', which the runtime reserves "
+            "for its own: register it under a name of its own."
+        )
+        super().__init__(message)
+
+
 class DuplicateSecretsProviderError(PluginError):
     """Two plugins registered a secrets provider for the same method."""
 

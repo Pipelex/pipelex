@@ -185,6 +185,33 @@ class GeneratedContentFactory:
             source_text=source_text,
         )
 
+    async def make_converted_speech_content(
+        self,
+        *,
+        storage_scope: str,
+        data: bytes,
+        mime_type: str,
+        duration_seconds: float,
+        speech: AudioContent,
+    ) -> AudioContent:
+        """Store speech converted into the format its step asks for, and return the `Audio` the step delivers.
+
+        Stored as the model's own speech is, keyed by the converted bytes' hash under the run's generated prefix, so it is
+        one of the run's files; the `Audio` keeps the speech's title and the text it speaks.
+        """
+        sha256_hex = hashlib.sha256(data).hexdigest()
+        storage_key = self._build_storage_key(storage_scope=storage_scope, sha256_hex=sha256_hex, mime_type=mime_type)
+        url = await self.storage_provider.store(data=data, key=storage_key, content_type=mime_type, checksum_sha256_hex=sha256_hex)
+        public_url = await self.storage_provider.public_url(uri=url)
+        return AudioContent(
+            url=url,
+            public_url=public_url,
+            mime_type=mime_type,
+            title=speech.title,
+            duration_seconds=duration_seconds,
+            source_text=speech.source_text,
+        )
+
     async def make_image_content(
         self,
         storage_scope: str,

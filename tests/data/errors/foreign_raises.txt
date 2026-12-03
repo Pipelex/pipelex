@@ -253,3 +253,6 @@ pipelex/core/concepts/choice_options.py | parse_outcome | ValueError | validator
 pipelex/core/concepts/choice_options.py | parse_outcome | ValueError | validator
 pipelex/core/concepts/contract_fact_projection.py | constrained_annotation.enforce | ValueError | validator
 pipelex/core/concepts/contract_fact_projection.py | constrained_annotation.enforce_asserted | ValueError | validator
+pipelex/cogt/model_backends/model_spec.py | InferenceModelSpec._refuse_unreadable_conversion_target | ValueError | validator
+pipelex/cogt/model_backends/model_spec.py | InferenceModelSpec._refuse_unreadable_conversion_target | ValueError | validator
+pipelex/cogt/model_backends/model_spec.py | InferenceModelSpec._refuse_unreadable_conversion_target | ValueError | validator

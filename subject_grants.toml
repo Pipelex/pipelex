@@ -1056,6 +1056,10 @@ rationale = "Factory from source: builds the result from the output_class; singl
 param = "judgment_assignment"
 rationale = "Worker verb-object: processes the judgment_assignment; single operand, mirroring make_search_sourced_answer."
 
+["pipelex/cogt/content_generation/content_generator_protocol.py::ContentGeneratorProtocol.make_readable_audio"]
+param = "conversion_assignment"
+rationale = "Worker verb-object: converts or measures the conversion_assignment; single operand, mirroring make_transcript."
+
 ["pipelex/cogt/content_generation/content_generator_protocol.py::ContentGeneratorProtocol.make_search_sourced_answer"]
 param = "search_assignment"
 rationale = "Factory from source: builds the result from the search_assignment; single operand."

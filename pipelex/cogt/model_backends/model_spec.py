@@ -13,6 +13,7 @@ from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.speech_gen.speech_gen_models import SpeechOutputFormat
 from pipelex.cogt.usage.cost_category import CostsByCategoryDict
 from pipelex.system.configuration.config_model import ConfigModel
+from pipelex.tools.audio_conversion.audio_converter_protocol import AUDIO_TARGET_PREFERENCE, AudioTarget, AudioTargetFormat
 from pipelex.tools.misc.audio_file_types import AUDIO_FORMAT_KEYS
 from pipelex.tools.misc.filetype_utils import IMAGE_FORMAT_KEY
 from pipelex.tools.typing.pydantic_utils import empty_dict_factory_of, empty_list_factory_of
@@ -117,7 +118,34 @@ class InferenceModelSpec(ConfigModel):
                 msg = f"Model '{self.name}' declares voices={voices!r}, which must be a non-empty list of voice names"
                 raise ValueError(msg)
         self._refuse_unknown_audio_format_keys()
+        self._refuse_unreadable_conversion_target()
         return self
+
+    def _refuse_unreadable_conversion_target(self) -> None:
+        """Refuse a `conversion_target` that is no format a converter writes, or that the transcription model does not read."""
+        declared: Any = self.valued_constraints.get(ValuedConstraint.CONVERSION_TARGET)
+        if declared is None:
+            return
+        if not isinstance(declared, str) or declared not in set(AudioTargetFormat):
+            msg = f"Model '{self.name}' declares conversion_target={declared!r}, which must be one of {', '.join(AudioTargetFormat)}"
+            raise ValueError(msg)
+        match self.model_type:
+            case ModelType.TRANSCRIPTION:
+                readable_formats = self.readable_audio_formats
+                if readable_formats and declared not in readable_formats:
+                    msg = f"Model '{self.name}' declares conversion_target={declared!r}, a format its inputs {sorted(readable_formats)} do not list"
+                    raise ValueError(msg)
+            case (
+                ModelType.LLM
+                | ModelType.TEXT_EXTRACTOR
+                | ModelType.IMG_GEN
+                | ModelType.SEARCH
+                | ModelType.DOC_GEN
+                | ModelType.JUDGMENT
+                | ModelType.SPEECH_GEN
+            ):
+                msg = f"Model '{self.name}' declares conversion_target, which only a transcription model reads"
+                raise ValueError(msg)
 
     def _refuse_unknown_audio_format_keys(self) -> None:
         """Refuse a format a transcription model's `inputs` or a speech model's `outputs` spells otherwise than the runtime.
@@ -168,6 +196,23 @@ class InferenceModelSpec(ConfigModel):
         Empty when the spec declares none, which says nothing of what the model reads: a recording is then not checked.
         """
         return frozenset(self.inputs) & AUDIO_FORMAT_KEYS
+
+    @property
+    def audio_conversion_target(self) -> AudioTarget | None:
+        """What a recording this transcription model cannot read is converted into, None when nothing it reads can be written.
+
+        The format is the spec's `conversion_target`; when it names none, Ogg Opus if the model reads `ogg`, the
+        transcription target every model reads (C3), else the first of MP3, FLAC and WAV it reads. A model whose spec
+        lists no audio format has nothing to convert into, since nothing about its recordings is checked either.
+        """
+        declared: str | None = self.valued_constraints.get(ValuedConstraint.CONVERSION_TARGET)
+        if declared is not None:
+            return AudioTarget.for_transcription(target_format=AudioTargetFormat(declared))
+        readable_formats = self.readable_audio_formats
+        for target_format in AUDIO_TARGET_PREFERENCE:
+            if target_format in readable_formats:
+                return AudioTarget.for_transcription(target_format=target_format)
+        return None
 
     @property
     def tells_speakers_apart(self) -> bool:

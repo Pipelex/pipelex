@@ -26,3 +26,6 @@ class ValuedConstraint(StrEnum):
     MAX_CHARACTERS = "max_characters"
     # The voices a speech generation model speaks in, by the keys a step names them with
     VOICES = "voices"
+    # The format a recording is converted into when a transcription model cannot read the one it is given, one of
+    # `ogg`, `mp3`, `wav` and `flac` the model reads; Ogg Opus when the model reads it and names none
+    CONVERSION_TARGET = "conversion_target"

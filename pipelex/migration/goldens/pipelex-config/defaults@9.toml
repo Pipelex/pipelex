@@ -51,6 +51,17 @@ budget_seconds = 120
 binary = "soffice"
 timeout_seconds = 120
 
+# Converting a recording a transcription model cannot read, or speech into a format its model cannot write, and
+# measuring a recording's length. "none" converts nothing; "ffmpeg" runs FFmpeg on this machine (for development, no
+# isolation); any other name is a converter a plugin registers, such as the hosted plane's converter service.
+[runtime.audio_conversion]
+backend = "none"
+max_source_bytes = 50_000_000
+
+[runtime.audio_conversion.ffmpeg]
+binary = "ffmpeg"
+timeout_seconds = 300
+
 # How large a spreadsheet a PipeStructure step or a table run input reads into records. An Excel workbook is refused
 # when its parts, decompressed, would hold more than max_workbook_uncompressed_bytes, and the table read, a workbook's
 # Table or a CSV file, when it spans more than max_table_cells cells, rows times columns: every row a Table declares

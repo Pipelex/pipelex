@@ -160,3 +160,4 @@ They convert `.docx`, `.xlsx` and `.pptx` test files and check each PDF's page c
 - [Storage Provider Plugins](../under-the-hood/storage-provider-plugins.md#object-metadata) - The object metadata a kept PDF carries
 - [Execution Graph Tracing](../under-the-hood/execution-graph-tracing.md#trace-events) - The `file_converted` trace event
 - [Editing a User's Workbook](../building-methods/editing-a-users-workbook.md) - Returning an edited copy of an Excel workbook a user supplies
+- [Audio Conversion](audio-conversion.md) - The same seam for recordings a model cannot read or write

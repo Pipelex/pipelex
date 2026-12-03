@@ -114,6 +114,7 @@ from pipelex.system.telemetry.telemetry_manager_abstract import (
 )
 from pipelex.system.telemetry.workflow_execution import workflow_execution_slot
 from pipelex.test_extras.registry_test_models import TestRegistryModels
+from pipelex.tools.audio_conversion.audio_converter_factory import make_optional_audio_converter_from_config
 from pipelex.tools.document_conversion.document_converter_factory import make_optional_document_converter_from_config
 from pipelex.tools.jinja2.jinja2_template_loader import TemplateLoader
 from pipelex.tools.jinja2.jinja2_template_registry import TemplateRegistry
@@ -629,6 +630,13 @@ If you need help, drop by our Discord: we're happy to assist: {URLs.discord}.
         # named but unusable fails the boot with runtime.misconfigured, not the first Office file a step reads.
         self.runtime_hub.set_document_converter(
             document_converter=make_optional_document_converter_from_config(config=get_config().runtime.document_conversion)
+        )
+        # The audio converter, off unless [runtime.audio_conversion] names a backend: the built-in ffmpeg, or one a plugin
+        # registered. Built here for the same reason, so a backend named but unusable fails the boot.
+        self.runtime_hub.set_audio_converter(
+            audio_converter=make_optional_audio_converter_from_config(
+                config=get_config().runtime.audio_conversion, plugin_factories=plugin_registrar.audio_converters
+            )
         )
 
         # Keyless boot forces every run to DRY — applied at runtime_hub.resolve_run_mode_for_boot,
