@@ -11,6 +11,8 @@ import pytest
 from kajson import kajson
 
 from pipelex.cli.agent_cli.commands.run._output_helpers import format_run_markdown
+from pipelex.core.stuffs.composite_content import CompositeContent
+from tests.unit.pipelex.core.stuffs.composite_content_cases import CompositeContentCases
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -142,6 +144,29 @@ class TestFormatRunMarkdown:
         markdown = format_run_markdown(result, with_memory=True)
         assert "## Result" in markdown
         assert "__class__" not in markdown
+
+    @pytest.mark.parametrize(
+        ("components"),
+        [case[1] for case in CompositeContentCases.COMPONENTS_WITH_MARKER_NAMES],
+        ids=[case[0] for case in CompositeContentCases.COMPONENTS_WITH_MARKER_NAMES],
+    )
+    @pytest.mark.parametrize("with_memory", [True, False], ids=["json_string", "compact_dict"])
+    def test_composite_with_components_named_like_kajson_keys_renders_every_component(self, components: dict[str, Any], with_memory: bool) -> None:
+        """A composite with a component named `__class__`, `__module__` or `__kajson_escaped__` renders each component under
+        its own name, from the kajson JSON string a local run carries and from the compact result parsed from it, with no
+        escape entry left.
+        """
+        composite = CompositeContent.model_validate(components)
+        rendered_json = composite.rendered_json()
+        result: dict[str, Any]
+        if with_memory:
+            result = {"main_stuff": {"json": rendered_json, "markdown": "", "html": ""}, "working_memory": {}}
+        else:
+            result = json.loads(rendered_json)
+        markdown = format_run_markdown(result, with_memory=with_memory)
+        json_block = markdown.split("```json\n", 1)[1].split("\n```", 1)[0]
+        assert json.loads(json_block) == composite.smart_dump()
+        assert '"__kajson_escaped__": [' not in markdown, "the escape entry must give its keys back"
 
     def test_compact_result_keeps_fields_colliding_with_envelope_keys(self) -> None:
         """In compact mode the result IS the concept JSON; a concept field whose name collides with

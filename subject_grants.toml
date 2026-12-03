@@ -6060,6 +6060,10 @@ rationale = "Parses/reads the path; single operand."
 param = "path"
 rationale = "Parses/reads the path; single operand."
 
+["pipelex/tools/misc/json_utils.py::plain_data_from_kajson_json"]
+param = "content"
+rationale = "Reads as a verb-object sentence over the one value parsed from kajson's JSON, and recurses on it."
+
 ["pipelex/tools/misc/json_utils.py::pure_json_str"]
 param = "data"
 rationale = "Transforms the data; single operand."

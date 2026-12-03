@@ -8,14 +8,14 @@ from typing import TYPE_CHECKING, Any, cast
 from kajson.exceptions import KajsonException
 from kajson.kajson import json_decode_date, json_decode_datetime, json_decode_time
 
-from pipelex.tools.misc.json_utils import clean_json_dumps
+from pipelex.tools.misc.json_utils import clean_json_dumps, plain_data_from_kajson_json
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
 # The only kajson class markers the renderer revives, each through kajson's own parser for that type, which reads
-# strings and numbers and never imports a module or calls a constructor the payload names. Every other marker stays
-# plain data, and `clean_json_dumps` drops its marker keys.
+# strings and numbers and never imports a module or calls a constructor the payload names. Every other object keeps its
+# fields as plain data, and `plain_data_from_kajson_json` takes its marker off.
 _REVIVED_MARKERS: dict[tuple[str, str], Callable[[dict[str, Any]], Any]] = {
     ("datetime", "datetime"): json_decode_datetime,
     ("datetime", "date"): json_decode_date,
@@ -85,16 +85,21 @@ def _render_json_payload_lines(result_payload: Any) -> list[str]:
     metadata for custom types), and a hosted run's ``json`` is whatever the server sent. The string is decoded with plain
     ``json.loads``, never ``kajson.loads``: kajson imports the module a ``__module__`` key names and calls the class a
     ``__class__`` key names, so a payload naming ``subprocess.Popen`` would start a process on this machine. Only the
-    date, datetime and time markers are revived, through kajson's parsers for them, so they render as ISO strings; every
-    other marker stays plain data whose marker keys ``clean_json_dumps`` drops. A string that does not decode is
-    rendered as-is.
+    date, datetime and time markers are revived, through kajson's parsers for them, so they render as ISO strings.
+
+    The decoded string, or the payload already parsed from kajson's JSON (the local compact result), then goes through
+    ``plain_data_from_kajson_json``: every other object keeps its fields without its class marker, and a dict's own
+    ``__class__``, ``__module__`` and ``__kajson_escaped__`` keys, which kajson writes in one ``__kajson_escaped__``
+    entry, come back as ordinary keys. No key is dropped by its name, so a content's own keys of those names are shown.
+    A string that does not decode is rendered as-is.
     """
     if isinstance(result_payload, str):
         try:
             result_payload = json.loads(result_payload, object_hook=_revive_safe_marker)
         except (json.JSONDecodeError, RecursionError):
             pass
-    return ["## Result", "", "```json", clean_json_dumps(result_payload, indent=2), "```"]
+    plain_payload = plain_data_from_kajson_json(result_payload)
+    return ["## Result", "", "```json", clean_json_dumps(plain_payload, indent=2, fields_to_skip=()), "```"]
 
 
 def format_run_markdown(result: dict[str, Any], *, with_memory: bool, warnings: Sequence[Mapping[str, Any]] = ()) -> str:

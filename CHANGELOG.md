@@ -5,6 +5,7 @@
 ### Fixed
 
 - **`kajson` version, and contents keep every key through serialization**: the pin moves to `kajson==0.10.0`, and everyone downstream inherits that exact version. A content and a data dict now come back from kajson as they were written, with every key, `__class__`, `__module__` and `__kajson_escaped__` included, at any depth: a `Composite` with a component of one of those names, or a `JSON` content whose object holds one, survives a round trip across a process boundary, where it used to decode incorrectly or fail to decode. On the wire, kajson moves those keys into one `__kajson_escaped__` entry, a list of `[key, value]` pairs, which also shows in the JSON form of such a content, and it always writes an object's class marker from the object's own class. JSON without those keys is encoded as before, so it crosses between this version and the previous one in both directions; JSON holding them is read back correctly only by kajson 0.10.0.
+- **`pipelex-agent run` shows every key of its result in Markdown**: the `## Result` section, which shows the main output as JSON without `--with-memory` and for a hosted run, leaves out only the class marker kajson writes for an object, and shows a content's own keys named `__class__`, `__module__` or `__kajson_escaped__` under their own names, where it dropped them, and never shows kajson's `__kajson_escaped__` entry in their place.
 
 ## [v0.124.1] - 2026-12-01
 

@@ -1,6 +1,6 @@
 import datetime
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
@@ -18,13 +18,89 @@ from pipelex.tools.typing.pydantic_utils import CustomBaseModel
 JsonContent = Union[dict[str, Any], list[Any]]
 
 
-CLEAN_JSON_FIELDS_TO_SKIP = ("__class__", "__module__", "__pipelex_class__", "__pipelex_module__")
+# The keys kajson reserves in a JSON object, as its wire format documents them (kajson's `docs/pages/api/encoder.md`); the
+# package does not export them. The encoder marks an object it writes with the class and module keys, and moves those keys
+# and the escape key of a dict that is data into one escape entry, a list of `[key, value]` pairs under the escape key.
+KAJSON_CLASS_KEY = "__class__"
+KAJSON_MODULE_KEY = "__module__"
+KAJSON_ESCAPE_KEY = "__kajson_escaped__"
+KAJSON_RESERVED_KEYS = (KAJSON_CLASS_KEY, KAJSON_MODULE_KEY, KAJSON_ESCAPE_KEY)
+
+CLEAN_JSON_FIELDS_TO_SKIP = (KAJSON_CLASS_KEY, KAJSON_MODULE_KEY, "__pipelex_class__", "__pipelex_module__")
 
 
-def clean_json_content(content: Any) -> Any:
+def plain_data_from_kajson_json(content: Any) -> Any:
+    """Turn data a plain JSON parser read from kajson's JSON into the data kajson encoded, without rebuilding any object.
+
+    kajson writes an object as a JSON object carrying its class marker, the class and module keys side by side, and
+    writes a dict that is data with its own class, module and escape keys moved into one escape entry, a list of
+    ``[key, value]`` pairs. This walk takes the marker off each object and puts the escaped pairs back as ordinary keys,
+    in that order, so a key put back is never read as a marker. Dicts and lists are walked at any depth, the values put
+    back included; any other value is returned as it is.
+
+    An escape entry that is not a list of ``[key, value]`` pairs of distinct reserved keys, or whose keys the object
+    already holds outside it, is not one kajson wrote, and stays in the object as data.
+
+    Args:
+        content: A value read with ``json.loads`` from JSON kajson wrote.
+
+    Returns:
+        A copy of *content* with every class marker removed and every escaped key restored.
+    """
+    if isinstance(content, list):
+        content_list = cast("list[Any]", content)
+        return [plain_data_from_kajson_json(item) for item in content_list]
+    if not isinstance(content, dict):
+        return content
+    content_dict = cast("dict[str, Any]", content)
+    has_marker = KAJSON_CLASS_KEY in content_dict and KAJSON_MODULE_KEY in content_dict
+    plain_dict: dict[str, Any] = {}
+    for key, value in content_dict.items():
+        if has_marker and key in {KAJSON_CLASS_KEY, KAJSON_MODULE_KEY}:
+            continue
+        plain_dict[key] = value
+    escaped_keys = _kajson_escaped_keys(entry=plain_dict.get(KAJSON_ESCAPE_KEY), object_keys=plain_dict.keys())
+    if escaped_keys is not None:
+        del plain_dict[KAJSON_ESCAPE_KEY]
+    restored: dict[str, Any] = {}
+    for key, value in plain_dict.items():
+        restored[key] = plain_data_from_kajson_json(value)
+    for key, value in (escaped_keys or {}).items():
+        restored[key] = plain_data_from_kajson_json(value)
+    return restored
+
+
+def _kajson_escaped_keys(*, entry: Any, object_keys: Collection[str]) -> dict[str, Any] | None:
+    """The keys and values an escape entry kajson wrote holds, or None when *entry* is not one.
+
+    Args:
+        entry: The value under the escape key, or None when the object has none.
+        object_keys: The keys of the object holding the entry, the entry's own included.
+
+    Returns:
+        The escaped keys in the entry's order, or None for a value that is no escape entry.
+    """
+    if not isinstance(entry, list):
+        return None
+    escaped_keys: dict[str, Any] = {}
+    for pair in cast("list[Any]", entry):
+        if not isinstance(pair, list) or len(cast("list[Any]", pair)) != 2:
+            return None
+        key, value = cast("list[Any]", pair)
+        if not isinstance(key, str) or key not in KAJSON_RESERVED_KEYS or key in escaped_keys:
+            return None
+        # The escape key itself is freed when the entry is taken out; any other key the object already holds is a clash.
+        if key in object_keys and key != KAJSON_ESCAPE_KEY:
+            return None
+        escaped_keys[key] = value
+    return escaped_keys
+
+
+def clean_json_content(content: Any, *, fields_to_skip: Collection[str] = CLEAN_JSON_FIELDS_TO_SKIP) -> Any:
     """Recursively clean content for standard JSON serialization.
 
-    Removes kajson metadata fields (``__class__``, ``__module__``) and converts
+    Removes the keys named in *fields_to_skip*, by default kajson's and pipelex's class marker keys (``__class__``,
+    ``__module__``, ``__pipelex_class__``, ``__pipelex_module__``), and converts
     non-JSON-native types to their JSON-safe equivalents:
 
     - ``BaseModel`` -> ``model_dump(serialize_as_any=True)`` (then cleaned recursively)
@@ -35,6 +111,8 @@ def clean_json_content(content: Any) -> Any:
 
     Args:
         content: The data structure to clean (dict, list, or scalar value).
+        fields_to_skip: The keys dropped from every dict, at any depth. Pass an empty tuple to keep every key, as a
+            caller whose content holds no class marker does.
 
     Returns:
         A cleaned copy of *content* that ``json.dumps`` can serialize directly.
@@ -44,18 +122,18 @@ def clean_json_content(content: Any) -> Any:
         # Temporal data converter eagerly rehydrates `__class__` markers on the
         # receiving worker. Reduce them to dicts via the canonical smart_dump
         # path (model_dump(serialize_as_any=True)) before continuing the walk.
-        return clean_json_content(content.model_dump(serialize_as_any=True))
+        return clean_json_content(content.model_dump(serialize_as_any=True), fields_to_skip=fields_to_skip)
     if isinstance(content, dict):
         cleaned: dict[str, Any] = {}
         content_dict = cast("dict[str, Any]", content)
         for key in content_dict:
-            if key in CLEAN_JSON_FIELDS_TO_SKIP:
+            if key in fields_to_skip:
                 continue
-            cleaned[key] = clean_json_content(content_dict[key])
+            cleaned[key] = clean_json_content(content_dict[key], fields_to_skip=fields_to_skip)
         return cleaned
     elif isinstance(content, list):
         content_list = cast("list[Any]", content)
-        return [clean_json_content(item) for item in content_list]
+        return [clean_json_content(item, fields_to_skip=fields_to_skip) for item in content_list]
     elif isinstance(content, (datetime.datetime, datetime.date, datetime.time)):
         return content.isoformat()
     elif isinstance(content, Enum):
@@ -69,7 +147,7 @@ def clean_json_content(content: Any) -> Any:
 
 
 # TODO: make this more powerful using kajson
-def clean_json_dumps(data: Any, *, indent: int | None = None) -> str:
+def clean_json_dumps(data: Any, *, indent: int | None = None, fields_to_skip: Collection[str] = CLEAN_JSON_FIELDS_TO_SKIP) -> str:
     """Serialize data to a JSON string, producing clean output without metadata.
 
     Unlike kajson.dumps (which adds ``__class__``/``__module__`` metadata for
@@ -83,11 +161,12 @@ def clean_json_dumps(data: Any, *, indent: int | None = None) -> str:
     Args:
         data: The data to serialize (dict, list, or any JSON-compatible structure).
         indent: Number of spaces for indentation. Defaults to None (compact).
+        fields_to_skip: The keys dropped from every dict, as :func:`clean_json_content` takes them.
 
     Returns:
         A JSON string.
     """
-    return json.dumps(clean_json_content(data), indent=indent)
+    return json.dumps(clean_json_content(data, fields_to_skip=fields_to_skip), indent=indent)
 
 
 def json_str(some_object: Any, *, title: str | None = None, is_spaced: bool = False) -> str:
