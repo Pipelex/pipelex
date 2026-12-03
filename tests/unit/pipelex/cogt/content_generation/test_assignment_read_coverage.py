@@ -77,8 +77,7 @@ URL_FIELD_INVENTORY: dict[type[BaseModel], set[str]] = {
     SearchAssignment: set(),
     SearchObjectAssignment: set(),
     JudgmentAssignment: {"prompt.images.uri", "prompt.documents.uri"},
-    # The recording's public URL is a link its storage provider signed for the same file, handed to a provider and never read,
-    # so its sample below declares the recording's own URL alone.
+    # The assignment clears the recording's public URL as it is built, so its sample below carries, and declares, the recording's own URL alone.
     TranscriptionAssignment: {"audio.url", "audio.public_url"},
     SpeechGenAssignment: set(),
 }
@@ -323,6 +322,21 @@ class TestAssignmentReadCoverage:
 
         assert uri_reference.uri == "pipelex-storage://s/expenses.xlsx"
         assert uri_reference.position == "the template the input 'workbook' supplies"
+
+    def test_a_transcription_never_carries_the_public_url_a_caller_chose(self) -> None:
+        """A public URL may name another file than the recording, and no read scope checks it, so no worker receives it."""
+        assignment = TranscriptionAssignment(
+            job_metadata=_job_metadata(),
+            cogt_run_params=CogtRunParams(run_mode=PipeRunMode.DRY),
+            audio=AudioContent(url="https://example.com/meeting.m4a", public_url="pipelex-storage://another-scope/secret.m4a"),
+            job_params=TranscriptionJobParams(),
+            transcription_setting=TranscriptionSetting(model="h"),
+        )
+
+        assert assignment.audio.public_url is None
+        assert assignment.audio.url == "https://example.com/meeting.m4a"
+        crossed = assignment.model_dump() | {"audio": {"url": "https://example.com/meeting.m4a", "public_url": "file:///etc/passwd"}}
+        assert TranscriptionAssignment.model_validate(crossed).audio.public_url is None
 
     def test_the_extract_input_declares_an_image_too(self) -> None:
         referenced_uris = ExtractInput(image_uri="pipelex-storage://s/scan.png").referenced_uris()
