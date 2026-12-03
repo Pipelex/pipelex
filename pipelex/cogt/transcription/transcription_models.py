@@ -17,4 +17,4 @@ class TranscriptionResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     transcript: TranscriptContent
-    billed_seconds: float = Field(ge=0)
+    billed_seconds: float = Field(ge=0, allow_inf_nan=False)

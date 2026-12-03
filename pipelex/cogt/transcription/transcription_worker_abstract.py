@@ -1,9 +1,11 @@
 import math
 from abc import abstractmethod
 
+from mthds.protocol.problem.registry import CoreCode
+from pydantic import ValidationError
 from typing_extensions import override
 
-from pipelex.cogt.exceptions import CogtError, TranscriptionSpeakerMissingError
+from pipelex.cogt.exceptions import CogtError, TranscriptionJobFailureError, TranscriptionSpeakerMissingError
 from pipelex.cogt.inference.inference_call_summary import InferenceCallSummary, InferenceOperation
 from pipelex.cogt.inference.inference_constants import InferenceOutputType
 from pipelex.cogt.inference.inference_span import InferenceSpanScope, start_inference_span
@@ -22,11 +24,12 @@ class TranscriptionWorkerAbstract(InferenceWorkerAbstract):
     """The transcription worker contract: one template method, `transcribe`, around one hook, `_transcribe`.
 
     The hook calls the provider and returns the transcript with the seconds the provider billed. The base around it
-    records those seconds as the call's usage, rounded up to a whole second, before anything can refuse the answer, so a
-    billed call is priced however it ends; fills the transcript's `language` and `duration_seconds` from the step and
+    records those seconds as the call's usage, rounded up to a whole second, before any of its own checks can refuse the
+    answer, so a billed call the base refuses is still priced; fills the transcript's `language` and `duration_seconds` from the step and
     the recording when the model gives neither, as the MTHDS standard says; and, when the step asks for speakers, fails
-    the call on the first segment the model left without one rather than inventing it. A transcription is idempotent,
-    so a failed call may be repeated.
+    the call on the first segment the model left without one rather than inventing it. A transcript the hook cannot
+    build from the provider's answer, which the standard's `Transcript` refuses, fails the call as
+    ``provider.response_invalid``. A transcription is idempotent, so a failed call may be repeated.
     """
 
     def __init__(
@@ -84,7 +87,11 @@ class TranscriptionWorkerAbstract(InferenceWorkerAbstract):
             # Under the call's generation span, which the summary event names as it ends
             with self._inference_span_scope(transcription_job=transcription_job, call_summary=call_summary):
                 try:
-                    result = await self._transcribe(transcription_job=transcription_job)
+                    try:
+                        result = await self._transcribe(transcription_job=transcription_job)
+                    except ValidationError as exc:
+                        msg = f"The transcription model '{self.inference_model.name}' answered with a transcript that does not hold together."
+                        raise TranscriptionJobFailureError(msg).with_error_code(CoreCode.PROVIDER_RESPONSE_INVALID) from exc
                     self._record_billed_seconds(transcription_job=transcription_job, result=result)
                     transcript = _complete_transcript(transcription_job=transcription_job, transcript=result.transcript)
                     if transcription_job.job_params.speakers:
@@ -104,16 +111,25 @@ class TranscriptionWorkerAbstract(InferenceWorkerAbstract):
 
     @staticmethod
     def _record_billed_seconds(*, transcription_job: TranscriptionJob, result: TranscriptionResult) -> None:
-        """Record the seconds the provider billed as the call's usage, rounded up to a whole second."""
+        """Record the seconds the provider billed as the call's usage, rounded up to a whole second.
+
+        The seconds are rounded to the microsecond before the ceiling, so the float noise of a worker's sum, such as
+        3.0000000000000004, is not billed as one more second.
+        """
         if tokens_usage := transcription_job.job_report.transcription_tokens_usage:
-            record_unit_priced_usage(tokens_usage=tokens_usage, pricing_unit=PricingUnit.SECOND, nb_units=math.ceil(result.billed_seconds))
+            nb_seconds = math.ceil(round(result.billed_seconds, 6))
+            record_unit_priced_usage(tokens_usage=tokens_usage, pricing_unit=PricingUnit.SECOND, nb_units=nb_seconds)
 
     @abstractmethod
     async def _transcribe(
         self,
         transcription_job: TranscriptionJob,
     ) -> TranscriptionResult:
-        pass
+        """Call the provider and return the transcript with the seconds it billed.
+
+        A hook that refuses an answer the provider billed, or that cannot build the transcript from it, records the
+        billed seconds first, with `record_unit_priced_usage` on the job's usage, so the failed call is still priced.
+        """
 
 
 def _complete_transcript(*, transcription_job: TranscriptionJob, transcript: TranscriptContent) -> TranscriptContent:
@@ -137,8 +153,8 @@ def _check_every_segment_names_its_speaker(*, model_handle: str, transcript: Tra
     """Refuse a transcript that leaves a segment without a speaker, though the step asks for speakers.
 
     A speaker is never invented: the step fails, naming the first segment, counted from 0, that the model left without
-    one. A silent recording, whose transcript holds no segment, passes.
+    one, a blank label counting as none. A silent recording, whose transcript holds no segment, passes.
     """
     for segment_index, segment in enumerate(transcript.segments):
-        if segment.speaker is None:
+        if segment.speaker is None or not segment.speaker.strip():
             raise TranscriptionSpeakerMissingError(model_handle=model_handle, segment_index=segment_index)

@@ -1,8 +1,10 @@
 from abc import abstractmethod
 
+from mthds.protocol.problem.registry import CoreCode
+from pydantic import ValidationError
 from typing_extensions import override
 
-from pipelex.cogt.exceptions import CogtError
+from pipelex.cogt.exceptions import CogtError, SpeechGenJobFailureError
 from pipelex.cogt.inference.inference_call_summary import InferenceCallSummary, InferenceOperation
 from pipelex.cogt.inference.inference_constants import InferenceOutputType
 from pipelex.cogt.inference.inference_span import InferenceSpanScope, start_inference_span
@@ -23,7 +25,8 @@ class SpeechGenWorkerAbstract(InferenceWorkerAbstract):
     those characters as the call's usage. Generating speech is treated as generating an image is: a call that failed
     after its request was sent may have produced, and billed, its audio, so the worker raises
     `SpeechGenJobFailureError`, whose code with no cause is `provider.outcome_unknown`, and the call is never repeated
-    blindly.
+    blindly. Audio the hook cannot build from the provider's answer, such as an empty body, fails the call as
+    ``provider.response_invalid``.
     """
 
     def __init__(
@@ -77,7 +80,11 @@ class SpeechGenWorkerAbstract(InferenceWorkerAbstract):
             # Under the call's generation span, which the summary event names as it ends
             with self._inference_span_scope(speech_gen_job=speech_gen_job, call_summary=call_summary):
                 try:
-                    result = await self._gen_speech(speech_gen_job=speech_gen_job)
+                    try:
+                        result = await self._gen_speech(speech_gen_job=speech_gen_job)
+                    except ValidationError as exc:
+                        msg = f"The speech generation model '{self.inference_model.name}' answered with audio that cannot be used."
+                        raise SpeechGenJobFailureError(msg).with_error_code(CoreCode.PROVIDER_RESPONSE_INVALID) from exc
                     if tokens_usage := speech_gen_job.job_report.speech_gen_tokens_usage:
                         record_unit_priced_usage(tokens_usage=tokens_usage, pricing_unit=PricingUnit.CHARACTER, nb_units=result.billed_characters)
                 except CogtError as exc:
@@ -97,4 +104,8 @@ class SpeechGenWorkerAbstract(InferenceWorkerAbstract):
         self,
         speech_gen_job: SpeechGenJob,
     ) -> SpeechGenResult:
-        pass
+        """Call the provider and return the audio with the characters it billed.
+
+        A hook that refuses an answer the provider billed, or that cannot build the audio from it, records the billed
+        characters first, with `record_unit_priced_usage` on the job's usage, so the failed call is still priced.
+        """

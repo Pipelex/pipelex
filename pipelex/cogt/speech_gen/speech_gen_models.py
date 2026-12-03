@@ -42,8 +42,9 @@ class GeneratedSpeech(BaseModel):
 class SpeechGenResult(BaseModel):
     """What a speech generation worker's hook returns: the speech, and the characters the provider billed for it.
 
-    The worker base records the characters as the call's usage, so the call is priced however the call ends after the
-    provider answered. A provider that reports no count is billed on the characters the worker sent, which the worker
+    The worker base records the characters as the call's usage once the hook returns; a hook that refuses a billed
+    answer records them itself before it raises, so the call is priced however it ends after the provider answered. A
+    provider that reports no count is billed on the characters the worker sent, which the worker
     counts the way the provider bills them.
     """
 

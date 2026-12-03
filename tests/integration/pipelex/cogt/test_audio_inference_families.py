@@ -3,6 +3,8 @@ from collections.abc import Generator
 from typing import Any
 
 import pytest
+from mthds.protocol.problem.registry import CoreCode
+from pydantic import ValidationError
 from pytest_mock import MockerFixture
 from typing_extensions import override
 
@@ -10,7 +12,7 @@ from pipelex.cogt.content_generation.assignment_models import SpeechGenAssignmen
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.content_generation.content_generator_protocol import ContentGeneratorProtocol
 from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
-from pipelex.cogt.exceptions import TranscriptionSpeakerMissingError
+from pipelex.cogt.exceptions import SpeechGenJobFailureError, TranscriptionJobFailureError, TranscriptionSpeakerMissingError
 from pipelex.cogt.inference.inference_job_abstract import InferenceJobAbstract
 from pipelex.cogt.inference.inference_worker_abstract import InferenceWorkerAbstract
 from pipelex.cogt.model_backends.backend import InferenceBackend
@@ -66,7 +68,11 @@ STUB_SPEECH_BYTES = b"RIFF-stub-speech"
 
 
 class StubTranscriptionWorker(TranscriptionWorkerAbstract):
-    """Answers every recording with the plugin's transcript, billed 61.2 seconds, and remembers the jobs."""
+    """Answers every recording with the plugin's transcript, billed the plugin's seconds, and remembers the jobs.
+
+    When the plugin's answer does not hold together, the hook builds a transcript whose segments do not rebuild its text,
+    which the standard's `Transcript` refuses, as a worker building one from a provider's malformed answer would.
+    """
 
     def __init__(self, *, inference_model: InferenceModelSpec, plugin: "StubAudioPlugin", reporting_delegate: ReportingProtocol | None):
         super().__init__(inference_model=inference_model, reporting_delegate=reporting_delegate)
@@ -75,7 +81,10 @@ class StubTranscriptionWorker(TranscriptionWorkerAbstract):
     @override
     async def _transcribe(self, transcription_job: TranscriptionJob) -> TranscriptionResult:
         self._plugin.transcription_jobs.append(transcription_job)
-        return TranscriptionResult(transcript=self._plugin.transcript, billed_seconds=61.2)
+        if not self._plugin.answer_holds_together:
+            transcript = TranscriptContent(text="Hello.", segments=[TranscriptSegmentContent(text="Goodbye.")])
+            return TranscriptionResult(transcript=transcript, billed_seconds=self._plugin.billed_seconds)
+        return TranscriptionResult(transcript=self._plugin.transcript, billed_seconds=self._plugin.billed_seconds)
 
 
 class StubSpeechGenWorker(SpeechGenWorkerAbstract):
@@ -89,7 +98,7 @@ class StubSpeechGenWorker(SpeechGenWorkerAbstract):
     async def _gen_speech(self, speech_gen_job: SpeechGenJob) -> SpeechGenResult:
         self._plugin.speech_gen_jobs.append(speech_gen_job)
         output_format = speech_gen_job.job_params.output_format or SpeechOutputFormat.MP3
-        speech = GeneratedSpeech(data=STUB_SPEECH_BYTES, mime_type=output_format.mime_type, duration_seconds=1.5)
+        speech = GeneratedSpeech(data=self._plugin.speech_bytes, mime_type=output_format.mime_type, duration_seconds=1.5)
         return SpeechGenResult(speech=speech, billed_characters=len(speech_gen_job.text))
 
 
@@ -104,6 +113,9 @@ class StubAudioPlugin:
                 TranscriptSegmentContent(text=" Bonjour.", speaker="Speaker 2", start_seconds=1.0, end_seconds=2.0),
             ],
         )
+        self.billed_seconds = 61.2
+        self.answer_holds_together = True
+        self.speech_bytes = STUB_SPEECH_BYTES
         self.transcription_jobs: list[TranscriptionJob] = []
         self.speech_gen_jobs: list[SpeechGenJob] = []
         self.reported_jobs: list[InferenceJobAbstract] = []
@@ -232,6 +244,88 @@ class TestAudioInferenceFamilies:
         assert len(usages) == 1
         assert usages[0].pricing_unit == PricingUnit.SECOND
 
+    async def test_a_blank_speaker_counts_as_none_when_the_step_asks_for_speakers(
+        self, content_generator: ContentGeneratorProtocol, stub_audio_plugin: StubAudioPlugin
+    ):
+        """A segment whose speaker label is blank names no speaker, so the call fails on it as on a missing one."""
+        stub_audio_plugin.transcript = TranscriptContent(
+            text="Hello. Bonjour.",
+            segments=[
+                TranscriptSegmentContent(text="Hello.", speaker="Speaker 1"),
+                TranscriptSegmentContent(text=" Bonjour.", speaker="  "),
+            ],
+        )
+        assignment = TranscriptionAssignment(
+            job_metadata=_job_metadata(),
+            cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
+            audio=_recording(),
+            job_params=TranscriptionJobParams(speakers=True),
+            transcription_setting=TranscriptionSetting(model=TRANSCRIPTION_MODEL),
+        )
+
+        with pytest.raises(TranscriptionSpeakerMissingError) as exc_info:
+            await content_generator.make_transcript(assignment)
+
+        assert exc_info.value.segment_index == 1
+
+    async def test_a_transcript_that_does_not_hold_together_fails_as_an_invalid_answer(
+        self, content_generator: ContentGeneratorProtocol, stub_audio_plugin: StubAudioPlugin
+    ):
+        """A transcript the hook cannot build from the answer fails as provider.response_invalid, naming the model."""
+        stub_audio_plugin.answer_holds_together = False
+        assignment = TranscriptionAssignment(
+            job_metadata=_job_metadata(),
+            cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
+            audio=_recording(),
+            job_params=TranscriptionJobParams(),
+            transcription_setting=TranscriptionSetting(model=TRANSCRIPTION_MODEL),
+        )
+
+        with pytest.raises(TranscriptionJobFailureError) as exc_info:
+            await content_generator.make_transcript(assignment)
+
+        assert exc_info.value.resolve_error_code() == CoreCode.PROVIDER_RESPONSE_INVALID
+        assert exc_info.value.model_handle == TRANSCRIPTION_MODEL
+        assert len(stub_audio_plugin.reported_jobs) == 1
+
+    async def test_float_noise_in_the_billed_seconds_is_not_billed_as_a_second(
+        self, content_generator: ContentGeneratorProtocol, stub_audio_plugin: StubAudioPlugin
+    ):
+        """Seconds summed in floats, 0.1 + 0.2 + 2.7, are billed as the 3 seconds they are, not 4."""
+        stub_audio_plugin.billed_seconds = 0.1 + 0.2 + 2.7
+        await content_generator.make_transcript(
+            TranscriptionAssignment(
+                job_metadata=_job_metadata(),
+                cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
+                audio=_recording(),
+                job_params=TranscriptionJobParams(),
+                transcription_setting=TranscriptionSetting(model=TRANSCRIPTION_MODEL),
+            )
+        )
+
+        summary = CostRegistry.build_cost_summary(stub_audio_plugin.reported_usages())
+        assert summary is not None
+        assert math.isclose(summary["total_cost"], 3 * 0.0001)
+
+    async def test_speech_the_hook_cannot_build_fails_as_an_invalid_answer(
+        self, content_generator: ContentGeneratorProtocol, stub_audio_plugin: StubAudioPlugin
+    ):
+        """An answer holding no audio fails as provider.response_invalid, naming the model, rather than as an unexpected error."""
+        stub_audio_plugin.speech_bytes = b""
+        assignment = SpeechGenAssignment(
+            job_metadata=_job_metadata(),
+            cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
+            text="Hello there.",
+            job_params=SpeechGenJobParams(),
+            speech_gen_setting=SpeechGenSetting(model=SPEECH_GEN_MODEL),
+        )
+
+        with pytest.raises(SpeechGenJobFailureError) as exc_info:
+            await content_generator.make_speech_audio(assignment)
+
+        assert exc_info.value.resolve_error_code() == CoreCode.PROVIDER_RESPONSE_INVALID
+        assert exc_info.value.model_handle == SPEECH_GEN_MODEL
+
     async def test_a_plugin_speech_model_answers_a_live_call(self, content_generator: ContentGeneratorProtocol, stub_audio_plugin: StubAudioPlugin):
         """A live speech generation reaches the plugin's worker, and its audio comes back stored, carrying the text it speaks."""
         assignment = SpeechGenAssignment(
@@ -313,3 +407,10 @@ class TestAudioInferenceFamilies:
         assert stub_audio_plugin.transcription_jobs == []
         assert stub_audio_plugin.speech_gen_jobs == []
         assert stub_audio_plugin.reported_jobs == []
+
+
+@pytest.mark.parametrize("billed_seconds", [float("inf"), "Infinity", float("nan")])
+def test_a_transcription_result_refuses_billed_seconds_that_are_not_finite(billed_seconds: float | str):
+    """Billed seconds that are not a finite number are refused where the worker builds its result, never at the ceiling."""
+    with pytest.raises(ValidationError):
+        TranscriptionResult(transcript=TranscriptContent.make_from_text(text="Hi."), billed_seconds=billed_seconds)  # pyright: ignore[reportArgumentType]
