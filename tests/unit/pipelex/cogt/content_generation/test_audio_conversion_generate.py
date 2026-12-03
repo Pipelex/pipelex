@@ -25,6 +25,7 @@ from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.audio_conversion.audio_converter_protocol import (
     AUDIO_METADATA_CONVERTER_VERSION,
     AUDIO_METADATA_DURATION_SECONDS,
+    AUDIO_METADATA_SOURCE_SHA256,
     AUDIO_METADATA_TARGET,
     AudioTarget,
     AudioTargetFormat,
@@ -59,6 +60,7 @@ CONVERTER_VERSION = "9.1"
 TARGET = AudioTarget.for_transcription(target_format=AudioTargetFormat.OGG)
 BESIDE_KEY = "org/method/run/assets/memo--m4a--ogg-1ch-16000hz-16k.ogg"
 SCOPED_KEY = f"{STORAGE_SCOPE}/{hashlib.sha256(SOURCE_BYTES).hexdigest()}--m4a--ogg-1ch-16000hz-16k.ogg"
+SOURCE_SHA256 = hashlib.sha256(SOURCE_BYTES).hexdigest()
 DATA_URL = f"data:audio/mp4;base64,{base64.b64encode(SOURCE_BYTES).decode()}"
 AUDIO_MAX_SOURCE_BYTES_SETTING = "[runtime.audio_conversion] max_source_bytes"
 
@@ -182,6 +184,7 @@ class TestAudioConversionGenerate:
             AUDIO_METADATA_CONVERTER_VERSION: CONVERTER_VERSION,
             AUDIO_METADATA_TARGET: "ogg-1ch-16000hz-16k",
             AUDIO_METADATA_DURATION_SECONDS: "7.5",
+            AUDIO_METADATA_SOURCE_SHA256: SOURCE_SHA256,
         }
 
     async def test_a_kept_conversion_is_reused_with_its_length_and_nothing_is_converted(self, mocker: MockerFixture):
@@ -204,13 +207,51 @@ class TestAudioConversionGenerate:
     async def test_a_kept_conversion_whose_length_is_unknown_is_measured_again(self, mocker: MockerFixture):
         converter = _StubConverter(duration_seconds=12.0)
         storage = _wire(mocker=mocker, converter=converter)
-        await storage.store_if_absent(data=CONVERTED_BYTES, key=BESIDE_KEY, metadata={AUDIO_METADATA_TARGET: "ogg-1ch-16000hz-16k"})
+        await storage.store(data=SOURCE_BYTES, key=SOURCE_KEY)
+        await storage.store_if_absent(
+            data=CONVERTED_BYTES,
+            key=BESIDE_KEY,
+            metadata={AUDIO_METADATA_TARGET: "ogg-1ch-16000hz-16k", AUDIO_METADATA_SOURCE_SHA256: SOURCE_SHA256},
+        )
 
         readable_audio = await _convert(assignment=_assignment(), storage=storage)
 
         assert converter.conversions == []
         assert converter.measurements == ["ogg"]
         assert (readable_audio.origin, readable_audio.audio.duration_seconds) == (AudioOrigin.KEPT, 12.0)
+
+    async def test_a_recording_replaced_at_its_key_is_converted_again_not_read_through_the_old_conversion(self, mocker: MockerFixture):
+        """The conversion kept beside a source names the bytes it came from, so a new recording at the same key is not its."""
+        converter = _StubConverter()
+        storage = _wire(mocker=mocker, converter=converter)
+        await storage.store(data=SOURCE_BYTES, key=SOURCE_KEY)
+        await _convert(assignment=_assignment(), storage=storage)
+        replacing_bytes = b"\x00\x00\x00\x20ftypM4A " + b"another recording" * 10
+        await storage.store(data=replacing_bytes, key=SOURCE_KEY)
+
+        readable_audio = await _convert(assignment=_assignment(), storage=storage)
+
+        assert len(converter.conversions) == 2
+        assert readable_audio.origin == AudioOrigin.MADE
+        replacing_key = f"{STORAGE_SCOPE}/{hashlib.sha256(replacing_bytes).hexdigest()}--m4a--ogg-1ch-16000hz-16k.ogg"
+        assert readable_audio.audio.url == f"pipelex-storage://{replacing_key}"
+        assert (await storage.load_metadata(f"pipelex-storage://{replacing_key}") or {})[AUDIO_METADATA_SOURCE_SHA256] == hashlib.sha256(
+            replacing_bytes
+        ).hexdigest()
+
+    async def test_a_kept_conversion_naming_no_source_is_not_this_recording_s(self, mocker: MockerFixture):
+        """An object beside the source naming the target but no source's SHA-256 cannot be told to be this recording's conversion."""
+        converter = _StubConverter()
+        storage = _wire(mocker=mocker, converter=converter)
+        await storage.store(data=SOURCE_BYTES, key=SOURCE_KEY)
+        await storage.store_if_absent(
+            data=CONVERTED_BYTES, key=BESIDE_KEY, metadata={AUDIO_METADATA_TARGET: "ogg-1ch-16000hz-16k", AUDIO_METADATA_DURATION_SECONDS: "7.5"}
+        )
+
+        readable_audio = await _convert(assignment=_assignment(), storage=storage)
+
+        assert converter.conversions == [("m4a", "ogg-1ch-16000hz-16k")]
+        assert (readable_audio.origin, readable_audio.audio.url) == (AudioOrigin.MADE, f"pipelex-storage://{SCOPED_KEY}")
 
     async def test_another_object_beside_the_recording_moves_the_conversion_under_the_run_scope(self, mocker: MockerFixture):
         converter = _StubConverter()
@@ -457,6 +498,21 @@ class TestAudioConversionGenerate:
         assert converter.conversions == []
         assert (readable_audio.origin, readable_audio.audio.duration_seconds) == (AudioOrigin.KEPT, 1800.0)
         assert readable_audio.audio.url == f"pipelex-storage://{SCOPED_KEY}"
+
+    async def test_a_source_measured_for_a_kept_conversion_that_runs_out_of_time_is_the_recording_s_refusal(self, mocker: MockerFixture):
+        """The kept conversion is too large to measure and its source's measurement runs out of time: never a fault of the storage."""
+        timed_out = AudioTooLargeToConvertError("timed out", format_key="m4a", limit_kind=ConversionLimitKind.SECONDS, limit=60, size=61)
+        converter = _StubConverter(measure_error=timed_out)
+        storage = _wire(mocker=mocker, converter=converter, max_source_bytes=len(SOURCE_BYTES))
+        _keep_no_metadata(mocker=mocker)
+        await storage.store(data=b"x" * (len(SOURCE_BYTES) + 1), key=SCOPED_KEY)
+
+        with pytest.raises(AudioTooLargeToConvertError) as raised:
+            await _convert(assignment=_assignment(audio=AudioContent(url=DATA_URL, mime_type="audio/mp4")), storage=storage)
+
+        assert raised.value is timed_out
+        assert raised.value.to_problem(view=ProblemView.CALLER).code == CoreCode.INPUT_TOO_LARGE
+        assert converter.conversions == []
 
     async def test_a_kept_conversion_beside_the_recording_that_does_not_decode_sends_it_under_the_run(self, mocker: MockerFixture):
         """A provider keeping no metadata holds an object the converter cannot decode: not this conversion, and not the caller's fault."""

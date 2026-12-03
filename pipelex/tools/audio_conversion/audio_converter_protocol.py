@@ -22,10 +22,13 @@ from pydantic.dataclasses import dataclass
 from pipelex.tools.misc.audio_file_types import AUDIO_FORMAT_KEYS
 
 # The object metadata a kept converted recording carries, keys lowercase as S3 reads them back: what converted it, into
-# which target, and the length of the sound, in seconds, so a reuse knows its length without decoding it again.
+# which target, the length of the sound, in seconds, so a reuse knows its length without decoding it again, and the
+# SHA-256 of the recording it was converted from, so a source replaced at the same key is never read through the
+# conversion of the recording it replaced.
 AUDIO_METADATA_CONVERTER_VERSION = "converter-version"
 AUDIO_METADATA_TARGET = "audio-target"
 AUDIO_METADATA_DURATION_SECONDS = "duration-seconds"
+AUDIO_METADATA_SOURCE_SHA256 = "source-sha256"
 
 
 class AudioTargetFormat(StrEnum):

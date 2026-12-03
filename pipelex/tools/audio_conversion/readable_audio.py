@@ -18,8 +18,10 @@ conversion beside a source is therefore a readable file of the source's director
 Speech converted into the format a step asks for is the step's output, not a derived object, so it is stored as any
 generated file is, under the run's `generated/` prefix.
 
-**What a kept conversion carries.** The object metadata `converter-version`, `audio-target`, the target's label, and
-`duration-seconds`, written with the file, create-only.
+**What a kept conversion carries.** The object metadata `converter-version`, `audio-target`, the target's label,
+`duration-seconds` and `source-sha256`, the SHA-256 of the recording it was converted from, written with the file,
+create-only. A conversion beside a source is named by the source's key alone, so the source's SHA-256 is what tells
+the conversion of a recording replaced at that key from the conversion of the one that replaced it.
 """
 
 import hashlib
