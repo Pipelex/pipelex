@@ -49,6 +49,7 @@ from pipelex.core.stuffs.stored_value_storer import store_value_if_large
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.pipeline.exceptions import (
     PipelineInputContentError,
+    PipelineInputNotAnAudioError,
     PipelineInputNotAnImageError,
     PipelineInputUrlInvalidError,
     PipelineInputUrlMissingError,
@@ -239,6 +240,7 @@ async def prepare_file_inputs(
     Raises:
         PipelineInputUrlMissingError: An input's url is blank, a text input's included.
         PipelineInputNotAnImageError: An Image input's bytes identify something other than an image.
+        PipelineInputNotAnAudioError: An Audio input's bytes identify something other than a recording.
         PipelineInputUrlInvalidError: An http(s) url does not parse as one (when relocating).
         PipelineInputContentError: A data URL is not a base64 one, declares a type that is not one
             media type, or is not valid base64, a file input's `mime_type` is not one media type, a
@@ -788,7 +790,7 @@ async def _prepare_local_path(
 def _identify_file_input(
     *, content: NormalizableContent, head: bytes | None, declared_mime_type: str | None, file_name: str | None, path: FileInputPath
 ) -> str | None:
-    """The MIME type that describes a file input, refusing an Image input whose bytes are not an image.
+    """The MIME type that describes a file input, refusing an Image or Audio input whose bytes identify another kind of file.
 
     The type comes from `identify_mime_type`: the sniffed type wins, the declared one stands when the
     sniff fails, and a bare zip is narrowed by the declared type or the file's name. An Audio input's type comes from
@@ -801,10 +803,23 @@ def _identify_file_input(
     Raises:
         PipelineInputNotAnImageError: If the content is an ImageContent and its bytes identify a
             format other than an image.
+        PipelineInputNotAnAudioError: If the content is an AudioContent and its bytes identify a
+            format other than a recording, a PDF or an image for one.
     """
     if isinstance(content, AudioContent):
         # A recording is read by the audio sniffer first, and named by its format's canonical name.
-        return identify_audio_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=file_name)
+        audio_mime_type = identify_audio_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=file_name)
+        if not head or audio_mime_type is None or audio_mime_type.startswith("audio/"):
+            return audio_mime_type
+        if guess_file_type_from_bytes(raw_bytes=head) is None:
+            # The bytes were not identified, so the type is only what the caller declared: left to the consumer.
+            return audio_mime_type
+        format_key = format_key_from_mime_type(mime_type=audio_mime_type)
+        if format_key is None:
+            return audio_mime_type
+        file_format = describe_file_format(format_key=format_key, mime_type=audio_mime_type)
+        msg = f"Input '{format_file_input_path(path)}' expects a recording, but the file is {file_format}. Give an audio file such as WAV, MP3 or M4A."
+        raise PipelineInputNotAnAudioError(msg, **_refused_file_input(path=path)).with_params(format=format_key)
     mime_type = identify_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=file_name)
     if not isinstance(content, ImageContent) or not head:
         return mime_type

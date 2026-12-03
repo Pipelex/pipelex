@@ -521,7 +521,7 @@ def identify_audio_mime_type(*, head: bytes | None, declared_mime_type: str | No
     the type comes from `identify_mime_type`, the bytes again before the declared type. Either way an audio format is
     named by its canonical name, and a video container's name by its audio twin's, since the input says the file is a
     recording: `audio/x-wav` is `audio/wav`, `video/webm` is `audio/webm`. A type that is no audio format, a PDF's,
-    is returned as it is, for the step reading the recording to refuse.
+    is returned as it is, for the input normalizer to refuse when the bytes identified it.
 
     Args:
         head: The file's leading bytes, `None` when it was not read.

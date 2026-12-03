@@ -1,13 +1,14 @@
 """The file types of audio recordings, read by our own sniffer.
 
 `filetype`, which identifies every other file input, is not enough for audio: it calls an audio-only WebM, a WMA file and
-a fragmented MP4 a video, does not recognise CAF at all, nor the WebM Azure Speech writes, and names two of the formats
-it does recognise `audio/x-wav` and `audio/x-flac`. An `Audio` input is a recording whatever its container says, so its
+a fragmented MP4 a video, does not recognise CAF at all, nor the WebM Azure Speech writes, and names WAV and FLAC,
+which it does recognise, `audio/x-wav` and `audio/x-flac`. An `Audio` input is a recording whatever its container says, so its
 type is read here first, from the container's own signature, and always under one canonical name per format, which is
 the name every format check and every model's declared formats compare.
 
 The sniffer reads containers, never codecs: an Ogg file is `audio/ogg` whether it holds Opus or Vorbis, and an ISO base
-media file is `audio/mp4` whatever its brand, an M4A recording and a fragmented MP4 alike. A file the sniffer does not
+media file under an MP4 or 3GP brand is audio whatever the brand, an M4A recording and a fragmented MP4 alike, and an
+image or movie brand (HEIC, AVIF, QuickTime) is not. A file the sniffer does not
 recognise is left to `filetype` and to what the caller declared (`identify_audio_mime_type` in `filetype_utils`).
 """
 

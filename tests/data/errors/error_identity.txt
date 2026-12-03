@@ -330,6 +330,7 @@ PipelineExecutionError | inherits cause, else runtime.unexpected
 PipelineInputContentError | inherits cause, else pipelex.storage.uri_invalid; or chosen: input.reference_not_found, input.file_unreadable
 PipelineInputFormatError | abstract
 PipelineInputFormatUnsupportedError | input.file_type_unsupported
+PipelineInputNotAnAudioError | input.file_type_unsupported
 PipelineInputNotAnImageError | input.file_type_unsupported
 PipelineInputUrlInvalidError | input.invalid
 PipelineInputUrlMissingError | input.invalid
