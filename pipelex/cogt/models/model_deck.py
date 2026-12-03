@@ -1450,19 +1450,6 @@ class ModelDeck(ConfigModel):
             is_quiet=False,
         )
 
-    def get_served_inference_model(self, *, model_handle: str, model_type: ModelType) -> InferenceModelSpec | None:
-        """The spec of the model a handle resolves to on this boot, `None` when no backend serves one.
-
-        An alias resolves to its target, a waterfall to its first member the deck serves, exactly as a run resolves them.
-        `get_optional_inference_model` answers `None` for a handle the deck does not serve, but raises for a waterfall none
-        of whose models it serves, or whose fallbacks are disabled: here the two mean the same thing, a model whose
-        capabilities this boot does not know.
-        """
-        try:
-            return self.get_optional_inference_model(model_handle=model_handle, model_type=model_type)
-        except ModelNotFoundError:
-            return None
-
     def get_resolved_model_handle(self, *, model_handle: str, model_type: ModelType) -> str:
         """The handle a model reference resolves to, written as a reference that parses back to it, whatever its spelling.
 

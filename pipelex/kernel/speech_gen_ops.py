@@ -60,8 +60,12 @@ def speech_gen_setting_of_choice(*, speech_gen_choice: SpeechGenModelChoice | No
 
 
 def served_speech_gen_model(*, model_handle: str) -> InferenceModelSpec | None:
-    """The spec of the speech generation model a handle resolves to on this boot, `None` when no backend serves one."""
-    return get_model_deck().get_served_inference_model(model_handle=model_handle, model_type=ModelType.SPEECH_GEN)
+    """The spec of the speech generation model a handle resolves to on this boot, `None` when no backend serves one.
+
+    The lookup is the quiet one: a pipe's load-time check calls it, and must neither log a waterfall's fallback as if a run
+    had taken it nor use up the one-time notice the first run that falls back owes its log.
+    """
+    return get_model_deck().peek_inference_model(model_handle=model_handle, model_type=ModelType.SPEECH_GEN)
 
 
 def resolve_speech_gen_setting(
