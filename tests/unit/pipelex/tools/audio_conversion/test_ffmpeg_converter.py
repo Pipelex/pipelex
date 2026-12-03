@@ -146,13 +146,16 @@ class TestFfmpegConverter:
 
         assert (measured.duration_seconds, measured.converter_name, measured.converter_version) == (61.25, "ffmpeg", "7.1.1")
 
-    @pytest.mark.parametrize(("output_size", "is_refused"), [(7, False), (8, True)], ids=["under-the-limit", "at-the-limit"])
-    async def test_a_conversion_reaching_the_output_limit_is_refused_rather_than_kept_truncated(
+    @pytest.mark.parametrize(
+        ("output_size", "is_refused"), [(7, False), (8, False), (9, True)], ids=["under-the-limit", "at-the-limit", "past-the-limit"]
+    )
+    async def test_a_conversion_past_the_output_limit_is_refused_rather_than_kept_truncated(
         self, mocker: MockerFixture, tmp_path: Path, output_size: int, is_refused: bool
     ) -> None:
-        """FFmpeg's `-fs` stops writing at the limit and exits 0, so the size of what it wrote is what tells a truncation.
+        """FFmpeg's `-fs` stops writing once the file reaches its bound and exits 0, so the size of what it wrote is what tells a truncation.
 
-        The limit is `max_output_bytes`, not the source's, since a lossless target writes many times its source.
+        The bound is one byte past `max_output_bytes`, so a whole conversion of exactly the limit is kept. The limit is
+        `max_output_bytes`, not the source's, since a lossless target writes many times its source.
         """
         converter = FfmpegConverter(binary_path=tmp_path / "never-run", timeout_seconds=5, max_source_bytes=1_000, max_output_bytes=8)
         mocker.patch.object(FfmpegConverter, "get_converter_version", new_callable=mocker.AsyncMock, return_value="7.1.1")
@@ -168,9 +171,9 @@ class TestFfmpegConverter:
         if is_refused:
             with pytest.raises(AudioTooLargeToConvertError) as raised:
                 await converter.convert_audio(data=b"12345", source_format="m4a", target=OGG_TARGET)
-            assert (raised.value.limit_kind, raised.value.limit, raised.value.size) == (ConversionLimitKind.BYTES, 8, 8)
+            assert (raised.value.limit_kind, raised.value.limit, raised.value.size) == (ConversionLimitKind.BYTES, 8, 9)
         else:
             converted = await converter.convert_audio(data=b"12345", source_format="m4a", target=OGG_TARGET)
-            assert (len(converted.data), converted.duration_seconds) == (7, 2.0)
+            assert (len(converted.data), converted.duration_seconds) == (output_size, 2.0)
         fs_index = runs[0].index("-fs")
-        assert runs[0][fs_index + 1] == "8"
+        assert runs[0][fs_index + 1] == "9"

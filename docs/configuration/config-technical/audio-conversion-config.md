@@ -38,7 +38,7 @@ Read only when `backend = "ffmpeg"`. This backend is for a developer's machine a
 |---|---|---|
 | `binary` | `"ffmpeg"` | The `ffmpeg` executable: a name looked up on the `PATH`, or a path to it. One that is not found stops Pipelex at startup with `runtime.misconfigured`. Its build needs the encoders of the formats your models read: `libopus` for Ogg Opus, `libmp3lame` for MP3. |
 | `timeout_seconds` | `300` | How long one conversion or measurement may run before its whole process group is killed, which fails the step with `input.too_large`. It must be greater than 0. |
-| `max_output_bytes` | `500_000_000` | The largest file, in bytes, one conversion writes (`-fs`). It is its own bound rather than `max_source_bytes`, since a lossless target writes many times the bytes of the compressed recording it converts: an hour of WAV at 16 kHz mono is about 115 MB. A conversion that reaches it fails the step with `input.too_large` rather than being kept truncated, or with `runtime.unexpected` for speech a model wrote. It must be at least 1. |
+| `max_output_bytes` | `500_000_000` | The largest file, in bytes, one conversion writes (`-fs`). It is its own bound rather than `max_source_bytes`, since a lossless target writes many times the bytes of the compressed recording it converts: an hour of WAV at 16 kHz mono is about 115 MB. A conversion that passes it fails the step with `input.too_large` rather than being kept truncated, or with `runtime.unexpected` for speech a model wrote. It must be at least 1. |
 
 ## Examples
 

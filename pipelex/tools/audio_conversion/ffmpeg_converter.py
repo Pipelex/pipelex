@@ -8,7 +8,7 @@ What it limits all the same: the recording is read from a local file only (`-pro
 demuxer is named from its format key rather than guessed, so a playlist or a concatenation list, which can name other
 files or addresses, is never opened as one. A recording of unknown format is refused. The process runs in a process
 group of its own, killed at the timeout. What it writes is bounded by `max_output_bytes` (`-fs`), so a conversion never
-fills the disk, and a conversion that reaches that size is refused as too large rather than handed on truncated. The
+fills the disk, and a conversion that passes that size is refused as too large rather than handed on truncated. The
 bound is its own, not `max_source_bytes`, since a lossless target such as WAV writes many times the bytes of the
 compressed recording it converts.
 
@@ -143,7 +143,7 @@ class FfmpegConverter(AudioConverterProtocol):
             binary_path: The `ffmpeg` executable, already found, as an absolute path.
             timeout_seconds: How long one run may last before its process group is killed.
             max_source_bytes: The largest recording handed to FFmpeg; a larger one is refused before anything runs.
-            max_output_bytes: The most FFmpeg writes in one conversion; a conversion that reaches it is refused as too large.
+            max_output_bytes: The most FFmpeg writes in one conversion; a conversion that passes it is refused as too large.
         """
         self._binary_path = binary_path
         self._timeout_seconds = timeout_seconds
@@ -202,9 +202,10 @@ class FfmpegConverter(AudioConverterProtocol):
                     "-map_metadata",
                     "-1",
                     *ffmpeg_codec_arguments(target=target),
-                    # The output has its own bound: FFmpeg stops writing at the limit, and exits as if it finished.
+                    # The output has its own bound: FFmpeg stops writing once the file reaches it, and exits as if it
+                    # finished. The bound is one byte past the limit, so a whole conversion of exactly the limit is kept.
                     "-fs",
-                    str(self._max_output_bytes),
+                    str(self._max_output_bytes + 1),
                     "-y",
                     str(output_path),
                 ],
@@ -213,10 +214,10 @@ class FfmpegConverter(AudioConverterProtocol):
             elapsed = monotonic() - started
             self._refuse_failed_run(outcome=outcome, elapsed=elapsed, source_format=source_format)
             output_size = await asyncio.to_thread(_size_if_written, path=output_path)
-            if output_size is not None and output_size >= self._max_output_bytes:
-                # `-fs` truncates the file at the limit and exits 0: a file that reaches it is not the whole conversion.
+            if output_size is not None and output_size > self._max_output_bytes:
+                # `-fs` stops the file once it reaches its bound and exits 0: a file past the limit is not the whole conversion.
                 msg = (
-                    f"The conversion of a {source_format} recording to {target.label} reaches {output_size} bytes, "
+                    f"The conversion of a {source_format} recording to {target.label} passes {output_size} bytes, "
                     f"the limit of {self._max_output_bytes} bytes set in [runtime.audio_conversion.ffmpeg] max_output_bytes: it was not kept."
                 )
                 raise AudioTooLargeToConvertError(
