@@ -91,17 +91,25 @@ class PipeLLMFactory(PipeFactoryProtocol[PipeLLMBlueprint, PipeLLM]):
         blueprint_input_specs = blueprint.inputs_concept_specs or {}
 
         # A language model does not listen to audio: a prompt variable reaching an Audio is refused, pointing to PipeTranscribe.
-        for template_field, template_source in (("system_prompt", blueprint.system_prompt), ("prompt", blueprint.prompt)):
+        # The system prompt checked is the one the pipe renders, its own or else its domain's, which the pipe's inputs fill alike.
+        system_prompt_is_inherited = bool(system_prompt) and not blueprint.system_prompt
+        for template_field, template_source in (("system_prompt", system_prompt), ("prompt", blueprint.prompt)):
             if not template_source or not blueprint_input_specs:
                 continue
             audio_paths = find_audio_variable_paths(template_source=template_source, input_specs=blueprint_input_specs, domain_code=domain_code)
             if audio_paths:
                 finding = describe_audio_variable_finding(variable_path=audio_paths[0])
-                error_msg = f"The {template_field} of pipe '{pipe_code}' in domain '{domain_code}' reads an Audio: {finding}."
+                if template_field == "system_prompt" and system_prompt_is_inherited:
+                    template_owner = f"system prompt of domain '{domain_code}', which pipe '{pipe_code}' inherits,"
+                    field_path = "system_prompt"
+                else:
+                    template_owner = f"{template_field} of pipe '{pipe_code}' in domain '{domain_code}'"
+                    field_path = f"pipe.{pipe_code}.{template_field}"
+                error_msg = f"The {template_owner} reads an Audio: {finding}."
                 raise (
                     PipeLLMFactoryError(error_msg)
                     .with_error_code(CoreCode.METHOD_SCHEMA_VIOLATION)
-                    .with_params(field_path=f"pipe.{pipe_code}.{template_field}", finding=finding)
+                    .with_params(field_path=field_path, finding=finding)
                 )
 
         # The user and system prompts are analyzed apart, each keeping its own references; the assembly
@@ -112,8 +120,8 @@ class PipeLLMFactory(PipeFactoryProtocol[PipeLLMBlueprint, PipeLLM]):
             else None
         )
         system_files = (
-            analyze_template_file_references(template_source=blueprint.system_prompt, input_specs=blueprint_input_specs, domain_code=domain_code)
-            if blueprint.system_prompt and blueprint.inputs
+            analyze_template_file_references(template_source=system_prompt, input_specs=blueprint_input_specs, domain_code=domain_code)
+            if system_prompt and blueprint.inputs
             else None
         )
 

@@ -4,11 +4,12 @@ No operator that renders a template for a model presents audio to it in this ver
 `mthds-format.md`, "No model listens to audio through a template"): a language model reads text, images and documents,
 and a recording reaches it only as a transcript. So a template variable whose path reaches an `Audio`, a single value or
 a list, is refused when the bundle loads, and the refusal points to PipeTranscribe. What is refused is the path, not the
-root input: `$meeting.recording` is refused while `$meeting.title` is read, and so is a field of the recording that holds
-text, such as `$recording.title`.
+root input: `$meeting.recording` is refused, while `$meeting.title` is read as text, and so is a field of the recording
+itself that holds text, such as `$recording.title`.
 
-The analysis is shared by every such operator, each calling `find_audio_variable_paths` on its templates and raising its
-own factory error from the paths it returns.
+The analysis is written to be shared by every such operator, each calling `find_audio_variable_paths` on its templates
+and raising its own factory error from the paths it returns. `PipeLLM` calls it today, on its prompt and on the system
+prompt it renders, its own or its domain's; the other operators that render a template for a model do not call it yet.
 """
 
 from typing import Any

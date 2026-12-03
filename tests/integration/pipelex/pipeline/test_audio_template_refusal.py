@@ -84,6 +84,26 @@ class TestAudioTemplateRefusal:
         assert item.pipe_code == "summarize_meeting"
         assert "PipeTranscribe" in item.message
 
+    async def test_an_inherited_domain_system_prompt_reaching_an_audio_is_refused(self, tmp_path: Path) -> None:
+        # A pipe with no system prompt of its own renders its domain's, which its inputs fill like its own. The pipe's
+        # prompt reads the recording's title, which is text, so the input counts as read and only the domain's prompt is refused.
+        content = _bundle(inputs='{ recording = "Audio" }', prompt="Write the summary of $recording.title.").replace(
+            'description = "Read the harbour board\'s meetings"\n',
+            'description = "Read the harbour board\'s meetings"\nsystem_prompt = "You summarize this meeting: $recording"\n',
+            1,
+        )
+        bundle_path = _write_bundle(directory=tmp_path, content=content)
+
+        with pytest.raises(ValidateBundleError) as raised:
+            await validate_bundle(mthds_file_path=bundle_path, library_dirs=[tmp_path])
+
+        refusal = raised.value.__cause__.__cause__ if raised.value.__cause__ else None
+        assert isinstance(refusal, PipeLLMFactoryError)
+        assert refusal.to_problem(view=ProblemView.CALLER).code == CoreCode.METHOD_SCHEMA_VIOLATION
+        assert refusal.given_params["field_path"] == "system_prompt"
+        assert "'recording'" in refusal.given_params["finding"]
+        assert f"system prompt of domain '{_DOMAIN}', which pipe 'summarize_meeting' inherits," in str(refusal)
+
     @pytest.mark.parametrize(
         ("inputs", "prompt"),
         [
