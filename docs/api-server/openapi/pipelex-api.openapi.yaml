@@ -8308,6 +8308,7 @@ components:
           title: Output Filename
         text:
           type: string
+          minLength: 1
           title: Text
         model:
           anyOf:
@@ -8437,13 +8438,13 @@ components:
           type: string
           title: Description
         inputs:
-          anyOf:
-          - additionalProperties:
-              anyOf:
-              - type: string
-              - $ref: '#/components/schemas/InputSlotBlueprint'
-            type: object
-          - type: 'null'
+          additionalProperties:
+            anyOf:
+            - type: string
+            - $ref: '#/components/schemas/InputSlotBlueprint'
+          type: object
+          maxProperties: 1
+          minProperties: 1
           title: Inputs
         output:
           type: string
@@ -8468,6 +8469,8 @@ components:
         language:
           anyOf:
           - type: string
+            minLength: 1
+            pattern: ^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$
           - type: 'null'
           title: Language
         vocabulary:
@@ -8487,6 +8490,7 @@ components:
       type: object
       required:
       - description
+      - inputs
       - output
       title: PipeTranscribeBlueprint
       description: 'Turns a recording into text with a transcription model (MTHDS `mthds-format.md`, "Operator: PipeTranscribe").

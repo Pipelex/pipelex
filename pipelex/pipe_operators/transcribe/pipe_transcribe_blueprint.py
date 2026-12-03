@@ -1,5 +1,6 @@
 import re
-from typing import Annotated, Literal, Self
+from collections.abc import Mapping
+from typing import Annotated, Any, Literal, Self, cast
 
 from mthds.protocol.pipe_io_contracts import PresenceMarker
 from pydantic import Field, field_validator, model_validator
@@ -7,11 +8,13 @@ from typing_extensions import override
 
 from pipelex.cogt.transcription.transcription_setting import TranscriptionModelChoice
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
-from pipelex.pipe_machinery.pipe_blueprint import PipeBlueprint
+from pipelex.pipe_machinery.pipe_blueprint import InputSlotBlueprint, PipeBlueprint
 
 # A BCP 47 language tag as a method writes one: a primary language subtag of letters, then subtags of letters and
-# digits, each joined by a hyphen (`fr`, `en-US`, `zh-Hant-TW`). The check is of the shape, not of the registry.
-_LANGUAGE_TAG_PATTERN = re.compile(r"[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*")
+# digits, each joined by a hyphen (`fr`, `en-US`, `zh-Hant-TW`). The check is of the shape, not of the registry. The
+# pattern is anchored because the field publishes it in the JSON schema, where a `pattern` matches anywhere in the string.
+LANGUAGE_TAG_PATTERN = r"^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$"
+_LANGUAGE_TAG_REGEX = re.compile(LANGUAGE_TAG_PATTERN)
 
 
 class PipeTranscribeBlueprint(PipeBlueprint):
@@ -24,17 +27,37 @@ class PipeTranscribeBlueprint(PipeBlueprint):
 
     type: Literal["PipeTranscribe"] = "PipeTranscribe"
     pipe_category: Literal["PipeOperator"] = "PipeOperator"
+    inputs: Mapping[str, str | InputSlotBlueprint] = Field(..., min_length=1, max_length=1)  # pyright: ignore[reportIncompatibleVariableOverride, reportGeneralTypeIssues]
+    """Required, with exactly one entry, so the generated JSON schema refuses a PipeTranscribe reading no recording or
+    several. Whether that one input is an Audio or a refinement of it is the runtime's check (`validate_inputs`)."""
     model: TranscriptionModelChoice | None = None
-    language: str | None = None
+    language: str | None = Field(default=None, min_length=1, pattern=LANGUAGE_TAG_PATTERN)
     vocabulary: list[Annotated[str, Field(min_length=1)]] | None = Field(default=None, min_length=1)
     speakers: bool = False
 
-    @field_validator("language", mode="after")
+    @field_validator("inputs", mode="before")
     @classmethod
-    def validate_language_tag(cls, language: str | None) -> str | None:
-        if language is None:
+    def validate_single_input(cls, inputs: Any) -> Any:
+        """Refuse any count but one with the language's own sentence, before the field's `min_length`/`max_length` would."""
+        if not isinstance(inputs, Mapping):
+            return inputs
+        authored = cast("Mapping[Any, Any]", inputs)
+        input_names = [str(input_name) for input_name in authored]
+        if len(input_names) != 1:
+            msg = (
+                "A PipeTranscribe reads exactly one input, an Audio or a concept that refines it, "
+                f"and this one declares {len(input_names)}: {', '.join(input_names) or 'none'}."
+            )
+            raise ValueError(msg)
+        return authored
+
+    @field_validator("language", mode="before")
+    @classmethod
+    def validate_language_tag(cls, language: Any) -> Any:
+        """Refuse a language that is no tag with the language's own sentence, before the field's `pattern` would."""
+        if not isinstance(language, str):
             return language
-        if not _LANGUAGE_TAG_PATTERN.fullmatch(language):
+        if not _LANGUAGE_TAG_REGEX.fullmatch(language):
             msg = f"A PipeTranscribe's `language` is a BCP 47 language tag such as `fr` or `en-US`, and '{language}' is not one."
             raise ValueError(msg)
         return language
@@ -63,12 +86,7 @@ class PipeTranscribeBlueprint(PipeBlueprint):
 
     @override
     def validate_inputs(self):
-        if self.nb_inputs != 1 or self.inputs is None:
-            msg = (
-                "A PipeTranscribe reads exactly one input, an Audio or a concept that refines it, "
-                f"and this one declares {self.nb_inputs}: {', '.join(self.input_names) or 'none'}."
-            )
-            raise ValueError(msg)
+        # The `inputs` field holds exactly one entry (`validate_single_input`), so what is left is that entry's shape.
         input_name = self.input_names[0]
         input_parse_result = parse_concept_with_multiplicity(self.inputs_concept_specs[input_name] if self.inputs_concept_specs else "")
         if input_parse_result.multiplicity is not None:

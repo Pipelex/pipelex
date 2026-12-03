@@ -1,4 +1,4 @@
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from pydantic import Field, field_validator, model_validator
 from typing_extensions import override
@@ -26,15 +26,18 @@ class PipeSpeechGenBlueprint(PipeBlueprint):
 
     type: Literal["PipeSpeechGen"] = "PipeSpeechGen"
     pipe_category: Literal["PipeOperator"] = "PipeOperator"
-    text: str
+    text: str = Field(min_length=1)
     model: SpeechGenModelChoice | None = None
     voice: str | None = Field(default=None, min_length=1)
     speed: float | None = Field(default=None, ge=SPEECH_SPEED_MIN, le=SPEECH_SPEED_MAX)
     output_format: SpeechOutputFormat | None = Field(default=None, strict=False)
 
-    @field_validator("text", mode="after")
+    @field_validator("text", mode="before")
     @classmethod
-    def validate_text_not_empty(cls, text: str) -> str:
+    def validate_text_not_empty(cls, text: Any) -> Any:
+        """Refuse an empty or blank text with the language's own sentence, before the field's `min_length` would."""
+        if not isinstance(text, str):
+            return text
         if not text.strip():
             msg = "A PipeSpeechGen speaks its `text`, so its `text` cannot be empty."
             raise ValueError(msg)

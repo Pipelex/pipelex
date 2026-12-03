@@ -27,7 +27,7 @@ _PIPE_KIND_EXTRA_FIELDS: dict[str, dict[str, Any]] = {
     "PipeStructure": {},
     "PipeDocGen": {"format": "pdf"},
     "PipeJudge": {"prompt": "@message", "question": "is it?"},
-    "PipeTranscribe": {},
+    "PipeTranscribe": {"inputs": {"recording": "Audio"}},
     "PipeSpeechGen": {"text": "Hello"},
     "PipeBatch": {"branch_pipe_code": "sub_pipe", "input_list_name": "items", "input_item_name": "item"},
     "PipeCondition": {"default_outcome": "fallback_pipe", "outcomes": {"yes": "yes_pipe"}},
@@ -394,6 +394,39 @@ class TestMthdsSchemaGeneration:
         validator = _pipe_union_oneof_validator(schema)
         table = {**_minimal_pipe_table("PipeJudge"), "output": "Rating", "levels": levels}
         assert validator.is_valid(table) is should_validate, f"levels={levels!r} should {'' if should_validate else 'not '}validate"
+
+    @pytest.mark.parametrize(
+        ("pipe_type", "fields", "should_validate"),
+        [
+            pytest.param("PipeTranscribe", {"language": "fr"}, True, id="transcribe-language-tag"),
+            pytest.param("PipeTranscribe", {"language": "zh-Hant-TW"}, True, id="transcribe-language-tag-with-subtags"),
+            pytest.param("PipeTranscribe", {"language": ""}, False, id="transcribe-empty-language"),
+            pytest.param("PipeTranscribe", {"language": "en_US"}, False, id="transcribe-underscored-language"),
+            pytest.param("PipeTranscribe", {"language": "Speak French please"}, False, id="transcribe-sentence-as-language"),
+            pytest.param("PipeTranscribe", {"inputs": {}}, False, id="transcribe-no-input"),
+            pytest.param("PipeTranscribe", {"inputs": {"call": "Audio", "note": "Text"}}, False, id="transcribe-two-inputs"),
+            pytest.param("PipeSpeechGen", {"text": ""}, False, id="speech-gen-empty-text"),
+            pytest.param("PipeSpeechGen", {"text": "$summary"}, True, id="speech-gen-text"),
+        ],
+    )
+    def test_audio_pipes_hold_their_validation_rules_in_the_schema(
+        self, schema: dict[str, Any], pipe_type: str, fields: dict[str, Any], should_validate: bool
+    ) -> None:
+        """A structural check refuses what the runtime refuses when a PipeTranscribe or a PipeSpeechGen loads.
+
+        A PipeTranscribe's `language` is a BCP 47 tag, matched whole, and it reads exactly one input; a PipeSpeechGen's
+        `text` is never empty. Whether the one input is an Audio stays the runtime's check.
+        """
+        validator = _pipe_union_oneof_validator(schema)
+        table = {**_minimal_pipe_table(pipe_type), **fields}
+        assert validator.is_valid(table) is should_validate, f"{pipe_type} {fields!r} should {'' if should_validate else 'not '}validate"
+
+    def test_a_transcribe_table_without_inputs_is_refused(self, schema: dict[str, Any]) -> None:
+        """A PipeTranscribe's `inputs` is required: without it the pipe has no recording to transcribe."""
+        validator = _pipe_union_oneof_validator(schema)
+        table = _minimal_pipe_table("PipeTranscribe")
+        del table["inputs"]
+        assert not validator.is_valid(table)
 
     @pytest.mark.parametrize(
         ("size_value", "should_validate"),
