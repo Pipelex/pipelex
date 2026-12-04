@@ -26117,7 +26117,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.125.1` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.125.2` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -29734,10 +29734,12 @@ PIPELEX_ENV=dev
 # ── Running a method by address (`method_ref`) ────────────────────────────
 # See pipe-run.md → "Running a method by address". All read at startup.
 #
-# The per-instance clone cache (one entry per resolved commit SHA):
+# The per-instance clone cache (one entry per resolved commit SHA), which the
+# worker processes of one instance may share:
 # METHOD_CACHE_DIR=/var/cache/pipelex-api-methods  # default: under the OS temp dir
 # MAX_METHOD_CACHE_CLONES=64          # cached clones kept before oldest-first eviction
-# MAX_METHOD_CACHE_TOTAL_KIB=524288   # total bytes across cached clones (default 512 MiB)
+# MAX_METHOD_CACHE_TOTAL_KIB=524288   # total bytes across cached clones (default 512 MiB);
+#                                     # a repository larger than this once cloned is refused
 # MAX_METHOD_CACHE_AGE_HOURS=24       # a clone unused this long is evicted
 #
 # Fetched-package ceilings (enforced by the pipelex runtime on every fetch):
@@ -30339,11 +30341,14 @@ Both `/execute` and `/start` accept **`method_ref`** — a globally resolvable a
 | `@<tag>` is not a tag of the repository, or no package matches the address | 404 | `method.not_found` |
 | More than one package matches | 422 | `method.ambiguous` |
 | Package exceeds the fetched-package ceilings, or contains a symlink (file or directory) | 422 | `method.package_invalid` |
+| Repository, once cloned, is larger than the whole clone cache may hold (`reason` `repository_too_large`, with the `limit` in bytes) | 422 | `method.package_invalid` |
 | Package declares Python structure classes | 422 | `pipelex.deployment.python_structures_refused` |
 | A package it calls, fetched by the server, differs from the tree digest its `methods.lock` records | 422 | `security.integrity_mismatch` |
 | Package ships `.py` on a non-sandbox deployment | 501 | `pipelex.deployment.custom_code_requires_sandbox` |
 
-**The clone cache.** Fetched repositories are cached on local disk **keyed by resolved commit SHA** — never by tag. Each request first resolves the reference to its current SHA with a cheap `git ls-remote` (no clone); a cached SHA is reused, a new one (a moved tag, an advanced HEAD) triggers a fresh clone. The cache is per server instance and bounded by count, total bytes, and age, oldest first; a clone a request is still reading is never evicted, though it counts toward the bounds. That protection holds within one process, so a deployment running several worker processes gives each its own `METHOD_CACHE_DIR`.
+**Fetching off the event loop.** A fetch, the `git ls-remote`, the clone on a cache miss and the reads of the package out of the clone, runs in a pool of worker threads of its own, never on the server's event loop, so a slow or large repository holds up no other request, `/health` included. The pool runs at most four fetches at once in a process; a request that finds every thread busy waits for one to free, without holding up anything else meanwhile. That bound is also the bound on the clones a process stages at once.
+
+**The clone cache.** Fetched repositories are cached on local disk **keyed by resolved commit SHA** — never by tag. Each request first resolves the reference to its current SHA with a cheap `git ls-remote` (no clone); a cached SHA is reused, a new one (a moved tag, an advanced HEAD) triggers a fresh clone. The cache is per server instance and bounded by count, total bytes, and age: each install evicts the entries the bounds leave no room for, an entry larger than the byte bound by itself first, then oldest first, and the process applies its bounds once to the entries it finds when it first uses the cache. A clone is measured before it is installed, and one larger than the whole byte bound by itself is refused with a `422` `method.package_invalid` whose `reason` is `repository_too_large` and whose `limit` is the bound in bytes, the operator's `diagnostics` naming the clone's size; nothing of it is kept. The clone itself is bounded only by its two-minute timeout while it runs, which the bound on concurrent fetches keeps to a few at once. A clone a request is still reading is never evicted: the lookup, the install, the eviction and the reads of the package out of its clone all hold the cache's lock, a lock file in the cache directory that every worker process sharing `METHOD_CACHE_DIR` respects, so several worker processes can share one cache.
 
 **Environment knobs.** The cache: `MAX_METHOD_CACHE_CLONES` (default 64), `MAX_METHOD_CACHE_TOTAL_KIB` (default 512 MiB), `MAX_METHOD_CACHE_AGE_HOURS` (default 24), `METHOD_CACHE_DIR` (default: a fixed directory under the system temp dir). The fetch itself is bounded by the pipelex runtime's fetched-package ceilings: `PIPELEX_MAX_FETCHED_PACKAGE_FILES` (default 256), `PIPELEX_MAX_FETCHED_PACKAGE_TOTAL_KIB` (default 8 MiB), and the manifest-scan bounds `PIPELEX_MAX_SCANNED_MANIFESTS` (default 100 manifests considered per fetched repository) and `PIPELEX_MAX_MANIFEST_FILE_KIB` (default 256 KiB per `METHODS.toml` read during package location). All are read once at process start.
 
