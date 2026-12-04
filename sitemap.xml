@@ -281,7 +281,15 @@
          <lastmod>2026-12-04</lastmod>
     </url>
     <url>
+         <loc>https://docs.pipelex.com/latest/building-methods/pipes/pipe-operators/PipeSpeechGen/</loc>
+         <lastmod>2026-12-04</lastmod>
+    </url>
+    <url>
          <loc>https://docs.pipelex.com/latest/building-methods/pipes/pipe-operators/PipeStructure/</loc>
+         <lastmod>2026-12-04</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.pipelex.com/latest/building-methods/pipes/pipe-operators/PipeTranscribe/</loc>
          <lastmod>2026-12-04</lastmod>
     </url>
     <url>
@@ -318,6 +326,10 @@
     </url>
     <url>
          <loc>https://docs.pipelex.com/latest/configuration/config-practical/telemetry-config/</loc>
+         <lastmod>2026-12-04</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.pipelex.com/latest/configuration/config-technical/audio-conversion-config/</loc>
          <lastmod>2026-12-04</lastmod>
     </url>
     <url>
@@ -706,6 +718,10 @@
     </url>
     <url>
          <loc>https://docs.pipelex.com/latest/features/advanced-customizations/</loc>
+         <lastmod>2026-12-04</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.pipelex.com/latest/features/audio-conversion/</loc>
          <lastmod>2026-12-04</lastmod>
     </url>
     <url>

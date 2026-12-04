@@ -771,6 +771,8 @@ By default, this creates the global `~/.pipelex/` directory, with the same files
     │   ├── 4_search_deck.toml         # Search config
     │   ├── 5_doc_gen_deck.toml        # Document engines, by format and source
     │   ├── 6_judgment_deck.toml       # Judgment config
+    │   ├── 7_transcription_deck.toml  # Transcription config
+    │   ├── 8_speech_gen_deck.toml     # Speech generation config
     │   ├── x_custom_llm_deck.toml     # Custom LLM configurations
     │   └── x_custom_extract_deck.toml # Custom extract configurations
     └── routing_profiles.toml # Model routing configuration
@@ -789,6 +791,7 @@ The deck files `pipelex init` installs resolve their defaults to these models, a
 - **Document extraction** — `default-extract-document` tries Mistral OCR, which needs your Mistral key, and otherwise reads a PDF's text layer locally with pypdfium2, which needs no key but recovers no text from a scanned page. `default-extract-image` and `default-premium` are Mistral OCR only. `default-text-from-pdf` and `default-no-inference` always read the PDF locally and call no model. See [Document Extraction](../features/document-extraction.md#the-default-extractor).
 - **Web search and web pages** — everything in `4_search_deck.toml`, and `default-extract-web-page` in `3_extract_deck.toml`, resolve to Linkup, so a method that searches the web or extracts from a web page needs a Linkup key.
 - **Judgment** — the deck names no default judgment model, so a `PipeJudge` names its model. `default-judgment` is TypeSafe's `jev-1.14.0`, which needs a TypeSafe key and reads text, and images too as a feature TypeSafe still calls its danger zone. `default-judgment-vision`, for a judgment whose prompt presents an image, is OpenAI's `gpt-6-luna`, which no backend of Pipelex serves as a judgment model yet. See [PipeJudge](../building-methods/pipes/pipe-operators/PipeJudge.md#the-judgment-model).
+- **Transcription and speech generation** — no backend file of Pipelex serves either family: their models come from an inference backend plugin, so the deck names no default for them. `7_transcription_deck.toml` holds the presets `transcribe-speakers`, which tells speakers apart and times each segment, and `transcribe-any-format`, which reads the formats phones record, through the aliases `transcription-speakers` and `transcription-any-format`. `8_speech_gen_deck.toml` holds `speech-narration` and `speech-narration-fr`, each a model and a voice, through the alias `speech-neural`. The aliases name the models the hosted Pipelex API serves, so a method written against these presets runs there unchanged, and on your own keys once a plugin declares a model under the same handle. See [Transcription and speech generation models](../configuration/config-technical/inference-backend-config.md#transcription-and-speech-generation-models).
 
 With an OpenAI key, the language and image defaults run as shipped. With an Azure OpenAI key alone, the general, large-context and small tiers run, but Azure serves neither GPT-6.2 nor GPT Image 2.6, so point the premium tiers, `default-premium` among them, and `best-gpt` at `gpt-6.1-sol`, and the image tiers on 2.6 at `gpt-image-2.5-sunburst` and `gpt-image-2.5-flare`. With any other provider, OpenRouter included, point the aliases at models it serves, as the next paragraph describes; the models each provider serves are listed under `~/.pipelex/inference/backends/`. A few presets name a model directly rather than through an alias, `retrieval-cheap`, `retrieval-premium`, `engineering-code-cheap` and `engineering-code-cheaper`, so they need overriding too. On OpenRouter, the presets that set a reasoning effort, `deep-analysis`, `quick-reasoning` and `retrieval-premium`, also need overriding without it, because its models are declared without reasoning support.
 
@@ -1510,7 +1513,7 @@ The workers that perform the actual processing in your pipelines.
 
 ## Overview
 
-Pipe operators are the building blocks of Pipelex methods. Each operator performs a specific type of work: calling an LLM, structuring text into typed data, extracting text from documents, generating images, searching the web, judging, composing data, or running custom code. Operators declare their input and output concepts, and the runtime validates type compatibility at definition time.
+Pipe operators are the building blocks of Pipelex methods. Each operator performs a specific type of work: calling an LLM, structuring text into typed data, extracting text from documents, generating images, searching the web, judging, transcribing recordings, speaking text, composing data, or running custom code. Operators declare their input and output concepts, and the runtime validates type compatibility at definition time.
 
 ## PipeLLM
 
@@ -1547,6 +1550,18 @@ See [PipeSearch reference](../building-methods/pipes/pipe-operators/PipeSearch.m
 A closed question asked of a judgment model about the evidence the step's prompt renders: yes or no, one option out of a set, or a level on a scale. The verdict comes back as a typed `YesNo`, `Choice` or `Rating` carrying the probabilities the model measured, ready to route a `PipeCondition` or gate a step on a threshold. A step may also ask several such questions about the same evidence in one request, and fill a structure with one verdict per question.
 
 See [PipeJudge reference](../building-methods/pipes/pipe-operators/PipeJudge.md).
+
+## PipeTranscribe
+
+Turns a recording, an `Audio`, into a `Transcript` with its segments, their times and, when asked, who speaks each one, or into the `Text` of its words, with a transcription model brought by an inference backend plugin. A step may name the language spoken and the names and terms the recording is expected to hold.
+
+See [PipeTranscribe reference](../building-methods/pipes/pipe-operators/PipeTranscribe.md).
+
+## PipeSpeechGen
+
+Speaks a text rendered from the step's inputs with a speech generation model, and produces the `Audio` of the speech, in the voice, at the pace and in the file format the step asks for.
+
+See [PipeSpeechGen reference](../building-methods/pipes/pipe-operators/PipeSpeechGen.md).
 
 ## PipeCompose
 
@@ -2083,7 +2098,7 @@ Pipelex provides comprehensive telemetry and observability capabilities to monit
 
 ## Langfuse Integration
 
-Full observability of every inference call with complete span data. Every call opens a generation span, whether it is an LLM call, an image generation, an extraction, a search, a judgment or a document print, with its model, its inputs and outputs, its tokens summed over every attempt, its cost at the model's declared rates, its latency and, when it fails, the category of its failure. Supports both Langfuse Cloud and self-hosted instances via the OTLP exporter. [Telemetry Setup](../setup/telemetry.md#what-an-inference-call-reports) lists what a generation span carries.
+Full observability of every inference call with complete span data. Every call opens a generation span, whether it is an LLM call, an image generation, an extraction, a search, a judgment, a transcription, a speech generation or a document print, with its model, its inputs and outputs, its tokens summed over every attempt, its cost at the model's declared rates, its latency and, when it fails, the category of its failure. Supports both Langfuse Cloud and self-hosted instances via the OTLP exporter. [Telemetry Setup](../setup/telemetry.md#what-an-inference-call-reports) lists what a generation span carries.
 
 ## OpenTelemetry (OTLP)
 
@@ -3780,6 +3795,9 @@ Here are all the native concepts you can use out of the box:
 | `Markdown` | A text written in Markdown, which refines `Text` | `MarkdownContent` |
 | `Image` | An image file | `ImageContent` |
 | `Document` | A document: PDF, Office (Word, PowerPoint, Excel), web page, or a text file such as Markdown or CSV | `DocumentContent` |
+| `Audio` | An audio recording | `AudioContent` |
+| `Transcript` | The text of a recording, in segments | `TranscriptContent` |
+| `TranscriptSegment` | A stretch of a transcript | `TranscriptSegmentContent` |
 | `TextAndImages` | Text with its associated images | `TextAndImagesContent` |
 | `Number` | A number | `NumberContent` |
 | `YesNo` | The answer to a yes/no question, with an optional probability | `YesNoContent` |
@@ -3951,17 +3969,84 @@ Which document formats a method can take depends on the models that read them: a
 
 **When a run converts an Office file.** A runtime with a document converter configured (`[runtime.document_conversion]`, off by default) hands a step the PDF of a Word, Excel or PowerPoint file, in its Office Open XML, legacy or OpenDocument form, when a model that may serve the step does not read the file's format and some model that may serve it reads PDFs, every member of a waterfall counting, or when a `PipeExtract` step whose model reads PDFs asks for page views. Only the model's input changes: the `Document` keeps its Office file, and the step's output and every later step see it as it was given. The PDF holds the file's printed pages, so comments, hidden sheets and speaker notes do not reach the model. See [Office File Conversion](../../features/office-file-conversion.md).
 
+### AudioContent
+
+Represents an audio recording: a meeting, a call, a voice note, or speech a method generated.
+
+```python
+class AudioContent(StuffContent):
+    url: str
+    public_url: str | None = None
+    mime_type: str | None = None
+    filename: str | None = None
+    title: str | None = None
+    duration_seconds: float | None = None
+    source_text: str | None = None
+```
+
+**Fields:**
+
+- `url`: The audio file URL: a storage URI, an HTTP(S) URL, or a base64 data URL
+- `public_url`: A URL a listener can open, filled by the runtime for every audio input it normalizes, exactly as for `ImageContent` and `DocumentContent`
+- `mime_type`: The MIME type of the audio file, under one canonical name per format: `audio/wav`, `audio/mpeg`, `audio/flac`, `audio/ogg`, `audio/mp4`, `audio/aac`, `audio/aiff`, `audio/x-caf`, `audio/webm`, `audio/x-matroska`, `audio/x-ms-wma`, `audio/3gpp`, `audio/3gpp2` and `audio/amr`. For every audio input the runtime reads (a `data:` URL, a local path or a `pipelex-storage://` reference), it sets it at the start of the run from the file's own container, and an `http(s)` URL, which is not fetched, keeps its declared type under its canonical name, so a recording declared `audio/x-wav`, or a WebM recording a browser names `video/webm`, is known by its canonical name
+- `filename`: The original filename of the audio file
+- `title`: The title of the recording
+- `duration_seconds`: The length of the recording, in seconds, never negative
+- `source_text`: The text that was spoken to generate the audio, present only on generated speech. Only the operator that synthesizes speech sets it, so its absence says nothing about how a recording was made
+
+**Use for:** Meeting recordings, calls, interviews, voice notes, podcasts.
+
+`Audio` is a file of its own kind: it refines neither `Image` nor `Document`, neither of them refines it, and their fields differ, so an `Audio` is never accepted where a `Document` is expected, nor a `Document` where an `Audio` is. A model does not listen to a recording through a prompt: a `PipeLLM` whose prompt or system prompt reads a variable that reaches an `Audio`, single or a list, and likewise a `PipeImgGen` (its prompt and negative prompt), a `PipeSearch` (its prompt), a `PipeJudge` (its prompt and every question) and a `PipeSpeechGen` (its text), such as `$recording` or `$meeting.recording`, is refused when the method loads, however the template writes the path: through a loop variable (`{% for meeting in meetings %}{{ meeting.recording }}`), a constant subscript (`meeting['recording']`, `meetings[0].recording`) or a list field of recordings, and the refusal points to `PipeTranscribe`, whose `Transcript` the prompt reads instead. A field of the recording that holds text, such as `$recording.title`, is read as text. Nor does a language model produce one: a `PipeLLM` whose output is an `Audio` is refused when the method loads, and points to [`PipeSpeechGen`](../pipes/pipe-operators/PipeSpeechGen.md). Asking whether a recording is there renders none of it, so it is not refused: the test of an `if` or of a conditional expression (`{% if recording %}`, `recording is defined`), the count of a list of recordings (`recordings|length`), and a loop over recordings that reads only their text fields (`{% for item in recordings %}{{ item.title }}{% endfor %}`), which is how the title of an optional `Audio?` input is read behind the guard it needs.
+
+### TranscriptContent
+
+Represents the text of a recording, in segments, whichever producer wrote it.
+
+```python
+class TranscriptSegmentContent(StuffContent):
+    text: str
+    speaker: str | None = None
+    start_seconds: float | None = None
+    end_seconds: float | None = None
+
+
+class TranscriptContent(StuffContent):
+    text: str
+    segments: list[TranscriptSegmentContent]
+    language: str | None = None
+    duration_seconds: float | None = None
+```
+
+**Fields of a `Transcript`:**
+
+- `text`: The whole transcript
+- `segments`: The segments of the transcript, in the order spoken, keeping the spaces and punctuation around their words, so that their texts concatenated with nothing between them give `text` exactly. Always present: a producer that does not split its text gives a single segment holding all of it, and a recording in which nothing is said gives an empty `text` and no segment. Segments that miss only the whitespace `text` holds between them, as a structuring model's answer often does, are given it back rather than refused: `text` set to `A. B.` with the segments `A.` and `B.` becomes the segments `A.` and ` B.`. Any other difference is refused
+- `language`: The language spoken in the recording, as a BCP 47 language tag such as `fr` or `en-US`, when the producer reports or was given one
+- `duration_seconds`: The length of the recording, in seconds, when the producer reports one
+
+**Fields of a `TranscriptSegment`:**
+
+- `text`: The words of the segment
+- `speaker`: Who speaks in the segment: a label such as `Speaker 1`, or a name, when the producer tells speakers apart
+- `start_seconds`, `end_seconds`: When the segment starts and ends, in seconds from the start of the recording, when the producer reports them. A segment never starts after it ends
+
+A producer never invents what it does not have: no speaker guessed, no time the model did not report, no language assumed. The runtime holds these rules on every transcript, so a transcript given as an input that breaks one, such as segments that do not rebuild its text, is refused naming the input. A `Transcript` or `TranscriptSegment` input takes its object bare, as the input form states it, such as `{"text": "Welcome aboard.", "segments": [{"text": "Welcome aboard."}]}`, or inside the explicit envelope. A prompt that reads a transcript reads its text, or, when its segments name speakers, one line per segment prefixed with its speaker.
+
+**Use for:** What `PipeTranscribe` produces, minutes, interview notes, subtitles, any processing of what was said in a recording.
+
 ### File formats are checked before the run
 
-At the start of every run, before any pipe runs, the runtime establishes the format of each image and document input, including the items of a list and the fields of a structured input:
+At the start of every run, before any pipe runs, the runtime establishes the format of each image, document and audio input, including the items of a list and the fields of a structured input:
 
 - A file given as a `data:` URL, a local path or a `pipelex-storage://` reference is identified from its first bytes. The identified type replaces any declared one, so a `data:image/png` URL holding a PDF is a PDF. An Office file whose bytes show only that it is a zip archive is known by its declared type or by its file name's extension (`.docx`, `.pptx`, `.xlsx`), and otherwise its format is unknown.
 - A file the bytes do not identify, such as plain text, Markdown, CSV or HTML, keeps the type it was declared with.
+- An audio input is identified by the runtime's own reading of its container (WAV, MP3, FLAC, Ogg, MP4 and M4A, AAC, AIFF, CAF, WebM, Matroska, WMA, 3GP and AMR), which wins over the declared type, and its type is always named by its format's canonical name: a WAV file is `audio/wav` whether it was declared `audio/x-wav` or `audio/wave`, and an audio-only WebM is `audio/webm` even when it was declared `video/webm`. Only an audio container counts: an ISO base media file is read as audio only under an MP4 or 3GP brand, so a HEIC or AVIF image or a QuickTime movie is not read as a recording and, since its bytes identify it, is refused, and a text file opening with a UTF-16 byte-order mark is not read as an MP3, so a file that is no recording is not taken for one.
 - An `http(s)` URL is not fetched before the run, so its format is the type it was declared with, and only that type is checked. An `http(s)` URL with no declared type is not checked against what the model reads: the provider receives it as it is.
 
 The run is then refused, with an input error naming the input, when:
 
 - an `Image` input holds a file that is not an image, whatever reads it;
+- an `Audio` input holds a file its bytes identify as something other than a recording, such as a PDF or an image, whatever reads it; a file its bytes do not identify, such as plain text, keeps its declared type and is left to the step that reads it;
 - a document input is certain to reach a step whose model does not read its format: for example, Word transcripts batched into a `PipeExtract` whose extract model reads only PDF. The error names each input, its format, the step, the model and the formats that model reads.
 - a document input known not to be a PDF is certain to reach a `PipeExtract` that asks for page views, which are drawn from a PDF whatever the step's model reads. A URL with no declared type is refused the same way when that step's model reads no PDF, since nothing it reads can give page views. See [Page views need a PDF](../pipes/pipe-operators/PipeExtract.md#page-views-need-a-pdf).
 
@@ -5036,14 +5121,14 @@ You can specify multiple inputs by using a list of concepts. For example, `input
 
 *   **`activity`** (optional): A short phrase a person watching a run reads while the pipe works, such as `activity = "Reading the lease"`. It is one line, never empty, and a contract-only signature does not carry it. The run's graph carries it on the pipe's node as `activity`, beside its `description`, and so does the trace event that starts the node, so a timeline shows it in place of the description.
 
-*   **`output_filename`** (optional): On an operator whose output is an `Image` or a `Document`, a Jinja2 template naming the file the pipe writes, such as `output_filename = "{{ counterparty }} - NDA review"`. It reads only declared inputs, counts as reading them, and must guard every optional input it names with `{% if %}`. A controller writes no file of its own, so it does not carry one. See [Naming the files a step produces](#naming-the-files-a-step-produces).
+*   **`output_filename`** (optional): On an operator whose output is an `Image`, a `Document` or an `Audio`, a Jinja2 template naming the file the pipe writes, such as `output_filename = "{{ counterparty }} - NDA review"`. It reads only declared inputs, counts as reading them, and must guard every optional input it names with `{% if %}`. A controller writes no file of its own, so it does not carry one. See [Naming the files a step produces](#naming-the-files-a-step-produces).
 
 *   **`output`**: This field declares what the pipe will produce. The output will always be an instance of the specified concept. The structure and type of the output depend on the concept definition (See more about concepts [here](../concepts/native-concepts.md)).
     *   You can specify **multiple outputs** using bracket notation (e.g., `Keyword[]` for a variable list, or `Image[3]` for exactly 3 images)
 
 ### Naming the Files a Step Produces
 
-When an operator stating `output_filename` has produced its output, the runtime renders the template once with the pipe's inputs, as they were before the step ran, so an output written under an input's name never stands in for that input, and gives each `Image` or `Document` of the output the name it builds, as the file's `filename`, the name a download and `pipelex run --save-main-stuff` use. The name is built in these steps:
+When an operator stating `output_filename` has produced its output, the runtime renders the template once with the pipe's inputs, as they were before the step ran, so an output written under an input's name never stands in for that input, and gives each `Image`, `Document` or `Audio` of the output the name it builds, as the file's `filename`, the name a download and `pipelex run --save-main-stuff` use. The name is built in these steps:
 
 1. The rendered text is normalized to NFC, each run of white space becomes one space, each of `/ \ : * ? " < > |` and each control character becomes `-`, and white space and dots are trimmed from both ends. A name that is a device name Windows reserves, such as `CON` or `LPT1`, takes a trailing `_`.
 2. The name keeps the extension of the name the runtime would have given the file: an extension the template already wrote, in any letter case, is kept as written, and any other is appended.
@@ -6202,7 +6287,7 @@ Match the value to the input's declared concept. The declared concept is applied
 | `Number` | a finite number (not a boolean, not NaN or an infinity) | `42` or `3.14` |
 | `YesNo` | a boolean | `true` / `false` |
 | `Date` | an extended ISO 8601 date/datetime string (or a TOML date literal) | `"2026-09-01"` |
-| `Image` / `Document` | a URL or file path | `"photo.jpg"`, `"https://…/a.pdf"` |
+| `Image` / `Document` / `Audio` | a URL or file path | `"photo.jpg"`, `"https://…/a.pdf"`, `"meeting.m4a"` |
 | a structured concept | an object | `{"name": "Alice", "age": 30}` |
 
 ```json
@@ -6266,7 +6351,7 @@ The columns map to the concept's fields. See [CSV Input & Output](csv-input-and-
 
 ## Files and relative paths
 
-For `Image`/`Document` inputs, a **relative** path is resolved against the **inputs file's** directory (a leading `~` expands to your home directory; absolute paths, `http(s)://`, and storage URIs are used as-is). So an `inputs.json` sitting next to a `contracts/` folder can say `"contract": "contracts/nda.pdf"` and it resolves correctly regardless of where you launch the command.
+For `Image`, `Document` and `Audio` inputs, a **relative** path is resolved against the **inputs file's** directory (a leading `~` expands to your home directory; absolute paths, `http(s)://`, and storage URIs are used as-is). So an `inputs.json` sitting next to a `contracts/` folder can say `"contract": "contracts/nda.pdf"` and it resolves correctly regardless of where you launch the command.
 
 Tabular references use the same relative-path resolution, but v1 reads local tabular files only. A `.csv` path must resolve to a local file; download remote or storage-hosted tables before referencing them.
 
@@ -7282,6 +7367,8 @@ Here are the primary pipe operators available in Pipelex:
 -   [**`PipeImgGen`**](./PipeImgGen.md): Generates images from a text prompt using models like GPT Image, Flux, or other image generation models.
 -   [**`PipeSearch`**](./PipeSearch.md): Searches the web using a configurable search provider and returns structured results with an answer and source citations.
 -   [**`PipeJudge`**](./PipeJudge.md): Asks a judgment model a closed question about the evidence its prompt presents, and returns a `YesNo`, a `Choice` or a `Rating` verdict with the probabilities the model measured, or asks several in one request and fills a structure with their verdicts.
+-   [**`PipeTranscribe`**](./PipeTranscribe.md): Turns a recording into a `Transcript`, with its segments, its times and, when asked, its speakers, or into the `Text` of its words, with a transcription model.
+-   [**`PipeSpeechGen`**](./PipeSpeechGen.md): Speaks a text rendered from its inputs with a speech generation model, and produces the `Audio` of the speech.
 -   [**`PipeFunc`**](./PipeFunc.md): An escape hatch that allows you to execute any custom Python function, giving you maximum flexibility.
 -   [**`PipeCompose`**](./PipeCompose.md): Composes outputs deterministically from working memory — renders Jinja2 templates for formatted reports or complex prompts, or constructs structured objects by mapping fields from inputs, without an LLM.
 -   [**`PipeDocGen`**](./PipeDocGen.md): Generates a document file from its inputs, calling no AI model: a PDF laid out from a structure or formatted from a Markdown report, and with the Pipelex document generation plugin a PDF from an HTML template, an Excel workbook, a Word document or a PowerPoint deck.
@@ -7298,6 +7385,8 @@ Pipelex provides the following pipe operators:
 - `PipeSearch`: For web search with structured results
 - `PipeJudge`: For a closed question answered with a verdict and its probabilities
 - `PipeStructure`: For turning free-form text into structured data
+- `PipeTranscribe`: For turning a recording into a transcript
+- `PipeSpeechGen`: For speaking a text into a recording
 - `PipeDocGen`: For generating a document file, such as a PDF, from structured data
 
 ## PipeLLM
@@ -7391,6 +7480,26 @@ Asks a judgment model closed questions about the evidence its prompt presents.
 - Verdicts carrying the probabilities the model measured, and a threshold for a yes/no
 - The evidence written as a prompt template, rendered as a `PipeLLM`'s prompt is, its images and documents sent as files to a model that reads them
 - Two-sided criteria for a yes/no, and rating levels that may carry labels, which the verdict reports
+
+## PipeTranscribe
+
+Turns one recording into text with a transcription model.
+
+### Key Features
+
+- A `Transcript` with its segments, their times and, when asked, their speakers, or the `Text` of the words alone
+- The language spoken, and a vocabulary of the names and terms the recording is expected to hold
+- What the model can do read off its spec: speakers, vocabulary, recording formats and length
+
+## PipeSpeechGen
+
+Speaks a text with a speech generation model.
+
+### Key Features
+
+- The text written as a template over the inputs, rendered as plain text with no tags
+- The voice, the pace and the file format, each overriding the model reference's
+- What the model can do read off its spec: voices, formats and the longest text it speaks
 
 
 ## PipeLLM
@@ -7920,7 +8029,7 @@ max_workbook_uncompressed_bytes = 100_000_000
 max_table_cells = 2_000_000
 ```
 
-A workbook whose parts would hold more than `max_workbook_uncompressed_bytes` once decompressed, as its archive declares them, is refused before it is decompressed, and a Table, a named range or a range on a sheet spanning more than `max_table_cells` cells, its rows, header included, times its columns, is refused before its cells are read. Cells are only ever read within the part of the sheet that holds cells: a column of the Table's declared range past the sheet's last filled column is no column of the table, and a row past the sheet's last filled row is an empty data row, counted toward the row position without being read. Such a row is still a record the step outputs, so every row the Table declares counts toward `max_table_cells`, only its columns being clipped to the sheet, and a Table counts at least one column wide; a Table with no column within the sheet has no header cell and is refused. A CSV file is held to `max_table_cells` too, counted while it is parsed, the header's cells and each line's, a line narrower than the header counting as wide as it and a blank line not at all, and parsing stops as soon as the count passes the limit. Both refusals are `input.too_large`, naming the input. A refused file is fixed by reading a smaller table, or by raising the limits on a deployment that has the memory for it.
+A workbook whose parts would hold more than `max_workbook_uncompressed_bytes` once decompressed, as its archive declares them, is refused before it is decompressed, and a Table, a named range or a range on a sheet spanning more than `max_table_cells` cells, its rows, header included, times its columns, is refused before its cells are read. Cells are only ever read within the part of the sheet that holds cells: a column of the Table's declared range past the sheet's last filled column is no column of the table, and a row past the sheet's last filled row is an empty data row, counted toward the row position without being read. Such a row is still a record the step outputs, so every row the Table declares counts toward `max_table_cells`, only its columns being clipped to the sheet, and a Table counts at least one column wide; a Table with no column within the sheet has no header cell and is refused. A CSV file is held to `max_table_cells` too, counted while it is parsed, the header's cells and each line's, a line narrower than the header counting as wide as it and a blank line not at all, and parsing stops as soon as the count passes the limit. Both refusals are `input.too_large`, naming the input, the limit and the size reached, counted in the `unit` `bytes` for a workbook's decompressed size and `cells` for a table's cells; a CSV file's size is the cells counted when parsing stopped. A refused file is fixed by reading a smaller table, or by raising the limits on a deployment that has the memory for it.
 
 The table decides how many records the step outputs, so a step of a controller that asks it for a single output (`multiple_output = false`) or a fixed count (`nb_output`) fails when it runs, as `method.output_multiplicity_mismatch`; a batch over the step, or `multiple_output = true`, is fine.
 
@@ -8769,6 +8878,95 @@ The model sees the rendered prompt, `The total of an invoice, in euros: 7420.0`,
 - [PipeCondition](../pipe-controllers/PipeCondition.md) - Route on a verdict
 
 
+## PipeTranscribe
+
+# PipeTranscribe
+
+The `PipeTranscribe` operator turns one recording, an `Audio`, into text with a transcription model. It produces a `Transcript`, which keeps the segments the model heard with their times and, when asked, who speaks each one, or a `Text`, which keeps the words alone.
+
+No model reads a recording through a prompt: a `PipeLLM`, a `PipeImgGen`, a `PipeSearch`, a `PipeJudge` or a `PipeSpeechGen` whose template reads an `Audio` is refused when the method loads. A recording is transcribed first, and the transcript is what the later steps read.
+
+## How it works
+
+```toml
+[pipe.transcribe_call]
+type        = "PipeTranscribe"
+description = "Transcribes a call, telling the harbour master and the caller apart"
+inputs      = { call = "Audio" }
+output      = "Transcript"
+model       = "$transcribe-speakers"
+language    = "fr"
+vocabulary  = ["Saint-Malo", "capitainerie"]
+speakers    = true
+```
+
+**One recording in, one transcript out.** A `PipeTranscribe` declares exactly one input, an `Audio` or a concept refining it, which is neither a list nor optional, since there is nothing to transcribe without it. Its output is a `Transcript` or a `Text`, or a concept refining one, and is not a list either. To transcribe every recording of a list, map the `PipeTranscribe` over it with a [`PipeBatch`](../pipe-controllers/PipeBatch.md).
+
+**What the step asks of the transcript.** Optional fields say what the step expects, and are written in the method rather than rendered from the inputs:
+
+| Field | What it asks |
+| ----- | ------------ |
+| `language` | The language spoken, as a BCP 47 tag such as `fr` or `en-US`. Any tag well-formed by the grammar of RFC 5646 is taken, private-use and grandfathered tags included; whether its subtags are registered is not checked. Left out, the model detects it. The transcript's `language` is the one the model reports, else this one. |
+| `vocabulary` | The words and phrases the recording is expected to hold, such as names and terms of the trade, which the model is primed with. No entry may be blank. |
+| `speakers` | Whether each segment names its speaker, `false` by default. A `Text` has nowhere to put a speaker, so a step setting `speakers = true` must produce a `Transcript`. |
+
+**The transcript.** A `Transcript` carries the full `text`, its `language`, the recording's `duration_seconds` and its `segments`, each with its `text`, its `start_seconds` and `end_seconds`, and its `speaker` when the step asked for speakers. The [native concepts page](../../concepts/native-concepts.md) describes these fields. A `Text` output holds the transcript's text alone.
+
+## The transcription model
+
+A step names its model with `model`, a model handle, an alias such as `@transcription-speakers` or a preset such as `$transcribe-speakers`. Pipelex serves no transcription model out of the box and its deck names no default: a transcription backend comes with an inference backend plugin, and a step naming no model where the deck names no default is refused when the method loads with `model.unspecified`. The presets the deck ships name what a step needs rather than a model (see [Transcription and speech generation models](../../../configuration/config-technical/inference-backend-config.md#transcription-and-speech-generation-models)).
+
+**What the model can do is read off its spec, when this boot serves it.** When the method loads, a step asking for speakers from a model that does not tell speakers apart, or for a vocabulary longer than the model takes, is refused with `model.capability_unsupported`. Before the call, in a dry run as in a live one, those are checked again, and so is the recording: a format the model does not read is refused with `input.file_type_unsupported`, and a recording longer than the model takes with `input.too_large`, its size and limit in seconds. A recording's length is checked only when the `Audio` states its `duration_seconds`, or once an audio converter has measured it. When the runtime has an audio converter (`[runtime.audio_conversion]`, off by default), a recording whose format the model does not read is not refused: a live step hands the model the recording converted into a format it reads, and measures the length of a recording that does not state it when the model limits the length. Only the model's input changes; the step's output and every later step see the recording as it was given (see [Audio Conversion](../../../features/audio-conversion.md)). A model this boot does not serve is accepted, its capabilities unknown, and whichever runtime serves it checks them in turn.
+
+## Pricing
+
+A transcription is priced by the seconds of audio the model heard, rounded up to a whole second, at the rates its model configuration states.
+
+
+## PipeSpeechGen
+
+# PipeSpeechGen
+
+The `PipeSpeechGen` operator speaks a text with a speech generation model and produces an `Audio`, the recording of the speech, stored like any other file a run produces. Its text is a template over the pipe's inputs.
+
+## How it works
+
+```toml
+[pipe.announce_departure]
+type            = "PipeSpeechGen"
+description     = "Speaks the notice of a ferry's new departure time"
+inputs          = { ferry_name = "Text", departure_time = "Text" }
+output          = "Audio"
+text            = "The $ferry_name ferry now leaves at $departure_time."
+model           = "$speech-narration"
+speed           = 0.9
+output_format   = "mp3"
+output_filename = "{{ ferry_name }} departure notice"
+```
+
+**The text is spoken as it renders.** `text` is a template with the same shorthand as a `PipeLLM` prompt, but its inputs render as plain text with no tags around them, since a tag or a markup sign would be read aloud. Every declared input must be read by the text or by `output_filename`, and an input neither reads is refused when the method loads. The text cannot be empty, and a text that renders to nothing but whitespace fails the step with `pipe.prompt_empty`. The text is for words: a text reading an `Audio`, an `Image` or a `Document` is refused when the method loads.
+
+**One text in, one recording out.** The output is an `Audio` or a concept refining it, and is not a list. To speak every text of a list, map the `PipeSpeechGen` over it with a [`PipeBatch`](../pipe-controllers/PipeBatch.md). The produced `Audio` carries the text it speaks as its `source_text`.
+
+**How it is spoken.** Optional fields say how:
+
+| Field | What it sets |
+| ----- | ------------ |
+| `voice` | The name of one of the model's voices, such as `en-US-AvaNeural`. It overrides the voice the model reference sets; left out on both, the model speaks in its own default voice. |
+| `speed` | The pace, from `0.5` to `2.0`, `1.0` being the model's normal pace. It overrides the speed the model reference sets. |
+| `output_format` | The file format, `mp3`, `wav` or `ogg_opus`. Left out, the model writes its own default. |
+
+## The speech generation model
+
+A step names its model with `model`, a model handle, an alias such as `@speech-neural` or a preset such as `$speech-narration`, and a preset may carry a voice and a speed besides its model. Pipelex serves no speech generation model out of the box and its deck names no default: a speech backend comes with an inference backend plugin, and a step naming no model where the deck names no default is refused when the method loads with `model.unspecified` (see [Transcription and speech generation models](../../../configuration/config-technical/inference-backend-config.md#transcription-and-speech-generation-models)).
+
+**What the model can do is read off its spec, when this boot serves it.** When the method loads, a voice the model does not speak with and a format it does not write are refused with `model.capability_unsupported`. A format the model does not write passes when the runtime has an audio converter (`[runtime.audio_conversion]`, off by default): the model then speaks in a format it writes, and the step delivers the speech converted into the one asked (see [Audio Conversion](../../../features/audio-conversion.md)). A voice the step does not set comes from the deck, from the preset it names or the deck's default, and one the deck pairs with a model that does not speak it is the deployment's to fix: it is refused with `pipelex.config.invalid`, naming the deck's setting rather than the step. Before the call, in a dry run as in a live one, those are checked again, and a rendered text longer than the model speaks in one request is refused with `pipe.prompt_too_long`, its size and limit in characters. A model this boot does not serve is accepted, its capabilities unknown, and whichever runtime serves it checks them in turn.
+
+## Pricing
+
+A speech generation is priced by the characters the model spoke, at the rates its model configuration states.
+
+
 ## PipeCompose
 
 # PipeCompose
@@ -9059,6 +9257,7 @@ With no template, the step lays its inputs out by itself, which is called the au
 - a `Text` input prints as paragraphs, and a [`Markdown`](../../concepts/native-concepts.md) input prints formatted, with its headings, emphasis, lists, tables, code blocks and links;
 - an `Html` input prints as its text with the tags removed, since the auto-layout does not interpret HTML, a table row on one line with its cells separated by `|`;
 - an `Image` prints as a picture, with its caption;
+- a `Document` or an `Audio` prints as its title, else its file name, beside the address it opens at, its public URL or else its URL; a file given as a `data:` URL is named by its type rather than printed whole, such as `embedded audio/wav`;
 - a verdict prints as its verdict alone, like any scalar: a `YesNo` as its answer, a `Choice` as its option key and a `Rating` as its level, without the probability or confidence a producer reported;
 - a list of images, of `Markdown` texts or of other native values prints item by item, each as it would print alone.
 
@@ -9985,7 +10184,7 @@ For durable, rate-limited execution of very large batches, run the pipeline on t
 
 On a durable runtime, a run keeps a history of what it did, and its engine bounds that history in bytes and in events. Every item of a batch writes into its run's history what its branch starts with and what it hands back, so the number of items a batch can run depends on how large each item and its branch's inputs are, not on a fixed item count.
 
-Before its first item starts, a `PipeBatch` asks the runtime's router whether the whole batch fits. A runtime that runs in one process keeps no such history and always answers yes. A durable runtime may estimate what the batch would write from its first item and its item count, and refuse a batch that would not fit, before any item is billed, rather than let its engine end the run halfway; a runtime that does not check lets the batch run. A refused batch fails at the `PipeBatch` with `input.too_large`, whose `input` is the batched list as you named it, whose `size` is its item count and whose `limit` is the largest item count that fits, left out when not even one item fits; its message, for the operator, also names the bytes and the events the batch would write and those the run had left. When items later in the list turn out much larger than the first, the runtime may also stop the batch during its fan-out, with the same code and a message saying how many items had started.
+Before its first item starts, a `PipeBatch` asks the runtime's router whether the whole batch fits. A runtime that runs in one process keeps no such history and always answers yes. A durable runtime may estimate what the batch would write from its first item and its item count, and refuse a batch that would not fit, before any item is billed, rather than let its engine end the run halfway; a runtime that does not check lets the batch run. A refused batch fails at the `PipeBatch` with `input.too_large`, whose `input` is the batched list as you named it, whose `size` is its item count and whose `limit` is the largest item count that fits, left out when not even one item fits, and which carries no `unit`, since a count of items is none of the units the code takes; its message, for the operator, also names the bytes and the events the batch would write and those the run had left. When items later in the list turn out much larger than the first, the runtime may also stop the batch during its fan-out, with the same code and a message saying how many items had started.
 
 To run a list that is refused, split it into shorter lists, each batched by a run of its own, or make each item, and what its branch pipe reads besides it, smaller. When not even one item fits, only smaller items help, and the refusal says so.
 
@@ -10883,6 +11082,8 @@ The Model Deck is your central configuration hub for all LLM-related settings. I
 - `4_search_deck.toml`: Search configuration
 - `5_doc_gen_deck.toml`: The document engines `PipeDocGen` prints with, by format and source
 - `6_judgment_deck.toml`: Judgment configuration
+- `7_transcription_deck.toml`: Transcription configuration
+- `8_speech_gen_deck.toml`: Speech generation configuration
 - `x_custom_extract_deck.toml`: Custom extraction waterfalls/overrides (loaded last)
 - `x_custom_llm_deck.toml`: Custom LLM waterfalls/overrides (loaded last)
 
@@ -10904,6 +11105,8 @@ The Model Deck is your central configuration hub for all LLM-related settings. I
         ├── 4_search_deck.toml         # Search config
         ├── 5_doc_gen_deck.toml        # Document engines, by format and source
         ├── 6_judgment_deck.toml       # Judgment config
+        ├── 7_transcription_deck.toml  # Transcription config
+        ├── 8_speech_gen_deck.toml     # Speech generation config
         ├── x_custom_extract_deck.toml # Custom extraction waterfalls/overrides
         └── x_custom_llm_deck.toml     # Custom LLM waterfalls/overrides
 ```
@@ -11503,7 +11706,7 @@ Locally-modified files are preserved as `<file>.bak.<UTC-timestamp>` before the 
 
 Pipelex draws a sharp line between the files it owns and the files you own.
 
-- **Managed (pipelex-owned)** — the numbered deck files, `1_llm_deck.toml`, `2_img_gen_deck.toml`, `3_extract_deck.toml`, `4_search_deck.toml`, `5_doc_gen_deck.toml` and `6_judgment_deck.toml`, and `backends/internal.toml`. These are refreshed by `pipelex update`. Local edits are preserved with a `.bak.<timestamp>` backup but will not survive future updates.
+- **Managed (pipelex-owned)** — the numbered deck files, `1_llm_deck.toml`, `2_img_gen_deck.toml`, `3_extract_deck.toml`, `4_search_deck.toml`, `5_doc_gen_deck.toml`, `6_judgment_deck.toml`, `7_transcription_deck.toml` and `8_speech_gen_deck.toml`, and `backends/internal.toml`. These are refreshed by `pipelex update`. Local edits are preserved with a `.bak.<timestamp>` backup but will not survive future updates.
 - **User overrides** — any file in the deck directory whose name starts with `x_custom_` (e.g. `x_custom_llm_deck.toml`, `x_custom_extract_deck.toml`). `pipelex update` never tracks, hashes, copies, or removes these, while `pipelex init`, a full reset, rewrites the two the kit ships. Add new ones whenever you need to override aliases, presets, or default choices for a backend.
 - **Every other backend file** — `openai.toml`, `anthropic.toml`, a backend of your own, and the rest of `backends/`. `pipelex update` never touches them; `pipelex init`, a full reset, rewrites the ones the kit ships, such as `openai.toml`, and leaves a backend of your own in place. Declare models of your own in a backend of your own rather than in `internal.toml`.
 
@@ -12295,7 +12498,7 @@ The output JSON contains the complete working memory after pipeline execution, i
 
 ### The results directory
 
-Each run that saves anything gets its own numbered directory under `--output-dir` (`results/<pipe_code>_output_01/`, then `_02`, and so on), named after the pipe's own code even when it was named as `domain.pipe_code` or through a dependency's alias, on a hosted run too. The directory holds a `.gitignore` ignoring everything in it, so a run started from inside a method's folder never adds its outputs to the method's tree. A local run of a bundle or a folder also writes `method_tree.json` there, the record of the [method tree](../../building-methods/method-trees.md#limits-and-the-tree-digest) it read: its digest, its root on this machine, its entry and each file's path, hash and size. With `--save-working-memory` it holds `working_memory.json`, with `--save-main-stuff` the `main_stuff.*` renders, and with `--graph` the graph outputs that `graphs_inclusion` enables: `graphspec.json`, the Mermaid code and viewer, and the ReactFlow viewer. When the main output is a Document or an Image, `--save-main-stuff` also copies the file itself into the directory under its own name, so a PDF that a [`PipeDocGen`](../../building-methods/pipes/pipe-operators/PipeDocGen.md) step produced lands as `invoice-INV-2026-0142.pdf` and opens with a double-click, and the run prints its path. It never replaces a file the run writes in the directory: a file whose name is taken, such as a document passed through from an earlier run as `main_stuff.json`, is saved as `main_stuff-1.json`. A dry run produces no file, so it copies nothing. A file a step names with [`output_filename`](../../building-methods/pipes/index.md#naming-the-files-a-step-produces) is copied under that name. When the run has a [result line](../../building-methods/packages.md#result-line), the one line wording what it produced, the run prints it on stderr as `Result: <line>`, with any control character escaped (`\x1b` for an escape byte) since the line words the method's output, and writes it as it is to `result_line.txt` in the directory when the run saves anything, listed with the saved files, or warns when the directory refuses it; a dry run computes the line from its mock values and prints it as `Result (dry run, from mock values): <line>`; a main output file is never saved under that name, nor as `working_memory.json`. In `working_memory.json` each stuff names its concept by ref — `{"stuff_code": …, "stuff_name": …, "concept": "<domain>.<Code>", "content": …}` — and carries no concept definition; see [Working Memory](../../building-methods/pipes/working-memory.md#in-memory-and-on-the-wire).
+Each run that saves anything gets its own numbered directory under `--output-dir` (`results/<pipe_code>_output_01/`, then `_02`, and so on), named after the pipe's own code even when it was named as `domain.pipe_code` or through a dependency's alias, on a hosted run too. The directory holds a `.gitignore` ignoring everything in it, so a run started from inside a method's folder never adds its outputs to the method's tree. A local run of a bundle or a folder also writes `method_tree.json` there, the record of the [method tree](../../building-methods/method-trees.md#limits-and-the-tree-digest) it read: its digest, its root on this machine, its entry and each file's path, hash and size. With `--save-working-memory` it holds `working_memory.json`, with `--save-main-stuff` the `main_stuff.*` renders, and with `--graph` the graph outputs that `graphs_inclusion` enables: `graphspec.json`, the Mermaid code and viewer, and the ReactFlow viewer. When the main output is a Document, an Image or an Audio, `--save-main-stuff` also copies the file itself into the directory under its own name, so a PDF that a [`PipeDocGen`](../../building-methods/pipes/pipe-operators/PipeDocGen.md) step produced lands as `invoice-INV-2026-0142.pdf` and opens with a double-click, and the run prints its path. It never replaces a file the run writes in the directory: a file whose name is taken, such as a document passed through from an earlier run as `main_stuff.json`, is saved as `main_stuff-1.json`. A dry run produces no file, so it copies nothing. A file a step names with [`output_filename`](../../building-methods/pipes/index.md#naming-the-files-a-step-produces) is copied under that name. When the run has a [result line](../../building-methods/packages.md#result-line), the one line wording what it produced, the run prints it on stderr as `Result: <line>`, with any control character escaped (`\x1b` for an escape byte) since the line words the method's output, and writes it as it is to `result_line.txt` in the directory when the run saves anything, listed with the saved files, or warns when the directory refuses it; a dry run computes the line from its mock values and prints it as `Result (dry run, from mock values): <line>`; a main output file is never saved under that name, nor as `working_memory.json`. In `working_memory.json` each stuff names its concept by ref — `{"stuff_code": …, "stuff_name": …, "concept": "<domain>.<Code>", "content": …}` — and carries no concept definition; see [Working Memory](../../building-methods/pipes/working-memory.md#in-memory-and-on-the-wire).
 
 Beside `graphspec.json`, and gated by the same `graphspec_json` flag, the run writes the three files that describe the data the graph carries:
 
@@ -13448,7 +13651,7 @@ These commands do not have subcommands:
 | `fmt` | Format a `.mthds`/`.toml`/`.plx` file in-place (delegates to `plxt`) |
 | `lint` | Lint a `.mthds`/`.toml`/`.plx` file for errors (delegates to `plxt`) |
 | `models` | List available model presets, aliases, and waterfalls (`--format markdown\|json` success, default: markdown; `--error-format` for errors, defaults to the program's `--error-format`, then to `--format`'s value) |
-| `check-model` | Check a model reference for a model category (`check-model <reference> --type <category>`, the category being `llm`, `extract`, `img_gen`, `search`, `judgment` or `doc_gen`) and suggest alternatives when it is not valid. It applies the rule a validation applies, as [`GET /v1/models/check`](../../api-server/models.md#check-a-model-reference) does: a sigiled reference names that kind of binding, and a bare name is valid when it is a model of the category, an alias of the category, or a waterfall of the category while model fallback is on; a `handle:` reference writes a bare name without reading a sigil, so `handle:@best-gpt` is the bare name `@best-gpt`, not the alias `best-gpt`. `--format markdown\|json` success, default: markdown; `--error-format` for errors, defaults to the program's `--error-format`, then to `--format`'s value |
+| `check-model` | Check a model reference for a model category (`check-model <reference> --type <category>`, the category being `llm`, `extract`, `img_gen`, `search`, `judgment`, `transcription`, `speech_gen` or `doc_gen`) and suggest alternatives when it is not valid. It applies the rule a validation applies, as [`GET /v1/models/check`](../../api-server/models.md#check-a-model-reference) does: a sigiled reference names that kind of binding, and a bare name is valid when it is a model of the category, an alias of the category, or a waterfall of the category while model fallback is on; a `handle:` reference writes a bare name without reading a sigil, so `handle:@best-gpt` is the bare name `@best-gpt`, not the alias `best-gpt`. `--format markdown\|json` success, default: markdown; `--error-format` for errors, defaults to the program's `--error-format`, then to `--format`'s value |
 | `doctor` | Check config, credentials, and model health; a hosted setup (`[run] execution = "hosted"`) is judged by its Pipelex API key, reported in `checks.pipelex_api_key`, with `execution` at the top level and the provider credentials and models rows marked `informational` (`--format markdown\|json` success, default: markdown; `--error-format` for errors, defaults to the program's `--error-format`, then to `--format`'s value) |
 
 ## Output Contract
@@ -13607,7 +13810,7 @@ In addition to the base `pipelex.toml`, Pipelex applies override files from **in
 
 The configuration is organized into these main sections. The first three mirror the layers of the runtime:
 
-1. `[runtime]` - process-scoped infrastructure: storage (including `inline_text_max_bytes`, the size past which a text, HTML or JSON value is stored rather than kept inline, see [Cloud Storage › Large texts](../features/cloud-storage.md#large-texts)), secrets, logging, error trackers (see [Error Tracking](config-practical/error-tracking-config.md)), cloud credentials, outbound network posture, document conversion (Office files to PDF, off by default, see [Document Conversion](config-technical/document-conversion-config.md)), the limits a spreadsheet is read under (`[runtime.table_reading]`, see [PipeStructure › Reading a spreadsheet](../building-methods/pipes/pipe-operators/PipeStructure.md#reading-a-spreadsheet)), reporting, tracing, observation, and the plugin denylist
+1. `[runtime]` - process-scoped infrastructure: storage (including `inline_text_max_bytes`, the size past which a text, HTML or JSON value is stored rather than kept inline, see [Cloud Storage › Large texts](../features/cloud-storage.md#large-texts)), secrets, logging, error trackers (see [Error Tracking](config-practical/error-tracking-config.md)), cloud credentials, outbound network posture, document conversion (Office files to PDF, off by default, see [Document Conversion](config-technical/document-conversion-config.md)), audio conversion (recordings a model cannot read or write, off by default, see [Audio Conversion](config-technical/audio-conversion-config.md)), the limits a spreadsheet is read under (`[runtime.table_reading]`, see [PipeStructure › Reading a spreadsheet](../building-methods/pipes/pipe-operators/PipeStructure.md#reading-a-spreadsheet)), reporting, tracing, observation, and the plugin denylist
 2. `[inference]` - the model-calling seam: the model deck, LLM, image generation, extraction, the default templating style, and dry-run mocks
 3. `[interpreter]` - library-scoped method machinery: MTHDS parsing, the limits a method tree is listed under, pipe runs, pipe functions, pipeline execution, source scanning, and the builder
 4. `[run]` - where `pipelex run` and `pipelex-agent run` execute a method by default: on this machine or on the hosted Pipelex API, see [Run Configuration](config-practical/run-config.md)
@@ -14598,7 +14801,7 @@ A run may override `pipe_codes` and `output_class_names` together with its own `
 !!! warning "Privacy Note"
     These capture settings only affect data sent to **your** PostHog. Langfuse and OTLP exporters always receive full span data without redaction.
 
-The capture settings never redact what a generation names about its model and its usage: the serving provider, the model id and handle, the tokens, the cost, the attempt count and the failure's category always reach your PostHog, since none of them is content. A generation's span name keeps its output type, `Text`, `Image`, `Pages`, `Document` or a judgment's `Object`, when the pipe code is redacted; only a structured output's class name is redacted with `output_class_names`. [Telemetry Setup](../../setup/telemetry.md#what-an-inference-call-reports) lists every property a generation carries.
+The capture settings never redact what a generation names about its model and its usage: the serving provider, the model id and handle, the tokens, the cost, the attempt count and the failure's category always reach your PostHog, since none of them is content. A generation's span name keeps its output type, `Text`, `Image`, `Pages`, `Audio`, `Document`, or a judgment's or a transcription's `Object`, when the pipe code is redacted; only a structured output's class name is redacted with `output_class_names`. [Telemetry Setup](../../setup/telemetry.md#what-an-inference-call-reports) lists every property a generation carries.
 
 ---
 
@@ -15152,6 +15355,8 @@ All inference backend configurations are stored in the `.pipelex/inference/` dir
         ├── 4_search_deck.toml        # Web search config
         ├── 5_doc_gen_deck.toml       # Document engines, by format and source
         ├── 6_judgment_deck.toml      # Judgment config
+        ├── 7_transcription_deck.toml # Transcription config
+        ├── 8_speech_gen_deck.toml    # Speech generation config
         ├── x_custom_llm_deck.toml    # Custom LLM waterfalls/overrides
         └── x_custom_extract_deck.toml # Custom extract waterfalls
 ```
@@ -15159,7 +15364,7 @@ All inference backend configurations are stored in the `.pipelex/inference/` dir
 Deck files are loaded in order by their numeric prefix (`1_`, `2_`, `3_`), with custom/override files (`x_` prefix) loaded last.
 
 !!! tip "Numbered files are pipelex-managed; overrides go in `x_custom_*.toml`"
-    The numbered deck files (`1_llm_deck.toml`...`6_judgment_deck.toml`) are refreshed by `pipelex update` when a new release ships an updated deck. Local edits to those files are preserved with a timestamped `.bak` backup but will not survive future updates.
+    The numbered deck files (`1_llm_deck.toml`...`8_speech_gen_deck.toml`) are refreshed by `pipelex update` when a new release ships an updated deck. Local edits to those files are preserved with a timestamped `.bak` backup but will not survive future updates.
 
     To customize aliases, presets, or default choices without conflict, edit (or create) any file in this directory whose name starts with `x_custom_` — Pipelex never tracks or overwrites those. See [`pipelex update`](../../tools/cli/update.md) for the full workflow.
 
@@ -15655,6 +15860,80 @@ Search presets support the following options:
 - `model`: The search model to use (e.g., `linkup-standard`, `linkup-deep`)
 - `include_images`: Whether to include images in search results
 - `include_inline_citations`: Whether to include inline citations in the answer
+
+### Transcription and speech generation models
+
+No backend file of Pipelex serves a transcription model or a speech generation model: an inference backend plugin brings them, and declares its models as any backend does, with `model_type = "transcription"` or `model_type = "speech_gen"`. The model deck therefore names no default for either family, and a step names the model it uses. `.pipelex/inference/deck/7_transcription_deck.toml` and `8_speech_gen_deck.toml` hold presets that name what a step needs rather than a model:
+
+```toml
+[transcription.aliases]
+transcription-speakers = "mai-transcribe-2"
+transcription-any-format = "azure-fast-transcription"
+
+[transcription.presets]
+transcribe-speakers = { model = "@transcription-speakers", description = "Tells speakers apart and times each segment" }
+transcribe-any-format = { model = "@transcription-any-format", description = "Reads the formats phones record, M4A and WebM included" }
+
+[speech_gen.aliases]
+speech-neural = "azure-neural-voices"
+
+[speech_gen.presets]
+speech-narration = { model = "@speech-neural", voice = "en-US-AvaNeural", description = "A warm voice reading English aloud" }
+speech-narration-fr = { model = "@speech-neural", voice = "fr-FR-DeniseNeural", description = "A warm voice reading French aloud" }
+```
+
+The aliases name the models the hosted Pipelex API serves, so a method written against the presets runs there unchanged, and on your own keys once a plugin declares a model under the same handle; until then a step naming one fails with a model-not-found error. A speech generation preset may set a `voice` and a `speed`, from `0.5` to `2.0`, besides its model; a step's own `voice` and `speed` win over the preset's.
+
+A transcription is priced by the seconds of audio it heard, rounded up to a whole second, and a speech generation by the characters it spoke. A model's rates are per million tokens, as every model's are, and Pipelex records each second or character as a million tokens in and out, so a transcription or speech model states the price of one second or one character as its `input` plus its `output` cost:
+
+```toml
+["acme-transcribe"]
+model_type = "transcription"
+sdk = "acme_transcribe"     # the transcription SDK the provider's plugin registers
+inputs = ["audio"]
+outputs = ["transcript"]
+costs = { input = 0.0001 }  # $0.36 an hour: $0.0001 a second
+
+["acme-voices"]
+model_type = "speech_gen"
+sdk = "acme_speak"          # the speech SDK the provider's plugin registers
+inputs = ["text"]
+outputs = ["audio"]
+costs = { input = 0.000016 } # $16 per million characters
+```
+
+The run's cost report and the event every inference call ends with price these calls at those rates; the event leaves their token counts off, since a second or a character is not a token.
+
+A transcription or speech model states what it can do in its spec, and `PipeTranscribe` and `PipeSpeechGen` refuse a step asking for more, when the method loads and again before the call. Each key is optional, and a model that states none is held to nothing:
+
+| Family | Key | What it states |
+| ------ | --- | -------------- |
+| transcription | `inputs` | The recording formats the model reads, among `wav`, `mp3`, `flac`, `ogg`, `m4a`, `aac`, `aiff`, `caf`, `webm`, `mka`, `wma`, `3gp`, `3g2` and `amr`, beside the kind `audio`; a recording in another format is refused with `input.file_type_unsupported`, unless the runtime has an audio converter, which converts it, and a spec spelling a format otherwise, such as `mp4` or `opus`, fails to load |
+| transcription | `outputs` | `speakers` when the model names the speaker of each segment; a step asking for `speakers` from a model that does not is refused |
+| transcription | `max_audio_duration_seconds` (valued constraint) | The longest recording the model takes, in seconds; a longer one is refused with `input.too_large`, when the recording states its length or, with an audio converter, once the converter has measured it |
+| transcription | `conversion_target` (valued constraint) | The format a recording the model cannot read is converted into when the runtime has an audio converter, one of `ogg`, `mp3`, `wav` and `flac`, which must be among the formats the model reads; left out, Ogg Opus when the model reads `ogg`, else the first of MP3, FLAC and WAV it reads (see [Audio Conversion](../../features/audio-conversion.md)) |
+| transcription | `max_vocabulary_entries` (valued constraint) | The most vocabulary entries the model takes, `0` when it takes none |
+| speech generation | `outputs` | The file formats the model writes, among `mp3`, `wav` and `ogg_opus`, beside the kind `audio`; a step asking for another is refused, unless the runtime has an audio converter, which converts the model's speech into it; a spec spelling a format otherwise fails to load |
+| speech generation | `max_characters` (valued constraint) | The longest text the model speaks in one request, in characters; a longer rendered text is refused with `pipe.prompt_too_long` |
+| speech generation | `voices` (valued constraint) | The voices the model speaks with; a step or preset naming another is refused |
+
+```toml
+["acme-transcribe"]
+model_type = "transcription"
+sdk = "acme_transcribe"
+inputs = ["audio", "wav", "mp3", "m4a"]
+outputs = ["transcript", "speakers"]
+valued_constraints = { max_audio_duration_seconds = 7200, max_vocabulary_entries = 100 }
+costs = { input = 0.0001 }
+
+["acme-voices"]
+model_type = "speech_gen"
+sdk = "acme_speak"
+inputs = ["text"]
+outputs = ["audio", "mp3", "wav"]
+valued_constraints = { max_characters = 5000, voices = ["en-US-AvaNeural", "fr-FR-DeniseNeural"] }
+costs = { input = 0.000016 }
+```
 
 ### Document Engines
 
@@ -16486,9 +16765,9 @@ The download is read as a stream. Pipelex follows redirects itself and closes ea
 
 Pipelex asks for `gzip` and `deflate` only, and reads a body in one of those codings or in none. A response in any other content coding, such as `br` or `zstd`, or with several codings stacked on one another, is refused before its body is read with `input.file_unreadable`, whose reason says the server answered in a content encoding the runtime does not read. A compressed body that does not decode is refused the same way, and so is one that stops before its compressed stream ends, as when the connection closes mid-body, or that carries anything after the end of a `deflate` stream. A `gzip` body may hold several members one after another, which are read in turn under the same cap, as the `gzip` format allows, and NUL bytes after a member are skipped as padding, as Python's own `gzip` module skips them, though they still count toward the compressed bound. A `deflate` body may be zlib-wrapped or raw, since servers send both under that name: Pipelex reads it as zlib-wrapped and, when that fails before any output, reads every byte received so far again as raw deflate, so the outcome does not depend on how the network split the body. An empty body labelled as compressed reads as empty.
 
-A refusal raises `RemoteFileTooLargeError` and fails the pipe that needed the bytes, with the code `input.too_large`, whose `limit` and `size` are in the unit of the bound that fired, which the error records as its `bound`. For the decoded bound, `limit` is the cap and `size` the declared length or the number of decoded bytes read when the read stopped; for the compressed bound, `limit` is the compressed bound, the cap plus 64 KiB, and `size` the compressed length declared or received, and the message says the body is compressed. The error is not retried, since the same URL would serve the same file. Its message names those two numbers and never the URL. A file an image-generation provider pointed at is the provider's answer rather than the caller's input, so a refusal there is coded `provider.response_invalid`, and where Pipelex would otherwise keep a generated image's remote URL after a failed download, it keeps the URL here too rather than storing a very large object.
+A refusal raises `RemoteFileTooLargeError` and fails the pipe that needed the bytes, with the code `input.too_large`, whose `unit` is `bytes` and whose `limit` and `size` are counted in the bytes of the bound that fired, which the error records as its `bound`. For the decoded bound, `limit` is the cap and `size` the declared length or the number of decoded bytes read when the read stopped; for the compressed bound, `limit` is the compressed bound, the cap plus 64 KiB, and `size` the compressed length declared or received, and the message says the body is compressed. The error is not retried, since the same URL would serve the same file. Its message names those two numbers and never the URL. A file an image-generation provider pointed at is the provider's answer rather than the caller's input, so a refusal there is coded `provider.response_invalid`, and where Pipelex would otherwise keep a generated image's remote URL after a failed download, it keeps the URL here too rather than storing a very large object.
 
-The same cap bounds a file that is not downloaded, where a step reads it whole: a table read from a stored or local file, a stored value read back as a text and a `PipeDocGen` template input. A stored file is sized by its storage provider, a local file by the file system and a data URL by the length of its text, each before any of it is read, and one past the cap fails the step with `input.too_large`, naming the input, the `limit` and the `size` in bytes.
+The same cap bounds a file that is not downloaded, where a step reads it whole: a table read from a stored or local file, a stored value read back as a text and a `PipeDocGen` template input. A stored file is sized by its storage provider, a local file by the file system and a data URL by the length of its text, each before any of it is read, and one past the cap fails the step with `input.too_large`, naming the input, the `limit` and the `size`, with the `unit` `bytes`.
 
 A step with a limit of its own downloads under the smaller of that limit and `max_fetch_bytes`: a step's limit can tighten the cap, never loosen it. The conversion of an Office file to PDF downloads a source at a URL under the smaller of its `max_source_bytes`, described in [Document conversion](document-conversion-config.md), and `max_fetch_bytes`, and reports a source past it as a conversion that is too large, naming the limit that applied and, in its message and in the advice a local run prints, the setting that set it.
 
@@ -16983,7 +17262,7 @@ The fields the two events share:
 
 ### The inference call end
 
-Every inference call ends with `Inference call ends`, on the logger `pipelex.cogt.inference.inference_call_summary`: an LLM call, the generation of an image, an extraction, a search, a judgment or the print of a document. It is logged by the worker bases, `LLMWorkerAbstract`, `ImgGenWorkerAbstract`, `ExtractWorkerAbstract`, `SearchWorkerAbstract` and `JudgmentWorkerAbstract`, around the call their public method makes, the checks that may refuse the call before the provider is reached included, so every worker that subclasses them, a provider's or a plugin's, ends its calls with the event, a refused call too, and logs nothing for it itself. A document engine, a `DocGenWorkerAbstract`, overrides `render` alone, which the print stage, `render_document_and_store`, runs on a thread of the print pool: the stage logs the event around the print and the checks before it, the run's read scope, the engine's model and its installation, so a refused print ends with it too, and it logs it on the coroutine that awaits the thread, so a print cancelled from outside ends `cancelled` once, while the thread, which nothing stops, finishes its render and logs nothing more. An LLM call's event is logged as the call's span closes, just after the span has ended but while it is still the active Pipelex span, so it carries that span under `pipelex.trace_id` and `pipelex.span_id`; a call the checks refuse ends before its span starts and carries none.
+Every inference call ends with `Inference call ends`, on the logger `pipelex.cogt.inference.inference_call_summary`: an LLM call, the generation of an image, an extraction, a search, a judgment, a transcription, a speech generation or the print of a document. It is logged by the worker bases, `LLMWorkerAbstract`, `ImgGenWorkerAbstract`, `ExtractWorkerAbstract`, `SearchWorkerAbstract`, `JudgmentWorkerAbstract`, `TranscriptionWorkerAbstract` and `SpeechGenWorkerAbstract`, around the call their public method makes, the checks that may refuse the call before the provider is reached included, so every worker that subclasses them, a provider's or a plugin's, ends its calls with the event, a refused call too, and logs nothing for it itself. A document engine, a `DocGenWorkerAbstract`, overrides `render` alone, which the print stage, `render_document_and_store`, runs on a thread of the print pool: the stage logs the event around the print and the checks before it, the run's read scope, the engine's model and its installation, so a refused print ends with it too, and it logs it on the coroutine that awaits the thread, so a print cancelled from outside ends `cancelled` once, while the thread, which nothing stops, finishes its render and logs nothing more. An LLM call's event is logged as the call's span closes, just after the span has ended but while it is still the active Pipelex span, so it carries that span under `pipelex.trace_id` and `pipelex.span_id`; a call the checks refuse ends before its span starts and carries none.
 
 | Field | Type | What it says |
 | --- | --- | --- |
@@ -17000,7 +17279,7 @@ Every inference call ends with `Inference call ends`, on the logger `pipelex.cog
 
 A handle names one model per model type, so a query groups by `gen_ai.operation.name` and `model_handle` together. The model keys are read when the call ends, so a worker that names its model in the checks before the call is named on the event as on the call's span. Every worker writes under `gen_ai.response.model` the provider's id the deck pins for the handle, the one the call is made with, and none writes the id a provider answers with: a provider that says another model answered is named on a warning of its own, the TypeSafe judgment worker's, under `answered_model_id`. A print that ended before its handle was resolved, refused by the read scope, or whose handle resolves to no model served here, names the model by its handle alone, under `model_handle`, and leaves off `backend_name`, `sdk`, `gen_ai.request.model` and `gen_ai.response.model`, which only a served model has. The usage is the one the call recorded on its job's report, the object the base hands to `ReportingProtocol.report_inference_job` when it reports the job and the reporting manager turns into a usage event, and the event prices it with `compute_tokens_usage_cost`, the cost engine the usage records and the run's cost report read, so a usage the cost report counts has the same price there as on the event. The event carries what the job recorded, though, and the cost report only what was reported: the search and judgment bases report a job whichever way it ends, while the LLM, image-generation and extraction bases report it only when it succeeds, so a failure of theirs the provider billed carries a cost on the event that the run's cost report does not count. The LLM base reports these billed failures all the same: a text its stop check refuses, cut at its limit or refused by the model or a filter, which the provider answered and billed, and a structured generation that failed or was cancelled after the provider answered any of its attempts, its re-asks run out included; either's usage is reported once and recorded on its span before the error propagates. A token count or a cost the call did not record is left off, never written as zero: a call that failed before the provider answered, or that the checks before it refused, recorded no usage, a model with no rates has no price, and a document engine reports no usage at all, so a print carries neither. A failure the provider billed, a search or a judgment whose answer a guard refused, carries the usage it recorded.
 
-Rates are per million tokens, so a call billed by the request or by the page records each unit as a million tokens in and out, and the rate table prices one unit: a Linkup search or fetch is one request, and an extraction whose provider reports no usage is priced by its pages. Its usage says so in its `pricing_unit`, `request` or `page` rather than `token`, and the event carries the call's cost and no token counts, since a request or a page is not a token. A worker records such a usage with `record_unit_priced_usage` (`pipelex.cogt.usage.usage_cost`), a plugin's worker as much as a provider's, and never writes the counts itself.
+Rates are per million tokens, so a call billed by the request, the page, the second or the character records each unit as a million tokens in and out, and the rate table prices one unit: a Linkup search or fetch is one request, an extraction whose provider reports no usage is priced by its pages, a transcription by the seconds of audio it heard, rounded up to a whole second, and a speech generation by the characters it spoke. Its usage says so in its `pricing_unit`, `request`, `page`, `second` or `character` rather than `token`, and the event carries the call's cost and no token counts, since none of those units is a token. A worker records such a usage with `record_unit_priced_usage` (`pipelex.cogt.usage.usage_cost`), a plugin's worker as much as a provider's, and never writes the counts itself.
 
 ```text
 INFO     claude-5.5-sonnet chat · 2,048 → 512 tokens · $0.009216 · done in 1.23 s
@@ -17442,17 +17721,17 @@ Every `$ai_span` and `$ai_generation` carries `$ai_latency`, the seconds it took
 
 ## What an inference call reports
 
-Every inference call opens one **generation span**, whatever kind of inference it is: an LLM call, an image generation, an extraction or OCR, a search, a judgment, and the print of a document by its engine. The span is an OpenTelemetry span, so your Langfuse and every `[[otlp]]` exporter receive it as it is, and your PostHog stream receives it as an `$ai_generation`. It follows the OpenTelemetry GenAI semantic conventions where they define an attribute, and carries Pipelex's own beside them:
+Every inference call opens one **generation span**, whatever kind of inference it is: an LLM call, an image generation, an extraction or OCR, a search, a judgment, a transcription, a speech generation, and the print of a document by its engine. The span is an OpenTelemetry span, so your Langfuse and every `[[otlp]]` exporter receive it as it is, and your PostHog stream receives it as an `$ai_generation`. It follows the OpenTelemetry GenAI semantic conventions where they define an attribute, and carries Pipelex's own beside them:
 
 | Span attribute | What it holds |
 |---|---|
-| `gen_ai.operation.name` | The operation: `chat` for an LLM call, otherwise `img_gen`, `extract`, `search`, `judgment` or `doc_gen`, the same value the call's summary log event names |
+| `gen_ai.operation.name` | The operation: `chat` for an LLM call, otherwise `img_gen`, `extract`, `search`, `judgment`, `transcription`, `speech_gen` or `doc_gen`, the same value the call's summary log event names |
 | `gen_ai.provider.name` | The serving provider, the Pipelex backend the call was sent to, which may differ from the model's maker |
 | `gen_ai.request.model`, `gen_ai.response.model` | The model id the backend was asked for, and the one that served the call, read again when the call ends |
-| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | The tokens the call recorded, summed over every attempt of a structured generation |
+| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | The tokens the call recorded, summed over every attempt of a structured generation; absent for a call priced by another unit, a request, a page, a second of audio or a character spoken |
 | `pipelex.cost.input_usd`, `pipelex.cost.output_usd`, `pipelex.cost.total_usd` | The cost of those tokens at the rates the model declares, absent for a model that declares none |
 | `pipelex.inference.attempt_count` | How many times the call asked the model, a structured generation's re-asks included |
-| `pipelex.inference.kind` | `llm`, `img_gen`, `extract`, `search`, `judge` or `doc_render` |
+| `pipelex.inference.kind` | `llm`, `img_gen`, `extract`, `search`, `judge`, `transcribe`, `speech_gen` or `doc_render` |
 | `pipelex.inference.backend`, `pipelex.model.handle` | The Pipelex backend and the model handle your method named |
 | `pipelex.unit_job_id` | The step the span is about, `llm_gen_text` for instance |
 | `pipelex.run.method_id`, `pipelex.pipe.id` | The run's method and the `pipe_id` of the pipe that made the call, each absent when there is none (see [Stable pipe identifiers](#stable-pipe-identifiers)) |
@@ -17645,14 +17924,14 @@ Every event is a count, a yes-or-no, or a value from a closed list. No property 
 - the tool and its version (`pipelex`, and the release), and the surface it ran from: the `pipelex` CLI, the `pipelex-agent` CLI, the API server or a Python program;
 - the operating system and processor family, the Python minor version, and whether the process ran in CI or in a container;
 - an anonymous **installation identifier**, a random UUID drawn once per machine and shared by every Pipelex tool on it, never derived from anything about the machine or you.
-- the version of the event contract it follows, `schema`, which is 2 from the release whose events name a failure by its error's code and that code's domain, so that a receiver tells them from an earlier release's events.
+- the version of the event contract it follows, `schema`, so that a receiver tells a release's events from an earlier release's: 2 from the release whose events name a failure by its error's code and that code's domain, and 3 from the release whose `run_completed` also says whether the run received a recording and counts its transcription and speech generation pipes.
 
 The events themselves are:
 
 | Event | Sent | What it counts |
 | --- | --- | --- |
 | `command_completed` | once per command of the `pipelex` and `pipelex-agent` CLIs | the command's path in the command tree (`run bundle`, `validate pipe`, `init` and so on, a shorthand such as `pipelex validate my_pipe` counting as the command it runs; never its arguments or option values), its outcome, its duration, for a failure the code of its error from the [error registry](../under-the-hood/error-model.md) (`client.argument_invalid`, `method.invalid` and so on) and that code's domain, who must act on it (`input`, `method`, `account`, `operator` or `runtime`), and whether it ran on the hosted API; for `init`, also where it set runs to execute and, when it set up backends on this machine, which backend kinds it enabled |
-| `run_completed` | once per run, whatever started it | the outcome, for a failed run the code of its error and that code's domain, live or dry, the kind of source the method came from (a local bundle, an installed method, a published address), the duration, the bundle's size and nesting depth, which language features it used (batching, parallel branches, conditions, structured outputs, image and document inputs), how many pipes of each type ran, and its inference totals: calls, failures, tokens, images, pages and cost |
+| `run_completed` | once per run, whatever started it | the outcome, for a failed run the code of its error and that code's domain, live or dry, the kind of source the method came from (a local bundle, an installed method, a published address), the duration, the bundle's size and nesting depth, which language features it used (batching, parallel branches, conditions, structured outputs, image, document and audio inputs, a file held in a structured input's fields counting as one), how many pipes of each type ran, and its inference totals: calls, failures, tokens, images, pages and cost |
 | `model_used` | once per model a run used | the backend kind (`openai`, `anthropic`, `mistral`, and so on, `custom` for a backend Pipelex does not ship), the model's name in the backend tables Pipelex ships (`other` for any other), and that run's calls, its failed calls by the domain of their error's code, tokens, images, pages and cost for it |
 | `method_validated` | once per validation of a method | the verdict, the duration, the number of errors and warnings, and the bundle's size and depth |
 | `code_generated` | once per code generation | what was generated (types, input templates or structure classes), the target language, the outcome, the duration and the bundle's size |
@@ -18198,6 +18477,8 @@ Operators perform concrete actions:
 - **PipeCompose** - Compose content from templates or construct structured objects
 - **PipeSearch** - Search the web for information
 - **PipeJudge** - Answer a closed question about the evidence its prompt renders with a verdict
+- **PipeTranscribe** - Turn a recording into a transcript
+- **PipeSpeechGen** - Speak a text into a recording
 
 What an operator *does* — model-deck resolution, prompt assembly, generation, memory write-back — lives one layer down in [`pipelex/kernel/`](https://github.com/Pipelex/pipelex/tree/main/pipelex/kernel), as plain functions that take everything method-specific as an explicit argument and read only the kernel-layer services a boot stands up, such as the model deck and the content generator. The operator classes above hold what is specific to being a step in a method: blueprint resolution, input validation, error context, and execution-graph tracing. The split exists so the same semantics can be called without a loaded method, and so there is one implementation rather than two that drift. See [The Pipelex Kernel](./pipelex-kernel.md) for the layering contract, what a programmatic caller imports, and how it boots.
 
@@ -18297,6 +18578,8 @@ flowchart TB
             O5["PipeCompose"]
             O6["PipeSearch"]
             O7["PipeJudge"]
+            O8["PipeTranscribe"]
+            O9["PipeSpeechGen"]
         end
         subgraph Core["Core Domain"]
             CR1["Concepts"]
@@ -18420,6 +18703,9 @@ Both façade calls take the concept and the output class the caller wants, defau
 | `pipelex.kernel.img_gen_ops` | `resolve_img_gen_setting`, `resolve_default_size`, `build_img_gen_job_params`, `run_img_gen` |
 | `pipelex.kernel.search_ops` | `resolve_search_setting`, `run_search` |
 | `pipelex.kernel.judgment_ops` | `judgment_setting_of_choice`, `served_judgment_model`, `resolve_judgment_setting`, `make_verdict_content`, `run_judgment`, `AskedQuestion`, `run_multi_judgment` |
+| `pipelex.kernel.transcription_ops` | `transcription_setting_of_choice`, `served_transcription_model`, `resolve_transcription_setting`, `check_transcription_capabilities`, `check_recording_for_model`, `run_transcription` |
+| `pipelex.kernel.speech_gen_ops` | `speech_gen_setting_of_choice`, `served_speech_gen_model`, `resolve_speech_gen_setting`, `build_speech_gen_job_params`, `check_deck_speech_voice`, `check_speech_gen_capabilities`, `check_speech_text`, `run_speech_gen` |
+| `pipelex.kernel.audio_conversion_ops` | `can_convert_audio`, `recording_conversion_target`, `speech_generation_format`, `readable_recording_for_model`, `delivered_speech`, `read_audio` |
 | `pipelex.kernel.compose_ops` | `build_compose_context`, `build_composed_content`, `run_compose_template` |
 | `pipelex.kernel.func_ops` | `call_function`, `run_func` |
 | `pipelex.kernel.memory_ops` | `shape_inputs`, `store_result`, `extract_main_content` / `extract_named_content`, `extract_main_content_as_list` / `extract_named_content_as_list` |
@@ -18436,7 +18722,7 @@ An LLM prompt is not rendered where `run_llm_text` and `run_llm_object` run, sin
 
 `run_llm_text` returns an `LlmTextResult` whose `content` is the step's output, a `TextContent` or the content of the output's text concept, such as a `MarkdownContent`, never a bare string: the leaf stores a generated text past `[runtime.storage] inline_text_max_bytes` and hands back its reference, keeping the text loaded in the process that stored it, so a caller reads it with `content.require_text()`. A dry run stores nothing.
 
-The `resolve_*_setting` functions, and `judgment_setting_of_choice`, walk the deck chain: the step's own choice, then the deck's override where the family has one, then the deck's default. Whose fault a miss is follows the rung that missed. A choice the step names that the deck does not resolve is the method's, `ModelChoiceNotFoundError` with `model.unknown`, whose step asks the method's author for another model; a bare handle the deck serves only as another model type is `model.capability_unsupported`. An override or a default the deck names that it does not resolve is the deployment's, which a caller cannot fix by changing their input: `ModelDeckChoiceUnresolvedError`, naming the deck setting, such as `extract.choice_default`, with `model.unavailable` for a bare handle no backend serves and `pipelex.config.invalid` for a preset, an alias or a waterfall the deck does not define. The deck refuses an override that does not resolve when it loads, and a default when a step first runs on it, or, for a `PipeJudge` naming no model, when its method loads, where the operator lets the error through rather than locating it on the pipe as the method's unknown model.
+The `resolve_*_setting` functions, and `judgment_setting_of_choice`, `transcription_setting_of_choice` and `speech_gen_setting_of_choice`, walk the deck chain: the step's own choice, then the deck's override where the family has one, then the deck's default. Whose fault a miss is follows the rung that missed. A choice the step names that the deck does not resolve is the method's, `ModelChoiceNotFoundError` with `model.unknown`, whose step asks the method's author for another model; a bare handle the deck serves only as another model type is `model.capability_unsupported`. An override or a default the deck names that it does not resolve is the deployment's, which a caller cannot fix by changing their input: `ModelDeckChoiceUnresolvedError`, naming the deck setting, such as `extract.choice_default`, with `model.unavailable` for a bare handle no backend serves and `pipelex.config.invalid` for a preset, an alias or a waterfall the deck does not define. The deck refuses an override that does not resolve when it loads, and a default when a step first runs on it, or, for a `PipeJudge`, a `PipeTranscribe` or a `PipeSpeechGen` naming no model, when its method loads, where the operator lets the error through rather than locating it on the pipe as the method's unknown model.
 
 `served_llm_model` gives the spec of the LLM a handle resolves to on this boot, an alias to its target and a waterfall to its first served member as a run resolves them, or `None` when no backend serves one. `check_llm_setting_with_served_model` refuses an LLM setting the model it resolves to refuses, before anything is spent: it runs the request check the model's backend registered beside its worker factory, which is the check the worker itself runs before every call, against the job params the setting gives once the model's constraints apply, for a text or a structured output. For a built-in backend it raises an `LLMSettingRefusedError`, an `LLMCapabilityError` carrying the worker's reason with the model named by its deck handle rather than by the SDK, backend and provider model id the worker's own refusal names, so the validation item shows its message to whoever wrote the setting; its code, `model.capability_unsupported`, takes that handle as `model` and the capability the worker named as `capability`. An external plugin's refusal is raised as the plugin wrote it, and the item shows its message only when the plugin raised it as an `LLMSettingRefusedError`, and its code's sentence otherwise. A backend that registered no check is held to the rule every worker shares, that a model whose spec declares `thinking_mode = "none"` takes no reasoning setting, and a model no backend serves, or whose backend's SDK is not installed, is left to the run. The interpreter's `PipeLLM` and `PipeStructure` call it when a method loads; a programmatic caller calls it before `run_llm_text` or `run_llm_object` to get the same refusal without a call.
 
@@ -18444,9 +18730,13 @@ The `resolve_*_setting` functions, and `judgment_setting_of_choice`, walk the de
 
 **Office files.** When the runtime has a document converter (`[runtime.document_conversion]`, `get_optional_document_converter()`), `run_extract`, `run_llm_text`, `run_llm_object`, `run_judgment` and `run_multi_judgment` hand their model the PDF of an Office file (Word, Excel, PowerPoint and their OpenDocument and legacy forms) that a model which may serve the step does not read, or whose page views the extraction draws, so `run_extract` no longer refuses page views of such a file when some model of the step reads PDFs. The rule is `conversion_reason_for_step` in `pipelex.kernel.document_conversion_ops`, which `readable_document_for_step` applies to the step's models and run setup's check applies to what its walk knows, so the two cannot disagree: a waterfall is judged on every member, and a step whose models read no PDF keeps the original, page views included, so its page-view refusal fires before any conversion is paid for. The refusal advises configuring a document converter only when one would have helped. Only the model input's URI and MIME type change, never the working memory. The PDF is found kept beside a source in storage, or under the run's storage scope for any other source, or made by a conversion; that is a leaf of the content generator, `make_readable_pdf`, which a host runtime dispatches as it dispatches every other leaf. Each PDF a step reads is recorded on the step's node as a `file_converted` trace event. A refusal of the conversion keeps its code (`input.file_unreadable`, `input.too_large`, `runtime.unavailable`) and names the input. With no converter, nothing changes, and a dry run converts nothing.
 
+**Recordings.** When the runtime has an audio converter (`[runtime.audio_conversion]`, `get_optional_audio_converter()`), `run_transcription` hands its model a recording converted into the model's conversion target when the model does not read the recording's format, and measures the length of a recording that does not state it when the model limits the length, then checks that length; `run_speech_gen` asks its model for a format it writes when it does not write the one the step asks for, and delivers the speech converted into the asked format; its `SpeechGenAssignment` then names the format the step delivers as `delivered_format`, and the leaf, reading it against the format the model actually wrote (`is_speech_delivered_as_written`), keeps the model's own speech under the run's storage scope rather than among the run's `generated/` files when the step will convert it. The rules are `recording_conversion_target` and `speech_generation_format` in `pipelex.kernel.audio_conversion_ops`, which the step's checks apply too, so a recording a check accepts is one the step converts. Converting, finding a kept conversion and measuring are a leaf of the content generator, `make_readable_audio`, which a host runtime dispatches as it dispatches every other leaf. Each conversion is recorded on the step's node as an `audio_converted` trace event. A recording the measurement cannot take, past the conversion's size or one the converter cannot decode, reaches the model as it is, of unknown length, as it would with no converter. Speech the converter cannot read is no input's fault: it fails as `provider.response_invalid`, naming the provider `delivered_speech` is given as `speech_provider`, and speech too large or too slow to convert as `runtime.unexpected`; speech of a format the runtime cannot tell is delivered as its model wrote it. With no converter, nothing changes, and a dry run converts and measures nothing (see [Audio Conversion](../features/audio-conversion.md)).
+
 `run_judgment` asks one question about the evidence of a prompt. It takes the step's evidence template as a `UserPromptContent`, the same carrier a PipeLLM's user prompt travels in, and assembles it through `assemble_user_prompt`, so the evidence is rendered, and its images and documents numbered into `[Image N]` and `[Document N]` tokens, exactly as a PipeLLM's prompt is; the text and the ordered files become the `JudgmentPrompt` the worker receives. The question arrives as the cogt question with its instructions still a template, rendered against memory as a `BASIC` template, and is sent as the job's only question, under one fixed key. An optional input that holds no value renders as the template's guard says, through `@?name` or a Jinja2 test, and the shared assembly skips its files, as it does for every operator. A refusal is a worker outcome like an answer, and `run_judgment`'s policy for it is to fail: one question has nowhere to leave its verdict absent, so it raises `JudgmentRefusedError`, a content error naming the step and the model. The `JudgmentResult` carries the prompt sent and the rendered question beside the verdict, which is what the operator records as its execution data. `run_multi_judgment` asks several questions about one evidence, in one request, and fills a structure with their verdicts. The evidence is assembled and each question rendered as `run_judgment` does, and the questions travel as `AskedQuestion`s, each a cogt question beside the threshold its yes/no verdict reads its probability against, keyed by name in one job. A question's name is also the name of the field holding its verdict in `output_class`, the output's content class, which the caller resolves and hands down, as `run_llm_object` takes its output class, since the kernel does not read the concept library; a class whose fields are not exactly the questions' names is refused with `JudgmentOutputFieldsError`, raised before the judging model is called with `runtime.unexpected`, since a method's judge has its output checked when it loads and only a programmatic caller can break this contract. Each answer becomes its verdict native under `make_verdict_content`'s rules, and the verdicts are handed to the class as plain data keyed by field name, whatever alias a field carries, so a field typed by a concept refining the native is built as that concept's class. A refusal stores nothing in its question's field when that field may hold nothing, by `class_field_may_hold_nothing` (`pipelex.core.stuffs.non_null_any`), the rule the load's concept walk reads a class field by too: its type admits `None`, whether it is required or has a default, or it is neither required nor given a default. A field whose type admits `None` is given it outright, so a required one validates and a defaulted one does not fill in its default. The refusal is logged as a warning naming the question and recorded in the result; behind any other field it raises `JudgmentRefusedError`, which then names the question too, since leaving a defaulted field out would fill in its default, a verdict nobody gave. The `MultiJudgmentResult` carries the prompt sent and, per question, a `QuestionJudgment`: the rendered question, the raw outcome, a refusal included, and whether a threshold decided the verdict. A dry run answers every question and never refuses. `make_verdict_content` turns the answer into the verdict native: a yes/no answer's probability decides the verdict against the step's threshold, inclusive, or against 0.5 when none is declared; an answer with no probability keeps the model's own verdict, and when a threshold was declared a live run logs a warning and its `JudgmentResult` reports `threshold_applied` as false. A rating takes the label of the level the answer names off the scale the question declared, since no backend reports one, a dry run included, and its distribution is keyed by the level index written as text. `judgment_setting_of_choice` gives the setting of the step's model, else of the deck's default, and raises `JudgmentModelMissingError` when neither names one, since the deck serves none by default. `served_judgment_model` gives the spec of the model a handle resolves to on this boot, or `None` when no backend serves one, a waterfall none of whose models is served included. `resolve_judgment_setting` then pins the setting to the handle the model resolves to; on a dry run, a model no backend serves on this boot keeps the deck's handle, since no judging worker is called.
 
 A PipeJudge records these results as its execution data, kept per question. A step asking one question records its rendered question, its kind as text, its threshold, whether the threshold decided the verdict and the model's raw answer at the top level, beside the rendered prompt and the resolved model. A step asking several records the rendered prompt and the model there too, and nests the rest under `questions`, keyed by each question's name, as `rendered_question`, `judgment_kind`, `threshold`, `threshold_applied` and `outcome`, the outcome being the raw answer or the refusal, since a field holding nothing shows nothing of what the model said.
+
+`run_transcription` and `run_speech_gen` run the two audio steps. Each checks what its model can do against the model's spec before the call, in a dry run as in a live one, when this boot serves the model, and accepts a model it does not serve as unknown: `check_transcription_capabilities` refuses speakers or a vocabulary the model cannot take, `check_recording_for_model` a recording in a format the model does not read, unless the runtime's audio converter turns it into one it reads, or longer than it takes (a dry run's own mock recording, a WAV whatever the model reads, is left unchecked, while a recording the caller gave a dry run is checked), its format read from its media type, else from its file name's extension, `check_speech_gen_capabilities` a voice or a format the model lacks, a format passing when the runtime has an audio converter, `check_deck_speech_voice`, which the operator calls before it, a voice the deck chose for a step that sets none, as the deployment's fault (`pipelex.config.invalid`) rather than the method's, and `check_speech_text` a rendered text of whitespace or longer than the model speaks in one request. `run_transcription` fills the transcript's `language` from the step when the model gives none, and stores a `TextContent` of the transcript's text when the output class is a text class, the transcript itself otherwise. `run_speech_gen` renders its text as a `BASIC` template with its own fixed style, plain text with no tags, since a tag would be read aloud, so it takes no `templating_style`; `build_speech_gen_job_params` composes the voice and the speed from the step's values over the setting's, which a preset fills.
 
 **Every entry point that renders a template takes a required `templating_style`** — `run_llm_text`, `run_llm_object`, `derive_structure_prompt`, `assemble_user_prompt`, `prepare_llm_prompt`, `assemble_llm_prompt`, `assemble_img_gen_prompt`, `run_search`, `run_judgment`, `run_multi_judgment`, `run_compose_template`. It is not nullable, and that is the contract: the Jinja2 filters that tag and format a value have no default of their own, so a call that omitted the style would render a prompt in a shape nobody chose. `resolve_templating_style(authored=...)` is what produces one — pass what the caller authored, or `None` to take the runtime default.
 
@@ -18541,7 +18831,7 @@ Passing a `trace_context` adopts its `graph_id` as the run's `pipeline_run_id`, 
 
 A record emitted inside a `log.context` block carries the run's identifiers — `request_id`, `pipeline_run_id` and `pipe_run_id` — as fields a sink can filter on ([Logging](../tools/logging.md#the-run-scoped-context)). The interpreter binds them around a run and around each pipe; a program driving the kernel has no interpreter around it, so the kernel binds them itself, split the same way as the usage lifecycle above.
 
-- **Each step binds itself.** Every kernel function that takes a `job_metadata` — `run_llm_text`, `run_llm_object`, `generate_object_content`, `run_extract`, `run_search`, `run_judgment`, `run_multi_judgment` and `run_img_gen` — opens its body with `with job_metadata.log_context():`, so every line it emits, from prompt assembly to the memory write-back and any failure raised on the way, names the run and the step. A unit test sweeps `pipelex/kernel/` and fails on a function that takes a `job_metadata` without opening its body that way, so the rule holds for the next function added as well.
+- **Each step binds itself.** Every kernel function that takes a `job_metadata` — `run_llm_text`, `run_llm_object`, `generate_object_content`, `run_extract`, `run_search`, `run_judgment`, `run_multi_judgment`, `run_img_gen`, `run_transcription` and `run_speech_gen` — opens its body with `with job_metadata.log_context():`, so every line it emits, from prompt assembly to the memory write-back and any failure raised on the way, names the run and the step. A unit test sweeps `pipelex/kernel/` and fails on a function that takes a `job_metadata` without opening its body that way, so the rule holds for the next function added as well.
 - **The host binds the run.** `PipelexKernel.log_context()` binds `request_id` and `pipeline_run_id` and no step, and a host wraps its run in it. The kernel cannot do this for the host, for the reason it cannot own the usage lifecycle: a kernel call has no run boundary to hang the binding on. Inside the host's block, each step's binding merges over the run's for the length of the call, so a line the host emits between two calls names the run, and a line emitted during one names the step as well.
 
 ```python
@@ -18958,7 +19248,7 @@ The descriptor exists because the emitted `json_schema` is a *payload* contract,
 
 ## Where it lives
 
-- `mthds.protocol.input_form` — **the wire models**, declared by the MTHDS standard's Python client and mirroring its `input-form-descriptor` page: `FieldKind`, one model per kind (`TextField`, `ProseField`, `DateField`, `NumberField`, `BooleanField`, `EnumField`, `DocumentField`, `ImageField`, `ObjectField`, `ListField`, `UnknownField`), their `InputFormField` union discriminated on `kind`, the nameless counterpart of each (`TextItem` … `UnknownItem`) under the `InputFormItem` union a list's `item` holds, and `PipeInputFormDescriptor`. Which union applies is decided by position, never by content: a named position holds an `InputFormField`, whose `name` is a required `str`, and a list's `item` holds an `InputFormItem`, which declares no `name` at all. Pipelex does not declare a second copy of them.
+- `mthds.protocol.input_form` — **the wire models**, declared by the MTHDS standard's Python client and mirroring its `input-form-descriptor` page: `FieldKind`, one model per kind (`TextField`, `ProseField`, `DateField`, `NumberField`, `BooleanField`, `EnumField`, `DocumentField`, `ImageField`, `AudioField`, `ObjectField`, `ListField`, `UnknownField`), their `InputFormField` union discriminated on `kind`, the nameless counterpart of each (`TextItem` … `UnknownItem`) under the `InputFormItem` union a list's `item` holds, and `PipeInputFormDescriptor`. Which union applies is decided by position, never by content: a named position holds an `InputFormField`, whose `name` is a required `str`, and a list's `item` holds an `InputFormItem`, which declares no `name` at all. Pipelex does not declare a second copy of them.
 - `pipelex/pipeline/input_form.py` — the one public derivation `build_input_form(pipes)` and the `InputFormDeriver` behind it, which import and re-export those models. A node's kind IS its model, so the deriver constructs the per-kind model and a consumer narrows a node with `isinstance` or a `match` on its class.
 - `PipelexValidationReport.input_form` (`pipelex/pipeline/validation_report.py`) — a **required** field, keyed exactly like `pipe_io_contracts`. `build_validation_report` requires it as a keyword: the shared-assembly rule says a report field is populated on every backend or none, so a backend that forgets it fails loudly instead of shipping an empty view.
 - `pipelex/pipeline/validate_in_process.py` — the in-process assembly derives it inside the validation library's window, right beside `build_pipe_io_contracts`.
@@ -18997,7 +19287,8 @@ The table and rules above ARE the no-hint kind assignment — stated rules, not 
 | `Time` | `text` with `format: "time"` |
 | `Document` | `document` |
 | `Image` | `image` |
-| `Date`, `Html`, `Page`, `TextAndImages`, `SearchResult`, `JSON`, `Choice`, `Rating` | `object` over the pinned blueprint's fields |
+| `Audio` | `audio` |
+| `Date`, `Html`, `Page`, `TextAndImages`, `SearchResult`, `JSON`, `Choice`, `Rating`, `Transcript`, `TranscriptSegment` | `object` over the pinned blueprint's fields |
 | `Dynamic`, `Anything`, `Composite` | `unknown` |
 
 `JSON` is the one row where Pipelex departs from the published standard, which lists it as `unknown`: Pipelex derives it as an `object` over its pinned `json_obj` member, itself an `unknown` dict, because a template describing a `JSON` input as unknown renders `{}`, which `JSONContent` then refuses.
@@ -19008,7 +19299,7 @@ The table and rules above ARE the no-hint kind assignment — stated rules, not 
 
 Nested structure fields map by their declared type: `text` → `text`; `integer` → `number` with `integer: true`; `number` → `number`; `boolean` → `boolean`; `date` → `date`; `datetime` → `date` with `datetime: true`; `time` → `text` with `format: "time"`; a field with `choices` → `enum` (choices win over `type`, matching the structure generator); `concept` → the concept's node, carrying its namespaced `concept_ref`; `list` → `list` whose `item` comes from `item_type` / `item_concept_ref` (a nested list's inner item is inexpressible and reports `unknown`; the `item` node carries no `name` member — a list's item has no authored name, and the index labels entries); `dict` → `unknown`. The shorthand `field = "description"` form is a required `text`. Nested fields take the blueprint field's description and `required` over the concept's; a scalar flattened at the top level keeps the concept's description.
 
-A reflected class's fields map by their annotation, and each annotation is mapped **on its own**: a scalar takes its kind from the type, a native content class (`ImageContent`, `DocumentContent`, …) takes that native's row by identity, a `list[X]` is a `list` whose `item` is `X` reflected one layer down, a nested non-native pydantic model is an `object` the reflection walks into, a `RootModel` is its root annotation's node (the value it accepts is the root value itself, never an object over a `root` key), and an annotation with no honest node — a union that is neither `X | None` nor `int | float`, a `dict`, a class already on the path — is `unknown` at **that field**, leaving its siblings stated. Partiality is the point: collapsing the whole payload the moment one annotation could not be mapped hid every `document` and `image` position under the class, and a consumer preparing inputs from the descriptor then passed a local file path through un-uploaded. A class declaring no field is an `object` with an empty `fields` list — a payload that demands nothing, the class-backed twin of an empty authored structure table. A registered class that IS a `RootModel` is read the same way at the top: the concept's node is its root annotation's, carrying the concept's own `concept_ref`, `refines` and description — so a root-valued concept agrees with the `json_schema` derived from that same class beside it, instead of describing an object over a `root` key that `model_validate` would reject. This is deliberately unlike the reflection the native consistency probe performs (`pipelex/codegen/native_expansion.py`), which stays faithful-or-absent because it is compared against a normative pinned blueprint, where a plausible-looking partial answer would be the failure.
+A reflected class's fields map by their annotation, and each annotation is mapped **on its own**: a scalar takes its kind from the type, a native content class (`ImageContent`, `DocumentContent`, …) takes that native's row by identity, a `list[X]` is a `list` whose `item` is `X` reflected one layer down, a nested non-native pydantic model is an `object` the reflection walks into, a `RootModel` is its root annotation's node (the value it accepts is the root value itself, never an object over a `root` key), and an annotation with no honest node — a union that is neither `X | None` nor `int | float`, a `dict`, a class already on the path — is `unknown` at **that field**, leaving its siblings stated. Partiality is the point: collapsing the whole payload the moment one annotation could not be mapped hid every `document`, `image` and `audio` position under the class, and a consumer preparing inputs from the descriptor then passed a local file path through un-uploaded. A class declaring no field is an `object` with an empty `fields` list — a payload that demands nothing, the class-backed twin of an empty authored structure table. A registered class that IS a `RootModel` is read the same way at the top: the concept's node is its root annotation's, carrying the concept's own `concept_ref`, `refines` and description — so a root-valued concept agrees with the `json_schema` derived from that same class beside it, instead of describing an object over a `root` key that `model_validate` would reject. This is deliberately unlike the reflection the native consistency probe performs (`pipelex/codegen/native_expansion.py`), which stays faithful-or-absent because it is compared against a normative pinned blueprint, where a plausible-looking partial answer would be the failure.
 
 Constraint slots (`minimum`, `exclusive_minimum`, `min_length`, `pattern`, …) come only from reflected classes: the language cannot author constraint keys (an authored `minimum = 0` is rejected as an unknown structure-field key), whereas a registered class's `Field(gt=0, max_length=8, pattern=...)` is read from the pydantic field metadata and stamped on the matching `number` or `text` node. A pydantic default on a reflected class is an authored fact: `field_info.is_required()` decides the node's `required` and a non-`None` default is reported as its `default_value` — a defaulted field is never required, the same invariant blueprint validation enforces by rejecting the `required = true` + `default_value` pair. (Authored `hints` are a parsed blueprint field with its own leniency rules; see below.)
 
@@ -19774,6 +20065,7 @@ The mode a trace states is the one the run's pipes run in, which is not always t
 | `execution_data` | A pipe records details of its execution | The node, and the entries merged into its `execution_data` |
 | `usage_report` | An inference job reports what it used | The node it is attributed to and its usage |
 | `file_converted` | A step has the PDF it reads in place of an Office file, once per document, before its model is called | The step's node and what the PDF is: see [Office Files Read as PDFs](#office-files-read-as-pdfs) |
+| `audio_converted` | A step has a recording converted, for its model to read or into the format it delivers, before its model is called or the speech is delivered | The step's node and what the conversion is: see [Recordings Converted](#recordings-converted) |
 
 #### Office Files Read as PDFs
 
@@ -19791,6 +20083,25 @@ A step that reads an Office file as its PDF, because its models may not all read
 | `conversion_seconds` | How long the conversion took; `null` for a kept PDF |
 
 The event is recorded only on a node the tracer started, as execution data is, and only into an event log: the graph builders read it and draw nothing for it, so it appears in neither the `GraphSpec` nor its renderings. A dry run converts nothing and writes none.
+
+#### Recordings Converted
+
+A step that reads a recording converted, because its transcription model cannot read the original, or that delivers speech converted into the format it asks for, because its speech model does not write it (see [Audio Conversion](../features/audio-conversion.md)), writes one `audio_converted` event (`AudioConvertedEvent`) on its own node as soon as it has the conversion. A step that fails after a conversion it paid for therefore still records it. A recording whose length was only measured writes none. Its fields, beside those every event carries:
+
+| Field | What it holds |
+|---|---|
+| `node_id` | The node of the step |
+| `input_name` | The recording's input, such as `memo`; `null` for speech, which no input names |
+| `purpose` | `model_input` for a recording converted for the model to read, `speech_output` for speech converted into the format the step delivers |
+| `source_format` | The original's format, such as `m4a`; `null` when it is unknown |
+| `target_label` | What it was converted into, such as `ogg-1ch-16000hz-16k`: the format, the channels, the sample rate and, for a lossy format, the bitrate |
+| `origin` | `kept` when the conversion was found already kept for the recording, and `made` when this step converted it |
+| `converter_name` | The backend that converted it, such as `ffmpeg`; `null` for a kept conversion, whose metadata does not name it |
+| `converter_version` | The `converter-version` the conversion is stamped with; `null` for a kept conversion held by a storage provider that keeps no metadata |
+| `duration_seconds` | The length of the converted sound, in seconds |
+| `conversion_seconds` | How long the conversion took; `null` for a kept conversion |
+
+As for a file conversion, the event is recorded only on a node the tracer started, and the graph builders draw nothing for it. A dry run converts nothing and writes none.
 
 #### Decisions at Decision Time
 
@@ -22826,7 +23137,7 @@ def check_batch_fits(self, *, pipe_code: str, input_list_label: str, item_count:
 
 `PipeBatch` calls it once per batch, after it knows its item count and before it records its fan-out or starts any branch, and never for an empty list. `first_branch_job` is the very job the first branch then dispatches through `run_batch_branch`, built by the same function that builds every branch's job, so a router that measures it measures what it will send; it reads the job and never changes it. `input_list_label` names the list as its author wrote it (`BatchParams.input_list_label`). The hook is called in a dry run too, whose job's `run_mode` says so.
 
-In-process routers keep the default: every batch fits. A durable router may estimate what the whole batch would write into its run's history and refuse by raising `PipeBatchTooWideError` (`pipelex/pipe_controllers/exceptions.py`), which fails the `PipeBatch` located at it, with no fan-out recorded and no branch started. The error takes the batch's figures as keyword arguments (the pipe code, the list's label, the item count, the estimated bytes and events, the bytes and events left, the largest item count that fits, and, for a batch stopped during its fan-out rather than refused before it, the number of items started) and builds its message from them, so the wording is Pipelex's whichever backend raises it. Its problem is `input.too_large`, whose `input` is the list's label, `size` the item count and `limit` the largest count that fits. When that count is zero, no shorter list would run: the problem withholds `limit`, so the code's sentence for a withheld limit applies, and the message and the advice ask for smaller items.
+In-process routers keep the default: every batch fits. A durable router may estimate what the whole batch would write into its run's history and refuse by raising `PipeBatchTooWideError` (`pipelex/pipe_controllers/exceptions.py`), which fails the `PipeBatch` located at it, with no fan-out recorded and no branch started. The error takes the batch's figures as keyword arguments (the pipe code, the list's label, the item count, the estimated bytes and events, the bytes and events left, the largest item count that fits, and, for a batch stopped during its fan-out rather than refused before it, the number of items started) and builds its message from them, so the wording is Pipelex's whichever backend raises it. Its problem is `input.too_large`, whose `input` is the list's label, `size` the item count and `limit` the largest count that fits; it withholds `unit`, since a count of items is none of the units the code takes, and the code's sentences for a withheld unit name the counts without one. When that count is zero, no shorter list would run: the problem withholds `limit`, so the code's sentence for a withheld limit applies, and the message and the advice ask for smaller items.
 
 ### The batch-advisory hook
 
@@ -23142,7 +23453,7 @@ The first two are `LibraryLoadingError`s carrying one blueprint validation item 
 
 # Inference Backend Plugins
 
-Every model call in Pipelex — an LLM completion, an image generation, a document extraction, a web search, a judgment — is served by an **inference worker**. Which worker handles a given model is decided entirely by data: a model's `sdk` field selects a backend, and a **backend plugin** is what teaches Pipelex how to build the worker for that `sdk`.
+Every model call in Pipelex — an LLM completion, an image generation, a document extraction, a web search, a judgment, a transcription, a speech generation — is served by an **inference worker**. Which worker handles a given model is decided entirely by data: a model's `sdk` field selects a backend, and a **backend plugin** is what teaches Pipelex how to build the worker for that `sdk`.
 
 Core names no backend by import or by string. The built-in drivers (OpenAI, Anthropic, Mistral, Bedrock, Google, FAL, HuggingFace, OpenRouter, Portkey, Docling, …) are plugins too — they ride the exact same seam an out-of-tree plugin would. This page documents that seam, the **Inference SPI** a plugin compiles against, and how to write one.
 
@@ -23194,7 +23505,7 @@ A backend plugin's `register` calls one menu method per `(family, sdk)` it serve
 
 ```python
 registrar.add_inference_backend(
-    family=InferenceFamily.LLM,  # LLM | IMG_GEN | EXTRACT | SEARCH | DOC_GEN | JUDGMENT
+    family=InferenceFamily.LLM,  # LLM | IMG_GEN | EXTRACT | SEARCH | DOC_GEN | JUDGMENT | TRANSCRIPTION | SPEECH_GEN
     sdk="acme",  # the model's `sdk` string
     make_worker=_make_acme_worker,  # a MakeWorkerFn (a plain callable)
     check_llm_request=_check_acme_request,  # optional, LLM family only: a CheckLLMRequestFn
@@ -23223,7 +23534,7 @@ Both `check_llm_request` and `reasoning_levels` are for the LLM family only, and
 
 A registry key is `(family, sdk)`. The same `sdk` string may appear in two families (e.g. `google` serves both `LLM` and `IMG_GEN`); they are distinct keys. A duplicate `(family, sdk)` fails loud with `DuplicateInferenceBackendError` naming **both** contributing plugins.
 
-One plugin may register across several families from a single `register` — `openai` and `google` serve `LLM` + `IMG_GEN`, `mistral` serves `LLM` + `EXTRACT`, `linkup` serves `EXTRACT` + `SEARCH`, and `typesafe` serves `JUDGMENT` alone. This is the cross-family-vendor coordination point: one plugin, many backends. `DOC_GEN` is the family of the document engines a `PipeDocGen` step prints with, local libraries rather than inference, which the built-in `reportlab` plugin and the Pipelex document generation plugin serve (see [Document Engine Plugins](document-engine-plugins.md)).
+One plugin may register across several families from a single `register` — `openai` and `google` serve `LLM` + `IMG_GEN`, `mistral` serves `LLM` + `EXTRACT`, `linkup` serves `EXTRACT` + `SEARCH`, and `typesafe` serves `JUDGMENT` alone. This is the cross-family-vendor coordination point: one plugin, many backends. No built-in plugin serves `TRANSCRIPTION` or `SPEECH_GEN`: a plugin brings them, the hosted plane's gateway client among them, and declares its models with `add_internal_model` or in a backend file of its own. `DOC_GEN` is the family of the document engines a `PipeDocGen` step prints with, local libraries rather than inference, which the built-in `reportlab` plugin and the Pipelex document generation plugin serve (see [Document Engine Plugins](document-engine-plugins.md)).
 
 A plugin whose backend runs without an external service, such as a document engine, may also declare the models it serves rather than leave them to a backend file. `add_internal_model(name=…, spec=…)` declares a model in the `internal` backend, the spec being the table a backend file would hold for it, and `add_doc_gen_default(doc_gen_format=…, source=…, model=…)` declares the model deck's default engine for a document format and source. Both are stored at registration and merged by the model manager at boot, and [Document Engine Plugins](document-engine-plugins.md#registering-an-engine) gives their rules.
 
@@ -23439,19 +23750,29 @@ What an out-of-tree backend plugin imports *is* the contract. The published surf
 | `JudgmentPrompt` | `pipelex.cogt.judgment.judgment_models` | the evidence a judgment presents: the rendered prompt text, with the images and documents it numbers |
 | `JudgmentKind`, `JudgmentQuestion`, `YesNoQuestion`, `YesNoCriteria`, `ChoiceQuestion`, `RatingQuestion`, `RatingLevel` | `pipelex.cogt.judgment.judgment_models` | the closed questions a judgment asks: yes/no with optional criteria for both sides, a choice among described options, a rating on a scale of levels each with a label, a description or both |
 | `JudgmentAnswer`, `YesNoAnswer`, `ChoiceAnswer`, `RatingAnswer`, `JudgmentRefusal`, `JudgmentOutcome` | `pipelex.cogt.judgment.judgment_models` | what a judgment worker returns per question: an answer of the question's kind, or a refusal when the model declines it |
+| `TranscriptionWorkerAbstract` | `pipelex.cogt.transcription.transcription_worker_abstract` | the transcription worker contract: a worker implements `_transcribe` and returns a `TranscriptionResult`; the base records the billed seconds, rounded up, as the call's usage, fills the transcript's `language` and `duration_seconds` from the step and the recording when the model gives neither, fails the call with `TranscriptionSpeakerMissingError` on a segment without a speaker, or with a blank one, when the step asks for speakers, and fails it as `provider.response_invalid` when the hook cannot build a valid transcript from the answer; a hook that refuses a billed answer records the billed seconds first with `record_unit_priced_usage` |
+| `TranscriptionJob`, `TranscriptionJobParams` | `pipelex.cogt.transcription.transcription_job` | the transcription job: one recording, an `AudioContent` read by its URL, which the job carries without the `public_url` a caller may have chosen, and what the step asks of its transcript, a BCP 47 `language`, a `vocabulary` to expect and whether every segment names its `speakers` |
+| `TranscriptionResult` | `pipelex.cogt.transcription.transcription_models` | what a transcription worker returns: the transcript and the seconds the provider billed |
+| `TranscriptContent`, `TranscriptSegmentContent` | `pipelex.core.stuffs.transcript_content` | the MTHDS `Transcript` and its segments, which the content class holds to the standard's invariants |
+| `AudioContent` | `pipelex.core.stuffs.audio_content` | the MTHDS `Audio`: a recording to transcribe, or the speech a speech worker wrote once stored |
+| `SpeechGenWorkerAbstract` | `pipelex.cogt.speech_gen.speech_gen_worker_abstract` | the speech generation worker contract: a worker implements `_gen_speech` and returns a `SpeechGenResult`; the base records the billed characters as the call's usage, and fails the call as `provider.response_invalid` when the hook cannot build valid audio from the answer; a hook that refuses a billed answer records the billed characters first with `record_unit_priced_usage` |
+| `SpeechGenJob`, `SpeechGenJobParams` | `pipelex.cogt.speech_gen.speech_gen_job` | the speech generation job: the text exactly as the model is given it, and the `voice`, `speed` and `output_format` the step asks for, each absent for the model's own |
+| `SpeechGenResult`, `GeneratedSpeech`, `SpeechOutputFormat` | `pipelex.cogt.speech_gen.speech_gen_models` | what a speech worker returns: the audio's bytes and media type, its length when known, and the characters the provider billed; the formats a step may ask for, `mp3`, `wav` and `ogg_opus`, with their media types |
 | `PromptImage` | `pipelex.cogt.image.prompt_image` | an image a prompt presents, by URI, inline or as bytes |
 | `PromptDocument` | `pipelex.cogt.document.prompt_document` | a document a prompt presents, by URI, inline or as bytes |
 | `DocGenWorkerAbstract` | `pipelex.cogt.doc_gen.doc_gen_worker_abstract` | the document-generation worker contract |
 | `RenderJob`, `RenderedDocument`, `RenderResources`, `LoadedResource` | `pipelex.cogt.doc_gen.render_job` | the job a document engine prints, the file it returns, and how it reads a file the document names, with that file's media type |
 | `NbTokensByCategoryDict`, `TokenCategory` | `pipelex.cogt.usage.token_category` | the token usage a worker reports |
-| `PricingUnit` | `pipelex.cogt.usage.pricing_unit` | what a usage counts: tokens, or requests or pages priced as tokens |
-| `record_unit_priced_usage` | `pipelex.cogt.usage.usage_cost` | records a call billed by the request or by the page on its usage |
+| `PricingUnit` | `pipelex.cogt.usage.pricing_unit` | what a usage counts: tokens, or requests, pages, seconds of audio or characters spoken, priced as tokens |
+| `record_unit_priced_usage` | `pipelex.cogt.usage.usage_cost` | records a call billed by the request, the page, the second or the character on its usage |
 | `BaseModelTypeVar` | `pipelex.tools.typing.pydantic_utils` | the schema type variable of a structured-output signature |
 | `CogtError`, `SdkTypeError`, `ImgGenGenerationError`, `ImgGenParameterError`, `InferenceErrorCategory` | `pipelex.cogt.exceptions` | the inference error bases and categories a worker raises with |
 | `LLMCapabilityError` | `pipelex.cogt.exceptions` | a request the model refuses, raised by an LLM request check |
 | `JudgmentJobFailureError`, `JudgmentModelNotFoundError`, `JudgmentCapabilityError`, `JudgmentAnswerMismatchError` | `pipelex.cogt.exceptions` | the judgment family's errors a worker raises: a failed call, a model the service does not serve, a file the model cannot read, answers that do not match the questions |
+| `TranscriptionJobFailureError`, `TranscriptionModelNotFoundError`, `TranscriptionSpeakerMissingError` | `pipelex.cogt.exceptions` | the transcription family's errors: a failed call, a model the service does not serve, and a segment without a speaker when the step asks for speakers, which the base raises itself |
+| `SpeechGenJobFailureError`, `SpeechGenModelNotFoundError` | `pipelex.cogt.exceptions` | the speech generation family's errors: a failed call, reported as `provider.outcome_unknown` once the request was sent since a speech generation is not repeated, and a model the service does not serve |
 
-A worker implements the provider half of a call, `_gen_text` or `_extract_pages` for instance, and records the usage the provider answered with on its job's report. The base around it logs the event every call ends with, `Inference call ends`, with that usage, its cost, its duration and its outcome, so a worker logs nothing for the call itself (see [Summary events](../tools/logging.md#summary-events)). A provider that bills by the request or by the page rather than by the token is recorded with `record_unit_priced_usage(tokens_usage=…, pricing_unit=PricingUnit.REQUEST, nb_units=1)`, which writes each unit as a million tokens in and out so the per-million rates price one unit, and marks the usage so the event keeps the call's cost and writes no token counts; a worker never writes those counts itself.
+A worker implements the provider half of a call, `_gen_text` or `_extract_pages` for instance, and records the usage the provider answered with on its job's report. The base around it logs the event every call ends with, `Inference call ends`, with that usage, its cost, its duration and its outcome, so a worker logs nothing for the call itself (see [Summary events](../tools/logging.md#summary-events)). A provider that bills by the request or by the page rather than by the token is recorded with `record_unit_priced_usage(tokens_usage=…, pricing_unit=PricingUnit.REQUEST, nb_units=1)`; the transcription and speech generation bases record their own usage this way, by the second and by the character, from the count their worker returns, which writes each unit as a million tokens in and out so the per-million rates price one unit, and marks the usage so the event keeps the call's cost and writes no token counts; a worker never writes those counts itself.
 
 **Building on an OpenAI- or Anthropic-compatible service**
 
@@ -23644,7 +23965,7 @@ class HelloInferencePlugin:
     name = "hello_inference"
     # The plugin API version this plugin was written against, as a literal: never import the
     # runtime's PLUGIN_API_VERSION here, or the check that catches a breaking runtime upgrade always passes.
-    targets_api = 14
+    targets_api = 15
 
     def register(self, registrar: PluginRegistrar) -> None:
         registrar.add_inference_backend(family=InferenceFamily.LLM, sdk="hello", make_worker=_make_hello_llm_worker)
@@ -23936,10 +24257,11 @@ Each entry says, about one code:
 | `detail` | the advice itself: what the caller, or whoever operates the service, should do. The local CLIs print it as a tip beside the error; a problem never carries it, since its step is the code's. The service's message already names the specifics, so the advice need not repeat them |
 | `is_model_not_found` | set for a code that means the service does not know the model at all: it selects the family's `*ModelNotFoundError` class, which the pipe layer re-raises as a model-availability error carrying the model handle, and its `error_code` is then `model.unavailable` |
 | `body_params` | the parameters of `error_code` the service states in its error body, each mapped to the field holding it; empty by default. See [The facts of a refusal](#the-facts-of-a-refusal) |
+| `stated_params` | the parameters of `error_code` that are the same on every occurrence, such as the `unit` of `input.too_large`, by their registry names; empty by default. See [The facts of a refusal](#the-facts-of-a-refusal) |
 
 ## The facts of a refusal
 
-A problem's sentences are rendered from its code's templates and its parameters, never from the service's message, which rides the operator's diagnostics alone. So a code whose sentence names facts, such as `input.too_large` ("The input '{input}' reaches {size}, past the limit of {limit}."), renders them for the caller only when the error is given them; without them the caller reads the code's title, "An input exceeds a size limit", and the problem builder logs that a required parameter is missing.
+A problem's sentences are rendered from its code's templates and its parameters, never from the service's message, which rides the operator's diagnostics alone. So a code whose sentence names facts, such as `input.too_large` ("The input '{input}' reaches {size} {unit}, past the limit of {limit} {unit}."), renders them for the caller only when the error is given them; without them the caller reads the code's title, "An input exceeds a size limit", and the problem builder logs that a required parameter is missing.
 
 A service that knows the facts states them as fields of its error body, in its own vocabulary, and the entry maps them to the registry's names:
 
@@ -23951,8 +24273,11 @@ ServiceErrorCode(
     user_action_kind=UserActionKind.CHANGE_INPUT,
     detail="The files are over the provider's limit — use smaller files.",
     body_params={"input": "reference", "size": "size_bytes", "limit": "limit_bytes"},
+    stated_params={"unit": "bytes"},
 )
 ```
+
+A parameter that is the same on every occurrence of the code, and that the body therefore never states, the entry gives itself in `stated_params`, by its registry name: here the `unit` of `input.too_large`, since this service counts every size in bytes. The rendered error is given the stated parameters on every occurrence, beside whatever the body holds.
 
 When a refusal matches the entry, `render_inference_error` reads each field from the body the worker's Extract step kept (`ProviderErrorMetadata.body`), in its `error` section first and then at its top level, where the OpenAI client leaves the section's fields (`error_body_sections` in `pipelex.cogt.inference.error_classification`), and gives the values it finds to the error with `with_params`. A field the body does not hold, or holds as `null` or an empty string, is left out, and the problem renders the sentences its code has for the parameters it was given; a value of the wrong type is dropped and logged by the problem builder, as for any raise site. An entry naming a parameter its `error_code` does not declare is refused when it is built. So is an entry that reads a parameter the runtime states itself: `model`, `model_type`, `reason`, `provider` and `pipe` everywhere, since the caller knows a model by the handle the method named rather than by a service's own id for it, `limit` on `model.context_exceeded`, whose bound the renderer names, and any parameter at all on an entry that means the model is not found. A service rarely knows which method input a file came from, so its `input` is whatever names the file to the caller, such as the reference the method's input held.
 
@@ -23972,6 +24297,7 @@ At boot, every plugin's contributions are frozen into one `ServiceErrorVocabular
 | two plugins contribute the same code | `DuplicateServiceErrorCodeError`, naming both plugins |
 | an entry whose `body_params` names a parameter its `error_code` does not declare | a validation error when the plugin builds the entry, at import |
 | an entry whose `body_params` names a parameter the runtime states itself, or any parameter on a model-not-found entry | a validation error when the plugin builds the entry, at import |
+| an entry whose `stated_params` names a parameter its `error_code` does not declare, one the runtime states itself, one its `body_params` also reads, or any parameter on a model-not-found entry | a validation error when the plugin builds the entry, at import |
 | a plugin contributes a code the runtime classifies itself (`model_not_allowed_error`, see the [Error Model](error-model.md#a-model-the-integration-does-not-allow)) | `ReservedServiceErrorCodeError` |
 
 The vocabulary is a kernel-layer contribution: a plugin published under `pipelex.plugins.kernel` may contribute it, since inference errors are classified in a kernel-only boot too.
@@ -25244,7 +25570,7 @@ spec = {
 }
 ```
 
-A step that asks for `append` from an engine that does not declare it is refused when its method loads, so an engine written before the field never receives a job it would fill as a replacement. The field arrived with plugin API 11: an engine reads it, and its plugin targets the runtime's plugin API version (`targets_api = 14` today), since a plugin targeting an earlier version is refused at boot.
+A step that asks for `append` from an engine that does not declare it is refused when its method loads, so an engine written before the field never receives a job it would fill as a replacement. The field arrived with plugin API 11: an engine reads it, and its plugin targets the runtime's plugin API version, `PLUGIN_API_VERSION` in `pipelex/plugins/contract.py`, since a plugin targeting an earlier version is refused at boot.
 
 #### Updating a Table's rows
 
@@ -25351,6 +25677,7 @@ The request is the one the checker takes, with no `data`: the template's bytes a
 - **A field path names a value of the step's inputs by the names the inputs declare**, the keys of `request.inputs` and of each `InputShape`'s `fields`, never as the template spells them. It is an input's name, then each field it goes through, joined by dots, and an item of a list is written `[]` right after the list: `letter`, `invoice.number`, `invoice.customer.name`, `invoice.line_items[].amount`, and `invoices[].number` when the input is itself a list. Each name is a Python identifier, and `TemplateFieldReads` refuses a path of any other form.
 - **Every format reports the same path for the same field.** A Word tag `{{ invoice.customer.name }}`, an Excel cell named `InvoiceCustomerName` and a PowerPoint text shape named `invoice_customer_name` all read `invoice.customer.name`. A loop variable is followed back to its list, so `{{ item.amount }}` in `{% for item in invoice.line_items %}` reads `invoice.line_items[].amount`, as a repeated slide's shape matched within the item does. An Excel Table, a named range, a PowerPoint table or chart, or a section that a list of records fills reads that list, `invoice.line_items`, and each of its columns bound to a field of the records reads that field of the items, `invoice.line_items[].amount`. A picture reads its image's path. Each name is matched as the fill matches it (`field_key` and `column_fields` in `pipelex.cogt.doc_gen.header_matching`), so the paths are those the fill would write.
 - **A read is what the fill takes a value from**: a tag that prints or tests a field, and a name, a Table, a column or a shape the fill writes. A name matching no field, a column header matching no field and a variable the template binds itself are not reads.
+- **A file is `IMAGE` or `DOCUMENT`.** An `Image` input is `InputShapeKind.IMAGE`, and every other file is `InputShapeKind.DOCUMENT`, an `Audio` recording included, since an engine prints both as a linked file; each lists its fields, its `url` among them.
 - **A path stops at a value whose shape is not declared** (`InputShapeKind.ANY`), such as a JSON input: whatever the template reads under it, the path is that value's own, so `{{ data.total }}` on a JSON input `data` reads `data`.
 - **Prefixes are optional.** A template that reads `invoice.line_items[].amount` reads `invoice.line_items` and `invoice` too, so an engine may report the paths a template reads whole, their leaves, or both: the comparison is the same.
 - **All or nothing.** An engine that cannot tell every path a template reads, such as for a construct it does not follow, returns `None` rather than the part it knows. A partial answer could make a bound template that misses a field look complete, or hide a field the step's own template reads.
@@ -25773,6 +26100,8 @@ def fill_model_and_provider(self, model_handle: str | None, *, backend_name: str
     """Fill model_handle / backend_name from the worker, only when still unset."""
 ```
 
+The same plugin does not know which input of the step the file it sent came from, so a refusal it classifies with an input code, such as `input.reference_not_found` for a storage reference the inference gateway cannot read, names no input. A step that hands its model one file names it with `CogtError.fill_input(input_name=…)` where the failure leaves its worker: the transcription leaf names the recording input, and the extraction worker the document input. It gives the `input` parameter only when the resolved code declares one and no error along the chain named it already, and leaves a problem carried from across a transport boundary as it is.
+
 ---
 
 ## Cause-Chain Facts
@@ -26088,7 +26417,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 | A step names, in an inline model setting, a model the deck neither defines nor names | `ModelNotFoundError`, which the lookup raises with `model.unknown` as the method's: **HTTP 422**, with a `change_model` step and a sentence naming the model as the method wrote it and the type of model the step needs. A model the deck itself names but does not serve (a preset or alias on a backend that is not enabled) keeps the class's `model.unavailable` → HTTP 501, in the operator's domain, whose caller step offers another model |
 | A method names a model a catalog of this deployment knows but no backend it enables serves (a backend switched off in `backends.toml`, such as `claude-4.5-haiku` with `anthropic` disabled) | `ModelNotFoundError` with `model.unavailable` → **HTTP 501**, the operator's, with the parameters `model`, `model_type` and the `reason` `not_served`, located on the pipe and its `model` field; the deck reads the handles every backend declares, enabled or not (`ModelDeck.is_cataloged_but_unserved`), so this is never the method's `model.unknown`. Validation answers it as no verdict, since the method is sound and this deployment cannot run it, and a run answers it before any pipe runs |
 | A `PipeParallel` cannot combine its branch results, or a pipe starts without a required input | The caller's own method or request: `pipe.output_multiplicity`, naming the first branch whose multiplicity differs from its field's, with one item per such branch when there are several, or `input.missing` at the entry pipe and `pipe.input_unresolved` below it → **HTTP 422**, each with its code's step, `change_method` for the method's codes and `change_input` for the input's |
-| A `PipeBatch` whose items a durable router judges would pass what its run's history holds, before its first item starts (`PipeRouterProtocol.check_batch_fits`) or during its fan-out | `PipeBatchTooWideError` (`pipelex/pipe_controllers/exceptions.py`), raised by the router with the batch's figures as keyword arguments, located at the `PipeBatch`: `input.too_large` → **HTTP 422**, whose `input` is the batched list as its author named it, `size` its item count and `limit` the largest item count that fits, so the caller reads "The input 'notes' reaches 2000, past the limit of 1714.", and when not even one item fits the problem withholds `limit` and the caller reads "The input 'notes' reaches 2000, past what the step that reads it accepts."; its message, the operator's, names the bytes and the events the batch would write and those left, and, for a batch stopped during its fan-out, how many items had started. A refused batch records no fan-out and starts no branch |
+| A `PipeBatch` whose items a durable router judges would pass what its run's history holds, before its first item starts (`PipeRouterProtocol.check_batch_fits`) or during its fan-out | `PipeBatchTooWideError` (`pipelex/pipe_controllers/exceptions.py`), raised by the router with the batch's figures as keyword arguments, located at the `PipeBatch`: `input.too_large` → **HTTP 422**, whose `input` is the batched list as its author named it, `size` its item count and `limit` the largest item count that fits, with no `unit`, since a count of items is none of the units the code takes (`bytes`, `cells`, `seconds`), so the caller reads "The input 'notes' reaches 2000, past the limit of 1714.", and when not even one item fits the problem withholds `limit` and the caller reads "The input 'notes' reaches 2000, past what the step that reads it accepts."; its message, the operator's, names the bytes and the events the batch would write and those left, and, for a batch stopped during its fan-out, how many items had started. A refused batch records no fan-out and starts no branch |
 | Unknown or ambiguous entry `pipe_code` (a CLI argument, a run request's field, the `--pipe` / `pipe_ref` slice selector of bundle validation) | `EntryPipeNotFoundError` / `EntryPipeAmbiguousError` → `UserAction(CHANGE_INPUT)`; `request.pipe_not_found`, `request.pipe_unspecified` or `request.pipe_ambiguous` → **HTTP 422**. The in-body lookups (`get_optional_pipe` / `get_required_pipe`) keep raising `PipeNotFoundError` / `PipeLibraryError`, whose codes are the method's: a ref written inside a bundle is not the caller's input |
 | A template naming a filter or a test that does not exist, found only when it renders | `Jinja2TemplateInvalidError` at the pipe, naming the filter or test and none of the template: `method.template_invalid` → **HTTP 422** for a method's `PipeCondition` expression, `PipeLLM` prompt or `PipeDocGen` template, and `runtime.unexpected` for one of Pipelex's own templates |
 | A URL or a storage key refused by the SSRF guard or the run's read scope | A `security.*` code saying whose the URL was: `security.input_url_refused` for one of the run's inputs, the default when the guard cannot tell, `security.method_url_refused` for one the method names and for a read refused inside a step, whose inputs were authorized when they were normalized, both → **HTTP 422**, and `security.provider_url_refused` for one in a model's generated answer, the runtime's → HTTP 502; a traversal in a storage key the caller supplied is `security.input_path_refused`, which `PipelineInputContentError` takes from its cause |
@@ -26117,7 +26446,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.125.2` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.126.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -26590,6 +26919,12 @@ A judgment's leaf, `judgment_gen_answers`, has one entry point where search has 
 ### Reading a spreadsheet needs no model and no class
 
 A `PipeStructure` step whose input is a `Document` reads one table of the file into records with no model, but the read is still a leaf, `read_table` on the content generator (`pipelex/cogt/content_generation/table_read_generate.py`), because it reads storage, which workflow code may not do. Its `TableReadAssignment` carries the document's URL, its declared media type and name, the row concept's field names, the row field and the step's `table_selector`, a `TableSelector` of plain data naming the Excel Table or named range to read (`table`), or the range on a sheet (`sheet_range`, its `sheet` and `header_row`), or neither for the workbook's only Table; its result, `TableRecords`, is plain data: each row's position, its label and its cells keyed by field, each cell tagged with the kind of value it holds (`text`, `integer`, `number`, `boolean`, `date` or `datetime`, or null when empty), so a JSON payload converter carries every cell exactly: a text that looks like a number or a date, such as a zip code or an ID, stays a text. No class crosses the boundary in either direction: the step binds the records to its row concept, converting each value by the standard's rules, in the process that runs the step. A content generator that does not implement the leaf, as a host runtime's that predates it, inherits the protocol's default, which refuses as `runtime.misconfigured`; the leaf is part of plugin API 11, and took the selector in place of the Table's name, `table_name`, in plugin API 14, so a content generator written against 13 is refused when its plugin is discovered.
+
+### Transcription and speech carry plain data both ways
+
+`PipeTranscribe` and `PipeSpeechGen` each call one leaf, and neither ships a class. `make_transcript` takes a `TranscriptionAssignment`, which carries the recording as an `Audio` pointing at its file, what the step asks of the transcript (language, vocabulary, speakers) and the resolved `TranscriptionSetting`, and returns a `TranscriptContent`, a plain native model; the step shapes it into its output in the process that runs it. `make_speech_audio` takes a `SpeechGenAssignment`, which carries the text exactly as the model is given it, how it is spoken and the resolved `SpeechGenSetting`; the step renders the text before the call, and the leaf generates the speech, stores it and returns the `Audio` pointing at the stored file, so the audio's bytes never cross the boundary. The leaf authorizes the recording's own URL against the run's read scope, never the public link its storage provider signed for it. Both leaves joined the protocol with default bodies that refuse as `runtime.misconfigured`, and became reachable in plugin API 15, so a content generator written against 14 is refused when its plugin is discovered rather than at its first audio step.
+
+A third leaf, `make_readable_audio`, serves both steps when the runtime has an audio converter: it takes an `AudioConversionAssignment`, which carries the recording as an `Audio`, its format, the `AudioTarget` to convert it into, or none to measure its length, and why it is converted, and returns a `ReadableAudio` whose `Audio` points at the conversion kept in storage, or at the original with its measured length, so no recording's bytes cross the boundary either way (`pipelex/cogt/content_generation/audio_conversion_generate.py`, [Audio Conversion](../features/audio-conversion.md)). Its default body refuses as `runtime.misconfigured`, which only a deployment with an audio converter reaches, so it needs no plugin API version of its own.
 
 ---
 
@@ -27169,6 +27504,7 @@ There is deliberately **no** `pipelex.hub`. It was deleted rather than kept as a
 | system registries | `get_class_registry` |
 | storage | `get_storage_provider` |
 | document conversion | `get_optional_document_converter` |
+| audio conversion | `get_optional_audio_converter` |
 | method files | `get_method_file_store`, `get_template_file_stage` |
 | memory transport | `get_memory_transport` |
 | telemetry | `get_telemetry_manager`, `get_otel_tracer` |
@@ -27941,7 +28277,7 @@ See [Hub Layering](hub-layering.md) for the layer boundary this split serves.
 
 # Inference family surface
 
-An inference family is a kind of model call — LLM completion, image generation, extraction, web search, judgment. Adding one is not one package: the family's name is spelled in several enums, its usage flows through reporting and cost, its models live in a deck, and each of those places is separate, with nothing inferring one from another. This page is the checklist, written from the judgment family's addition, and a sibling of [the registration surface](registration-surface.md) for pipe kinds.
+An inference family is a kind of model call — LLM completion, image generation, extraction, web search, judgment, transcription, speech generation. Adding one is not one package: the family's name is spelled in several enums, its usage flows through reporting and cost, its models live in a deck, and each of those places is separate, with nothing inferring one from another. This page is the checklist, written from the judgment family's addition and checked again by the transcription and speech generation families', and a sibling of [the registration surface](registration-surface.md) for pipe kinds.
 
 Most of the list is enforced by the type checker: the matches over the family enums are exhaustive with no `case _`, so adding the enum value walks you to their arms. The entries marked **silent** are the ones nothing walks you to, and they are the reason this page exists.
 
@@ -27949,7 +28285,7 @@ Most of the list is enforced by the type checker: the matches over the family en
 
 1. **The family's package**, `pipelex/cogt/<family>/`, mirroring `pipelex/cogt/search/`: the question/request and answer models, the setting and its model-choice union, the job, the job factory, the usage report, the worker contract (`<Family>WorkerAbstract` with one template method and one abstract hook) and the worker factory, which resolves its worker through the inference-backend registry and holds no `match` over SDK strings.
 
-2. **The family enums, together.** `InferenceFamily` in `pipelex/plugins/inference_backend_registry.py`, `ModelType` in `pipelex/cogt/model_backends/model_type.py`, `InferenceErrorFamily` in `pipelex/cogt/inference/error_classify.py`, with an arm in its `is_idempotent` (a family whose call is not idempotent, such as image generation, reports a failure after the request was sent as `provider.outcome_unknown`) and an entry in both the failure-class and not-found-class tables of `pipelex/cogt/inference/error_render.py`, and `ModelCategory` in `pipelex/cogt/models/model_listing.py`, which is what `pipelex-agent models` and `check-model` list from.
+2. **The family enums, together.** `InferenceFamily` in `pipelex/plugins/inference_backend_registry.py`, `ModelType` in `pipelex/cogt/model_backends/model_type.py`, `InferenceErrorFamily` in `pipelex/cogt/inference/error_classify.py`, with an arm in its `is_idempotent` (a family whose call is not idempotent, such as image generation or speech generation, reports a failure after the request was sent as `provider.outcome_unknown`; a transcription, which writes nothing, is idempotent) and an entry in both the failure-class and not-found-class tables of `pipelex/cogt/inference/error_render.py`, and `ModelCategory` in `pipelex/cogt/models/model_listing.py`, which is what `pipelex-agent models` and `check-model` list from.
 
 3. **The error classes** in `pipelex/cogt/exceptions.py`: a job failure, a model-not-found (subclassing `ModelNotFoundError`) and a handle-not-found. Then regenerate the identity snapshot (`make gei`); the snapshot test fails until you do. A code the family's errors need beyond those the error registry already declares is added to `pipelex/errors/registry/pipelex-error-registry.yaml`, followed by `make ger` to regenerate its outputs and `make cer` to check them ([The Error Registry](error-registry.md)).
 
@@ -27957,9 +28293,9 @@ Most of the list is enforced by the type checker: the matches over the family en
 
 5. **The deck.** A `<Family>DeckBlueprint`, its flat fields on `ModelDeck`, the setting getter, the preset validator, the choice check, the suggestion arms, and the model manager's handle collection and flattening. The kit deck is `pipelex/kit/configs/inference/deck/<n>_<family>_deck.toml` — the numeric prefix is what makes `pipelex update` manage it — mirrored into the repository's own `.pipelex/inference/deck/`.
 
-6. **Reporting and cost.** The usage and cost-report classes join both unions in `pipelex/reporting/reporting_types.py`, `ReportingManager` gets its dispatch arm, and `CostRegistry.compute_cost_report` gets an arm in its `match`, which closes with `assert_never` so a family that falls through fails the type check. Update the `model_type` comment on `ModelUsageSpec` in `pipelex/graph/graphspec.py` to say how the family is billed.
+6. **Reporting and cost.** The usage and cost-report classes join both unions in `pipelex/reporting/reporting_types.py`, `ReportingManager` gets its dispatch arm, and `CostRegistry.compute_cost_report` gets an arm in its `match`, which closes with `assert_never` so a family that falls through fails the type check. Update the `model_type` comment on `ModelUsageSpec` in `pipelex/graph/graphspec.py` to say how the family is billed. A family billed by another unit than the token adds a `PricingUnit` member (`pipelex/cogt/usage/pricing_unit.py`), as `second` and `character` were for transcription and speech generation, widens the units `record_unit_priced_usage` accepts, and has its worker base record the units the hook returns, so a plugin's worker reports a count and never writes token counts.
 
-7. **The content-generation leaf.** An assignment model in `pipelex/cogt/content_generation/assignment_models.py`, a `<family>_generate.py` module whose coroutine opens with the dry branch, the dry mock in `dry_mock.py`, and the method on `ContentGeneratorProtocol` with its `@override` in `ContentGenerator`. A host runtime's durable execution needs an activity and a queue for the new leaf in its own plugin.
+7. **The content-generation leaf.** An assignment model in `pipelex/cogt/content_generation/assignment_models.py`, a `<family>_generate.py` module whose coroutine opens with the dry branch, the dry mock in `dry_mock.py`, and the method on `ContentGeneratorProtocol` with its `@override` in `ContentGenerator`. A host runtime's durable execution needs an activity and a queue for the new leaf in its own plugin. Give the protocol method a default body that raises a `runtime.misconfigured` error, as `read_table`, `make_transcript` and `make_speech_audio` do, rather than a bare `...`: a host runtime's content generator subclasses the protocol, so a default lets its pins move before it implements the leaf, and a step that reaches the leaf on such a host fails naming the plugin to update.
 
 8. **Test infrastructure.** A pytest marker in `pyproject.toml` and its term in the default deselect expression; the family in every table of `pipelex/cli/dev_cli/commands/preprocess_test_models_cmd.py`; a `<family>_models` key on every profile in `.pipelex-dev/test_profiles.toml`; a combo getter in `tests/integration/pipelex/fixtures/model_selection.py`, a combo fixture in `combo_fixtures.py` and its re-export in `tests/integration/pipelex/conftest.py`.
 
@@ -27973,7 +28309,7 @@ Most of the list is enforced by the type checker: the matches over the family en
 
 13. **Outcomes the worker may return besides an answer.** A model may decline a question, and the worker reports that as an outcome rather than as an error or a made-up answer: `judge` returns a `JudgmentOutcome` per question, an answer of the question's kind or a `JudgmentRefusal`, and the base checks an answer's key, kind and offered option while accepting a refusal for any question it was asked. What a refusal means is the caller's policy, never the worker's: the kernel's single-question judgment raises `JudgmentRefusedError`, a content error naming the step and the model, its several-question judgment leaves an optional field absent and raises the same error naming the question behind a required one, and neither reads a refusal as a no, a first option or a lowest level.
 
-14. **Silent: a default nothing serves boots cleanly and fails at run time.** A boot checks only that each alias a deck names exists, not that an enabled backend serves the model it resolves to, so a `default-*` alias pointing at a model no backend declares loads without complaint and fails the first pipe that relies on it with a `ModelNotFoundError`, for everyone running on their own keys. `tests/unit/pipelex/kit/test_shipped_deck_defaults.py` is the guard: every `default-*` alias of the shipped deck must reach, through aliases, presets and every entry of a waterfall, a model some backend file of the kit declares. Give a new family's defaults such a model, or ship no default, as `judgment` ships no `choice_default`.
+14. **Silent: a default nothing serves boots cleanly and fails at run time.** A boot checks only that each alias a deck names exists, not that an enabled backend serves the model it resolves to, so a `default-*` alias pointing at a model no backend declares loads without complaint and fails the first pipe that relies on it with a `ModelNotFoundError`, for everyone running on their own keys. `tests/unit/pipelex/kit/test_shipped_deck_defaults.py` is the guard: every `default-*` alias of the shipped deck must reach, through aliases, presets and every entry of a waterfall, a model some backend file of the kit declares. Give a new family's defaults such a model, or ship no default, as `judgment` ships no `choice_default`. A family no backend file of the kit serves at all, whose models only a plugin brings, as transcription and speech generation, ships no default and no `default-*` alias; its aliases name the handles a plugin declares, the hosted gateway's included, and its presets name those aliases rather than bare handles, which a boot would warn about as unresolvable. List it in `FAMILIES_SERVED_ONLY_BY_PLUGINS` (`tests/unit/pipelex/cogt/models/model_deck_validation_utils.py`): the reference checks then leave its aliases alone, and `test_shipped_deck_defaults.py` holds it to staying unserved by the kit, so the entry goes the day a kit backend declares one of its models. The parked deck variants under `pipelex/kit/deck_variants/` need the new deck file too, which `test_deck_variants.py` checks.
 
 ## A new backend for a family
 
@@ -28427,7 +28763,7 @@ The classes it declares today:
 - `file-leaf-not-expanded` — the descriptor states a file-ish node as a leaf whose only fill-in value is a URL; the engine expands the runtime content class and asks whoever fills the template in for a width, a mime type and a caption.
 - `fixed-count-honoured` — a `Concept[N]` slot renders `N` elements. The engine emits one whatever the count, and `InputShaper` then rejects that template with `MultiplicityCountMismatchError`, so the scaffold it produced does not run.
 - `text-named-url` — the engine picks a placeholder by field **name**, so a text field merely named `url` renders as a URL. The projection reads the descriptor's `kind`.
-- `object-native-keeps-envelope` — a native carrying an optional field beside its required one (`native.Date`) renders as an object once the optional field is included, and the shaper's bare-value arm dispatches a native on its scalar kind, so the object form is only re-shapable inside its `{concept, content}` envelope. The projection keeps that envelope; the engine unwraps to a bare scalar, which it can only do because it drops the optional field. A consequence of `optional-field-included`.
+- `object-native-keeps-envelope` — a native the descriptor states as an object keeps its `{concept, content}` envelope in the compact shape, while the engine unwraps it. A native carrying an optional field beside its required one (`native.Date`) renders as an object once the optional field is included, and the shaper's bare-value arm dispatches a native on its scalar kind, so the object form is only re-shapable inside its envelope; the engine unwraps to a bare scalar, which it can only do because it drops the optional field, a consequence of `optional-field-included`. A native that is an object in its own right (`native.Transcript`) is re-shapable in its envelope as well as bare, and the engine unwraps it to its bare content object. The generator knows such a slot from the descriptor (`register_kept_envelopes`), records the envelope once, and compares the content inside it with the engine's bare object, so a difference within the content still lands in its own class.
 - `unknown-empty-object` — an `unknown` node renders as the empty object, because the descriptor withholds the payload shape at that position and a projection that invented one would stop projecting the descriptor. The engine reflects the runtime content class instead and fills a required dict with a sample key/value pair whoever fills the template in has to delete. Reached by `json_obj` inside `native.JSON`, the corpus's first *required* dict; the optional dict fields elsewhere never reach it, because the engine drops those entirely and that is `optional-field-included`.
 
 Most are `pipelex` defects rather than differences of taste, and the manifest names the tracked item whose fix would retire each one. Some carry no item, deliberately: `file-leaf-not-expanded` and `unknown-empty-object` are the descriptor's vantage rather than engine bugs, and `object-native-keeps-envelope` is a consequence of `optional-field-included` rather than a defect of its own. The manifest is what records that the corpus knowingly departs from the engine, and why.
@@ -28459,7 +28795,7 @@ A key is a whole template and never a slot, and the shaper stops at the first sl
 
 ## The bundles
 
-`tests/data/input_semantics/` holds the corpus bundles, and the command above names every one of them: a bundle that exists in that directory but is left off the command line does not appear in the capture, and the regeneration silently drops the pipes it contributed. `probe_bundle.mthds` exercises every construct the language accepts and `hinted_bundle.mthds` the intent hints; `output_bundle.mthds` covers the output form specifically, since every bundle before it resolved to `Text`; `scaffold_bundle.mthds` was added for this corpus and covers what the others do not — a text field merely named `url` beside a real file position, an optional nested structure, optional `native.Image` and `native.Document` fields inside a structure, and both a fixed `[N]` and a variable `[]` slot over a structured concept. Its `scaffold_open_natives` pipe holds the natives whose payload shape the descriptor states openly, at slot positions: `native.Dynamic`, `native.Composite` and `native.Anything`, which declare no pinned structure and whose node is therefore `unknown`, beside `native.JSON`, which does declare one — its pinned blueprint carries a required `json_obj`, so its explicit template expands like any other pinned native's, while its compact template is the bare object with `json_obj` unwrapped, and that dict is where `unknown-empty-object` is measured. Its `scaffold_dynamic_prompt` pipe puts a `native.Dynamic` slot at an LLM prompt position under both markers, which the corpus could not carry while the prompt analyzers read a dynamic concept's universal compatibility as identity and demanded an `ImageContent` for it. Its `scaffold_verdict_natives` pipe holds the verdict natives at slot positions: `native.YesNo`, which a slot reads as a bare boolean, beside `native.Choice` and `native.Rating`, which a slot takes in their envelope. Its `scaffold_stored_natives` pipe holds the natives a run may store, `native.Markdown` by name and `native.Html`, `native.JSON` and `native.Text` through concepts refining them, at slot positions: their pinned blueprints carry a stored value's `url`, `size`, `mime_type` and `preview`, which the descriptor leaves out because a caller supplies the value itself, so every template asks for the inline value alone and no projection needs a rule of its own for them. `output_bundle.mthds` carries the other side in `output_native_yes_no`, whose `YesNo` output is the object holding `yes_no` and its optional `probability`, the one native whose output form differs from its input form.
+`tests/data/input_semantics/` holds the corpus bundles, and the command above names every one of them: a bundle that exists in that directory but is left off the command line does not appear in the capture, and the regeneration silently drops the pipes it contributed. `probe_bundle.mthds` exercises every construct the language accepts and `hinted_bundle.mthds` the intent hints; `output_bundle.mthds` covers the output form specifically, since every bundle before it resolved to `Text`; `scaffold_bundle.mthds` was added for this corpus and covers what the others do not — a text field merely named `url` beside a real file position, an optional nested structure, optional `native.Image` and `native.Document` fields inside a structure, and both a fixed `[N]` and a variable `[]` slot over a structured concept. Its `scaffold_open_natives` pipe holds the natives whose payload shape the descriptor states openly, at slot positions: `native.Dynamic`, `native.Composite` and `native.Anything`, which declare no pinned structure and whose node is therefore `unknown`, beside `native.JSON`, which does declare one — its pinned blueprint carries a required `json_obj`, so its explicit template expands like any other pinned native's, while its compact template is the bare object with `json_obj` unwrapped, and that dict is where `unknown-empty-object` is measured. Its `scaffold_dynamic_prompt` pipe puts a `native.Dynamic` slot at an LLM prompt position under both markers, which the corpus could not carry while the prompt analyzers read a dynamic concept's universal compatibility as identity and demanded an `ImageContent` for it. Its `scaffold_verdict_natives` pipe holds the verdict natives at slot positions: `native.YesNo`, which a slot reads as a bare boolean, beside `native.Choice` and `native.Rating`, which a slot takes in their envelope. Its `scaffold_stored_natives` pipe holds the natives a run may store, `native.Markdown` by name and `native.Html`, `native.JSON` and `native.Text` through concepts refining them, at slot positions: their pinned blueprints carry a stored value's `url`, `size`, `mime_type` and `preview`, which the descriptor leaves out because a caller supplies the value itself, so every template asks for the inline value alone and no projection needs a rule of its own for them. Its `scaffold_recording_natives` pipe holds the recording natives at slot positions: `native.Audio`, a file whose descriptor node is an `audio` leaf taking a URL, single and in a list, beside `native.Transcript`, an object whose required `segments` list carries `native.TranscriptSegment` items. `output_bundle.mthds` carries the other side in `output_native_yes_no`, whose `YesNo` output is the object holding `yes_no` and its optional `probability`, the one native whose output form differs from its input form.
 
 `native.Anything`'s compact template keeps its envelope, `{"concept": "native.Anything", "content": {}}`, in the engine and in every projection: its bare placeholder, `{}`, would read as "send an object", while the envelope names the concept that says any value goes. The input shaper takes that envelope back, reading its empty object as a JSON object under the `Anything` concept.
 
@@ -30370,7 +30706,7 @@ Both `/execute` and `/start` accept optional fields that describe the run's tena
 }
 ```
 
-**`storage_scope`** is the prefix every object the run writes lands under: one to three path-safe segments, onto which the runtime composes its own leaves (`assets/`, `generated/`, `results/`, `payloads/`). Omit it and the run is scoped to the caller's own id, which is right for a single-tenant deployment and wrong for a multi-tenant one: a host serving many tenants must send it. Each segment is one or more characters from `A-Za-z0-9_-`, so an empty segment, a leading or trailing slash, a `.` or `..`, or a fourth segment is refused with a `422` `request.invalid` naming the field `storage_scope`.
+**`storage_scope`** is the prefix every object the run writes lands under: one to three path-safe segments, onto which the runtime composes its own leaves (`assets/`, `generated/`, `results/`, `payloads/`). One kind of object is the exception: a conversion the runtime keeps of a stored input, an Office file's PDF or a recording converted for a transcription model, is written beside that input, under the key the input's own key names, so every run reading the same input reuses it. That key lies under the read scope, which the input already passed, so it never leaves the caller's tenant (see [Office File Conversion](../features/office-file-conversion.md) and [Audio Conversion](../features/audio-conversion.md)). Omit it and the run is scoped to the caller's own id, which is right for a single-tenant deployment and wrong for a multi-tenant one: a host serving many tenants must send it. Each segment is one or more characters from `A-Za-z0-9_-`, so an empty segment, a leading or trailing slash, a `.` or `..`, or a fourth segment is refused with a `422` `request.invalid` naming the field `storage_scope`.
 
 **`read_scope`** bounds what the run may read: every `pipelex-storage://` key the run reads, whether an input, a URL a pipe builds or an image it shows a model, must lie under it, and a scoped run reads no local path at all. It follows the same segment rule as `storage_scope`, and the storage scope must be the read scope or lie under it, since a run reads back what it writes: `org_acme` covers `org_acme/method_42/run_7`, while `org_other` does not. Omit it and the run is scoped to the caller's own id when the deployment identifies its callers, which is also where their writes land by default, and unscoped when the deployment is single-tenant. A host serving many tenants must send it: a host that sends its own `storage_scope` but no `read_scope` is refused, since that storage scope lies under no caller's id. A malformed read scope, a storage scope outside it, or the local storage scope `local` beside one is a `422` `request.invalid` naming the field `read_scope`, answered before any method is fetched or library loaded. **On a `jwt` deployment the read scope is bound to the caller**: the caller reaches the runner with its own token rather than through a trusted host, so a read scope it sends must be its token's `user_id` or lie under it, else the request is a `403` `auth.forbidden` whose `requirement` is `read_scope_under_caller`, answered before anything is read. Every route taking a `read_scope` applies the same rule (`/v1/validate`, `/v1/resolve`, `/v1/codegen`, `/v1/pipe-io` and `POST /v1/blobs/missing` too), and since the storage scope must lie under the read scope, a `jwt` caller writes only under its own id as well. With `AUTH_MODE=none` and the shared `api_key`, the caller is a trusted host or a single tenant, and the scope it sends is taken as it is. A read the scope does not allow is refused when the run makes it, as the security refusal `security.input_url_refused`, which says where the URL sat without quoting it. On `/execute` it is a `422`. On `/start` it is a synchronous `422` when an input breaks the rule, and a run that ends `FAILED` with that error in its webhooks when a pipe reaches for the URL during the run.
 
@@ -31501,7 +31837,7 @@ Two routes tell a client about the models a method may name on this runner: the 
 
 The MTHDS Protocol's `models` operation, tagged `x-mthds-protocol` in the [OpenAPI artifact](openapi/pipelex-api.openapi.yaml). It answers the protocol's model deck: a flat `models` list of the deck's presets, each a `{name, type}` entry whose `type` is one of the protocol's model categories, plus this implementation's routing extensions, `aliases` and `waterfalls`, keyed by category because the same alias name exists in several categories.
 
-The optional `type` query parameter filters the deck to one category: `llm`, `extract`, `img_gen`, `search` or `judgment`. It takes a single value, so a repeated `type`, and an unknown or empty one, is a `422` `request.invalid` naming the field `type`.
+The optional `type` query parameter filters the deck to one category: `llm`, `extract`, `img_gen`, `search`, `judgment`, `transcription` or `speech_gen`. It takes a single value, so a repeated `type`, and an unknown or empty one, is a `422` `request.invalid` naming the field `type`.
 
 ## Check a model reference
 
@@ -31518,7 +31854,7 @@ It is a **Pipelex API extension**, not an MTHDS Protocol route: it is not tagged
 | `reference` | yes, once | The reference as a method's `model` field writes it: `$preset`, `@alias`, `~waterfall`, a bare model handle, or one of the spelled-out namespaces `preset:`, `alias:`, `waterfall:` and `handle:`. Leading and trailing whitespace is ignored, and the trimmed reference holds at most 199 characters. |
 | `type` | no, at most once | The category to check in. When it is absent, the check is made in every category it covers. |
 
-The check covers the protocol's model categories, in the protocol's order (`llm`, `extract`, `img_gen`, `search`, `judgment`), then `doc_gen`, the family of `PipeDocGen`. The protocol defines no category for `doc_gen`, so `GET /v1/models` leaves it out, but a method names a `doc_gen` model like any other, so the check answers in it. Every list the check returns that is ordered by category follows this order.
+The check covers the protocol's model categories, in the protocol's order (`llm`, `extract`, `img_gen`, `search`, `judgment`, `transcription`, `speech_gen`), then `doc_gen`, the family of `PipeDocGen`. The protocol defines no category for `doc_gen`, so `GET /v1/models` leaves it out, but a method names a `doc_gen` model like any other, so the check answers in it. Every list the check returns that is ordered by category follows this order.
 
 ### Resolution
 
