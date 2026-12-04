@@ -1,10 +1,10 @@
 contract = "hub-layering-convention"
-digest = "sha256:e459ffa4b86e569e4cad88d983e3ff14bfa917b89c8059a2db56845458017240"
+digest = "sha256:9f1f830597d79bd8e6197cb4472642f23057160b6303b1b465d1d1a9009a2625"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-11-16T01:48:19Z"
-rationale = "real-catch: runtime_hub gains the memory transport slot (get_memory_transport, in-process default, interpreter implementation installed by Pipelex.setup); hub-layering.md lists the accessor and describes the seam, and names the cogt to kernel inversion"
+reviewed_at = "2026-12-03T05:11:41Z"
+rationale = "real-catch: runtime_hub gains the audio converter slot (set_audio_converter, get_optional_audio_converter); hub-layering.md lists the accessor beside get_optional_document_converter"
 
 [trigger_files]
 "pipelex/cli/dev_cli/commands/hub_layering_guard.py" = "blob:fda2237457fe0b6830ff2ae8f720698735bec4c3"
 "pipelex/interpreter_hub.py" = "blob:8572e31eafdfa9eb5ecde01326ef51a971f86b2e"
-"pipelex/runtime_hub.py" = "blob:2c902fe1928ffa808ed3874fc9e522e2f3115e83"
+"pipelex/runtime_hub.py" = "blob:d3583764ea0ccf1e145ec2695458788978eb19ce"

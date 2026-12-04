@@ -41,6 +41,7 @@ from pipelex.system.execution_chain import current_chain_keys
 from pipelex.tracing.exceptions import TraceEventModeError
 from pipelex.tracing.trace_events import (
     UNATTRIBUTED_NODE_ID,
+    AudioConvertedEvent,
     BatchAggregateEvent,
     BatchFannedOutEvent,
     BatchItemEvent,
@@ -352,7 +353,7 @@ class _AssemblerState:
                 # A batch's width is for the readers following a run while it goes on: the graph already holds its
                 # items, as the batch's children.
                 pass
-            elif isinstance(event, FileConvertedEvent):
+            elif isinstance(event, FileConvertedEvent | AudioConvertedEvent):
                 # A conversion is for the trace's readers, who explain a step's pages and bill with it: the graph does not
                 # draw it yet.
                 pass

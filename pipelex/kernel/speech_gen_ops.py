@@ -7,7 +7,8 @@ content generator) and take everything else as an explicit argument.
 What a speech generation model can do is its spec's to say, and every check here reads it only when this boot serves
 the model, a model the boot does not serve being accepted as the MTHDS standard asks of one whose capabilities are
 unknown: the voices it speaks with (the valued constraint `voices`), the file formats it writes (its `outputs` among
-`mp3`, `wav` and `ogg_opus`) and the longest text it speaks in one request (`max_characters`). A voice and a format are
+`mp3`, `wav` and `ogg_opus`) and the longest text it speaks in one request (`max_characters`). A format the model does not
+write is delivered all the same when the runtime has an audio converter, which converts the model's speech into it. A voice and a format are
 the step's, checked when the method loads and again before the call; the text, rendered from the run's inputs, only
 before the call.
 """
@@ -28,6 +29,7 @@ from pipelex.cogt.templating.template_rendering import render_template
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.stuff_content import StuffContent
+from pipelex.kernel.audio_conversion_ops import can_convert_audio, delivered_speech, speech_generation_format
 from pipelex.kernel.exceptions import AudioModelCapabilityError, SpeechGenDeckVoiceError, SpeechTextEmptyError, SpeechTextTooLongError
 from pipelex.kernel.memory_ops import store_result
 from pipelex.kernel.speech_gen_results import SpeechGenStepResult
@@ -144,8 +146,13 @@ def _deck_voice_setting(*, speech_gen_choice: SpeechGenModelChoice | None) -> st
     return f"speech_gen.presets.{ensure_model_reference(speech_gen_choice).name}.voice"
 
 
-def check_speech_gen_capabilities(*, inference_model: InferenceModelSpec, job_params: SpeechGenJobParams, pipe_code: str | None) -> None:
+def check_speech_gen_capabilities(
+    *, inference_model: InferenceModelSpec, job_params: SpeechGenJobParams, pipe_code: str | None, can_convert: bool = False
+) -> None:
     """Refuse a voice outside the model's list and a file format it does not write, when its spec states them.
+
+    A format the model does not write passes when the runtime has an audio converter: the model then speaks in a format
+    it writes, and the step delivers the speech converted into the one asked (`pipelex.kernel.audio_conversion_ops`).
 
     Raises:
         AudioModelCapabilityError: The model cannot speak with the voice, or write the format, `model.capability_unsupported`.
@@ -160,12 +167,12 @@ def check_speech_gen_capabilities(*, inference_model: InferenceModelSpec, job_pa
             detail=f"it speaks with {', '.join(voices)}.",
         )
     output_formats = inference_model.speech_output_formats
-    if job_params.output_format is not None and output_formats and job_params.output_format not in output_formats:
+    if job_params.output_format is not None and output_formats and job_params.output_format not in output_formats and not can_convert:
         raise AudioModelCapabilityError(
             pipe_code=pipe_code,
             model_handle=model_handle,
             capability=f"the {job_params.output_format} output format",
-            detail=f"it writes {', '.join(sorted(output_formats))}.",
+            detail=f"it writes {', '.join(sorted(output_formats))}, and no audio converter ([runtime.audio_conversion]) is configured to convert it.",
         )
 
 
@@ -217,17 +224,38 @@ async def run_speech_gen(
                 templating_style=SPEECH_TEXT_TEMPLATING_STYLE,
             )
         inference_model = served_speech_gen_model(model_handle=speech_gen_setting.model)
+        is_convertible = can_convert_audio()
         if inference_model is not None:
-            check_speech_gen_capabilities(inference_model=inference_model, job_params=job_params, pipe_code=job_metadata.pipe_code)
+            check_speech_gen_capabilities(
+                inference_model=inference_model, job_params=job_params, pipe_code=job_metadata.pipe_code, can_convert=is_convertible
+            )
         check_speech_text(text=rendered_text, inference_model=inference_model, pipe_code=job_metadata.pipe_code)
+        # The model is asked for a format it writes; the step delivers the one it asked for, converted when they differ. A
+        # dry run speaks nothing, so its mock keeps the step's own format.
+        generation_format = job_params.output_format
+        if not cogt_run_params.run_mode.is_dry:
+            generation_format = speech_generation_format(
+                asked_format=job_params.output_format, inference_model=inference_model, is_convertible=is_convertible
+            )
         speech_gen_assignment = SpeechGenAssignment(
             job_metadata=job_metadata,
             cogt_run_params=cogt_run_params,
             text=rendered_text,
-            job_params=job_params,
+            job_params=job_params.model_copy(update={"output_format": generation_format}),
             speech_gen_setting=speech_gen_setting,
+            # A step that converts delivers its own format; the leaf reads it against what the model wrote, so speech
+            # the step will convert is kept apart from the run's generated files, which hold what a step delivers.
+            delivered_format=job_params.output_format if is_convertible and not cogt_run_params.run_mode.is_dry else None,
         )
         audio_content = await get_content_generator().make_speech_audio(speech_gen_assignment)
+        audio_content = await delivered_speech(
+            speech=audio_content,
+            asked_format=job_params.output_format,
+            # The backend that serves the model, or the model's handle when this boot does not serve it.
+            speech_provider=inference_model.backend_name if inference_model is not None else speech_gen_setting.model,
+            job_metadata=job_metadata,
+            cogt_run_params=cogt_run_params,
+        )
         content = output_class.model_validate(audio_content.smart_dump())
         return SpeechGenStepResult(
             memory=store_result(memory=memory, concept=concept, content=content, result_name=result_name, result_code=result_code),

@@ -167,14 +167,26 @@ class GeneratedContentFactory:
         storage_scope: str,
         speech: GeneratedSpeech,
         source_text: str,
+        is_delivered: bool = True,
     ) -> AudioContent:
         """Store generated speech and return the `Audio` that points at it, marked as speech by the text it speaks.
 
         The key is built from the audio's hash as an image's is, its extension from the media type the provider wrote,
         and the file is stored under that type, so the key, the stored type and the `Audio`'s `mime_type` agree.
+
+        Speech the step delivers converted into another format (`is_delivered` False) is not the step's output: it is
+        kept under the run's storage scope as `<sha256>--speech.<extension>`, beside the run's converted recordings, so
+        the run's generated files hold the delivered speech alone. A purge of the run erases it with the rest.
         """
         sha256_hex = hashlib.sha256(speech.data).hexdigest()
-        storage_key = self._build_storage_key(storage_scope=storage_scope, sha256_hex=sha256_hex, mime_type=speech.mime_type)
+        storage_key: str
+        if is_delivered:
+            storage_key = self._build_storage_key(storage_scope=storage_scope, sha256_hex=sha256_hex, mime_type=speech.mime_type)
+        else:
+            extension = mime_type_to_extension(speech.mime_type.split(";", 1)[0].strip().lower())
+            if extension == UNKNOWN_FILE_TYPE or not extension.isascii() or not extension.isalnum():
+                extension = "bin"
+            storage_key = f"{storage_scope}/{sha256_hex}--speech.{extension}"
         url = await self.storage_provider.store(data=speech.data, key=storage_key, content_type=speech.mime_type, checksum_sha256_hex=sha256_hex)
         public_url = await self.storage_provider.public_url(uri=url)
         return AudioContent(
@@ -183,6 +195,33 @@ class GeneratedContentFactory:
             mime_type=speech.mime_type,
             duration_seconds=speech.duration_seconds,
             source_text=source_text,
+        )
+
+    async def make_converted_speech_content(
+        self,
+        *,
+        storage_scope: str,
+        data: bytes,
+        mime_type: str,
+        duration_seconds: float,
+        speech: AudioContent,
+    ) -> AudioContent:
+        """Store speech converted into the format its step asks for, and return the `Audio` the step delivers.
+
+        Stored as the model's own speech is, keyed by the converted bytes' hash under the run's generated prefix, so it is
+        one of the run's files; the `Audio` keeps the speech's title and the text it speaks.
+        """
+        sha256_hex = hashlib.sha256(data).hexdigest()
+        storage_key = self._build_storage_key(storage_scope=storage_scope, sha256_hex=sha256_hex, mime_type=mime_type)
+        url = await self.storage_provider.store(data=data, key=storage_key, content_type=mime_type, checksum_sha256_hex=sha256_hex)
+        public_url = await self.storage_provider.public_url(uri=url)
+        return AudioContent(
+            url=url,
+            public_url=public_url,
+            mime_type=mime_type,
+            title=speech.title,
+            duration_seconds=duration_seconds,
+            source_text=speech.source_text,
         )
 
     async def make_image_content(

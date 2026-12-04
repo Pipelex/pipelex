@@ -14,10 +14,11 @@ goes back, so its bytes never cross a host runtime's boundary.
    replaced, since PDFs are written create-only: a source in storage then has its PDF kept under the run's storage
    scope instead, as a source outside storage does. The run's own key holding such an object fails the step as a
    fault of the storage, `runtime.unexpected`, since only the runtime writes there.
-2. **Otherwise a conversion.** A source in storage is sized first, and one past `max_source_bytes` fails as too large
+2. **Otherwise a conversion.** The source is read under `max_source_bytes` by the conversions' shared reader
+   (`pipelex.tools.uri.conversion_source`): a source in storage is sized first, and one past it fails as too large
    without being read; a source at a URL is fetched under the same limit, or the fetch's own cap when it is smaller,
    which refuses a declared length past it before reading the body and stops a body that passes it as it streams; a
-   local path or a data URL is read, and the converter refuses it past the same size before sending it.
+   local path or a data URL is refused by its size before it is read.
    The PDF's pages are counted with pypdfium2, and the PDF is written create-only with `content_type="application/pdf"`
    and both metadata keys. A concurrent writer may win the race: the step then reads the PDF it stored, and the trace
    describes that PDF, kept, with its writer's version and page count.
@@ -35,8 +36,7 @@ from typing import NamedTuple
 from pipelex import log
 from pipelex.cogt.content_generation.assignment_models import DocumentConversionAssignment
 from pipelex.cogt.content_generation.read_authorization import authorize_assignment_reads
-from pipelex.cogt.inference.error_classification import UserAction, UserActionKind
-from pipelex.config import fetch_max_bytes, get_config
+from pipelex.config import get_config
 from pipelex.runtime_hub import get_optional_document_converter, get_storage_provider
 from pipelex.tools.document_conversion.document_converter_protocol import (
     EXPORT_OPTIONS_PRINTED_PAGES,
@@ -55,19 +55,18 @@ from pipelex.tools.document_conversion.exceptions import (
     KeptPdfConflictError,
 )
 from pipelex.tools.document_conversion.readable_pdf import PdfOrigin, ReadablePdf, pdf_key_of, scoped_pdf_key
-from pipelex.tools.misc.exceptions import RemoteFileSizeBound, RemoteFileTooLargeError
-from pipelex.tools.misc.file_fetch_utils import fetching_for_input
 from pipelex.tools.pdf.exceptions import PdfDocumentUnreadableError
 from pipelex.tools.storage.exceptions import StorageFileNotFoundError
 from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, StorageProviderAbstract
+from pipelex.tools.uri.conversion_source import ConversionSourceTerms, load_conversion_source
 from pipelex.tools.uri.resolved_uri import ResolvedBase64DataUrl, ResolvedHttpUrl, ResolvedLocalPath, ResolvedPipelexStorage
-from pipelex.tools.uri.uri_bytes import load_bytes_from_any_uri
 from pipelex.tools.uri.uri_resolver import resolve_uri
 
 _PDF_CONTENT_TYPE = "application/pdf"
-# The settings that cap a source fetched from a URL, named in the advice of a refusal.
-_MAX_SOURCE_BYTES_SETTING = "[runtime.document_conversion] max_source_bytes"
-_MAX_FETCH_BYTES_SETTING = "[runtime.network] max_fetch_bytes"
+# How a refusal of the file words it, and the setting of the conversion's own limit, which its advice names.
+_SOURCE_TERMS = ConversionSourceTerms(
+    subject="file", conversion="a conversion to PDF", max_source_bytes_setting="[runtime.document_conversion] max_source_bytes"
+)
 
 
 class _KeptLookup(StrEnum):
@@ -133,17 +132,17 @@ async def readable_pdf_of_document(*, conversion_assignment: DocumentConversionA
                     except PdfDocumentUnreadableError:
                         # Not a PDF the step can read, and it cannot be replaced: the run keeps its own, as below.
                         log.warning("A kept PDF does not open, so the run keeps a PDF of its own", fields={"format_key": format_key})
-                        source_bytes = await _load_storage_source(
+                        source_bytes = await _load_source(
                             storage_provider=storage_provider,
-                            storage_uri=resolved_storage.storage_uri,
+                            source_uri=source_uri,
                             format_key=format_key,
                             max_source_bytes=max_source_bytes,
                             input_name=input_name,
                         )
                 case _KeptLookup.ABSENT:
-                    source_bytes = await _load_storage_source(
+                    source_bytes = await _load_source(
                         storage_provider=storage_provider,
-                        storage_uri=resolved_storage.storage_uri,
+                        source_uri=source_uri,
                         format_key=format_key,
                         max_source_bytes=max_source_bytes,
                         input_name=input_name,
@@ -158,21 +157,21 @@ async def readable_pdf_of_document(*, conversion_assignment: DocumentConversionA
                     )
                 case _KeptLookup.FOREIGN:
                     # Not this PDF, and PDFs are written create-only: the run keeps its own under its storage scope.
-                    source_bytes = await _load_storage_source(
+                    source_bytes = await _load_source(
                         storage_provider=storage_provider,
-                        storage_uri=resolved_storage.storage_uri,
+                        source_uri=source_uri,
                         format_key=format_key,
                         max_source_bytes=max_source_bytes,
                         input_name=input_name,
                     )
-        case ResolvedHttpUrl():
-            source_bytes = await _load_url_source(
-                source_uri=source_uri, format_key=format_key, max_source_bytes=max_source_bytes, input_name=input_name
+        case ResolvedHttpUrl() | ResolvedLocalPath() | ResolvedBase64DataUrl():
+            source_bytes = await _load_source(
+                storage_provider=storage_provider,
+                source_uri=source_uri,
+                format_key=format_key,
+                max_source_bytes=max_source_bytes,
+                input_name=input_name,
             )
-        case ResolvedLocalPath() | ResolvedBase64DataUrl():
-            # Neither is fetched: a local path is read under the run's read scope, and a data URL arrives inside the request,
-            # which the server bounds. The converter refuses either past `max_source_bytes` itself.
-            source_bytes = await load_bytes_from_any_uri(source_uri)
 
     pdf_key = scoped_pdf_key(storage_scope=storage_scope, source_sha256=hashlib.sha256(source_bytes).hexdigest(), format_key=format_key)
     kept_state = await _look_up_kept_pdf(storage_provider=storage_provider, pdf_key=pdf_key)
@@ -199,66 +198,30 @@ async def readable_pdf_of_document(*, conversion_assignment: DocumentConversionA
             )
 
 
-async def _load_storage_source(
-    *, storage_provider: StorageProviderAbstract, storage_uri: str, format_key: str, max_source_bytes: int, input_name: str | None
+async def _load_source(
+    *, storage_provider: StorageProviderAbstract, source_uri: str, format_key: str, max_source_bytes: int, input_name: str | None
 ) -> bytes:
-    """The bytes of a source in storage, sized first so that one past `max_source_bytes` is refused without being read.
+    """The bytes of the file to convert, refused past `max_source_bytes` before they are all read where the source allows it.
 
     Raises:
-        DocumentTooLargeToConvertError: The source is past `max_source_bytes`.
+        DocumentTooLargeToConvertError: The file is past `max_source_bytes`, or past the fetch's own cap when it is smaller.
+        RemoteFileFetchError: The file could not be fetched.
     """
-    source_size = await storage_provider.load_size(storage_uri)
-    if source_size > max_source_bytes:
-        msg = f"The file is {source_size} bytes, past the {max_source_bytes} bytes a conversion to PDF takes: it was not read."
-        too_large = DocumentTooLargeToConvertError(
-            msg, format_key=format_key, limit_kind=ConversionLimitKind.BYTES, limit=max_source_bytes, size=source_size
-        )
+
+    def _too_large(*, msg: str, limit: int, size: int) -> DocumentTooLargeToConvertError:
+        too_large = DocumentTooLargeToConvertError(msg, format_key=format_key, limit_kind=ConversionLimitKind.BYTES, limit=limit, size=size)
         if input_name is not None:
             too_large.with_input(input_name=input_name)
-        raise too_large
-    return await storage_provider.load(storage_uri)
+        return too_large
 
-
-async def _load_url_source(*, source_uri: str, format_key: str, max_source_bytes: int, input_name: str | None) -> bytes:
-    """The bytes of a source at a URL, fetched under `max_source_bytes`, so that one past it is refused before it is all read.
-
-    The fetch applies the smaller of `max_source_bytes` and its own cap, refusing a declared length past it before reading
-    the body and stopping a body that passes it as it streams; the refusal reads as the conversion's own, as a source in
-    storage past the limit does, with the limit that applied, in the unit of the bound that fired, and its advice names
-    the setting that set that limit.
-
-    Raises:
-        DocumentTooLargeToConvertError: The source declares, or reaches as it is read, more than the limit that applied.
-        RemoteFileFetchError: The source could not be fetched.
-    """
-    try:
-        with fetching_for_input(input_name=input_name):
-            return await load_bytes_from_any_uri(source_uri, max_bytes=max_source_bytes)
-    except RemoteFileTooLargeError as exc:
-        # The fetch applied the smaller of the two caps, the conversion's own when they are equal.
-        is_conversion_cap = max_source_bytes <= fetch_max_bytes()
-        setting = _MAX_SOURCE_BYTES_SETTING if is_conversion_cap else _MAX_FETCH_BYTES_SETTING
-        match exc.bound:
-            case RemoteFileSizeBound.DECODED:
-                msg = (
-                    f"The file reaches {exc.size} bytes, past the {exc.limit} bytes a fetch for a conversion to PDF reads under {setting}: "
-                    "it was not read in full."
-                )
-            case RemoteFileSizeBound.COMPRESSED:
-                msg = (
-                    f"The file's compressed body reaches {exc.size} bytes, past the {exc.limit} compressed bytes a fetch for a conversion "
-                    f"to PDF accepts under {setting}: it was not read in full."
-                )
-        too_large = DocumentTooLargeToConvertError(msg, format_key=format_key, limit_kind=ConversionLimitKind.BYTES, limit=exc.limit, size=exc.size)
-        if is_conversion_cap:
-            # Left unset, the advice would be the fetch's, which names the other setting.
-            too_large.user_action = UserAction(
-                kind=UserActionKind.CHANGE_INPUT,
-                detail=f"Use a smaller file, or raise {_MAX_SOURCE_BYTES_SETTING} if you run the runtime yourself.",
-            )
-        if input_name is not None:
-            too_large.with_input(input_name=input_name)
-        raise too_large from exc
+    return await load_conversion_source(
+        source_uri=source_uri,
+        storage_provider=storage_provider,
+        max_source_bytes=max_source_bytes,
+        input_name=input_name,
+        terms=_SOURCE_TERMS,
+        too_large=_too_large,
+    )
 
 
 async def _look_up_kept_pdf(*, storage_provider: StorageProviderAbstract, pdf_key: str) -> _KeptPdfState:

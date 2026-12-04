@@ -13,7 +13,7 @@ from pipelex.cogt.content_generation.generated_content_factory import GeneratedC
 from pipelex.cogt.content_generation.read_authorization import authorize_assignment_reads
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.speech_gen.speech_gen_job_factory import SpeechGenJobFactory
-from pipelex.cogt.speech_gen.speech_gen_models import GeneratedSpeech
+from pipelex.cogt.speech_gen.speech_gen_models import GeneratedSpeech, is_speech_delivered_as_written
 from pipelex.cogt.speech_gen.speech_gen_worker_factory import SpeechGenWorkerFactory
 from pipelex.core.pipes.declared_item_count import dry_leaf_limits
 from pipelex.core.stuffs.audio_content import AudioContent
@@ -54,4 +54,5 @@ async def speech_gen_audio_and_store(
         storage_scope=speech_gen_assignment.job_metadata.run_metadata.storage_scope,
         speech=speech,
         source_text=speech_gen_assignment.text,
+        is_delivered=is_speech_delivered_as_written(mime_type=speech.mime_type, delivered_format=speech_gen_assignment.delivered_format),
     )

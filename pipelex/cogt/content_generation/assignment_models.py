@@ -19,12 +19,15 @@ from pipelex.cogt.llm.llm_prompt import LLMPrompt
 from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.cogt.search.search_setting import SearchSetting
 from pipelex.cogt.speech_gen.speech_gen_job import SpeechGenJobParams
+from pipelex.cogt.speech_gen.speech_gen_models import SpeechOutputFormat
 from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenSetting
 from pipelex.cogt.transcription.transcription_job import TranscriptionJobParams
 from pipelex.cogt.transcription.transcription_setting import TranscriptionSetting
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.stored_value_content import generation_schema
 from pipelex.system.job_metadata import JobMetadata
+from pipelex.tools.audio_conversion.audio_converter_protocol import AudioTarget
+from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.tabular.table_selector import TableSelector
 from pipelex.tools.templating.templating_style import TemplatingStyle
@@ -197,6 +200,28 @@ class DocumentConversionAssignment(BaseModel):
     def referenced_uris(self) -> list[UriReference]:
         """The URL the leaf reads for this assignment: the Office file it converts, or whose kept PDF it looks up."""
         return [UriReference(uri=self.source_uri, position="the document to convert to PDF")]
+
+
+class AudioConversionAssignment(BaseModel):
+    """Serializable unit for the recording a step reads or delivers in place of the one it has: converted, or measured.
+
+    ``source_format`` is the recording's format key as the step established it, None when unknown; ``target`` what it
+    is converted into, or None when the step only needs its length measured; ``purpose`` whether the conversion feeds
+    a model, kept beside its source and reused, or is the speech a step delivers, stored as its output; ``input_name``
+    the recording's input, which a refusal names.
+    """
+
+    job_metadata: JobMetadata
+    cogt_run_params: CogtRunParams
+    audio: AudioContent
+    source_format: str | None = None
+    target: AudioTarget | None = None
+    purpose: AudioConversionPurpose = Field(strict=False)
+    input_name: str | None = None
+
+    def referenced_uris(self) -> list[UriReference]:
+        """The URL the leaf reads for this assignment: the recording it converts or measures."""
+        return [UriReference(uri=self.audio.url, position="the recording to convert", input_name=self.input_name)]
 
 
 class TableReadAssignment(BaseModel):
@@ -394,6 +419,12 @@ class SpeechGenAssignment(BaseModel):
     text: str = Field(min_length=1)
     job_params: SpeechGenJobParams
     speech_gen_setting: SpeechGenSetting
+    # The format the step delivers the speech in when it converts its model's speech, None when it converts none (no
+    # converter, a dry run, no format asked). The leaf reads it against the format the model actually wrote, since a
+    # model may not write the one it was asked for: speech the step will convert is a derived object, kept under the
+    # run's storage scope beside the conversions rather than among the run's generated files, which hold what a step
+    # delivers (`is_speech_delivered_as_written`).
+    delivered_format: SpeechOutputFormat | None = Field(default=None, strict=False)
 
     @property
     def speech_gen_handle(self) -> str:

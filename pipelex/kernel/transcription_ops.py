@@ -29,6 +29,7 @@ from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.text_content import TextContent
+from pipelex.kernel.audio_conversion_ops import can_convert_audio, readable_recording_for_model, recording_conversion_target
 from pipelex.kernel.exceptions import AudioModelCapabilityError, RecordingFormatUnsupportedError, RecordingTooLongError
 from pipelex.kernel.memory_ops import store_result
 from pipelex.kernel.transcription_results import TranscriptionStepResult
@@ -133,23 +134,38 @@ def recording_format(*, audio: AudioContent) -> str | None:
     return audio_format_key(mime_type=mime_type_of_file_name(file_name=audio.filename))
 
 
-def check_recording_for_model(*, audio: AudioContent, input_name: str, inference_model: InferenceModelSpec) -> None:
+def check_recording_for_model(*, audio: AudioContent, input_name: str, inference_model: InferenceModelSpec, can_convert: bool = False) -> None:
     """Refuse a recording the model cannot take, before it is called: a format it does not read, or one longer than it takes.
 
     The format is checked only when the model's spec lists the audio formats it reads and the recording's format is
-    known; the length only when the spec states a limit and the recording carries its length. A recording these leave
+    known, and a recording the runtime's audio converter turns into a format the model reads passes, since the step
+    converts it before the call (`recording_conversion_target`); the length only when the spec states a limit and the
+    recording carries its length, which a converted or measured recording always does. A recording these leave
     unknown reaches the worker, whose provider answers for it.
 
+    Args:
+        audio: The recording.
+        input_name: The input it is, which a refusal names.
+        inference_model: The transcription model's spec.
+        can_convert: Whether the runtime has an audio converter.
+
     Raises:
-        RecordingFormatUnsupportedError: The model does not read the recording's format, `input.file_type_unsupported`.
+        RecordingFormatUnsupportedError: The model does not read the recording's format, and it cannot be converted into
+            one it reads, `input.file_type_unsupported`.
         RecordingTooLongError: The recording is longer than the model takes, `input.too_large` in seconds.
     """
     readable_formats = inference_model.readable_audio_formats
     audio_format = recording_format(audio=audio)
     if readable_formats and audio_format is not None and audio_format not in readable_formats:
-        raise RecordingFormatUnsupportedError(
-            input_name=input_name, audio_format=audio_format, model_handle=inference_model.name, readable_formats=sorted(readable_formats)
-        )
+        is_convertible = recording_conversion_target(audio_format=audio_format, inference_model=inference_model) is not None
+        if not (is_convertible and can_convert):
+            raise RecordingFormatUnsupportedError(
+                input_name=input_name,
+                audio_format=audio_format,
+                model_handle=inference_model.name,
+                readable_formats=sorted(readable_formats),
+                converter_would_help=is_convertible,
+            )
     max_duration = inference_model.max_audio_duration_seconds
     if max_duration is not None and audio.duration_seconds is not None and audio.duration_seconds > max_duration:
         raise RecordingTooLongError(
@@ -174,7 +190,10 @@ async def run_transcription(
     """A whole transcription step: check the model and the recording, transcribe, shape the output, store.
 
     When this boot serves the model, what the step asks and the recording are checked against its spec before the call,
-    in a dry run as in a live one, so a dry run refuses what a live one would. The one recording left unchecked is the
+    in a dry run as in a live one, so a dry run refuses what a live one would. A live run with an audio converter then
+    hands the model the recording converted into a format it reads when it cannot read the original, and measures the
+    length of one whose length the model limits and the recording does not state (`pipelex.kernel.audio_conversion_ops`),
+    checking that length too; the working memory keeps the recording it was given. The one recording left unchecked is the
     dry run's own mock, a WAV whatever the model reads, which stands for a recording no caller has given yet. The
     transcription goes through the same
     content-generation seam as every other leaf: direct inline, an activity when in-workflow, or a dry mock.
@@ -189,7 +208,20 @@ async def run_transcription(
             check_transcription_capabilities(inference_model=inference_model, job_params=job_params, pipe_code=job_metadata.pipe_code)
             is_mock_recording = cogt_run_params.run_mode.is_dry and audio.url == MOCK_AUDIO_DATA_URL
             if not is_mock_recording:
-                check_recording_for_model(audio=audio, input_name=audio_input_name, inference_model=inference_model)
+                check_recording_for_model(audio=audio, input_name=audio_input_name, inference_model=inference_model, can_convert=can_convert_audio())
+                # Converted when the model cannot read it, measured when its length counts and it does not state it; then
+                # its length is checked again, now that it is known.
+                readable_audio = await readable_recording_for_model(
+                    audio=audio,
+                    audio_format=recording_format(audio=audio),
+                    input_name=audio_input_name,
+                    inference_model=inference_model,
+                    job_metadata=job_metadata,
+                    cogt_run_params=cogt_run_params,
+                )
+                if readable_audio is not audio:
+                    check_recording_for_model(audio=readable_audio, input_name=audio_input_name, inference_model=inference_model)
+                    audio = readable_audio
         transcription_assignment = TranscriptionAssignment(
             job_metadata=job_metadata,
             cogt_run_params=cogt_run_params,

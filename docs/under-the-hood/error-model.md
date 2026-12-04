@@ -400,6 +400,8 @@ def fill_model_and_provider(self, model_handle: str | None, *, backend_name: str
     """Fill model_handle / backend_name from the worker, only when still unset."""
 ```
 
+The same plugin does not know which input of the step the file it sent came from, so a refusal it classifies with an input code, such as `input.reference_not_found` for a storage reference the inference gateway cannot read, names no input. A step that hands its model one file names it with `CogtError.fill_input(input_name=…)` where the failure leaves its worker: the transcription leaf names the recording input, and the extraction worker the document input. It gives the `input` parameter only when the resolved code declares one and no error along the chain named it already, and leaves a problem carried from across a transport boundary as it is.
+
 ---
 
 ## Cause-Chain Facts

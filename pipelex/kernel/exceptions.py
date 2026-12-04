@@ -103,12 +103,14 @@ class SpeechGenDeckVoiceError(PipelexConfigError):
 class RecordingFormatUnsupportedError(PipelexError):
     """A recording whose file format the transcription model does not read, refused before the model is called.
 
-    ``input.file_type_unsupported``: the model is fixed by the method, and the recording changes from run to run.
+    ``input.file_type_unsupported``: the model is fixed by the method, and the recording changes from run to run. A
+    runtime with an audio converter refuses only a recording it cannot convert into a format the model reads; one with
+    none says when a converter would have helped.
     """
 
     error_code = CoreCode.INPUT_FILE_TYPE_UNSUPPORTED
 
-    def __init__(self, *, input_name: str, audio_format: str, model_handle: str, readable_formats: list[str]):
+    def __init__(self, *, input_name: str, audio_format: str, model_handle: str, readable_formats: list[str], converter_would_help: bool = False):
         self.input_name = input_name
         self.audio_format = audio_format
         self.model_handle = model_handle
@@ -116,6 +118,8 @@ class RecordingFormatUnsupportedError(PipelexError):
             f"The recording of the input '{input_name}' is {audio_format}, which the transcription model '{model_handle}' does not read: "
             f"it reads {', '.join(readable_formats)}."
         )
+        if converter_would_help:
+            message += " An audio converter, [runtime.audio_conversion], would convert it into a format the model reads."
         super().__init__(message)
 
     @override

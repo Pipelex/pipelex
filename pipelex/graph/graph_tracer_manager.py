@@ -13,6 +13,7 @@ from pipelex.system.data_inclusion_config import DataInclusionConfig
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.registries.singleton import ABCSingletonMeta, MetaSingleton
 from pipelex.system.trace_context import TraceContext
+from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose, ReadableAudio
 from pipelex.tools.document_conversion.readable_pdf import ReadablePdf
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tracing.event_log_protocol import EventLogProtocol  # ruff: ignore[typing-only-first-party-import] - used in open_tracer signature
@@ -406,6 +407,29 @@ class GraphTracerManager(metaclass=ABCSingletonMeta):
         if tracer is None:
             return
         tracer.register_file_conversion(node_id=node_id, input_name=input_name, format_key=format_key, readable_pdf=readable_pdf)
+
+    def register_audio_conversion(
+        self,
+        *,
+        lookup_key: str,
+        node_id: str,
+        input_name: str | None,
+        purpose: AudioConversionPurpose,
+        readable_audio: ReadableAudio,
+    ) -> None:
+        """Register that a step reads or delivers a recording converted into another format, kept or made.
+
+        Args:
+            lookup_key: The tracer lookup key (graph_id or workflow_id).
+            node_id: The node of the step that reads or delivers the recording.
+            input_name: The recording's input, None for a speech step's output.
+            purpose: Whether the recording was converted for the model that reads it, or is the speech the step delivers.
+            readable_audio: The converted recording, and what made it.
+        """
+        tracer = self._get_tracer(lookup_key)
+        if tracer is None:
+            return
+        tracer.register_audio_conversion(node_id=node_id, input_name=input_name, purpose=purpose, readable_audio=readable_audio)
 
     def on_pipe_end_skipped(
         self,

@@ -1,3 +1,4 @@
+import hashlib
 import math
 
 import pytest
@@ -100,6 +101,40 @@ class TestAudioInferenceFamilies:
 
         assert exc_info.value.segment_index == 1
 
+    @pytest.mark.parametrize(
+        ("error_code", "expected_input"),
+        [
+            (CoreCode.INPUT_REFERENCE_NOT_FOUND, "recording"),
+            (CoreCode.INPUT_FILE_UNREADABLE, "recording"),
+            (CoreCode.PROVIDER_FAILED, None),
+        ],
+    )
+    async def test_an_input_code_the_provider_answers_names_the_recording_input(
+        self,
+        content_generator: ContentGeneratorProtocol,
+        stub_audio_plugin: StubAudioPlugin,
+        error_code: CoreCode,
+        expected_input: str | None,
+    ):
+        """A provider's refusal classified with an input code names the step's recording input, which its plugin cannot know."""
+        stub_audio_plugin.transcription_error = TranscriptionJobFailureError("The gateway refused the recording's address.").with_error_code(
+            error_code
+        )
+        assignment = TranscriptionAssignment(
+            job_metadata=_job_metadata(),
+            cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
+            audio=_recording(),
+            job_params=TranscriptionJobParams(),
+            transcription_setting=TranscriptionSetting(model=TRANSCRIPTION_MODEL),
+            audio_input_name="recording",
+        )
+
+        with pytest.raises(TranscriptionJobFailureError) as exc_info:
+            await content_generator.make_transcript(assignment)
+
+        assert exc_info.value.resolve_error_code() == error_code
+        assert exc_info.value.caller_params().get("input") == expected_input
+
     async def test_a_transcript_that_does_not_hold_together_fails_as_an_invalid_answer(
         self, content_generator: ContentGeneratorProtocol, stub_audio_plugin: StubAudioPlugin
     ):
@@ -176,6 +211,25 @@ class TestAudioInferenceFamilies:
         assert audio.url.endswith(".wav")
         assert stub_audio_plugin.speech_gen_jobs[0].job_params.voice == "en-US-AvaNeural"
         assert stub_audio_plugin.speech_gen_jobs[0].job_params.speed == 1.25
+        assert audio.url.startswith("pipelex-storage://test/audio/generated/")
+
+    async def test_speech_converted_after_it_is_spoken_is_kept_outside_the_run_s_generated_files(
+        self, content_generator: ContentGeneratorProtocol, stub_audio_plugin: StubAudioPlugin
+    ):
+        """The model's speech that the step delivers converted is a derived object, not one of the run's generated files."""
+        assignment = SpeechGenAssignment(
+            job_metadata=_job_metadata(),
+            cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
+            text="Hello there.",
+            job_params=SpeechGenJobParams(output_format=SpeechOutputFormat.WAV),
+            speech_gen_setting=SpeechGenSetting(model=SPEECH_GEN_MODEL),
+            delivered_format=SpeechOutputFormat.MP3,
+        )
+
+        audio = await content_generator.make_speech_audio(assignment)
+
+        assert audio.url == f"pipelex-storage://test/audio/{hashlib.sha256(stub_audio_plugin.speech_bytes).hexdigest()}--speech.wav"
+        assert audio.source_text == "Hello there."
 
     async def test_the_cost_report_prices_the_seconds_heard_and_the_characters_spoken(
         self, content_generator: ContentGeneratorProtocol, stub_audio_plugin: StubAudioPlugin

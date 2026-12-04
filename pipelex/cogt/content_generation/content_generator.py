@@ -5,6 +5,7 @@ from mthds.protocol.problem.registry import CoreCode
 from typing_extensions import override
 
 from pipelex.cogt.content_generation.assignment_models import (
+    AudioConversionAssignment,
     DocumentConversionAssignment,
     ExtractAssignment,
     ImgGenAssignment,
@@ -19,6 +20,7 @@ from pipelex.cogt.content_generation.assignment_models import (
     TemplatingAssignment,
     TranscriptionAssignment,
 )
+from pipelex.cogt.content_generation.audio_conversion_generate import readable_audio_of_recording
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.content_generation.content_generator_protocol import ContentGeneratorProtocol, update_job_metadata
 from pipelex.cogt.content_generation.doc_gen_generate import render_document_and_store
@@ -58,6 +60,7 @@ from pipelex.core.stuffs.transcript_content import TranscriptContent
 from pipelex.kernel.llm_prompt_content import render_llm_prompt
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.system.job_metadata import JobMetadata
+from pipelex.tools.audio_conversion.readable_audio import ReadableAudio
 from pipelex.tools.document_conversion.readable_pdf import ReadablePdf
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.misc.async_utils import gather_bounded
@@ -473,3 +476,12 @@ class ContentGenerator(ContentGeneratorProtocol):
         speech_gen_assignment: SpeechGenAssignment,
     ) -> AudioContent:
         return await speech_gen_audio_and_store(speech_gen_assignment, generated_content_factory=self._generated_content_factory)
+
+    @override
+    async def make_readable_audio(
+        self,
+        conversion_assignment: AudioConversionAssignment,
+    ) -> ReadableAudio:
+        return await readable_audio_of_recording(
+            conversion_assignment=conversion_assignment, generated_content_factory=self._generated_content_factory
+        )

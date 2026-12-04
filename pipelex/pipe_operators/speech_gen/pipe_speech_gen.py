@@ -13,6 +13,7 @@ from pipelex.core.pipes.exceptions import PipeValidationError
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.interpreter_hub import get_concept_library, get_native_concept
+from pipelex.kernel.audio_conversion_ops import can_convert_audio
 from pipelex.kernel.speech_gen_ops import (
     build_speech_gen_job_params,
     check_deck_speech_voice,
@@ -82,7 +83,8 @@ class PipeSpeechGen(PipeOperator[PipeSpeechGenOutput]):
 
     @override
     def validate_inputs_with_library(self):
-        """The step names a model, or the deck a default; and the model speaks with the voice and writes the format asked.
+        """The step names a model, or the deck a default; and the model speaks with the voice and writes the format asked,
+        or the runtime's audio converter converts its speech into that format.
 
         A model this boot does not serve is accepted, its voices and formats unknown, and they are checked again before
         the call by whichever runtime serves it.
@@ -94,7 +96,9 @@ class PipeSpeechGen(PipeOperator[PipeSpeechGenOutput]):
             job_params = build_speech_gen_job_params(
                 speech_gen_setting=speech_gen_setting, voice=self.voice, speed=self.speed, output_format=self.output_format
             )
-            check_speech_gen_capabilities(inference_model=inference_model, job_params=job_params, pipe_code=self.code)
+            check_speech_gen_capabilities(
+                inference_model=inference_model, job_params=job_params, pipe_code=self.code, can_convert=can_convert_audio()
+            )
 
     @override
     def validate_output_static(self):

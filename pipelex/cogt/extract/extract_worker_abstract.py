@@ -165,6 +165,8 @@ class ExtractWorkerAbstract(InferenceWorkerAbstract):
                     result = await self._extract_pages(extract_job=extract_job)
                 except CogtError as exc:
                     exc.fill_model_and_provider(model_handle=self.inference_model.name, backend_name=self.inference_model.backend_name)
+                    # The model reads one document, so an input code its provider answered names the step's document input.
+                    exc.fill_input(input_name=extract_job.extract_input.input_name)
                     raise
                 except RemoteFileFetchError as exc:
                     # The file to extract could not be fetched. The fetch knows the URL alone; the input it came from is

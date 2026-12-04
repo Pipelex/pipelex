@@ -19,10 +19,12 @@ from pipelex.graph.graphspec import MAX_STACK_LENGTH, EdgeKind, IOSpec, NodeKind
 from pipelex.system.execution_chain import ExecutionAttempt
 from pipelex.system.job_metadata import JobCategory, JobMetadata, RunMetadata, UnitJobId
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose, AudioOrigin
 from pipelex.tools.document_conversion.readable_pdf import PdfOrigin
 from pipelex.tracing import trace_events as trace_events_module
 from pipelex.tracing.trace_events import (
     AnyTraceEvent,
+    AudioConvertedEvent,
     BatchAggregateEvent,
     BatchFannedOutEvent,
     BatchItemEvent,
@@ -277,6 +279,22 @@ class TestTraceEvents:
                 "conversion_seconds": 1.5,
             },
         ),
+        (
+            "audio_converted",
+            TraceEventKind.AUDIO_CONVERTED,
+            {
+                "node_id": _Shared.NODE_ID,
+                "input_name": "memo",
+                "purpose": AudioConversionPurpose.MODEL_INPUT,
+                "source_format": "m4a",
+                "target_label": "ogg-1ch-16000hz-16k",
+                "origin": AudioOrigin.MADE,
+                "converter_name": "ffmpeg",
+                "converter_version": "7.1.1",
+                "duration_seconds": 7.5,
+                "conversion_seconds": 0.75,
+            },
+        ),
     ]
 
     EVENT_CLASSES: ClassVar[dict[TraceEventKind, type[TraceEvent]]] = {
@@ -295,6 +313,7 @@ class TestTraceEvents:
         TraceEventKind.EXECUTION_DATA: ExecutionDataEvent,
         TraceEventKind.USAGE_REPORT: UsageReportEvent,
         TraceEventKind.FILE_CONVERTED: FileConvertedEvent,
+        TraceEventKind.AUDIO_CONVERTED: AudioConvertedEvent,
     }
 
     @pytest.mark.parametrize(

@@ -76,6 +76,8 @@ class StubTranscriptionWorker(TranscriptionWorkerAbstract):
     @override
     async def _transcribe(self, transcription_job: TranscriptionJob) -> TranscriptionResult:
         self._plugin.transcription_jobs.append(transcription_job)
+        if self._plugin.transcription_error is not None:
+            raise self._plugin.transcription_error
         if not self._plugin.answer_holds_together:
             transcript = TranscriptContent(text="Hello.", segments=[TranscriptSegmentContent(text="Goodbye.")])
             return TranscriptionResult(transcript=transcript, billed_seconds=self._plugin.billed_seconds)
@@ -110,6 +112,8 @@ class StubAudioPlugin:
         )
         self.billed_seconds = 61.2
         self.answer_holds_together = True
+        # A failure the provider answers, raised in place of a transcript when set.
+        self.transcription_error: Exception | None = None
         self.speech_bytes = STUB_SPEECH_BYTES
         self.transcription_jobs: list[TranscriptionJob] = []
         self.speech_gen_jobs: list[SpeechGenJob] = []

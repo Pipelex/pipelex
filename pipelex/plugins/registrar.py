@@ -13,6 +13,7 @@ from pipelex.errors.error_codes import ErrorCode, parse_error_code
 from pipelex.plugins.bundle_validator_registry import BundleValidatorProtocol
 from pipelex.plugins.error_tracker_registry import ErrorTrackerFactoryFn
 from pipelex.plugins.exceptions import (
+    DuplicateAudioConverterError,
     DuplicateBundleValidatorError,
     DuplicateDocGenDefaultError,
     DuplicateErrorTrackerError,
@@ -31,6 +32,7 @@ from pipelex.plugins.exceptions import (
     InferenceBackendRegistrationError,
     PluginErrorCodeNotRegisteredError,
     PluginLayerViolationError,
+    ReservedAudioConverterMethodError,
     ReservedServiceErrorCodeError,
 )
 from pipelex.plugins.inference_backend_registry import CheckLLMRequestFn, InferenceFamily, LLMRequestCheck, MakeWorkerFn, ReasoningLevelVocabulary
@@ -44,6 +46,8 @@ from pipelex.plugins.plugin_model_declarations import PluginDocGenDefault, Plugi
 from pipelex.plugins.secrets_provider_registry import SecretsProviderFactoryFn
 from pipelex.plugins.storage_provider_registry import StorageProviderFactoryFn
 from pipelex.runtime_bridge.orchestration_mode import OrchestrationMode
+from pipelex.tools.audio_conversion.audio_conversion_config import RESERVED_AUDIO_CONVERSION_BACKENDS
+from pipelex.tools.audio_conversion.audio_converter_factory import AudioConverterFactoryFn
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -190,6 +194,7 @@ class PluginRegistrar:
         self.bundle_validators: dict[OrchestrationMode, BundleValidatorProtocol] = {}
         self.storage_providers: dict[str, StorageProviderFactoryFn] = {}
         self.secrets_providers: dict[str, SecretsProviderFactoryFn] = {}
+        self.audio_converters: dict[str, AudioConverterFactoryFn] = {}
         self.log_sinks: dict[str, LogSinkFactoryFn] = {}
         self.error_trackers: dict[str, ErrorTrackerFactoryFn] = {}
         self.pipe_func_executors: dict[str, PipeFuncExecutorFactoryFn] = {}
@@ -214,6 +219,7 @@ class PluginRegistrar:
         self._bundle_validator_sources: dict[OrchestrationMode, str] = {}
         self._storage_provider_sources: dict[str, str] = {}
         self._secrets_provider_sources: dict[str, str] = {}
+        self._audio_converter_sources: dict[str, str] = {}
         self._log_sink_sources: dict[str, str] = {}
         self._error_tracker_sources: dict[str, str] = {}
         self._pipe_func_executor_sources: dict[str, str] = {}
@@ -374,6 +380,29 @@ class PluginRegistrar:
             value=factory,
             contribution=f"secrets provider {method}",
             on_duplicate=lambda first_plugin, second_plugin: DuplicateSecretsProviderError(
+                method=method, first_plugin=first_plugin, second_plugin=second_plugin
+            ),
+        )
+
+    def add_audio_converter(self, *, method: str, factory: AudioConverterFactoryFn) -> None:
+        """Contribute a factory for one audio converter, keyed by an open backend ``method`` token.
+
+        Boot reads ``runtime.audio_conversion.backend`` and, when it names this token, calls the factory with the whole
+        ``[runtime.audio_conversion]`` table to produce the one audio converter set on the hub
+        (``AudioConverterProtocol``). The hosted plane's plugin registers the converter that calls its isolated
+        converter service this way. ``factory`` is invoked at that boot apply-point, never here, so it may build its
+        client while ``register`` stays import-light. The runtime's own backends, ``none`` and ``ffmpeg``, cannot be
+        registered. Fail-loud on a duplicate method, naming both plugins.
+        """
+        if method in RESERVED_AUDIO_CONVERSION_BACKENDS:
+            raise ReservedAudioConverterMethodError(method=method, plugin=self._active.name)
+        self._add(
+            store=self.audio_converters,
+            sources=self._audio_converter_sources,
+            key=method,
+            value=factory,
+            contribution=f"audio converter {method}",
+            on_duplicate=lambda first_plugin, second_plugin: DuplicateAudioConverterError(
                 method=method, first_plugin=first_plugin, second_plugin=second_plugin
             ),
         )

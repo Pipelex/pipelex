@@ -11,6 +11,7 @@ from pipelex.cogt.inference.error_classification import ProviderErrorMetadata, U
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.models.model_reference import ModelReferenceKind
 from pipelex.errors.error_code_declaration import ABSTRACT_ERROR, ErrorCodeDeclaration, ErrorCodeSet, InheritsCause, declared_error_codes
+from pipelex.errors.error_codes import error_code_spec
 from pipelex.errors.problem import ProviderDiagnostics, cap_problem_text
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 
@@ -198,6 +199,28 @@ class CogtError(PipelexError):
             self.model_handle = model_handle
         if self.backend_name is None and backend_name is not None and backend_name != "unknown":
             self.backend_name = backend_name
+
+    def fill_input(self, *, input_name: str | None) -> None:
+        """Name the input this failure is about, when its code's sentences name one and nothing along its chain did.
+
+        A provider or a gateway refusing a file the step handed it, a storage reference it cannot read or a recording of
+        a type it does not take, is classified with an input code whose sentences name the input, such as
+        ``input.reference_not_found``, while the plugin that raised it knows only its request. A step that hands its
+        model one file knows which input that file is, and fills it here, where the failure leaves its worker, as the
+        worker fills the model and the provider. An input some error along the chain already names is kept, and so is a
+        problem carried from across a transport boundary, which is reported as it is.
+        """
+        if input_name is None or self.recovered_problem() is not None:
+            return
+        if "input" not in error_code_spec(self.resolve_error_code()).param_names:
+            return
+        carrier = self.code_carrier()
+        if carrier.problem_params().get("input") is not None:
+            return
+        for node in [*self.errors_above(carrier=carrier), carrier]:
+            if node.given_params.get("input") is not None:
+                return
+        self.with_params(input=input_name)
 
     @override
     def problem_params(self) -> dict[str, Any]:

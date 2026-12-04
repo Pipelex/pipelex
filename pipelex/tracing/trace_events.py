@@ -20,6 +20,7 @@ from pipelex.graph.graphspec import MAX_PREVIEW_LENGTH, EdgeKind, IOSpec, NodeKi
 from pipelex.reporting.reporting_types import AnyTokensUsage
 from pipelex.system.execution_chain import ExecutionAttempt, execution_chain_key
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose, AudioOrigin
 from pipelex.tools.document_conversion.readable_pdf import PdfOrigin
 from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 
@@ -42,6 +43,7 @@ class TraceEventKind(StrEnum):
     EXECUTION_DATA = "execution_data"
     USAGE_REPORT = "usage_report"
     FILE_CONVERTED = "file_converted"
+    AUDIO_CONVERTED = "audio_converted"
 
 
 class TraceEvent(BaseModel):
@@ -575,6 +577,39 @@ class FileConvertedEvent(TraceEvent):
     """How long the conversion took; None when the PDF was kept."""
 
 
+class AudioConvertedEvent(TraceEvent):
+    """Emitted when a step reads or delivers a recording converted into another format, once per recording.
+
+    A transcription step reads a recording its model cannot read converted into a format it reads, kept beside the
+    recording by an earlier step or run, or made by a conversion this step ran; a speech step delivers its model's speech
+    converted into the format the step asks for. It is written as soon as the step has the conversion, so a step that
+    then fails still records the conversion it paid for. The duration is the converted sound's, measured by decoding it,
+    which a transcription model's length limit is checked against.
+    """
+
+    event_kind: Literal[TraceEventKind.AUDIO_CONVERTED] = TraceEventKind.AUDIO_CONVERTED
+    node_id: str
+    """The node of the step that read or delivered the recording."""
+    input_name: str | None
+    """The recording's input, such as `memo`; None for a speech step's output, which no input names."""
+    purpose: AudioConversionPurpose
+    """`model_input` for a recording converted for the model that reads it, `speech_output` for speech delivered converted."""
+    source_format: str | None
+    """The original's format, such as `m4a`; None when it is unknown."""
+    target_label: str
+    """What it was converted into, such as `ogg-1ch-16000hz-16k`: the format, its channels, sample rate and bitrate."""
+    origin: AudioOrigin
+    """`kept` when the conversion was found beside the recording, `made` when this step converted it."""
+    converter_name: str | None
+    """The backend that converted it, such as `ffmpeg`; None for a kept conversion, whose metadata does not name it."""
+    converter_version: str | None
+    """The converter version the conversion is stamped with; None for one a storage provider keeping no metadata holds."""
+    duration_seconds: float | None = Field(ge=0)
+    """The converted sound's length, in seconds; None when no length was measured, which a converter always measures."""
+    conversion_seconds: float | None
+    """How long the conversion took; None when it was kept."""
+
+
 # ---------------------------------------------------------------------------
 # Discriminated union for deserialization
 # ---------------------------------------------------------------------------
@@ -594,7 +629,8 @@ AnyTraceEvent = Annotated[
     | ConditionResolvedEvent
     | ExecutionDataEvent
     | UsageReportEvent
-    | FileConvertedEvent,
+    | FileConvertedEvent
+    | AudioConvertedEvent,
     Field(discriminator="event_kind"),
 ]
 

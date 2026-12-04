@@ -132,6 +132,23 @@ binary = "soffice"
 # How long one conversion may run before it is killed
 timeout_seconds = 120
 
+# Converting a recording (m4a, webm, 3gp, amr and the rest) a transcription model cannot read into a
+# format it reads, or speech into the format a step asks for when its model writes another, and
+# measuring a recording's length. "none" converts nothing; "ffmpeg" runs FFmpeg on this machine (for
+# development, no isolation); any other name is a converter a plugin registers.
+[runtime.audio_conversion]
+backend = "none"
+# The largest recording handed to the converter, in bytes
+max_source_bytes = 50_000_000
+
+[runtime.audio_conversion.ffmpeg]
+# The ffmpeg executable: a name on the PATH or a path
+binary = "ffmpeg"
+# How long one conversion may run before it is killed
+timeout_seconds = 300
+# The most one conversion writes, in bytes: a lossless target such as WAV writes many times its source
+max_output_bytes = 500_000_000
+
 ####################################################################################################
 # Log Config
 ####################################################################################################
