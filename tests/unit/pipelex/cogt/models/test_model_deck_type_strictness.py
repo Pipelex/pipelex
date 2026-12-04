@@ -78,6 +78,10 @@ def _build_setting(*, model_deck: ModelDeck, model_type: ModelType, model_choice
             model_deck.get_doc_gen_setting(doc_gen_choice=model_choice)
         case ModelType.JUDGMENT:
             model_deck.get_judgment_setting(judgment_choice=model_choice)
+        case ModelType.TRANSCRIPTION:
+            model_deck.get_transcription_setting(transcription_choice=model_choice)
+        case ModelType.SPEECH_GEN:
+            model_deck.get_speech_gen_setting(speech_gen_choice=model_choice)
 
 
 class TestModelDeckTypeStrictness:

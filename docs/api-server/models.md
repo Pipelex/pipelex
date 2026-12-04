@@ -13,7 +13,7 @@ Two routes tell a client about the models a method may name on this runner: the 
 
 The MTHDS Protocol's `models` operation, tagged `x-mthds-protocol` in the [OpenAPI artifact](openapi/pipelex-api.openapi.yaml). It answers the protocol's model deck: a flat `models` list of the deck's presets, each a `{name, type}` entry whose `type` is one of the protocol's model categories, plus this implementation's routing extensions, `aliases` and `waterfalls`, keyed by category because the same alias name exists in several categories.
 
-The optional `type` query parameter filters the deck to one category: `llm`, `extract`, `img_gen`, `search` or `judgment`. It takes a single value, so a repeated `type`, and an unknown or empty one, is a `422` `request.invalid` naming the field `type`.
+The optional `type` query parameter filters the deck to one category: `llm`, `extract`, `img_gen`, `search`, `judgment`, `transcription` or `speech_gen`. It takes a single value, so a repeated `type`, and an unknown or empty one, is a `422` `request.invalid` naming the field `type`.
 
 ## Check a model reference
 
@@ -30,7 +30,7 @@ It is a **Pipelex API extension**, not an MTHDS Protocol route: it is not tagged
 | `reference` | yes, once | The reference as a method's `model` field writes it: `$preset`, `@alias`, `~waterfall`, a bare model handle, or one of the spelled-out namespaces `preset:`, `alias:`, `waterfall:` and `handle:`. Leading and trailing whitespace is ignored, and the trimmed reference holds at most 199 characters. |
 | `type` | no, at most once | The category to check in. When it is absent, the check is made in every category it covers. |
 
-The check covers the protocol's model categories, in the protocol's order (`llm`, `extract`, `img_gen`, `search`, `judgment`), then `doc_gen`, the family of `PipeDocGen`. The protocol defines no category for `doc_gen`, so `GET /v1/models` leaves it out, but a method names a `doc_gen` model like any other, so the check answers in it. Every list the check returns that is ordered by category follows this order.
+The check covers the protocol's model categories, in the protocol's order (`llm`, `extract`, `img_gen`, `search`, `judgment`, `transcription`, `speech_gen`), then `doc_gen`, the family of `PipeDocGen`. The protocol defines no category for `doc_gen`, so `GET /v1/models` leaves it out, but a method names a `doc_gen` model like any other, so the check answers in it. Every list the check returns that is ordered by category follows this order.
 
 ### Resolution
 

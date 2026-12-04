@@ -79,7 +79,7 @@ class TestTokensUsageRecords:
     @pytest.mark.parametrize(
         "tokens_usage",
         [*UsageFixtures.all_variants(), UsageFixtures.unrated_usage()],
-        ids=["llm", "img_gen", "extract", "search", "judgment", "unrated"],
+        ids=["llm", "img_gen", "extract", "search", "judgment", "transcription", "speech_gen", "unrated"],
     )
     def test_leak_regression(self, tokens_usage: AnyTokensUsage):
         """The dumped wire record carries the contract fields exactly — none of the MUST-NOT

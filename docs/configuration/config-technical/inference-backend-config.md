@@ -69,6 +69,8 @@ All inference backend configurations are stored in the `.pipelex/inference/` dir
         ├── 4_search_deck.toml        # Web search config
         ├── 5_doc_gen_deck.toml       # Document engines, by format and source
         ├── 6_judgment_deck.toml      # Judgment config
+        ├── 7_transcription_deck.toml # Transcription config
+        ├── 8_speech_gen_deck.toml    # Speech generation config
         ├── x_custom_llm_deck.toml    # Custom LLM waterfalls/overrides
         └── x_custom_extract_deck.toml # Custom extract waterfalls
 ```
@@ -76,7 +78,7 @@ All inference backend configurations are stored in the `.pipelex/inference/` dir
 Deck files are loaded in order by their numeric prefix (`1_`, `2_`, `3_`), with custom/override files (`x_` prefix) loaded last.
 
 !!! tip "Numbered files are pipelex-managed; overrides go in `x_custom_*.toml`"
-    The numbered deck files (`1_llm_deck.toml`...`6_judgment_deck.toml`) are refreshed by `pipelex update` when a new release ships an updated deck. Local edits to those files are preserved with a timestamped `.bak` backup but will not survive future updates.
+    The numbered deck files (`1_llm_deck.toml`...`8_speech_gen_deck.toml`) are refreshed by `pipelex update` when a new release ships an updated deck. Local edits to those files are preserved with a timestamped `.bak` backup but will not survive future updates.
 
     To customize aliases, presets, or default choices without conflict, edit (or create) any file in this directory whose name starts with `x_custom_` — Pipelex never tracks or overwrites those. See [`pipelex update`](../../tools/cli/update.md) for the full workflow.
 
@@ -572,6 +574,49 @@ Search presets support the following options:
 - `model`: The search model to use (e.g., `linkup-standard`, `linkup-deep`)
 - `include_images`: Whether to include images in search results
 - `include_inline_citations`: Whether to include inline citations in the answer
+
+### Transcription and speech generation models
+
+No backend file of Pipelex serves a transcription model or a speech generation model: an inference backend plugin brings them, and declares its models as any backend does, with `model_type = "transcription"` or `model_type = "speech_gen"`. The model deck therefore names no default for either family, and a step names the model it uses. `.pipelex/inference/deck/7_transcription_deck.toml` and `8_speech_gen_deck.toml` hold presets that name what a step needs rather than a model:
+
+```toml
+[transcription.aliases]
+transcription-speakers = "mai-transcribe-2"
+transcription-any-format = "azure-fast-transcription"
+
+[transcription.presets]
+transcribe-speakers = { model = "@transcription-speakers", description = "Tells speakers apart and times each segment" }
+transcribe-any-format = { model = "@transcription-any-format", description = "Reads the formats phones record, M4A and WebM included" }
+
+[speech_gen.aliases]
+speech-neural = "azure-neural-voices"
+
+[speech_gen.presets]
+speech-narration = { model = "@speech-neural", voice = "en-US-AvaNeural", description = "A warm voice reading English aloud" }
+speech-narration-fr = { model = "@speech-neural", voice = "fr-FR-DeniseNeural", description = "A warm voice reading French aloud" }
+```
+
+The aliases name the models the hosted Pipelex API serves, so a method written against the presets runs there unchanged, and on your own keys once a plugin declares a model under the same handle; until then a step naming one fails with a model-not-found error. A speech generation preset may set a `voice` and a `speed`, from `0.5` to `2.0`, besides its model; a step's own `voice` and `speed` win over the preset's.
+
+A transcription is priced by the seconds of audio it heard, rounded up to a whole second, and a speech generation by the characters it spoke. A model's rates are per million tokens, as every model's are, and Pipelex records each second or character as a million tokens in and out, so a transcription or speech model states the price of one second or one character as its `input` plus its `output` cost:
+
+```toml
+["acme-transcribe"]
+model_type = "transcription"
+sdk = "acme_transcribe"     # the transcription SDK the provider's plugin registers
+inputs = ["audio"]
+outputs = ["transcript"]
+costs = { input = 0.0001 }  # $0.36 an hour: $0.0001 a second
+
+["acme-voices"]
+model_type = "speech_gen"
+sdk = "acme_speak"          # the speech SDK the provider's plugin registers
+inputs = ["text"]
+outputs = ["audio"]
+costs = { input = 0.000016 } # $16 per million characters
+```
+
+The run's cost report and the event every inference call ends with price these calls at those rates; the event leaves their token counts off, since a second or a character is not a token.
 
 ### Document Engines
 

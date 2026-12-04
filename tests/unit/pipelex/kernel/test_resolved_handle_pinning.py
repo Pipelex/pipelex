@@ -102,7 +102,7 @@ def _pinned_model(*, mocker: MockerFixture, model_deck: ModelDeck, model_type: M
                 table_fill=TableFill.REPLACE,
                 fills_sheet_range=False,
             ).model
-        case ModelType.LLM | ModelType.TEXT_EXTRACTOR | ModelType.IMG_GEN:
+        case ModelType.LLM | ModelType.TEXT_EXTRACTOR | ModelType.IMG_GEN | ModelType.TRANSCRIPTION | ModelType.SPEECH_GEN:
             pytest.fail(f"{model_type} has no op pinning its resolved handle")
 
 

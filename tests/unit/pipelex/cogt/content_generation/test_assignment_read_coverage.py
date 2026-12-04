@@ -28,8 +28,10 @@ from pipelex.cogt.content_generation.assignment_models import (
     RenderPageViewsAssignment,
     SearchAssignment,
     SearchObjectAssignment,
+    SpeechGenAssignment,
     TableReadAssignment,
     TemplatingAssignment,
+    TranscriptionAssignment,
 )
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.doc_gen.doc_gen_format import DocGenFormat, DocGenSource
@@ -46,7 +48,10 @@ from pipelex.cogt.judgment.judgment_models import JudgmentPrompt, YesNoQuestion
 from pipelex.cogt.judgment.judgment_setting import JudgmentSetting
 from pipelex.cogt.llm.llm_prompt import LLMPrompt
 from pipelex.cogt.llm.llm_setting import LLMSetting
+from pipelex.cogt.transcription.transcription_job import TranscriptionJobParams
+from pipelex.cogt.transcription.transcription_setting import TranscriptionSetting
 from pipelex.core.method_trees.tree_bundle import MethodFileRef
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.uri.uri_read_scope import UriReference
@@ -72,6 +77,8 @@ URL_FIELD_INVENTORY: dict[type[BaseModel], set[str]] = {
     SearchAssignment: set(),
     SearchObjectAssignment: set(),
     JudgmentAssignment: {"prompt.images.uri", "prompt.documents.uri"},
+    TranscriptionAssignment: {"audio.url", "audio.public_url"},
+    SpeechGenAssignment: set(),
 }
 
 
@@ -235,6 +242,16 @@ URL_BEARING_SAMPLES: dict[type[BaseModel], tuple[_DeclaresReads, set[str]]] = {
             judgment_setting=JudgmentSetting(model="h"),
         ),
         {"pipelex-storage://s/before.png", "pipelex-storage://s/after.png", "pipelex-storage://s/claim.pdf"},
+    ),
+    TranscriptionAssignment: (
+        TranscriptionAssignment(
+            job_metadata=_job_metadata(),
+            cogt_run_params=CogtRunParams(run_mode=PipeRunMode.DRY),
+            audio=AudioContent(url="pipelex-storage://s/meeting.m4a", public_url="https://example.com/signed/meeting.m4a"),
+            job_params=TranscriptionJobParams(),
+            transcription_setting=TranscriptionSetting(model="h"),
+        ),
+        {"pipelex-storage://s/meeting.m4a", "https://example.com/signed/meeting.m4a"},
     ),
 }
 

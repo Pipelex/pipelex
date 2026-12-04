@@ -36,16 +36,27 @@ from pipelex.cogt.models.model_deck import (
     LLMDeckBlueprint,
     ModelDeckBlueprint,
     SearchDeckBlueprint,
+    SpeechGenDeckBlueprint,
+    TranscriptionDeckBlueprint,
 )
 from pipelex.cogt.models.model_deck_loader import load_model_deck_blueprint
 from pipelex.cogt.models.model_reference import ModelReference, ModelReferenceKind
 from pipelex.cogt.search.search_setting import SearchModelChoice, SearchSetting
+from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenModelChoice, SpeechGenSetting
+from pipelex.cogt.transcription.transcription_setting import TranscriptionModelChoice, TranscriptionSetting
 from pipelex.kit.paths import get_kit_configs_dir, get_kit_deck_variants_dir
 from pipelex.tools.misc.toml_utils import load_toml_from_path
 
 # A vocabulary coordinate: the model family, then the kind of name within it.
 DeckFamilyBlueprint = (
-    LLMDeckBlueprint | ExtractDeckBlueprint | ImgGenDeckBlueprint | SearchDeckBlueprint | DocGenDeckBlueprint | JudgmentDeckBlueprint
+    LLMDeckBlueprint
+    | ExtractDeckBlueprint
+    | ImgGenDeckBlueprint
+    | SearchDeckBlueprint
+    | DocGenDeckBlueprint
+    | JudgmentDeckBlueprint
+    | TranscriptionDeckBlueprint
+    | SpeechGenDeckBlueprint
 )
 # A model a deck names or a backend declares: a handle names one model per model type, so the pair is the identity.
 DeclaredModel = tuple[ModelType, str]
@@ -58,6 +69,8 @@ FAMILY_MODEL_TYPES: dict[str, ModelType] = {
     "search": ModelType.SEARCH,
     "doc_gen": ModelType.DOC_GEN,
     "judgment": ModelType.JUDGMENT,
+    "transcription": ModelType.TRANSCRIPTION,
+    "speech_gen": ModelType.SPEECH_GEN,
 }
 VocabularyKey = tuple[str, str]
 Vocabulary = dict[VocabularyKey, set[str]]
@@ -88,6 +101,8 @@ def extract_vocabulary(blueprint: ModelDeckBlueprint) -> Vocabulary:
         "search": blueprint.search,
         "doc_gen": blueprint.doc_gen,
         "judgment": blueprint.judgment,
+        "transcription": blueprint.transcription,
+        "speech_gen": blueprint.speech_gen,
     }
     vocabulary: Vocabulary = {}
     for family, family_blueprint in family_blueprints.items():
@@ -136,7 +151,17 @@ def list_declared_backend_models() -> set[DeclaredModel]:
 def list_choice_default_references(blueprint: ModelDeckBlueprint) -> list[tuple[ModelType, str]]:
     """The reference each family's default choice names, with that family's model type: a setting's model, or the reference the deck wrote."""
     choices: list[
-        tuple[ModelType, LLMModelChoice | ExtractModelChoice | ImgGenModelChoice | SearchModelChoice | DocGenModelChoice | JudgmentModelChoice]
+        tuple[
+            ModelType,
+            LLMModelChoice
+            | ExtractModelChoice
+            | ImgGenModelChoice
+            | SearchModelChoice
+            | DocGenModelChoice
+            | JudgmentModelChoice
+            | TranscriptionModelChoice
+            | SpeechGenModelChoice,
+        ]
     ] = [
         (ModelType.LLM, blueprint.llm.choice_defaults.for_text),
         (ModelType.LLM, blueprint.llm.choice_defaults.for_object),
@@ -145,13 +170,26 @@ def list_choice_default_references(blueprint: ModelDeckBlueprint) -> list[tuple[
         (ModelType.SEARCH, blueprint.search.choice_default),
         *((ModelType.DOC_GEN, choice) for choice in blueprint.doc_gen.choice_defaults.values()),
     ]
-    # The judgment family alone may have no default, since no judgment model is served out of the box.
+    # The judgment, transcription and speech generation families may have no default, since none of their models is served out of the box.
     if blueprint.judgment.choice_default is not None:
         choices.append((ModelType.JUDGMENT, blueprint.judgment.choice_default))
+    if blueprint.transcription.choice_default is not None:
+        choices.append((ModelType.TRANSCRIPTION, blueprint.transcription.choice_default))
+    if blueprint.speech_gen.choice_default is not None:
+        choices.append((ModelType.SPEECH_GEN, blueprint.speech_gen.choice_default))
     references: list[tuple[ModelType, str]] = []
     for model_type, choice in choices:
         match choice:
-            case LLMSetting() | ExtractSetting() | ImgGenSetting() | SearchSetting() | DocGenSetting() | JudgmentSetting():
+            case (
+                LLMSetting()
+                | ExtractSetting()
+                | ImgGenSetting()
+                | SearchSetting()
+                | DocGenSetting()
+                | JudgmentSetting()
+                | TranscriptionSetting()
+                | SpeechGenSetting()
+            ):
                 references.append((model_type, choice.model))
             case ModelReference():
                 references.append((model_type, choice.raw))
@@ -176,6 +214,8 @@ def extract_named_models(blueprint: ModelDeckBlueprint) -> set[DeclaredModel]:
         (ModelType.SEARCH, blueprint.search),
         (ModelType.DOC_GEN, blueprint.doc_gen),
         (ModelType.JUDGMENT, blueprint.judgment),
+        (ModelType.TRANSCRIPTION, blueprint.transcription),
+        (ModelType.SPEECH_GEN, blueprint.speech_gen),
     ]
     references: list[tuple[ModelType, str]] = []
     for model_type, family_blueprint in family_blueprints:

@@ -116,6 +116,8 @@ The Model Deck is your central configuration hub for all LLM-related settings. I
 - `4_search_deck.toml`: Search configuration
 - `5_doc_gen_deck.toml`: The document engines `PipeDocGen` prints with, by format and source
 - `6_judgment_deck.toml`: Judgment configuration
+- `7_transcription_deck.toml`: Transcription configuration
+- `8_speech_gen_deck.toml`: Speech generation configuration
 - `x_custom_extract_deck.toml`: Custom extraction waterfalls/overrides (loaded last)
 - `x_custom_llm_deck.toml`: Custom LLM waterfalls/overrides (loaded last)
 
@@ -137,6 +139,8 @@ The Model Deck is your central configuration hub for all LLM-related settings. I
         ├── 4_search_deck.toml         # Search config
         ├── 5_doc_gen_deck.toml        # Document engines, by format and source
         ├── 6_judgment_deck.toml       # Judgment config
+        ├── 7_transcription_deck.toml  # Transcription config
+        ├── 8_speech_gen_deck.toml     # Speech generation config
         ├── x_custom_extract_deck.toml # Custom extraction waterfalls/overrides
         └── x_custom_llm_deck.toml     # Custom LLM waterfalls/overrides
 ```

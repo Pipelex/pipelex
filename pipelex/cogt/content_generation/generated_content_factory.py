@@ -7,7 +7,9 @@ from pipelex import log
 from pipelex.cogt.content_generation.exceptions import NeitherUrlNorDataError
 from pipelex.cogt.extract.extract_output import ExtractOutput
 from pipelex.cogt.image.generated_image import GeneratedImageRawDetails
+from pipelex.cogt.speech_gen.speech_gen_models import GeneratedSpeech
 from pipelex.config import get_config
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.markdown_content import MarkdownContent
@@ -158,6 +160,30 @@ class GeneratedContentFactory:
         url = await self.storage_provider.store(data=data, key=storage_key, content_type=mime_type, checksum_sha256_hex=sha256_hex)
         public_url = await self.storage_provider.public_url(uri=url)
         return DocumentContent(url=url, public_url=public_url, mime_type=mime_type, filename=filename)
+
+    async def make_audio_content(
+        self,
+        *,
+        storage_scope: str,
+        speech: GeneratedSpeech,
+        source_text: str,
+    ) -> AudioContent:
+        """Store generated speech and return the `Audio` that points at it, marked as speech by the text it speaks.
+
+        The key is built from the audio's hash as an image's is, its extension from the media type the provider wrote,
+        and the file is stored under that type, so the key, the stored type and the `Audio`'s `mime_type` agree.
+        """
+        sha256_hex = hashlib.sha256(speech.data).hexdigest()
+        storage_key = self._build_storage_key(storage_scope=storage_scope, sha256_hex=sha256_hex, mime_type=speech.mime_type)
+        url = await self.storage_provider.store(data=speech.data, key=storage_key, content_type=speech.mime_type, checksum_sha256_hex=sha256_hex)
+        public_url = await self.storage_provider.public_url(uri=url)
+        return AudioContent(
+            url=url,
+            public_url=public_url,
+            mime_type=speech.mime_type,
+            duration_seconds=speech.duration_seconds,
+            source_text=source_text,
+        )
 
     async def make_image_content(
         self,

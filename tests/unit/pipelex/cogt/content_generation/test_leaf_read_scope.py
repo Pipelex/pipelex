@@ -30,6 +30,7 @@ from pipelex.cogt.content_generation.img_gen_generate import (
     img_gen_single_image_and_store,
 )
 from pipelex.cogt.content_generation.llm_generate import llm_gen_object, llm_gen_object_list, llm_gen_text
+from pipelex.cogt.content_generation.read_authorization import authorize_assignment_reads
 from pipelex.cogt.content_generation.render_generate import render_page_views_and_store
 from pipelex.cogt.content_generation.search_generate import search_gen_sourced_answer, search_gen_structured, search_gen_structured_object
 from pipelex.cogt.content_generation.templating_generate import templating_gen_text
@@ -44,6 +45,7 @@ from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.uri.exceptions import UriReadRefusalReason, UriReadRefusedError
+from pipelex.tools.uri.uri_read_scope import UriReference
 
 READ_SCOPE = "org_abc"
 IN_SCOPE_IMAGE = "pipelex-storage://org_abc/assets/photo.png"
@@ -290,3 +292,16 @@ class TestLeafReadScope:
         )
         result = await llm_gen_text(llm_assignment=llm_assignment)
         assert result.startswith("DRY RUN:")
+
+    @pytest.mark.parametrize("pipe_code", [PIPE_CODE, None])
+    def test_a_refusal_names_the_input_the_reference_carries(self, pipe_code: str | None) -> None:
+        job_metadata = JobMetadata(
+            run_metadata=RunMetadata(user_id="u", pipeline_run_id="run_1", storage_scope="org_abc/mt_1/run_1", read_scope=READ_SCOPE),
+            pipe_code=pipe_code,
+        )
+        uri_references = [UriReference(uri=FOREIGN_KEY, position="the recording to transcribe", input_name="recording")]
+        with pytest.raises(UriReadRefusedError) as exc_info:
+            authorize_assignment_reads(job_metadata=job_metadata, uri_references=uri_references)
+        assert exc_info.value.input_name == "recording"
+        if pipe_code is not None:
+            assert f"of pipe '{pipe_code}'" in str(exc_info.value)

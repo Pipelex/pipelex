@@ -1060,6 +1060,14 @@ rationale = "Worker verb-object: processes the judgment_assignment; single opera
 param = "search_assignment"
 rationale = "Factory from source: builds the result from the search_assignment; single operand."
 
+["pipelex/cogt/content_generation/content_generator_protocol.py::ContentGeneratorProtocol.make_speech_audio"]
+param = "speech_gen_assignment"
+rationale = "Worker verb-object: processes the speech_gen_assignment; single operand, mirroring make_judgment_answers."
+
+["pipelex/cogt/content_generation/content_generator_protocol.py::ContentGeneratorProtocol.make_transcript"]
+param = "transcription_assignment"
+rationale = "Worker verb-object: processes the transcription_assignment; single operand, mirroring make_judgment_answers."
+
 ["pipelex/cogt/content_generation/content_generator_protocol.py::update_job_metadata"]
 param = "func"
 rationale = "Decorator: wraps the single func operand."
@@ -1128,9 +1136,17 @@ rationale = "Dry-run mock of the render leaf: mocks the one render assignment it
 param = "search_object_assignment"
 rationale = "Consumes the search_object_assignment; single operand."
 
+["pipelex/cogt/content_generation/dry_mock.py::dry_speech_gen_audio"]
+param = "speech_gen_assignment"
+rationale = "Worker verb-object: processes the speech_gen_assignment; single operand."
+
 ["pipelex/cogt/content_generation/dry_mock.py::dry_templating_gen_text"]
 param = "templating_assignment"
 rationale = "Consumes the templating_assignment; single operand."
+
+["pipelex/cogt/content_generation/dry_mock.py::dry_transcription_transcript"]
+param = "transcription_assignment"
+rationale = "Worker verb-object: processes the transcription_assignment; single operand."
 
 ["pipelex/cogt/content_generation/dry_mock.py::report_dry_llm_job"]
 param = "job_metadata"
@@ -1296,9 +1312,21 @@ rationale = "Worker verb–object: processes the search_object_assignment; singl
 param = "search_assignment"
 rationale = "Worker verb–object: processes the search_assignment; single operand."
 
+["pipelex/cogt/content_generation/speech_gen_generate.py::speech_gen_audio_and_store"]
+param = "speech_gen_assignment"
+rationale = "Worker verb-object: processes the speech_gen_assignment; single operand, mirroring img_gen_single_image_and_store."
+
+["pipelex/cogt/content_generation/speech_gen_generate.py::speech_gen_speech"]
+param = "speech_gen_assignment"
+rationale = "Worker verb-object: processes the speech_gen_assignment; single operand."
+
 ["pipelex/cogt/content_generation/templating_generate.py::templating_gen_text"]
 param = "templating_assignment"
 rationale = "Processes the templating assignment; single operand."
+
+["pipelex/cogt/content_generation/transcription_generate.py::transcription_gen_transcript"]
+param = "transcription_assignment"
+rationale = "Worker verb-object: processes the transcription_assignment; single operand."
 
 ["pipelex/cogt/doc_gen/doc_gen_format.py::parse_doc_gen_choice_key"]
 param = "key"
@@ -1996,6 +2024,14 @@ rationale = "Verb–object: validates/checks the name; single operand."
 param = "name"
 rationale = "Verb–object: validates/checks the name; single operand."
 
+["pipelex/cogt/models/model_deck.py::ModelDeck._warn_if_ambiguous_speech_gen"]
+param = "name"
+rationale = "Predicate verb-object: warns about the name; single operand, mirroring the sibling per-family warners."
+
+["pipelex/cogt/models/model_deck.py::ModelDeck._warn_if_ambiguous_transcription"]
+param = "name"
+rationale = "Predicate verb-object: warns about the name; single operand, mirroring the sibling per-family warners."
+
 ["pipelex/cogt/models/model_deck.py::ModelDeck.check_llm_choice"]
 param = "llm_choice"
 rationale = "Verb–object: validates/checks the llm_choice; single operand."
@@ -2032,6 +2068,14 @@ rationale = "Keyed accessor by the model_handle; single operand."
 param = "search_choice"
 rationale = "Keyed accessor by the search_choice; single operand."
 
+["pipelex/cogt/models/model_deck.py::ModelDeck.get_speech_gen_setting"]
+param = "speech_gen_choice"
+rationale = "Keyed accessor by the speech_gen_choice; single operand."
+
+["pipelex/cogt/models/model_deck.py::ModelDeck.get_transcription_setting"]
+param = "transcription_choice"
+rationale = "Keyed accessor by the transcription_choice; single operand."
+
 ["pipelex/cogt/models/model_deck.py::ModelDeck.is_handle_defined"]
 param = "model_handle"
 rationale = "Predicate on the model_handle; single operand."
@@ -2063,6 +2107,14 @@ rationale = "Verb–object: validates/checks the llm_choice; single operand."
 ["pipelex/cogt/models/model_deck_check.py::check_search_choice_with_deck"]
 param = "search_choice"
 rationale = "Verb–object: validates/checks the search_choice; single operand."
+
+["pipelex/cogt/models/model_deck_check.py::check_speech_gen_choice_with_deck"]
+param = "speech_gen_choice"
+rationale = "Verb-object: validates the speech_gen_choice; single operand."
+
+["pipelex/cogt/models/model_deck_check.py::check_transcription_choice_with_deck"]
+param = "transcription_choice"
+rationale = "Verb-object: validates the transcription_choice; single operand."
 
 ["pipelex/cogt/models/model_deck_loader.py::load_model_deck_blueprint"]
 param = "model_deck_paths"
@@ -2156,6 +2208,26 @@ rationale = "Worker verb–object: processes the search_job; single operand."
 param = "inference_model"
 rationale = "Factory from source: builds the result from the inference_model; single operand."
 
+["pipelex/cogt/speech_gen/speech_gen_report.py::SpeechGenTokenCostReportField.report_field_for_cost_by_category"]
+param = "token_category"
+rationale = "Formatter verb-object: renders the field name for the token_category; single operand."
+
+["pipelex/cogt/speech_gen/speech_gen_report.py::SpeechGenTokenCostReportField.report_field_for_nb_tokens_by_category"]
+param = "token_category"
+rationale = "Formatter verb-object: renders the field name for the token_category; single operand."
+
+["pipelex/cogt/speech_gen/speech_gen_worker_abstract.py::SpeechGenWorkerAbstract._gen_speech"]
+param = "speech_gen_job"
+rationale = "Worker verb-object: speaks the speech_gen_job; single operand."
+
+["pipelex/cogt/speech_gen/speech_gen_worker_abstract.py::SpeechGenWorkerAbstract.gen_speech"]
+param = "speech_gen_job"
+rationale = "Worker verb-object: speaks the speech_gen_job; single operand."
+
+["pipelex/cogt/speech_gen/speech_gen_worker_factory.py::SpeechGenWorkerFactory.make_speech_gen_worker"]
+param = "inference_model"
+rationale = "Factory from source: builds the worker from the inference_model; single operand."
+
 ["pipelex/cogt/templating/template_preprocessor.py::_normalize_and_escape"]
 param = "template"
 rationale = "Transforms/renders the template; single operand."
@@ -2187,6 +2259,26 @@ rationale = "Verb–object: validates/checks the template; single operand."
 ["pipelex/cogt/templating/template_rendering.py::render_template"]
 param = "template"
 rationale = "Transforms/renders the template; single operand."
+
+["pipelex/cogt/transcription/transcription_report.py::TranscriptionTokenCostReportField.report_field_for_cost_by_category"]
+param = "token_category"
+rationale = "Formatter verb-object: renders the field name for the token_category; single operand."
+
+["pipelex/cogt/transcription/transcription_report.py::TranscriptionTokenCostReportField.report_field_for_nb_tokens_by_category"]
+param = "token_category"
+rationale = "Formatter verb-object: renders the field name for the token_category; single operand."
+
+["pipelex/cogt/transcription/transcription_worker_abstract.py::TranscriptionWorkerAbstract._transcribe"]
+param = "transcription_job"
+rationale = "Worker verb-object: transcribes the transcription_job; single operand."
+
+["pipelex/cogt/transcription/transcription_worker_abstract.py::TranscriptionWorkerAbstract.transcribe"]
+param = "transcription_job"
+rationale = "Worker verb-object: transcribes the transcription_job; single operand."
+
+["pipelex/cogt/transcription/transcription_worker_factory.py::TranscriptionWorkerFactory.make_transcription_worker"]
+param = "inference_model"
+rationale = "Factory from source: builds the worker from the inference_model; single operand."
 
 ["pipelex/cogt/usage/cost_registry.py::CostRegistry.aggregate_costs"]
 param = "tokens_usages"

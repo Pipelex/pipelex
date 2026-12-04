@@ -1,4 +1,7 @@
+from typing import Any
+
 from mthds.protocol.problem.registry import CoreCode
+from typing_extensions import override
 
 from pipelex.base_exceptions import PipelexError
 
@@ -114,3 +117,21 @@ class DryRunMockBuildError(PipelexError):
             "could not produce an instance that satisfies the class constraints. Declare `examples` or "
             "`mock_format` on the constrained fields so the mock factory produces valid values."
         )
+
+
+# The component a misconfigured orchestrator plugin is reported under, as a table reader's is.
+AUDIO_GENERATOR_COMPONENT = "runtime.plugins"
+
+
+class AudioGeneratorMisconfiguredError(PipelexError):
+    """Raised by a content generator that cannot transcribe a recording or generate speech, which a step asked for.
+
+    A fault of the deployment, ``runtime.misconfigured``: the orchestrator's content generator predates the
+    transcription and speech generation families, and the plugin providing it must be updated.
+    """
+
+    error_code = CoreCode.RUNTIME_MISCONFIGURED
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"component": AUDIO_GENERATOR_COMPONENT}

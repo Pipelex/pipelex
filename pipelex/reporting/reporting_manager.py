@@ -11,6 +11,8 @@ from pipelex.cogt.inference.inference_job_abstract import InferenceJobAbstract
 from pipelex.cogt.judgment.judgment_job import JudgmentJob
 from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.search.search_job import SearchJob
+from pipelex.cogt.speech_gen.speech_gen_job import SpeechGenJob
+from pipelex.cogt.transcription.transcription_job import TranscriptionJob
 from pipelex.config import get_config
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.reporting.reporting_types import AnyTokensUsage
@@ -167,6 +169,24 @@ class ReportingManager(ReportingProtocol):
             return
 
         self._emit_usage_event(judgment_job, tokens_usage=judgment_tokens_usage)
+
+    def _report_transcription_job(self, *, transcription_job: TranscriptionJob):
+        transcription_tokens_usage = transcription_job.job_report.transcription_tokens_usage
+
+        if not transcription_tokens_usage:
+            self._warn_of_missing_usage(inference_job=transcription_job)
+            return
+
+        self._emit_usage_event(transcription_job, tokens_usage=transcription_tokens_usage)
+
+    def _report_speech_gen_job(self, *, speech_gen_job: SpeechGenJob):
+        speech_gen_tokens_usage = speech_gen_job.job_report.speech_gen_tokens_usage
+
+        if not speech_gen_tokens_usage:
+            self._warn_of_missing_usage(inference_job=speech_gen_job)
+            return
+
+        self._emit_usage_event(speech_gen_job, tokens_usage=speech_gen_tokens_usage)
 
     @classmethod
     def _warn_of_missing_usage(cls, *, inference_job: InferenceJobAbstract) -> None:
@@ -371,6 +391,10 @@ class ReportingManager(ReportingProtocol):
             self._report_search_job(search_job=inference_job)
         elif isinstance(inference_job, JudgmentJob):
             self._report_judgment_job(judgment_job=inference_job)
+        elif isinstance(inference_job, TranscriptionJob):
+            self._report_transcription_job(transcription_job=inference_job)
+        elif isinstance(inference_job, SpeechGenJob):
+            self._report_speech_gen_job(speech_gen_job=inference_job)
         else:
             log.error(
                 "The usage of an inference job of an unknown type was lost",

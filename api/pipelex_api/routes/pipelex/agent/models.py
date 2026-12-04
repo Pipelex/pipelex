@@ -24,7 +24,12 @@ async def get_models(
     request: Request,
     model_type: Annotated[
         str | None,
-        Query(alias="type", description="Filter by model category: llm, extract, img_gen, search, judgment. Single value (protocol arity)."),
+        Query(
+            alias="type",
+            description=(
+                "Filter by model category: llm, extract, img_gen, search, judgment, transcription, speech_gen. Single value (protocol arity)."
+            ),
+        ),
     ] = None,
 ) -> PipelexModelDeck:
     """List the model deck this runner can route to (MTHDS Protocol `GET /models`).
@@ -71,7 +76,7 @@ async def check_model(
         Query(
             alias="type",
             description=(
-                "The category to check in: llm, extract, img_gen, search, judgment or doc_gen. "
+                "The category to check in: llm, extract, img_gen, search, judgment, transcription, speech_gen or doc_gen. "
                 "When absent, the check is made in every one of them. Single value."
             ),
         ),

@@ -15,6 +15,14 @@ ALIASES_AWAITING_A_KIT_BACKEND: dict[tuple[ModelType, str], str] = {
     (ModelType.JUDGMENT, "default-judgment-vision"): "gpt-6-luna judges through OpenAI's Decisions API, which the openai plugin does not call yet",
 }
 
+# Model families no backend file of the kit serves at all: their models come from an inference backend plugin, so
+# the shipped deck's aliases for them name the handles a plugin's backend declares, and nothing the kit declares.
+# The shipped deck's default guard holds each family to staying unserved by the kit, so an entry ends with the gap.
+FAMILIES_SERVED_ONLY_BY_PLUGINS: dict[ModelType, str] = {
+    ModelType.TRANSCRIPTION: "a transcription model is served by an inference backend plugin, never by a backend file of the kit",
+    ModelType.SPEECH_GEN: "a speech generation model is served by an inference backend plugin, never by a backend file of the kit",
+}
+
 
 def find_invalid_alias_targets(
     aliases: dict[str, str],

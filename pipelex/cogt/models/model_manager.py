@@ -258,6 +258,16 @@ class ModelManager(ModelManagerAbstract):
             judgment_waterfalls=model_deck_blueprint.judgment.waterfalls,
             judgment_presets=model_deck_blueprint.judgment.presets,
             judgment_choice_default=model_deck_blueprint.judgment.choice_default,
+            # Transcription
+            transcription_aliases=model_deck_blueprint.transcription.aliases,
+            transcription_waterfalls=model_deck_blueprint.transcription.waterfalls,
+            transcription_presets=model_deck_blueprint.transcription.presets,
+            transcription_choice_default=model_deck_blueprint.transcription.choice_default,
+            # SpeechGen
+            speech_gen_aliases=model_deck_blueprint.speech_gen.aliases,
+            speech_gen_waterfalls=model_deck_blueprint.speech_gen.waterfalls,
+            speech_gen_presets=model_deck_blueprint.speech_gen.presets,
+            speech_gen_choice_default=model_deck_blueprint.speech_gen.choice_default,
             model_deck_config=get_config().inference.model_deck,
         )
 

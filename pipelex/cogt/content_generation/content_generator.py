@@ -14,8 +14,10 @@ from pipelex.cogt.content_generation.assignment_models import (
     RenderDocumentAssignment,
     RenderPageViewsAssignment,
     SearchAssignment,
+    SpeechGenAssignment,
     TableReadAssignment,
     TemplatingAssignment,
+    TranscriptionAssignment,
 )
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.content_generation.content_generator_protocol import ContentGeneratorProtocol, update_job_metadata
@@ -29,8 +31,10 @@ from pipelex.cogt.content_generation.llm_generate import llm_gen_object, llm_gen
 from pipelex.cogt.content_generation.object_revalidation import revalidate_leaf_object
 from pipelex.cogt.content_generation.render_generate import render_page_views_and_store
 from pipelex.cogt.content_generation.search_generate import search_gen_sourced_answer, search_gen_structured_object
+from pipelex.cogt.content_generation.speech_gen_generate import speech_gen_audio_and_store
 from pipelex.cogt.content_generation.table_read_generate import read_table_of_document
 from pipelex.cogt.content_generation.templating_generate import templating_gen_text
+from pipelex.cogt.content_generation.transcription_generate import transcription_gen_transcript
 from pipelex.cogt.doc_gen.doc_gen_setting import DocGenSetting
 from pipelex.cogt.doc_gen.document_composition import DocumentComposition
 from pipelex.cogt.exceptions import ExtractJobFailureError
@@ -45,10 +49,12 @@ from pipelex.cogt.llm.llm_prompt_trace import LLMPromptTrace
 from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.cogt.llm.unrendered_llm_prompt import UnrenderedLLMPrompt
 from pipelex.config import get_config
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.page_content import PageContent
 from pipelex.core.stuffs.search_result_content import SearchResultContent
+from pipelex.core.stuffs.transcript_content import TranscriptContent
 from pipelex.kernel.llm_prompt_content import render_llm_prompt
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.system.job_metadata import JobMetadata
@@ -453,3 +459,17 @@ class ContentGenerator(ContentGeneratorProtocol):
         judgment_assignment: JudgmentAssignment,
     ) -> dict[str, JudgmentOutcome]:
         return await judgment_gen_answers(judgment_assignment)
+
+    @override
+    async def make_transcript(
+        self,
+        transcription_assignment: TranscriptionAssignment,
+    ) -> TranscriptContent:
+        return await transcription_gen_transcript(transcription_assignment)
+
+    @override
+    async def make_speech_audio(
+        self,
+        speech_gen_assignment: SpeechGenAssignment,
+    ) -> AudioContent:
+        return await speech_gen_audio_and_store(speech_gen_assignment, generated_content_factory=self._generated_content_factory)

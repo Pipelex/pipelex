@@ -518,6 +518,26 @@ class JudgmentHandleNotFoundError(CogtError):
         super().__init__(message)
 
 
+class TranscriptionHandleNotFoundError(CogtError):
+    error_code = PipelexErrorCode.CONFIG_INVALID
+    error_category = InferenceErrorCategory.CONFIGURATION
+
+    def __init__(self, message: str, preset_id: str, model_handle: str):
+        self.preset_id = preset_id
+        self.model_handle = model_handle
+        super().__init__(message)
+
+
+class SpeechGenHandleNotFoundError(CogtError):
+    error_code = PipelexErrorCode.CONFIG_INVALID
+    error_category = InferenceErrorCategory.CONFIGURATION
+
+    def __init__(self, message: str, preset_id: str, model_handle: str):
+        self.preset_id = preset_id
+        self.model_handle = model_handle
+        super().__init__(message)
+
+
 class GeneratedImageError(CogtError):
     """An image a provider returned that cannot be converted."""
 
@@ -942,6 +962,63 @@ class JudgmentCapabilityError(CogtError):
 
 class JudgmentModelNotFoundError(ModelNotFoundError):
     """A judgment provider that does not know the model the deck resolved, as its answer said."""
+
+    error_code = CoreCode.MODEL_UNAVAILABLE
+
+
+class TranscriptionJobFailureError(CogtError):
+    """A transcription that failed at its provider, raised by the Render step with the code its classification picked."""
+
+    error_code = _inference_failure_declaration(fallback=CoreCode.RUNTIME_UNEXPECTED)
+
+
+class TranscriptionModelNotFoundError(ModelNotFoundError):
+    """A transcription provider that does not know the model the deck resolved, as its answer said."""
+
+    error_code = CoreCode.MODEL_UNAVAILABLE
+
+
+class TranscriptionSpeakerMissingError(CogtError):
+    """A transcription asked to tell its speakers apart came back with a segment that names no speaker.
+
+    The MTHDS standard fails the step rather than having a speaker invented, ``model.speaker_missing``, naming the
+    first segment the model left without one. The remedy is the author's: a model that names every speaker, or a step
+    that does not ask for speakers. The message names the model's deck handle and the segment's position alone.
+    """
+
+    error_code = CoreCode.MODEL_SPEAKER_MISSING
+    error_category = InferenceErrorCategory.CONTENT
+
+    def __init__(self, *, model_handle: str, segment_index: int):
+        message = f"The model '{model_handle}' left segment {segment_index} of the transcript without a speaker, though the step asks for speakers."
+        super().__init__(
+            message,
+            user_action=UserAction(
+                kind=UserActionKind.CHANGE_MODEL,
+                detail="Use a model that names the speaker of every segment, or set the pipe's speakers to false.",
+            ),
+        )
+        self.model_handle = model_handle
+        self.segment_index = segment_index
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {**super().problem_params(), "model": self.model_handle, "segment": self.segment_index}
+
+
+class SpeechGenJobFailureError(CogtError):
+    """A speech generation that failed: a provider's failure the classification read, or an answer that cannot be used.
+
+    Like an image generation, generating speech is not idempotent: a call that failed after it was sent may have
+    produced, and billed, its audio. With no code chosen and no coded cause, it is ``provider.outcome_unknown``, and a
+    worker raising it directly for an answer that holds no audio chooses ``provider.response_invalid``.
+    """
+
+    error_code: ClassVar[ErrorCodeDeclaration] = _inference_failure_declaration(fallback=CoreCode.PROVIDER_OUTCOME_UNKNOWN)
+
+
+class SpeechGenModelNotFoundError(ModelNotFoundError):
+    """A speech generation provider that does not know the model the deck resolved, as its answer said."""
 
     error_code = CoreCode.MODEL_UNAVAILABLE
 

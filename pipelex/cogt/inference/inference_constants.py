@@ -6,6 +6,7 @@ class InferenceOutputType(StrEnum):
     OBJECT = "Object"
     IMAGE = "Image"
     PAGES = "Pages"
+    AUDIO = "Audio"
 
     @classmethod
     def is_text(cls, output_desc: str) -> bool:
@@ -21,4 +22,6 @@ class InferenceOutputType(StrEnum):
             case cls.IMAGE:
                 return False
             case cls.PAGES:
+                return False
+            case cls.AUDIO:
                 return False

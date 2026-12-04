@@ -97,4 +97,4 @@ def authorize_uri_reads(*, uri_references: list[UriReference], read_scope: str |
         UriReadRefusedError: one of the URLs is a storage key outside the read scope, or a local path.
     """
     for uri_reference in uri_references:
-        authorize_uri_read(uri=uri_reference.uri, read_scope=read_scope, position=uri_reference.position)
+        authorize_uri_read(uri=uri_reference.uri, read_scope=read_scope, position=uri_reference.position, input_name=uri_reference.input_name)

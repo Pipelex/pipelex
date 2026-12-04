@@ -63,8 +63,8 @@ class InferenceOperation(StrEnum):
     OpenTelemetry's operation name where its GenAI conventions define one for the call, and the inference family's
     own name otherwise. An LLM call is a chat completion. The conventions name no operation for generating an image
     outside a multimodal chat, for reading a document's text, for a search that answers with its sources, for a
-    judgment or for printing a document, and their ``retrieval`` is a search of a vector store, so those take the
-    family's name.
+    judgment, for a transcription, for generating speech or for printing a document, and their ``retrieval`` is a
+    search of a vector store, so those take the family's name.
     """
 
     CHAT = "chat"
@@ -72,6 +72,8 @@ class InferenceOperation(StrEnum):
     EXTRACT = "extract"
     SEARCH = "search"
     JUDGMENT = "judgment"
+    TRANSCRIPTION = "transcription"
+    SPEECH_GEN = "speech_gen"
     DOC_GEN = "doc_gen"
 
     @property
@@ -88,6 +90,10 @@ class InferenceOperation(StrEnum):
                 return InferenceKind.SEARCH
             case InferenceOperation.JUDGMENT:
                 return InferenceKind.JUDGE
+            case InferenceOperation.TRANSCRIPTION:
+                return InferenceKind.TRANSCRIBE
+            case InferenceOperation.SPEECH_GEN:
+                return InferenceKind.SPEECH_GEN
             case InferenceOperation.DOC_GEN:
                 return InferenceKind.DOC_RENDER
 

@@ -1,10 +1,18 @@
+import math
+
 import pytest
 
 from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.cogt.usage.cost_registry import CostRegistry
+from pipelex.cogt.usage.pricing_unit import PricingUnit
 from pipelex.cogt.usage.usage_cost import compute_tokens_usage_cost, compute_total_cost
 from pipelex.reporting.reporting_types import AnyTokensUsage
-from tests.unit.pipelex.cogt.usage.cases import RATED_EXPECTED_COST, UsageFixtures
+from tests.unit.pipelex.cogt.usage.cases import (
+    RATED_EXPECTED_COST,
+    SPEECH_GEN_BILLED_CHARACTERS,
+    TRANSCRIPTION_BILLED_SECONDS,
+    UsageFixtures,
+)
 
 
 class TestComputeTokensUsageCost:
@@ -27,7 +35,7 @@ class TestComputeTokensUsageCost:
     @pytest.mark.parametrize(
         "tokens_usage",
         UsageFixtures.all_variants(),
-        ids=["llm", "img_gen", "extract", "search", "judgment"],
+        ids=["llm", "img_gen", "extract", "search", "judgment", "transcription", "speech_gen"],
     )
     def test_parity_with_cost_registry_per_record(self, tokens_usage: AnyTokensUsage):
         """The wire cost equals the canonical CostRegistry total for the same record — one cost engine, no drift."""
@@ -54,3 +62,34 @@ class TestComputeTokensUsageCost:
         # two — a category one side excludes and the other does not — is many orders of magnitude
         # larger than this tolerance and still fails here.
         assert abs(wire_total - aggregated.total_cost) < 1e-12
+
+    @pytest.mark.parametrize(
+        ("tokens_usage", "pricing_unit", "expected_cost"),
+        [
+            (UsageFixtures.transcription_usage(), PricingUnit.SECOND, TRANSCRIPTION_BILLED_SECONDS * 0.0001),
+            (UsageFixtures.speech_gen_usage(), PricingUnit.CHARACTER, SPEECH_GEN_BILLED_CHARACTERS * 0.000016),
+        ],
+        ids=["transcription_seconds", "speech_gen_characters"],
+    )
+    def test_audio_families_are_priced_per_unit(self, tokens_usage: AnyTokensUsage, pricing_unit: PricingUnit, expected_cost: float):
+        """A transcription is priced by its seconds and a speech generation by its characters: a unit's price is its `input` plus `output`."""
+        assert tokens_usage.pricing_unit == pricing_unit
+        assert not tokens_usage.pricing_unit.counts_tokens
+        usage_cost = compute_tokens_usage_cost(tokens_usage)
+        assert usage_cost is not None
+        assert math.isclose(usage_cost, expected_cost)
+        cost_report = CostRegistry.complete_cost_report(tokens_usage=tokens_usage)
+        assert cost_report.model_type == tokens_usage.model_type
+        report_cost = sum(cost_report.costs_by_token_category.get(category, 0.0) for category in (CostCategory.INPUT_NON_CACHED, CostCategory.OUTPUT))
+        assert math.isclose(report_cost, expected_cost)
+
+    def test_a_cost_report_prices_seconds_and_characters_together(self):
+        """The run's cost summary totals a transcription's seconds and a speech generation's characters, each under its own model."""
+        summary = CostRegistry.build_cost_summary([UsageFixtures.transcription_usage(), UsageFixtures.speech_gen_usage()])
+
+        assert summary is not None
+        assert math.isclose(summary["total_cost"], TRANSCRIPTION_BILLED_SECONDS * 0.0001 + SPEECH_GEN_BILLED_CHARACTERS * 0.000016)
+        costs_by_model: dict[tuple[str, str], float] = {(row["model_type"], row["model"]): row["cost"] for row in summary["by_model"]}
+        assert set(costs_by_model) == {("transcription", "mai-transcribe-2"), ("speech_gen", "azure-neural-voices")}
+        assert math.isclose(costs_by_model["transcription", "mai-transcribe-2"], TRANSCRIPTION_BILLED_SECONDS * 0.0001)
+        assert math.isclose(costs_by_model["speech_gen", "azure-neural-voices"], SPEECH_GEN_BILLED_CHARACTERS * 0.000016)
