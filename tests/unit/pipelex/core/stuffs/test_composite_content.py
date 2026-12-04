@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from kajson import kajson
@@ -13,6 +13,7 @@ from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.runtime_bridge.primitives.hydration import hydrate_working_memory
+from tests.unit.pipelex.core.stuffs.composite_content_cases import CompositeContentCases
 
 
 class TestCompositeContent:
@@ -51,6 +52,44 @@ class TestCompositeContent:
         rehydrated = kajson.loads(serialized)
         assert isinstance(rehydrated, CompositeContent)
         assert rehydrated.smart_dump() == composite.smart_dump()
+
+    @pytest.mark.parametrize(
+        ("components"),
+        [case[1] for case in CompositeContentCases.COMPONENTS_WITH_MARKER_NAMES],
+        ids=[case[0] for case in CompositeContentCases.COMPONENTS_WITH_MARKER_NAMES],
+    )
+    def test_kajson_round_trip_keeps_components_named_like_kajson_keys(self, components: dict[str, Any]):
+        """A component named `__class__`, `__module__` or `__kajson_escaped__` comes back as a component, typed as it was encoded."""
+        composite = CompositeContent.model_validate(components)
+        assert composite.components == components
+
+        rehydrated = kajson.loads(kajson.dumps(composite))
+
+        assert isinstance(rehydrated, CompositeContent)
+        assert rehydrated.components == components
+        for component_name, component in components.items():
+            assert type(rehydrated.components[component_name]) is type(component)
+
+    @pytest.mark.parametrize(
+        ("components"),
+        [case[1] for case in CompositeContentCases.COMPONENTS_WITH_MARKER_NAMES],
+        ids=[case[0] for case in CompositeContentCases.COMPONENTS_WITH_MARKER_NAMES],
+    )
+    def test_transport_round_trip_through_kajson_keeps_components_named_like_kajson_keys(self, components: dict[str, Any]):
+        """The working-memory transport dump, carried through kajson as a run's payload is, hydrates the same composite back."""
+        composite = CompositeContent.model_validate(components)
+        concept = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.COMPOSITE)
+        stuff = StuffFactory.make_stuff(concept=concept, content=composite, name="combo")
+        working_memory = WorkingMemoryFactory.make_from_single_stuff(stuff)
+
+        raw = kajson.loads(kajson.dumps(working_memory.dump_for_transport()))
+        hydrated_memory = hydrate_working_memory(raw)
+
+        hydrated_content = hydrated_memory.get_stuff("combo").content
+        assert isinstance(hydrated_content, CompositeContent)
+        assert hydrated_content.components == components
+        for component_name, component in components.items():
+            assert type(hydrated_content.components[component_name]) is type(component)
 
     def test_transport_dump_and_hydrate_round_trip(self):
         """dump_for_transport → hydrate_working_memory must rebuild a CompositeContent main stuff."""

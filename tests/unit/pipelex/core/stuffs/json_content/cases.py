@@ -33,3 +33,14 @@ class JsonContentCases:
     # Empty object test cases
     EMPTY_JSON_OBJ: ClassVar[dict[str, Any]] = {}
     EXPECTED_SMART_DUMP_EMPTY: ClassVar[dict[str, Any]] = {"json_obj": {}}
+
+    # JSON objects holding the keys kajson writes its class marker and its escape entry under, as data.
+    # Each case is (id, json_obj).
+    JSON_OBJS_WITH_KAJSON_KEYS: ClassVar[list[tuple[str, dict[str, Any]]]] = [
+        ("class_key", {"__class__": "Invoice", "name": "John"}),
+        ("module_key", {"__module__": "billing", "name": "John"}),
+        ("both_keys", {"__class__": "TextContent", "__module__": "pipelex.core.stuffs.text_content", "text": "kept as data"}),
+        ("escape_key", {"__kajson_escaped__": [["__class__", "X"]], "name": "John"}),
+        ("nested", {"user": {"__class__": "User", "__module__": "app.models", "name": "John"}, "count": 5}),
+        ("in_a_list", {"rows": [{"__class__": "Row"}, {"__module__": "app"}, {"plain": True}]}),
+    ]

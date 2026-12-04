@@ -96,10 +96,12 @@ PIPELEX_ENV=dev
 # ── Running a method by address (`method_ref`) ────────────────────────────
 # See pipe-run.md → "Running a method by address". All read at startup.
 #
-# The per-instance clone cache (one entry per resolved commit SHA):
+# The per-instance clone cache (one entry per resolved commit SHA), which the
+# worker processes of one instance may share:
 # METHOD_CACHE_DIR=/var/cache/pipelex-api-methods  # default: under the OS temp dir
 # MAX_METHOD_CACHE_CLONES=64          # cached clones kept before oldest-first eviction
-# MAX_METHOD_CACHE_TOTAL_KIB=524288   # total bytes across cached clones (default 512 MiB)
+# MAX_METHOD_CACHE_TOTAL_KIB=524288   # total bytes across cached clones (default 512 MiB);
+#                                     # a repository larger than this once cloned is refused
 # MAX_METHOD_CACHE_AGE_HOURS=24       # a clone unused this long is evicted
 #
 # Fetched-package ceilings (enforced by the pipelex runtime on every fetch):
