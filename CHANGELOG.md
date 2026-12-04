@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.126.1] - 2026-12-04
+
+### Fixed
+
+- **The error registry is checked against MTHDS standard 10.0.0**: `pipelex-dev check-error-registry` and `generate-error-registry` now read the standard's 10.0.0 core registry snapshot, the release Pipelex targets, where they still read 9.2.0's, so a `pipelex` page naming a core code added in 10.0.0, such as `pipe.prompt_too_long` or `model.speaker_missing`, is checked against the registry that defines it.
+
 ## [v0.126.0] - 2026-12-04
 
 ### Added

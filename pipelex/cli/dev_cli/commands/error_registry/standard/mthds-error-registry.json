@@ -1,5 +1,5 @@
 {
-  "version": "9.2.0",
+  "version": "10.0.0",
   "base_url": "https://mthds.ai/errors",
   "extension_prefixes": [
     {
@@ -142,11 +142,11 @@
       "steps": {
         "actor": {
           "kind": "change_input",
-          "detail": "Make the request smaller than {limit} bytes, then send it again."
+          "detail": "Make the request at most {limit} bytes, then send it again."
         },
         "other": {
           "kind": "change_input",
-          "detail": "Pass this to the caller, who must make the request smaller than {limit} bytes."
+          "detail": "Pass this to the caller, who must make the request at most {limit} bytes."
         }
       },
       "params": {
@@ -160,7 +160,7 @@
         }
       },
       "meaning": "The body, or a file in it, is larger than a size bound of the route. Each implementation sets its own bounds.",
-      "what_to_do": "Make the request fit under `params.limit`. A method's large files can travel by hash to a runner whose `GET /version` declares `blob_store: true`, which keeps them out of the body.",
+      "what_to_do": "Make the request at most `params.limit` bytes. A method's large files can travel by hash to a runner whose `GET /version` declares `blob_store: true`, which keeps them out of the body.",
       "see": [
         {
           "title": "Sending files by hash",
@@ -909,7 +909,7 @@
         }
       },
       "meaning": "The file's format is one that the pipe, or the model it calls, cannot take.",
-      "what_to_do": "Convert the file to a format the model takes, such as a PDF or a common image format, or use a method whose model takes this one."
+      "what_to_do": "Convert the file to a format the model takes, such as a PDF or a common image format for a document or a picture, or MP3 or WAV for a recording, or use a method whose model takes this one."
     },
     {
       "code": "input.too_large",
@@ -918,15 +918,15 @@
       "retry": "no",
       "raised_as": "problem",
       "status": 422,
-      "detail": "The input '{input}' reaches {size}, past the limit of {limit}.",
+      "detail": "The input '{input}' reaches {size} {unit}, past the limit of {limit} {unit}.",
       "steps": {
         "actor": {
           "kind": "change_input",
-          "detail": "Make the input '{input}' smaller than {limit}, then send the request again."
+          "detail": "Make the input '{input}' at most {limit} {unit}, then send the request again."
         },
         "other": {
           "kind": "change_input",
-          "detail": "Pass this to the caller, who must make the input '{input}' smaller."
+          "detail": "Pass this to the caller, who must make the input '{input}' at most {limit} {unit}."
         }
       },
       "params": {
@@ -936,15 +936,24 @@
         },
         "limit": {
           "type": "integer",
-          "description": "The bound the input passes."
+          "description": "The bound the input passes, counted in `unit`."
         },
         "size": {
           "type": "integer",
-          "description": "The size the input, or what a template renders from it, reached."
+          "description": "The size the input, or what a template renders from it, reached, counted in `unit` and rounded up to a whole unit, so that a recording a fraction of a second past its limit reaches more than the limit."
+        },
+        "unit": {
+          "type": "enum",
+          "values": [
+            "bytes",
+            "cells",
+            "seconds"
+          ],
+          "description": "What `size` and `limit` count: the bytes of a file, the cells of a table a pipe reads, or the seconds of a recording."
         }
       },
-      "meaning": "An input, or what a template renders from it, passes a bound of the runtime or of the pipe that reads it.",
-      "what_to_do": "Shrink the input below `params.limit`, by splitting a document or reducing an image's resolution, for instance."
+      "meaning": "An input, or what a template renders from it, passes a bound of the runtime or of the pipe that reads it. `unit` says what the bound counts, so that a client tells a file too heavy from a recording too long.",
+      "what_to_do": "Shrink the input to at most `params.limit`, counted in `params.unit`, by splitting a document, reducing an image's resolution or cutting a recording, for instance."
     },
     {
       "code": "input.reference_not_found",
@@ -1245,7 +1254,7 @@
         }
       },
       "meaning": "The package's layout, manifest, lock, files or size break a rule: a symbolic link, too many files or bytes, no manifest, no source, or file names that clash or cannot be loaded. The protocol's refusals of a `files` map that is not a tree, and of a blob or a tree past a runner's limits, are this code.",
-      "what_to_do": "Read `params.reason`, and `params.path` or `params.limit` when they are given, then fix the tree: remove the symbolic link, rename the clashing file, or trim the tree under the limit.",
+      "what_to_do": "Read `params.reason`, and `params.path` or `params.limit` when they are given, then fix the tree: remove the symbolic link, rename the clashing file, or trim the tree to within the limit.",
       "see": [
         {
           "title": "Method Tree",
@@ -3158,13 +3167,62 @@
           "values": [
             "user_text",
             "system_text",
-            "image_prompt"
+            "image_prompt",
+            "speech_text"
           ],
           "description": "Which part of the prompt rendered empty."
         }
       },
       "meaning": "The prompt rendered from the method's template and the inputs holds no text, usually because the inputs it is written from are empty.",
       "what_to_do": "Check that the inputs the prompt reads hold text, and send them again."
+    },
+    {
+      "code": "pipe.prompt_too_long",
+      "title": "A step's prompt came out longer than its model takes",
+      "domain": "input",
+      "retry": "no",
+      "raised_as": "problem",
+      "status": 422,
+      "detail": "The {part} of pipe '{pipe}' rendered {size} characters from these inputs, past the limit of {limit} characters of its model.",
+      "steps": {
+        "actor": {
+          "kind": "change_input",
+          "detail": "Shorten the inputs that the prompt of pipe '{pipe}' is written from, so that it renders at most {limit} characters, then send the request again."
+        },
+        "other": {
+          "kind": "change_input",
+          "detail": "Pass this to the caller, whose inputs make the prompt of the step '{pipe}' longer than {limit} characters."
+        }
+      },
+      "params": {
+        "pipe": {
+          "type": "identifier",
+          "description": "The pipe whose prompt is too long."
+        },
+        "part": {
+          "type": "enum",
+          "values": [
+            "speech_text"
+          ],
+          "description": "Which part of the prompt rendered too long."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "The number of characters the pipe's model takes."
+        },
+        "size": {
+          "type": "integer",
+          "description": "The number of characters the part rendered."
+        }
+      },
+      "meaning": "The prompt rendered from the method's template and the inputs is longer than the pipe's model takes. The limit bounds the whole rendered text, the template's own words included, so it is keyed on the pipe rather than on one of its inputs.",
+      "what_to_do": "Shorten the inputs the prompt reads, or split the text and speak each part with its own step, then send them again.",
+      "see": [
+        {
+          "title": "Operator: PipeSpeechGen",
+          "href": "spec/mthds-format.md#operator-pipespeechgen"
+        }
+      ]
     },
     {
       "code": "pipe.stack_overflow",
@@ -3469,6 +3527,43 @@
       },
       "meaning": "The model's structured answer failed the output schema, after the runtime's own re-asks. Models answer differently from one call to the next, so a new run may succeed.",
       "what_to_do": "Run the method again. If it keeps failing, the method's author can simplify the concept's structure or use a model that follows schemas more closely."
+    },
+    {
+      "code": "model.speaker_missing",
+      "title": "The model did not name a speaker for part of the recording",
+      "domain": "method",
+      "retry": "no",
+      "raised_as": "problem",
+      "status": 422,
+      "detail": "The model '{model}' left segment {segment} of the transcript without a speaker, though the step asks for speakers.",
+      "steps": {
+        "actor": {
+          "kind": "change_model",
+          "detail": "Use a model that names the speaker of every segment in place of '{model}', or set the pipe's speakers to false, then run the method again."
+        },
+        "other": {
+          "kind": "contact_owner",
+          "detail": "Ask the method's owner to use a model that names every speaker in place of '{model}'."
+        }
+      },
+      "params": {
+        "model": {
+          "type": "identifier",
+          "description": "The transcription model."
+        },
+        "segment": {
+          "type": "integer",
+          "description": "The position of the first segment the model left without a speaker, counted from 0."
+        }
+      },
+      "meaning": "A PipeTranscribe with `speakers = true` received from its model a segment that names no speaker. A speaker is never invented, so the step fails rather than producing a transcript that does not tell its speakers apart.",
+      "what_to_do": "Use a transcription model that names the speaker of every segment, or set the pipe's `speakers` to `false` if the transcript can do without them. A recording with long stretches of music or noise may leave a segment that a model cannot attribute to anyone.",
+      "see": [
+        {
+          "title": "Operator: PipeTranscribe",
+          "href": "spec/mthds-format.md#operator-pipetranscribe"
+        }
+      ]
     },
     {
       "code": "model.content_refused",
