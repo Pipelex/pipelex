@@ -36,6 +36,8 @@ class MethodPackageReason(StrEnum):
     SYMLINK = "symlink"
     # A fetched repository holds more manifests than the runtime scans for the package an address names.
     TOO_MANY_MANIFESTS = "too_many_manifests"
+    # A fetched repository takes more room once cloned than a runner's method cache holds in all.
+    REPOSITORY_TOO_LARGE = "repository_too_large"
     # The method's `requirements.txt` holds a line the standard refuses, or cannot be read as UTF-8 text.
     REQUIREMENTS_INVALID = "requirements_invalid"
     # A version, or a version constraint, the package declares does not parse.

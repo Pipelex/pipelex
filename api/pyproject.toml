@@ -91,6 +91,8 @@ dependencies = [
   # (`pipelex_api/main.py`) loses every `/v1` route under it. The ceiling stays until that assembly is
   # adapted: the lock alone cannot hold it, since a published wheel installs whatever its metadata allows.
   "fastapi>=0.118.0,<0.142",
+  # The method clone cache's lock, held across the threads and the worker processes sharing its directory.
+  "filelock>=3.20.0",
   "pyjwt>=2.10.1",
   "uvicorn>=0.37.0",
 ]

@@ -3716,6 +3716,7 @@ name = "pipelex-api"
 source = { editable = "api" }
 dependencies = [
     { name = "fastapi" },
+    { name = "filelock" },
     { name = "pipelex", extra = ["anthropic", "bedrock", "fal", "google", "google-genai", "mistralai"] },
     { name = "pyjwt" },
     { name = "uvicorn" },
@@ -3752,6 +3753,7 @@ dev = [
 requires-dist = [
     { name = "boto3-stubs", marker = "extra == 'dev'", specifier = ">=1.35.24" },
     { name = "fastapi", specifier = ">=0.118.0,<0.142" },
+    { name = "filelock", specifier = ">=3.20.0" },
     { name = "httpx2", marker = "extra == 'dev'", specifier = ">=2.4.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11.2" },
     { name = "pandas-stubs", marker = "extra == 'dev'", specifier = ">=2.2.3.241126" },
