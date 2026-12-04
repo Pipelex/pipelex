@@ -29,6 +29,9 @@ Here are all the native concepts you can use out of the box:
 | `Markdown` | A text written in Markdown, which refines `Text` | `MarkdownContent` |
 | `Image` | An image file | `ImageContent` |
 | `Document` | A document: PDF, Office (Word, PowerPoint, Excel), web page, or a text file such as Markdown or CSV | `DocumentContent` |
+| `Audio` | An audio recording | `AudioContent` |
+| `Transcript` | The text of a recording, in segments | `TranscriptContent` |
+| `TranscriptSegment` | A stretch of a transcript | `TranscriptSegmentContent` |
 | `TextAndImages` | Text with its associated images | `TextAndImagesContent` |
 | `Number` | A number | `NumberContent` |
 | `YesNo` | The answer to a yes/no question, with an optional probability | `YesNoContent` |
@@ -200,17 +203,84 @@ Which document formats a method can take depends on the models that read them: a
 
 **When a run converts an Office file.** A runtime with a document converter configured (`[runtime.document_conversion]`, off by default) hands a step the PDF of a Word, Excel or PowerPoint file, in its Office Open XML, legacy or OpenDocument form, when a model that may serve the step does not read the file's format and some model that may serve it reads PDFs, every member of a waterfall counting, or when a `PipeExtract` step whose model reads PDFs asks for page views. Only the model's input changes: the `Document` keeps its Office file, and the step's output and every later step see it as it was given. The PDF holds the file's printed pages, so comments, hidden sheets and speaker notes do not reach the model. See [Office File Conversion](../../features/office-file-conversion.md).
 
+### AudioContent
+
+Represents an audio recording: a meeting, a call, a voice note, or speech a method generated.
+
+```python
+class AudioContent(StuffContent):
+    url: str
+    public_url: str | None = None
+    mime_type: str | None = None
+    filename: str | None = None
+    title: str | None = None
+    duration_seconds: float | None = None
+    source_text: str | None = None
+```
+
+**Fields:**
+
+- `url`: The audio file URL: a storage URI, an HTTP(S) URL, or a base64 data URL
+- `public_url`: A URL a listener can open, filled by the runtime for every audio input it normalizes, exactly as for `ImageContent` and `DocumentContent`
+- `mime_type`: The MIME type of the audio file, under one canonical name per format: `audio/wav`, `audio/mpeg`, `audio/flac`, `audio/ogg`, `audio/mp4`, `audio/aac`, `audio/aiff`, `audio/x-caf`, `audio/webm`, `audio/x-matroska`, `audio/x-ms-wma`, `audio/3gpp`, `audio/3gpp2` and `audio/amr`. For every audio input the runtime reads (a `data:` URL, a local path or a `pipelex-storage://` reference), it sets it at the start of the run from the file's own container, and an `http(s)` URL, which is not fetched, keeps its declared type under its canonical name, so a recording declared `audio/x-wav`, or a WebM recording a browser names `video/webm`, is known by its canonical name
+- `filename`: The original filename of the audio file
+- `title`: The title of the recording
+- `duration_seconds`: The length of the recording, in seconds, never negative
+- `source_text`: The text that was spoken to generate the audio, present only on generated speech. Only the operator that synthesizes speech sets it, so its absence says nothing about how a recording was made
+
+**Use for:** Meeting recordings, calls, interviews, voice notes, podcasts.
+
+`Audio` is a file of its own kind: it refines neither `Image` nor `Document`, neither of them refines it, and their fields differ, so an `Audio` is never accepted where a `Document` is expected, nor a `Document` where an `Audio` is. A model does not listen to a recording through a prompt: a `PipeLLM` whose prompt or system prompt reads a variable that reaches an `Audio`, single or a list, and likewise a `PipeImgGen` (its prompt and negative prompt), a `PipeSearch` (its prompt), a `PipeJudge` (its prompt and every question) and a `PipeSpeechGen` (its text), such as `$recording` or `$meeting.recording`, is refused when the method loads, however the template writes the path: through a loop variable (`{% for meeting in meetings %}{{ meeting.recording }}`), a constant subscript (`meeting['recording']`, `meetings[0].recording`) or a list field of recordings, and the refusal points to `PipeTranscribe`, whose `Transcript` the prompt reads instead. A field of the recording that holds text, such as `$recording.title`, is read as text. Nor does a language model produce one: a `PipeLLM` whose output is an `Audio` is refused when the method loads, and points to [`PipeSpeechGen`](../pipes/pipe-operators/PipeSpeechGen.md). Asking whether a recording is there renders none of it, so it is not refused: the test of an `if` or of a conditional expression (`{% if recording %}`, `recording is defined`), the count of a list of recordings (`recordings|length`), and a loop over recordings that reads only their text fields (`{% for item in recordings %}{{ item.title }}{% endfor %}`), which is how the title of an optional `Audio?` input is read behind the guard it needs.
+
+### TranscriptContent
+
+Represents the text of a recording, in segments, whichever producer wrote it.
+
+```python
+class TranscriptSegmentContent(StuffContent):
+    text: str
+    speaker: str | None = None
+    start_seconds: float | None = None
+    end_seconds: float | None = None
+
+
+class TranscriptContent(StuffContent):
+    text: str
+    segments: list[TranscriptSegmentContent]
+    language: str | None = None
+    duration_seconds: float | None = None
+```
+
+**Fields of a `Transcript`:**
+
+- `text`: The whole transcript
+- `segments`: The segments of the transcript, in the order spoken, keeping the spaces and punctuation around their words, so that their texts concatenated with nothing between them give `text` exactly. Always present: a producer that does not split its text gives a single segment holding all of it, and a recording in which nothing is said gives an empty `text` and no segment. Segments that miss only the whitespace `text` holds between them, as a structuring model's answer often does, are given it back rather than refused: `text` set to `A. B.` with the segments `A.` and `B.` becomes the segments `A.` and ` B.`. Any other difference is refused
+- `language`: The language spoken in the recording, as a BCP 47 language tag such as `fr` or `en-US`, when the producer reports or was given one
+- `duration_seconds`: The length of the recording, in seconds, when the producer reports one
+
+**Fields of a `TranscriptSegment`:**
+
+- `text`: The words of the segment
+- `speaker`: Who speaks in the segment: a label such as `Speaker 1`, or a name, when the producer tells speakers apart
+- `start_seconds`, `end_seconds`: When the segment starts and ends, in seconds from the start of the recording, when the producer reports them. A segment never starts after it ends
+
+A producer never invents what it does not have: no speaker guessed, no time the model did not report, no language assumed. The runtime holds these rules on every transcript, so a transcript given as an input that breaks one, such as segments that do not rebuild its text, is refused naming the input. A `Transcript` or `TranscriptSegment` input takes its object bare, as the input form states it, such as `{"text": "Welcome aboard.", "segments": [{"text": "Welcome aboard."}]}`, or inside the explicit envelope. A prompt that reads a transcript reads its text, or, when its segments name speakers, one line per segment prefixed with its speaker.
+
+**Use for:** What `PipeTranscribe` produces, minutes, interview notes, subtitles, any processing of what was said in a recording.
+
 ### File formats are checked before the run
 
-At the start of every run, before any pipe runs, the runtime establishes the format of each image and document input, including the items of a list and the fields of a structured input:
+At the start of every run, before any pipe runs, the runtime establishes the format of each image, document and audio input, including the items of a list and the fields of a structured input:
 
 - A file given as a `data:` URL, a local path or a `pipelex-storage://` reference is identified from its first bytes. The identified type replaces any declared one, so a `data:image/png` URL holding a PDF is a PDF. An Office file whose bytes show only that it is a zip archive is known by its declared type or by its file name's extension (`.docx`, `.pptx`, `.xlsx`), and otherwise its format is unknown.
 - A file the bytes do not identify, such as plain text, Markdown, CSV or HTML, keeps the type it was declared with.
+- An audio input is identified by the runtime's own reading of its container (WAV, MP3, FLAC, Ogg, MP4 and M4A, AAC, AIFF, CAF, WebM, Matroska, WMA, 3GP and AMR), which wins over the declared type, and its type is always named by its format's canonical name: a WAV file is `audio/wav` whether it was declared `audio/x-wav` or `audio/wave`, and an audio-only WebM is `audio/webm` even when it was declared `video/webm`. Only an audio container counts: an ISO base media file is read as audio only under an MP4 or 3GP brand, so a HEIC or AVIF image or a QuickTime movie is not read as a recording and, since its bytes identify it, is refused, and a text file opening with a UTF-16 byte-order mark is not read as an MP3, so a file that is no recording is not taken for one.
 - An `http(s)` URL is not fetched before the run, so its format is the type it was declared with, and only that type is checked. An `http(s)` URL with no declared type is not checked against what the model reads: the provider receives it as it is.
 
 The run is then refused, with an input error naming the input, when:
 
 - an `Image` input holds a file that is not an image, whatever reads it;
+- an `Audio` input holds a file its bytes identify as something other than a recording, such as a PDF or an image, whatever reads it; a file its bytes do not identify, such as plain text, keeps its declared type and is left to the step that reads it;
 - a document input is certain to reach a step whose model does not read its format: for example, Word transcripts batched into a `PipeExtract` whose extract model reads only PDF. The error names each input, its format, the step, the model and the formats that model reads.
 - a document input known not to be a PDF is certain to reach a `PipeExtract` that asks for page views, which are drawn from a PDF whatever the step's model reads. A URL with no declared type is refused the same way when that step's model reads no PDF, since nothing it reads can give page views. See [Page views need a PDF](../pipes/pipe-operators/PipeExtract.md#page-views-need-a-pdf).
 

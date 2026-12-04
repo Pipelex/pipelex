@@ -9,6 +9,13 @@ from typing import Final
 import filetype
 from pydantic import BaseModel
 
+from pipelex.tools.misc.audio_file_types import (
+    AUDIO_EXTENSION_BY_MIME_TYPE,
+    AUDIO_MIME_TYPE_ALIASES,
+    AUDIO_MIME_TYPE_BY_EXTENSION,
+    canonical_audio_mime_type,
+    sniff_audio_mime_type,
+)
 from pipelex.tools.misc.exceptions import DeclaredMediaTypeError, FileTypeError
 from pipelex.tools.uri.data_url import is_data_url, parse_data_url
 
@@ -21,6 +28,14 @@ _MIME_OVERRIDES: Final[dict[str, str]] = {
     "image/jpg": "jpeg",
     "text/plain": "txt",
     "application/json": "json",
+    # Every audio format under its one extension, whichever of its names it is given by, a video container's name aside,
+    # which stays the video's (`audio_file_types`).
+    **AUDIO_EXTENSION_BY_MIME_TYPE,
+    **{
+        alias: AUDIO_EXTENSION_BY_MIME_TYPE[canonical]
+        for alias, canonical in AUDIO_MIME_TYPE_ALIASES.items()
+        if alias.startswith("audio/") and canonical in AUDIO_EXTENSION_BY_MIME_TYPE
+    },
 }
 
 # The Office Open XML types, named here because neither Python's built-in table nor a slim server image's `mime.types`
@@ -53,6 +68,8 @@ for office_extension, office_mime_type in OFFICE_MIME_TYPES_BY_EXTENSION.items()
     _MIME_DB.add_type(office_mime_type, office_extension, strict=True)
 for later_python_extension, later_python_mime_type in _MIME_TYPES_LATER_PYTHONS_KNOW.items():
     _MIME_DB.add_type(later_python_mime_type, later_python_extension, strict=True)
+for audio_extension, audio_mime_type in AUDIO_MIME_TYPE_BY_EXTENSION.items():
+    _MIME_DB.add_type(audio_mime_type, audio_extension, strict=True)
 
 
 class FileType(BaseModel):
@@ -246,6 +263,20 @@ _FORMAT_KEY_DESCRIPTIONS: Final[dict[str, str]] = {
     "vtt": "a WebVTT caption file",
     "eml": "an email message",
     IMAGE_FORMAT_KEY: "an image",
+    "wav": "a WAV recording",
+    "mp3": "an MP3 recording",
+    "flac": "a FLAC recording",
+    "ogg": "an Ogg recording",
+    "m4a": "an M4A recording",
+    "aac": "an AAC recording",
+    "aiff": "an AIFF recording",
+    "caf": "a Core Audio recording",
+    "webm": "a WebM recording",
+    "mka": "a Matroska recording",
+    "wma": "a WMA recording",
+    "3gp": "a 3GP recording",
+    "3g2": "a 3GPP2 recording",
+    "amr": "an AMR recording",
 }
 
 
@@ -266,6 +297,20 @@ _FORMAT_KEY_LIST_NAMES: Final[dict[str, str]] = {
     "eml": "email (.eml)",
     IMAGE_FORMAT_KEY: "images",
     "web_page": "web pages",
+    "wav": "WAV",
+    "mp3": "MP3",
+    "flac": "FLAC",
+    "ogg": "Ogg",
+    "m4a": "M4A",
+    "aac": "AAC",
+    "aiff": "AIFF",
+    "caf": "CAF",
+    "webm": "WebM",
+    "mka": "Matroska (.mka)",
+    "wma": "WMA",
+    "3gp": "3GP",
+    "3g2": "3GPP2",
+    "amr": "AMR",
 }
 
 
@@ -468,3 +513,31 @@ def identify_mime_type(*, head: bytes | None, declared_mime_type: str | None, fi
         if candidate_mime_type == _ZIP_MIME_TYPE:
             return candidate_mime_type
     return None
+
+
+def identify_audio_mime_type(*, head: bytes | None, declared_mime_type: str | None, file_name: str | None) -> str | None:
+    """The MIME type that describes a file given as an `Audio`, under its format's canonical name.
+
+    The audio sniffer reads the container first (`audio_file_types.sniff_audio_mime_type`), since `filetype` takes an
+    audio-only WebM, a WMA file or a fragmented MP4 for a video and does not recognise CAF. When it recognises nothing,
+    the type comes from `identify_mime_type`, the bytes again before the declared type. Either way an audio format is
+    named by its canonical name, and a video container's name by its audio twin's, since the input says the file is a
+    recording: `audio/x-wav` is `audio/wav`, `video/webm` is `audio/webm`. A type that is no audio format, a PDF's,
+    is returned as it is, for the input normalizer to refuse when the bytes identified it.
+
+    Args:
+        head: The file's leading bytes, `None` when it was not read.
+        declared_mime_type: The type the caller declared, if any.
+        file_name: The file's name or the last segment of its path, if it has one.
+
+    Returns:
+        The MIME type, `None` when the format is unknown.
+    """
+    if head:
+        sniffed = sniff_audio_mime_type(head=head[:FILE_HEAD_NB_BYTES])
+        if sniffed is not None:
+            return sniffed
+    mime_type = identify_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=file_name)
+    if mime_type is None:
+        return None
+    return canonical_audio_mime_type(mime_type=mime_type)

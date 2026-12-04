@@ -10,6 +10,7 @@ from pipelex.kernel.prompt_assembly import UserPromptContent
 from pipelex.pipe_machinery.pipe_factory import PipeFactoryProtocol
 from pipelex.pipe_operators.judge.pipe_judge import PipeJudge, PipeJudgeQuestion, make_judgment_question
 from pipelex.pipe_operators.judge.pipe_judge_blueprint import JudgeYesNoCriteria, PipeJudgeBlueprint
+from pipelex.pipe_operators.shared.template_audio_analyzer import refuse_audio_reads
 from pipelex.pipe_operators.shared.template_file_references import analyze_template_file_references
 from pipelex.tools.jinja2.template_category import TemplateCategory
 
@@ -31,6 +32,24 @@ class PipeJudgeFactory(PipeFactoryProtocol[PipeJudgeBlueprint, PipeJudge]):
     ) -> PipeJudge:
         # Template analyzers read the slot grammar only, so they get the concept-spec projection.
         input_specs = blueprint.inputs_concept_specs or {}
+        # No model listens to audio through a template: the prompt or a question reading an Audio is refused, pointing to PipeTranscribe.
+        refuse_audio_reads(
+            pipe_code=pipe_code,
+            domain_code=domain_code,
+            input_specs=input_specs,
+            templates=[("prompt", blueprint.prompt)],
+            template_category=TemplateCategory.LLM_PROMPT,
+        )
+        question_templates: list[tuple[str, str | None]] = [("question", blueprint.question)]
+        for question_name, question_blueprint in (blueprint.questions or {}).items():
+            question_templates.append((f"questions.{question_name}.question", question_blueprint.question))
+        refuse_audio_reads(
+            pipe_code=pipe_code,
+            domain_code=domain_code,
+            input_specs=input_specs,
+            templates=question_templates,
+            template_category=TemplateCategory.BASIC,
+        )
         # The evidence is built exactly as a PipeLLM's prompt is: its template and the files it references.
         prompt_files = analyze_template_file_references(template_source=blueprint.prompt, input_specs=input_specs, domain_code=domain_code)
         prompt_content = UserPromptContent(

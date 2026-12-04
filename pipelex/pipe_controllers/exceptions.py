@@ -31,8 +31,10 @@ class PipeBatchTooWideError(PipeControllerError):
     The error builds its own message from the figures it is given, so a refusal reads the same whichever backend
     raises it, and its problem is ``input.too_large``: the batched list is the step's input, and the remedy is a
     shorter list. The problem names the list as its ``input``, the item count as its ``size`` and the largest item count
-    that fits as its ``limit``; the bytes and the events are the operator's, in the message. When not even one item fits,
-    no shorter list would run: the problem withholds ``limit``, and the message and the advice ask for smaller items.
+    that fits as its ``limit``; the bytes and the events are the operator's, in the message. A count of items is none of
+    the units the code's ``unit`` takes, ``bytes``, ``cells`` and ``seconds``, so the problem withholds ``unit``, and its
+    sentences name the counts without one (``pipelex.errors.problem``). When not even one item fits, no shorter list
+    would run: the problem withholds ``limit`` too, and the message and the advice ask for smaller items.
     """
 
     error_code = CoreCode.INPUT_TOO_LARGE

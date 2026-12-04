@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from functools import cache
 from types import TracebackType
-from typing import NamedTuple, Self, cast
+from typing import Any, NamedTuple, Self, cast
 
 import tomli
 
@@ -24,9 +24,11 @@ from pipelex.cogt.usage.token_category import TokenCategory
 from pipelex.cogt.usage.usage_cost import compute_tokens_usage_cost
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.graph.graphspec import GraphSpec
 from pipelex.interpreter_hub import get_concept_library
@@ -90,6 +92,8 @@ PIPE_TYPE_COUNT_FIELDS: dict[str, str] = {
     "PipeStructure": "pipes_structure",
     "PipeDocGen": "pipes_doc_gen",
     "PipeJudge": "pipes_judge",
+    "PipeTranscribe": "pipes_transcribe",
+    "PipeSpeechGen": "pipes_speech_gen",
     "PipeFunc": "pipes_func",
     "PipeSequence": "pipes_sequence",
     "PipeParallel": "pipes_parallel",
@@ -196,24 +200,50 @@ def bundle_features_of(*, pipes: Sequence[PipeAbstract]) -> BundleFeatureFlags:
 
 
 def _contents_of(*, content: StuffContent) -> Iterator[StuffContent]:
+    """The content and every content nested in it: a list's items, and a structure's fields, plain lists of them included."""
     yield content
     if isinstance(content, ListContent):
         list_content = cast("ListContent[StuffContent]", content)
         for item in list_content.items:
             yield from _contents_of(content=item)
+    elif isinstance(content, StructuredContent):
+        for _field_name, field_value in content:
+            yield from _nested_contents_of(value=field_value)
 
 
-def input_kinds_of(*, working_memory: WorkingMemory | None) -> tuple[bool, bool]:
-    """Whether the run's inputs hold an image, and whether they hold a document."""
+def _nested_contents_of(*, value: Any) -> Iterator[StuffContent]:
+    """The contents a structure's field holds: the field itself when it is one, or the items of a plain list or dict of them."""
+    if isinstance(value, StuffContent):
+        yield from _contents_of(content=value)
+    elif isinstance(value, list):
+        for item in cast("list[Any]", value):
+            yield from _nested_contents_of(value=item)
+    elif isinstance(value, dict):
+        for item in cast("dict[Any, Any]", value).values():
+            yield from _nested_contents_of(value=item)
+
+
+class RunInputKinds(NamedTuple):
+    """Which kinds of file a run's inputs hold, which its `run_completed` reports as `feature_*_input`."""
+
+    has_image: bool = False
+    has_document: bool = False
+    has_audio: bool = False
+
+
+def input_kinds_of(*, working_memory: WorkingMemory | None) -> RunInputKinds:
+    """Whether the run's inputs hold an image, a document and a recording, nested in a structure or a list included."""
     if working_memory is None:
-        return False, False
+        return RunInputKinds()
     has_image = False
     has_document = False
+    has_audio = False
     for stuff in working_memory.root.values():
         for content in _contents_of(content=stuff.content):
             has_image = has_image or isinstance(content, ImageContent)
             has_document = has_document or isinstance(content, DocumentContent)
-    return has_image, has_document
+            has_audio = has_audio or isinstance(content, AudioContent)
+    return RunInputKinds(has_image=has_image, has_document=has_document, has_audio=has_audio)
 
 
 # -------------------------------------------------------------------------------------------------
@@ -355,6 +385,7 @@ class RunUsageFacts(NamedTuple):
     own_concepts: Sequence[Concept]
     has_image_input: bool
     has_document_input: bool
+    has_audio_input: bool
     events: Sequence[TraceEvent] | None
     closed_graph: GraphSpec | None
     tally: RunInferenceTally | None
@@ -382,6 +413,7 @@ def build_run_usage_events(*, facts: RunUsageFacts) -> list[UsageStatsEvent]:
         feature_structured_output=features.structured_output,
         feature_image_input=facts.has_image_input,
         feature_document_input=facts.has_document_input,
+        feature_audio_input=facts.has_audio_input,
         usage_known=is_usage_known,
     )
     if facts.events is None:

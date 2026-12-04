@@ -5,8 +5,9 @@ ends with all price a usage here, so a usage gets the same price whichever of th
 arithmetic alone and imports nothing that renders, so a worker base prices the call it just made without importing the
 console that the cost table prints through.
 
-It is also where a worker whose provider bills by the request, or an extraction priced by its pages, records that
-usage, with ``record_unit_priced_usage``, so the rates price each unit and the usage says its counts are no tokens.
+It is also where a worker whose provider bills by the request, an extraction priced by its pages, a transcription
+priced by its seconds or a speech generation priced by its characters records that usage, with
+``record_unit_priced_usage``, so the rates price each unit and the usage says its counts are no tokens.
 """
 
 from typing import Literal, NamedTuple
@@ -16,12 +17,22 @@ from pipelex.cogt.img_gen.img_gen_report import ImgGenTokensUsage
 from pipelex.cogt.judgment.judgment_report import JudgmentTokensUsage
 from pipelex.cogt.llm.llm_report import LLMTokensUsage
 from pipelex.cogt.search.search_report import SearchTokensUsage
+from pipelex.cogt.speech_gen.speech_gen_report import SpeechGenTokensUsage
+from pipelex.cogt.transcription.transcription_report import TranscriptionTokensUsage
 from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.cogt.usage.costs_per_token import model_cost_per_token
 from pipelex.cogt.usage.pricing_unit import TOKENS_PER_PRICED_UNIT, PricingUnit
 from pipelex.cogt.usage.token_category import TokenCategory
 
-TokensUsage = LLMTokensUsage | ImgGenTokensUsage | ExtractTokensUsage | SearchTokensUsage | JudgmentTokensUsage
+TokensUsage = (
+    LLMTokensUsage
+    | ImgGenTokensUsage
+    | ExtractTokensUsage
+    | SearchTokensUsage
+    | JudgmentTokensUsage
+    | TranscriptionTokensUsage
+    | SpeechGenTokensUsage
+)
 
 
 def compute_total_cost(*, input_non_cached_cost: float, input_cached_cost: float, output_cost: float) -> float:
@@ -91,8 +102,13 @@ def compute_tokens_usage_cost(tokens_usage: TokensUsage) -> float | None:
     return breakdown.total_cost
 
 
-def record_unit_priced_usage(*, tokens_usage: TokensUsage, pricing_unit: Literal[PricingUnit.REQUEST, PricingUnit.PAGE], nb_units: int) -> None:
-    """Record a call billed by the request or by the page, rather than by the token, on its usage.
+def record_unit_priced_usage(
+    *,
+    tokens_usage: TokensUsage,
+    pricing_unit: Literal[PricingUnit.REQUEST, PricingUnit.PAGE, PricingUnit.SECOND, PricingUnit.CHARACTER],
+    nb_units: int,
+) -> None:
+    """Record a call billed by the request, the page, the second or the character, rather than by the token, on its usage.
 
     The rates are per million tokens, so each unit is recorded as a million tokens in and out, and the rate table
     prices one unit; the usage says it counts ``pricing_unit``, which the event an inference call ends with reads, so it
@@ -102,8 +118,8 @@ def record_unit_priced_usage(*, tokens_usage: TokensUsage, pricing_unit: Literal
 
     Args:
         tokens_usage: The usage on the job's report, which the worker base hands to the reporting path.
-        pricing_unit: What the provider billed: requests, or pages.
-        nb_units: How many requests or pages the call was billed for.
+        pricing_unit: What the provider billed: requests, pages, seconds of audio or characters spoken.
+        nb_units: How many units the call was billed for; seconds are rounded up to a whole second by the caller.
     """
     nb_tokens = nb_units * TOKENS_PER_PRICED_UNIT
     tokens_usage.nb_tokens_by_category = {TokenCategory.INPUT: nb_tokens, TokenCategory.OUTPUT: nb_tokens}

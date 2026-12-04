@@ -30,6 +30,8 @@ from pipelex.cogt.models.model_reference_check import (
     check_model_reference,
 )
 from pipelex.cogt.search.search_setting import SearchSetting
+from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenSetting
+from pipelex.cogt.transcription.transcription_setting import TranscriptionSetting
 from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.system.runtime import ProblemReaction
 
@@ -142,10 +144,14 @@ _BINDING_PREFIXES: dict[ModelType, str] = {
     ModelType.SEARCH: "search",
     ModelType.DOC_GEN: "doc_gen",
     ModelType.JUDGMENT: "judgment",
+    ModelType.TRANSCRIPTION: "transcription",
+    ModelType.SPEECH_GEN: "speech_gen",
 }
 
 
-def _preset(*, model_type: ModelType, model: str) -> LLMSetting | ExtractSetting | ImgGenSetting | SearchSetting | DocGenSetting | JudgmentSetting:
+def _preset(
+    *, model_type: ModelType, model: str
+) -> LLMSetting | ExtractSetting | ImgGenSetting | SearchSetting | DocGenSetting | JudgmentSetting | TranscriptionSetting | SpeechGenSetting:
     match model_type:
         case ModelType.LLM:
             return LLMSetting(model=model, temperature=0.5)
@@ -159,6 +165,10 @@ def _preset(*, model_type: ModelType, model: str) -> LLMSetting | ExtractSetting
             return DocGenSetting(model=model)
         case ModelType.JUDGMENT:
             return JudgmentSetting(model=model)
+        case ModelType.TRANSCRIPTION:
+            return TranscriptionSetting(model=model)
+        case ModelType.SPEECH_GEN:
+            return SpeechGenSetting(model=model)
 
 
 def _make_collision_deck(*, model_type: ModelType) -> ModelDeck:
@@ -198,6 +208,10 @@ def _model_the_run_calls(*, model_deck: ModelDeck, reference: str, model_type: M
             setting_model = model_deck.get_doc_gen_setting(doc_gen_choice=reference).model
         case ModelType.JUDGMENT:
             setting_model = model_deck.get_judgment_setting(judgment_choice=reference).model
+        case ModelType.TRANSCRIPTION:
+            setting_model = model_deck.get_transcription_setting(transcription_choice=reference).model
+        case ModelType.SPEECH_GEN:
+            setting_model = model_deck.get_speech_gen_setting(speech_gen_choice=reference).model
     return model_deck.get_required_inference_model(model_handle=setting_model, model_type=model_type).name
 
 
@@ -219,6 +233,7 @@ def _assert_not_found(verdict: ModelReferenceVerdict) -> None:
 
 class TestModelReferenceCheck:
     def test_categories_are_the_protocols_in_its_order_then_doc_gen(self) -> None:
+        """Every category of the protocol is checked, `transcription` and `speech_gen` included, then this runtime's own `doc_gen`."""
         assert [category.value for category in ModelCheckCategory] == [*(category.value for category in MthdsModelCategory), "doc_gen"]
 
     @pytest.mark.parametrize(

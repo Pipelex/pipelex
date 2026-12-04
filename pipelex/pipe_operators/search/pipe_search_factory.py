@@ -10,6 +10,7 @@ from pipelex.interpreter_hub import get_concept_library, get_native_concept
 from pipelex.pipe_machinery.pipe_factory import PipeFactoryProtocol
 from pipelex.pipe_operators.search.pipe_search import PipeSearch
 from pipelex.pipe_operators.search.pipe_search_blueprint import PipeSearchBlueprint
+from pipelex.pipe_operators.shared.template_audio_analyzer import refuse_audio_reads
 from pipelex.tools.jinja2.template_category import TemplateCategory
 
 
@@ -29,6 +30,15 @@ class PipeSearchFactory(PipeFactoryProtocol[PipeSearchBlueprint, PipeSearch]):
         blueprint: PipeSearchBlueprint,
     ) -> PipeSearch:
         concept_library = get_concept_library()
+
+        # No model listens to audio through a template: a prompt variable reaching an Audio is refused, pointing to PipeTranscribe.
+        refuse_audio_reads(
+            pipe_code=pipe_code,
+            domain_code=domain_code,
+            input_specs=blueprint.inputs_concept_specs or {},
+            templates=[("prompt", blueprint.prompt)],
+            template_category=TemplateCategory.BASIC,
+        )
 
         prompt_blueprint = TemplateBlueprint(
             template=blueprint.prompt,

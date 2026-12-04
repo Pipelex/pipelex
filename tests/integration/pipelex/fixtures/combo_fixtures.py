@@ -36,6 +36,8 @@ from tests.integration.pipelex.fixtures.model_selection import (
     get_judgment_combos,
     get_llm_combos,
     get_search_combos,
+    get_speech_gen_combos,
+    get_transcription_combos,
 )
 
 
@@ -177,6 +179,36 @@ def judgment_combo(request: pytest.FixtureRequest):
 
     Yields:
         ModelCombo(handle, backend) for judgment.
+    """
+    combo: ModelCombo = request.param
+    monkeypatch, temp_dir = _setup_routing_for_backend(combo.backend)
+
+    yield combo
+
+    _cleanup_routing(monkeypatch, temp_dir)
+
+
+@pytest.fixture(scope="module", params=get_transcription_combos())
+def transcription_combo(request: pytest.FixtureRequest):
+    """Provides a valid ModelCombo(handle, backend) for transcription with routing configured.
+
+    Yields:
+        ModelCombo(handle, backend) for transcription.
+    """
+    combo: ModelCombo = request.param
+    monkeypatch, temp_dir = _setup_routing_for_backend(combo.backend)
+
+    yield combo
+
+    _cleanup_routing(monkeypatch, temp_dir)
+
+
+@pytest.fixture(scope="module", params=get_speech_gen_combos())
+def speech_gen_combo(request: pytest.FixtureRequest):
+    """Provides a valid ModelCombo(handle, backend) for speech generation with routing configured.
+
+    Yields:
+        ModelCombo(handle, backend) for speech generation.
     """
     combo: ModelCombo = request.param
     monkeypatch, temp_dir = _setup_routing_for_backend(combo.backend)

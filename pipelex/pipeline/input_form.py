@@ -46,6 +46,8 @@ from typing import Any, cast, get_origin
 from annotated_types import Ge, Gt, Le, Lt, MaxLen, MinLen
 from mthds.protocol.input_form import (
     Aggregate,
+    AudioField,
+    AudioItem,
     BooleanField,
     BooleanItem,
     ContractFormat,
@@ -113,6 +115,8 @@ __all__ = [
     "BooleanItem",
     "DateField",
     "DateItem",
+    "AudioField",
+    "AudioItem",
     "DocumentField",
     "DocumentItem",
     "EnumField",
@@ -460,8 +464,12 @@ class InputFormDeriver:
                 return DocumentField(name=name, concept_ref=node_ref, refines=refines, description=text, required=True)
             case NativeConceptCode.IMAGE:
                 return ImageField(name=name, concept_ref=node_ref, refines=refines, description=text, required=True)
+            case NativeConceptCode.AUDIO:
+                return AudioField(name=name, concept_ref=node_ref, refines=refines, description=text, required=True)
             case (
-                NativeConceptCode.CHOICE
+                NativeConceptCode.TRANSCRIPT
+                | NativeConceptCode.TRANSCRIPT_SEGMENT
+                | NativeConceptCode.CHOICE
                 | NativeConceptCode.RATING
                 | NativeConceptCode.DATE
                 | NativeConceptCode.HTML
@@ -947,6 +955,8 @@ def _node_site_kind(node: InputFormField) -> HintSiteValueKind:
             return HintSiteValueKind.IMAGE_VALUED
         case DocumentField():
             return HintSiteValueKind.DOCUMENT_VALUED
+        case AudioField():
+            return HintSiteValueKind.AUDIO_VALUED
         case BooleanField() | EnumField() | ObjectField() | ListField() | UnknownField():
             return HintSiteValueKind.OTHER
 
@@ -1023,7 +1033,16 @@ def _with_reflected_constraints(*, node: InputFormField, field_info: FieldInfo) 
                         if isinstance(pattern, str):
                             constraints["pattern"] = pattern
         case (
-            ProseField() | DateField() | BooleanField() | EnumField() | DocumentField() | ImageField() | ObjectField() | ListField() | UnknownField()
+            ProseField()
+            | DateField()
+            | BooleanField()
+            | EnumField()
+            | DocumentField()
+            | ImageField()
+            | AudioField()
+            | ObjectField()
+            | ListField()
+            | UnknownField()
         ):
             pass
     return node.model_copy(update=constraints) if constraints else node

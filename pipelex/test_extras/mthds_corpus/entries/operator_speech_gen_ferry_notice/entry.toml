@@ -1,0 +1,10 @@
+name = "operator_speech_gen_ferry_notice"
+description = "A spoken notice of a ferry's new departure time"
+
+validity = "valid"
+tier = "inference"
+granularity = "focused"
+
+covers = [
+  "operator.speech_gen",
+]

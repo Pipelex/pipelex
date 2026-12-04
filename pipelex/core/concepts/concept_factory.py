@@ -151,6 +151,27 @@ class ConceptFactory:
                     description="A document",
                     structure_class_name=structure_class_name,
                 )
+            case NativeConceptCode.AUDIO:
+                return Concept(
+                    code=native_concept_code,
+                    domain_code=SpecialDomain.NATIVE,
+                    description="An audio recording",
+                    structure_class_name=structure_class_name,
+                )
+            case NativeConceptCode.TRANSCRIPT:
+                return Concept(
+                    code=native_concept_code,
+                    domain_code=SpecialDomain.NATIVE,
+                    description="The text of a recording, in segments",
+                    structure_class_name=structure_class_name,
+                )
+            case NativeConceptCode.TRANSCRIPT_SEGMENT:
+                return Concept(
+                    code=native_concept_code,
+                    domain_code=SpecialDomain.NATIVE,
+                    description="A stretch of a transcript",
+                    structure_class_name=structure_class_name,
+                )
             case NativeConceptCode.HTML:
                 return Concept(
                     code=native_concept_code,

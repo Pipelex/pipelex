@@ -12,6 +12,12 @@ from pipelex.cogt.img_gen.img_gen_report import ImgGenTokenCostReport, ImgGenTok
 from pipelex.cogt.judgment.judgment_report import JudgmentTokenCostReport, JudgmentTokenCostReportField, JudgmentTokensUsage
 from pipelex.cogt.llm.llm_report import LLMTokenCostReport, LLMTokenCostReportField, LLMTokensUsage
 from pipelex.cogt.search.search_report import SearchTokenCostReport, SearchTokenCostReportField, SearchTokensUsage
+from pipelex.cogt.speech_gen.speech_gen_report import SpeechGenTokenCostReport, SpeechGenTokenCostReportField, SpeechGenTokensUsage
+from pipelex.cogt.transcription.transcription_report import (
+    TranscriptionTokenCostReport,
+    TranscriptionTokenCostReportField,
+    TranscriptionTokensUsage,
+)
 from pipelex.cogt.usage.cost_category import CostCategory, CostsByCategoryDict
 from pipelex.cogt.usage.costs_per_token import model_cost_per_token
 from pipelex.cogt.usage.token_category import TokenCategory
@@ -19,7 +25,15 @@ from pipelex.cogt.usage.usage_cost import TokensUsage, compute_total_cost
 from pipelex.runtime_hub import get_console
 from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 
-TokenCostReport = LLMTokenCostReport | ImgGenTokenCostReport | ExtractTokenCostReport | SearchTokenCostReport | JudgmentTokenCostReport
+TokenCostReport = (
+    LLMTokenCostReport
+    | ImgGenTokenCostReport
+    | ExtractTokenCostReport
+    | SearchTokenCostReport
+    | JudgmentTokenCostReport
+    | TranscriptionTokenCostReport
+    | SpeechGenTokenCostReport
+)
 CostRegistryRoot = list[TokenCostReport]
 
 
@@ -245,7 +259,9 @@ class CostRegistry(RootModel[CostRegistryRoot]):
                 or record.get(ImgGenTokenCostReportField.IMG_GEN_NAME)
                 or record.get(ExtractTokenCostReportField.EXTRACT_NAME)
                 or record.get(SearchTokenCostReportField.SEARCH_NAME)
-                or record.get(JudgmentTokenCostReportField.JUDGMENT_NAME, "unknown")
+                or record.get(JudgmentTokenCostReportField.JUDGMENT_NAME)
+                or record.get(TranscriptionTokenCostReportField.TRANSCRIPTION_NAME)
+                or record.get(SpeechGenTokenCostReportField.SPEECH_GEN_NAME, "unknown")
             )
             model_key = ModelUsageKey(model_type=record.get(report_field.MODEL_TYPE, "llm"), model_name=model_name)
             if model_key not in grouped_by_model:
@@ -364,6 +380,24 @@ class CostRegistry(RootModel[CostRegistryRoot]):
                 )
             case JudgmentTokensUsage():
                 return JudgmentTokenCostReport(
+                    model_type=tokens_usage.model_type,
+                    job_metadata=tokens_usage.job_metadata,
+                    inference_model_name=tokens_usage.inference_model_name,
+                    platform_model_id=tokens_usage.inference_model_id,
+                    nb_tokens_by_category=tokens_usage.nb_tokens_by_category,
+                    costs_by_token_category=costs_by_token_category,
+                )
+            case TranscriptionTokensUsage():
+                return TranscriptionTokenCostReport(
+                    model_type=tokens_usage.model_type,
+                    job_metadata=tokens_usage.job_metadata,
+                    inference_model_name=tokens_usage.inference_model_name,
+                    platform_model_id=tokens_usage.inference_model_id,
+                    nb_tokens_by_category=tokens_usage.nb_tokens_by_category,
+                    costs_by_token_category=costs_by_token_category,
+                )
+            case SpeechGenTokensUsage():
+                return SpeechGenTokenCostReport(
                     model_type=tokens_usage.model_type,
                     job_metadata=tokens_usage.job_metadata,
                     inference_model_name=tokens_usage.inference_model_name,

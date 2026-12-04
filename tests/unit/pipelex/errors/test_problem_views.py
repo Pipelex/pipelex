@@ -209,6 +209,29 @@ class TestProblemViews:
         assert "A problem lacks a parameter its code requires" not in messages
         assert "A problem's sentence could not be rendered from its template" not in messages
 
+    @pytest.mark.parametrize(
+        ("params", "expected_detail"),
+        [
+            ({"input": "scan", "limit": 1500, "size": 2000, "unit": "bytes"}, "The input 'scan' reaches 2000 bytes, past the limit of 1500 bytes."),
+            ({"input": "scan", "size": 2000, "unit": "bytes"}, "The input 'scan' reaches 2000 bytes, past what the step that reads it accepts."),
+            ({"input": "notes", "limit": 1714, "size": 2000}, "The input 'notes' reaches 2000, past the limit of 1714."),
+            ({"input": "notes", "size": 2000}, "The input 'notes' reaches 2000, past what the step that reads it accepts."),
+            ({"input": "slides"}, "The input 'slides' is too large for the step that reads it, in size or in the time it takes to process."),
+        ],
+        ids=["every-parameter", "no-limit", "no-unit", "no-limit-nor-unit", "no-count"],
+    )
+    def test_a_too_large_input_withholding_its_counts_reads_its_own_sentences(
+        self, caplog: pytest.LogCaptureFixture, params: dict[str, Any], expected_detail: str
+    ) -> None:
+        """`input.too_large` without a bound, a unit or any count says what it can, and logs no parameter withheld by rule."""
+        with caplog.at_level(logging.WARNING, logger="pipelex.errors.problem"):
+            caller = make_problem(code=CoreCode.INPUT_TOO_LARGE, view=ProblemView.CALLER, params=params)
+
+        assert caller.detail == expected_detail
+        messages = [record.getMessage() for record in caplog.records]
+        assert MISSING_REQUIRED_PARAMS_MESSAGE not in messages
+        assert "A problem's sentence could not be rendered from its template" not in messages
+
     @pytest.mark.builds_problems_without_required_params(reason="builds a template refusal lacking its pipe, to check that it is still logged")
     def test_a_withheld_code_still_logs_another_parameter_it_lacks(self, caplog: pytest.LogCaptureFixture) -> None:
         """Only the parameter withheld by rule goes unreported: a refusal lacking its `pipe` is still a raise site to fix."""

@@ -24,6 +24,10 @@ from pipelex.cogt.exceptions import (
     ModelNotFoundError,
     SearchJobFailureError,
     SearchModelNotFoundError,
+    SpeechGenJobFailureError,
+    SpeechGenModelNotFoundError,
+    TranscriptionJobFailureError,
+    TranscriptionModelNotFoundError,
 )
 from pipelex.cogt.inference.error_classification import SDKErrorEnvelope, UserAction, UserActionKind
 from pipelex.cogt.inference.error_classify import ClassificationResult, InferenceErrorFamily
@@ -37,6 +41,8 @@ _FAILURE_CLASSES: dict[InferenceErrorFamily, type[CogtError]] = {
     InferenceErrorFamily.EXTRACT: ExtractJobFailureError,
     InferenceErrorFamily.SEARCH: SearchJobFailureError,
     InferenceErrorFamily.JUDGMENT: JudgmentJobFailureError,
+    InferenceErrorFamily.TRANSCRIPTION: TranscriptionJobFailureError,
+    InferenceErrorFamily.SPEECH_GEN: SpeechGenJobFailureError,
 }
 
 # Model-not-found error class per family — used when ``is_model_not_found`` is set.
@@ -46,6 +52,8 @@ _NOT_FOUND_CLASSES: dict[InferenceErrorFamily, type[ModelNotFoundError]] = {
     InferenceErrorFamily.EXTRACT: ExtractModelNotFoundError,
     InferenceErrorFamily.SEARCH: SearchModelNotFoundError,
     InferenceErrorFamily.JUDGMENT: JudgmentModelNotFoundError,
+    InferenceErrorFamily.TRANSCRIPTION: TranscriptionModelNotFoundError,
+    InferenceErrorFamily.SPEECH_GEN: SpeechGenModelNotFoundError,
 }
 
 
@@ -56,6 +64,8 @@ _FAMILY_MODEL_TYPES: dict[InferenceErrorFamily, ModelType] = {
     InferenceErrorFamily.EXTRACT: ModelType.TEXT_EXTRACTOR,
     InferenceErrorFamily.SEARCH: ModelType.SEARCH,
     InferenceErrorFamily.JUDGMENT: ModelType.JUDGMENT,
+    InferenceErrorFamily.TRANSCRIPTION: ModelType.TRANSCRIPTION,
+    InferenceErrorFamily.SPEECH_GEN: ModelType.SPEECH_GEN,
 }
 
 
@@ -108,6 +118,10 @@ def _render_context_exceeded_detail(*, family: InferenceErrorFamily) -> str:
             return "The query built from the inputs exceeds what the search model can read — shorten the inputs."
         case InferenceErrorFamily.JUDGMENT:
             return "The material to judge exceeds what the judgment model can read — shorten it."
+        case InferenceErrorFamily.TRANSCRIPTION:
+            return "The recording exceeds what the transcription model can take — send a shorter recording, or choose another model."
+        case InferenceErrorFamily.SPEECH_GEN:
+            return "The text to speak exceeds what the speech model takes in one request — shorten it."
 
 
 def _render_too_large_detail(*, metadata: SDKErrorEnvelope) -> str:
@@ -222,11 +236,15 @@ def render_inference_error(
         provider_metadata=metadata,
     ).with_error_code(classification.error_code)
     if classification.service_error_code is not None:
-        # The facts the service stated in its error body, which the code's sentences name: its message rides the
-        # diagnostics alone, so without them a caller reads the code's title.
-        body_params = classification.service_error_code.params_from_body(body=metadata.body)
-        if body_params:
-            failure.with_params(**body_params)
+        # The facts the service stated in its error body, which the code's sentences name, beside those the entry
+        # states for every occurrence: its message rides the diagnostics alone, so without them a caller reads the
+        # code's title.
+        service_params = {
+            **classification.service_error_code.stated_params,
+            **classification.service_error_code.params_from_body(body=metadata.body),
+        }
+        if service_params:
+            failure.with_params(**service_params)
     if classification.is_model_not_allowed:
         # The provider serves the model but does not allow it for this caller.
         failure.with_params(model=model_handle, model_type=_FAMILY_MODEL_TYPES[family], reason=ModelUnavailableReason.NOT_ALLOWED)

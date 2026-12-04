@@ -1,0 +1,14 @@
+domain      = "harbour_minutes"
+description = "Quoting the harbour board's meetings in their minutes"
+main_pipe   = "pick_key_quote"
+
+[pipe.pick_key_quote]
+type = "PipeLLM"
+description = "Picks the segment of the transcript that says what the board decided"
+inputs = { transcript = "Transcript" }
+output = "TranscriptSegment"
+prompt = """
+Pick the one segment of this meeting's transcript that says what the board decided, and give it as it stands, with its speaker and its times.
+
+@transcript
+"""

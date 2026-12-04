@@ -144,6 +144,8 @@ class PipeType(StrEnum):
     PIPE_STRUCTURE = "PipeStructure"
     PIPE_DOC_GEN = "PipeDocGen"
     PIPE_JUDGE = "PipeJudge"
+    PIPE_TRANSCRIBE = "PipeTranscribe"
+    PIPE_SPEECH_GEN = "PipeSpeechGen"
     # Pipe Controller
     PIPE_BATCH = "PipeBatch"
     PIPE_CONDITION = "PipeCondition"
@@ -174,6 +176,10 @@ class PipeType(StrEnum):
             case PipeType.PIPE_DOC_GEN:
                 return PipeCategory.PIPE_OPERATOR
             case PipeType.PIPE_JUDGE:
+                return PipeCategory.PIPE_OPERATOR
+            case PipeType.PIPE_TRANSCRIBE:
+                return PipeCategory.PIPE_OPERATOR
+            case PipeType.PIPE_SPEECH_GEN:
                 return PipeCategory.PIPE_OPERATOR
             case PipeType.PIPE_BATCH:
                 return PipeCategory.PIPE_CONTROLLER
@@ -347,7 +353,7 @@ class PipeBlueprint(ABC, BaseModel):
         output_ref = parse_concept_with_multiplicity(self.output).concept_ref_or_code
         if NativeConceptCode.is_native_concept_ref_or_code(concept_ref_or_code=output_ref) and not is_file_valued_native(native_ref=output_ref):
             msg = (
-                "`output_filename` is allowed only on an operator whose output is file-valued (an Image or a Document), "
+                "`output_filename` is allowed only on an operator whose output is file-valued (an Image, a Document or an Audio), "
                 f"and this output is '{self.output}'"
             )
             raise ValueError(msg)

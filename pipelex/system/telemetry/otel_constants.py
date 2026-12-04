@@ -138,6 +138,7 @@ class GenAIOutputType(StrEnum):
     TEXT = "text"
     JSON = "json"
     IMAGE = "image"
+    SPEECH = "speech"
 
 
 def make_otel_gen_ai_output_type(output_type: str) -> GenAIOutputType:
@@ -152,6 +153,8 @@ def make_otel_gen_ai_output_type(output_type: str) -> GenAIOutputType:
                 return GenAIOutputType.IMAGE
             case InferenceOutputType.PAGES:
                 return GenAIOutputType.JSON
+            case InferenceOutputType.AUDIO:
+                return GenAIOutputType.SPEECH
     except ValueError as exc:
         msg = f"Invalid LLM output type: {output_type}, and we only support LLM output types for now in OpenTelemetry"
         raise ValueError(msg) from exc
@@ -255,6 +258,8 @@ class InferenceKind(StrEnum):
     EXTRACT = "extract"
     SEARCH = "search"
     JUDGE = "judge"
+    TRANSCRIBE = "transcribe"
+    SPEECH_GEN = "speech_gen"
     DOC_RENDER = "doc_render"
 
 

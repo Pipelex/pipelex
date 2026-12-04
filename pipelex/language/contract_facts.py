@@ -138,7 +138,7 @@ class ValueClass(StrEnum):
                 return ValueClass.DATE
             case HintSiteValueKind.TIME_VALUED:
                 return ValueClass.TIME
-            case HintSiteValueKind.IMAGE_VALUED | HintSiteValueKind.DOCUMENT_VALUED | HintSiteValueKind.OTHER:
+            case HintSiteValueKind.IMAGE_VALUED | HintSiteValueKind.DOCUMENT_VALUED | HintSiteValueKind.AUDIO_VALUED | HintSiteValueKind.OTHER:
                 return None
 
 

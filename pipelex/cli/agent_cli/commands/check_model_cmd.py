@@ -54,7 +54,7 @@ def agent_check_model_cmd(
     ],
     model_type: Annotated[
         ModelCheckCategory,
-        typer.Option("--type", "-t", help="Model category: llm, extract, img_gen, search, judgment, doc_gen"),
+        typer.Option("--type", "-t", help="Model category: llm, extract, img_gen, search, judgment, transcription, speech_gen, doc_gen"),
     ],
     output_format: Annotated[
         CliOutputFormat,

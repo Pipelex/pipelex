@@ -21,6 +21,8 @@ Here are the primary pipe operators available in Pipelex:
 -   [**`PipeImgGen`**](./PipeImgGen.md): Generates images from a text prompt using models like GPT Image, Flux, or other image generation models.
 -   [**`PipeSearch`**](./PipeSearch.md): Searches the web using a configurable search provider and returns structured results with an answer and source citations.
 -   [**`PipeJudge`**](./PipeJudge.md): Asks a judgment model a closed question about the evidence its prompt presents, and returns a `YesNo`, a `Choice` or a `Rating` verdict with the probabilities the model measured, or asks several in one request and fills a structure with their verdicts.
+-   [**`PipeTranscribe`**](./PipeTranscribe.md): Turns a recording into a `Transcript`, with its segments, its times and, when asked, its speakers, or into the `Text` of its words, with a transcription model.
+-   [**`PipeSpeechGen`**](./PipeSpeechGen.md): Speaks a text rendered from its inputs with a speech generation model, and produces the `Audio` of the speech.
 -   [**`PipeFunc`**](./PipeFunc.md): An escape hatch that allows you to execute any custom Python function, giving you maximum flexibility.
 -   [**`PipeCompose`**](./PipeCompose.md): Composes outputs deterministically from working memory — renders Jinja2 templates for formatted reports or complex prompts, or constructs structured objects by mapping fields from inputs, without an LLM.
 -   [**`PipeDocGen`**](./PipeDocGen.md): Generates a document file from its inputs, calling no AI model: a PDF laid out from a structure or formatted from a Markdown report, and with the Pipelex document generation plugin a PDF from an HTML template, an Excel workbook, a Word document or a PowerPoint deck.
@@ -37,6 +39,8 @@ Pipelex provides the following pipe operators:
 - `PipeSearch`: For web search with structured results
 - `PipeJudge`: For a closed question answered with a verdict and its probabilities
 - `PipeStructure`: For turning free-form text into structured data
+- `PipeTranscribe`: For turning a recording into a transcript
+- `PipeSpeechGen`: For speaking a text into a recording
 - `PipeDocGen`: For generating a document file, such as a PDF, from structured data
 
 ## PipeLLM
@@ -130,3 +134,23 @@ Asks a judgment model closed questions about the evidence its prompt presents.
 - Verdicts carrying the probabilities the model measured, and a threshold for a yes/no
 - The evidence written as a prompt template, rendered as a `PipeLLM`'s prompt is, its images and documents sent as files to a model that reads them
 - Two-sided criteria for a yes/no, and rating levels that may carry labels, which the verdict reports
+
+## PipeTranscribe
+
+Turns one recording into text with a transcription model.
+
+### Key Features
+
+- A `Transcript` with its segments, their times and, when asked, their speakers, or the `Text` of the words alone
+- The language spoken, and a vocabulary of the names and terms the recording is expected to hold
+- What the model can do read off its spec: speakers, vocabulary, recording formats and length
+
+## PipeSpeechGen
+
+Speaks a text with a speech generation model.
+
+### Key Features
+
+- The text written as a template over the inputs, rendered as plain text with no tags
+- The voice, the pace and the file format, each overriding the model reference's
+- What the model can do read off its spec: voices, formats and the longest text it speaks

@@ -1,7 +1,12 @@
-from mthds.protocol.problem.registry import CoreCode
+import math
+from typing import Any
 
-from pipelex.base_exceptions import PipelexError
+from mthds.protocol.problem.registry import CoreCode
+from typing_extensions import override
+
+from pipelex.base_exceptions import PipelexConfigError, PipelexError
 from pipelex.errors.error_code_declaration import ErrorCodeSet
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 
 
 class PromptContentError(PipelexError):
@@ -48,3 +53,139 @@ class FuncOutputTypeError(PipelexError):
     """
 
     error_code = CoreCode.PIPE_OUTPUT_INVALID
+
+
+class AudioModelCapabilityError(PipelexError):
+    """A transcription or a speech generation asks its model for what the model's spec says it cannot do.
+
+    ``model.capability_unsupported``, the method's to fix: speakers from a model that does not tell them apart, a
+    vocabulary longer than the model takes or one it takes none of, a voice outside the model's list, a file format the
+    model does not write. Raised when the method loads, for a model this runtime serves, and again before the model is
+    called. The message names only the step, the model and what it cannot do.
+    """
+
+    error_code = CoreCode.MODEL_CAPABILITY_UNSUPPORTED
+
+    def __init__(self, *, pipe_code: str | None, model_handle: str, capability: str, detail: str):
+        self.pipe_code = pipe_code
+        self.model_handle = model_handle
+        self.capability = capability
+        step = f"Pipe '{pipe_code}'" if pipe_code else "This step"
+        message = f"{step} asks the model '{model_handle}' for {capability}, which it does not support: {detail}"
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"model": self.model_handle, "capability": self.capability}
+
+
+class SpeechGenDeckVoiceError(PipelexConfigError):
+    """A voice the model deck chose for a speech generation, which the model the deck pairs it with does not speak.
+
+    ``pipelex.config.invalid``, the deployment's to fix: a preset, or the deck's default, combines a model with a voice,
+    and a step that sets no voice of its own speaks with the deck's. The method can change nothing about that pairing,
+    so the refusal names the deck's setting rather than the step. Raised when the method loads, for a model this
+    runtime serves, and again before the model is called.
+    """
+
+    error_code = PipelexErrorCode.CONFIG_INVALID
+
+    def __init__(self, *, deck_setting: str, model_handle: str, voice: str, voices: tuple[str, ...]):
+        self.model_handle = model_handle
+        self.voice = voice
+        message = (
+            f"The model deck's setting {deck_setting} chooses the voice '{voice}', which its model '{model_handle}' does not speak with: "
+            f"it speaks with {', '.join(voices)}."
+        )
+        super().__init__(message, surface="inference", setting=deck_setting)
+
+
+class RecordingFormatUnsupportedError(PipelexError):
+    """A recording whose file format the transcription model does not read, refused before the model is called.
+
+    ``input.file_type_unsupported``: the model is fixed by the method, and the recording changes from run to run. A
+    runtime with an audio converter refuses only a recording it cannot convert into a format the model reads; one with
+    none says when a converter would have helped.
+    """
+
+    error_code = CoreCode.INPUT_FILE_TYPE_UNSUPPORTED
+
+    def __init__(self, *, input_name: str, audio_format: str, model_handle: str, readable_formats: list[str], converter_would_help: bool = False):
+        self.input_name = input_name
+        self.audio_format = audio_format
+        self.model_handle = model_handle
+        message = (
+            f"The recording of the input '{input_name}' is {audio_format}, which the transcription model '{model_handle}' does not read: "
+            f"it reads {', '.join(readable_formats)}."
+        )
+        if converter_would_help:
+            message += " An audio converter, [runtime.audio_conversion], would convert it into a format the model reads."
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"input": self.input_name, "format": self.audio_format, "model": self.model_handle}
+
+
+class RecordingTooLongError(PipelexError):
+    """A recording longer than the transcription model takes, refused before the model is called.
+
+    ``input.too_large`` counted in seconds: `size` is the recording's length rounded up to a whole second, so that a
+    recording a fraction of a second past the limit reaches more than the limit, and `limit` the model's bound.
+    """
+
+    error_code = CoreCode.INPUT_TOO_LARGE
+
+    def __init__(self, *, input_name: str, duration_seconds: float, limit_seconds: float, model_handle: str):
+        self.input_name = input_name
+        self.size = math.ceil(duration_seconds)
+        self.limit = math.floor(limit_seconds)
+        self.model_handle = model_handle
+        message = (
+            f"The recording of the input '{input_name}' lasts {duration_seconds:g} seconds, and the transcription model "
+            f"'{model_handle}' takes up to {limit_seconds:g} seconds."
+        )
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"input": self.input_name, "size": self.size, "limit": self.limit, "unit": "seconds"}
+
+
+class SpeechTextEmptyError(PipelexError):
+    """The text a speech generation step renders holds nothing to speak, refused before the model is called."""
+
+    error_code = CoreCode.PIPE_PROMPT_EMPTY
+
+    def __init__(self, *, pipe_code: str | None):
+        self.pipe_code = pipe_code
+        step = f"pipe '{pipe_code}'" if pipe_code else "this speech generation"
+        message = f"The text of {step} rendered empty from these inputs, so there is nothing to speak."
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"pipe": self.pipe_code, "part": "speech_text"}
+
+
+class SpeechTextTooLongError(PipelexError):
+    """The text a speech generation step renders is longer than its model speaks in one request, refused before the call.
+
+    ``pipe.prompt_too_long`` with the part ``speech_text``: the limit bounds the whole rendered text, its literal words
+    included, so it names the pipe. Both counts are characters, Unicode code points, as the model's limit is stated.
+    """
+
+    error_code = CoreCode.PIPE_PROMPT_TOO_LONG
+
+    def __init__(self, *, pipe_code: str | None, size: int, limit: int, model_handle: str):
+        self.pipe_code = pipe_code
+        self.size = size
+        self.limit = limit
+        self.model_handle = model_handle
+        step = f"pipe '{pipe_code}'" if pipe_code else "this speech generation"
+        message = f"The text of {step} has {size} characters, and the speech generation model '{model_handle}' takes up to {limit}."
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"pipe": self.pipe_code, "part": "speech_text", "size": self.size, "limit": self.limit}

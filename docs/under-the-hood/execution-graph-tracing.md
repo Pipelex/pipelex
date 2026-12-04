@@ -349,6 +349,7 @@ The mode a trace states is the one the run's pipes run in, which is not always t
 | `execution_data` | A pipe records details of its execution | The node, and the entries merged into its `execution_data` |
 | `usage_report` | An inference job reports what it used | The node it is attributed to and its usage |
 | `file_converted` | A step has the PDF it reads in place of an Office file, once per document, before its model is called | The step's node and what the PDF is: see [Office Files Read as PDFs](#office-files-read-as-pdfs) |
+| `audio_converted` | A step has a recording converted, for its model to read or into the format it delivers, before its model is called or the speech is delivered | The step's node and what the conversion is: see [Recordings Converted](#recordings-converted) |
 
 #### Office Files Read as PDFs
 
@@ -366,6 +367,25 @@ A step that reads an Office file as its PDF, because its models may not all read
 | `conversion_seconds` | How long the conversion took; `null` for a kept PDF |
 
 The event is recorded only on a node the tracer started, as execution data is, and only into an event log: the graph builders read it and draw nothing for it, so it appears in neither the `GraphSpec` nor its renderings. A dry run converts nothing and writes none.
+
+#### Recordings Converted
+
+A step that reads a recording converted, because its transcription model cannot read the original, or that delivers speech converted into the format it asks for, because its speech model does not write it (see [Audio Conversion](../features/audio-conversion.md)), writes one `audio_converted` event (`AudioConvertedEvent`) on its own node as soon as it has the conversion. A step that fails after a conversion it paid for therefore still records it. A recording whose length was only measured writes none. Its fields, beside those every event carries:
+
+| Field | What it holds |
+|---|---|
+| `node_id` | The node of the step |
+| `input_name` | The recording's input, such as `memo`; `null` for speech, which no input names |
+| `purpose` | `model_input` for a recording converted for the model to read, `speech_output` for speech converted into the format the step delivers |
+| `source_format` | The original's format, such as `m4a`; `null` when it is unknown |
+| `target_label` | What it was converted into, such as `ogg-1ch-16000hz-16k`: the format, the channels, the sample rate and, for a lossy format, the bitrate |
+| `origin` | `kept` when the conversion was found already kept for the recording, and `made` when this step converted it |
+| `converter_name` | The backend that converted it, such as `ffmpeg`; `null` for a kept conversion, whose metadata does not name it |
+| `converter_version` | The `converter-version` the conversion is stamped with; `null` for a kept conversion held by a storage provider that keeps no metadata |
+| `duration_seconds` | The length of the converted sound, in seconds |
+| `conversion_seconds` | How long the conversion took; `null` for a kept conversion |
+
+As for a file conversion, the event is recorded only on a node the tracer started, and the graph builders draw nothing for it. A dry run converts nothing and writes none.
 
 #### Decisions at Decision Time
 

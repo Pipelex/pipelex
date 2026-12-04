@@ -28,6 +28,7 @@ from pipelex.cogt.doc_gen.layout_tree import (
     SectionBlock,
     TableBlock,
 )
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.choice_content import ChoiceContent
 from pipelex.core.stuffs.date_content import DateContent
 from pipelex.core.stuffs.document_content import DocumentContent
@@ -45,6 +46,7 @@ from pipelex.core.stuffs.time_content import TimeContent
 from pipelex.core.stuffs.yes_no_content import YesNoContent
 from pipelex.tools.tabular.csv_codec import flat_field_names
 from pipelex.tools.tabular.exceptions import CsvFlatnessError
+from pipelex.tools.uri.data_url import is_data_url
 
 # The tags after which the text of an HTML value starts a new paragraph when it is printed as text.
 _HTML_BLOCK_TAGS = frozenset(
@@ -218,6 +220,15 @@ def _paragraphs(text: str) -> ParagraphsBlock:
     return ParagraphsBlock(paragraphs=paragraphs)
 
 
+def _file_location(*, url: str, public_url: str | None, mime_type: str | None) -> str:
+    """Where a file input can be opened: its public URL, else its URL, unless that URL embeds the whole file's bytes."""
+    if public_url:
+        return public_url
+    if is_data_url(uri=url):
+        return f"embedded {mime_type or 'file'}"
+    return url
+
+
 def _blocks_for_value(*, value: Any, title: str, path: str, level: int) -> list[LayoutBlock]:
     """The blocks that show one value, which is either a whole input or a field inside one."""
     is_scalar, scalar = _scalar(value)
@@ -232,9 +243,13 @@ def _blocks_for_value(*, value: Any, title: str, path: str, level: int) -> list[
             return [SectionBlock(title=title, level=level, blocks=[ParagraphsBlock(paragraphs=html_to_paragraphs(value.require_inner_html()))])]
         case ImageContent():
             return [ImageBlock(url=value.url, caption=value.caption or title)]
-        case DocumentContent():
+        case DocumentContent() | AudioContent():
             label = value.title or value.filename or title
-            return [FieldGridBlock(fields=[LayoutField(label=label, value=value.public_url or value.url)])]
+            return [
+                FieldGridBlock(
+                    fields=[LayoutField(label=label, value=_file_location(url=value.url, public_url=value.public_url, mime_type=value.mime_type))]
+                )
+            ]
         case JSONContent():
             return _blocks_for_value(value=value.require_json_obj(), title=title, path=path, level=level)
         case ListContent():
@@ -304,7 +319,7 @@ def _blocks_for_named_values(*, named_values: list[tuple[str, str, Any]], path: 
 
 def _is_structure_input(content: StuffContent) -> bool:
     """Whether an input is a structure whose own fields can fill the document's top level."""
-    if isinstance(content, (ListContent, TextContent, HtmlContent, ImageContent, DocumentContent, JSONContent)):
+    if isinstance(content, (ListContent, TextContent, HtmlContent, ImageContent, DocumentContent, AudioContent, JSONContent)):
         return False
     is_scalar, _ = _scalar(content)
     return not is_scalar

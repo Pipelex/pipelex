@@ -61,6 +61,19 @@ output = "YesNo"
 prompt = "@invoice"
 question = "Is this invoice overdue?"
 """,
+        PipeType.PIPE_TRANSCRIBE: """type = "PipeTranscribe"
+description = "Transcribes the call about an invoice"
+inputs = { call = "Audio" }
+output = "Transcript"
+model = "$transcribe-speakers"
+""",
+        PipeType.PIPE_SPEECH_GEN: """type = "PipeSpeechGen"
+description = "Reads out the reminder of an invoice"
+inputs = { invoice = "Invoice" }
+output = "Audio"
+text = "Your invoice $invoice is due."
+model = "$speech-narration"
+""",
         PipeType.PIPE_BATCH: """type = "PipeBatch"
 description = "Totals each invoice"
 inputs = { invoices = "Invoice[]" }

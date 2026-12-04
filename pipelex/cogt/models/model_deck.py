@@ -22,6 +22,8 @@ from pipelex.cogt.exceptions import (
     ModelNotFoundError,
     ModelWaterfallError,
     SearchHandleNotFoundError,
+    SpeechGenHandleNotFoundError,
+    TranscriptionHandleNotFoundError,
 )
 from pipelex.cogt.extract.extract_setting import ExtractModelChoice, ExtractSetting
 from pipelex.cogt.img_gen.img_gen_job_components import Quality
@@ -48,6 +50,8 @@ from pipelex.cogt.models.model_reference import (
     write_model_handle,
 )
 from pipelex.cogt.search.search_setting import SearchModelChoice, SearchSetting
+from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenModelChoice, SpeechGenSetting
+from pipelex.cogt.transcription.transcription_setting import TranscriptionModelChoice, TranscriptionSetting
 from pipelex.system.configuration.config_model import ConfigModel
 from pipelex.system.exceptions import ConfigValidationError
 from pipelex.system.runtime import ProblemReaction
@@ -185,6 +189,29 @@ class JudgmentDeckBlueprint(ConfigModel):
     choice_default: JudgmentModelChoice | None = None
 
 
+class TranscriptionDeckBlueprint(ConfigModel):
+    """The transcription family's half of the deck.
+
+    ``choice_default`` is optional, as the judgment family's is, for the same reason: the open runtime ships the
+    family's preset names and serves no transcription model, so a default would name a model nothing serves. A
+    transcription names its own model, or a preset, until one is served.
+    """
+
+    aliases: dict[str, str] = Field(default_factory=dict)
+    waterfalls: dict[str, list[str]] = Field(default_factory=dict)
+    presets: dict[str, TranscriptionSetting] = Field(default_factory=dict)
+    choice_default: TranscriptionModelChoice | None = None
+
+
+class SpeechGenDeckBlueprint(ConfigModel):
+    """The speech generation family's half of the deck: optional ``choice_default``, as the transcription family's."""
+
+    aliases: dict[str, str] = Field(default_factory=dict)
+    waterfalls: dict[str, list[str]] = Field(default_factory=dict)
+    presets: dict[str, SpeechGenSetting] = Field(default_factory=dict)
+    choice_default: SpeechGenModelChoice | None = None
+
+
 class ModelDeckBlueprint(ConfigModel):
     llm: LLMDeckBlueprint
     extract: ExtractDeckBlueprint
@@ -197,6 +224,9 @@ class ModelDeckBlueprint(ConfigModel):
     # existed has no judgment file, only `pipelex update` installs one, and its absence means
     # exactly what the kit's own empty section means — no judgment model.
     judgment: JudgmentDeckBlueprint = Field(default_factory=JudgmentDeckBlueprint)
+    # Defaulted for the same reason as judgment: a deck installed before these families existed has no file for them.
+    transcription: TranscriptionDeckBlueprint = Field(default_factory=TranscriptionDeckBlueprint)
+    speech_gen: SpeechGenDeckBlueprint = Field(default_factory=SpeechGenDeckBlueprint)
 
 
 # How near a handle must be to a name the deck does not hold to be offered in its place, as difflib's similarity
@@ -259,6 +289,20 @@ class ModelDeck(ConfigModel):
     # Optional, unlike every other family's — see JudgmentDeckBlueprint for why.
     judgment_choice_default: JudgmentModelChoice | None = None
 
+    # Transcription-specific
+    transcription_aliases: dict[str, str] = Field(default_factory=dict)
+    transcription_waterfalls: dict[str, list[str]] = Field(default_factory=dict)
+    transcription_presets: dict[str, TranscriptionSetting] = Field(default_factory=dict)
+    # Optional, as judgment's is — see TranscriptionDeckBlueprint for why.
+    transcription_choice_default: TranscriptionModelChoice | None = None
+
+    # SpeechGen-specific
+    speech_gen_aliases: dict[str, str] = Field(default_factory=dict)
+    speech_gen_waterfalls: dict[str, list[str]] = Field(default_factory=dict)
+    speech_gen_presets: dict[str, SpeechGenSetting] = Field(default_factory=dict)
+    # Optional, as judgment's is — see TranscriptionDeckBlueprint for why.
+    speech_gen_choice_default: SpeechGenModelChoice | None = None
+
     def get_aliases_and_waterfalls_for_type(self, model_type: ModelType) -> tuple[dict[str, str], dict[str, list[str]]]:
         """Return the type-specific aliases and waterfalls dictionaries."""
         match model_type:
@@ -274,10 +318,16 @@ class ModelDeck(ConfigModel):
                 return self.doc_gen_aliases, self.doc_gen_waterfalls
             case ModelType.JUDGMENT:
                 return self.judgment_aliases, self.judgment_waterfalls
+            case ModelType.TRANSCRIPTION:
+                return self.transcription_aliases, self.transcription_waterfalls
+            case ModelType.SPEECH_GEN:
+                return self.speech_gen_aliases, self.speech_gen_waterfalls
 
     def get_presets_for_type(
         self, *, model_type: ModelType
-    ) -> Mapping[str, LLMSetting | ExtractSetting | ImgGenSetting | SearchSetting | DocGenSetting | JudgmentSetting]:
+    ) -> Mapping[
+        str, LLMSetting | ExtractSetting | ImgGenSetting | SearchSetting | DocGenSetting | JudgmentSetting | TranscriptionSetting | SpeechGenSetting
+    ]:
         """Return the type-specific presets dictionary."""
         match model_type:
             case ModelType.LLM:
@@ -292,6 +342,10 @@ class ModelDeck(ConfigModel):
                 return self.doc_gen_presets
             case ModelType.JUDGMENT:
                 return self.judgment_presets
+            case ModelType.TRANSCRIPTION:
+                return self.transcription_presets
+            case ModelType.SPEECH_GEN:
+                return self.speech_gen_presets
 
     def is_bare_handle_resolvable(self, *, name: str, model_type: ModelType) -> bool:
         """Whether a bare model name resolves for this model type, as a pipe's `model` field may name it.
@@ -467,6 +521,26 @@ class ModelDeck(ConfigModel):
             waterfalls=self.judgment_waterfalls,
         )
 
+    def _warn_if_ambiguous_transcription(self, name: str) -> None:
+        """Log a warning if a bare string handle matches presets/aliases/waterfalls."""
+        _warn_if_ambiguous_bare_handle(
+            name=name,
+            model_type=ModelType.TRANSCRIPTION,
+            presets=self.transcription_presets,
+            aliases=self.transcription_aliases,
+            waterfalls=self.transcription_waterfalls,
+        )
+
+    def _warn_if_ambiguous_speech_gen(self, name: str) -> None:
+        """Log a warning if a bare string handle matches presets/aliases/waterfalls."""
+        _warn_if_ambiguous_bare_handle(
+            name=name,
+            model_type=ModelType.SPEECH_GEN,
+            presets=self.speech_gen_presets,
+            aliases=self.speech_gen_aliases,
+            waterfalls=self.speech_gen_waterfalls,
+        )
+
     def _raise_handle_not_found_error(
         self,
         ref: ModelReference,
@@ -477,7 +551,9 @@ class ModelDeck(ConfigModel):
         | dict[str, ImgGenSetting]
         | dict[str, SearchSetting]
         | dict[str, DocGenSetting]
-        | dict[str, JudgmentSetting],
+        | dict[str, JudgmentSetting]
+        | dict[str, TranscriptionSetting]
+        | dict[str, SpeechGenSetting],
     ) -> NoReturn:
         """Raise ModelChoiceNotFoundError with migration hints if applicable."""
         msg = self.unresolved_handle_sentence(name=ref.name, model_type=model_type)
@@ -821,6 +897,104 @@ class ModelDeck(ConfigModel):
                     presets=self.judgment_presets,
                 )
 
+    def get_transcription_setting(self, transcription_choice: TranscriptionModelChoice) -> TranscriptionSetting:
+        if isinstance(transcription_choice, TranscriptionSetting):
+            return transcription_choice
+
+        ref = ensure_model_reference(transcription_choice)
+        match ref.kind:
+            case ModelReferenceKind.PRESET:
+                if preset := self.transcription_presets.get(ref.name):
+                    return preset
+                msg = f"Transcription preset '{ref.name}' was not found in the model deck"
+                raise ModelChoiceNotFoundError(
+                    message=msg,
+                    model_type=ModelType.TRANSCRIPTION,
+                    model_choice=ref.raw,
+                    reference_kind=ModelReferenceKind.PRESET,
+                    available_options=list(self.transcription_presets.keys()),
+                )
+            case ModelReferenceKind.ALIAS:
+                if alias_target := self.transcription_aliases.get(ref.name):
+                    return TranscriptionSetting(model=alias_target)
+                msg = f"Alias '{ref.name}' was not found in the model deck"
+                raise ModelChoiceNotFoundError(
+                    message=msg,
+                    model_type=ModelType.TRANSCRIPTION,
+                    model_choice=ref.raw,
+                    reference_kind=ModelReferenceKind.ALIAS,
+                    available_options=list(self.transcription_aliases.keys()),
+                )
+            case ModelReferenceKind.WATERFALL:
+                if ref.name in self.transcription_waterfalls:
+                    return TranscriptionSetting(model=f"{SIGIL_WATERFALL}{ref.name}")
+                msg = f"Waterfall '{ref.name}' was not found in the model deck"
+                raise ModelChoiceNotFoundError(
+                    message=msg,
+                    model_type=ModelType.TRANSCRIPTION,
+                    model_choice=ref.raw,
+                    reference_kind=ModelReferenceKind.WATERFALL,
+                    available_options=list(self.transcription_waterfalls.keys()),
+                )
+            case ModelReferenceKind.HANDLE:
+                self._warn_if_ambiguous_transcription(ref.name)
+                if self.is_bare_handle_resolvable(name=ref.name, model_type=ModelType.TRANSCRIPTION):
+                    return TranscriptionSetting(model=write_model_handle(name=ref.name))
+                self._raise_handle_not_found_error(
+                    ref=ref,
+                    model_type=ModelType.TRANSCRIPTION,
+                    presets=self.transcription_presets,
+                )
+
+    def get_speech_gen_setting(self, speech_gen_choice: SpeechGenModelChoice) -> SpeechGenSetting:
+        if isinstance(speech_gen_choice, SpeechGenSetting):
+            return speech_gen_choice
+
+        ref = ensure_model_reference(speech_gen_choice)
+        match ref.kind:
+            case ModelReferenceKind.PRESET:
+                if preset := self.speech_gen_presets.get(ref.name):
+                    return preset
+                msg = f"Speech generation preset '{ref.name}' was not found in the model deck"
+                raise ModelChoiceNotFoundError(
+                    message=msg,
+                    model_type=ModelType.SPEECH_GEN,
+                    model_choice=ref.raw,
+                    reference_kind=ModelReferenceKind.PRESET,
+                    available_options=list(self.speech_gen_presets.keys()),
+                )
+            case ModelReferenceKind.ALIAS:
+                if alias_target := self.speech_gen_aliases.get(ref.name):
+                    return SpeechGenSetting(model=alias_target)
+                msg = f"Alias '{ref.name}' was not found in the model deck"
+                raise ModelChoiceNotFoundError(
+                    message=msg,
+                    model_type=ModelType.SPEECH_GEN,
+                    model_choice=ref.raw,
+                    reference_kind=ModelReferenceKind.ALIAS,
+                    available_options=list(self.speech_gen_aliases.keys()),
+                )
+            case ModelReferenceKind.WATERFALL:
+                if ref.name in self.speech_gen_waterfalls:
+                    return SpeechGenSetting(model=f"{SIGIL_WATERFALL}{ref.name}")
+                msg = f"Waterfall '{ref.name}' was not found in the model deck"
+                raise ModelChoiceNotFoundError(
+                    message=msg,
+                    model_type=ModelType.SPEECH_GEN,
+                    model_choice=ref.raw,
+                    reference_kind=ModelReferenceKind.WATERFALL,
+                    available_options=list(self.speech_gen_waterfalls.keys()),
+                )
+            case ModelReferenceKind.HANDLE:
+                self._warn_if_ambiguous_speech_gen(ref.name)
+                if self.is_bare_handle_resolvable(name=ref.name, model_type=ModelType.SPEECH_GEN):
+                    return SpeechGenSetting(model=write_model_handle(name=ref.name))
+                self._raise_handle_not_found_error(
+                    ref=ref,
+                    model_type=ModelType.SPEECH_GEN,
+                    presets=self.speech_gen_presets,
+                )
+
     def get_img_gen_setting(self, img_gen_choice: ImgGenModelChoice) -> ImgGenSetting:
         if isinstance(img_gen_choice, ImgGenSetting):
             return img_gen_choice
@@ -986,6 +1160,38 @@ class ModelDeck(ConfigModel):
                 )
         return self
 
+    def validate_transcription_presets(self) -> Self:
+        for transcription_preset_id, transcription_setting in self.transcription_presets.items():
+            if not self.is_model_handle_defined(model_handle=transcription_setting.model, model_type=ModelType.TRANSCRIPTION):
+                msg = self._unresolved_preset_model_sentence(
+                    preset_label="Transcription",
+                    preset_id=transcription_preset_id,
+                    model_reference=transcription_setting.model,
+                    model_type=ModelType.TRANSCRIPTION,
+                )
+                raise TranscriptionHandleNotFoundError(
+                    message=msg,
+                    preset_id=transcription_preset_id,
+                    model_handle=transcription_setting.model,
+                )
+        return self
+
+    def validate_speech_gen_presets(self) -> Self:
+        for speech_gen_preset_id, speech_gen_setting in self.speech_gen_presets.items():
+            if not self.is_model_handle_defined(model_handle=speech_gen_setting.model, model_type=ModelType.SPEECH_GEN):
+                msg = self._unresolved_preset_model_sentence(
+                    preset_label="Speech generation",
+                    preset_id=speech_gen_preset_id,
+                    model_reference=speech_gen_setting.model,
+                    model_type=ModelType.SPEECH_GEN,
+                )
+                raise SpeechGenHandleNotFoundError(
+                    message=msg,
+                    preset_id=speech_gen_preset_id,
+                    model_handle=speech_gen_setting.model,
+                )
+        return self
+
     def validate_registered_models(self):
         self.validate_inference_models()
         try:
@@ -1083,6 +1289,38 @@ class ModelDeck(ConfigModel):
                     ) from exc
                 case ProblemReaction.LOG:
                     _warn_of_unresolvable_preset(model_type=ModelType.JUDGMENT, preset_id=exc.preset_id, model_handle=exc.model_handle, exc=exc)
+                case ProblemReaction.NONE:
+                    pass
+        try:
+            self.validate_transcription_presets()
+        except TranscriptionHandleNotFoundError as exc:
+            match self.model_deck_config.missing_presets_reaction:
+                case ProblemReaction.RAISE:
+                    msg = f"Failed to validate all Transcription presets: {exc}"
+                    raise ModelDeckPresetValidationError(
+                        message=msg,
+                        model_type=ModelType.TRANSCRIPTION,
+                        preset_id=exc.preset_id,
+                        model_handle=exc.model_handle,
+                    ) from exc
+                case ProblemReaction.LOG:
+                    _warn_of_unresolvable_preset(model_type=ModelType.TRANSCRIPTION, preset_id=exc.preset_id, model_handle=exc.model_handle, exc=exc)
+                case ProblemReaction.NONE:
+                    pass
+        try:
+            self.validate_speech_gen_presets()
+        except SpeechGenHandleNotFoundError as exc:
+            match self.model_deck_config.missing_presets_reaction:
+                case ProblemReaction.RAISE:
+                    msg = f"Failed to validate all Speech generation presets: {exc}"
+                    raise ModelDeckPresetValidationError(
+                        message=msg,
+                        model_type=ModelType.SPEECH_GEN,
+                        preset_id=exc.preset_id,
+                        model_handle=exc.model_handle,
+                    ) from exc
+                case ProblemReaction.LOG:
+                    _warn_of_unresolvable_preset(model_type=ModelType.SPEECH_GEN, preset_id=exc.preset_id, model_handle=exc.model_handle, exc=exc)
                 case ProblemReaction.NONE:
                     pass
 
@@ -1211,6 +1449,14 @@ class ModelDeck(ConfigModel):
             visited=frozenset(),
             is_quiet=False,
         )
+
+    def get_resolved_model_handle(self, *, model_handle: str, model_type: ModelType) -> str:
+        """The handle a model reference resolves to, written as a reference that parses back to it, whatever its spelling.
+
+        A setting pinned to it doubles as a distributed run's routing key, and every later lookup reads it again.
+        """
+        inference_model = self.get_required_inference_model(model_handle=model_handle, model_type=model_type)
+        return write_model_handle(name=inference_model.name)
 
     def peek_inference_model(self, *, model_handle: str, model_type: ModelType) -> InferenceModelSpec | None:
         """The model a run through `model_handle` would call now, or None when it would find none, looked up without side effects.
@@ -1362,9 +1608,19 @@ class ModelDeck(ConfigModel):
         named_references: set[str] = set(aliases.values())
         for fallback_list in waterfalls.values():
             named_references.update(fallback_list)
-        deck_settings: list[LLMSetting | ExtractSetting | ImgGenSetting | SearchSetting | DocGenSetting | JudgmentSetting]
+        deck_settings: list[
+            LLMSetting | ExtractSetting | ImgGenSetting | SearchSetting | DocGenSetting | JudgmentSetting | TranscriptionSetting | SpeechGenSetting
+        ]
         deck_choices: list[
-            LLMModelChoice | ExtractModelChoice | ImgGenModelChoice | SearchModelChoice | DocGenModelChoice | JudgmentModelChoice | None
+            LLMModelChoice
+            | ExtractModelChoice
+            | ImgGenModelChoice
+            | SearchModelChoice
+            | DocGenModelChoice
+            | JudgmentModelChoice
+            | TranscriptionModelChoice
+            | SpeechGenModelChoice
+            | None
         ]
         match model_type:
             case ModelType.LLM:
@@ -1390,9 +1646,18 @@ class ModelDeck(ConfigModel):
             case ModelType.JUDGMENT:
                 deck_settings = list(self.judgment_presets.values())
                 deck_choices = [self.judgment_choice_default]
+            case ModelType.TRANSCRIPTION:
+                deck_settings = list(self.transcription_presets.values())
+                deck_choices = [self.transcription_choice_default]
+            case ModelType.SPEECH_GEN:
+                deck_settings = list(self.speech_gen_presets.values())
+                deck_choices = [self.speech_gen_choice_default]
         named_references.update(deck_setting.model for deck_setting in deck_settings)
         for deck_choice in deck_choices:
-            if isinstance(deck_choice, (LLMSetting, ExtractSetting, ImgGenSetting, SearchSetting, DocGenSetting, JudgmentSetting)):
+            if isinstance(
+                deck_choice,
+                (LLMSetting, ExtractSetting, ImgGenSetting, SearchSetting, DocGenSetting, JudgmentSetting, TranscriptionSetting, SpeechGenSetting),
+            ):
                 named_references.add(deck_choice.model)
             elif isinstance(deck_choice, ModelReference):
                 match deck_choice.kind:

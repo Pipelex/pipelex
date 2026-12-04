@@ -24,6 +24,8 @@ class InferenceFamily(StrEnum):
     SEARCH = "search"
     DOC_GEN = "doc_gen"
     JUDGMENT = "judgment"
+    TRANSCRIPTION = "transcription"
+    SPEECH_GEN = "speech_gen"
 
 
 # The uniform inference-backend factory. A backend plugin registers one of these

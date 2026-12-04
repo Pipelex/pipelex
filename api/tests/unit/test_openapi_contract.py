@@ -257,7 +257,7 @@ class TestOpenApiErrorContract:
         field_schema = schemas["PipeInputFormDescriptor"]["properties"]["fields"]["items"]
         assert field_schema["discriminator"]["propertyName"] == "kind"
         kind_mapping = field_schema["discriminator"]["mapping"]
-        assert set(kind_mapping) == {"text", "prose", "date", "number", "boolean", "enum", "document", "image", "object", "list", "unknown"}
+        assert set(kind_mapping) == {"text", "prose", "date", "number", "boolean", "enum", "document", "image", "audio", "object", "list", "unknown"}
         member_refs = {option["$ref"] for option in field_schema["oneOf"]}
         assert set(kind_mapping.values()) == member_refs
 

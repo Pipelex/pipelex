@@ -1,0 +1,12 @@
+name = "operator_transcribe_harbour_call"
+description = "A transcript of a call to the harbour master, its speakers told apart"
+
+validity = "valid"
+tier = "inference"
+granularity = "focused"
+
+covers = [
+  "native.audio",
+  "native.transcript",
+  "operator.transcribe",
+]

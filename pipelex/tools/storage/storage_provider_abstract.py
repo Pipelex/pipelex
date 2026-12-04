@@ -72,6 +72,31 @@ class StorageProviderAbstract(ABC):
 
     storage_kind: ClassVar[StorageKind] = "plugin"
 
+    @property
+    def keeps_metadata(self) -> bool:
+        """Whether the provider keeps the metadata stored beside an object, which is what overriding `_load_metadata` says.
+
+        A caller that trusts an object at a derived key only when its metadata vouches for it reads this before it keys
+        anything that way: with a provider that keeps none, `load_metadata` answers None, which says nothing about what
+        made the object.
+        """
+        return type(self)._load_metadata is not StorageProviderAbstract._load_metadata  # ruff: ignore[private-member-access] - the override itself is the answer
+
+    @property
+    def creates_only_when_absent(self) -> bool:
+        """Whether `store_if_absent` creates an object only when its key is free, which is what overriding the hook it writes through says.
+
+        `store_if_absent` writes through `_store_if_absent_with_metadata`, whatever metadata it is handed: a provider
+        overriding that hook answers for itself, as the metadata-keeping ones are told to, and the default hands the
+        write on to `_store_if_absent`, whose own override then answers. The default of `_store_if_absent` looks the key
+        up, then stores, so two writers racing on one free key may both store, the last one winning: a caller whose
+        racing writers could write different bytes at one key reads this before relying on it.
+        """
+        provider_class = type(self)
+        if provider_class._store_if_absent_with_metadata is not StorageProviderAbstract._store_if_absent_with_metadata:  # ruff: ignore[private-member-access] - the override itself is the answer
+            return True
+        return provider_class._store_if_absent is not StorageProviderAbstract._store_if_absent  # ruff: ignore[private-member-access] - the override itself is the answer
+
     def _strip_scheme(self, uri: str) -> str:
         """Extract key from URI, raising error if invalid.
 

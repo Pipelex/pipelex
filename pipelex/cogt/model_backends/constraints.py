@@ -17,3 +17,15 @@ class ValuedConstraint(StrEnum):
     # The reasoning levels the provider accepts for the model, as words of the reasoning scale (none, minimal, low,
     # medium, high, xhigh, max): a level the effort maps to that the model does not accept is clamped to the nearest one
     REASONING_LEVELS = "reasoning_levels"
+    # The longest recording a transcription model takes, in seconds
+    MAX_AUDIO_DURATION_SECONDS = "max_audio_duration_seconds"
+    # The most entries a transcription model takes in a step's vocabulary: 0 for a model that takes no vocabulary
+    MAX_VOCABULARY_ENTRIES = "max_vocabulary_entries"
+    # The longest text a speech generation model speaks in one request, in characters (Unicode code points), estimated
+    # for a model whose own limit is a length of audio
+    MAX_CHARACTERS = "max_characters"
+    # The voices a speech generation model speaks in, by the keys a step names them with
+    VOICES = "voices"
+    # The format a recording is converted into when a transcription model cannot read the one it is given, one of
+    # `ogg`, `mp3`, `wav` and `flac` the model reads; Ogg Opus when the model reads it and names none
+    CONVERSION_TARGET = "conversion_target"

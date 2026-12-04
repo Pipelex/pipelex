@@ -82,6 +82,9 @@ class ConceptBlueprint(BaseModel):
                 | NativeConceptCode.TEXT
                 | NativeConceptCode.IMAGE
                 | NativeConceptCode.DOCUMENT
+                | NativeConceptCode.AUDIO
+                | NativeConceptCode.TRANSCRIPT
+                | NativeConceptCode.TRANSCRIPT_SEGMENT
                 | NativeConceptCode.HTML
                 | NativeConceptCode.TEXT_AND_IMAGES
                 | NativeConceptCode.YES_NO

@@ -141,7 +141,7 @@ def slot_content_key(*, node: InputFormItem) -> str | None:
             return DATE_CONTENT_KEY
         case FieldKind.ENUM:
             return TEXT_CONTENT_KEY
-        case FieldKind.IMAGE | FieldKind.DOCUMENT:
+        case FieldKind.IMAGE | FieldKind.DOCUMENT | FieldKind.AUDIO:
             return FILE_CONTENT_KEY
         case FieldKind.OBJECT | FieldKind.LIST | FieldKind.UNKNOWN:
             return None
@@ -176,7 +176,7 @@ def _leaf_placeholder(*, node: InputFormItem, name: str) -> Any:
             if node.choices:
                 return node.choices[0]
             return f"{name}_value"
-        case FieldKind.IMAGE | FieldKind.DOCUMENT:
+        case FieldKind.IMAGE | FieldKind.DOCUMENT | FieldKind.AUDIO:
             return f"{MOCK_URL_PREFIX}{FILE_CONTENT_KEY}"
         case FieldKind.OBJECT | FieldKind.LIST | FieldKind.UNKNOWN:
             msg = f"Not a leaf kind: {node.kind}"
@@ -191,7 +191,7 @@ def _item_repetitions(*, node: ListItem) -> int:
 def project_value(*, node: InputFormItem, name: str) -> Any:
     """The value one descriptor node takes inside a content dict.
 
-    A scalar-typed node is its bare placeholder; a concept-typed one (`image`, `document`, `object`)
+    A scalar-typed node is its bare placeholder; a concept-typed one (`image`, `document`, `audio`, `object`)
     is the content dict its concept carries, because that is what sits at the field in the payload.
 
     One case reads as a scalar and is not: a nested node that names a native concept holds that
@@ -206,7 +206,7 @@ def project_value(*, node: InputFormItem, name: str) -> Any:
             if content_key is not None:
                 return {content_key: _leaf_placeholder(node=node, name=content_key)}
             return _leaf_placeholder(node=node, name=name)
-        case FieldKind.IMAGE | FieldKind.DOCUMENT:
+        case FieldKind.IMAGE | FieldKind.DOCUMENT | FieldKind.AUDIO:
             return {FILE_CONTENT_KEY: _leaf_placeholder(node=node, name=FILE_CONTENT_KEY)}
         case FieldKind.OBJECT:
             return {field.name: project_value(node=field, name=field.name) for field in node.fields}
@@ -237,6 +237,7 @@ def _slot_content(*, node: InputFormItem, name: str) -> Any:
             | FieldKind.ENUM
             | FieldKind.IMAGE
             | FieldKind.DOCUMENT
+            | FieldKind.AUDIO
         ):
             return project_value(node=node, name=name)
 
@@ -287,6 +288,7 @@ def _compact_slot(*, field: InputFormField) -> Any:
             | FieldKind.ENUM
             | FieldKind.IMAGE
             | FieldKind.DOCUMENT
+            | FieldKind.AUDIO
         ):
             return _light_value(node=field, name=field.name)
 

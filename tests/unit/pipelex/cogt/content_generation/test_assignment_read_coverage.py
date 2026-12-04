@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from pipelex.cogt.content_generation import assignment_models
 from pipelex.cogt.content_generation.assignment_models import (
+    AudioConversionAssignment,
     DocumentConversionAssignment,
     ExtractAssignment,
     ImgGenAssignment,
@@ -28,8 +29,10 @@ from pipelex.cogt.content_generation.assignment_models import (
     RenderPageViewsAssignment,
     SearchAssignment,
     SearchObjectAssignment,
+    SpeechGenAssignment,
     TableReadAssignment,
     TemplatingAssignment,
+    TranscriptionAssignment,
 )
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.doc_gen.doc_gen_format import DocGenFormat, DocGenSource
@@ -46,9 +49,14 @@ from pipelex.cogt.judgment.judgment_models import JudgmentPrompt, YesNoQuestion
 from pipelex.cogt.judgment.judgment_setting import JudgmentSetting
 from pipelex.cogt.llm.llm_prompt import LLMPrompt
 from pipelex.cogt.llm.llm_setting import LLMSetting
+from pipelex.cogt.transcription.transcription_job import TranscriptionJobParams
+from pipelex.cogt.transcription.transcription_setting import TranscriptionSetting
 from pipelex.core.method_trees.tree_bundle import MethodFileRef
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.tools.audio_conversion.audio_converter_protocol import AudioTarget, AudioTargetFormat
+from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose
 from pipelex.tools.uri.uri_read_scope import UriReference
 
 URL_FIELD_NAME = re.compile(r"(^|_)(uri|url)$")
@@ -72,6 +80,11 @@ URL_FIELD_INVENTORY: dict[type[BaseModel], set[str]] = {
     SearchAssignment: set(),
     SearchObjectAssignment: set(),
     JudgmentAssignment: {"prompt.images.uri", "prompt.documents.uri"},
+    # The assignment clears the recording's public URL as it is built, so its sample below carries, and declares, the recording's own URL alone.
+    TranscriptionAssignment: {"audio.url", "audio.public_url"},
+    SpeechGenAssignment: set(),
+    # As for a transcription, the recording's public URL is never read: the leaf reads the recording's own URL.
+    AudioConversionAssignment: {"audio.url", "audio.public_url"},
 }
 
 
@@ -236,6 +249,28 @@ URL_BEARING_SAMPLES: dict[type[BaseModel], tuple[_DeclaresReads, set[str]]] = {
         ),
         {"pipelex-storage://s/before.png", "pipelex-storage://s/after.png", "pipelex-storage://s/claim.pdf"},
     ),
+    TranscriptionAssignment: (
+        TranscriptionAssignment(
+            job_metadata=_job_metadata(),
+            cogt_run_params=CogtRunParams(run_mode=PipeRunMode.DRY),
+            audio=AudioContent(url="pipelex-storage://s/meeting.m4a", public_url="https://example.com/signed/meeting.m4a"),
+            job_params=TranscriptionJobParams(),
+            transcription_setting=TranscriptionSetting(model="h"),
+        ),
+        {"pipelex-storage://s/meeting.m4a"},
+    ),
+    AudioConversionAssignment: (
+        AudioConversionAssignment(
+            job_metadata=_job_metadata(),
+            cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
+            audio=AudioContent(url="pipelex-storage://s/memo.m4a", public_url="https://example.com/signed/memo.m4a"),
+            source_format="m4a",
+            target=AudioTarget.for_transcription(target_format=AudioTargetFormat.OGG),
+            purpose=AudioConversionPurpose.MODEL_INPUT,
+            input_name="memo",
+        ),
+        {"pipelex-storage://s/memo.m4a"},
+    ),
 }
 
 
@@ -304,6 +339,21 @@ class TestAssignmentReadCoverage:
 
         assert uri_reference.uri == "pipelex-storage://s/expenses.xlsx"
         assert uri_reference.position == "the template the input 'workbook' supplies"
+
+    def test_a_transcription_never_carries_the_public_url_a_caller_chose(self) -> None:
+        """A public URL may name another file than the recording, and no read scope checks it, so no worker receives it."""
+        assignment = TranscriptionAssignment(
+            job_metadata=_job_metadata(),
+            cogt_run_params=CogtRunParams(run_mode=PipeRunMode.DRY),
+            audio=AudioContent(url="https://example.com/meeting.m4a", public_url="pipelex-storage://another-scope/secret.m4a"),
+            job_params=TranscriptionJobParams(),
+            transcription_setting=TranscriptionSetting(model="h"),
+        )
+
+        assert assignment.audio.public_url is None
+        assert assignment.audio.url == "https://example.com/meeting.m4a"
+        crossed = assignment.model_dump() | {"audio": {"url": "https://example.com/meeting.m4a", "public_url": "file:///etc/passwd"}}
+        assert TranscriptionAssignment.model_validate(crossed).audio.public_url is None
 
     def test_the_extract_input_declares_an_image_too(self) -> None:
         referenced_uris = ExtractInput(image_uri="pipelex-storage://s/scan.png").referenced_uris()

@@ -31,6 +31,8 @@ class ModelCheckCategory(StrEnum):
     IMG_GEN = "img_gen"
     SEARCH = "search"
     JUDGMENT = "judgment"
+    TRANSCRIPTION = "transcription"
+    SPEECH_GEN = "speech_gen"
     DOC_GEN = "doc_gen"
 
     @property
@@ -47,6 +49,10 @@ class ModelCheckCategory(StrEnum):
                 return ModelType.SEARCH
             case ModelCheckCategory.JUDGMENT:
                 return ModelType.JUDGMENT
+            case ModelCheckCategory.TRANSCRIPTION:
+                return ModelType.TRANSCRIPTION
+            case ModelCheckCategory.SPEECH_GEN:
+                return ModelType.SPEECH_GEN
             case ModelCheckCategory.DOC_GEN:
                 return ModelType.DOC_GEN
 

@@ -2,8 +2,8 @@
 openapi: 3.1.0
 info:
   title: Pipelex API
-  summary: The source-available Pipelex runner — implements MTHDS Protocol v2.0.1.
-  description: 'This server implements the [MTHDS Protocol](https://mthds.ai) v2.0.1 (`POST /execute`, `POST /start`, `POST
+  summary: The source-available Pipelex runner — implements MTHDS Protocol v2.1.0.
+  description: 'This server implements the [MTHDS Protocol](https://mthds.ai) v2.1.0 (`POST /execute`, `POST /start`, `POST
     /validate`, `GET /models`, `GET /version` — marked `x-mthds-protocol: true`) plus the Pipelex API extensions: resolve
     and codegen (`/resolve`, `/codegen`), the pipe I/O route (`/pipe-io`), the model reference check (`/models/check`), editor
     tooling (`/lint`, `/format`), and the storage transport that reads back what a run stores (`/resolve-storage-url/bulk`
@@ -14,7 +14,7 @@ info:
   license:
     name: Elastic License 2.0
     identifier: Elastic-2.0
-  version: 0.125.2
+  version: 0.126.0
 paths:
   /health:
     get:
@@ -1787,9 +1787,11 @@ paths:
           anyOf:
           - type: string
           - type: 'null'
-          description: 'Filter by model category: llm, extract, img_gen, search, judgment. Single value (protocol arity).'
+          description: 'Filter by model category: llm, extract, img_gen, search, judgment, transcription, speech_gen. Single
+            value (protocol arity).'
           title: Type
-        description: 'Filter by model category: llm, extract, img_gen, search, judgment. Single value (protocol arity).'
+        description: 'Filter by model category: llm, extract, img_gen, search, judgment, transcription, speech_gen. Single
+          value (protocol arity).'
       responses:
         '200':
           description: Successful Response
@@ -1880,11 +1882,11 @@ paths:
           anyOf:
           - type: string
           - type: 'null'
-          description: 'The category to check in: llm, extract, img_gen, search, judgment or doc_gen. When absent, the check
-            is made in every one of them. Single value.'
+          description: 'The category to check in: llm, extract, img_gen, search, judgment, transcription, speech_gen or doc_gen.
+            When absent, the check is made in every one of them. Single value.'
           title: Type
-        description: 'The category to check in: llm, extract, img_gen, search, judgment or doc_gen. When absent, the check
-          is made in every one of them. Single value.'
+        description: 'The category to check in: llm, extract, img_gen, search, judgment, transcription, speech_gen or doc_gen.
+          When absent, the check is made in every one of them. Single value.'
       responses:
         '200':
           description: Successful Response
@@ -2351,6 +2353,153 @@ components:
       - portrait_1_4
       - portrait_1_8
       title: AspectRatio
+    AudioField:
+      properties:
+        title:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Title
+        concept_ref:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Concept Ref
+        refines:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Refines
+        description:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Description
+        required:
+          type: boolean
+          title: Required
+        presence:
+          anyOf:
+          - $ref: '#/components/schemas/PresenceMarker'
+          - type: 'null'
+        gating:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Gating
+        default_value:
+          title: Default Value
+        examples:
+          anyOf:
+          - items:
+              anyOf:
+              - type: string
+              - type: integer
+              - type: number
+            type: array
+            minItems: 1
+          - type: 'null'
+          title: Examples
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
+        kind:
+          type: string
+          const: audio
+          title: Kind
+          default: audio
+        name:
+          type: string
+          title: Name
+      additionalProperties: false
+      type: object
+      required:
+      - required
+      - name
+      title: AudioField
+      description: '`audio` at a named position.'
+    AudioItem:
+      properties:
+        title:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Title
+        concept_ref:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Concept Ref
+        refines:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Refines
+        description:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Description
+        required:
+          type: boolean
+          title: Required
+        presence:
+          anyOf:
+          - $ref: '#/components/schemas/PresenceMarker'
+          - type: 'null'
+        gating:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Gating
+        default_value:
+          title: Default Value
+        examples:
+          anyOf:
+          - items:
+              anyOf:
+              - type: string
+              - type: integer
+              - type: number
+            type: array
+            minItems: 1
+          - type: 'null'
+          title: Examples
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
+        kind:
+          type: string
+          const: audio
+          title: Kind
+          default: audio
+      additionalProperties: false
+      type: object
+      required:
+      - required
+      title: AudioItem
+      description: '`audio` — an audio recording supplied as a file or a URL, which a renderer may play.
+
+
+        `native.Audio`, or a concept refining it, since MTHDS standard `10.0.0`. Like `document` and
+
+        `image`, it carries no accept-list and no upload affordance. A `Transcript` or a
+
+        `TranscriptSegment` is not an `audio` node: both are `object` nodes whose fields come from the
+
+        pinned definitions.'
     Background:
       type: string
       enum:
@@ -5041,6 +5190,7 @@ components:
           - $ref: '#/components/schemas/EnumItem'
           - $ref: '#/components/schemas/DocumentItem'
           - $ref: '#/components/schemas/ImageItem'
+          - $ref: '#/components/schemas/AudioItem'
           - $ref: '#/components/schemas/ObjectItem'
           - $ref: '#/components/schemas/ListItem'
           - $ref: '#/components/schemas/UnknownItem'
@@ -5048,6 +5198,7 @@ components:
           discriminator:
             propertyName: kind
             mapping:
+              audio: '#/components/schemas/AudioItem'
               boolean: '#/components/schemas/BooleanItem'
               date: '#/components/schemas/DateItem'
               document: '#/components/schemas/DocumentItem'
@@ -5146,6 +5297,7 @@ components:
           - $ref: '#/components/schemas/EnumItem'
           - $ref: '#/components/schemas/DocumentItem'
           - $ref: '#/components/schemas/ImageItem'
+          - $ref: '#/components/schemas/AudioItem'
           - $ref: '#/components/schemas/ObjectItem'
           - $ref: '#/components/schemas/ListItem'
           - $ref: '#/components/schemas/UnknownItem'
@@ -5153,6 +5305,7 @@ components:
           discriminator:
             propertyName: kind
             mapping:
+              audio: '#/components/schemas/AudioItem'
               boolean: '#/components/schemas/BooleanItem'
               date: '#/components/schemas/DateItem'
               document: '#/components/schemas/DocumentItem'
@@ -5553,6 +5706,8 @@ components:
       - img_gen
       - search
       - judgment
+      - transcription
+      - speech_gen
       title: ModelCategory
       description: 'The protocol''s model categories: what a deck entry''s `type` reports and the `GET /models?type=` filter
         accepts.
@@ -5566,9 +5721,13 @@ components:
 
         `img_gen` (`ImgGenSetting`, `PipeImgGen`), `search` (`SearchSetting`,
 
-        `PipeSearch`) and `judgment` (`JudgmentSetting`, `PipeJudge`). A settings
+        `PipeSearch`), `judgment` (`JudgmentSetting`, `PipeJudge`), and, since
 
-        family the standard adds brings a category in the next protocol minor.'
+        protocol `2.1.0`, `transcription` (`TranscriptionSetting`, `PipeTranscribe`)
+
+        and `speech_gen` (`SpeechGenSetting`, `PipeSpeechGen`). A settings family the
+
+        standard adds brings a category in the next protocol minor.'
     ModelCheckCategory:
       type: string
       enum:
@@ -5577,6 +5736,8 @@ components:
       - img_gen
       - search
       - judgment
+      - transcription
+      - speech_gen
       - doc_gen
       title: ModelCheckCategory
       description: 'The categories the model reference check covers, in the order every list it returns follows.
@@ -6338,12 +6499,14 @@ components:
             - $ref: '#/components/schemas/EnumField'
             - $ref: '#/components/schemas/DocumentField'
             - $ref: '#/components/schemas/ImageField'
+            - $ref: '#/components/schemas/AudioField'
             - $ref: '#/components/schemas/ObjectField'
             - $ref: '#/components/schemas/ListField'
             - $ref: '#/components/schemas/UnknownField'
             discriminator:
               propertyName: kind
               mapping:
+                audio: '#/components/schemas/AudioField'
                 boolean: '#/components/schemas/BooleanField'
                 date: '#/components/schemas/DateField'
                 document: '#/components/schemas/DocumentField'
@@ -6440,12 +6603,14 @@ components:
             - $ref: '#/components/schemas/EnumField'
             - $ref: '#/components/schemas/DocumentField'
             - $ref: '#/components/schemas/ImageField'
+            - $ref: '#/components/schemas/AudioField'
             - $ref: '#/components/schemas/ObjectField'
             - $ref: '#/components/schemas/ListField'
             - $ref: '#/components/schemas/UnknownField'
             discriminator:
               propertyName: kind
               mapping:
+                audio: '#/components/schemas/AudioField'
                 boolean: '#/components/schemas/BooleanField'
                 date: '#/components/schemas/DateField'
                 document: '#/components/schemas/DocumentField'
@@ -7451,12 +7616,14 @@ components:
             - $ref: '#/components/schemas/EnumField'
             - $ref: '#/components/schemas/DocumentField'
             - $ref: '#/components/schemas/ImageField'
+            - $ref: '#/components/schemas/AudioField'
             - $ref: '#/components/schemas/ObjectField'
             - $ref: '#/components/schemas/ListField'
             - $ref: '#/components/schemas/UnknownField'
             discriminator:
               propertyName: kind
               mapping:
+                audio: '#/components/schemas/AudioField'
                 boolean: '#/components/schemas/BooleanField'
                 date: '#/components/schemas/DateField'
                 document: '#/components/schemas/DocumentField'
@@ -7748,6 +7915,7 @@ components:
           - $ref: '#/components/schemas/EnumField'
           - $ref: '#/components/schemas/DocumentField'
           - $ref: '#/components/schemas/ImageField'
+          - $ref: '#/components/schemas/AudioField'
           - $ref: '#/components/schemas/ObjectField'
           - $ref: '#/components/schemas/ListField'
           - $ref: '#/components/schemas/UnknownField'
@@ -7755,6 +7923,7 @@ components:
           discriminator:
             propertyName: kind
             mapping:
+              audio: '#/components/schemas/AudioField'
               boolean: '#/components/schemas/BooleanField'
               date: '#/components/schemas/DateField'
               document: '#/components/schemas/DocumentField'
@@ -8095,6 +8264,90 @@ components:
         that an in-progress pipeline can be validated (dry-run mocks the declared output)
 
         before all its pipes are implemented.'
+    PipeSpeechGenBlueprint:
+      properties:
+        source:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Source
+        pipe_category:
+          type: string
+          const: PipeOperator
+          title: Pipe Category
+          default: PipeOperator
+        type:
+          type: string
+          const: PipeSpeechGen
+          title: Type
+          default: PipeSpeechGen
+        description:
+          type: string
+          title: Description
+        inputs:
+          anyOf:
+          - additionalProperties:
+              anyOf:
+              - type: string
+              - $ref: '#/components/schemas/InputSlotBlueprint'
+            type: object
+          - type: 'null'
+          title: Inputs
+        output:
+          type: string
+          title: Output
+        activity:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Activity
+        output_filename:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Output Filename
+        text:
+          type: string
+          minLength: 1
+          title: Text
+        model:
+          anyOf:
+          - $ref: '#/components/schemas/SpeechGenSetting'
+          - type: string
+          - $ref: '#/components/schemas/ModelReference'
+          - type: 'null'
+          title: Model
+        voice:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+          title: Voice
+        speed:
+          anyOf:
+          - type: number
+            maximum: 2.0
+            minimum: 0.5
+          - type: 'null'
+          title: Speed
+        output_format:
+          anyOf:
+          - $ref: '#/components/schemas/SpeechOutputFormat'
+          - type: 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - description
+      - output
+      - text
+      title: PipeSpeechGenBlueprint
+      description: 'Turns a text into spoken audio with a speech generation model (MTHDS `mthds-format.md`, "Operator: PipeSpeechGen").
+
+
+        `text` is a template over the pipe''s inputs, rendered as plain text with no tags and spoken as rendered. `voice`
+        and
+
+        `speed` override the ones the model reference sets, and `output_format` asks for a file format.'
     PipeStructureBlueprint:
       properties:
         source:
@@ -8164,6 +8417,90 @@ components:
       - description
       - output
       title: PipeStructureBlueprint
+    PipeTranscribeBlueprint:
+      properties:
+        source:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Source
+        pipe_category:
+          type: string
+          const: PipeOperator
+          title: Pipe Category
+          default: PipeOperator
+        type:
+          type: string
+          const: PipeTranscribe
+          title: Type
+          default: PipeTranscribe
+        description:
+          type: string
+          title: Description
+        inputs:
+          additionalProperties:
+            anyOf:
+            - type: string
+            - $ref: '#/components/schemas/InputSlotBlueprint'
+          type: object
+          maxProperties: 1
+          minProperties: 1
+          title: Inputs
+        output:
+          type: string
+          title: Output
+        activity:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Activity
+        output_filename:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Output Filename
+        model:
+          anyOf:
+          - $ref: '#/components/schemas/TranscriptionSetting'
+          - type: string
+          - $ref: '#/components/schemas/ModelReference'
+          - type: 'null'
+          title: Model
+        language:
+          anyOf:
+          - type: string
+            minLength: 1
+            pattern: ^(?:(?:[A-Za-z]{2,3}(?:-[A-Za-z]{3}){0,3}|[A-Za-z]{4}|[A-Za-z]{5,8})(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?(?:-(?:[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*(?:-[0-9A-WY-Za-wy-z](?:-[A-Za-z0-9]{2,8})+)*(?:-[xX](?:-[A-Za-z0-9]{1,8})+)?|[xX](?:-[A-Za-z0-9]{1,8})+|(?:[Ee][Nn]-[Gg][Bb]-[Oo][Ee][Dd]|[Ii]-[Aa][Mm][Ii]|[Ii]-[Bb][Nn][Nn]|[Ii]-[Dd][Ee][Ff][Aa][Uu][Ll][Tt]|[Ii]-[Ee][Nn][Oo][Cc][Hh][Ii][Aa][Nn]|[Ii]-[Hh][Aa][Kk]|[Ii]-[Kk][Ll][Ii][Nn][Gg][Oo][Nn]|[Ii]-[Ll][Uu][Xx]|[Ii]-[Mm][Ii][Nn][Gg][Oo]|[Ii]-[Nn][Aa][Vv][Aa][Jj][Oo]|[Ii]-[Pp][Ww][Nn]|[Ii]-[Tt][Aa][Oo]|[Ii]-[Tt][Aa][Yy]|[Ii]-[Tt][Ss][Uu]|[Ss][Gg][Nn]-[Bb][Ee]-[Ff][Rr]|[Ss][Gg][Nn]-[Bb][Ee]-[Nn][Ll]|[Ss][Gg][Nn]-[Cc][Hh]-[Dd][Ee]|[Aa][Rr][Tt]-[Ll][Oo][Jj][Bb][Aa][Nn]|[Cc][Ee][Ll]-[Gg][Aa][Uu][Ll][Ii][Ss][Hh]|[Nn][Oo]-[Bb][Oo][Kk]|[Nn][Oo]-[Nn][Yy][Nn]|[Zz][Hh]-[Gg][Uu][Oo][Yy][Uu]|[Zz][Hh]-[Hh][Aa][Kk][Kk][Aa]|[Zz][Hh]-[Mm][Ii][Nn]|[Zz][Hh]-[Mm][Ii][Nn]-[Nn][Aa][Nn]|[Zz][Hh]-[Xx][Ii][Aa][Nn][Gg]))$
+          - type: 'null'
+          title: Language
+        vocabulary:
+          anyOf:
+          - items:
+              type: string
+              minLength: 1
+            type: array
+            minItems: 1
+          - type: 'null'
+          title: Vocabulary
+        speakers:
+          type: boolean
+          title: Speakers
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - description
+      - inputs
+      - output
+      title: PipeTranscribeBlueprint
+      description: 'Turns a recording into text with a transcription model (MTHDS `mthds-format.md`, "Operator: PipeTranscribe").
+
+
+        The pipe reads exactly one `Audio` and produces a `Transcript`, which keeps the segments, the speakers and the
+
+        times the model gives, or a `Text`, which keeps the words alone. `language`, `vocabulary` and `speakers` are what
+
+        the step asks of the transcript; `vocabulary` is written in the method and is not a template.'
     PipeType:
       type: string
       enum:
@@ -8176,6 +8513,8 @@ components:
       - PipeStructure
       - PipeDocGen
       - PipeJudge
+      - PipeTranscribe
+      - PipeSpeechGen
       - PipeBatch
       - PipeCondition
       - PipeParallel
@@ -8336,6 +8675,8 @@ components:
               - $ref: '#/components/schemas/PipeExtractBlueprint'
               - $ref: '#/components/schemas/PipeSearchBlueprint'
               - $ref: '#/components/schemas/PipeJudgeBlueprint'
+              - $ref: '#/components/schemas/PipeTranscribeBlueprint'
+              - $ref: '#/components/schemas/PipeSpeechGenBlueprint'
               - $ref: '#/components/schemas/PipeStructureBlueprint'
               - $ref: '#/components/schemas/PipeDocGenBlueprint'
               - $ref: '#/components/schemas/PipeBatchBlueprint'
@@ -8359,7 +8700,9 @@ components:
                   PipeSearch: '#/components/schemas/PipeSearchBlueprint'
                   PipeSequence: '#/components/schemas/PipeSequenceBlueprint'
                   PipeSignature: '#/components/schemas/PipeSignatureBlueprint'
+                  PipeSpeechGen: '#/components/schemas/PipeSpeechGenBlueprint'
                   PipeStructure: '#/components/schemas/PipeStructureBlueprint'
+                  PipeTranscribe: '#/components/schemas/PipeTranscribeBlueprint'
             type: object
           - type: 'null'
           title: Pipe
@@ -9657,6 +10000,49 @@ components:
       - fail
       - continue
       title: SpecialOutcome
+    SpeechGenSetting:
+      properties:
+        model:
+          type: string
+          title: Model
+        voice:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+          title: Voice
+        speed:
+          anyOf:
+          - type: number
+            maximum: 2.0
+            minimum: 0.5
+          - type: 'null'
+          title: Speed
+        description:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Description
+      additionalProperties: false
+      type: object
+      required:
+      - model
+      title: SpeechGenSetting
+      description: 'The MTHDS standard''s `SpeechGenSetting`: a speech generation model, with the voice and the pace it speaks
+        at.
+
+
+        A preset combines a model, a voice and its settings. A `voice` or a `speed` the step sets overrides the one the
+
+        setting carries, which the operator decides before it builds the job.'
+    SpeechOutputFormat:
+      type: string
+      enum:
+      - mp3
+      - wav
+      - ogg_opus
+      title: SpeechOutputFormat
+      description: The audio file formats the MTHDS standard lets a `PipeSpeechGen` ask for, its `output_format` values.
     StepKind:
       type: string
       enum:
@@ -10112,6 +10498,27 @@ components:
       title: Tone
       description: 'How a choice option or a condition''s outcome reads to a person. Never a colour: each consumer maps it
         to its own palette.'
+    TranscriptionSetting:
+      properties:
+        model:
+          type: string
+          title: Model
+        description:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Description
+      additionalProperties: false
+      type: object
+      required:
+      - model
+      title: TranscriptionSetting
+      description: 'The MTHDS standard''s `TranscriptionSetting`: a transcription model, and nothing to tune.
+
+
+        What a transcription asks for, its language, its vocabulary and whether it tells speakers apart, is the step''s,
+
+        never the model setting''s, so a preset names a model and describes it.'
     TreeFileRead:
       properties:
         tree_path:

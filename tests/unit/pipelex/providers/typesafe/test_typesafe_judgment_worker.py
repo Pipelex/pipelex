@@ -236,7 +236,7 @@ class TestTypesafeJudgmentWorker:
         assert refusal.user_action.kind == UserActionKind.CHANGE_INPUT
         size = heavy_path.stat().st_size
         assert refusal.to_problem(view=ProblemView.CALLER).detail == (
-            f"The input 'photo' reaches {size}, past the limit of {TYPESAFE_IMAGE_MAX_BYTES}."
+            f"The input 'photo' reaches {size} bytes, past the limit of {TYPESAFE_IMAGE_MAX_BYTES} bytes."
         )
         client.system_one.assert_not_called()
 

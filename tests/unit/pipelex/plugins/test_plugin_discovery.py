@@ -222,7 +222,15 @@ class TestPluginDiscovery:
         with pytest.raises(PluginApiVersionMismatchError) as exc_info:
             _build_registrar_with(mocker=mocker, plugins=[v13_plugin])
         assert "written_against_v13" in str(exc_info.value)
-        assert PLUGIN_API_VERSION == 14
+        assert PLUGIN_API_VERSION > 13
+
+    def test_a_plugin_written_before_the_audio_leaves_were_reached_is_refused(self, mocker: MockerFixture) -> None:
+        """Plugin API v14 content generators could inherit `make_transcript` and `make_speech_audio` refusing at the first audio step."""
+        v14_plugin = _InferencePlugin(name="written_against_v14", sdk="v14_sdk", targets_api=14)
+        with pytest.raises(PluginApiVersionMismatchError) as exc_info:
+            _build_registrar_with(mocker=mocker, plugins=[v14_plugin])
+        assert "written_against_v14" in str(exc_info.value)
+        assert PLUGIN_API_VERSION == 15
 
     def test_duplicate_inference_backend_names_both(self, mocker: MockerFixture) -> None:
         with pytest.raises(DuplicateInferenceBackendError) as exc_info:

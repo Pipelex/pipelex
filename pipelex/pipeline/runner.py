@@ -106,6 +106,10 @@ def _protocol_category_of(*, listing_category: ModelCategory) -> MthdsModelCateg
             return MthdsModelCategory.SEARCH
         case ModelCategory.JUDGMENT:
             return MthdsModelCategory.JUDGMENT
+        case ModelCategory.TRANSCRIPTION:
+            return MthdsModelCategory.TRANSCRIPTION
+        case ModelCategory.SPEECH_GEN:
+            return MthdsModelCategory.SPEECH_GEN
 
 
 def _listing_category_of(*, protocol_category: MthdsModelCategory) -> ModelCategory:
@@ -132,6 +136,10 @@ def _listing_category_of(*, protocol_category: MthdsModelCategory) -> ModelCateg
             return ModelCategory.SEARCH
         case MthdsModelCategory.JUDGMENT:
             return ModelCategory.JUDGMENT
+        case MthdsModelCategory.TRANSCRIPTION:
+            return ModelCategory.TRANSCRIPTION
+        case MthdsModelCategory.SPEECH_GEN:
+            return ModelCategory.SPEECH_GEN
 
 
 class PipelexVersionInfo(VersionInfo):
@@ -687,7 +695,9 @@ class PipelexMTHDSProtocol(MTHDSProtocol["PipeOutput"]):
             PipelexModelDeck with the flat model list and the category-keyed
             aliases and routing waterfalls.
         """
-        categories = [_listing_category_of(protocol_category=category)] if category is not None else None
+        categories: list[ModelCategory] | None = None
+        if category is not None:
+            categories = [_listing_category_of(protocol_category=category)]
         deck_raw = list_models(categories=categories)
         models: list[MthdsModelInfo] = []
         presets_by_category: dict[str, list[dict[str, Any]]] = deck_raw["presets"]

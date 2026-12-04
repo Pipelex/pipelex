@@ -17,6 +17,8 @@ from tests.unit.pipelex.pipe_machinery.cases import InputNameRefusalCases
 
 _PIPE_TABLES = InputNameRefusalCases.PIPE_TABLES
 _SIGNATURE_ID = "PipeSignature"
+# The one pipe kind reading exactly one input, whose dotted key replaces that input rather than joining it.
+_SINGLE_INPUT_TABLE_ID = "PipeTranscribe"
 
 
 def _bundle(*, pipe_table: str, added_input: str | None = None) -> str:
@@ -24,6 +26,18 @@ def _bundle(*, pipe_table: str, added_input: str | None = None) -> str:
     if added_input is not None:
         pipe_table = pipe_table.replace("inputs = { ", f"inputs = {{ {added_input}, ", 1)
     return InputNameRefusalCases.BUNDLE_HEADER + pipe_table
+
+
+def _bundle_with_a_dotted_input(*, table_id: str) -> str:
+    """The table's bundle with the dotted key `invoice.total` among its inputs.
+
+    A PipeTranscribe reads exactly one input, so a second entry would be a fault of its own: there the dotted key
+    takes the place of its one input, which keeps the name the only fault.
+    """
+    pipe_table = _pipe_table(table_id)
+    if table_id == _SINGLE_INPUT_TABLE_ID:
+        return _bundle(pipe_table=pipe_table.replace('inputs = { call = "Audio" }', 'inputs = { "invoice.total" = "Number" }', 1))
+    return _bundle(pipe_table=pipe_table, added_input='"invoice.total" = "Number"')
 
 
 def _parse_errors(mthds_content: str) -> list[PipelexBundleBlueprintValidationErrorData]:
@@ -62,7 +76,7 @@ class TestInputNameRefusal:
     @pytest.mark.parametrize("table_id", _ALL_TABLE_IDS)
     def test_a_dotted_input_key_is_refused_on_every_pipe_kind(self, table_id: str) -> None:
         """A dotted key is refused by the one shared check, whichever operator, controller or signature declares it."""
-        error = _the_one_error(_bundle(pipe_table=_pipe_table(table_id), added_input='"invoice.total" = "Number"'))
+        error = _the_one_error(_bundle_with_a_dotted_input(table_id=table_id))
 
         assert error.error_type == PipeValidationErrorType.INVALID_INPUT_NAME
         assert error.pipe_code == "the_pipe"

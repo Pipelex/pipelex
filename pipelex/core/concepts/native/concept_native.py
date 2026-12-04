@@ -4,6 +4,7 @@ from pipelex.core.concepts.native.exceptions import NativeConceptDefinitionError
 from pipelex.core.concepts.validation import is_concept_ref_or_code_valid
 from pipelex.core.domains.domain import SpecialDomain
 from pipelex.core.qualified_ref import QualifiedRef
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.choice_content import ChoiceContent
 from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.date_content import DateContent
@@ -20,6 +21,7 @@ from pipelex.core.stuffs.search_result_content import SearchResultContent
 from pipelex.core.stuffs.text_and_images_content import TextAndImagesContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.core.stuffs.time_content import TimeContent
+from pipelex.core.stuffs.transcript_content import TranscriptContent, TranscriptSegmentContent
 from pipelex.core.stuffs.yes_no_content import YesNoContent
 from pipelex.language.intent_hints import HintSiteValueKind
 
@@ -30,6 +32,9 @@ class NativeConceptCode(StrEnum):
     MARKDOWN = "Markdown"
     IMAGE = "Image"
     DOCUMENT = "Document"
+    AUDIO = "Audio"
+    TRANSCRIPT = "Transcript"
+    TRANSCRIPT_SEGMENT = "TranscriptSegment"
     HTML = "Html"
     TEXT_AND_IMAGES = "TextAndImages"
     NUMBER = "Number"
@@ -60,6 +65,9 @@ class NativeConceptCode(StrEnum):
                 | NativeConceptCode.MARKDOWN
                 | NativeConceptCode.IMAGE
                 | NativeConceptCode.DOCUMENT
+                | NativeConceptCode.AUDIO
+                | NativeConceptCode.TRANSCRIPT
+                | NativeConceptCode.TRANSCRIPT_SEGMENT
                 | NativeConceptCode.HTML
                 | NativeConceptCode.TEXT_AND_IMAGES
                 | NativeConceptCode.NUMBER
@@ -80,9 +88,10 @@ class NativeConceptCode(StrEnum):
         """What a value of this native is, for intent-hint applicability and the contract facts' value classes.
 
         `Text` and `Markdown` (which refines it) are text-valued, `Number` number-valued, `Date` date-valued and `Time`
-        time-valued, the standard's value classes. `Image` is image-valued and `Document` document-valued, which only the
-        intent words `photo`, `screenshot` and `scan` and a file-valued output care about. Every other native is a
-        structured site holding no plain value, the verdict natives `YesNo`, `Choice` and `Rating` included.
+        time-valued, the standard's value classes. `Image` is image-valued, `Document` document-valued and `Audio`
+        audio-valued, which only the intent words `photo`, `screenshot` and `scan` and a file-valued output care about.
+        Every other native is a structured site holding no plain value, the verdict natives `YesNo`, `Choice` and
+        `Rating` and the `Transcript` and its `TranscriptSegment` included.
         """
         match self:
             case NativeConceptCode.TEXT | NativeConceptCode.MARKDOWN:
@@ -97,8 +106,12 @@ class NativeConceptCode(StrEnum):
                 return HintSiteValueKind.IMAGE_VALUED
             case NativeConceptCode.DOCUMENT:
                 return HintSiteValueKind.DOCUMENT_VALUED
+            case NativeConceptCode.AUDIO:
+                return HintSiteValueKind.AUDIO_VALUED
             case (
                 NativeConceptCode.DYNAMIC
+                | NativeConceptCode.TRANSCRIPT
+                | NativeConceptCode.TRANSCRIPT_SEGMENT
                 | NativeConceptCode.HTML
                 | NativeConceptCode.TEXT_AND_IMAGES
                 | NativeConceptCode.YES_NO
@@ -126,6 +139,9 @@ class NativeConceptCode(StrEnum):
                 | NativeConceptCode.TIME
                 | NativeConceptCode.IMAGE
                 | NativeConceptCode.DOCUMENT
+                | NativeConceptCode.AUDIO
+                | NativeConceptCode.TRANSCRIPT
+                | NativeConceptCode.TRANSCRIPT_SEGMENT
                 | NativeConceptCode.DYNAMIC
                 | NativeConceptCode.HTML
                 | NativeConceptCode.TEXT_AND_IMAGES
@@ -154,6 +170,9 @@ class NativeConceptCode(StrEnum):
                 | NativeConceptCode.TEXT
                 | NativeConceptCode.IMAGE
                 | NativeConceptCode.DOCUMENT
+                | NativeConceptCode.AUDIO
+                | NativeConceptCode.TRANSCRIPT
+                | NativeConceptCode.TRANSCRIPT_SEGMENT
                 | NativeConceptCode.HTML
                 | NativeConceptCode.TEXT_AND_IMAGES
                 | NativeConceptCode.NUMBER
@@ -187,6 +206,9 @@ class NativeConceptCode(StrEnum):
                 | NativeConceptCode.TEXT
                 | NativeConceptCode.IMAGE
                 | NativeConceptCode.DOCUMENT
+                | NativeConceptCode.AUDIO
+                | NativeConceptCode.TRANSCRIPT
+                | NativeConceptCode.TRANSCRIPT_SEGMENT
                 | NativeConceptCode.HTML
                 | NativeConceptCode.TEXT_AND_IMAGES
                 | NativeConceptCode.NUMBER
@@ -205,16 +227,18 @@ class NativeConceptCode(StrEnum):
 
     @property
     def is_file(self) -> bool:
-        """Whether a value of this native is a file, given by its url: `Image` and `Document`.
+        """Whether a value of this native is a file, given by its url: `Image`, `Document` and `Audio`.
 
         A concept that is or refines one of these takes `{"url": ...}` as the file itself, whatever the url's suffix,
         so a `.csv` or `.xlsx` url there is never a table of rows (`ConceptProviderAbstract.is_file_concept`).
         """
         match self:
-            case NativeConceptCode.IMAGE | NativeConceptCode.DOCUMENT:
+            case NativeConceptCode.IMAGE | NativeConceptCode.DOCUMENT | NativeConceptCode.AUDIO:
                 return True
             case (
                 NativeConceptCode.DYNAMIC
+                | NativeConceptCode.TRANSCRIPT
+                | NativeConceptCode.TRANSCRIPT_SEGMENT
                 | NativeConceptCode.TEXT
                 | NativeConceptCode.MARKDOWN
                 | NativeConceptCode.HTML
@@ -259,6 +283,12 @@ class NativeConceptCode(StrEnum):
                 return ImageContent
             case NativeConceptCode.DOCUMENT:
                 return DocumentContent
+            case NativeConceptCode.AUDIO:
+                return AudioContent
+            case NativeConceptCode.TRANSCRIPT:
+                return TranscriptContent
+            case NativeConceptCode.TRANSCRIPT_SEGMENT:
+                return TranscriptSegmentContent
             case NativeConceptCode.HTML:
                 return HtmlContent
             case NativeConceptCode.TEXT_AND_IMAGES:
@@ -331,6 +361,9 @@ class NativeConceptCode(StrEnum):
                 NativeConceptCode.DYNAMIC
                 | NativeConceptCode.IMAGE
                 | NativeConceptCode.DOCUMENT
+                | NativeConceptCode.AUDIO
+                | NativeConceptCode.TRANSCRIPT
+                | NativeConceptCode.TRANSCRIPT_SEGMENT
                 | NativeConceptCode.HTML
                 | NativeConceptCode.TEXT_AND_IMAGES
                 | NativeConceptCode.NUMBER
@@ -370,6 +403,9 @@ class NativeConceptCode(StrEnum):
                 | NativeConceptCode.MARKDOWN
                 | NativeConceptCode.IMAGE
                 | NativeConceptCode.DOCUMENT
+                | NativeConceptCode.AUDIO
+                | NativeConceptCode.TRANSCRIPT
+                | NativeConceptCode.TRANSCRIPT_SEGMENT
                 | NativeConceptCode.HTML
                 | NativeConceptCode.TEXT_AND_IMAGES
                 | NativeConceptCode.NUMBER
@@ -398,6 +434,9 @@ class NativeConceptCode(StrEnum):
                 | NativeConceptCode.MARKDOWN
                 | NativeConceptCode.IMAGE
                 | NativeConceptCode.DOCUMENT
+                | NativeConceptCode.AUDIO
+                | NativeConceptCode.TRANSCRIPT
+                | NativeConceptCode.TRANSCRIPT_SEGMENT
                 | NativeConceptCode.HTML
                 | NativeConceptCode.TEXT_AND_IMAGES
                 | NativeConceptCode.NUMBER
@@ -470,5 +509,5 @@ class NativeConceptCode(StrEnum):
 
 
 def is_file_valued_native(*, native_ref: str) -> bool:
-    """Whether a native concept ref (`Image`, `native.Document`) names a file-valued concept: an Image or a Document."""
+    """Whether a native concept ref (`Image`, `native.Document`) names a file-valued concept: an Image, a Document or an Audio."""
     return NativeConceptCode(QualifiedRef.parse(native_ref).local_code).site_value_kind.is_file_valued

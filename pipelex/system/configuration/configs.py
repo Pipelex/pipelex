@@ -13,6 +13,7 @@ from pipelex.system.configuration.config_model import ConfigModel
 from pipelex.system.configuration.config_root import ConfigRoot
 from pipelex.system.configuration.pipe_func_config import PipeFuncConfig
 from pipelex.system.error_tracking.error_tracking_config import ErrorTrackingConfig
+from pipelex.tools.audio_conversion.audio_conversion_config import AudioConversionConfig
 from pipelex.tools.aws.aws_config import AwsConfig
 from pipelex.tools.document_conversion.document_conversion_config import DocumentConversionConfig
 from pipelex.tools.log.log_config import LogConfig
@@ -243,7 +244,7 @@ class RuntimeConfig(ConfigModel):
 
     The machinery present at execution time whatever is loaded, per
     ``docs/contribute/hub-layering.md``: storage, secrets, logging, cloud credentials,
-    error tracking, reporting, tracing, observation, outbound network posture, document conversion, spreadsheet reading limits,
+    error tracking, reporting, tracing, observation, outbound network posture, document and audio conversion, spreadsheet reading limits,
     and the plugin system's own denylist.
     """
 
@@ -251,6 +252,7 @@ class RuntimeConfig(ConfigModel):
     network: NetworkConfig
     secrets: SecretsProviderConfig
     document_conversion: DocumentConversionConfig
+    audio_conversion: AudioConversionConfig
     table_reading: TableReadingConfig
     log: LogConfig
     error_tracking: ErrorTrackingConfig

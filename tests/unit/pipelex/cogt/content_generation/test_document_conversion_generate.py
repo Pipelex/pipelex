@@ -41,6 +41,7 @@ from pipelex.tools.misc.file_fetch_utils import fetch_file_and_content_type_from
 from pipelex.tools.pdf.exceptions import PdfDocumentUnreadableError
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.uri import uri_bytes
+from pipelex.tools.uri.exceptions import UriContentTooLargeError
 from tests.unit.pipelex.tools.misc.served_response import served_response
 
 _MODULE = "pipelex.cogt.content_generation.document_conversion_generate"
@@ -285,7 +286,7 @@ class TestDocumentConversionGenerate:
         assert converter.calls == []
         wire = exc_info.value.to_problem(view=ProblemView.CALLER).to_wire()
         assert wire.get("code") == CoreCode.INPUT_TOO_LARGE
-        assert wire.get("params") == {"input": "report", "limit": 1000, "size": len(DOCX_BYTES)}, wire
+        assert wire.get("params") == {"input": "report", "limit": 1000, "size": len(DOCX_BYTES), "unit": "bytes"}, wire
 
     @pytest.mark.parametrize(
         ("max_source_bytes", "max_fetch_bytes", "expected_limit", "expected_setting"),
@@ -318,12 +319,40 @@ class TestDocumentConversionGenerate:
         assert f"past the {expected_limit} bytes" in error.message
         wire = error.to_problem(view=ProblemView.CALLER).to_wire()
         assert wire.get("code") == CoreCode.INPUT_TOO_LARGE
-        assert wire.get("params") == {"input": "report", "limit": expected_limit, "size": len(DOCX_BYTES)}, wire
+        assert wire.get("params") == {"input": "report", "limit": expected_limit, "size": len(DOCX_BYTES), "unit": "bytes"}, wire
         # The advice a local CLI prints names the setting whose limit applied.
         advice = error.advised_action()
         assert advice is not None
         assert expected_setting in advice.detail
         assert expected_setting.rsplit(maxsplit=1)[-1] in error.message
+
+    @pytest.mark.parametrize("is_local_file", [False, True], ids=["data-url", "local-path"])
+    async def test_a_data_url_or_a_local_file_past_the_size_limit_is_refused_before_it_is_read(
+        self, mocker: MockerFixture, tmp_path: Path, is_local_file: bool
+    ):
+        converter = _StubConverter()
+        _wire(mocker=mocker, converter=converter, max_source_bytes=1000)
+        source_uri = f"data:application/octet-stream;base64,{base64.b64encode(DOCX_BYTES).decode()}"
+        if is_local_file:
+            local_file = tmp_path / "report.docx"
+            local_file.write_bytes(DOCX_BYTES)
+            source_uri = str(local_file)
+        read_spy = mocker.spy(uri_bytes, "load_binary_async")
+
+        with pytest.raises(DocumentTooLargeToConvertError) as exc_info:
+            await readable_pdf_of_document(conversion_assignment=_assignment(source_uri=source_uri))
+
+        error = exc_info.value
+        assert converter.calls == []
+        read_spy.assert_not_called()
+        assert isinstance(error.__cause__, UriContentTooLargeError)
+        assert (error.limit_kind, error.limit, error.size) == (ConversionLimitKind.BYTES, 1000, len(DOCX_BYTES))
+        wire = error.to_problem(view=ProblemView.CALLER).to_wire()
+        assert wire.get("code") == CoreCode.INPUT_TOO_LARGE
+        assert wire.get("params") == {"input": "report", "limit": 1000, "size": len(DOCX_BYTES), "unit": "bytes"}, wire
+        advice = error.advised_action()
+        assert advice is not None
+        assert "[runtime.document_conversion] max_source_bytes" in advice.detail
 
     async def test_a_compressed_url_past_the_raw_bound_is_refused_in_compressed_bytes(self, mocker: MockerFixture):
         converter = _StubConverter()
@@ -344,7 +373,7 @@ class TestDocumentConversionGenerate:
         assert error.limit == raw_bound_of(limit=1000)
         assert "compressed" in error.message
         wire = error.to_problem(view=ProblemView.CALLER).to_wire()
-        assert wire.get("params") == {"input": "report", "limit": raw_bound_of(limit=1000), "size": len(endless_header)}, wire
+        assert wire.get("params") == {"input": "report", "limit": raw_bound_of(limit=1000), "size": len(endless_header), "unit": "bytes"}, wire
 
     async def test_a_conversion_failure_keeps_its_code_and_names_the_input(self, mocker: MockerFixture):
         converter = _StubConverter(error=DocumentUnreadableByConverterError("The converter could not read the file.", format_key="docx"))

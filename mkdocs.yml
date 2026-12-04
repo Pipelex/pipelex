@@ -664,6 +664,8 @@ plugins:
         - building-methods/pipes/pipe-operators/PipeImgGen.md: "PipeImgGen"
         - building-methods/pipes/pipe-operators/PipeSearch.md: "PipeSearch"
         - building-methods/pipes/pipe-operators/PipeJudge.md: "PipeJudge"
+        - building-methods/pipes/pipe-operators/PipeTranscribe.md: "PipeTranscribe"
+        - building-methods/pipes/pipe-operators/PipeSpeechGen.md: "PipeSpeechGen"
         - building-methods/pipes/pipe-operators/PipeCompose.md: "PipeCompose"
         - building-methods/pipes/pipe-operators/PipeDocGen.md: "PipeDocGen"
         - building-methods/pipes/pipe-operators/PipeFunc.md: "PipeFunc"
@@ -855,6 +857,7 @@ nav:
         - LLM Integration: features/llm-integration.md
         - Document Extraction: features/document-extraction.md
         - Office File Conversion: features/office-file-conversion.md
+        - Audio Conversion: features/audio-conversion.md
         - Image Generation: features/image-generation.md
         - Web Search: features/web-search.md
         - Judgment: features/judgment.md
@@ -906,6 +909,8 @@ nav:
           - PipeImgGen: building-methods/pipes/pipe-operators/PipeImgGen.md
           - PipeSearch: building-methods/pipes/pipe-operators/PipeSearch.md
           - PipeJudge: building-methods/pipes/pipe-operators/PipeJudge.md
+          - PipeTranscribe: building-methods/pipes/pipe-operators/PipeTranscribe.md
+          - PipeSpeechGen: building-methods/pipes/pipe-operators/PipeSpeechGen.md
           - PipeCompose: building-methods/pipes/pipe-operators/PipeCompose.md
           - PipeDocGen: building-methods/pipes/pipe-operators/PipeDocGen.md
           - PipeFunc: building-methods/pipes/pipe-operators/PipeFunc.md
@@ -972,6 +977,7 @@ nav:
         - LLM Providers & Models: configuration/config-technical/inference-backend-config.md
         - Library: configuration/config-technical/library-config.md
         - Document Conversion: configuration/config-technical/document-conversion-config.md
+        - Audio Conversion: configuration/config-technical/audio-conversion-config.md
         - Network: configuration/config-technical/network-config.md
   - Advanced:
     - Advanced Customizations:

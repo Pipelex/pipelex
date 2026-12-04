@@ -1,0 +1,13 @@
+domain      = "harbour_calls"
+description = "Transcribing the calls the harbour master takes"
+main_pipe   = "transcribe_call"
+
+[pipe.transcribe_call]
+type        = "PipeTranscribe"
+description = "Transcribes a call, telling the harbour master and the caller apart"
+inputs      = { call = "Audio" }
+output      = "Transcript"
+model       = "$transcribe-speakers"
+language    = "fr"
+vocabulary  = ["Saint-Malo", "capitainerie"]
+speakers    = true

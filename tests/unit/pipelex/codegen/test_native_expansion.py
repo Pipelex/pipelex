@@ -1,11 +1,30 @@
 import pytest
+from annotated_types import Ge
+from pydantic import BaseModel
 
 from pipelex.codegen.native_expansion import materialize_native_concept, reflect_native_structure
+from pipelex.core.concepts.concept_blueprint import ConceptStructureBlueprintType
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
+from pipelex.core.concepts.contract_fact_blueprint import ContractFactsBlueprint
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 
 STRUCTURELESS_BY_DESIGN = {NativeConceptCode.DYNAMIC, NativeConceptCode.ANYTHING, NativeConceptCode.COMPOSITE}
+
+# The contract facts a pinned field may carry, such as `minimum = 0` on a duration. Reflection does not read them back from
+# the class's validators, since some classes bound fields the standard does not pin (a rating's scale): the probe compares
+# the shapes without them, and `test_pinned_minimum_is_enforced_by_runtime_content_class` checks the class enforces them.
+_CONTRACT_FACT_FIELDS = dict.fromkeys(ContractFactsBlueprint.model_fields)
+
+
+def _without_contract_facts(structure: dict[str, ConceptStructureBlueprintType]) -> dict[str, ConceptStructureBlueprintType]:
+    stripped: dict[str, ConceptStructureBlueprintType] = {}
+    for field_name, field_blueprint in structure.items():
+        if isinstance(field_blueprint, ConceptStructureBlueprint):
+            stripped[field_name] = field_blueprint.model_copy(update=_CONTRACT_FACT_FIELDS)
+        else:
+            stripped[field_name] = field_blueprint
+    return stripped
 
 
 class TestNativeExpansion:
@@ -26,7 +45,23 @@ class TestNativeExpansion:
             assert reflected is None
         else:
             assert pinned.structure is not None, f"{native_code} must carry a pinned structure"
-            assert reflected == pinned.structure, f"{native_code}: runtime content class drifted from its pinned blueprint"
+            assert isinstance(pinned.structure, dict)
+            assert reflected == _without_contract_facts(pinned.structure), f"{native_code}: runtime content class drifted from its pinned blueprint"
+
+    @pytest.mark.parametrize("native_code", list(NativeConceptCode))
+    def test_pinned_minimum_is_enforced_by_runtime_content_class(self, native_code: NativeConceptCode):
+        """Every `minimum` the standard pins on a native's number field is a bound the runtime class enforces."""
+        pinned = materialize_native_concept(native_code)
+        if not isinstance(pinned.structure, dict):
+            return
+        structure_class = native_code.structure_class
+        assert structure_class is not None
+        assert issubclass(structure_class, BaseModel)
+        for field_name, field_blueprint in pinned.structure.items():
+            if not isinstance(field_blueprint, ConceptStructureBlueprint) or field_blueprint.minimum is None:
+                continue
+            field_metadata = structure_class.model_fields[field_name].metadata
+            assert Ge(ge=field_blueprint.minimum) in field_metadata, f"{native_code}.{field_name} does not enforce its pinned minimum"
 
     @pytest.mark.parametrize("native_code", list(NativeConceptCode))
     def test_pinned_description_matches_concept_factory(self, native_code: NativeConceptCode):

@@ -1,6 +1,6 @@
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing_extensions import override
 
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
@@ -18,8 +18,16 @@ from pipelex.cogt.llm.llm_job_components import LLMJobParams
 from pipelex.cogt.llm.llm_prompt import LLMPrompt
 from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.cogt.search.search_setting import SearchSetting
+from pipelex.cogt.speech_gen.speech_gen_job import SpeechGenJobParams
+from pipelex.cogt.speech_gen.speech_gen_models import SpeechOutputFormat
+from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenSetting
+from pipelex.cogt.transcription.transcription_job import TranscriptionJobParams
+from pipelex.cogt.transcription.transcription_setting import TranscriptionSetting
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.stored_value_content import generation_schema
 from pipelex.system.job_metadata import JobMetadata
+from pipelex.tools.audio_conversion.audio_converter_protocol import AudioTarget
+from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.tabular.table_selector import TableSelector
 from pipelex.tools.templating.templating_style import TemplatingStyle
@@ -194,6 +202,28 @@ class DocumentConversionAssignment(BaseModel):
         return [UriReference(uri=self.source_uri, position="the document to convert to PDF")]
 
 
+class AudioConversionAssignment(BaseModel):
+    """Serializable unit for the recording a step reads or delivers in place of the one it has: converted, or measured.
+
+    ``source_format`` is the recording's format key as the step established it, None when unknown; ``target`` what it
+    is converted into, or None when the step only needs its length measured; ``purpose`` whether the conversion feeds
+    a model, kept beside its source and reused, or is the speech a step delivers, stored as its output; ``input_name``
+    the recording's input, which a refusal names.
+    """
+
+    job_metadata: JobMetadata
+    cogt_run_params: CogtRunParams
+    audio: AudioContent
+    source_format: str | None = None
+    target: AudioTarget | None = None
+    purpose: AudioConversionPurpose = Field(strict=False)
+    input_name: str | None = None
+
+    def referenced_uris(self) -> list[UriReference]:
+        """The URL the leaf reads for this assignment: the recording it converts or measures."""
+        return [UriReference(uri=self.audio.url, position="the recording to convert", input_name=self.input_name)]
+
+
 class TableReadAssignment(BaseModel):
     """Serializable unit for reading one table of a spreadsheet `Document` into records, a `PipeStructure` step's read.
 
@@ -334,3 +364,72 @@ class JudgmentAssignment(BaseModel):
             if isinstance(document, PromptDocumentUri)
         )
         return uri_references
+
+
+class TranscriptionAssignment(BaseModel):
+    """Serializable unit for a single transcription leaf call.
+
+    Carries everything the framework-agnostic ``transcription_generate`` core needs to rebuild the
+    ``TranscriptionJob`` on the other side of a distributed boundary: the recording, by its URL, what the step asks of
+    the transcript, and the fully resolved ``transcription_setting`` (its ``model`` is the resolved provider handle,
+    also the routing key). A transcript is a plain native model, so it crosses a boundary as it is.
+    """
+
+    job_metadata: JobMetadata
+    cogt_run_params: CogtRunParams
+    audio: AudioContent
+    job_params: TranscriptionJobParams
+    transcription_setting: TranscriptionSetting
+    # The input the recording is, which a refusal to read it names, when the caller knows it.
+    audio_input_name: str | None = None
+
+    @field_validator("audio", mode="after")
+    @classmethod
+    def _carry_the_recording_by_its_own_url(cls, audio: AudioContent) -> AudioContent:
+        """The recording travels without its public URL, so a worker can only read it by the URL its leaf authorizes.
+
+        A caller may choose an `Audio`'s public URL, which the input normalizer keeps on an http(s) input and on every input
+        when relocation is off, so it may name another file than the recording. It is not authorized either: a local storage
+        provider signs it as a ``file://`` URI, which a run with a read scope would refuse though it names the run's own
+        recording. A worker reads the recording by its URL, as a prompt's image is read, and never needs the public link.
+        """
+        if audio.public_url is None:
+            return audio
+        return audio.model_copy(update={"public_url": None})
+
+    @property
+    def transcription_handle(self) -> str:
+        return self.transcription_setting.model
+
+    def referenced_uris(self) -> list[UriReference]:
+        """The URL the leaf reads for this assignment: the recording's own, the only URL the assignment carries."""
+        return [UriReference(uri=self.audio.url, position="the recording to transcribe", input_name=self.audio_input_name)]
+
+
+class SpeechGenAssignment(BaseModel):
+    """Serializable unit for a single speech generation leaf call.
+
+    Carries the rendered text, exactly as the model is given it, how it is spoken, and the fully resolved
+    ``speech_gen_setting`` (its ``model`` is the resolved provider handle, also the routing key). The leaf stores the
+    audio and returns an ``Audio`` that points at it, so the audio's bytes never cross a distributed boundary.
+    """
+
+    job_metadata: JobMetadata
+    cogt_run_params: CogtRunParams
+    text: str = Field(min_length=1)
+    job_params: SpeechGenJobParams
+    speech_gen_setting: SpeechGenSetting
+    # The format the step delivers the speech in when it converts its model's speech, None when it converts none (no
+    # converter, a dry run, no format asked). The leaf reads it against the format the model actually wrote, since a
+    # model may not write the one it was asked for: speech the step will convert is a derived object, kept under the
+    # run's storage scope beside the conversions rather than among the run's generated files, which hold what a step
+    # delivers (`is_speech_delivered_as_written`).
+    delivered_format: SpeechOutputFormat | None = Field(default=None, strict=False)
+
+    @property
+    def speech_gen_handle(self) -> str:
+        return self.speech_gen_setting.model
+
+    def referenced_uris(self) -> list[UriReference]:
+        """The URLs the leaf reads for this assignment: none, since it speaks a text and reads no file."""
+        return []

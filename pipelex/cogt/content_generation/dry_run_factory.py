@@ -1,8 +1,10 @@
 import base64
+import io
 import random
 import string
 import types
 import typing
+import wave
 from collections.abc import Callable
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Union, cast, get_args, get_origin
@@ -15,6 +17,7 @@ from pydantic.fields import FieldInfo
 from pipelex.cogt.content_generation.contract_fact_mocks import mock_provider
 from pipelex.config import get_config
 from pipelex.core.concepts.contract_fact_projection import contract_facts_of
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.html_content import HtmlContent
 from pipelex.core.stuffs.image_content import ImageContent
@@ -22,6 +25,7 @@ from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.markdown_content import MarkdownContent
 from pipelex.core.stuffs.stored_value_content import STORED_VALUE_REFERENCE_FIELDS, StoredValueContent
 from pipelex.core.stuffs.text_content import TextContent
+from pipelex.core.stuffs.transcript_content import TranscriptContent, TranscriptSegmentContent
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
 
 if TYPE_CHECKING:
@@ -43,6 +47,26 @@ _BLANK_PDF_BYTES = (
     b"startxref\n186\n%%EOF\n"
 )
 MOCK_DOCUMENT_DATA_URL = f"data:application/pdf;base64,{base64.b64encode(_BLANK_PDF_BYTES).decode()}"
+
+
+def _silent_wav_bytes(*, duration_seconds: float) -> bytes:
+    """A silent mono WAV recording of 16-bit samples at 8 kHz, which every audio reader opens."""
+    sample_rate = 8000
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(sample_rate)
+        wav_file.writeframes(b"\x00\x00" * int(sample_rate * duration_seconds))
+    return buffer.getvalue()
+
+
+# A tenth of a second of silence, the recording behind every mocked audio.
+MOCK_AUDIO_DURATION_SECONDS = 0.1
+MOCK_AUDIO_DATA_URL = f"data:audio/wav;base64,{base64.b64encode(_silent_wav_bytes(duration_seconds=MOCK_AUDIO_DURATION_SECONDS)).decode()}"
+
+# The words of a mocked transcript, one segment each, which concatenated give its whole text.
+_MOCK_TRANSCRIPT_SEGMENT_TEXTS: tuple[str, ...] = ("This is a mock transcript. ", "It was written by a dry run.")
 
 
 class MockFormat(StrEnum):
@@ -139,8 +163,97 @@ class DryRunFactory:
         return MOCK_DOCUMENT_DATA_URL
 
     @classmethod
+    def generate_mock_audio_url(cls) -> str:
+        """The data URL of a tenth of a second of silence, as a WAV recording."""
+        return MOCK_AUDIO_DATA_URL
+
+    @classmethod
+    def generate_mock_audio_duration(cls) -> float:
+        """The length of the recording every mocked audio carries."""
+        return MOCK_AUDIO_DURATION_SECONDS
+
+    @classmethod
+    def generate_mock_transcript_segments(cls, *, segment_class: type[BaseModel] | None) -> list[Any]:
+        """The segments of a mocked transcript: what one producer telling no speakers apart and reporting no times gives.
+
+        Each segment is an instance of the segment class the transcript's own `segments` field names, so the mock holds
+        segment objects however the transcript is built: validated, or assembled by `model_construct`, which validates
+        nothing and would leave a mapping as a mapping. A transcript class rebuilt from a JSON schema names its own
+        rebuilt copy of the segment class, and gets instances of that copy. Only a `segments` field naming no model
+        class, which no transcript class has, gets plain mappings.
+        """
+        if segment_class is None:
+            return [{"text": segment_text} for segment_text in _MOCK_TRANSCRIPT_SEGMENT_TEXTS]
+        return [segment_class(text=segment_text) for segment_text in _MOCK_TRANSCRIPT_SEGMENT_TEXTS]
+
+    @staticmethod
+    def _segment_class_of(*, transcript_class: type[BaseModel]) -> type[BaseModel] | None:
+        """The model class a transcript class's `segments` field holds a list of, or None when it names no model class."""
+        segments_annotation = transcript_class.model_fields["segments"].annotation
+        for item_annotation in get_args(segments_annotation):
+            if isinstance(item_annotation, type) and issubclass(item_annotation, BaseModel):
+                return item_annotation
+        return None
+
+    @staticmethod
+    def _transcript_text_from_segments(  # kw-only: ignore -- polyfactory PostGenerated invokes it positionally
+        _field_name: str,
+        values: dict[str, Any],
+    ) -> str:
+        """PostGenerated callback giving a mocked transcript the text its segments rebuild, as a transcript must."""
+        segments: list[Any] = values.get("segments") or []
+        segment_texts: list[str] = []
+        for segment in segments:
+            if isinstance(segment, BaseModel):
+                segment_texts.append(str(getattr(segment, "text", "")))
+            elif isinstance(segment, dict):
+                segment_texts.append(str(cast("dict[str, Any]", segment).get("text", "")))
+        return "".join(segment_texts)
+
+    @staticmethod
+    def _segment_end_after_start(  # kw-only: ignore -- polyfactory PostGenerated invokes it positionally
+        _field_name: str,
+        values: dict[str, Any],
+    ) -> float | None:
+        """PostGenerated callback giving a mocked segment an end no earlier than its start, as a segment must."""
+        start_seconds = values.get("start_seconds")
+        if not isinstance(start_seconds, (int, float)):
+            return None
+        return float(start_seconds) + 1.0
+
+    @classmethod
+    def _transcript_providers(cls, *, object_class: type[BaseModel]) -> dict[str, Any]:
+        """Give a mocked transcript segments that rebuild its text, and a mocked segment times in order.
+
+        Left to polyfactory, a transcript's text and its segments' texts are unrelated random strings, and a segment's
+        two times are drawn apart, so the mock would break the rules a transcript holds (`TranscriptContent`). A copy
+        rebuilt from a JSON schema keeps no validator, and is matched by name as a file class is.
+        """
+        if cls._is_named_class(object_class=object_class, model_class=TranscriptContent, field_name="segments"):
+            return {
+                "segments": Use(cls.generate_mock_transcript_segments, segment_class=cls._segment_class_of(transcript_class=object_class)),
+                "text": PostGenerated(cls._transcript_text_from_segments),
+            }
+        if cls._is_named_class(object_class=object_class, model_class=TranscriptSegmentContent, field_name="text"):
+            return {"end_seconds": PostGenerated(cls._segment_end_after_start)}
+        return {}
+
+    @classmethod
+    def _is_named_class(cls, *, object_class: type[BaseModel], model_class: type[BaseModel], field_name: str) -> bool:
+        """Whether a class is the model class, a subclass of it, or a copy of it rebuilt from a JSON schema.
+
+        A worker that runs a dry model call out of process gets no class, only the output's JSON
+        schema, and rebuilds the classes from it: the nested class it builds is no subclass of the
+        real one, but it keeps the real one's name, which the schema carries as the definition's
+        title, and its fields, of which ``field_name`` is one the real class always has.
+        """
+        if issubclass(object_class, model_class):
+            return True
+        return object_class.__name__ == model_class.__name__ and field_name in object_class.model_fields
+
+    @classmethod
     def _file_url_providers(cls, *, object_class: type[BaseModel]) -> dict[str, Any]:
-        """Give a mocked image or document a URL that is neither a local path nor a storage key.
+        """Give a mocked image, document or audio a URL that is neither a local path nor a storage key.
 
         Left to polyfactory, a file's ``url`` is a random string, which ``resolve_uri`` takes for a
         local path. A run with a read scope refuses to read a local path, and it checks before the
@@ -148,10 +261,18 @@ class DryRunFactory:
         image inside a structure a dry model call returned. An https URL or a data URL is read by
         nobody's leave, so it is what a mock carries.
         """
-        if cls._is_file_class(object_class=object_class, file_class=ImageContent):
+        if cls._is_named_class(object_class=object_class, model_class=ImageContent, field_name="url"):
             return {"url": Use(cls.generate_mock_image_url)}
-        if cls._is_file_class(object_class=object_class, file_class=DocumentContent):
+        if cls._is_named_class(object_class=object_class, model_class=DocumentContent, field_name="url"):
             return {"url": Use(cls.generate_mock_document_url)}
+        if cls._is_named_class(object_class=object_class, model_class=AudioContent, field_name="url"):
+            # A mock is a recording, never generated speech: `source_text` marks speech a producer synthesized.
+            return {
+                "url": Use(cls.generate_mock_audio_url),
+                "mime_type": Use(cls._mock_audio_mime_type),
+                "duration_seconds": Use(cls.generate_mock_audio_duration),
+                "source_text": Use(cls._no_value),
+            }
         if cls._is_stored_value_class(object_class=object_class):
             # A text, HTML or JSON value is mocked inline: it holds its value or a URL, never both, and polyfactory
             # fills every optional field, so the reference's fields are pinned to None.
@@ -161,6 +282,10 @@ class DryRunFactory:
     @classmethod
     def _no_value(cls) -> None:
         return None
+
+    @classmethod
+    def _mock_audio_mime_type(cls) -> str:
+        return "audio/wav"
 
     @classmethod
     def _is_stored_value_class(cls, *, object_class: type[BaseModel]) -> bool:
@@ -194,19 +319,6 @@ class DryRunFactory:
     def _admits_none(cls, *, field_info: FieldInfo) -> bool:
         """Whether a field's annotation admits None, as `X | None` or `Optional[X]` does."""
         return type(None) in get_args(field_info.annotation)
-
-    @classmethod
-    def _is_file_class(cls, *, object_class: type[BaseModel], file_class: type[BaseModel]) -> bool:
-        """Whether a class is the file class, a subclass of it, or a copy of it rebuilt from a JSON schema.
-
-        A worker that runs a dry model call out of process gets no class, only the output's JSON
-        schema, and rebuilds the classes from it: the nested file class it builds is no subclass of
-        the real one, but it keeps the real one's name, which the schema carries as the definition's
-        title, and its ``url`` field.
-        """
-        if issubclass(object_class, file_class):
-            return True
-        return object_class.__name__ == file_class.__name__ and "url" in object_class.model_fields
 
     @classmethod
     def _get_examples_from_field(cls, field_info: FieldInfo) -> list[Any] | None:
@@ -422,6 +534,7 @@ class DryRunFactory:
             "__allow_none_optionals__": False,
         }
         class_attrs.update(cls._file_url_providers(object_class=nested_class))
+        class_attrs.update(cls._transcript_providers(object_class=nested_class))
         # Detect fields with examples and create providers
         fields_with_examples = cls._detect_examples_constraints(nested_class)  # type: ignore[arg-type]
         for field_name, examples in fields_with_examples.items():
@@ -534,6 +647,7 @@ class DryRunFactory:
             "__allow_none_optionals__": False,
         }
         class_attrs.update(cls._file_url_providers(object_class=object_class))
+        class_attrs.update(cls._transcript_providers(object_class=object_class))
 
         # Add snake_case providers
         for field_name in all_snake_case:

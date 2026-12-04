@@ -4,7 +4,7 @@ import json
 from typing import Any
 
 import pytest
-from mthds.protocol.problem.registry import CoreCode
+from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
 from pydantic import PrivateAttr
 from pytest_mock import MockerFixture
 from typing_extensions import override
@@ -200,7 +200,12 @@ class TestStoredValueLoading:
             await load_stored_value(content, read_scope=READ_SCOPE, position="a value", storage_provider=storage, input_name="pages")
 
         assert exc_info.value.error_code == CoreCode.INPUT_TOO_LARGE
-        assert exc_info.value.problem_params() == {"input": "pages", "limit": 16, "size": len(STORED_TEXT.encode("utf-8"))}
+        assert exc_info.value.problem_params() == {
+            "input": "pages",
+            "limit": 16,
+            "size": len(STORED_TEXT.encode("utf-8")),
+            "unit": InputTooLargeUnit.BYTES,
+        }
         load_spy.assert_not_called()
         assert not content.is_loaded
 

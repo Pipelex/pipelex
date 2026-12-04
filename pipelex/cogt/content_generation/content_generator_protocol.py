@@ -2,8 +2,15 @@ from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
 from typing import Any, ParamSpec, Protocol, TypeVar
 
-from pipelex.cogt.content_generation.assignment_models import JudgmentAssignment, SearchAssignment
+from pipelex.cogt.content_generation.assignment_models import (
+    AudioConversionAssignment,
+    JudgmentAssignment,
+    SearchAssignment,
+    SpeechGenAssignment,
+    TranscriptionAssignment,
+)
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
+from pipelex.cogt.content_generation.exceptions import AudioGeneratorMisconfiguredError
 from pipelex.cogt.doc_gen.doc_gen_setting import DocGenSetting
 from pipelex.cogt.doc_gen.document_composition import DocumentComposition
 from pipelex.cogt.extract.extract_input import ExtractInput
@@ -14,11 +21,15 @@ from pipelex.cogt.judgment.judgment_models import JudgmentOutcome
 from pipelex.cogt.llm.llm_generation import LLMObjectGeneration, LLMObjectListGeneration, LLMTextGeneration
 from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.cogt.llm.unrendered_llm_prompt import UnrenderedLLMPrompt
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.page_content import PageContent
 from pipelex.core.stuffs.search_result_content import SearchResultContent
+from pipelex.core.stuffs.transcript_content import TranscriptContent
 from pipelex.system.job_metadata import JobMetadata
+from pipelex.tools.audio_conversion.exceptions import AudioConverterMisconfiguredError
+from pipelex.tools.audio_conversion.readable_audio import ReadableAudio
 from pipelex.tools.document_conversion.exceptions import DocumentConverterMisconfiguredError
 from pipelex.tools.document_conversion.readable_pdf import ReadablePdf
 from pipelex.tools.jinja2.template_category import TemplateCategory
@@ -270,3 +281,64 @@ class ContentGeneratorProtocol(Protocol):
         self,
         judgment_assignment: JudgmentAssignment,
     ) -> Coroutine[Any, Any, dict[str, JudgmentOutcome]]: ...
+
+    def make_transcript(
+        self,
+        transcription_assignment: TranscriptionAssignment,  # ruff: ignore[unused-method-argument] - the default refuses whatever it is given
+    ) -> Coroutine[Any, Any, TranscriptContent]:
+        """The transcript of one recording, by a transcription model.
+
+        A leaf operation: a host runtime's content generator dispatches it as it dispatches every other leaf, and returns
+        the transcript, a plain native model. This body is what a content generator gets that does not implement it, a
+        host runtime's included until it does: the step asked for a transcription its orchestrator cannot run, a fault
+        of the deployment, whose orchestrator plugin predates the transcription family.
+
+        Raises:
+            AudioGeneratorMisconfiguredError: This content generator does not transcribe.
+        """
+        msg = (
+            f"The content generator '{type(self).__name__}' cannot transcribe a recording, which a step asked for: "
+            "update the plugin providing the orchestrator, or run on an orchestrator whose content generator transcribes."
+        )
+        raise AudioGeneratorMisconfiguredError(msg)
+
+    def make_speech_audio(
+        self,
+        speech_gen_assignment: SpeechGenAssignment,  # ruff: ignore[unused-method-argument] - the default refuses whatever it is given
+    ) -> Coroutine[Any, Any, AudioContent]:
+        """The `Audio` of a text spoken by a speech generation model, stored, pointing at the stored file.
+
+        A leaf operation, since it writes storage: a host runtime's content generator dispatches it as it dispatches
+        every other leaf, and returns the `Audio`, never its bytes. This body is what a content generator gets that does
+        not implement it, a host runtime's included until it does: the step asked for speech its orchestrator cannot
+        generate, a fault of the deployment, whose orchestrator plugin predates the speech generation family.
+
+        Raises:
+            AudioGeneratorMisconfiguredError: This content generator does not generate speech.
+        """
+        msg = (
+            f"The content generator '{type(self).__name__}' cannot generate speech, which a step asked for: "
+            "update the plugin providing the orchestrator, or run on an orchestrator whose content generator speaks."
+        )
+        raise AudioGeneratorMisconfiguredError(msg)
+
+    def make_readable_audio(
+        self,
+        conversion_assignment: AudioConversionAssignment,  # ruff: ignore[unused-method-argument] - the default refuses whatever it is given
+    ) -> Coroutine[Any, Any, ReadableAudio]:
+        """The recording a step reads or delivers in place of the one it has: converted, found kept, or its length measured.
+
+        A leaf operation, since it reads and writes storage and calls the audio converter: a host runtime's content
+        generator dispatches it as it dispatches every other leaf, and gets back the recording's URI, never its bytes. This
+        body is what a content generator gets that does not implement it, a host runtime's included until it does: the
+        step asked for a conversion its orchestrator cannot run, a fault of the deployment, which configured an audio
+        converter its orchestrator cannot reach.
+
+        Raises:
+            AudioConverterMisconfiguredError: This content generator does not convert audio.
+        """
+        msg = (
+            f"The content generator '{type(self).__name__}' cannot convert or measure a recording, and an audio converter is configured: "
+            "unset [runtime.audio_conversion] backend, or run on an orchestrator whose content generator converts audio."
+        )
+        raise AudioConverterMisconfiguredError(msg)

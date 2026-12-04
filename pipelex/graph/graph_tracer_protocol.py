@@ -11,6 +11,7 @@ from pipelex.system.exceptions import InvocationPathError
 from pipelex.system.execution_chain import ExecutionAttempt
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.trace_context import TraceContext
+from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose, ReadableAudio
 from pipelex.tools.document_conversion.readable_pdf import ReadablePdf
 from pipelex.tracing.event_log_protocol import EventLogProtocol  # ruff: ignore[typing-only-first-party-import] - used in setup signature
 
@@ -389,6 +390,24 @@ class GraphTracerProtocol(Protocol):
         """
         ...
 
+    def register_audio_conversion(
+        self,
+        *,
+        node_id: str,
+        input_name: str | None,
+        purpose: AudioConversionPurpose,
+        readable_audio: ReadableAudio,
+    ) -> None:
+        """Register that a step reads or delivers a recording converted into another format, kept or made.
+
+        Args:
+            node_id: The node of the step that reads or delivers the recording.
+            input_name: The recording's input, None for a speech step's output.
+            purpose: Whether the recording was converted for the model that reads it, or is the speech the step delivers.
+            readable_audio: The converted recording, and what made it.
+        """
+        ...
+
 
 class GraphTracerNoOp(GraphTracerProtocol):
     """No-operation implementation of GraphTracerProtocol.
@@ -480,6 +499,17 @@ class GraphTracerNoOp(GraphTracerProtocol):
         input_name: str | None,
         format_key: str,
         readable_pdf: ReadablePdf,
+    ) -> None:
+        pass
+
+    @override
+    def register_audio_conversion(
+        self,
+        *,
+        node_id: str,
+        input_name: str | None,
+        purpose: AudioConversionPurpose,
+        readable_audio: ReadableAudio,
     ) -> None:
         pass
 

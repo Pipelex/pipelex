@@ -658,6 +658,23 @@ class PipelineInputNotAnImageError(PipelineInputFormatError):
     )
 
 
+class PipelineInputNotAnAudioError(PipelineInputFormatError):
+    """An Audio input holds a file whose bytes identify it as something other than a recording.
+
+    Refused whatever will consume it, as an Image holding a PDF is: no consumer of an Audio reads a PDF or an
+    image. It fires only on a positive identification, so a recording the sniffers cannot identify, a file
+    whose bytes carry no signature such as plain text, and a type the caller merely declared, are left to
+    their consumer.
+    """
+
+    error_code = CoreCode.INPUT_FILE_TYPE_UNSUPPORTED
+
+    user_action = UserAction(
+        kind=UserActionKind.CHANGE_INPUT,
+        detail="Give a recording, such as WAV, MP3, M4A or FLAC, to every Audio input.",
+    )
+
+
 class PipelineInputFormatUnsupportedError(PipelineInputFormatError):
     """A file input is certain to reach a pipe that cannot take it.
 

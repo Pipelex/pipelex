@@ -25,7 +25,8 @@ from pipelex.tools.uri.uri_read_scope import UriReference, authorize_uri_read, a
 def authorize_assignment_reads(*, job_metadata: JobMetadata, uri_references: list[UriReference]) -> None:
     """Refuse the assignment's reads that the run's read scope does not allow.
 
-    The pipe the assignment belongs to is added to each position, so a refusal names the step.
+    The pipe the assignment belongs to is added to each position, so a refusal names the step, and each reference keeps
+    the input it names, so a refusal names that input too.
 
     Raises:
         UriReadRefusedError: one of the URLs is a storage key outside the read scope, or a local path, refused as the
@@ -34,7 +35,7 @@ def authorize_assignment_reads(*, job_metadata: JobMetadata, uri_references: lis
     pipe_code = job_metadata.pipe_code
     if pipe_code is not None:
         uri_references = [
-            UriReference(uri=uri_reference.uri, position=f"{uri_reference.position} of pipe '{pipe_code}'") for uri_reference in uri_references
+            uri_reference.model_copy(update={"position": f"{uri_reference.position} of pipe '{pipe_code}'"}) for uri_reference in uri_references
         ]
     try:
         authorize_uri_reads(uri_references=uri_references, read_scope=job_metadata.run_metadata.read_scope)

@@ -15,6 +15,7 @@ from pipelex.core.memory.exceptions import (
     WorkingMemoryStuffNotFoundError,
     WorkingMemoryTypeError,
 )
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.choice_content import ChoiceContent
 from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.date_content import DateContent
@@ -31,6 +32,7 @@ from pipelex.core.stuffs.stuff_artefact import StuffArtefact
 from pipelex.core.stuffs.stuff_content import StuffContent, StuffContentType
 from pipelex.core.stuffs.text_and_images_content import TextAndImagesContent
 from pipelex.core.stuffs.text_content import TextContent
+from pipelex.core.stuffs.transcript_content import TranscriptContent
 from pipelex.core.stuffs.yes_no_content import YesNoContent
 from pipelex.tools.misc.context_provider_abstract import ContextProviderAbstract
 from pipelex.tools.misc.string_utils import find_private_path_segment
@@ -549,6 +551,14 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     def get_stuff_as_document(self, name: str) -> DocumentContent:
         """Get stuff content as DocumentContent if applicable."""
         return self.get_stuff(name=name).as_document
+
+    def get_stuff_as_audio(self, name: str) -> AudioContent:
+        """Get stuff content as AudioContent if applicable."""
+        return self.get_stuff(name=name).as_audio
+
+    def get_stuff_as_transcript(self, name: str) -> TranscriptContent:
+        """Get stuff content as TranscriptContent if applicable."""
+        return self.get_stuff(name=name).as_transcript
 
     def get_stuff_as_number(self, name: str) -> NumberContent:
         """Get stuff content as NumberContent if applicable."""

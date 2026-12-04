@@ -22,11 +22,14 @@ from pipelex.cogt.models.model_deck_loader import load_model_deck_blueprint
 from pipelex.cogt.models.model_manager import ModelManager
 from pipelex.cogt.models.model_reference import ModelReference, ModelReferenceKind
 from pipelex.cogt.search.search_setting import SearchSetting
+from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenSetting
+from pipelex.cogt.transcription.transcription_setting import TranscriptionSetting
 from pipelex.system.configuration.config_loader import config_manager
 from pipelex.tools.misc.file_utils import find_files_in_dir
 from pipelex.tools.misc.toml_utils import load_toml_from_path_if_exists
 from tests.unit.pipelex.cogt.models.model_deck_validation_utils import (
     ALIASES_AWAITING_A_KIT_BACKEND,
+    FAMILIES_SERVED_ONLY_BY_PLUGINS,
     find_circular_aliases,
     find_invalid_alias_targets,
     find_invalid_waterfall_entries,
@@ -79,7 +82,10 @@ class TestModelDeckReferences:
 
     def _find_invalid_preset_references(
         self,
-        presets: Mapping[str, LLMSetting | ExtractSetting | ImgGenSetting | SearchSetting | DocGenSetting | JudgmentSetting],
+        presets: Mapping[
+            str,
+            LLMSetting | ExtractSetting | ImgGenSetting | SearchSetting | DocGenSetting | JudgmentSetting | TranscriptionSetting | SpeechGenSetting,
+        ],
         all_aliases: dict[str, str],
         all_waterfalls: dict[str, list[str]],
         known_model_handles: dict[str, set[ModelType]],
@@ -146,6 +152,10 @@ class TestModelDeckReferences:
                 return model_deck_blueprint.doc_gen
             case ModelType.JUDGMENT:
                 return model_deck_blueprint.judgment
+            case ModelType.TRANSCRIPTION:
+                return model_deck_blueprint.transcription
+            case ModelType.SPEECH_GEN:
+                return model_deck_blueprint.speech_gen
 
     @pytest.mark.parametrize(
         ("model_type", "deck_name"),
@@ -156,6 +166,8 @@ class TestModelDeckReferences:
             (ModelType.SEARCH, "Search"),
             (ModelType.DOC_GEN, "DocGen"),
             (ModelType.JUDGMENT, "Judgment"),
+            (ModelType.TRANSCRIPTION, "Transcription"),
+            (ModelType.SPEECH_GEN, "SpeechGen"),
         ],
     )
     def test_aliases_reference_valid_targets(
@@ -167,13 +179,14 @@ class TestModelDeckReferences:
     ):
         """Verify aliases point to valid targets (other aliases, waterfalls, or direct handles).
 
-        An alias knowingly awaiting a kit backend is left out: `test_shipped_deck_defaults.py` holds it to staying unserved.
+        An alias knowingly awaiting a kit backend is left out, and so is every alias of a family only plugins serve:
+        `test_shipped_deck_defaults.py` holds both to staying unserved by the kit.
         """
         deck = self._get_deck_for_model_type(model_deck_blueprint, model_type)
         checked_aliases = {
             alias_name: target_value
             for alias_name, target_value in deck.aliases.items()
-            if (model_type, alias_name) not in ALIASES_AWAITING_A_KIT_BACKEND
+            if (model_type, alias_name) not in ALIASES_AWAITING_A_KIT_BACKEND and model_type not in FAMILIES_SERVED_ONLY_BY_PLUGINS
         }
 
         invalid_refs = find_invalid_alias_targets(
@@ -199,6 +212,8 @@ class TestModelDeckReferences:
             (ModelType.SEARCH, "Search"),
             (ModelType.DOC_GEN, "DocGen"),
             (ModelType.JUDGMENT, "Judgment"),
+            (ModelType.TRANSCRIPTION, "Transcription"),
+            (ModelType.SPEECH_GEN, "SpeechGen"),
         ],
     )
     def test_presets_reference_valid_models(
@@ -234,6 +249,8 @@ class TestModelDeckReferences:
             (ModelType.SEARCH, "Search"),
             (ModelType.DOC_GEN, "DocGen"),
             (ModelType.JUDGMENT, "Judgment"),
+            (ModelType.TRANSCRIPTION, "Transcription"),
+            (ModelType.SPEECH_GEN, "SpeechGen"),
         ],
     )
     def test_waterfalls_contain_valid_models(
@@ -268,6 +285,8 @@ class TestModelDeckReferences:
             (ModelType.SEARCH, "Search"),
             (ModelType.DOC_GEN, "DocGen"),
             (ModelType.JUDGMENT, "Judgment"),
+            (ModelType.TRANSCRIPTION, "Transcription"),
+            (ModelType.SPEECH_GEN, "SpeechGen"),
         ],
     )
     def test_aliases_no_circular_references(

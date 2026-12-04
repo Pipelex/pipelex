@@ -1,6 +1,7 @@
 from typing import Any
 
 import jinja2
+from mthds.protocol.problem.registry import CoreCode
 from pydantic import ValidationError
 from typing_extensions import override
 
@@ -15,6 +16,7 @@ from pipelex.pipe_operators.llm.exceptions import PipeLLMFactoryError
 from pipelex.pipe_operators.llm.llm_prompt_blueprint import LLMPromptBlueprint
 from pipelex.pipe_operators.llm.pipe_llm import PipeLLM
 from pipelex.pipe_operators.llm.pipe_llm_blueprint import PipeLLMBlueprint
+from pipelex.pipe_operators.shared.template_audio_analyzer import describe_audio_variable_finding, find_audio_variable_paths
 from pipelex.pipe_operators.shared.template_file_references import analyze_template_file_references
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.templating.templating_style import TagStyle, TemplatingStyle
@@ -88,6 +90,28 @@ class PipeLLMFactory(PipeFactoryProtocol[PipeLLMBlueprint, PipeLLM]):
         # Template analyzers read the slot grammar only, so they get the concept-spec projection.
         blueprint_input_specs = blueprint.inputs_concept_specs or {}
 
+        # A language model does not listen to audio: a prompt variable reaching an Audio is refused, pointing to PipeTranscribe.
+        # The system prompt checked is the one the pipe renders, its own or else its domain's, which the pipe's inputs fill alike.
+        system_prompt_is_inherited = bool(system_prompt) and not blueprint.system_prompt
+        for template_field, template_source in (("system_prompt", system_prompt), ("prompt", blueprint.prompt)):
+            if not template_source or not blueprint_input_specs:
+                continue
+            audio_paths = find_audio_variable_paths(template_source=template_source, input_specs=blueprint_input_specs, domain_code=domain_code)
+            if audio_paths:
+                finding = describe_audio_variable_finding(variable_path=audio_paths[0])
+                if template_field == "system_prompt" and system_prompt_is_inherited:
+                    template_owner = f"system prompt of domain '{domain_code}', which pipe '{pipe_code}' inherits,"
+                    field_path = "system_prompt"
+                else:
+                    template_owner = f"{template_field} of pipe '{pipe_code}' in domain '{domain_code}'"
+                    field_path = f"pipe.{pipe_code}.{template_field}"
+                error_msg = f"The {template_owner} reads an Audio: {finding}."
+                raise (
+                    PipeLLMFactoryError(error_msg)
+                    .with_error_code(CoreCode.METHOD_SCHEMA_VIOLATION)
+                    .with_params(field_path=field_path, finding=finding)
+                )
+
         # The user and system prompts are analyzed apart, each keeping its own references; the assembly
         # registers the system prompt's first and numbers both prompts' files in one sequence.
         user_files = (
@@ -96,8 +120,8 @@ class PipeLLMFactory(PipeFactoryProtocol[PipeLLMBlueprint, PipeLLM]):
             else None
         )
         system_files = (
-            analyze_template_file_references(template_source=blueprint.system_prompt, input_specs=blueprint_input_specs, domain_code=domain_code)
-            if blueprint.system_prompt and blueprint.inputs
+            analyze_template_file_references(template_source=system_prompt, input_specs=blueprint_input_specs, domain_code=domain_code)
+            if system_prompt and blueprint.inputs
             else None
         )
 

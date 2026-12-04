@@ -82,7 +82,7 @@ class TestFileFetchSizeCap:
         assert caller.domain == ProblemDomain.INPUT
         assert caller.is_retryable is False
         assert caller.params is not None
-        assert caller.params.as_wire() == {"limit": 4999, "size": 5000}
+        assert caller.params.as_wire() == {"limit": 4999, "size": 5000, "unit": "bytes"}
 
     async def test_an_endless_body_is_cut_off_once_it_passes_the_cap(self) -> None:
         stream = _CountingStream(chunk_count=None)
@@ -255,8 +255,8 @@ class TestFileFetchSizeCap:
         operator = error.to_problem(view=ProblemView.OPERATOR)
         assert caller.code == CoreCode.INPUT_TOO_LARGE
         assert caller.params is not None
-        assert caller.params.as_wire() == {"input": "scan", "limit": 1500, "size": 2000}
-        assert caller.detail == "The input 'scan' reaches 2000, past the limit of 1500."
+        assert caller.params.as_wire() == {"input": "scan", "limit": 1500, "size": 2000, "unit": "bytes"}
+        assert caller.detail == "The input 'scan' reaches 2000 bytes, past the limit of 1500 bytes."
         for wire in (json.dumps(operator.to_wire()), json.dumps(caller.to_wire())):
             assert "confidential" not in wire
             assert "secret-token" not in wire
@@ -340,7 +340,7 @@ class TestFileFetchSizeCap:
         assert error.size > error.limit
         caller = error.to_problem(view=ProblemView.CALLER)
         assert caller.params is not None
-        assert caller.params.as_wire() == {"limit": raw_bound_of(limit=1000), "size": error.size}
+        assert caller.params.as_wire() == {"limit": raw_bound_of(limit=1000), "size": error.size, "unit": "bytes"}
 
     @pytest.mark.builds_problems_without_required_params(reason="the URL fetch knows not the input the URL came from")
     async def test_a_compressed_body_declaring_more_than_the_raw_bound_is_refused_unread(self) -> None:

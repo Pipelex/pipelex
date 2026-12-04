@@ -4,12 +4,15 @@ This conftest.py imports fixtures from organized modules, making them available 
 """
 
 # Import all fixtures from fixture modules
+from .fixtures.audio_fixtures import stub_audio_plugin
 from .fixtures.combo_fixtures import (
     extract_combo,
     img_gen_combo,
     judgment_combo,
     llm_combo,
     search_combo,
+    speech_gen_combo,
+    transcription_combo,
 )
 from .fixtures.extract_fixtures import (
     extract_choice_for_image,
@@ -26,6 +29,8 @@ from .fixtures.model_handle_fixtures import model_handle_for_anthropic, model_ha
 
 # Make fixtures available (prevent unused import warnings)
 __all__ = [
+    # Audio fixtures
+    "stub_audio_plugin",
     # Model combo type
     "ModelCombo",
     # LLM fixtures
@@ -37,6 +42,8 @@ __all__ = [
     "extract_combo",
     "search_combo",
     "judgment_combo",
+    "transcription_combo",
+    "speech_gen_combo",
     # Model handle fixtures
     "model_handle_for_openai",
     "model_handle_for_anthropic",

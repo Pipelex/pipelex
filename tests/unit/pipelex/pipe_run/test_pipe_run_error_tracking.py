@@ -13,6 +13,7 @@ from pipelex.pipe_run.delivery_assignment import DeliveryAssignment, DeliverySta
 from pipelex.pipe_run.exceptions import StorageDeliveryError
 from pipelex.pipe_run.pipe_run import PipeRun
 from pipelex.pipeline.exceptions import PipelineInputUrlInvalidError
+from pipelex.pipeline.usage_stats_reporting import RunInputKinds
 from pipelex.system.data_inclusion_config import DataInclusionConfig
 from pipelex.system.error_tracking.error_report import ErrorReportKind
 from pipelex.system.error_tracking.error_tracking import report_exception
@@ -69,7 +70,7 @@ def _failing_tracer_close(*, mocker: MockerFixture, error: Exception) -> None:
 def _failing_usage_report(*, mocker: MockerFixture, error: Exception) -> None:
     """Usage statistics switched on, whose reporting raises ``error``, which the statistics do not swallow."""
     mocker.patch("pipelex.pipe_run.pipe_run.usage_stats_are_enabled", return_value=True)
-    mocker.patch("pipelex.pipe_run.pipe_run.input_kinds_of", return_value=(False, False))
+    mocker.patch("pipelex.pipe_run.pipe_run.input_kinds_of", return_value=RunInputKinds())
     mocker.patch("pipelex.pipe_run.pipe_run.get_own_pipes", return_value=[])
     mocker.patch("pipelex.pipe_run.pipe_run.get_concept_library")
     mocker.patch("pipelex.pipe_run.pipe_run.report_run_usage", side_effect=error)

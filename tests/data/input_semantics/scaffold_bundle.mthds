@@ -121,3 +121,14 @@ description = "SCAFFOLD_pipe_scaffold_stored_natives: the natives a run may stor
 inputs      = { markdown_in = "Markdown", webpage_in = "Webpage", payload_in = "Payload", memo_in = "Memo" }
 output      = "Text"
 template    = "SCAFFOLD_template_stored_natives: $markdown_in $webpage_in $payload_in $memo_in"
+
+# The recording natives at slot positions. `native.Audio` is a file, so the descriptor states it as an
+# `audio` leaf whose fill-in value is a URL, single and in a list; `native.Transcript` is a pinned
+# object whose required `segments` list carries `native.TranscriptSegment` items. A template reads a
+# recording as text: a PipeCompose renders its fields, where a model-facing template is refused it.
+[pipe.scaffold_recording_natives]
+type        = "PipeCompose"
+description = "SCAFFOLD_pipe_scaffold_recording_natives: a recording, a list of recordings and a transcript, each at a slot position"
+inputs      = { recording_in = "Audio", recordings_in = "Audio[]", transcript_in = "Transcript" }
+output      = "Text"
+template    = "SCAFFOLD_template_recording_natives: $recording_in.title $recordings_in $transcript_in"

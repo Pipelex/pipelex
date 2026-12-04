@@ -1,6 +1,7 @@
 import asyncio
 import errno
 import hashlib
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -83,6 +84,42 @@ class TestStorageStoreIfAbsent:
         assert provider.objects == {KEY: PAYLOAD, "scope/blobs/two": OTHER_PAYLOAD}
         with pytest.raises(StorageFileNotFoundError):
             await provider.load_metadata(uri=f"{PIPELEX_STORAGE_SCHEME}scope/blobs/missing")
+
+    async def test_a_provider_says_whether_it_keeps_metadata_and_creates_only_when_absent(self, tmp_path: Path) -> None:
+        """The providers Pipelex ships do both; one implementing only the abstract reads and writes does neither."""
+        for provider in [InMemoryStorageProvider(), LocalStorageProvider(root_path=tmp_path)]:
+            assert (provider.keeps_metadata, provider.creates_only_when_absent) == (True, True)
+        assert (_PlainProvider().keeps_metadata, _PlainProvider().creates_only_when_absent) == (False, False)
+
+    async def test_a_provider_writing_create_only_through_the_metadata_hook_creates_only_when_absent(self) -> None:
+        """A plugin overriding the hooks a metadata-keeping provider is told to, and not `_store_if_absent`, is create-only.
+
+        `store_if_absent` writes through `_store_if_absent_with_metadata` whatever metadata it is handed, so its override answers.
+        """
+
+        class _MetadataPlugin(_PlainProvider):
+            @override
+            async def _store_if_absent_with_metadata(
+                self,
+                *,
+                data: bytes,
+                key: str,
+                content_type: str | None,
+                checksum_sha256_hex: str | None,
+                metadata: Mapping[str, str] | None,
+            ) -> bool:
+                if key in self.objects:
+                    return False
+                self.objects[key] = data
+                return True
+
+            @override
+            async def _load_metadata(self, key: str) -> Mapping[str, str] | None:
+                return {}
+
+        provider = _MetadataPlugin()
+
+        assert (provider.keeps_metadata, provider.creates_only_when_absent) == (True, True)
 
     async def test_bytes_not_matching_their_checksum_are_refused_before_any_write(self, tmp_path: Path) -> None:
         for provider in _providers(tmp_path=tmp_path):

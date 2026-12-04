@@ -105,10 +105,12 @@ class TestUsageStatsContract:
             assert schema_property["min"] == 1
             assert schema_property["max"] == SCHEMA_VERSION
 
-    def test_the_error_contract_is_version_2(self) -> None:
-        """The error's code and the registry's domains replaced what version 1 declared, which only a new version may do."""
+    def test_the_contract_is_version_3(self) -> None:
+        """Version 2 replaced version 1's error properties, and version 3 requires the audio properties version 2 did not declare."""
         schema = load_usage_stats_schema()
-        assert SCHEMA_VERSION == 2
+        assert SCHEMA_VERSION == 3
+        run_completed = schema["events"]["run_completed"]["properties"]
+        assert {"feature_audio_input", "pipes_transcribe", "pipes_speech_gen"} <= set(run_completed)
         assert set(schema["events"]["run_completed"]["properties"]["error_domain"]["values"]) == {domain.value for domain in UsageStatsErrorDomain}
         assert "failures_transient" not in schema["events"]["model_used"]["properties"]
 
