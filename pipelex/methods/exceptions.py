@@ -69,7 +69,7 @@ class MethodPackageAmbiguityError(MethodRefError):
 
 
 class MethodPackageTooLargeError(MethodRefError):
-    """Fetched content exceeds a ceiling: the selected package's file count or total bytes, or the repository's manifest scan."""
+    """Fetched content exceeds a ceiling: the selected package's file count or total bytes, the repository's manifest scan, or its clone's size."""
 
     error_code = CoreCode.METHOD_PACKAGE_INVALID
 
