@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.125.1] - 2026-12-04
+
+### Fixed
+
+- **Media urls in the stuff viewer page**: an image or PDF whose url holds a double or single quote now shows in `main_stuff_viewer.html` from its url exactly as written, where a double quote cut the url short. The page's `escapeHtml` helper now escapes both quotes as well as `&`, `<` and `>`, so its result fits a quoted attribute as well as text.
+
 ## [v0.125.0] - 2026-12-04
 
 ### Changed
