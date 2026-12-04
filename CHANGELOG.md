@@ -11,11 +11,33 @@
 
 ### Changed
 
+- **`mthds`, `pipelex-sdk` and `pipelex-tools` versions (Breaking)**: the pins move to `mthds==0.30.0`, the release carrying MTHDS standard 10.0.0 with the audio kind and the transcription and speech categories, and `pipelex-sdk==0.79.0`, the release built on it. Everyone downstream inherits those exact versions. The floors move to `pipelex-tools-py>=0.8.2`, whose MTHDS schema accepts `PipeTranscribe` and `PipeSpeechGen`, so the server's lint and format routes read a method using them, and `pipelex-tools>=0.15.2` for the `plxt` the checks run.
 - **The pinned natives move to MTHDS standard 10.0.0 (Breaking)**: `Audio`, `Transcript` and `TranscriptSegment` join the native concepts, so a method naming a concept `Audio`, `Transcript` or `TranscriptSegment` without a domain now names the native, and `mthds` must be a release carrying standard 10.0.0. Every `input.too_large` problem now carries the standard's new `unit` parameter, which says what its `limit` and `size` count, and its sentences name it, such as "The input 'scan' reaches 2000 bytes, past the limit of 1500 bytes.": `bytes` for a file past a size bound (a fetch, a stored or local file, a document conversion, a workbook's decompressed size, a TypeSafe judgment image) and `cells` for a table past `[runtime.table_reading] max_table_cells`, which used to withhold its counts and now gives them. A conversion that ran out of time still withholds `limit`, `size` and `unit`, and a `PipeBatch` refused for the width of its list withholds `unit` alone, since a count of items is none of the standard's units, so its sentences keep naming the counts without one.
 
 ### Fixed
 
 - **A `PipeLLM` that inherits its domain's system prompt now sends the images and documents that prompt reads**: the prompt's file references were registered only from a system prompt of the pipe's own, so an `Image` or a `Document` input read by the domain's prompt reached the model as its rendered text rather than as an attachment.
+## [v0.125.2] - 2026-12-04
+
+### Fixed
+
+- **`method_ref` fetches on the API server**: a fetch runs off the event loop, in a pool of its own that runs at most four at once, so a slow or large repository holds up no other request, `/health` included. A repository larger than the whole clone cache once cloned is refused before it is installed with a `422` `method.package_invalid` whose `reason` is `repository_too_large`, naming the limit, and the cache keeps no entry over its byte bound for being the newest. A cached clone a request is reading is never evicted, by another thread or by another worker process sharing `METHOD_CACHE_DIR`, which several worker processes can now share.
+
+## [v0.125.1] - 2026-12-04
+
+### Fixed
+
+- **Media urls in the stuff viewer page**: an image or PDF whose url holds a double or single quote now shows in `main_stuff_viewer.html` from its url exactly as written, where a double quote cut the url short. The page's `escapeHtml` helper now escapes both quotes as well as `&`, `<` and `>`, so its result fits a quoted attribute as well as text.
+
+## [v0.125.0] - 2026-12-04
+
+### Changed
+
+- **The class marker kajson writes (Breaking)**: through `kajson==0.10.0`, the `__class__` and `__module__` marker kajson writes for an object always names the object's own class, and a `__class__` or `__module__` key returned by an encoding function registered with kajson or by a `__json_encode__()` method is kept as data instead of replacing the marker. A project that relied on such a key to decode an object as another class registers a decoder for each concrete class instead.
+
+### Fixed
+
+- **`kajson` version, and contents keep every key through serialization**: the pin moves to `kajson==0.10.0`, and everyone downstream inherits that exact version. A content and a data dict now come back from kajson as they were written, with every key, `__class__`, `__module__` and `__kajson_escaped__` included, at any depth: a `Composite` with a component of one of those names, or a `JSON` content whose object holds one, survives a round trip across a process boundary, where it used to decode incorrectly or fail to decode. On the wire, kajson moves those keys into one `__kajson_escaped__` entry, a list of `[key, value]` pairs, which also shows in the JSON form of such a content, and it always writes an object's class marker from the object's own class. JSON without those keys is encoded as before, so it crosses between this version and the previous one in both directions; JSON holding them is read back correctly only by kajson 0.10.0.
 
 ## [v0.124.1] - 2026-12-01
 
