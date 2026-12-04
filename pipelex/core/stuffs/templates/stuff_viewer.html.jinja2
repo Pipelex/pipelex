@@ -164,12 +164,24 @@
             }
         }
 
+        // Show a media element in its wrapper. The url is set as a property, so it reaches the
+        // element exactly as written, whatever characters it holds.
+        function showMedia(container, wrapperClass, media) {
+            const wrapper = document.createElement('div');
+            wrapper.className = wrapperClass;
+            wrapper.appendChild(media);
+            container.replaceChildren(wrapper);
+        }
+
         function renderHtmlContent(container) {
             // Handle PDF
             if (contentType === 'application/pdf') {
                 const url = extractUrl(stuffData);
                 if (url) {
-                    container.innerHTML = `<div class="stuff-content-pdf"><embed src="${escapeHtml(url)}" type="application/pdf"></div>`;
+                    const embed = document.createElement('embed');
+                    embed.src = url;
+                    embed.type = 'application/pdf';
+                    showMedia(container, 'stuff-content-pdf', embed);
                 } else {
                     container.innerHTML = '<div class="stuff-content-text">PDF content (no URL available)</div>';
                 }
@@ -180,7 +192,10 @@
             if (contentType && contentType.startsWith('image/')) {
                 const url = extractUrl(stuffData);
                 if (url) {
-                    container.innerHTML = `<div class="stuff-content-image"><img src="${escapeHtml(url)}" alt="Image content"></div>`;
+                    const img = document.createElement('img');
+                    img.src = url;
+                    img.alt = 'Image content';
+                    showMedia(container, 'stuff-content-image', img);
                 } else {
                     container.innerHTML = '<div class="stuff-content-text">Image content (no URL available)</div>';
                 }
