@@ -1,6 +1,6 @@
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing_extensions import override
 
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
@@ -358,21 +358,27 @@ class TranscriptionAssignment(BaseModel):
     # The input the recording is, which a refusal to read it names, when the caller knows it.
     audio_input_name: str | None = None
 
+    @field_validator("audio", mode="after")
+    @classmethod
+    def _carry_the_recording_by_its_own_url(cls, audio: AudioContent) -> AudioContent:
+        """The recording travels without its public URL, so a worker can only read it by the URL its leaf authorizes.
+
+        A caller may choose an `Audio`'s public URL, which the input normalizer keeps on an http(s) input and on every input
+        when relocation is off, so it may name another file than the recording. It is not authorized either: a local storage
+        provider signs it as a ``file://`` URI, which a run with a read scope would refuse though it names the run's own
+        recording. A worker reads the recording by its URL, as a prompt's image is read, and never needs the public link.
+        """
+        if audio.public_url is None:
+            return audio
+        return audio.model_copy(update={"public_url": None})
+
     @property
     def transcription_handle(self) -> str:
         return self.transcription_setting.model
 
     def referenced_uris(self) -> list[UriReference]:
-        """The URLs the leaf may read for this assignment: the recording's, and its public URL when it has one.
-
-        A worker reads the recording by its URL or hands its provider the public URL, so both are authorized.
-        """
-        uri_references = [UriReference(uri=self.audio.url, position="the recording to transcribe", input_name=self.audio_input_name)]
-        if self.audio.public_url and self.audio.public_url != self.audio.url:
-            uri_references.append(
-                UriReference(uri=self.audio.public_url, position="the public URL of the recording to transcribe", input_name=self.audio_input_name)
-            )
-        return uri_references
+        """The URL the leaf reads for this assignment: the recording's own, the only URL the assignment carries."""
+        return [UriReference(uri=self.audio.url, position="the recording to transcribe", input_name=self.audio_input_name)]
 
 
 class SpeechGenAssignment(BaseModel):

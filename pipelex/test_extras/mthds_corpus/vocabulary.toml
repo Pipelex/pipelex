@@ -105,6 +105,12 @@ code = "PipeDocGen"
 [operator.judge]
 code = "PipeJudge"
 
+[operator.transcribe]
+code = "PipeTranscribe"
+
+[operator.speech_gen]
+code = "PipeSpeechGen"
+
 [controller.batch]
 code = "PipeBatch"
 

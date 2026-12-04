@@ -29,7 +29,9 @@ class AudioContent(StuffContent):
     mime_type: str | None = Field(default=None, description="The MIME type of the audio file")
     filename: str | None = Field(default=None, description="The original filename of the audio file")
     title: str | None = Field(default=None, description="The title of the recording")
-    duration_seconds: float | None = Field(default=None, ge=0, strict=True, description="The length of the recording, in seconds")
+    duration_seconds: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False, strict=True, description="The length of the recording, in seconds"
+    )
     source_text: str | None = Field(default=None, description="The text that was spoken to generate the audio, present only on generated speech")
 
     @model_validator(mode="after")

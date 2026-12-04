@@ -1,7 +1,7 @@
 {
   "description": "The usage-statistics contract in machine-readable form: the source of truth for specs/usage-statistics.md's generated tables, the PostHog gate generated from it, and every emitter's typed events. Emitters vendor it byte-identical; conformance/scripts/check-usage-statistics-schema.py gates the copies.",
   "spec": "conformance/specs/usage-statistics.md",
-  "schema_version": 2,
+  "schema_version": 3,
   "destination": {
     "project": "Open-source usage",
     "region": "eu",
@@ -97,7 +97,7 @@
       "type": "integer",
       "required": true,
       "min": 1,
-      "max": 2,
+      "max": 3,
       "description": "The version of this event schema the event follows."
     },
     "tool": {
@@ -347,6 +347,11 @@
           "required": true,
           "description": "Whether the run received a document input."
         },
+        "feature_audio_input": {
+          "type": "boolean",
+          "required": true,
+          "description": "Whether the run received an audio input."
+        },
         "usage_known": {
           "type": "boolean",
           "required": true,
@@ -435,6 +440,28 @@
           "min": 0,
           "max": 1000000,
           "description": "The number of PipeJudge pipes the run executed.",
+          "when": {
+            "property": "usage_known",
+            "equals": true
+          }
+        },
+        "pipes_transcribe": {
+          "type": "integer",
+          "required": true,
+          "min": 0,
+          "max": 1000000,
+          "description": "The number of PipeTranscribe pipes the run executed.",
+          "when": {
+            "property": "usage_known",
+            "equals": true
+          }
+        },
+        "pipes_speech_gen": {
+          "type": "integer",
+          "required": true,
+          "min": 0,
+          "max": 1000000,
+          "description": "The number of PipeSpeechGen pipes the run executed.",
           "when": {
             "property": "usage_known",
             "equals": true
@@ -1434,7 +1461,7 @@
           "type": "integer",
           "required": true,
           "min": 1,
-          "max": 2,
+          "max": 3,
           "description": "The version of this event schema the event follows."
         },
         "deletion_key": {

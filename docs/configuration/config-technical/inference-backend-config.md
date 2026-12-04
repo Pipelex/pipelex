@@ -618,6 +618,36 @@ costs = { input = 0.000016 } # $16 per million characters
 
 The run's cost report and the event every inference call ends with price these calls at those rates; the event leaves their token counts off, since a second or a character is not a token.
 
+A transcription or speech model states what it can do in its spec, and `PipeTranscribe` and `PipeSpeechGen` refuse a step asking for more, when the method loads and again before the call. Each key is optional, and a model that states none is held to nothing:
+
+| Family | Key | What it states |
+| ------ | --- | -------------- |
+| transcription | `inputs` | The recording formats the model reads, among `wav`, `mp3`, `flac`, `ogg`, `m4a`, `aac`, `aiff`, `caf`, `webm`, `mka`, `wma`, `3gp`, `3g2` and `amr`, beside the kind `audio`; a recording in another format is refused with `input.file_type_unsupported`, and a spec spelling a format otherwise, such as `mp4` or `opus`, fails to load |
+| transcription | `outputs` | `speakers` when the model names the speaker of each segment; a step asking for `speakers` from a model that does not is refused |
+| transcription | `max_audio_duration_seconds` (valued constraint) | The longest recording the model takes, in seconds; a longer one is refused with `input.too_large`, when the recording states its length |
+| transcription | `max_vocabulary_entries` (valued constraint) | The most vocabulary entries the model takes, `0` when it takes none |
+| speech generation | `outputs` | The file formats the model writes, among `mp3`, `wav` and `ogg_opus`, beside the kind `audio`; a spec spelling a format otherwise fails to load |
+| speech generation | `max_characters` (valued constraint) | The longest text the model speaks in one request, in characters; a longer rendered text is refused with `pipe.prompt_too_long` |
+| speech generation | `voices` (valued constraint) | The voices the model speaks with; a step or preset naming another is refused |
+
+```toml
+["acme-transcribe"]
+model_type = "transcription"
+sdk = "acme_transcribe"
+inputs = ["audio", "wav", "mp3", "m4a"]
+outputs = ["transcript", "speakers"]
+valued_constraints = { max_audio_duration_seconds = 7200, max_vocabulary_entries = 100 }
+costs = { input = 0.0001 }
+
+["acme-voices"]
+model_type = "speech_gen"
+sdk = "acme_speak"
+inputs = ["text"]
+outputs = ["audio", "mp3", "wav"]
+valued_constraints = { max_characters = 5000, voices = ["en-US-AvaNeural", "fr-FR-DeniseNeural"] }
+costs = { input = 0.000016 }
+```
+
 ### Document Engines
 
 The engines a `PipeDocGen` step prints with are models of the `doc_gen` family in the `internal` backend. `reportlab-pdf` is built into Pipelex, declared in `internal.toml`, and prints a `pdf` from the auto-layout of the step's inputs. `pipelex-pdf`, `pipelex-xlsx`, `pipelex-docx` and `pipelex-pptx` come with the Pipelex document generation plugin, which declares them when it loads, so no file of yours lists them. Each lists the sources it prints from as its `inputs` (`layout`, `html` or `template_file`) and its format as its `outputs`. `.pipelex/inference/deck/5_doc_gen_deck.toml` names the engine a step prints with when it names none, for the one format and source open Pipelex prints:

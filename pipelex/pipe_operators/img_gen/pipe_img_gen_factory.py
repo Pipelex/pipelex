@@ -10,6 +10,7 @@ from pipelex.pipe_machinery.pipe_factory import PipeFactoryProtocol
 from pipelex.pipe_operators.img_gen.img_gen_prompt_blueprint import ImgGenPromptBlueprint
 from pipelex.pipe_operators.img_gen.pipe_img_gen import PipeImgGen
 from pipelex.pipe_operators.img_gen.pipe_img_gen_blueprint import PipeImgGenBlueprint
+from pipelex.pipe_operators.shared.template_audio_analyzer import refuse_audio_reads
 from pipelex.pipe_operators.shared.template_file_references import analyze_template_file_references
 from pipelex.tools.jinja2.template_category import TemplateCategory
 
@@ -37,6 +38,15 @@ class PipeImgGenFactory(PipeFactoryProtocol[PipeImgGenBlueprint, PipeImgGen]):
 
         # Convert bracket notation to output_multiplicity (default to 1 if no brackets)
         final_multiplicity = output_parse_result.multiplicity if isinstance(output_parse_result.multiplicity, int) else 1
+
+        # No model listens to audio through a template: a prompt variable reaching an Audio is refused, pointing to PipeTranscribe.
+        refuse_audio_reads(
+            pipe_code=pipe_code,
+            domain_code=domain_code,
+            input_specs=blueprint.inputs_concept_specs or {},
+            templates=[("prompt", blueprint.prompt), ("negative_prompt", blueprint.negative_prompt)],
+            template_category=TemplateCategory.IMG_GEN_PROMPT,
+        )
 
         prompt_blueprint = TemplateBlueprint(
             template=blueprint.prompt,

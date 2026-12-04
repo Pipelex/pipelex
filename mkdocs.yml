@@ -664,6 +664,8 @@ plugins:
         - building-methods/pipes/pipe-operators/PipeImgGen.md: "PipeImgGen"
         - building-methods/pipes/pipe-operators/PipeSearch.md: "PipeSearch"
         - building-methods/pipes/pipe-operators/PipeJudge.md: "PipeJudge"
+        - building-methods/pipes/pipe-operators/PipeTranscribe.md: "PipeTranscribe"
+        - building-methods/pipes/pipe-operators/PipeSpeechGen.md: "PipeSpeechGen"
         - building-methods/pipes/pipe-operators/PipeCompose.md: "PipeCompose"
         - building-methods/pipes/pipe-operators/PipeDocGen.md: "PipeDocGen"
         - building-methods/pipes/pipe-operators/PipeFunc.md: "PipeFunc"
@@ -906,6 +908,8 @@ nav:
           - PipeImgGen: building-methods/pipes/pipe-operators/PipeImgGen.md
           - PipeSearch: building-methods/pipes/pipe-operators/PipeSearch.md
           - PipeJudge: building-methods/pipes/pipe-operators/PipeJudge.md
+          - PipeTranscribe: building-methods/pipes/pipe-operators/PipeTranscribe.md
+          - PipeSpeechGen: building-methods/pipes/pipe-operators/PipeSpeechGen.md
           - PipeCompose: building-methods/pipes/pipe-operators/PipeCompose.md
           - PipeDocGen: building-methods/pipes/pipe-operators/PipeDocGen.md
           - PipeFunc: building-methods/pipes/pipe-operators/PipeFunc.md

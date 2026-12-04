@@ -1,0 +1,14 @@
+domain      = "ferry_notices"
+description = "Speaking the notices read to passengers on the quay"
+main_pipe   = "announce_departure"
+
+[pipe.announce_departure]
+type            = "PipeSpeechGen"
+description     = "Speaks the notice of a ferry's new departure time"
+inputs          = { ferry_name = "Text", departure_time = "Text" }
+output          = "Audio"
+text            = "The $ferry_name ferry now leaves at $departure_time."
+model           = "$speech-narration"
+speed           = 0.9
+output_format   = "mp3"
+output_filename = "{{ ferry_name }} departure notice"

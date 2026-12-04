@@ -17,11 +17,18 @@ expression (`{% if recording %}`, `recording is defined`, `not recording`), coun
 (`recordings|length`), and iterating one into a loop variable, whose own reads are judged through it, render no
 recording, so they are not refused: the guard an optional `Audio?` input needs before its title is read stays writable.
 
-The analysis is written to be shared by every such operator, each calling `find_audio_variable_paths` on its templates
-and raising its own factory error from the paths it returns. `PipeLLM` calls it today, on its prompt and on the system
-prompt it renders, its own or its domain's; the other operators that render a template for a model do not call it yet.
+Every operator that renders a template for a model refuses through this analysis when its pipe is built. `PipeLLM` calls
+`find_audio_variable_paths` on its prompt and on the system prompt it renders, its own or its domain's, and raises its
+own factory error, since an inherited system prompt is located on the domain. `PipeImgGen` (its prompt and negative
+prompt), `PipeSearch` (its prompt), `PipeJudge` (its prompt and every question) and `PipeSpeechGen` (its text) call
+`refuse_audio_reads`, which raises the shared `TemplateReadsUnspokenFileError` located on the template field.
+
+The same walk finds the reads of an `Image` or a `Document` through `find_file_variable_paths`, and `refuse_file_reads`
+refuses them as `refuse_audio_reads` refuses a recording, with a finding of the caller's: `PipeSpeechGen` uses it to refuse a
+text that would speak one, with the same allowance for a presence check, a count and a loop.
 """
 
+from collections.abc import Callable
 from typing import Any
 
 from jinja2 import nodes
@@ -36,7 +43,9 @@ from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_required_concept
+from pipelex.pipe_operators.shared.exceptions import TemplateReadsUnspokenFileError
 from pipelex.tools.jinja2.exceptions import Jinja2DetectVariablesError, Jinja2StuffError
 from pipelex.tools.jinja2.jinja2_environment import make_jinja2_env_without_loader
 from pipelex.tools.jinja2.jinja2_parsing import read_jinja2_template
@@ -53,14 +62,43 @@ def find_audio_variable_paths(
 ) -> list[str]:
     """The paths of the template's variables that reach an `Audio`, single or a list, in the order they are read.
 
+    Raises:
+        Jinja2DetectVariablesError: The template does not parse.
+    """
+    return find_file_variable_paths(
+        template_source=template_source,
+        input_specs=input_specs,
+        domain_code=domain_code,
+        template_category=template_category,
+        native_concept_code=NativeConceptCode.AUDIO,
+        content_class=AudioContent,
+    )
+
+
+def find_file_variable_paths(
+    *,
+    template_source: str,
+    input_specs: dict[str, str],
+    domain_code: str,
+    template_category: TemplateCategory,
+    native_concept_code: NativeConceptCode,
+    content_class: type[StuffContent],
+) -> list[str]:
+    """The paths of the template's variables that reach a file of one native kind, single or a list, in the order they are read.
+
+    The kind is a native file concept and its content class: `Audio` and `AudioContent`, `Image` and `ImageContent`,
+    `Document` and `DocumentContent`. A presence check, a count and a loop's iteration are not reads, as the module says.
+
     Args:
         template_source: The authored template, sigils included.
         input_specs: Each input's concept spec, multiplicity and presence marker included (`{"recordings": "Audio[]"}`).
         domain_code: The domain the inputs' concepts resolve in.
         template_category: The category the template is parsed under.
+        native_concept_code: The native concept of the file kind: `Audio`, `Image` or `Document`.
+        content_class: The content class a field holding that kind is annotated with, or a subclass of it.
 
     Returns:
-        The paths that reach an `Audio`, each once, as the template writes them (`meeting.recording`, `item.recording`,
+        The paths that reach the kind, each once, as the template writes them (`meeting.recording`, `item.recording`,
         `meetings[0].recording`).
 
     Raises:
@@ -71,12 +109,12 @@ def find_audio_variable_paths(
     try:
         parsed_ast = read_jinja2_template(jinja2_env=jinja2_env, template_source=preprocessed)
     except (Jinja2StuffError, TemplateSyntaxError, UndefinedError) as parse_error:
-        msg = f"Jinja2 detect Audio paths — the template does not parse: '{parse_error}', template_category: {template_category}"
+        msg = f"Jinja2 detect {native_concept_code} paths — the template does not parse: '{parse_error}', template_category: {template_category}"
         raise Jinja2DetectVariablesError(msg) from parse_error
-    audio_paths: list[str] = []
+    file_paths: list[str] = []
     unread_node_ids = _ids_of_chains_not_read_as_values(template=parsed_ast)
 
-    def collect_audio_path(*, node: nodes.Node, bindings: ScopeBindings) -> bool:
+    def collect_file_path(*, node: nodes.Node, bindings: ScopeBindings) -> bool:
         if id(node) in unread_node_ids:
             return True
         if isinstance(node, nodes.Test) and node.name in _PRESENCE_TESTS and _read_chain(node=node.node) is not None:
@@ -96,12 +134,15 @@ def find_audio_variable_paths(
         if path is None or path[0] not in input_specs:
             return True
         root_concept = _resolve_concept(concept_spec=input_specs[path[0]], domain_code=domain_code)
-        if _path_reaches_audio(segments=path[1:], root_concept=root_concept) and written not in audio_paths:
-            audio_paths.append(written)
+        reaches_file = _path_reaches_file(
+            segments=path[1:], root_concept=root_concept, native_concept_code=native_concept_code, content_class=content_class
+        )
+        if reaches_file and written not in file_paths:
+            file_paths.append(written)
         return True
 
-    walk_template_reads(template=parsed_ast, global_names=set(jinja2_env.globals), handle_read=collect_audio_path)
-    return audio_paths
+    walk_template_reads(template=parsed_ast, global_names=set(jinja2_env.globals), handle_read=collect_file_path)
+    return file_paths
 
 
 _PRESENCE_TESTS = frozenset({"defined", "undefined", "none"})
@@ -182,6 +223,77 @@ def describe_audio_variable_finding(*, variable_path: str) -> str:
     )
 
 
+def refuse_audio_reads(
+    *,
+    pipe_code: str,
+    domain_code: str,
+    input_specs: dict[str, str],
+    templates: list[tuple[str, str | None]],
+    template_category: TemplateCategory,
+) -> None:
+    """Refuse the first template variable of a pipe whose path reaches an `Audio`, located on the template field reading it.
+
+    Each template is given with the blueprint field that holds it, its key path under the pipe: `prompt`, `question`,
+    `questions.<name>.question`, `text`. A template that is absent is skipped, and so is every template of a pipe that
+    declares no input, since nothing it reads can then reach an `Audio`.
+
+    Raises:
+        TemplateReadsUnspokenFileError: A template reads a variable whose path reaches an `Audio`, `method.schema_violation`.
+    """
+    refuse_file_reads(
+        pipe_code=pipe_code,
+        domain_code=domain_code,
+        input_specs=input_specs,
+        templates=templates,
+        template_category=template_category,
+        native_concept_code=NativeConceptCode.AUDIO,
+        content_class=AudioContent,
+        describe_finding=describe_audio_variable_finding,
+    )
+
+
+def refuse_file_reads(
+    *,
+    pipe_code: str,
+    domain_code: str,
+    input_specs: dict[str, str],
+    templates: list[tuple[str, str | None]],
+    template_category: TemplateCategory,
+    native_concept_code: NativeConceptCode,
+    content_class: type[StuffContent],
+    describe_finding: Callable[..., str],
+) -> None:
+    """Refuse the first template variable of a pipe whose path reaches a file of the kind given, located on its template field.
+
+    The kind is a native file concept and its content class, `Audio` and `AudioContent` for instance, and `describe_finding`
+    is called with the keyword `variable_path` to word the refusal, since each kind points to its own remedy. Templates are
+    given and skipped as `refuse_audio_reads` says.
+
+    Raises:
+        TemplateReadsUnspokenFileError: A template reads a variable whose path reaches such a file, `method.schema_violation`.
+    """
+    if not input_specs:
+        return
+    for template_field, template_source in templates:
+        if not template_source:
+            continue
+        file_paths = find_file_variable_paths(
+            template_source=template_source,
+            input_specs=input_specs,
+            domain_code=domain_code,
+            template_category=template_category,
+            native_concept_code=native_concept_code,
+            content_class=content_class,
+        )
+        if file_paths:
+            raise TemplateReadsUnspokenFileError(
+                pipe_code=pipe_code,
+                domain_code=domain_code,
+                template_field=template_field,
+                finding=describe_finding(variable_path=file_paths[0]),
+            )
+
+
 def _resolve_concept(*, concept_spec: str, domain_code: str) -> Concept:
     parsed_spec = parse_concept_with_multiplicity(concept_spec)
     domain_and_code = ConceptFactory.make_domain_and_concept_code_from_concept_ref_or_code(
@@ -196,23 +308,25 @@ def _resolve_concept(*, concept_spec: str, domain_code: str) -> Concept:
     )
 
 
-def _path_reaches_audio(*, segments: tuple[str, ...], root_concept: Concept) -> bool:
+def _path_reaches_file(
+    *, segments: tuple[str, ...], root_concept: Concept, native_concept_code: NativeConceptCode, content_class: type[StuffContent]
+) -> bool:
     # A dynamic concept is compatible with everything, which says nothing about what its value holds: it renders as
-    # text, and an author who means a recording declares Audio.
+    # text, and an author who means a file declares its kind.
     if NativeConceptCode.is_dynamic_concept(concept_code=root_concept.code):
         return False
     concept_library = get_concept_library()
-    # Multiplicity does not matter: an item of a list of recordings is refused as the list is, so the item segments
+    # Multiplicity does not matter: an item of a list of files is refused as the list is, so the item segments
     # drop out, and a list field's annotation is unwrapped to its item's model below.
     field_names = [segment for segment in segments if segment != LIST_ITEM_SEGMENT]
     if not field_names:
         return concept_library.is_compatible(
             tested_concept=root_concept,
-            wanted_concept=get_native_concept(NativeConceptCode.AUDIO),
+            wanted_concept=get_native_concept(native_concept_code),
             strict=True,
         )
     if not root_concept.declares_a_structure_class:
-        # A concept with no structure class, such as Anything, has no fields to follow: a field read from it is no Audio.
+        # A concept with no structure class, such as Anything, has no fields to follow: a field read from it is no file.
         return False
     annotation: Any = concept_library.get_structure_class(concept=root_concept)
     for field_name in field_names:
@@ -221,7 +335,7 @@ def _path_reaches_audio(*, segments: tuple[str, ...], root_concept: Concept) -> 
             return False
         annotation = model_class.model_fields[field_name].annotation
     reached_class = _model_class_of(annotation=annotation)
-    return reached_class is not None and issubclass(reached_class, AudioContent)
+    return reached_class is not None and issubclass(reached_class, content_class)
 
 
 def _model_class_of(*, annotation: Any) -> type[BaseModel] | None:

@@ -166,6 +166,24 @@ class PipeLLM(PipeOperator[PipeLLMOutput]):
                 provided_concept_code=self.output.concept.concept_ref,
             ).with_params(declared=self.output.concept.concept_ref, pipe_type=self.type)
 
+        # A language model writes text, never a recording: speech is a PipeSpeechGen's, which a PipeLLM may write the text of.
+        # Strict, so a structure that merely holds an optional Audio field is not mistaken for an Audio.
+        audio_concept = get_native_concept(native_concept=NativeConceptCode.AUDIO)
+        if not is_dynamic_output and get_concept_library().is_compatible(
+            tested_concept=self.output.concept, wanted_concept=audio_concept, strict=True
+        ):
+            msg = (
+                f"The output of the PipeLLM '{self.code}' cannot be an Audio: its output concept is '{self.output.concept.concept_ref}'. "
+                "Use a PipeSpeechGen to turn a text into speech. You can use a PipeLLM to write the text it speaks."
+            )
+            raise PipeValidationError(
+                message=msg,
+                error_type=PipeValidationErrorType.INADEQUATE_OUTPUT_CONCEPT,
+                domain_code=self.domain_code,
+                pipe_code=self.code,
+                provided_concept_code=self.output.concept.concept_ref,
+            ).with_params(declared=self.output.concept.concept_ref, pipe_type=self.type)
+
         self._refuse_a_setting_its_model_refuses(is_dynamic_output=is_dynamic_output)
 
     def _refuse_a_setting_its_model_refuses(self, *, is_dynamic_output: bool) -> None:

@@ -26,8 +26,12 @@ from pipelex.pipe_operators.llm.pipe_llm import PipeLLM
 from pipelex.pipe_operators.llm.pipe_llm_factory import PipeLLMFactory
 from pipelex.pipe_operators.search.pipe_search import PipeSearch
 from pipelex.pipe_operators.search.pipe_search_factory import PipeSearchFactory
+from pipelex.pipe_operators.speech_gen.pipe_speech_gen import PipeSpeechGen
+from pipelex.pipe_operators.speech_gen.pipe_speech_gen_factory import PipeSpeechGenFactory
 from pipelex.pipe_operators.structure.pipe_structure import PipeStructure
 from pipelex.pipe_operators.structure.pipe_structure_factory import PipeStructureFactory
+from pipelex.pipe_operators.transcribe.pipe_transcribe import PipeTranscribe
+from pipelex.pipe_operators.transcribe.pipe_transcribe_factory import PipeTranscribeFactory
 from pipelex.pipe_signature.pipe_signature import PipeSignature
 from pipelex.pipe_signature.pipe_signature_factory import PipeSignatureFactory
 from pipelex.system.registries.registry_base import RegistryModels
@@ -51,6 +55,8 @@ class PipeRegistryModels(RegistryModels):
         PipeExtract,
         PipeSearch,
         PipeJudge,
+        PipeTranscribe,
+        PipeSpeechGen,
         PipeStructure,
         PipeDocGen,
     ]
@@ -63,6 +69,8 @@ class PipeRegistryModels(RegistryModels):
         PipeExtractFactory,
         PipeSearchFactory,
         PipeJudgeFactory,
+        PipeTranscribeFactory,
+        PipeSpeechGenFactory,
         PipeStructureFactory,
         PipeDocGenFactory,
     ]

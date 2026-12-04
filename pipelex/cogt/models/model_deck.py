@@ -1450,6 +1450,14 @@ class ModelDeck(ConfigModel):
             is_quiet=False,
         )
 
+    def get_resolved_model_handle(self, *, model_handle: str, model_type: ModelType) -> str:
+        """The handle a model reference resolves to, written as a reference that parses back to it, whatever its spelling.
+
+        A setting pinned to it doubles as a distributed run's routing key, and every later lookup reads it again.
+        """
+        inference_model = self.get_required_inference_model(model_handle=model_handle, model_type=model_type)
+        return write_model_handle(name=inference_model.name)
+
     def peek_inference_model(self, *, model_handle: str, model_type: ModelType) -> InferenceModelSpec | None:
         """The model a run through `model_handle` would call now, or None when it would find none, looked up without side effects.
 

@@ -165,7 +165,14 @@ if TYPE_CHECKING:
 # boot-orchestrator plugin whose runtime replays its workflow code claims it with a ``WorkflowExecutionProbe``
 # (``pipelex.system.telemetry.workflow_execution``), so pipe spans opened there are replay-safe, and a plugin that does
 # not claim it keeps every span as before.
-PLUGIN_API_VERSION: int = 14
+#
+# v15 made the content generator's audio leaves reachable, now that ``PipeTranscribe`` and ``PipeSpeechGen`` run:
+# ``make_transcript`` turns a ``TranscriptionAssignment`` into a ``TranscriptContent``, and ``make_speech_audio`` a
+# ``SpeechGenAssignment`` into the stored ``AudioContent`` it speaks. Both joined the protocol with default bodies that
+# refuse as ``runtime.misconfigured``, so a content generator written against v14 would pass discovery and fail its
+# first audio step with a deployment fault; the bump turns that into a discovery-time mismatch naming the plugin, so an
+# orchestrator dispatches both leaves before it serves such a step.
+PLUGIN_API_VERSION: int = 15
 
 
 @runtime_checkable
