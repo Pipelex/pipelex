@@ -1,10 +1,15 @@
 # Changelog
 
-## [v0.125.1] - 2026-12-04
+## [Unreleased]
 
 ### Fixed
 
 - **`method_ref` fetches on the API server**: a fetch runs off the event loop, in a pool of its own that runs at most four at once, so a slow or large repository holds up no other request, `/health` included. A repository larger than the whole clone cache once cloned is refused before it is installed with a `422` `method.package_invalid` whose `reason` is `repository_too_large`, naming the limit, and the cache keeps no entry over its byte bound for being the newest. A cached clone a request is reading is never evicted, by another thread or by another worker process sharing `METHOD_CACHE_DIR`, which several worker processes can now share.
+
+## [v0.125.1] - 2026-12-04
+
+### Fixed
+
 - **Media urls in the stuff viewer page**: an image or PDF whose url holds a double or single quote now shows in `main_stuff_viewer.html` from its url exactly as written, where a double quote cut the url short. The page's `escapeHtml` helper now escapes both quotes as well as `&`, `<` and `>`, so its result fits a quoted attribute as well as text.
 
 ## [v0.125.0] - 2026-12-04
