@@ -3,11 +3,16 @@
 // Used by both mermaidflow and reactflow implementations
 // ============================================================
 
-// XSS-safe HTML escaping
+// Escape text for use in HTML text or a quoted attribute. null and undefined become the empty string.
+// A url meant for an attribute is better set as a property of an element built with createElement.
 function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
+    if (text === null || text === undefined) return '';
+    return String(text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
 
 // Make all links in a container open in new windows
