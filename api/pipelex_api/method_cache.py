@@ -10,20 +10,23 @@ copy of the old SHA ages out on its own.
 
 The cache is per server instance (a directory under the system temp dir by default,
 `METHOD_CACHE_DIR` to override) and bounded three ways — clone count, total bytes, and age —
-via the `MAX_METHOD_CACHE_*` knobs in `pipelex_api.limits`. Eviction runs on insert, oldest-first by
-last use, and never evicts the most recently used entry. Package location, bounds, and the
-structures scan are NOT cached: they re-run against the cached clone on every request, so a
-deployment-mode change (or a ceiling change) applies immediately.
+via the `MAX_METHOD_CACHE_*` knobs in `pipelex_api.limits`. Eviction runs on insert, and once
+when the process first uses the cache, oldest-first by last use; no entry is kept for being the
+newest, and an entry larger than the byte bound by itself goes first. A fresh clone larger than
+the byte bound by itself is refused before it is installed, with its size and the limit named.
+Package location, bounds, and the structures scan are NOT cached: they re-run against the
+cached clone on every request, so a deployment-mode change (or a ceiling change) applies
+immediately.
 
-Concurrency: clones land in a per-request staging directory and are installed with an atomic
-`rename`, so two concurrent requests for the same SHA cannot corrupt each other — the loser
-of the rename race discards its staging copy and uses the winner's. Fetches run concurrently,
-each on a thread of its own, so a request reads its package from the clone while another
-request's miss may be evicting: `pinned_package` pins the clone for as long as its caller reads
-it, and eviction skips a pinned clone. The resolution seam (`pipelex_api.method_source`) reads
-everything it needs out of the clone under that pin, before the run starts, so eviction never
-pulls a directory out from under a read or a running pipeline. The pins are this process's: a
-deployment running several worker processes gives each its own `METHOD_CACHE_DIR`.
+Concurrency: clones land in a per-request staging directory, outside any lock, and are
+installed with a `rename`. Everything that reads or changes the installed entries — the
+lookup, the install, the eviction, and the caller's reads out of the clone it was handed —
+runs under the cache lock (`_cache_locked`): a `threading.Lock` for the threads of this
+process, and a lock file in the cache directory for every worker process sharing it. A clone
+a request is reading is therefore never evicted, whichever thread or process evicts. The
+resolution seam (`pipelex_api.method_source`) reads everything it needs out of the clone
+inside `pinned_package`, before the run starts, so the lock is held only for those reads,
+never across a run, and the slow steps, `git ls-remote` and the clone, run outside it.
 """
 
 import os
@@ -38,13 +41,15 @@ from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 
+from filelock import FileLock
 from mthds.protocol.problem.registry import CoreCode
 from pipelex import log
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.methods.exceptions import MethodFetchError
+from pipelex.methods.exceptions import MethodFetchError, MethodPackageTooLargeError
 from pipelex.methods.fetching import FetchedMethodPackage, ensure_package_within_bounds, fetch_method_package
 from pipelex.methods.method_ref import MethodRef
 from pipelex.methods.package_locator import locate_package_in_clone
+from pipelex.methods.package_reason import MethodPackageReason
 from pipelex.system.environment import get_optional_env
 
 from pipelex_api.limits import MAX_METHOD_CACHE_AGE_SECONDS, MAX_METHOD_CACHE_CLONES, MAX_METHOD_CACHE_TOTAL_BYTES
@@ -52,6 +57,7 @@ from pipelex_api.limits import MAX_METHOD_CACHE_AGE_SECONDS, MAX_METHOD_CACHE_CL
 LS_REMOTE_TIMEOUT_SECONDS = 60
 
 _STAGING_DIR_NAME = ".staging"
+_LOCK_FILE_NAME = ".lock"
 _DEFAULT_CACHE_DIR_NAME = "pipelex-api-method-cache"
 
 
@@ -147,40 +153,27 @@ class MethodCloneCache:
 
     def __init__(self, *, root_dir: Path) -> None:
         self._root = root_dir
-        self._lock = threading.Lock()
-        # How many callers read each clone, by its directory's name; eviction skips a clone named here.
-        self._pins: dict[str, int] = {}
+        self._root.mkdir(parents=True, exist_ok=True)
+        self._thread_lock = threading.Lock()
+        self._file_lock = FileLock(self._root / _LOCK_FILE_NAME)
+
+    @contextmanager
+    def _cache_locked(self) -> Generator[None, None, None]:
+        """Hold the cache against every other thread of this process and every process sharing its directory.
+
+        The threads of this process queue on the `threading.Lock`, so only one of them at a time waits on the lock file,
+        which the operating system releases when its holder's process ends, however it ends.
+        """
+        with self._thread_lock, self._file_lock:
+            yield
 
     @contextmanager
     def pinned_package(self, *, ref: MethodRef, clone_url: str | None = None) -> Generator[FetchedMethodPackage, None, None]:
         """The package a reference points at, its clone kept from eviction until the caller leaves the block.
 
-        Args:
-            ref: The parsed method reference.
-            clone_url: Override for the derived clone URL (tests, non-default remotes).
-
-        Raises:
-            The failures of `_fetch_and_pin`.
-        """
-        package = self._fetch_and_pin(ref=ref, clone_url=clone_url)
-        try:
-            yield package
-        finally:
-            with self._lock:
-                self._unpin(clone_name=package.clone_dir.name)
-
-    def _pin(self, *, clone_name: str) -> None:
-        self._pins[clone_name] = self._pins.get(clone_name, 0) + 1
-
-    def _unpin(self, *, clone_name: str) -> None:
-        remaining = self._pins.get(clone_name, 0) - 1
-        if remaining > 0:
-            self._pins[clone_name] = remaining
-        else:
-            self._pins.pop(clone_name, None)
-
-    def _fetch_and_pin(self, *, ref: MethodRef, clone_url: str | None) -> FetchedMethodPackage:
-        """Return the package a reference points at, its clone pinned, cloning only when its SHA is not cached.
+        The reference is resolved to its commit SHA, and on a miss cloned into staging, before the cache is taken. From
+        the lookup, or the install, to the end of the block, the cache is held (`_cache_locked`), so the caller reads the
+        clone while no thread and no process can evict it, and keeps the block to those reads.
 
         Always re-runs package location and the bounds check against the (possibly cached)
         clone — only the clone itself is cached, never a verdict about it.
@@ -189,51 +182,52 @@ class MethodCloneCache:
             ref: The parsed method reference.
             clone_url: Override for the derived clone URL (tests, non-default remotes).
 
-        Returns:
-            The fetched package, rooted inside the cache directory.
-
         Raises:
             MethodFetchError: If SHA resolution or the clone fails, or `@<tag>` is not a tag.
             MethodPackageNotFoundError: If no package matches the requested address.
             MethodPackageAmbiguityError: If more than one package matches.
-            MethodPackageTooLargeError: If the selected package exceeds the ceilings.
+            MethodPackageTooLargeError: If the selected package exceeds the ceilings, or the clone alone exceeds the
+                cache's byte bound.
             MethodPackageSymlinkError: If the selected package contains a symlink.
         """
         commit_sha = resolve_remote_commit_sha(ref=ref, clone_url=clone_url)
-        clone_dir = self._root / commit_sha
-        with self._lock:
+        with self._cache_locked():
+            clone_dir = self._root / commit_sha
             if clone_dir.is_dir():
                 os.utime(clone_dir)  # LRU bookkeeping: mtime is the eviction order
-                package = self._package_from_clone(ref=ref, clone_dir=clone_dir, commit_sha=commit_sha)
-                self._pin(clone_name=clone_dir.name)
-                return package
+                yield self._package_from_clone(ref=ref, clone_dir=clone_dir, commit_sha=commit_sha)
+                return
 
-        # Miss: clone into a per-request staging dir (outside the lock — clones are slow),
-        # then install atomically. A tag repointed between ls-remote and clone resolves to the
-        # clone's ACTUAL commit SHA — that is what gets recorded and keyed, never the stale one.
+        # Miss: clone into a per-request staging dir (outside the lock — clones are slow), then
+        # install. A tag repointed between ls-remote and clone resolves to the clone's ACTUAL
+        # commit SHA — that is what gets recorded and keyed, never the stale one.
         staging_root = self._root / _STAGING_DIR_NAME
         staging_root.mkdir(parents=True, exist_ok=True)
         staging_dir = staging_root / uuid.uuid4().hex
         try:
             fetched = fetch_method_package(ref=ref, dest_dir=staging_dir, clone_url=clone_url)
+            _ensure_clone_fits_the_cache(clone_dir=staging_dir, ref=ref)
             target_dir = self._root / fetched.commit_sha
-            with self._lock:
-                if not target_dir.exists():
-                    try:
-                        staging_dir.rename(target_dir)
-                    except OSError:
-                        # A concurrent request installed the same SHA between the check and the
-                        # rename; its copy is identical (same commit), so use it.
-                        log.debug(f"A concurrent request installed method clone {fetched.commit_sha} first, and its copy is used")
+            with self._cache_locked():
+                if target_dir.exists():
+                    # Another request installed the same SHA while this one was cloning; its copy is identical (same commit).
+                    log.debug(f"A concurrent request installed method clone {fetched.commit_sha} first, and its copy is used")
+                else:
+                    staging_dir.rename(target_dir)
                 os.utime(target_dir)  # the clone just installed, or used, is the newest entry
-                try:
-                    package = self._package_from_clone(ref=ref, clone_dir=target_dir, commit_sha=fetched.commit_sha)
-                    self._pin(clone_name=target_dir.name)
-                finally:
-                    self._evict()
-                return package
+                self._evict(keep=target_dir)
+                yield self._package_from_clone(ref=ref, clone_dir=target_dir, commit_sha=fetched.commit_sha)
         finally:
             shutil.rmtree(staging_dir, ignore_errors=True)
+
+    def enforce_bounds(self) -> None:
+        """Evict what the age, count and byte bounds leave no room for, keeping nothing for being the newest.
+
+        Run once when the process first uses the cache, so the bounds of this start apply to the entries an earlier
+        process left, whatever bounds it ran with.
+        """
+        with self._cache_locked():
+            self._evict(keep=None)
 
     def _package_from_clone(self, *, ref: MethodRef, clone_dir: Path, commit_sha: str) -> FetchedMethodPackage:
         """Locate + bound the requested package inside a cached clone (never cached themselves)."""
@@ -248,35 +242,56 @@ class MethodCloneCache:
             manifest=located.manifest,
         )
 
-    def _evict(self) -> None:
-        """Enforce the age, count, and byte bounds — oldest-first, keeping the newest entry.
+    def _evict(self, *, keep: Path | None) -> None:
+        """Enforce the age, count, and byte bounds — an entry over the byte bound by itself first, then oldest-first.
 
-        Called with the lock held, right after an install. A clone a caller is reading, pinned, is
-        never evicted, though it still counts toward the bounds. Best-effort by design: a clone
-        directory another process already removed is simply skipped.
+        Called with the cache held (`_cache_locked`), so no request is reading any entry but `keep`, the one the caller
+        is about to read, which is spared. That entry was refused before its install had it been larger than the byte
+        bound by itself, so once every other entry is gone the bounds hold.
         """
         entries = sorted(
             (entry for entry in self._root.iterdir() if entry.is_dir() and entry.name != _STAGING_DIR_NAME),
             key=lambda entry: entry.stat().st_mtime,
         )
-        if not entries:
-            return
-        newest = entries[-1]
         now = time.time()
-        survivors: list[Path] = []
+        survivors: list[tuple[Path, int]] = []
         for entry in entries:
-            if entry != newest and entry.name not in self._pins and now - entry.stat().st_mtime > MAX_METHOD_CACHE_AGE_SECONDS:
+            if entry == keep:
+                survivors.append((entry, _directory_size_bytes(entry)))
+                continue
+            if now - entry.stat().st_mtime > MAX_METHOD_CACHE_AGE_SECONDS:
                 shutil.rmtree(entry, ignore_errors=True)
-            else:
-                survivors.append(entry)
+                continue
+            entry_bytes = _directory_size_bytes(entry)
+            if entry_bytes > MAX_METHOD_CACHE_TOTAL_BYTES:
+                # No room could ever hold it, so it goes before any entry within the bound is evicted for it.
+                shutil.rmtree(entry, ignore_errors=True)
+                continue
+            survivors.append((entry, entry_bytes))
         clone_count = len(survivors)
-        total_bytes = sum(_directory_size_bytes(entry) for entry in survivors)
-        evictable = [entry for entry in survivors if entry != newest and entry.name not in self._pins]
+        total_bytes = sum(entry_bytes for _, entry_bytes in survivors)
+        evictable = [(entry, entry_bytes) for entry, entry_bytes in survivors if entry != keep]
         while evictable and (clone_count > MAX_METHOD_CACHE_CLONES or total_bytes > MAX_METHOD_CACHE_TOTAL_BYTES):
-            oldest = evictable.pop(0)
+            oldest, oldest_bytes = evictable.pop(0)
             clone_count -= 1
-            total_bytes -= _directory_size_bytes(oldest)
+            total_bytes -= oldest_bytes
             shutil.rmtree(oldest, ignore_errors=True)
+
+
+def _ensure_clone_fits_the_cache(*, clone_dir: Path, ref: MethodRef) -> None:
+    """Refuse a fresh clone larger than the cache's byte bound by itself, before it is installed.
+
+    Raises:
+        MethodPackageTooLargeError: The clone takes more bytes than `MAX_METHOD_CACHE_TOTAL_BYTES`, naming its size and the
+            limit.
+    """
+    clone_bytes = _directory_size_bytes(clone_dir)
+    if clone_bytes > MAX_METHOD_CACHE_TOTAL_BYTES:
+        msg = (
+            f"The repository behind method reference '{ref.ref_str}' takes {clone_bytes} bytes once cloned, over the "
+            f"{MAX_METHOD_CACHE_TOTAL_BYTES}-byte limit of this server's method cache, so it is not kept."
+        )
+        raise MethodPackageTooLargeError(msg).with_params(reason=MethodPackageReason.REPOSITORY_TOO_LARGE, limit=MAX_METHOD_CACHE_TOTAL_BYTES)
 
 
 @cache
@@ -289,5 +304,6 @@ def get_method_clone_cache() -> MethodCloneCache:
     """
     configured = get_optional_env("METHOD_CACHE_DIR")
     root_dir = Path(configured) if configured else Path(tempfile.gettempdir()) / _DEFAULT_CACHE_DIR_NAME
-    root_dir.mkdir(parents=True, exist_ok=True)
-    return MethodCloneCache(root_dir=root_dir)
+    clone_cache = MethodCloneCache(root_dir=root_dir)
+    clone_cache.enforce_bounds()
+    return clone_cache

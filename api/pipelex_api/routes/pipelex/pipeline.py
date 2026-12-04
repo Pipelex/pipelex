@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, NamedTuple, cast
@@ -38,7 +37,7 @@ from pipelex_api.blob_store import RunnerBlobStore
 from pipelex_api.bundle_resources import decode_bundle_resources
 from pipelex_api.exceptions import CustomCodeOrigin, ReservedObjectKeyError, RunnerAuthError, RunnerRequestError
 from pipelex_api.json_body import decode_json_body
-from pipelex_api.method_source import fetched_method
+from pipelex_api.method_source import fetched_method_async
 from pipelex_api.method_tree_request import (
     BUNDLE_FIELD,
     REQUEST_METHOD_LABEL,
@@ -990,7 +989,7 @@ async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str) 
     method_provenance: MethodProvenance | None = None
     method_label = REQUEST_METHOD_LABEL
     if run_request.method_ref is not None:
-        fetched = await asyncio.to_thread(fetched_method, run_request.method_ref)
+        fetched = await fetched_method_async(method_ref=run_request.method_ref)
         request_method: RequestMethod | None = fetched.request_method
         ensure_method_holds_a_bundle(request_method=fetched.request_method, label=f"Method package {fetched.label}")
         ensure_python_allowed(request_method=fetched.request_method, label=f"Method package {fetched.label}", origin=CustomCodeOrigin.PACKAGE)
