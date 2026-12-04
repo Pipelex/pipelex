@@ -4,6 +4,7 @@ from pydantic import Field
 
 from pipelex.cogt.doc_gen.layout_builder import build_layout_document
 from pipelex.cogt.doc_gen.layout_tree import FieldGridBlock, ImageBlock, LayoutField, MarkdownBlock, ParagraphsBlock, SectionBlock, TableBlock
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.html_content import HtmlContent
 from pipelex.core.stuffs.image_content import ImageContent
@@ -137,6 +138,17 @@ class TestLayoutBuilder:
 
         assert not any(isinstance(block, TableBlock) for block in document.blocks)
         assert document.image_urls() == ["pipelex-storage://s/a.png", "pipelex-storage://s/b.png"]
+
+    def test_an_audio_input_prints_where_it_opens_and_never_its_embedded_bytes(self) -> None:
+        hosted = AudioContent(url="https://example.com/board-meeting.wav", title="Board meeting")
+        embedded = AudioContent(url="data:audio/wav;base64,UklGRiQAAABXQVZF", mime_type="audio/wav")
+
+        document = build_layout_document(title="Minutes", named_contents=[("recording", hosted), ("backup", embedded)])
+
+        assert document.blocks == [
+            FieldGridBlock(fields=[LayoutField(label="Board meeting", value="https://example.com/board-meeting.wav")]),
+            FieldGridBlock(fields=[LayoutField(label="Backup", value="embedded audio/wav")]),
+        ]
 
     def test_an_html_input_prints_its_visible_text(self) -> None:
         document = build_layout_document(

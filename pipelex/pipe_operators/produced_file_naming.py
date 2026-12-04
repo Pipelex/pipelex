@@ -1,7 +1,7 @@
 """Name the files an operator produces from its `output_filename` (spec: mthds-format.md, "Naming Produced Files").
 
 Once an operator whose blueprint states `output_filename` has produced its output, the template is rendered once with the
-pipe's inputs, and each `Image` or `Document` of the output takes the name built from it as its `filename`, the name a
+pipe's inputs, and each `Image`, `Document` or `Audio` of the output takes the name built from it as its `filename`, the name a
 download reads: a plural output's second and later items take ` (2)`, ` (3)` and so on. The name never decides where a
 file is stored, so the stored file and its URL are left as they were.
 
@@ -18,9 +18,8 @@ from urllib.parse import urlparse
 
 from pipelex import log
 from pipelex.core.memory.working_memory import WorkingMemory
-from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.exceptions import StoredValueNotLoadedError, StoredValueUnreadableError
-from pipelex.core.stuffs.image_content import ImageContent
+from pipelex.core.stuffs.file_content import FILE_CONTENT_CLASSES, FileContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff import Stuff
 from pipelex.core.stuffs.stuff_content import StuffContent
@@ -47,8 +46,6 @@ from pipelex.tools.misc.filetype_utils import UNKNOWN_FILE_TYPE, mime_type_to_ex
 from pipelex.tools.misc.produced_file_name import build_produced_file_name
 from pipelex.tools.storage.exceptions import StorageFileNotFoundError, StorageGcpError, StorageLocalError, StorageNotConfiguredError, StorageS3Error
 from pipelex.tools.uri.exceptions import UriReadRefusedError, UriTextNotUtf8Error, UriTextTooLargeError
-
-FileContent = ImageContent | DocumentContent
 
 # Every way loading a stored text a file name reads can fail, as the loader documents them (`load_text_from_any_uri`,
 # `load_bytes_from_any_uri`, `load_stored_value`): refused by the run's read scope, past the read cap, not UTF-8, not a
@@ -151,7 +148,7 @@ async def render_output_filename(*, output_filename: str, naming_context: dict[s
 
 
 def _named(*, content: StuffContent, rendered: str | None, pipe_code: str, item_number: int) -> StuffContent:
-    if not isinstance(content, (ImageContent, DocumentContent)):
+    if not isinstance(content, FILE_CONTENT_CLASSES):
         return content
     name = build_produced_file_name(rendered=rendered, default_name=runtime_file_name(content=content, pipe_code=pipe_code), item_number=item_number)
     # A copy: an operator may hand an input's own file on as its output, and renaming it in place would rename the input.
@@ -163,18 +160,18 @@ async def name_produced_files(*, output_filename: str, main_stuff: Stuff, naming
     content = main_stuff.content
     if isinstance(content, ListContent):
         items: list[StuffContent] = list(content.items)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
-        if not any(isinstance(item, (ImageContent, DocumentContent)) for item in items):
+        if not any(isinstance(item, FILE_CONTENT_CLASSES) for item in items):
             return
         rendered = await render_output_filename(output_filename=output_filename, naming_context=naming_context, pipe_code=pipe_code)
         file_number = 0
         named_items: list[StuffContent] = []
         for item in items:
-            if isinstance(item, (ImageContent, DocumentContent)):
+            if isinstance(item, FILE_CONTENT_CLASSES):
                 file_number += 1
             named_items.append(_named(content=item, rendered=rendered, pipe_code=pipe_code, item_number=file_number))
         main_stuff.content = content.model_copy(update={"items": named_items})
         return
-    if not isinstance(content, (ImageContent, DocumentContent)):
+    if not isinstance(content, FILE_CONTENT_CLASSES):
         return
     rendered = await render_output_filename(output_filename=output_filename, naming_context=naming_context, pipe_code=pipe_code)
     main_stuff.content = _named(content=content, rendered=rendered, pipe_code=pipe_code, item_number=1)

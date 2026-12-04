@@ -21,7 +21,8 @@ from pipelex.cogt.models.model_suggestion import ModelReferenceName, find_model_
 class ModelCheckCategory(StrEnum):
     """The categories the model reference check covers, in the order every list it returns follows.
 
-    These are the MTHDS Protocol's model categories, in the protocol's order, then `doc_gen`, the family
+    These are the MTHDS Protocol's model categories this runtime serves models for, in the protocol's order, so not yet
+    `transcription` nor `speech_gen`, then `doc_gen`, the family
     of `PipeDocGen`. The protocol defines no category for `doc_gen`, so the model listing leaves it out,
     but a method names a `doc_gen` model in its `model` field like any other, so the check covers it.
     """

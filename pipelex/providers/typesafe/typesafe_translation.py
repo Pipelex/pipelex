@@ -37,7 +37,7 @@ from enum import StrEnum
 from operator import itemgetter
 from typing import Any, assert_never
 
-from mthds.protocol.problem.registry import CoreCode
+from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
 from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict
@@ -319,7 +319,7 @@ def typesafe_image_too_heavy(*, image_number: int, input_name: str | None, size:
         msg=msg,
         error_code=CoreCode.INPUT_TOO_LARGE,
         remedy=f"Send a lighter image, under {_describe_bytes(nb_bytes=TYPESAFE_IMAGE_MAX_BYTES)}.",
-    ).with_params(**_input_name_param(input_name=input_name), limit=TYPESAFE_IMAGE_MAX_BYTES, size=size)
+    ).with_params(**_input_name_param(input_name=input_name), limit=TYPESAFE_IMAGE_MAX_BYTES, size=size, unit=InputTooLargeUnit.BYTES)
 
 
 def typesafe_image_undecodable(*, image_number: int, input_name: str | None) -> TypesafeImageUnsupportedError:

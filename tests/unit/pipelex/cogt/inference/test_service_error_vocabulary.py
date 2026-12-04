@@ -176,6 +176,7 @@ _TOO_LARGE_WITH_FACTS = ServiceErrorCode(
     error_code=CoreCode.INPUT_TOO_LARGE,
     detail="The files were over the provider's limit — use smaller files.",
     body_params={"input": "reference", "size": "size_bytes", "limit": "limit_bytes"},
+    stated_params={"unit": "bytes"},
 )
 
 
@@ -209,26 +210,26 @@ class TestParamsFromBody:
 
         problem = _render_with_body(mocker, body=body).to_problem(view=ProblemView.CALLER)
 
-        assert problem.detail == "The input 'doc.pdf' reaches 26168984, past the limit of 14999985."
+        assert problem.detail == "The input 'doc.pdf' reaches 26168984 bytes, past the limit of 14999985 bytes."
         assert problem.params is not None
-        assert problem.params.as_wire() == {"input": "doc.pdf", "size": 26168984, "limit": 14999985}
+        assert problem.params.as_wire() == {"input": "doc.pdf", "size": 26168984, "limit": 14999985, "unit": "bytes"}
 
     def test_a_top_level_field_is_read_where_the_openai_client_leaves_it(self, mocker: MockerFixture) -> None:
         body = {"message": "too large", "code": "svc-files-too-large", "reference": "doc.pdf", "size_bytes": 10, "limit_bytes": 5}
 
         error = _render_with_body(mocker, body=body)
 
-        assert error.given_params == {"input": "doc.pdf", "size": 10, "limit": 5}
+        assert error.given_params == {"input": "doc.pdf", "size": 10, "limit": 5, "unit": "bytes"}
 
     @pytest.mark.parametrize(
         "body",
         [None, "not json", {"error": {"code": "svc-files-too-large"}}, {"error": {"reference": None, "size_bytes": None}}],
         ids=["no-body", "text-body", "no-facts", "null-facts"],
     )
-    def test_a_body_without_the_facts_gives_no_parameters(self, mocker: MockerFixture, body: object) -> None:
+    def test_a_body_without_the_facts_gives_only_the_stated_parameters(self, mocker: MockerFixture, body: object) -> None:
         error = _render_with_body(mocker, body=body)
 
-        assert error.given_params == {}
+        assert error.given_params == {"unit": "bytes"}
 
     def test_an_entry_reading_none_gives_none(self) -> None:
         assert _TOO_LARGE.params_from_body(body={"error": {"reference": "doc.pdf"}}) == {}
@@ -275,4 +276,50 @@ class TestParamsFromBody:
                 error_code=CoreCode.INPUT_TOO_LARGE,
                 detail="advice",
                 body_params={"host": "host"},
+            )
+
+    def test_an_entry_stating_a_parameter_its_code_does_not_declare_is_refused(self) -> None:
+        with pytest.raises(ValueError, match=r"states host, which 'input\.too_large' does not declare"):
+            ServiceErrorCode(
+                code="svc-bad",
+                category=InferenceErrorCategory.CONTENT,
+                user_action_kind=UserActionKind.CHANGE_INPUT,
+                error_code=CoreCode.INPUT_TOO_LARGE,
+                detail="advice",
+                stated_params={"host": "gateway"},
+            )
+
+    def test_an_entry_stating_a_parameter_the_runtime_states_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="states limit, which the runtime states itself"):
+            ServiceErrorCode(
+                code="svc-owned",
+                category=InferenceErrorCategory.CONTENT,
+                user_action_kind=UserActionKind.CHANGE_INPUT,
+                error_code=CoreCode.MODEL_CONTEXT_EXCEEDED,
+                detail="advice",
+                stated_params={"limit": "context_window"},
+            )
+
+    def test_an_entry_both_reading_and_stating_a_parameter_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="both reads unit from the error body and states it"):
+            ServiceErrorCode(
+                code="svc-both",
+                category=InferenceErrorCategory.CONTENT,
+                user_action_kind=UserActionKind.CHANGE_INPUT,
+                error_code=CoreCode.INPUT_TOO_LARGE,
+                detail="advice",
+                body_params={"unit": "unit"},
+                stated_params={"unit": "bytes"},
+            )
+
+    def test_a_model_not_found_entry_states_nothing(self) -> None:
+        with pytest.raises(ValueError, match="whose parameters the runtime states"):
+            ServiceErrorCode(
+                code="svc-nf",
+                category=InferenceErrorCategory.CONFIGURATION,
+                user_action_kind=UserActionKind.CHANGE_MODEL,
+                error_code=CoreCode.MODEL_UNAVAILABLE,
+                detail="advice",
+                is_model_not_found=True,
+                stated_params={"reason": "unknown_at_provider"},
             )

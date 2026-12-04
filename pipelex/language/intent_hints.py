@@ -87,6 +87,7 @@ class HintSiteValueKind(StrEnum):
     TIME_VALUED = "time_valued"
     IMAGE_VALUED = "image_valued"
     DOCUMENT_VALUED = "document_valued"
+    AUDIO_VALUED = "audio_valued"
     OTHER = "other"
 
     @property
@@ -100,6 +101,7 @@ class HintSiteValueKind(StrEnum):
                 | HintSiteValueKind.TIME_VALUED
                 | HintSiteValueKind.IMAGE_VALUED
                 | HintSiteValueKind.DOCUMENT_VALUED
+                | HintSiteValueKind.AUDIO_VALUED
                 | HintSiteValueKind.OTHER
             ):
                 return False
@@ -115,15 +117,16 @@ class HintSiteValueKind(StrEnum):
                 | HintSiteValueKind.TIME_VALUED
                 | HintSiteValueKind.IMAGE_VALUED
                 | HintSiteValueKind.DOCUMENT_VALUED
+                | HintSiteValueKind.AUDIO_VALUED
                 | HintSiteValueKind.OTHER
             ):
                 return False
 
     @property
     def is_file_valued(self) -> bool:
-        """Whether a value of this kind is a file: an image or a document."""
+        """Whether a value of this kind is a file: an image, a document or an audio recording."""
         match self:
-            case HintSiteValueKind.IMAGE_VALUED | HintSiteValueKind.DOCUMENT_VALUED:
+            case HintSiteValueKind.IMAGE_VALUED | HintSiteValueKind.DOCUMENT_VALUED | HintSiteValueKind.AUDIO_VALUED:
                 return True
             case (
                 HintSiteValueKind.TEXT_VALUED

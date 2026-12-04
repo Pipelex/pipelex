@@ -302,7 +302,7 @@ PipeImgGenRunError | inherits cause, else pipe.input_unresolved
 PipeJobError | runtime.unexpected
 PipeJudgeError | abstract
 PipeJudgeInputCapabilityError | model.capability_unsupported
-PipeLLMFactoryError | method.template_invalid
+PipeLLMFactoryError | one of method.template_invalid, method.schema_violation
 PipeLibraryError | one of method.name_conflict, method.ref_ambiguous, method.signature_mismatch, request.unsupported, runtime.unexpected
 PipeLoadRefusalError | inherits cause, else method.schema_violation
 PipeNotFoundError | method.pipe_unresolved
@@ -330,6 +330,7 @@ PipelineExecutionError | inherits cause, else runtime.unexpected
 PipelineInputContentError | inherits cause, else pipelex.storage.uri_invalid; or chosen: input.reference_not_found, input.file_unreadable
 PipelineInputFormatError | abstract
 PipelineInputFormatUnsupportedError | input.file_type_unsupported
+PipelineInputNotAnAudioError | input.file_type_unsupported
 PipelineInputNotAnImageError | input.file_type_unsupported
 PipelineInputUrlInvalidError | input.invalid
 PipelineInputUrlMissingError | input.invalid

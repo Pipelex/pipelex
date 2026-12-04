@@ -42,6 +42,7 @@ from rich.markup import escape
 from pipelex.base_exceptions import PipelexError
 from pipelex.cli.cli_factory import make_pipelex_for_cli
 from pipelex.cli.dev_cli.commands.projection_reference import (
+    ENVELOPE_CONCEPT_KEY,
     ENVELOPE_CONTENT_KEY,
     JSON_CONTENT_KEY,
     NATIVE_JSON,
@@ -114,11 +115,14 @@ DIVERGENCE_REASONS: dict[str, str] = {
         "round-trip takes it back."
     ),
     "object-native-keeps-envelope": (
-        "A native whose pinned definition carries an optional field beside its required one — native.Date — "
-        "renders as an object once the optional field is included, and the shaper's bare-value arm dispatches "
-        "a native on its scalar kind, so the object form is only re-shapable inside its {concept, content} "
-        "envelope. The projection keeps that envelope; the engine unwraps to a bare scalar, which it can only "
-        "do because it drops the optional field. A consequence of optional-field-included."
+        "A native the descriptor states as an object keeps its {concept, content} envelope in the compact "
+        "shape, while the engine unwraps it. A native whose pinned definition carries an optional field "
+        "beside its required one — native.Date — renders as an object once the optional field is included, "
+        "and the shaper's bare-value arm dispatches a native on its scalar kind, so the object form is only "
+        "re-shapable inside its envelope; the engine unwraps to a bare scalar, which it can only do because "
+        "it drops the optional field, a consequence of optional-field-included. A native that is an object "
+        "in its own right — native.Transcript — is re-shapable in the envelope as well as bare, and the "
+        "engine unwraps it to its bare content object."
     ),
 }
 
@@ -274,6 +278,7 @@ class DivergenceCollector:
         self._fixed_counts: dict[tuple[str, ...], int] = {}
         self._json_slot_paths: set[tuple[str, ...]] = set()
         self._json_list_slot_paths: set[tuple[str, ...]] = set()
+        self._envelope_slot_paths: set[tuple[str, ...]] = set()
 
     def register_fixed_counts(self, *, pipe_ref: str, descriptor: PipeInputFormDescriptor) -> None:
         """Record where this pipe's descriptor declares a fixed element count, by the path the walk meets.
@@ -314,6 +319,20 @@ class DivergenceCollector:
                     self._json_list_slot_paths.add((pipe_ref, COMPACT_SHAPE, field.name))
             elif native_code(node=field) == NATIVE_JSON:
                 self._json_slot_paths.add((pipe_ref, COMPACT_SHAPE, field.name))
+
+    def register_kept_envelopes(self, *, pipe_ref: str, descriptor: PipeInputFormDescriptor) -> None:
+        """Record where this pipe's compact shape keeps a single slot's `{concept, content}` envelope, by the path the walk meets.
+
+        The engine unwraps such a slot when it renders an object native — `native.Transcript` — to its bare content
+        object, so both sides are objects there and the plain object walk would read the envelope's two keys as fields
+        the projection invented and the content's fields as fields it dropped. Only the descriptor can say the envelope
+        is the slot's own framing rather than two structure fields that happen to bear its names. A list slot keeping
+        its envelope needs no entry: the engine's bare list beside the projected envelope is already a difference of
+        shape the last arm of the walk classes.
+        """
+        for field in descriptor.fields:
+            if not isinstance(field, ListField) and keeps_envelope(node=field):
+                self._envelope_slot_paths.add((pipe_ref, COMPACT_SHAPE, field.name))
 
     def _dict_field_name(self, *, path: list[str]) -> str:
         """The name of the field holding the dict at `path`: its last segment, unless an unwrapped `JSON` slot sits there."""
@@ -381,6 +400,23 @@ class DivergenceCollector:
                 projected_leaf = cast("dict[str, Any]", projected_value)[key]
                 if engine_leaf != projected_leaf:
                     self._unclassify(path=[*path, key], engine=engine_leaf, projected=projected_leaf)
+            return
+        if (
+            tuple(path) in self._envelope_slot_paths
+            and isinstance(engine_value, dict)
+            and isinstance(projected_value, dict)
+            and set(cast("dict[str, Any]", projected_value)) == {ENVELOPE_CONCEPT_KEY, ENVELOPE_CONTENT_KEY}
+            and ENVELOPE_CONCEPT_KEY not in cast("dict[str, Any]", engine_value)
+        ):
+            # An object native's slot, unwrapped by the engine and kept in its envelope by the projection: the envelope
+            # is the declared difference, and the content inside it is compared with the engine's bare object, at the
+            # path the projected template holds it, so a difference within the content still lands in its own class.
+            self._record(divergence_id="object-native-keeps-envelope", path=path, engine=engine_value, expected=projected_value)
+            self.compare(
+                engine_value=engine_value,
+                projected_value=cast("dict[str, Any]", projected_value)[ENVELOPE_CONTENT_KEY],
+                path=[*path, ENVELOPE_CONTENT_KEY],
+            )
             return
         if isinstance(engine_value, dict) and isinstance(projected_value, dict):
             engine_fields = cast("dict[str, Any]", engine_value)
@@ -577,6 +613,7 @@ def _capture_pipe(
     engine_dir = output_dir / ENGINE_DIR_NAME
     collector.register_fixed_counts(pipe_ref=pipe.pipe_ref, descriptor=descriptor)
     collector.register_json_unwraps(pipe_ref=pipe.pipe_ref, descriptor=descriptor)
+    collector.register_kept_envelopes(pipe_ref=pipe.pipe_ref, descriptor=descriptor)
     for explicit in (False, True):
         shape = EXPLICIT_SHAPE if explicit else COMPACT_SHAPE
         template, json_text, toml_text = _render_projection(descriptor=descriptor, explicit=explicit)

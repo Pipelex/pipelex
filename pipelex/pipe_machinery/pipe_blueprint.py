@@ -347,7 +347,7 @@ class PipeBlueprint(ABC, BaseModel):
         output_ref = parse_concept_with_multiplicity(self.output).concept_ref_or_code
         if NativeConceptCode.is_native_concept_ref_or_code(concept_ref_or_code=output_ref) and not is_file_valued_native(native_ref=output_ref):
             msg = (
-                "`output_filename` is allowed only on an operator whose output is file-valued (an Image or a Document), "
+                "`output_filename` is allowed only on an operator whose output is file-valued (an Image, a Document or an Audio), "
                 f"and this output is '{self.output}'"
             )
             raise ValueError(msg)

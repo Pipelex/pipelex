@@ -222,11 +222,15 @@ def render_inference_error(
         provider_metadata=metadata,
     ).with_error_code(classification.error_code)
     if classification.service_error_code is not None:
-        # The facts the service stated in its error body, which the code's sentences name: its message rides the
-        # diagnostics alone, so without them a caller reads the code's title.
-        body_params = classification.service_error_code.params_from_body(body=metadata.body)
-        if body_params:
-            failure.with_params(**body_params)
+        # The facts the service stated in its error body, which the code's sentences name, beside those the entry
+        # states for every occurrence: its message rides the diagnostics alone, so without them a caller reads the
+        # code's title.
+        service_params = {
+            **classification.service_error_code.stated_params,
+            **classification.service_error_code.params_from_body(body=metadata.body),
+        }
+        if service_params:
+            failure.with_params(**service_params)
     if classification.is_model_not_allowed:
         # The provider serves the model but does not allow it for this caller.
         failure.with_params(model=model_handle, model_type=_FAMILY_MODEL_TYPES[family], reason=ModelUnavailableReason.NOT_ALLOWED)

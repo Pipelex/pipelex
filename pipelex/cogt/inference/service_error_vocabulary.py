@@ -20,7 +20,9 @@ code does, and a service that contributes codes vouches that no vendor emits int
 from its parameters, never from the service's message, so a code such as `input.too_large` names the
 input, its size and the limit only when the error is given them. An entry names, in `body_params`,
 the field of the service's error section that holds each parameter, and the rendered error is given
-the values the body holds.
+the values the body holds. A parameter that is the same on every occurrence of the service's code, such
+as the `unit` of an `input.too_large` whose service always counts bytes, the entry states itself, in
+`stated_params`.
 """
 
 from collections.abc import Mapping
@@ -60,7 +62,9 @@ class ServiceErrorCode(BaseModel):
     `body_params` maps each parameter of `error_code` the service states in its error body to the
     field holding it, read in the body's `error` section first, then at its top level, where the
     OpenAI client leaves the section's fields; an entry naming a parameter its code does not declare
-    is refused when it is built.
+    is refused when it is built. `stated_params` gives the parameters that are the same on every
+    occurrence of the code, by their registry names, such as `unit` for a service whose size refusals
+    always count bytes; the body cannot also read them, and they follow the same rules.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -72,6 +76,7 @@ class ServiceErrorCode(BaseModel):
     detail: str
     is_model_not_found: bool = False
     body_params: dict[str, str] = Field(default_factory=dict)
+    stated_params: dict[str, str | int] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_error_code(self) -> Self:
@@ -84,18 +89,32 @@ class ServiceErrorCode(BaseModel):
         if self.category.is_retryable and not error_code_spec(self.error_code).invites_retry:
             msg = f"Service error code '{self.code}' is {self.category}, so it reports a code that invites a retry, not '{self.error_code}'"
             raise ValueError(msg)
-        undeclared = sorted(set(self.body_params) - error_code_spec(self.error_code).param_names)
+        declared = error_code_spec(self.error_code).param_names
+        undeclared = sorted(set(self.body_params) - declared)
         if undeclared:
             msg = f"Service error code '{self.code}' reads {', '.join(undeclared)} from the error body, which '{self.error_code}' does not declare"
             raise ValueError(msg)
-        if self.body_params and self.is_model_not_found:
+        undeclared_stated = sorted(set(self.stated_params) - declared)
+        if undeclared_stated:
+            msg = f"Service error code '{self.code}' states {', '.join(undeclared_stated)}, which '{self.error_code}' does not declare"
+            raise ValueError(msg)
+        if (self.body_params or self.stated_params) and self.is_model_not_found:
             msg = (
-                f"Service error code '{self.code}' means the model is not found, whose parameters the runtime states, so it reads none from the body"
+                f"Service error code '{self.code}' means the model is not found, whose parameters the runtime states, "
+                "so it reads none from the body and states none itself"
             )
             raise ValueError(msg)
         runtime_owned = sorted(set(self.body_params) & _runtime_owned_params(error_code=self.error_code))
         if runtime_owned:
             msg = f"Service error code '{self.code}' reads {', '.join(runtime_owned)} from the error body, which the runtime states itself"
+            raise ValueError(msg)
+        runtime_owned_stated = sorted(set(self.stated_params) & _runtime_owned_params(error_code=self.error_code))
+        if runtime_owned_stated:
+            msg = f"Service error code '{self.code}' states {', '.join(runtime_owned_stated)}, which the runtime states itself"
+            raise ValueError(msg)
+        read_and_stated = sorted(set(self.body_params) & set(self.stated_params))
+        if read_and_stated:
+            msg = f"Service error code '{self.code}' both reads {', '.join(read_and_stated)} from the error body and states it"
             raise ValueError(msg)
         return self
 

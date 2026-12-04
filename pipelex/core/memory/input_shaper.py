@@ -58,6 +58,13 @@ from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.tools.typing.pydantic_utils import describe_exception_without_input, validation_error_locations
 from pipelex.tools.uri.uri_resolver import resolve_local_path_reference
 
+# The transcript natives, which the input form states as a plain `object` over their pinned fields (`input_form.py`),
+# so a caller sends them bare: the shaper reads them top-down like a structured concept, and still takes the envelope.
+_TOP_DOWN_OBJECT_NATIVES: tuple[NativeConceptCode, ...] = (
+    NativeConceptCode.TRANSCRIPT,
+    NativeConceptCode.TRANSCRIPT_SEGMENT,
+)
+
 
 class InputKind(StrEnum):
     """Which interpretation arm a declared input concept takes (D5).
@@ -66,8 +73,9 @@ class InputKind(StrEnum):
     ``native.Anything``: it takes any JSON value but an array or a null, held as the natural content
     for the value's JSON type while the stuff keeps the declared concept (R1). ``JSON`` takes a JSON
     object as it is (R7). ``DYNAMIC`` is the bottom-up fallback used for ``Dynamic`` and the natives
-    no arm reads top-down (Html, Page, TextAndImages, SearchResult, Composite, Choice, Rating): the
-    shape-driven ``StuffFactory`` path reads the whole value there. Only a ``Dynamic`` input keeps
+    no arm reads top-down (Html, Page, TextAndImages, SearchResult, Composite, Choice, Rating): the shape-driven
+    ``StuffFactory`` path reads the whole value there. Transcript and TranscriptSegment, which the input form states as a
+    plain object, take the ``STRUCTURED`` arm, which reads that bare object top-down. Only a ``Dynamic`` input keeps
     whatever it builds; any other is compatibility-checked, and a value with no reading, or one read
     as a concept the input does not accept, is refused naming the input (R8).
     """
@@ -79,6 +87,7 @@ class InputKind(StrEnum):
     TIME = "time"
     IMAGE = "image"
     DOCUMENT = "document"
+    AUDIO = "audio"
     STRUCTURED = "structured"
     JSON = "json"
     ANYTHING = "anything"
@@ -86,7 +95,7 @@ class InputKind(StrEnum):
 
     @property
     def is_structured(self) -> bool:
-        """Whether this kind dispatches values top-down against a structured (non-native) concept."""
+        """Whether this kind dispatches values top-down against a structured concept, a transcript native included."""
         match self:
             case InputKind.STRUCTURED:
                 return True
@@ -98,6 +107,7 @@ class InputKind(StrEnum):
                 | InputKind.TIME
                 | InputKind.IMAGE
                 | InputKind.DOCUMENT
+                | InputKind.AUDIO
                 | InputKind.JSON
                 | InputKind.ANYTHING
                 | InputKind.DYNAMIC
@@ -122,6 +132,7 @@ class InputKind(StrEnum):
                 | InputKind.TIME
                 | InputKind.IMAGE
                 | InputKind.DOCUMENT
+                | InputKind.AUDIO
                 | InputKind.STRUCTURED
                 | InputKind.DYNAMIC
             ):
@@ -307,6 +318,7 @@ class InputShaper:
                 | InputKind.TIME
                 | InputKind.IMAGE
                 | InputKind.DOCUMENT
+                | InputKind.AUDIO
                 | InputKind.STRUCTURED
                 | InputKind.JSON
                 | InputKind.ANYTHING
@@ -344,6 +356,7 @@ class InputShaper:
             (NativeConceptCode.NUMBER, InputKind.NUMBER),
             (NativeConceptCode.IMAGE, InputKind.IMAGE),
             (NativeConceptCode.DOCUMENT, InputKind.DOCUMENT),
+            (NativeConceptCode.AUDIO, InputKind.AUDIO),
             (NativeConceptCode.TEXT, InputKind.TEXT),
             (NativeConceptCode.JSON, InputKind.JSON),
         ]
@@ -351,6 +364,13 @@ class InputShaper:
             wanted_concept = concept_provider.get_native_concept(native_concept=native_code)
             if concept_provider.is_compatible(tested_concept=concept, wanted_concept=wanted_concept, strict=True):
                 return input_kind
+
+        # A transcript, which the input form states as a plain object over its pinned fields, takes that bare object
+        # top-down, as a structured concept does, so a caller following the form is not refused for lacking an envelope.
+        for native_code in _TOP_DOWN_OBJECT_NATIVES:
+            wanted_concept = concept_provider.get_native_concept(native_concept=native_code)
+            if concept_provider.is_compatible(tested_concept=concept, wanted_concept=wanted_concept, strict=True):
+                return InputKind.STRUCTURED
 
         # A user (non-native) concept whose structure is StructuredContent dispatches its dict
         # top-down. Everything else — the natives no arm reads top-down (Html/Page/TextAndImages/
@@ -653,7 +673,7 @@ class InputShaper:
                         value=value,
                     )
                 return cls._make_content(concept, concept_provider=concept_provider, value=value, stuff_spec=stuff_spec, variable_name=variable_name)
-            case InputKind.IMAGE | InputKind.DOCUMENT:
+            case InputKind.IMAGE | InputKind.DOCUMENT | InputKind.AUDIO:
                 canonical: dict[str, Any]
                 if isinstance(value, str):
                     # (D3) A bare relative local path resolves against the inputs file's directory;

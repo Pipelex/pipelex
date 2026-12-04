@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Self
 
 import tomli
-from mthds.protocol.problem.registry import CoreCode
+from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
 from typing_extensions import override
 
 from pipelex.cogt.inference.error_classification import UserAction, UserActionKind
@@ -188,7 +188,7 @@ class RemoteFileTooLargeError(RemoteFileFetchError):
 
     @override
     def problem_params(self) -> dict[str, Any]:
-        return {**super().problem_params(), "limit": self.limit, "size": self.size}
+        return {**super().problem_params(), "limit": self.limit, "size": self.size, "unit": InputTooLargeUnit.BYTES}
 
 
 class SemVerError(ToolError):

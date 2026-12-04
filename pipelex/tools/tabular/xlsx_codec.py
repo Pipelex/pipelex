@@ -43,6 +43,8 @@ import zlib
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
+from mthds.protocol.problem.registry import InputTooLargeUnit
+
 from pipelex.cogt.doc_gen.sheet_range import (
     RegionKind,
     SheetRegion,
@@ -167,7 +169,7 @@ def read_xlsx_raw_table(
             f"{sentence_subject(subject=region_label)} of {subject} spans {nb_cells} cells, more than the {limits.max_table_cells} "
             "a table is read with ([runtime.table_reading] max_table_cells): read a smaller table."
         )
-        raise TableTooLargeError(msg)
+        raise TableTooLargeError(msg, limit=limits.max_table_cells, size=nb_cells, unit=InputTooLargeUnit.CELLS)
     columns = list(declared_columns)
     if region.kind == RegionKind.NAMED_RANGE:
         # A named range's header cell holding no value names no column, and the cells under it are not read.
@@ -254,7 +256,7 @@ def _refuse_oversized_archive(*, raw_bytes: bytes, max_uncompressed_bytes: int, 
             f"{sentence_subject(subject=subject)} holds {uncompressed_bytes} bytes once decompressed, more than the {max_uncompressed_bytes} "
             "a workbook is read with ([runtime.table_reading] max_workbook_uncompressed_bytes)."
         )
-        raise TableTooLargeError(msg, limit_bytes=max_uncompressed_bytes, size_bytes=uncompressed_bytes)
+        raise TableTooLargeError(msg, limit=max_uncompressed_bytes, size=uncompressed_bytes, unit=InputTooLargeUnit.BYTES)
 
 
 def _load_workbook(*, raw_bytes: bytes, data_only: bool, subject: str) -> "Workbook":

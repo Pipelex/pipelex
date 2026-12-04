@@ -108,7 +108,7 @@ def _protocol_category_of(*, listing_category: ModelCategory) -> MthdsModelCateg
             return MthdsModelCategory.JUDGMENT
 
 
-def _listing_category_of(*, protocol_category: MthdsModelCategory) -> ModelCategory:
+def _listing_category_of(*, protocol_category: MthdsModelCategory) -> ModelCategory | None:
     """The model listing's category a protocol `?type=` filter selects.
 
     Exhaustive like its inverse: a category a later protocol release adds stops the type checker
@@ -119,7 +119,8 @@ def _listing_category_of(*, protocol_category: MthdsModelCategory) -> ModelCateg
         protocol_category: A category of the protocol's model list.
 
     Returns:
-        The model listing's category of the same settings family.
+        The model listing's category of the same settings family, or `None` for a category the protocol names and this
+        runtime's listing does not hold yet, `transcription` and `speech_gen`, whose deck is then empty.
     """
     match protocol_category:
         case MthdsModelCategory.LLM:
@@ -132,6 +133,10 @@ def _listing_category_of(*, protocol_category: MthdsModelCategory) -> ModelCateg
             return ModelCategory.SEARCH
         case MthdsModelCategory.JUDGMENT:
             return ModelCategory.JUDGMENT
+        case MthdsModelCategory.TRANSCRIPTION | MthdsModelCategory.SPEECH_GEN:
+            # The protocol names these families from standard 10.0.0, and this runtime's model listing has no category
+            # for them until their inference families land: a filter on one lists no model rather than failing.
+            return None
 
 
 class PipelexVersionInfo(VersionInfo):
@@ -687,7 +692,12 @@ class PipelexMTHDSProtocol(MTHDSProtocol["PipeOutput"]):
             PipelexModelDeck with the flat model list and the category-keyed
             aliases and routing waterfalls.
         """
-        categories = [_listing_category_of(protocol_category=category)] if category is not None else None
+        categories: list[ModelCategory] | None = None
+        if category is not None:
+            listing_category = _listing_category_of(protocol_category=category)
+            if listing_category is None:
+                return PipelexModelDeck(models=[], aliases={}, waterfalls={})
+            categories = [listing_category]
         deck_raw = list_models(categories=categories)
         models: list[MthdsModelInfo] = []
         presets_by_category: dict[str, list[dict[str, Any]]] = deck_raw["presets"]

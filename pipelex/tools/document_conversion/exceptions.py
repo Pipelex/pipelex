@@ -9,7 +9,7 @@ from; the step that converts names it with :meth:`DocumentConversionError.with_i
 from enum import StrEnum
 from typing import Any, ClassVar, Self
 
-from mthds.protocol.problem.registry import CoreCode
+from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
 from typing_extensions import override
 
 from pipelex.errors.error_code_declaration import ABSTRACT_ERROR, ErrorCodeDeclaration
@@ -78,16 +78,17 @@ class DocumentUnreadableByConverterError(DocumentConversionError):
 class DocumentTooLargeToConvertError(DocumentConversionError):
     """The file is past what the converter takes, in bytes, or took longer to convert than the converter allows.
 
-    `input.too_large` words its occurrence as a size reaching a limit, `limit` and `size` two integers with no unit, so
-    the problem carries them only when they are a size in bytes the runtime knows:
+    `input.too_large` words its occurrence as the input reaching a size past a limit, `limit` and `size` counted in its
+    `unit`, so the problem carries them only when they are a size of the file the runtime knows, in bytes:
 
     - **The source past `max_source_bytes`**, refused before it is sent: `limit` and `size` in bytes.
     - **Gotenberg's `413`**: the converter refused the body under a limit of its own, which the runtime does not know,
-      so the problem carries the file's `size` and withholds `limit`.
+      so the problem carries the file's `size` in bytes and withholds `limit`.
     - **A conversion out of time**, Gotenberg's `503`, a connection the converter dropped after its budget, or `soffice`
-      killed at its timeout: the bound and the time spent are seconds, which the code's sentence would read as a size,
-      so the problem withholds both and its sentence says the file was too large or too slow to process. The message,
-      which the operator reads, names the seconds.
+      killed at its timeout: the bound and the time spent are seconds of processing, not a length of the file, which
+      the code's `seconds` counts for a recording, so the problem withholds `limit`, `size` and `unit`, and its
+      sentence says the file was too large or too slow to process. The message, which the operator reads, names the
+      seconds.
 
     `pipelex.errors.problem` words the occurrences that withhold `limit`, or `limit` and `size`, without them.
     """
@@ -107,7 +108,7 @@ class DocumentTooLargeToConvertError(DocumentConversionError):
         match self.limit_kind:
             case ConversionLimitKind.BYTES:
                 # A `limit` of None is left out, and the problem withholds it.
-                return {"input": self.input_name, "limit": self.limit, "size": self.size}
+                return {"input": self.input_name, "limit": self.limit, "size": self.size, "unit": InputTooLargeUnit.BYTES}
             case ConversionLimitKind.SECONDS:
                 return {"input": self.input_name}
 

@@ -1,0 +1,14 @@
+domain      = "support_calls"
+description = "Say whether one turn of a support call asks for a refund"
+main_pipe   = "spot_refund_request"
+
+[pipe.spot_refund_request]
+type = "PipeLLM"
+description = "Say whether the speaker of one turn of a support call asks for a refund"
+inputs = { call_turn = "TranscriptSegment" }
+output = "Text"
+prompt = """
+Does the speaker of this turn of a support call ask for a refund? Answer yes or no, then quote the words that decide it.
+
+@call_turn
+"""

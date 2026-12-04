@@ -4,7 +4,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from mthds.protocol.problem.registry import CoreCode
+from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
 from pytest_mock import MockerFixture
 
 from pipelex.tools.misc.exceptions import RemoteFileTooLargeError
@@ -158,7 +158,12 @@ class TestLoadBytesAndMimeTypeFromAnyUri:
             await load_bytes_and_mime_type_from_any_uri(uri, max_bytes=len(CSS_BYTES) - 1, input_name="theme")
 
         assert exc_info.value.resolve_error_code() == CoreCode.INPUT_TOO_LARGE
-        assert exc_info.value.problem_params() == {"input": "theme", "limit": len(CSS_BYTES) - 1, "size": len(CSS_BYTES)}
+        assert exc_info.value.problem_params() == {
+            "input": "theme",
+            "limit": len(CSS_BYTES) - 1,
+            "size": len(CSS_BYTES),
+            "unit": InputTooLargeUnit.BYTES,
+        }
         reader.assert_not_called()
         decoder.assert_not_called()
 
@@ -172,7 +177,12 @@ class TestLoadBytesAndMimeTypeFromAnyUri:
                 f"{PIPELEX_STORAGE_SCHEME}scope/assets/theme.css", storage_provider=storage_provider, max_bytes=len(CSS_BYTES) - 1, input_name="theme"
             )
 
-        assert exc_info.value.problem_params() == {"input": "theme", "limit": len(CSS_BYTES) - 1, "size": len(CSS_BYTES)}
+        assert exc_info.value.problem_params() == {
+            "input": "theme",
+            "limit": len(CSS_BYTES) - 1,
+            "size": len(CSS_BYTES),
+            "unit": InputTooLargeUnit.BYTES,
+        }
         whole_read.assert_not_called()
 
     async def test_a_stored_object_whose_read_stopped_at_the_cap_is_refused_as_past_it(self, mocker: MockerFixture) -> None:

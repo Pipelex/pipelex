@@ -1,8 +1,8 @@
 """Inputs of a hosted run: find the local files they name, anchor them, and upload them before the run.
 
-A hosted run cannot read this machine's files, so a document or an image given as a local path must be uploaded
+A hosted run cannot read this machine's files, so a document, an image or an audio recording given as a local path must be uploaded
 first, and the run given the storage URI instead. Where a file sits is the pipe's signature to say, so the input-form
-descriptor `POST /v1/pipe-io` answers guides a walk over the inputs: each local path at a document or image position is
+descriptor `POST /v1/pipe-io` answers guides a walk over the inputs: each local path at a document, image or audio position is
 anchored as a local run reads it (a relative path in an inputs file against that file's directory, a `file://` URI as
 the path it names, `~` expanded), uploaded once with the SDK's `upload_file`, and rewritten to canonical content
 carrying the storage URI. Every other value, an explicit `null` included, reaches the run as the caller wrote it.
@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Protocol, cast
 
 from mthds.protocol.input_form import (
+    AudioItem,
     BooleanItem,
     DateItem,
     DocumentItem,
@@ -74,7 +75,7 @@ class PreparedHostedInputs(NamedTuple):
 
 
 class _FilePositionVisitor(Protocol):
-    """What the descriptor walk does with a value the signature declares a document or an image."""
+    """What the descriptor walk does with a value the signature declares a document, an image or an audio recording."""
 
     def __call__(self, *, value: Any) -> Any: ...
 
@@ -141,7 +142,7 @@ def _anchor_source(*, source: str, base_dir: Path | None, local_sources: list[st
 
 
 def _anchor_file_position(*, value: Any, base_dir: Path | None, local_sources: list[str]) -> Any:
-    """A value the signature declares a document or an image: a path string, or content whose `url` is one."""
+    """A value the signature declares a document, an image or an audio recording: a path string, or content whose `url` is one."""
     if isinstance(value, str):
         return _anchor_source(source=value, base_dir=base_dir, local_sources=local_sources)
     if isinstance(value, dict):
@@ -163,7 +164,7 @@ def _walk_node(*, node: InputFormItem, value: Any, at_file_position: _FilePositi
     file, and it is not entered, as the SDK does not enter it.
     """
     match node:
-        case DocumentItem() | ImageItem():
+        case DocumentItem() | ImageItem() | AudioItem():
             return at_file_position(value=value)
         case ObjectItem():
             if not isinstance(value, dict):
