@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.125.2] - 2026-12-04
+
+### Fixed
+
+- **`method_ref` fetches on the API server**: a fetch runs off the event loop, in a pool of its own that runs at most four at once, so a slow or large repository holds up no other request, `/health` included. A repository larger than the whole clone cache once cloned is refused before it is installed with a `422` `method.package_invalid` whose `reason` is `repository_too_large`, naming the limit, and the cache keeps no entry over its byte bound for being the newest. A cached clone a request is reading is never evicted, by another thread or by another worker process sharing `METHOD_CACHE_DIR`, which several worker processes can now share.
+
 ## [v0.125.1] - 2026-12-04
 
 ### Fixed

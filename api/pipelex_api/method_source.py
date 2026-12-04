@@ -21,9 +21,17 @@ its tree (a dot directory), and each becomes a dependency tree of its own, keyed
 as a dependency a request sends in `dependencies` is.
 
 Every route taking a `method_ref` — the run routes, `/validate`, and the crate routes `/resolve`, `/codegen` and
-`/pipe-io` — uses :func:`fetched_method`: the tree and its dependency trees, read in full, which the routes write out
+`/pipe-io` — uses :func:`fetched_method_async`: the tree and its dependency trees, read in full, which the routes write out
 and load as a request's `files` are (`pipelex_api.method_tree_request`), so a fetched package and a sent method run the
 same path, the files a step reads, such as a `PipeDocGen` template, included.
+
+A fetch is blocking work as long as the repository takes to answer: `git ls-remote`, a clone on a cache miss, and the
+reads of the package out of the clone. It runs off the event loop, in the method-fetch pool (`METHOD_FETCH_THREADS`), so a
+slow fetch holds up no other request of the process, `/health` included. The pool is its own, rather than asyncio's
+default executor or the method-load pool, and bounded: at most `METHOD_FETCH_MAX_THREADS` fetches run at once in a process,
+so at most that many clones are staged at once, and a fetch asked for while every thread is busy waits for one to free, its
+caller awaiting on the event loop; slow fetches never take the threads that method loads and the process's other blocking
+calls run in.
 
 The security gate (packaging invariant 7 — execution locus decides) is the request tree's
 (`pipelex_api.method_tree_request.ensure_python_allowed`): on a deployment that is not sandbox-hosted, a package
@@ -53,6 +61,7 @@ from pipelex.methods.exceptions import MethodFetchError
 from pipelex.methods.fetching import FetchedMethodPackage, MethodProvenance
 from pipelex.methods.method_ref import parse_method_ref
 from pipelex.methods.package_reason import MethodPackageReason
+from pipelex.tools.misc.async_utils import WorkerThreads
 
 from pipelex_api.method_cache import get_method_clone_cache
 from pipelex_api.method_tree_request import (
@@ -72,6 +81,11 @@ _GIT_MODE_SYMLINK = "120000"
 _GIT_MODE_SUBMODULE = "160000"
 # Where a package ships the method packages it calls, the layout of the local method cache.
 _VENDORED_METHODS_DIR = Path(".mthds") / "methods"
+
+#: How many `method_ref` fetches run at once in a process, and so how many clones are staged at once.
+METHOD_FETCH_MAX_THREADS = 4
+
+METHOD_FETCH_THREADS = WorkerThreads(name="pipelex-api-method-fetch", max_workers=METHOD_FETCH_MAX_THREADS)
 
 
 class FetchedMethod(NamedTuple):
@@ -296,3 +310,15 @@ def fetched_method(method_ref: str) -> FetchedMethod:
     # only the digest of the tree this runner read is added here.
     provenance = package.provenance.model_copy(update={"tree_digest": request_method.tree.tree.digest})
     return FetchedMethod(request_method=request_method, package=package, provenance=provenance)
+
+
+async def fetched_method_async(*, method_ref: str) -> FetchedMethod:
+    """Fetch a `method_ref`'s package and read it as a method tree in the method-fetch pool, off the event loop.
+
+    The fetch runs in a copy of the caller's context, and a cancellation of the caller goes through at once when no
+    thread has taken the fetch yet, or once the fetch has ended (`WorkerThreads.run`), so a fetch never outlives the bound.
+
+    Raises:
+        The failures of `fetched_method`.
+    """
+    return await METHOD_FETCH_THREADS.run(fetched_method, method_ref)
