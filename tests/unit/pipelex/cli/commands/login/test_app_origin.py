@@ -1,4 +1,4 @@
-"""`pipelex login` opens the Pipelex app, or the one `PIPELEX_APP_URL` names when it is an origin."""
+"""`pipelex login` opens the Pipelex Studio, or the one `PIPELEX_APP_URL` names when it is an origin."""
 
 from __future__ import annotations
 

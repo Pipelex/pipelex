@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **`pipelex login` names the Pipelex Studio**: the command's help, its messages and its documentation now call the place that creates and revokes keys the Pipelex Studio, the product's new name, where they said the Pipelex app; the address it opens, `app.pipelex.com`, and the `PIPELEX_APP_URL` variable that overrides it are unchanged.
+
 ## [v0.126.1] - 2026-12-04
 
 ### Fixed

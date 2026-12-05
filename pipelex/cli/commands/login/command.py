@@ -1,9 +1,9 @@
 """`pipelex login`: get a Pipelex API key through the browser, or have one pasted, check it, and save it.
 
-The browser flow opens the Pipelex app's `/auth/cli` page with the port of a one-shot loopback listener, a fresh
-`state` value and, with `--label`, the label of the key; once the person confirms it there, the app mints a key for the
+The browser flow opens the Pipelex Studio's `/auth/cli` page with the port of a one-shot loopback listener, a fresh
+`state` value and, with `--label`, the label of the key; once the person confirms it there, the Studio mints a key for the
 signed-in account, or rotates their key of that label, and sends the browser back to the listener with the key and the
-same `state`. `--paste` takes a key created in the app instead, for a machine with no local browser. Either way the key
+same `state`. `--paste` takes a key created in the Studio instead, for a machine with no local browser. Either way the key
 must start with `plx_sk_`, is checked against the hosted API (`GET /v1/me`), and is saved to the home `.env` as
 `PIPELEX_API_KEY`: refused when the hosted API refuses it, saved with a warning when it could not be checked. The base
 URL it was checked against is saved beside it when the file alone would pair it with another API, and the organization
@@ -41,9 +41,9 @@ from pipelex.urls import URLs
 
 #: How long the browser flow waits for the key: long enough to create an account on the way.
 LOGIN_TIMEOUT_SECONDS = 300
-#: The variable aiming `pipelex login` at another Pipelex app, such as a development one.
+#: The variable aiming `pipelex login` at another deployment of the Pipelex Studio, such as a development one.
 PIPELEX_APP_URL_ENV_KEY = "PIPELEX_APP_URL"
-#: The app's page that mints a key for the command line.
+#: The Studio's page that mints a key for the command line.
 CLI_AUTH_PATH = "/auth/cli"
 #: The command that signs in through the browser.
 LOGIN_COMMAND = "pipelex login"
@@ -51,9 +51,9 @@ LOGIN_COMMAND = "pipelex login"
 LOGIN_PASTE_COMMAND = "pipelex login --paste"
 #: The option naming the key a browser login creates, or replaces when the person already holds a key of that label.
 LABEL_OPTION = "--label"
-#: The most Unicode code points a key label holds once trimmed, as the app (zod) and the platform (pydantic) count them.
+#: The most Unicode code points a key label holds once trimmed, as the Studio (zod) and the platform (pydantic) count them.
 KEY_LABEL_MAX_LENGTH = 64
-#: What the app trims from a label before it reads it: JavaScript's whitespace and line terminators, which
+#: What the Studio trims from a label before it reads it: JavaScript's whitespace and line terminators, which
 #: `String.prototype.trim` removes, and nothing else, so a label is trimmed here exactly as on the page.
 _KEY_LABEL_TRIMMED_CHARACTERS = (
     "\t\n\v\f\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
@@ -63,9 +63,9 @@ _KEY_LABEL_TRIMMED_CHARACTERS = (
 class KeySource(StrEnum):
     """Where the key a login checks came from."""
 
-    #: The app minted it for this login and handed it back through the loopback listener.
+    #: The Studio minted it for this login and handed it back through the loopback listener.
     BROWSER = "browser"
-    #: The person pasted a key they created in the app.
+    #: The person pasted a key they created in the Studio.
     PASTE = "paste"
 
     @property
@@ -124,7 +124,7 @@ def _is_origin(*, value: str) -> bool:
 
 
 def resolve_app_origin() -> str:
-    """The origin of the Pipelex app: `PIPELEX_APP_URL` when it is set, else https://app.pipelex.com.
+    """The origin of the Pipelex Studio: `PIPELEX_APP_URL` when it is set, else https://app.pipelex.com.
 
     Raises:
         PipelexCLIError: If `PIPELEX_APP_URL` is set to something other than `scheme://host[:port]`.
@@ -167,7 +167,7 @@ def _printable(*, text: str) -> str:
 
 
 def trim_key_label(*, label: str) -> str:
-    """The label as the app reads it, its leading and trailing whitespace trimmed as JavaScript trims a string."""
+    """The label as the Studio reads it, its leading and trailing whitespace trimmed as JavaScript trims a string."""
     return label.strip(_KEY_LABEL_TRIMMED_CHARACTERS)
 
 
@@ -175,14 +175,14 @@ def key_label_refusal(*, label: str) -> str | None:
     """Why a trimmed key label cannot be sent, in a sentence that never quotes it, or `None` when it can.
 
     The workshop's `pipelex login` (`@pipelex/mcp`) refuses the same labels with the same sentences, so both logins hold
-    a label to one rule, the app's, plus the stricter checks each states its reason beside.
+    a label to one rule, the Studio's, plus the stricter checks each states its reason beside.
     """
-    # The app's rule (`cliKeyLabelSchema`): a link whose label it refuses mints nothing, and only the page would say why.
+    # The Studio's rule (`cliKeyLabelSchema`): a link whose label it refuses mints nothing, and only the page would say why.
     if not label:
         return f"The key label is empty once trimmed: a label is 1 to {KEY_LABEL_MAX_LENGTH} characters."
     if len(label) > KEY_LABEL_MAX_LENGTH:
         return f"The key label is longer than {KEY_LABEL_MAX_LENGTH} characters: a label is 1 to {KEY_LABEL_MAX_LENGTH} characters."
-    # Stricter than the app: the platform strips a few control characters the app's trim keeps, such as U+0085, so a
+    # Stricter than the Studio: the platform strips a few control characters the Studio's trim keeps, such as U+0085, so a
     # label ending in one would be stored as another label than the one this login names, and the next login under it
     # would add a key rather than replace this one. A control character would also reach the terminal, which prints
     # the label, an escape sequence among them.
@@ -192,8 +192,8 @@ def key_label_refusal(*, label: str) -> str | None:
     try:
         label.encode("utf-8")
     except UnicodeEncodeError:
-        return "The key label holds bytes that are not text, so it cannot be sent to the Pipelex app."
-    # Stricter than the app: a pasted key is not a label, and as one it would travel in plain text in the printed link
+        return "The key label holds bytes that are not text, so it cannot be sent to the Pipelex Studio."
+    # Stricter than the Studio: a pasted key is not a label, and as one it would travel in plain text in the printed link
     # and in the browser's history.
     if label.startswith(PIPELEX_API_KEY_PREFIX):
         return (
@@ -204,7 +204,7 @@ def key_label_refusal(*, label: str) -> str | None:
 
 
 def build_cli_auth_url(*, app_origin: str, callback_port: int, state: str, label: str | None = None) -> str:
-    """The app page that mints a key, or rotates the key of `label`, and sends it back to the listener on `callback_port` with `state`."""
+    """The Studio page that mints a key, or rotates the key of `label`, and sends it back to the listener on `callback_port` with `state`."""
     params: dict[str, str | int] = {"callback_port": callback_port, "state": state}
     if label is not None:
         params["label"] = label
@@ -212,8 +212,8 @@ def build_cli_auth_url(*, app_origin: str, callback_port: int, state: str, label
 
 
 def _unused_key_sentence(*, app_origin: str) -> str:
-    """What a browser login says of a key the app minted for it and that it did not save."""
-    return f"The key this login received went unused: revoke it on the Developer page of the Pipelex app ({escape(app_origin)})"
+    """What a browser login says of a key the Studio minted for it and that it did not save."""
+    return f"The key this login received went unused: revoke it on the Developer page of the Pipelex Studio ({escape(app_origin)})"
 
 
 def _run_again(*, login_command: str) -> str:
@@ -291,7 +291,7 @@ def check_and_save_api_key(*, console: Console, api_key: str, source: KeySource,
         console: Where to say what happened, never quoting the key.
         api_key: The key the browser handed back or the person pasted.
         source: Where the key came from, which decides whether a key left unsaved must be revoked.
-        app_origin: The Pipelex app the key came from, where a key left unsaved is revoked.
+        app_origin: The Pipelex Studio the key came from, where a key left unsaved is revoked.
         label: The label the browser login named, which the command to run again names too.
 
     Returns:
@@ -316,9 +316,9 @@ def check_and_save_api_key(*, console: Console, api_key: str, source: KeySource,
             console.print(f"[red]The hosted API at {shown_base_url} refused the key (HTTP {check.http_status}). Nothing was saved.[/red]")
             expected_api = _describe_expected_api(shown_base_url=shown_base_url)
             if source.is_minted_by_this_login:
-                # The app minted the key for this login, so a refusal leaves a live key in the account that nobody holds.
+                # The Studio minted the key for this login, so a refusal leaves a live key in the account that nobody holds.
                 console.print(f"[dim]{_unused_key_sentence(app_origin=app_origin)}.[/dim]")
-                advice = f"Check that the Pipelex app ({escape(app_origin)}) and {expected_api} belong to the same deployment, then run"
+                advice = f"Check that the Pipelex Studio ({escape(app_origin)}) and {expected_api} belong to the same deployment, then run"
             else:
                 advice = f"Check that the key is current and belongs to {expected_api}, then run"
             console.print(f"[dim]{advice}[/dim] {_run_again(login_command=login_command)}")
@@ -389,12 +389,12 @@ def _say_refusal(*, console: Console, refusal: CallbackRefusal) -> None:
 
 
 def login_with_browser(*, console: Console, timeout_seconds: float | None = None, label: str | None = None) -> LoginOutcome:
-    """Open the app's key page in the browser, wait for the key on the loopback listener, then check and save it.
+    """Open the Studio's key page in the browser, wait for the key on the loopback listener, then check and save it.
 
     Args:
         console: Where to print the link, the wait and the outcome.
         timeout_seconds: How long to wait for the browser; `LOGIN_TIMEOUT_SECONDS` when `None`.
-        label: The label of the key the app creates, or of the person's key it replaces; `None` lets the app name it.
+        label: The label of the key the Studio creates, or of the person's key it replaces; `None` lets the Studio name it.
             A label `key_label_refusal` refuses opens nothing.
 
     Returns:
@@ -442,7 +442,7 @@ def login_with_browser(*, console: Console, timeout_seconds: float | None = None
     if api_key is None:
         console.print(f"[red]No key arrived within {int(timeout_seconds)} seconds.[/red]")
         console.print(
-            f"[dim]Run[/dim] [cyan]{escape(login_command)}[/cyan] [dim]again, or create a key in the Pipelex app ({escape(app_origin)}) "
+            f"[dim]Run[/dim] [cyan]{escape(login_command)}[/cyan] [dim]again, or create a key in the Pipelex Studio ({escape(app_origin)}) "
             f"and run[/dim] [cyan]{LOGIN_PASTE_COMMAND}[/cyan][dim].[/dim]"
         )
         return LoginOutcome.NO_KEY
@@ -450,7 +450,7 @@ def login_with_browser(*, console: Console, timeout_seconds: float | None = None
 
 
 def login_with_paste(*, console: Console) -> LoginOutcome:
-    """Ask for a key created in the app, without echoing it, then check and save it.
+    """Ask for a key created in the Studio, without echoing it, then check and save it.
 
     Returns:
         How the login ended: `NO_KEY` when nothing was pasted.
@@ -461,7 +461,7 @@ def login_with_paste(*, console: Console) -> LoginOutcome:
         console.print(f"[red]{escape(exc.message)}[/red]")
         return LoginOutcome.NO_KEY
     console.print(
-        f"Paste a Pipelex API key ({PIPELEX_API_KEY_PREFIX}…) created in the Pipelex app ({escape(app_origin)}). It is not shown as you type."
+        f"Paste a Pipelex API key ({PIPELEX_API_KEY_PREFIX}…) created in the Pipelex Studio ({escape(app_origin)}). It is not shown as you type."
     )
     try:
         api_key = Prompt.ask("[bold]Pipelex API key[/bold]", password=True, console=console, default="", show_default=False)
@@ -477,7 +477,7 @@ def login_cmd(*, paste: bool = False, label: str | None = None) -> None:
     """Get a Pipelex API key, check it, and save it to the home `.env` as `PIPELEX_API_KEY`.
 
     Args:
-        paste: Ask for a key created in the app instead of opening the browser.
+        paste: Ask for a key created in the Studio instead of opening the browser.
         label: The label of the key the browser login creates, or of the person's key it replaces. A pasted key already
             exists, with the label it was created with, so the two are refused together.
 

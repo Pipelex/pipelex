@@ -58,7 +58,7 @@ class TestValidateEnvelope:
         assert body["is_runnable"] is True
         assert body["graph_spec"] is not None
 
-        # Wire extras the webapp depends on.
+        # Wire extras the Studio depends on.
         assert body["mthds_contents"] == [VALID_MTHDS]
         assert body["is_valid"] is True
         assert body["message"]

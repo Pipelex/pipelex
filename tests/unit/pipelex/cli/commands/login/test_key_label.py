@@ -1,4 +1,4 @@
-"""`pipelex login --label` trims a label as the app does, refuses one it cannot send, and passes it to `/auth/cli`."""
+"""`pipelex login --label` trims a label as the Studio does, refuses one it cannot send, and passes it to `/auth/cli`."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ EMPTY = "The key label is empty once trimmed: a label is 1 to 64 characters."
 TOO_LONG = "The key label is longer than 64 characters: a label is 1 to 64 characters."
 CONTROL_CHARACTER = "The key label holds a control character, such as a tab or a line break, which a key label cannot hold."
 KEY_PREFIX = "The key label starts with plx_sk_, as a Pipelex API key does: give --label a name for the key, never the key itself."
-NOT_TEXT = "The key label holds bytes that are not text, so it cannot be sent to the Pipelex app."
+NOT_TEXT = "The key label holds bytes that are not text, so it cannot be sent to the Pipelex Studio."
 
 
 class TestKeyLabel:
@@ -32,7 +32,7 @@ class TestKeyLabel:
             ("  qa.dev.lab.builder  ", "qa.dev.lab.builder"),
             ("\tnightly import\r\n", "nightly import"),
             ("\u00a0\ufeffLab\u3000\u2028", "Lab"),
-            # JavaScript's trim keeps these, so the app reads them as part of the label, and so does this login.
+            # JavaScript's trim keeps these, so the Studio reads them as part of the label, and so does this login.
             ("\x1cLab\x85", "\x1cLab\x85"),
             ("\u200bLab", "\u200bLab"),
         ],
@@ -46,7 +46,7 @@ class TestKeyLabel:
             "x",
             "x" * KEY_LABEL_MAX_LENGTH,
             f"Lab é {'x' * (KEY_LABEL_MAX_LENGTH - 6)}",
-            # Counted in code points, as the app and the platform count them, so an emoji is one character.
+            # Counted in code points, as the Studio and the platform count them, so an emoji is one character.
             "\U0001f511" * KEY_LABEL_MAX_LENGTH,
             "plx_sk",
             "my plx_sk_ notes",
@@ -65,7 +65,7 @@ class TestKeyLabel:
             ("\U0001f511" * (KEY_LABEL_MAX_LENGTH + 1), TOO_LONG),
             ("a\tb", CONTROL_CHARACTER),
             ("line\nbreak", CONTROL_CHARACTER),
-            # The platform strips U+0085 where the app keeps it, so the stored label would differ from the one named.
+            # The platform strips U+0085 where the Studio keeps it, so the stored label would differ from the one named.
             ("ci\x85", CONTROL_CHARACTER),
             ("\x1fci", CONTROL_CHARACTER),
             ("lab\x1b[31m", CONTROL_CHARACTER),

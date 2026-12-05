@@ -210,7 +210,7 @@ class ValidReport(PipelexValidationReport):
 
     The report fields are inherited — typed models, identical to what the local runtime
     returns for the same bundle, with `is_valid: Literal[True]` (from the report) as the union
-    discriminant. The extras exist for HTTP clients only (the webapp reads back `mthds_contents`);
+    discriminant. The extras exist for HTTP clients only (the Studio reads back `mthds_contents`);
     they are NOT part of the canonical report and no in-process consumer should depend on them.
 
     `warnings` is re-declared as problem items: the canonical report holds the advisory findings as the validation

@@ -1,4 +1,4 @@
-"""`pipelex login` opens the app with a fresh `state`, waits for the key, checks it and saves it, never printing it."""
+"""`pipelex login` opens the Studio with a fresh `state`, waits for the key, checks it and saves it, never printing it."""
 
 from __future__ import annotations
 
@@ -133,7 +133,7 @@ class TestLoginWithBrowser:
     def test_a_key_the_hosted_api_refuses_is_not_saved_and_is_named_for_revoking(
         self, mocker: MockerFixture, pipelex_home: Path, output: StringIO
     ) -> None:
-        """The app minted the key for this login, so a refused key is a live key nobody holds: the command says to revoke it."""
+        """The Studio minted the key for this login, so a refused key is a live key nobody holds: the command says to revoke it."""
         browser = BrowserStandIn(api_key=TEST_KEY)
         patch_browser(mocker, browser=browser)
         patch_check(mocker, check=ApiKeyCheck(verdict=ApiKeyVerdict.REFUSED, base_url=API_URL, http_status=401))
@@ -149,7 +149,7 @@ class TestLoginWithBrowser:
         printed = " ".join(output.getvalue().split())
         assert "HTTP 401" in printed
         assert "Nothing was saved" in printed
-        assert f"The key this login received went unused: revoke it on the Developer page of the Pipelex app ({URLs.app})" in printed
+        assert f"The key this login received went unused: revoke it on the Developer page of the Pipelex Studio ({URLs.app})" in printed
         assert f"the hosted API, {API_URL}, used when {PIPELEX_BASE_URL_ENV_KEY} is not set" in printed
         assert TEST_KEY not in printed
 
@@ -168,7 +168,7 @@ class TestLoginWithBrowser:
 
         printed = " ".join(output.getvalue().split())
         assert f"the API the {PIPELEX_BASE_URL_ENV_KEY} in {pipelex_home / '.env'} names, {DEV_API_URL}" in printed
-        assert f"Pipelex app ({URLs.app})" in printed
+        assert f"Pipelex Studio ({URLs.app})" in printed
         assert "same deployment" in printed
         assert saved_key(home=pipelex_home) is None
 
@@ -261,7 +261,7 @@ class TestLoginWithBrowser:
         assert exc_info.value.exit_code == 1
         printed = " ".join(output.getvalue().split())
         assert "Permission denied" in printed
-        assert f"revoke it on the Developer page of the Pipelex app ({URLs.app})" in printed
+        assert f"revoke it on the Developer page of the Pipelex Studio ({URLs.app})" in printed
         assert TEST_KEY not in printed
 
     def test_a_key_that_could_not_be_checked_is_saved_with_a_warning(self, mocker: MockerFixture, pipelex_home: Path, output: StringIO) -> None:
