@@ -260,7 +260,7 @@ def login_command(
         bool,
         typer.Option(
             "--paste",
-            help="Paste a key created in the Pipelex app instead of opening a browser (for a remote machine or CI)",
+            help="Paste a key created in the Pipelex Studio instead of opening a browser (for a remote machine or CI)",
         ),
     ] = False,
     label: Annotated[
@@ -268,7 +268,7 @@ def login_command(
         typer.Option(
             "--label",
             help=(
-                "Name the key: the app replaces your key of that label in your active organization, or creates one with it "
+                "Name the key: the Studio replaces your key of that label in your active organization, or creates one with it "
                 "when you hold none, instead of adding a key labelled 'Pipelex CLI' (1 to 64 characters, no control characters; "
                 "not with --paste)"
             ),
@@ -278,9 +278,9 @@ def login_command(
 ) -> None:
     """Get a Pipelex API key and save it to the .env in the home configuration directory (~/.pipelex/.env, or PIPELEX_HOME) as PIPELEX_API_KEY.
 
-    Opens the Pipelex app in your browser, which hands a new key back to this command on a local port once you confirm
+    Opens the Pipelex Studio in your browser, which hands a new key back to this command on a local port once you confirm
     it there. The key is checked with the hosted API before it is saved, and never printed; the command names the
-    organization the key acts for. PIPELEX_APP_URL aims the command at another Pipelex app, PIPELEX_BASE_URL at another
+    organization the key acts for. PIPELEX_APP_URL aims the command at another deployment of the Pipelex Studio, PIPELEX_BASE_URL at another
     hosted API.
     """
     login_cmd(paste=paste, label=label)

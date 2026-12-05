@@ -26,7 +26,7 @@ LOOPBACK_HOST = "127.0.0.1"
 CALLBACK_PATH = "/callback"
 #: The query parameter carrying the key.
 API_KEY_PARAM = "api_key"
-#: The query parameter carrying the value this login generated, which the app echoes back.
+#: The query parameter carrying the value this login generated, which the Studio echoes back.
 STATE_PARAM = "state"
 # How long one connection may take to send its request: a client that connects and sends nothing must not hold the
 # listener past the login's own deadline.

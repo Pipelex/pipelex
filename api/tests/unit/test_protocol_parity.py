@@ -96,7 +96,7 @@ class TestProtocolParity:
         for key in sorted(set(local_dump) - {"graph_spec"}):
             assert body[key] == local_dump[key], f"local/hosted divergence on shared key {key!r}"
 
-        # The extras carry what the webapp depends on; `is_valid` is the canonical valid-arm discriminant.
+        # The extras carry what the Studio depends on; `is_valid` is the canonical valid-arm discriminant.
         assert body["mthds_contents"] == mthds_contents
         assert body["is_valid"] is True
         assert body["message"]

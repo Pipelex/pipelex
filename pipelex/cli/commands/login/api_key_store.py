@@ -6,7 +6,7 @@ exported. The file keeps its other lines and is readable by its owner only.
 
 The key keeps the API it was checked against: when the file alone, its own `PIPELEX_BASE_URL` or else the hosted API,
 would pair it with another, that base URL is written beside it in the same write. A process that does not inherit the
-login shell's environment, a fresh shell or an app launched from the desktop, reads the file alone, and the workshop
+login shell's environment, a fresh shell or an application launched from the desktop, reads the file alone, and the workshop
 (`@pipelex/mcp`) shares the file under the same rule.
 
 The runtime then loads the working directory's `.env`, which wins: a `PIPELEX_API_KEY` line there, even an empty one,
