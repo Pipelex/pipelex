@@ -33,6 +33,7 @@ from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.method_trees.file_references import BundleFileOrigin
+from pipelex.core.pipes.dry_run_mock_threads import run_dry_run_mock_build
 from pipelex.interpreter_hub import (
     clear_current_library,
     get_concept_library,
@@ -495,7 +496,8 @@ async def prepare_pipe_job(
             working_memory = WorkingMemoryFactory.make_empty()
 
         if missing_inputs:
-            mock_memory = WorkingMemoryFactory.make_mock_inputs(needed_inputs=missing_inputs)
+            # Off the event loop: a caller's concept structures decide how long the mocks take to build.
+            mock_memory = await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_inputs, needed_inputs=missing_inputs)
             for name, stuff in mock_memory.root.items():
                 working_memory.add_new_stuff(name=name, stuff=stuff)
 

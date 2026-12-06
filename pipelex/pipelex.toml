@@ -609,8 +609,14 @@ max_declared_item_count_ceiling = 1000
 # The most mock items one in-process dry run or one validation builds in all, whatever the slots: the per-slot maximum
 # leaves their sum and their products unbounded, such as many inputs each declaring the maximum, or a batch over a list
 # whose every branch builds another list. A dry run that would build more is refused. A distributed dry run counts each
-# worker activity against a budget of its own. A request cannot change it.
+# worker activity against a budget of its own. A mock text counts as one item, whatever its length, and a mock object
+# counts one item for itself and one for every object nested in it, at any depth. A request cannot change it.
 max_dry_run_mock_items = 100000
+# The most characters one in-process dry run or one validation builds of the mock texts filled to a field's constraints,
+# such as a min_length, a pattern or a format: the mock-item budget above counts a text once, whatever its length. A dry
+# run that would build more is refused. A distributed dry run counts each worker activity against a budget of its own. A
+# request cannot change it.
+max_dry_run_mock_text_characters = 20000000
 # How many fields the example of an input's expected shape renders before it stops expanding nested concepts, the
 # example a refused input's message quotes. Past it, a nested concept is named, ClassName(...), rather than expanded:
 # a concept whose fields each hold the next concept describes an example that multiplies at every level, while the

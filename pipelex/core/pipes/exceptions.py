@@ -126,6 +126,32 @@ class DryRunMockBudgetError(PipelexError):
         return {"slot": self.slot, "budget": self.budget}
 
 
+class DryRunMockTextBudgetError(PipelexError):
+    """A dry run of a method would build more characters of mock text in all than the runtime's budget for one dry run.
+
+    The budget of mock items counts a text once, whatever its length, while a text field's `min_length` makes its mock up
+    to `MAX_MOCK_TEXT_LENGTH` characters long, for every object holding the field. So every mock text adds its length to
+    the same tally as the mock items (`pipelex.core.pipes.declared_item_count`), refused past
+    `[interpreter.method_limits] max_dry_run_mock_text_characters` with
+    `pipelex.deployment.dry_run_mock_text_budget_exceeded`.
+
+    Attributes:
+        slot: What the builder was building, as a caller reads it, such as "a dry run's mock text".
+        budget: The most characters of mock text this runtime builds for one dry run.
+    """
+
+    error_code = PipelexErrorCode.DEPLOYMENT_DRY_RUN_MOCK_TEXT_BUDGET_EXCEEDED
+
+    def __init__(self, message: str, *, slot: str, budget: int):
+        self.slot = slot
+        self.budget = budget
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"slot": self.slot, "budget": self.budget}
+
+
 class PipeRunError(PipelexError):
     """A pipe failed while running, with the run mode and the pipe it failed in.
 

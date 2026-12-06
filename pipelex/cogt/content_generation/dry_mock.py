@@ -13,7 +13,9 @@ raw provider leaf — so a dry run performs **no storage IO** (eng review D10).
 
 Every helper here that mints an output adds what it mints to the dry run's budget of mock items before it builds it
 (:func:`~pipelex.core.pipes.declared_item_count.spend_dry_run_mock_items`), one item per mock: a text, a rendered
-text, a document, an image, a page, an answer or an object.
+text, a document, an image, a page, an answer or an object, a mock object adding one more for every object nested in it
+(``DryRunFactory``). The object leaves build their mocks off the event loop, in the dry-run mock pool
+(``pipelex.core.pipes.dry_run_mock_threads``), since a caller's concept structure decides how long that takes.
 
 Usage reporting is keyed on the internal ``CogtRunParams.is_mock_usage``
 sub-flag (DRY-only; the only CLI access is the hidden ``--mock-usage`` test
@@ -78,6 +80,7 @@ from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict, TokenCategory
 from pipelex.config import get_config
 from pipelex.core.pipes.declared_item_count import capped_synthetic_mock_count, ensure_mock_item_count_allowed, spend_dry_run_mock_items
+from pipelex.core.pipes.dry_run_mock_threads import run_dry_run_mock_build
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
@@ -256,8 +259,7 @@ def _leaf_gen_object(object_assignment: ObjectAssignment, *, report_func: _Repor
     item_class = resolve_object_class(object_assignment=object_assignment, object_class=object_class)
     mock_object = build_mock_object(item_class)
     # Report only after a successful build — a failed mock must not leave a usage event behind.
-    llm_assignment = object_assignment.llm_assignment_for_object
-    report_func(llm_assignment.job_metadata, llm_setting=llm_assignment.llm_setting, llm_prompt=llm_assignment.llm_prompt)
+    _report_object_leaf(object_assignment, report_func=report_func)
     return mock_object
 
 
@@ -268,9 +270,14 @@ def _leaf_gen_object_list(
     item_class = resolve_object_class(object_assignment=object_assignment, object_class=object_class)
     mock_objects = build_mock_objects(item_class, count=_nb_list_items(object_assignment))
     # Report only after a successful build — a failed mock must not leave a usage event behind.
+    _report_object_leaf(object_assignment, report_func=report_func)
+    return mock_objects
+
+
+def _report_object_leaf(object_assignment: ObjectAssignment, *, report_func: _ReportLLMJobFunc) -> None:
+    """Report the one synthetic job an object leaf makes, whether it mocked one object or a list."""
     llm_assignment = object_assignment.llm_assignment_for_object
     report_func(llm_assignment.job_metadata, llm_setting=llm_assignment.llm_setting, llm_prompt=llm_assignment.llm_prompt)
-    return mock_objects
 
 
 # --- Dry leaf helpers (``run_mode == DRY``) -------------------------------------------------------
@@ -316,6 +323,24 @@ def dry_llm_gen_object(object_assignment: ObjectAssignment, *, object_class: typ
 def dry_llm_gen_object_list(object_assignment: ObjectAssignment, *, object_class: type[BaseModel] | None = None) -> list[BaseModel]:
     """Dry leaf for ``llm_gen_object_list``: ``nb_items`` mocks + one synthetic report."""
     return _leaf_gen_object_list(object_assignment, report_func=_dry_report_func(object_assignment.cogt_run_params), object_class=object_class)
+
+
+async def dry_llm_gen_object_off_loop(object_assignment: ObjectAssignment, *, object_class: type[BaseModel] | None = None) -> BaseModel:
+    """:func:`dry_llm_gen_object` as an object-generation leaf runs it: the mock built in the dry-run mock pool, off the
+    event loop, since a caller's concept structure decides how long it takes, and its job reported on the loop.
+    """
+    item_class = resolve_object_class(object_assignment=object_assignment, object_class=object_class)
+    mock_object = await run_dry_run_mock_build(build_mock_object, item_class)
+    _report_object_leaf(object_assignment, report_func=_dry_report_func(object_assignment.cogt_run_params))
+    return mock_object
+
+
+async def dry_llm_gen_object_list_off_loop(object_assignment: ObjectAssignment, *, object_class: type[BaseModel] | None = None) -> list[BaseModel]:
+    """:func:`dry_llm_gen_object_list` as an object-list leaf runs it: the mocks built off the event loop, the job reported on it."""
+    item_class = resolve_object_class(object_assignment=object_assignment, object_class=object_class)
+    mock_objects = await run_dry_run_mock_build(build_mock_objects, item_class, count=_nb_list_items(object_assignment))
+    _report_object_leaf(object_assignment, report_func=_dry_report_func(object_assignment.cogt_run_params))
+    return mock_objects
 
 
 def dry_templating_gen_text(templating_assignment: TemplatingAssignment) -> str:

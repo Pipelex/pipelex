@@ -10,18 +10,25 @@ natural candidate is returned and validation refuses it, as for any site no valu
 
 A mock is a value the dry run builds and the standard sets no size for, so its size is bounded here, never at the language:
 a mock text holds at most `MAX_MOCK_TEXT_LENGTH` characters, which leaves a site whose `min_length` passes it, with nothing
-a realistic method writes, without an honouring mock rather than holding a gigabyte for a validation. A pattern's draws
-stay short since the language bounds its counted repetitions (`MAX_PATTERN_EXPANDED_POSITIONS`), a draw longer than the
-site's `max_length` is skipped, and the candidates stop at the first one whose search against the pattern passes its time
-limit. The runtime searches a pattern with the `regex` engine, which reads constructs polyfactory's generator cannot draw
-from, such as atomic groups `(?>…)`, possessive repeats `a++` and conditionals `(?(1)…|…)`: the first two are drawn from
-in their plain form, `(?:…)` and `a+`, whose matches are checked like any draw, and a pattern the generator still cannot
-read gives no draw, so the mock falls back to the site's examples and plain candidates, never crashing the dry run.
+a realistic method writes, without an honouring mock rather than holding a gigabyte for a validation, and every mock text
+adds its length to the dry run's budget of mock text (`spend_dry_run_mock_text_characters`). A pattern's draws are bounded
+before they are drawn: the generator repeats an open repeat (`+`, `*`, `{n,}`) at most a few times, but those bounds
+multiply when repeats nest, so each site's draws are planned from the longest text the pattern can draw and the steps the
+generator takes to draw it, the generator's repeat limit lowered until that text fits the site's `max_length` and
+`MAX_PATTERN_DRAW_LENGTH` and those steps `_PATTERN_DRAW_STEPS`, and fewer draws made of a pattern whose texts are long or
+take many steps (`_pattern_draw_plan`). A second set of draws, at the highest repeat limit whose draws fit
+`MAX_PATTERN_DRAW_LENGTH`, keeps within reach the texts a site's `min_length` asks for (`_pattern_draw_plans`). The
+candidates stop at the first one whose search against the pattern passes its time limit. The runtime searches a pattern
+with the `regex` engine, which reads constructs polyfactory's generator cannot draw from, such as atomic groups `(?>…)`,
+possessive repeats `a++` and conditionals `(?(1)…|…)`: the first two are drawn from in their plain form, `(?:…)` and
+`a+`, whose matches are checked like any draw, and a pattern the generator still cannot read gives no draw, so the mock
+falls back to the site's examples and plain candidates, never crashing the dry run.
 
 A number mock keeps an integer exact: an example is returned as it is written, and a site whose bounds are all integers
 draws an integer between them, so a bound past a float's precision, such as `9007199254740993`, is honoured.
 """
 
+import importlib
 import random
 import re
 from collections.abc import Callable, Iterator, Mapping
@@ -29,6 +36,7 @@ from typing import Any, cast
 
 from polyfactory.value_generators.regex import RegexFactory
 
+from pipelex.core.pipes.declared_item_count import spend_dry_run_mock_text_characters
 from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.language.contract_facts import (
@@ -42,13 +50,35 @@ from pipelex.language.contract_facts import (
     pattern_search_overruns,
 )
 
-# How far from a single bound a number mock may land, and how many regex draws a text mock tries.
+# How far from a single bound a number mock may land, and how many regex draws a text mock tries at most.
 _NUMBER_SPAN = 100.0
 _PATTERN_DRAWS = 25
-_REGEX_FACTORY = RegexFactory(random=random.Random())
+_RANDOM = random.Random()
+
+_GENERATOR_REPEAT_LIMIT = 10
+"""The most times polyfactory's generator repeats an open repeat (`+`, `*`, `{n,}`) beyond its lower count, its default."""
 
 MAX_MOCK_TEXT_LENGTH = 100_000
 """The most characters a mock text holds, whatever the site's `min_length`."""
+
+MAX_PATTERN_DRAW_LENGTH = MAX_MOCK_TEXT_LENGTH
+"""The longest text a pattern's draw may be, whatever the site's `max_length`: the longest mock text."""
+
+_PATTERN_DRAW_STEPS = 200_000
+"""The most steps polyfactory's generator may take for one draw, each construct it visits a step, whether it draws a
+character or none, as an anchor or an empty group does."""
+
+_PATTERN_DRAWS_STEPS = 1_000_000
+"""The most steps a site's draws may take together, so a pattern that takes many steps is drawn from fewer times."""
+
+_PATTERN_DRAW_CHARACTERS = 50_000
+"""The most characters a site's draws may hold together, so a pattern whose texts are long is drawn from fewer times."""
+
+_SATURATED_LENGTH = 1 << 62
+"""Where the estimate of a draw's length stops counting: past any bound it is compared with."""
+
+# The parser polyfactory's generator reads a pattern with, read here to plan its draws.
+_PATTERN_PARSER: Any = importlib.import_module("re._parser")
 
 _PLAIN_MOCK_LENGTH = 5
 """The length of the plain mock of a site stating no `min_length`, within its `max_length`."""
@@ -156,7 +186,111 @@ def _generator_dialect(*, pattern: str) -> str:
     return "".join(tokens)
 
 
-def _pattern_draw(*, pattern: str) -> str | None:
+def _longest_draw(*, items: Any, repeat_limit: int, group_lengths: dict[int, int]) -> int:
+    """The longest text polyfactory's generator draws from parsed pattern items with `repeat_limit`, never less.
+
+    It mirrors the generator's cases: a literal, a class or any character draws one character, an anchor or a negative
+    lookaround none, a branch its longest alternative, a group, a positive lookaround and a backreference what their
+    contents draw, and a repeat its contents as many times as the generator repeats them, its lower count or up to
+    `repeat_limit`, whichever is more, within its upper count. A construct the generator has no draw for draws nothing,
+    since the generator then gives no draw at all.
+    """
+    total = 0
+    for opcode, value in items:
+        match str(opcode).lower():
+            case "literal" | "not_literal" | "in" | "any":
+                length = 1
+            case "branch":
+                length = max((_longest_draw(items=branch, repeat_limit=repeat_limit, group_lengths=group_lengths) for branch in value[1]), default=0)
+            case "subpattern":
+                length = _longest_draw(items=value[3], repeat_limit=repeat_limit, group_lengths=group_lengths)
+                if value[0]:
+                    group_lengths[value[0]] = length
+            case "assert":
+                length = _longest_draw(items=value[1], repeat_limit=repeat_limit, group_lengths=group_lengths)
+            case "groupref":
+                length = group_lengths.get(value, 0)
+            case "min_repeat" | "max_repeat":
+                least, most, repeated = value
+                repetitions = max(least, min(most, repeat_limit))
+                length = repetitions * _longest_draw(items=repeated, repeat_limit=repeat_limit, group_lengths=group_lengths)
+            case _:
+                length = 0
+        total = min(total + length, _SATURATED_LENGTH)
+    return total
+
+
+def _draw_steps(*, items: Any, repeat_limit: int) -> int:
+    """The most steps polyfactory's generator takes to draw from parsed pattern items with `repeat_limit`, never less.
+
+    Every construct it visits is a step, whether it draws a character or none: a repeat of an anchor or of an empty group
+    draws nothing, yet the generator still visits its contents each time it repeats them.
+    """
+    total = 0
+    for opcode, value in items:
+        match str(opcode).lower():
+            case "branch":
+                steps = 1 + max((_draw_steps(items=branch, repeat_limit=repeat_limit) for branch in value[1]), default=0)
+            case "subpattern":
+                steps = 1 + _draw_steps(items=value[3], repeat_limit=repeat_limit)
+            case "assert" | "assert_not":
+                steps = 1 + _draw_steps(items=value[1], repeat_limit=repeat_limit)
+            case "min_repeat" | "max_repeat":
+                least, most, repeated = value
+                repetitions = max(least, min(most, repeat_limit))
+                steps = 1 + repetitions * _draw_steps(items=repeated, repeat_limit=repeat_limit)
+            case _:
+                steps = 1
+        total = min(total + steps, _SATURATED_LENGTH)
+    return total
+
+
+def _pattern_draw_plan(*, parsed: Any, longest: int) -> tuple[int, int] | None:
+    """How to draw from a parsed pattern so no draw is longer than `longest`: the generator's repeat limit and how many
+    draws to make, or `None` when no repeat limit gives such draws.
+
+    The repeat limit is the generator's own, lowered until the longest text the pattern can then draw fits `longest` and
+    a draw takes at most `_PATTERN_DRAW_STEPS`, so no draw is ever built past them: open repeats nested `n` deep would
+    otherwise draw texts `_GENERATOR_REPEAT_LIMIT ** n` long, or take as many steps to draw nothing. The draws together
+    hold at most `_PATTERN_DRAW_CHARACTERS` and take at most `_PATTERN_DRAWS_STEPS`, and are one at least.
+    """
+    for repeat_limit in range(_GENERATOR_REPEAT_LIMIT, -1, -1):
+        longest_draw = _longest_draw(items=parsed, repeat_limit=repeat_limit, group_lengths={})
+        if longest_draw > longest:
+            continue
+        steps = _draw_steps(items=parsed, repeat_limit=repeat_limit)
+        if steps > _PATTERN_DRAW_STEPS:
+            continue
+        nb_draws = min(
+            _PATTERN_DRAWS,
+            max(1, _PATTERN_DRAW_CHARACTERS // max(longest_draw, 1)),
+            max(1, _PATTERN_DRAWS_STEPS // max(steps, 1)),
+        )
+        return repeat_limit, nb_draws
+    return None
+
+
+def _pattern_draw_plans(*, pattern: str, longest: int) -> list[tuple[int, int]]:
+    """How to draw from a pattern for a site whose texts are at most `longest` long, each plan a repeat limit and a number
+    of draws: first draws that all fit the site, then, with a higher repeat limit, draws that may not.
+
+    Fitting every draw to the site lowers the repeat limit for every repeat at once, which can leave out the texts that
+    reach a `min_length`, as `b{2,3}c{2,3}` drawn no longer than five never draws five characters. The second plan draws
+    with the highest repeat limit whose draws fit `MAX_PATTERN_DRAW_LENGTH`, its draws too long for the site left out.
+    """
+    try:
+        parsed = _PATTERN_PARSER.parse(_generator_dialect(pattern=pattern))
+    except (re.error, RecursionError):
+        return []
+    plans: list[tuple[int, int]] = []
+    for longest_draw_allowed in (min(longest, MAX_PATTERN_DRAW_LENGTH), MAX_PATTERN_DRAW_LENGTH):
+        plan = _pattern_draw_plan(parsed=parsed, longest=longest_draw_allowed)
+        if plan is not None and all(plan[0] != planned_limit for planned_limit, _ in plans):
+            plans.append(plan)
+    return plans
+
+
+def _pattern_draw(*, pattern: str, generator: RegexFactory) -> str | None:
     """A text drawn from the pattern by polyfactory's generator, or `None` when the generator cannot draw from it.
 
     The generator reads a pattern with Python's own parser and maps each construct to a draw: one it has no draw for, such
@@ -164,7 +298,7 @@ def _pattern_draw(*, pattern: str) -> str | None:
     character, an `IndexError`.
     """
     try:
-        return _REGEX_FACTORY(_generator_dialect(pattern=pattern))
+        return generator(_generator_dialect(pattern=pattern))
     except (KeyError, IndexError):
         return None
 
@@ -184,30 +318,29 @@ def _text_candidates(*, facts: Mapping[str, Any]) -> Iterator[str]:
         yield format_short_sample(text_format=known_format)
     pattern = facts.get(ContractFactKey.PATTERN)
     if isinstance(pattern, str):
-        for _ in range(_PATTERN_DRAWS):
-            drawn = _pattern_draw(pattern=pattern)
-            if drawn is None:
-                break
-            if len(drawn) > longest:
-                continue
-            # A pattern is searched, not matched whole: a draw for `@corp\.com$` reads `@corp.com`, which a format may
-            # refuse alone, so each draw is also tried after the format's own sample and after a single letter, and
-            # lengthened to the site's `min_length`.
-            yield drawn
-            yield f"a{drawn}"
-            if known_format is ValueFormat.EMAIL and drawn.startswith("@"):
-                yield f"someone{drawn}"
-            yield from _padded(text=drawn, shortest=shortest)
+        for repeat_limit, nb_draws in _pattern_draw_plans(pattern=pattern, longest=longest):
+            # A generator per site: it keeps a draw's groups while it draws, so one shared between threads would mix them.
+            generator = RegexFactory(random=_RANDOM, limit=repeat_limit)
+            for _ in range(nb_draws):
+                drawn = _pattern_draw(pattern=pattern, generator=generator)
+                if drawn is None:
+                    break
+                if len(drawn) > longest:
+                    continue
+                # A pattern is searched, not matched whole: a draw for `@corp\.com$` reads `@corp.com`, which a format may
+                # refuse alone, so each draw is also tried after the format's own sample and after a single letter, and
+                # lengthened to the site's `min_length`.
+                yield drawn
+                yield f"a{drawn}"
+                if known_format is ValueFormat.EMAIL and drawn.startswith("@"):
+                    yield f"someone{drawn}"
+                yield from _padded(text=drawn, shortest=shortest)
     plain_length = shortest or _PLAIN_MOCK_LENGTH
     yield "a" * min(plain_length, longest)
 
 
-def mock_text(*, facts: Mapping[str, Any]) -> str:
-    """A text honouring every one of the site's facts, or the most natural candidate when none does.
-
-    The search stops at the first candidate whose search against the site's `pattern` passes its time limit: a pattern
-    that backtracks catastrophically would spend that limit on every candidate.
-    """
+def _chosen_text(*, facts: Mapping[str, Any]) -> str:
+    """The first candidate honouring every one of the site's facts, or the most natural candidate when none does."""
     first_candidate: str | None = None
     for candidate in _text_candidates(facts=facts):
         if first_candidate is None:
@@ -217,6 +350,21 @@ def mock_text(*, facts: Mapping[str, Any]) -> str:
         if _honours(value=candidate, facts=facts):
             return candidate
     return first_candidate or ""
+
+
+def mock_text(*, facts: Mapping[str, Any]) -> str:
+    """A text honouring every one of the site's facts, or the most natural candidate when none does, its length added to
+    the dry run's budget of mock text.
+
+    The search stops at the first candidate whose search against the site's `pattern` passes its time limit: a pattern
+    that backtracks catastrophically would spend that limit on every candidate.
+
+    Raises:
+        DryRunMockTextBudgetError: The text would take the dry run past `max_dry_run_mock_text_characters`.
+    """
+    text = _chosen_text(facts=facts)
+    spend_dry_run_mock_text_characters(count=len(text), slot="a dry run's mock text")
+    return text
 
 
 def mock_provider(*, annotation: Any, facts: Mapping[str, Any]) -> Callable[[], Any] | None:
