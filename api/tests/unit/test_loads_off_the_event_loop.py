@@ -15,6 +15,7 @@ from pipelex.libraries.written_trees import WRITTEN_METHOD_TREES, write_method_t
 from pipelex.methods.exceptions import MethodFetchError
 from pipelex.methods.fetching import FetchedMethodPackage
 from pipelex.methods.method_ref import MethodRef
+from pipelex.pipeline.method_entry import MethodEntry, select_entry
 from pipelex.plugins.pipe_func_package_offer_registry import (
     PipeFuncPackageOffer,
     PipeFuncPackageOfferRegistry,
@@ -127,6 +128,30 @@ class TestLoadsOffTheEventLoop:
         assert _in_the_method_load_pool(writing_thread), writing_thread
         assert not method_dir.parent.exists()
         assert WRITTEN_METHOD_TREES.tree_written_at(directory=method_dir) is None
+
+    @pytest.mark.parametrize(
+        ("route", "body"),
+        [
+            ("/v1/validate", {"files": {"main.mthds": _ECHO_MTHDS}}),
+            ("/v1/execute", {"files": {"main.mthds": _ECHO_MTHDS}, "inputs": {"data": "hello"}}),
+        ],
+    )
+    def test_the_entry_pipe_of_a_sent_tree_is_read_off_the_event_loop(self, mocker: MockerFixture, tmp_path: Path, route: str, body: dict[str, Any]):
+        """Reading a sent tree's entry pipe parses its bundles, so it runs in the method-load pool, as a method load does."""
+        client = _build_client(mocker, tmp_path=tmp_path)
+        selecting_threads: list[str] = []
+
+        def select_after_noting_the_thread(**kwargs: Any) -> MethodEntry:
+            selecting_threads.append(threading.current_thread().name)
+            return select_entry(**kwargs)
+
+        mocker.patch("pipelex_api.method_tree_request.select_entry", side_effect=select_after_noting_the_thread)
+
+        response = client.post(route, json=body)
+
+        assert response.status_code == 200, response.text
+        (selecting_thread,) = selecting_threads
+        assert _in_the_method_load_pool(selecting_thread), selecting_thread
 
     def test_a_validation_asks_the_package_offer_off_the_event_loop(self, mocker: MockerFixture, tmp_path: Path, recording_offer: _RecordingOffer):
         """The runner's check of the served method asks the factory, once, and the in-process validator's load takes its verdict."""

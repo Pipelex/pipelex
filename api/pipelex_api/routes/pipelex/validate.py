@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from mthds.protocol.problem.models import ProblemItem
 from pipelex.errors.bundle_validation_failure import BundleValidationFailure
 from pipelex.errors.problem import ProblemView, caller_view_of
+from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.pipe_machinery.pipe_factory import PipeFactory
 from pipelex.pipeline.exceptions import MethodEntryError, ValidateBundleError
 from pipelex.pipeline.input_form import PipeInputFormDescriptor, PipeOutputFormDescriptor
@@ -438,8 +439,9 @@ async def validate_mthds(request: Request, request_data: ValidateRequest) -> JSO
         )
         validated_method = request_method
         # The entry pipe of the tree, the one a selector-less run executes, is the graph's pipe and the default the
-        # verdict reports; a tree with none still validates.
-        entry = _optional_tree_entry(request_method=request_method, method_label=method_label)
+        # verdict reports; a tree with none still validates. Reading it parses every bundle, so it runs as a method
+        # load: off the event loop, its pattern searches charged to one method load's budget.
+        entry = await run_method_load(_optional_tree_entry, request_method=request_method, method_label=method_label)
         tree_default_pipe_ref = entry.pipe_ref if entry is not None else None
         default_pipe_ref_known = True
         async with written_method_async(request_method=request_method) as written:
