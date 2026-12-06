@@ -24,10 +24,13 @@ class DocGenLimitsConfig(ConfigModel):
     ``max_image_pixels`` pixels, before decoding it, and a document whose images declare more than
     ``max_document_image_pixels`` pixels in all, each image counted once whatever number of times it is printed. An
     image whose longer side is past ``max_image_side_pixels`` is scaled down to it before it is embedded: it prints at
-    the same size on the page, at a lower resolution.
+    the same size on the page, at a lower resolution. ``max_markdown_characters`` is about the most characters of
+    Markdown the engine converts for one document, its texts taken together and each cell of their tables counted as
+    a character; past it the print fails as ``input.too_large``.
 
-    ``print_reads_timeout_seconds`` is how long all the reads of one print may take together, such as its images
+    ``print_reads_timeout_seconds`` is how long the reads of one print's images may take together, such as images
     fetched over https, each read also bounded on its own; past it the print fails as ``pipelex.docgen.print_timeout``.
+    The document's template is read before and is not counted.
     """
 
     max_layout_cells: Annotated[int, Field(ge=1)]
@@ -35,4 +38,5 @@ class DocGenLimitsConfig(ConfigModel):
     max_image_pixels: Annotated[int, Field(ge=1)]
     max_document_image_pixels: Annotated[int, Field(ge=1)]
     max_image_side_pixels: Annotated[int, Field(ge=1)]
+    max_markdown_characters: Annotated[int, Field(ge=1)]
     print_reads_timeout_seconds: Annotated[float, Field(gt=0)]

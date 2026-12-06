@@ -15,11 +15,13 @@ from pipelex.cogt.doc_gen.exceptions import DocGenRenderError, TemplateUrlRefuse
 from pipelex.cogt.doc_gen.layout_tree import ImageBlock, LayoutDocument
 from pipelex.cogt.doc_gen.method_file_urls import RelativeUrlBase
 from pipelex.cogt.doc_gen.render_job import METHOD_FILE_URL_PREFIX, LoadedResource
+from pipelex.config import DOC_GEN_LIMITS_FALLBACK, fetch_max_bytes
 from pipelex.core.method_trees.method_file_store import HeldFile, LocalMethodFileStore
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, StorageProviderAbstract, StoredData
 from pipelex.tools.uri.exceptions import UriReadRefusedError
 from pipelex.tools.uri.uri_bytes import UriBytes
+from tests.unit.pipelex.providers.reportlab.reportlab_test_helpers import png_bytes
 
 _METHOD_FILES = {
     "main.mthds": b'domain = "letters"\n',
@@ -286,7 +288,7 @@ class TestRunRenderResources:
         """A slow read fails the print with a `DocGenRenderError` naming its position, and stops running on the loop."""
         was_cancelled = asyncio.Event()
 
-        async def _never_answers(uri: str, *, storage_provider: StorageProviderAbstract) -> UriBytes:  # ruff: ignore[unused-function-argument]
+        async def _never_answers(uri: str, *, storage_provider: StorageProviderAbstract, max_bytes: int | None) -> UriBytes:  # ruff: ignore[unused-function-argument]
             try:
                 await asyncio.Event().wait()
             except asyncio.CancelledError:
@@ -326,7 +328,7 @@ class TestRunRenderResources:
     async def test_the_reads_of_a_print_end_at_its_deadline_even_when_each_read_is_within_its_own_limit(self, mocker: MockerFixture) -> None:
         """Images that each arrive within the per-read limit still fail the print once their reads pass the print's limit."""
 
-        async def _slow_answer(uri: str, *, storage_provider: StorageProviderAbstract) -> UriBytes:  # ruff: ignore[unused-function-argument]
+        async def _slow_answer(uri: str, *, storage_provider: StorageProviderAbstract, max_bytes: int | None) -> UriBytes:  # ruff: ignore[unused-function-argument]
             await asyncio.sleep(0.06)
             return UriBytes(data=b"\x89PNG photo")
 
@@ -339,7 +341,7 @@ class TestRunRenderResources:
             reads_timeout_seconds=0.15,
         )
 
-        with pytest.raises(DocGenRenderError, match="all the reads of a print") as exc_info:
+        with pytest.raises(DocGenRenderError, match="the reads of a print may take") as exc_info:
             await resources.preload_images(layout=layout)
 
         assert exc_info.value.resolve_error_code() == PipelexErrorCode.DOCGEN_PRINT_TIMEOUT
@@ -359,3 +361,58 @@ class TestRunRenderResources:
             await asyncio.to_thread(resources.load, uri="https://example.com/print.css", position="stylesheet 1 of the document")
 
         loader.assert_not_awaited()
+
+    async def test_an_image_past_the_pixel_limits_stops_the_reads_still_to_come(self, mocker: MockerFixture) -> None:
+        """The first image's header is checked as it is read, so the images after it are never read."""
+        mocker.patch.object(doc_gen_generate, "doc_gen_limits", return_value=DOC_GEN_LIMITS_FALLBACK.model_copy(update={"max_image_pixels": 1000}))
+        loader = mocker.patch.object(
+            doc_gen_generate,
+            "load_bytes_and_mime_type_from_any_uri",
+            new_callable=mocker.AsyncMock,
+            return_value=UriBytes(data=png_bytes(width=100, height=100)),
+        )
+        layout = LayoutDocument(title="Album", blocks=[ImageBlock(url=f"https://example.com/photo-{index}.png") for index in range(5)])
+        resources = RunRenderResources(
+            storage_provider=mocker.MagicMock(spec=StorageProviderAbstract), read_scope=None, loop=asyncio.get_running_loop()
+        )
+
+        with pytest.raises(DocGenRenderError, match="100 by 100 pixels") as exc_info:
+            await resources.preload_images(layout=layout)
+
+        assert exc_info.value.given_params == {"reason": "image_too_large", "element": "image 1 of the document"}
+        loader.assert_awaited_once()
+        assert loader.await_args is not None
+        assert loader.await_args.kwargs["max_bytes"] == fetch_max_bytes()
+
+    async def test_a_missing_local_image_fails_the_print_as_unreadable(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        layout = LayoutDocument(title="Report", blocks=[ImageBlock(url=str(tmp_path / "missing.png"))])
+        resources = RunRenderResources(
+            storage_provider=mocker.MagicMock(spec=StorageProviderAbstract), read_scope=None, loop=asyncio.get_running_loop()
+        )
+
+        with pytest.raises(DocGenRenderError, match="image 1 of the document") as exc_info:
+            await resources.preload_images(layout=layout)
+
+        assert exc_info.value.resolve_error_code() == PipelexErrorCode.DOCGEN_CONTENT_UNPRINTABLE
+        assert exc_info.value.given_params == {"reason": "image_unreadable", "element": "image 1 of the document"}
+
+    async def test_a_read_past_its_own_limit_reports_that_limit(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(doc_gen_generate, "_RESOURCE_LOAD_TIMEOUT_SECONDS", 0.05)
+
+        async def _slow_answer(uri: str, *, storage_provider: StorageProviderAbstract, max_bytes: int | None) -> UriBytes:  # ruff: ignore[unused-function-argument]
+            await asyncio.sleep(1)
+            return UriBytes(data=b"\x89PNG photo")
+
+        mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", _slow_answer)
+        layout = LayoutDocument(title="Album", blocks=[ImageBlock(url="https://example.com/photo.png")])
+        resources = RunRenderResources(
+            storage_provider=mocker.MagicMock(spec=StorageProviderAbstract),
+            read_scope=None,
+            loop=asyncio.get_running_loop(),
+            reads_timeout_seconds=30,
+        )
+
+        with pytest.raises(DocGenRenderError, match="one read may take") as exc_info:
+            await resources.preload_images(layout=layout)
+
+        assert exc_info.value.given_params == {"limit": 0.05}

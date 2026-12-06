@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:176032eb29c362ae4d2f294f39898c156a34dc8f0018101840f955a219777253"
+digest = "sha256:2a2439ddae51bbe70ec937501388938aeeec75025ae40545206a5149ce0ca3eb"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-06T10:41:37Z"
-rationale = "real-catch: the new [runtime.doc_gen_limits] section is listed in docs/configuration/index.md and documented key by key in the PipeDocGen page's 'How large a document can be'; an added section with shipped defaults needs no migration ledger entry, and its narrowing (ge=1, gt=0) lives in Field annotations, no validator"
+reviewed_at = "2026-12-06T11:06:12Z"
+rationale = "real-catch: the new max_markdown_characters key of [runtime.doc_gen_limits], a section this branch adds, is documented in the PipeDocGen page's 'How large a document can be'; the section is still new against dev, so no migration ledger entry, and its narrowing (ge=1) is a Field annotation"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "real-catch: the new [runtime.doc_gen_limits] section is listed in d
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:733a713c454290d558861cb0a68a1412fe52dba1"
+"pipelex/pipelex.toml" = "blob:ff9404910fb883cbd79484070bc9229af20e9612"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"

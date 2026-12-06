@@ -8,7 +8,6 @@ from PIL import Image as PilImage
 from PIL import PngImagePlugin
 from pytest_mock import MockerFixture
 
-from pipelex.cogt.doc_gen.doc_gen_limits_config import DocGenLimitsConfig
 from pipelex.cogt.doc_gen.exceptions import DocGenRenderError, MarkdownFormattingBudgetError
 from pipelex.cogt.doc_gen.layout_tree import ImageBlock, LayoutBlock, MarkdownBlock, SectionBlock
 from pipelex.config import DOC_GEN_LIMITS_FALLBACK
@@ -51,9 +50,6 @@ def _embedded_image_sizes(*, pdf_data: bytes) -> list[tuple[int, int]]:
 
 
 class TestReportlabPdfLimits:
-    def test_the_shipped_limits_are_a_valid_config(self) -> None:
-        assert DocGenLimitsConfig.model_validate(DOC_GEN_LIMITS_FALLBACK.model_dump()) == DOC_GEN_LIMITS_FALLBACK
-
     def test_an_image_printed_twice_is_read_once(self) -> None:
         chart_url = png_data_url(width=64, height=32)
         resources = StubRenderResources()
@@ -118,9 +114,18 @@ class TestReportlabPdfLimits:
 
     def test_a_markdown_table_padded_past_the_conversion_budget_is_refused(self, mocker: MockerFixture) -> None:
         """A short table whose header is wide parses into many padded cells, which the conversion is charged for before it parses."""
-        _use_limits(mocker, max_layout_cells=100, max_layout_text_bytes=100)
+        _use_limits(mocker, max_markdown_characters=500)
         header = "|" + "|".join(f" c{index} " for index in range(20)) + "|"
         delimiter = "|" + "|".join(" --- " for _ in range(20)) + "|"
         wide_table = "\n".join([header, delimiter, *(["| x |"] * 50)])
         with pytest.raises(MarkdownFormattingBudgetError, match="Markdown text"):
             render_layout(blocks=[MarkdownBlock(markdown=wide_table)])
+
+    def test_the_markdown_texts_of_a_document_share_one_budget(self, mocker: MockerFixture) -> None:
+        """Each text fits on its own, and together they pass the characters a document's Markdown may have."""
+        _use_limits(mocker, max_markdown_characters=1500)
+        first_notes = "First notes. " * 60
+        second_notes = "Second notes. " * 60
+        render_layout(blocks=[MarkdownBlock(markdown=first_notes)])
+        with pytest.raises(MarkdownFormattingBudgetError, match="1,500 characters"):
+            render_layout(blocks=[MarkdownBlock(markdown=first_notes), MarkdownBlock(markdown=second_notes)])

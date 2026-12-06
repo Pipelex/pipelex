@@ -21,6 +21,10 @@ if TYPE_CHECKING:
     from pipelex.core.stuffs.stuff_content import StuffContent
 
 
+class _Tagged(StructuredContent):
+    tags: list[str]
+
+
 class _Pair(StructuredContent):
     first: StructuredContent | TextContent
     second: StructuredContent | TextContent
@@ -74,3 +78,11 @@ class TestLayoutBuilderLimits:
         mocker.patch.object(layout_builder, "doc_gen_limits", return_value=DOC_GEN_LIMITS_FALLBACK.model_copy(update={"max_layout_cells": 3}))
         with pytest.raises(DocGenLayoutTooLargeError, match="3 cells"):
             build_layout_document(title="Report", named_contents=[("report", _value_shared_by_both_fields(depth=2))])
+
+    def test_a_long_list_of_words_is_refused_before_it_is_joined_into_one_field(self) -> None:
+        """Each item is counted as it is joined, so the refusal comes at the limit, not after the whole list is joined."""
+        limits = DOC_GEN_LIMITS_FALLBACK.model_copy(update={"max_layout_text_bytes": 1000})
+        tagged = _Tagged(tags=["x" * 100] * 1000)
+        with pytest.raises(DocGenLayoutTooLargeError, match="1,000 bytes") as exc_info:
+            build_layout_document(title="Tags", named_contents=[("tagged", tagged)], limits=limits)
+        assert exc_info.value.size <= 1000 + 100

@@ -32,10 +32,13 @@ A relative URL of an HTML document, such as an image beside its template, names 
 store, under the run's read scope, and never from a disk, when it is an image, a stylesheet or a font. The listing is
 read the first time the engine asks for such a file, so a document that names none reads nothing more than it did.
 
-Every read of one print, whatever the engine, ends within `[runtime.doc_gen_limits] print_reads_timeout_seconds` of the
-print's start, each read also bounded on its own. The images of a document printed from its layout are read on the
-event loop, each once whatever number of times it prints, before the print takes a thread of the pool, and the engine's
-reads of them return what was read: a thread of the pool is never held waiting on a remote server for a layout's image.
+Every read of one print's resources, whatever the engine, ends within `[runtime.doc_gen_limits]
+print_reads_timeout_seconds` of the time they are made, each read also bounded on its own; the template, read before,
+is not counted. The images of a document printed from its layout are read on the event loop, one after the other, each
+once whatever number of times it prints and no larger than `[runtime.network] max_fetch_bytes`, before the print takes
+a thread of the pool, and the engine's reads of them return what was read: a thread of the pool is never held waiting
+on a remote server for a layout's image. Each image's header is checked against the pixel limits as it is read
+(`LayoutImagePixels`), so the first image refused stops the reads still to come.
 
 Engines run on a thread pool of their own rather than the event loop's default executor, because an engine's
 thread waits while the loop reads a file for it, and that read may itself need a default-executor thread (a
@@ -66,6 +69,7 @@ from pipelex.cogt.doc_gen.doc_gen_worker_abstract import DocGenWorkerAbstract
 from pipelex.cogt.doc_gen.doc_gen_worker_factory import DocGenWorkerFactory
 from pipelex.cogt.doc_gen.document_composition import ComposedTemplateFile, DocumentComposition
 from pipelex.cogt.doc_gen.exceptions import DocGenRenderError, TemplateUrlRefusedError
+from pipelex.cogt.doc_gen.layout_image_pixels import LayoutImagePixels, declared_image_size
 from pipelex.cogt.doc_gen.layout_tree import LayoutDocument
 from pipelex.cogt.doc_gen.method_file_urls import RelativeUrlBase, is_relative_url, template_asset_refusal
 from pipelex.cogt.doc_gen.render_job import LoadedResource, RenderedDocument, RenderJob, RenderResources, is_method_file_url
@@ -74,7 +78,7 @@ from pipelex.cogt.doc_gen.table_fill import CellPolicy, TableFill
 from pipelex.cogt.doc_gen.template_check import TemplateCheckRequest, TemplateFinding, TemplateFindingSeverity
 from pipelex.cogt.inference.inference_call_summary import InferenceCallSummary, InferenceOperation
 from pipelex.cogt.inference.inference_span import InferenceSpanScope, start_inference_span
-from pipelex.config import doc_gen_limits
+from pipelex.config import doc_gen_limits, fetch_max_bytes
 from pipelex.core.method_trees.method_files import TreeListing, read_listed_file, read_method_file, read_tree_listing
 from pipelex.core.pipes.declared_item_count import dry_leaf_limits
 from pipelex.core.stuffs.document_content import DocumentContent
@@ -133,7 +137,7 @@ class RunRenderResources(RenderResources):
         self._tree_listing: TreeListing | None = None
         self._tree_listing_lock = asyncio.Lock()
 
-    async def _load(self, *, uri: str, position: str) -> LoadedResource:
+    async def _load(self, *, uri: str, position: str, max_bytes: int | None = None) -> LoadedResource:
         if self._prints_html and (is_method_file_url(url=uri) or is_relative_url(url=uri)):
             return await self._load_method_file(uri=uri, position=position)
         if is_method_file_url(url=uri):
@@ -144,7 +148,7 @@ class RunRenderResources(RenderResources):
             )
             raise TemplateUrlRefusedError(msg, refusal_code=None)
         authorize_method_uri_read(uri=uri, read_scope=self._read_scope, position=position)
-        loaded = await load_bytes_and_mime_type_from_any_uri(uri, storage_provider=self._storage_provider)
+        loaded = await load_bytes_and_mime_type_from_any_uri(uri, storage_provider=self._storage_provider, max_bytes=max_bytes)
         return LoadedResource(data=loaded.data, mime_type=loaded.mime_type)
 
     async def _load_method_file(self, *, uri: str, position: str) -> LoadedResource:
@@ -195,32 +199,65 @@ class RunRenderResources(RenderResources):
         """
         time_left = self._reads_deadline - self._loop.time()
         if time_left <= 0:
-            raise self._reads_timeout_error(position=position)
+            raise self._reads_timeout_error(position=position, timeout=time_left)
         return min(_RESOURCE_LOAD_TIMEOUT_SECONDS, time_left)
 
-    def _reads_timeout_error(self, *, position: str) -> DocGenRenderError:
-        msg = (
-            f"Reading {position} did not end in time: one read may take {_RESOURCE_LOAD_TIMEOUT_SECONDS} seconds, "
-            f"and all the reads of a print {self._reads_timeout_seconds:g} seconds ([runtime.doc_gen_limits])."
-        )
-        return DocGenRenderError(msg).with_error_code(PipelexErrorCode.DOCGEN_PRINT_TIMEOUT).with_params(limit=self._reads_timeout_seconds)
+    def _reads_timeout_error(self, *, position: str, timeout: float) -> DocGenRenderError:
+        """The failure of a read that did not end within `timeout`, naming as its limit the bound that expired."""
+        msg: str
+        limit: float
+        if timeout >= _RESOURCE_LOAD_TIMEOUT_SECONDS:
+            msg = f"Reading {position} did not end in time: one read may take {_RESOURCE_LOAD_TIMEOUT_SECONDS} seconds."
+            limit = _RESOURCE_LOAD_TIMEOUT_SECONDS
+        else:
+            msg = (
+                f"Reading {position} did not end in time: the reads of a print may take {self._reads_timeout_seconds:g} seconds "
+                "in all ([runtime.doc_gen_limits])."
+            )
+            limit = self._reads_timeout_seconds
+        return DocGenRenderError(msg).with_error_code(PipelexErrorCode.DOCGEN_PRINT_TIMEOUT).with_params(limit=limit)
 
     async def preload_images(self, *, layout: LayoutDocument) -> None:
         """Read every image of a layout on the event loop, once each, before the print takes a thread of the pool.
 
+        The images are read one after the other, each no larger than the fetch cap, and the pixels each one's header
+        declares are counted against `[runtime.doc_gen_limits]` as it is read, so an image past them stops the reads
+        still to come. An image whose bytes are not one Pillow identifies is kept for the engine to report.
+
         Raises:
-            DocGenRenderError: the reads did not end within their limits.
+            DocGenRenderError: the reads did not end within their limits (`pipelex.docgen.print_timeout`), an image could
+                not be read, or it is empty or past the pixel limits (`pipelex.docgen.content_unprintable`).
             UriReadRefusedError: the run's read scope does not allow an image the document names.
+            UriContentTooLargeError: an image's file is past the fetch cap.
+            RemoteFileTooLargeError: an image's URL serves a body past the fetch cap.
         """
+        pixels = LayoutImagePixels(limits=doc_gen_limits())
+        max_bytes = fetch_max_bytes()
         for number, uri in enumerate(layout.image_urls(), start=1):
             if uri in self._preloaded:
                 continue
             position = f"image {number} of the document"
+            timeout = self._read_timeout(position=position)
             try:
-                async with asyncio.timeout(self._read_timeout(position=position)):
-                    self._preloaded[uri] = await self._load(uri=uri, position=position)
+                async with asyncio.timeout(timeout):
+                    resource = await self._load(uri=uri, position=position, max_bytes=max_bytes)
             except TimeoutError as exc:
-                raise self._reads_timeout_error(position=position) from exc
+                raise self._reads_timeout_error(position=position, timeout=timeout) from exc
+            except PipelexError:
+                raise
+            except (OSError, ValueError) as exc:
+                # A local file that is missing or unreadable, or a data URL whose base64 does not decode.
+                msg = f"The PDF engine cannot print {position}: its file could not be read."
+                raise (
+                    DocGenRenderError(msg)
+                    .with_error_code(PipelexErrorCode.DOCGEN_CONTENT_UNPRINTABLE)
+                    .with_params(reason="image_unreadable", element=position)
+                ) from exc
+            declared_size = declared_image_size(data=resource.data, position=position)
+            if declared_size is not None:
+                width_px, height_px = declared_size
+                pixels.charge(width_px=width_px, height_px=height_px, position=position)
+            self._preloaded[uri] = resource
 
     @override
     def load(self, *, uri: str, position: str) -> LoadedResource:
@@ -237,7 +274,7 @@ class RunRenderResources(RenderResources):
         except TimeoutError as exc:
             # Stop the read too, which would otherwise go on running on the loop after the print has failed.
             future.cancel()
-            raise self._reads_timeout_error(position=position) from exc
+            raise self._reads_timeout_error(position=position, timeout=timeout) from exc
 
 
 async def render_document_and_store(

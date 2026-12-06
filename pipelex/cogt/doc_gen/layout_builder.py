@@ -132,6 +132,10 @@ def _text_bytes(*, text: str) -> int:
     return len(text.encode("utf-8", errors="replace"))
 
 
+# What a list of scalars is joined with, in the one field it is laid out as.
+_LIST_SEPARATOR = ", "
+
+
 class _LayoutMeter:
     """The size of one layout as it is built, in cells and in bytes of text, refused once past its limits.
 
@@ -158,10 +162,14 @@ class _LayoutMeter:
 
     def charge_field(self, *, label: str, value: LayoutScalar) -> None:
         """A field of a grid: its label's cell and its value's, and their text."""
-        self.charge_cells(cell_count=2)
-        self.charge_text(text=label)
+        self.charge_label(label=label)
         if isinstance(value, str):
             self.charge_text(text=value)
+
+    def charge_label(self, *, label: str) -> None:
+        """A field of a grid whose value is charged as it is built: its label's cell and its value's, and the label's text."""
+        self.charge_cells(cell_count=2)
+        self.charge_text(text=label)
 
     def _refuse(self, *, what: str, limit: int, size: int, unit: InputTooLargeUnit) -> None:
         msg = (
@@ -232,8 +240,17 @@ def _is_list_of_scalars(value: Any) -> bool:
     return all(_scalar(item)[0] for item in items)
 
 
-def _joined_scalars(items: list[Any]) -> str:
-    return ", ".join("" if (scalar := _scalar(item)[1]) is None else str(scalar) for item in items)
+def _joined_scalars(items: list[Any], *, meter: _LayoutMeter) -> str:
+    """The items of a list of scalars joined by commas, each item's text and separator charged before it is joined."""
+    parts: list[str] = []
+    for item in items:
+        scalar = _scalar(item)[1]
+        text = "" if scalar is None else str(scalar)
+        if parts:
+            meter.charge_text(text=_LIST_SEPARATOR)
+        meter.charge_text(text=text)
+        parts.append(text)
+    return _LIST_SEPARATOR.join(parts)
 
 
 def _flat_columns(items: list[Any]) -> list[LayoutColumn] | None:
@@ -375,7 +392,8 @@ def _blocks_for_value(*, value: Any, title: str, path: str, level: int, meter: _
 
 def _blocks_for_list(*, items: list[Any], title: str, path: str, level: int, meter: _LayoutMeter) -> list[LayoutBlock]:
     if _is_list_of_scalars(items):
-        return [_single_field_grid(label=title, value=_joined_scalars(items), meter=meter)]
+        meter.charge_label(label=title)
+        return [FieldGridBlock(fields=[LayoutField(label=title, value=_joined_scalars(items, meter=meter))])]
     columns = _flat_columns(items)
     if columns is not None:
         return [_table(title=title, path=path, items=items, columns=columns, meter=meter)]
@@ -416,8 +434,8 @@ def _blocks_for_named_values(*, named_values: list[tuple[str, str, Any]], path: 
             meter.charge_field(label=label, value=scalar)
             grid_fields.append(LayoutField(label=label, value=scalar))
         elif _is_list_of_scalars(value):
-            joined = _joined_scalars(_collection_items(value=value) or [])
-            meter.charge_field(label=label, value=joined)
+            meter.charge_label(label=label)
+            joined = _joined_scalars(_collection_items(value=value) or [], meter=meter)
             grid_fields.append(LayoutField(label=label, value=joined))
         else:
             other_blocks.extend(_blocks_for_value(value=value, title=label, path=f"{path}.{name}", level=level, meter=meter))

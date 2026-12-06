@@ -120,6 +120,7 @@ DOC_GEN_LIMITS_FALLBACK = DocGenLimitsConfig(
     max_image_pixels=50_000_000,
     max_document_image_pixels=200_000_000,
     max_image_side_pixels=3000,
+    max_markdown_characters=1_000_000,
     print_reads_timeout_seconds=300,
 )
 """The limits a document is laid out and printed under when no config is loaded: the defaults ``pipelex/pipelex.toml`` ships, which a test pins.
