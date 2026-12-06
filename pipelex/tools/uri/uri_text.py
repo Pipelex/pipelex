@@ -20,11 +20,13 @@ direct run. Workflow code never calls it.
 """
 
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from functools import partial
 
+from pipelex.base_exceptions import PipelexUnexpectedError
 from pipelex.config import fetch_max_bytes, run_url_text_max_bytes
 from pipelex.tools.misc.async_utils import gather_bounded
-from pipelex.tools.misc.exceptions import RemoteFileTooLargeError
+from pipelex.tools.misc.exceptions import RemoteFileSizeBound, RemoteFileTooLargeError
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.uri.exceptions import UriContentTooLargeError, UriTextNotUtf8Error, UriTextRunBudgetError, UriTextTooLargeError
 from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS, load_bytes_from_any_uri
@@ -129,6 +131,9 @@ async def _load_counted_text(
 ) -> str:
     """Load an authorized URL's text under the read cap and, with a tally, once for the run and within what it has left.
 
+    A read the run's tally shares answers every caller with its outcome, and each caller words a refusal itself, naming
+    its own position and input.
+
     Raises:
         UriTextTooLargeError: The text is past the read cap, by its size before the read or once read.
         UriTextRunBudgetError: The text would take the run past its budget of URL text.
@@ -139,61 +144,82 @@ async def _load_counted_text(
     if tally is None:
         raw_bytes = await _load_capped_bytes(uri=uri, position=position, storage_provider=storage_provider, input_name=input_name, max_bytes=read_cap)
         return _decoded_text(raw_bytes=raw_bytes, position=position, input_name=input_name)
-    return await tally.read_once(
+    shared_read = await tally.read_once(
         uri=uri,
-        read=partial(
-            _load_text_within_budget,
-            uri=uri,
-            position=position,
-            storage_provider=storage_provider,
-            input_name=input_name,
-            tally=tally,
-            read_cap=read_cap,
-        ),
+        read=partial(_read_text_within_budget, uri=uri, storage_provider=storage_provider, input_name=input_name, tally=tally, read_cap=read_cap),
     )
+    if shared_read.text is not None:
+        return shared_read.text
+    if shared_read.not_utf8 is not None:
+        raise _not_utf8_refusal(exc=shared_read.not_utf8, position=position, input_name=input_name) from shared_read.not_utf8
+    if shared_read.too_large is None:
+        msg = f"The shared read of {position} ended with neither a text nor a refusal."
+        raise PipelexUnexpectedError(msg)
+    if shared_read.past_read_cap:
+        refusal = _read_cap_refusal(exc=shared_read.too_large, position=position, input_name=input_name, max_bytes=read_cap)
+        if refusal is shared_read.too_large:
+            raise refusal
+        raise refusal from shared_read.too_large
+    msg = (
+        f"Could not read {position}: the texts this run reads from URLs would pass the {shared_read.budget} bytes a run "
+        f"reads in all, {shared_read.loaded_before} bytes being read already."
+    )
+    raise UriTextRunBudgetError(
+        msg, limit=shared_read.budget, size=shared_read.loaded_before + shared_read.refused_size, input_name=input_name
+    ) from shared_read.too_large
 
 
-async def _load_text_within_budget(
+@dataclass(frozen=True)
+class _SharedTextRead:
+    """The outcome of one read the run's tally shares: the text, or what refused it, for each caller to word its refusal."""
+
+    text: str | None = None
+    not_utf8: UnicodeDecodeError | None = None
+    too_large: UriContentTooLargeError | RemoteFileTooLargeError | None = None
+    past_read_cap: bool = False
+    budget: int = 0
+    loaded_before: int = 0
+    refused_size: int = 0
+
+
+async def _read_text_within_budget(
     *,
     uri: str,
-    position: str,
     storage_provider: StorageProviderAbstract | None,
     input_name: str | None,
     tally: RunUrlTextTally,
     read_cap: int,
-) -> str:
-    """Read a URL's text under the smaller of the read cap and what the run has left, then count it against the run.
-
-    Raises:
-        UriTextTooLargeError: The text is past the read cap, by its size before the read or once read.
-        UriTextRunBudgetError: The text would take the run past its budget of URL text.
-        RemoteFileTooLargeError: The http(s) URL serves more than the read cap.
-        UriTextNotUtf8Error: The bytes are not UTF-8.
-    """
+) -> _SharedTextRead:
+    """Read a URL's text under the smaller of the read cap and what the run has left, reserved before the read and counted after."""
     budget = run_url_text_max_bytes()
-    limit = tally.limit(cap=read_cap, budget=budget)
+    limit = await tally.reserve(cap=read_cap, budget=budget)
+    loaded_size = 0
     try:
-        raw_bytes = await load_bytes_from_any_uri(uri, storage_provider=storage_provider, max_bytes=limit, input_name=input_name)
-    except (UriContentTooLargeError, RemoteFileTooLargeError) as exc:
-        known_size = exc.size if isinstance(exc, UriContentTooLargeError) else None
-        if limit >= read_cap or (known_size is not None and known_size > read_cap):
-            # The read cap, not the run's budget, is what the text passed.
-            raise _read_cap_refusal(exc=exc, position=position, input_name=input_name, max_bytes=read_cap) from exc
-        raise _run_budget_refusal(position=position, input_name=input_name, budget=budget, tally=tally, size=known_size or limit + 1) from exc
-    text = _decoded_text(raw_bytes=raw_bytes, position=position, input_name=input_name)
-    if not tally.count(size=len(raw_bytes), budget=budget):
-        # Reads running at once loaded what this one was read within.
-        raise _run_budget_refusal(position=position, input_name=input_name, budget=budget, tally=tally, size=len(raw_bytes))
-    return text
+        try:
+            raw_bytes = await load_bytes_from_any_uri(uri, storage_provider=storage_provider, max_bytes=limit, input_name=input_name)
+        except (UriContentTooLargeError, RemoteFileTooLargeError) as exc:
+            known_size = _decoded_size_of(exc=exc)
+            past_read_cap = limit >= read_cap or (known_size is not None and known_size > read_cap)
+            return _SharedTextRead(
+                too_large=exc, past_read_cap=past_read_cap, budget=budget, loaded_before=tally.loaded, refused_size=known_size or limit + 1
+            )
+        try:
+            text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            return _SharedTextRead(not_utf8=exc)
+        loaded_size = len(raw_bytes)
+    finally:
+        tally.settle(reserved=limit, loaded=loaded_size)
+    return _SharedTextRead(text=text)
 
 
-def _run_budget_refusal(*, position: str, input_name: str | None, budget: int, tally: RunUrlTextTally, size: int) -> UriTextRunBudgetError:
-    """The refusal of a text of at least ``size`` bytes that would take the run's URL text past ``budget``."""
-    msg = (
-        f"Could not read {position}: the texts this run reads from URLs would pass the {budget} bytes a run reads "
-        f"in all, {tally.loaded} bytes being read already."
-    )
-    return UriTextRunBudgetError(msg, limit=budget, size=tally.loaded + size, input_name=input_name)
+def _decoded_size_of(*, exc: UriContentTooLargeError | RemoteFileTooLargeError) -> int | None:
+    """The size a refusal knows the text to be, when it knows it: a stored object's, or a remote body's decoded size."""
+    if isinstance(exc, UriContentTooLargeError):
+        return exc.size
+    if exc.bound == RemoteFileSizeBound.DECODED:
+        return exc.size
+    return None
 
 
 async def _load_capped_bytes(
@@ -230,5 +256,10 @@ def _decoded_text(*, raw_bytes: bytes, position: str, input_name: str | None) ->
     try:
         return raw_bytes.decode("utf-8")
     except UnicodeDecodeError as exc:
-        msg = f"Could not read {position} as a text: its stored bytes are not UTF-8 ({exc.reason} at byte {exc.start})."
-        raise UriTextNotUtf8Error(msg, input_name=input_name) from exc
+        raise _not_utf8_refusal(exc=exc, position=position, input_name=input_name) from exc
+
+
+def _not_utf8_refusal(*, exc: UnicodeDecodeError, position: str, input_name: str | None) -> UriTextNotUtf8Error:
+    """The refusal of stored bytes that are not UTF-8."""
+    msg = f"Could not read {position} as a text: its stored bytes are not UTF-8 ({exc.reason} at byte {exc.start})."
+    return UriTextNotUtf8Error(msg, input_name=input_name)

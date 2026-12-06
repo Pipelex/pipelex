@@ -16,9 +16,14 @@ steps or the branches of a batch name is read once, counted once and shared as o
 forgotten, so a later read of the same URL tries again. The texts the tally keeps are the ones the budget counts, so
 what it holds never passes the budget, and it is dropped with the run.
 
-**Counted once read.** A read is capped by the smaller of the per-read cap and what the run has left, and its text is
-counted once it is read: a text that would take the run past the budget, because reads running at once loaded the rest,
-is refused then. Reads never wait for one another, and only what the run actually loaded ever makes a read smaller.
+**Reserved before the read.** A read reserves the bytes it may load before it starts, the smaller of the per-read cap
+and what the run has left, and settles to what it loaded when it ends, so reads running at once never hold more than
+the budget between them. A read that would get less than it could once the reads in flight settle waits for them rather
+than reading under a smaller limit: only the bytes actually loaded ever make a read smaller, never another read's
+reservation.
+
+**A read nobody waits for is cancelled.** Callers asking for one URL share its read, which goes on when one of them is
+cancelled and is cancelled with the last.
 
 This module reads no configuration: its caller passes the budget and the cap (`pipelex.tools.uri.uri_text`).
 """
@@ -27,7 +32,9 @@ import asyncio
 from collections.abc import Callable, Coroutine, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any
+from typing import Any, TypeVar
+
+_ReadOutcomeT = TypeVar("_ReadOutcomeT")
 
 
 class RunUrlTextTally:
@@ -37,9 +44,16 @@ class RunUrlTextTally:
     """
 
     def __init__(self) -> None:
+        # Bound to the loop the run's scope opened it on, so a load on another loop never joins it.
+        try:
+            self._loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            self._loop = None
         self._loaded = 0
-        self._reads: dict[str, asyncio.Task[str]] = {}
-        self._loop: asyncio.AbstractEventLoop | None = None
+        self._reserved = 0
+        self._settled = asyncio.Event()
+        self._reads: dict[str, asyncio.Task[Any]] = {}
+        self._waiters: dict[asyncio.Task[Any], int] = {}
 
     @property
     def loaded(self) -> int:
@@ -47,36 +61,47 @@ class RunUrlTextTally:
         return self._loaded
 
     def belongs_to_running_loop(self) -> bool:
-        """Whether the tally serves the running event loop: the one it first read on, or any before its first read."""
+        """Whether the tally serves the running event loop: the one it was opened on, or first read on when opened outside one."""
         return self._loop is None or self._loop is asyncio.get_running_loop()
 
-    def limit(self, *, cap: int, budget: int) -> int:
-        """The most bytes the next read may load: the smaller of ``cap`` and what the run has left, zero once it is spent."""
-        return max(0, min(cap, budget - self._loaded))
+    async def reserve(self, *, cap: int, budget: int) -> int:
+        """Reserve what one read may load and return its limit: the smaller of ``cap`` and the run's remaining budget.
 
-    def count(self, *, size: int, budget: int) -> bool:
-        """Count a text of ``size`` bytes the run read, unless it would take the run past ``budget``.
+        While the reads in flight hold part of what this read could get, it waits for one of them to settle. A limit of
+        zero means the budget is spent: the read loads nothing past an empty text.
 
         Returns:
-            Whether the text was counted; ``False`` leaves the tally as it was, for the caller to refuse the text.
+            The most bytes the read may load, which the caller settles once the read ends.
         """
-        if self._loaded + size > budget:
-            return False
-        self._loaded += size
-        return True
+        while True:
+            limit = max(0, min(cap, budget - self._loaded))
+            if self._loaded + self._reserved + limit <= budget:
+                self._reserved += limit
+                return limit
+            # Reads in flight hold what this one could get: wait for one of them to settle, then look again.
+            await self._settled.wait()
 
-    async def read_once(self, *, uri: str, read: Callable[[], Coroutine[Any, Any, str]]) -> str:
-        """The text of ``uri``, read by ``read`` the first time the run asks for it, and shared by every later ask.
+    def settle(self, *, reserved: int, loaded: int) -> None:
+        """Release a read's reservation and count what it loaded, none when it failed, then wake the reads waiting for room."""
+        self._reserved -= reserved
+        self._loaded += loaded
+        settled = self._settled
+        self._settled = asyncio.Event()
+        settled.set()
 
-        The read runs as a task of its own, so a caller cancelled while it waits leaves it to finish for the others. A
-        read that fails is forgotten, and every caller waiting for it receives its error.
+    async def read_once(self, *, uri: str, read: Callable[[], Coroutine[Any, Any, _ReadOutcomeT]]) -> _ReadOutcomeT:
+        """The outcome of reading ``uri``, read by ``read`` the first time the run asks for it, and shared by every later ask.
+
+        The read runs as a task of its own, so a caller cancelled while it waits leaves it to finish for the others, and the
+        last caller to leave cancels it. A read that fails is forgotten, and every caller waiting for it receives its error.
 
         Args:
             uri: The URL whose text to read.
-            read: Reads the text and counts it against the tally, called only when the tally has no read of ``uri``.
+            read: Reads the text and counts it against the tally, called only when the tally has no read of ``uri``. Its
+                outcome is kept for the run, so a refusal it returns, rather than raises, is shared as well.
 
         Returns:
-            The text.
+            The read's outcome.
         """
         self._loop = self._loop or asyncio.get_running_loop()
         task = self._reads.get(uri)
@@ -84,10 +109,19 @@ class RunUrlTextTally:
             task = asyncio.ensure_future(read())
             self._reads[uri] = task
             task.add_done_callback(self._forget_failed_read)
-        return await asyncio.shield(task)
+        self._waiters[task] = self._waiters.get(task, 0) + 1
+        try:
+            return await asyncio.shield(task)
+        finally:
+            self._waiters[task] -= 1
+            if self._waiters[task] == 0:
+                del self._waiters[task]
+                if not task.done():
+                    # The last caller left: nobody needs the text any more.
+                    task.cancel()
 
     def _forget_failed_read(  # kw-only: ignore — an asyncio done callback, which asyncio calls with the task, positionally
-        self, task: "asyncio.Task[str]"
+        self, task: "asyncio.Task[Any]"
     ) -> None:
         """Drop a read that failed or was cancelled, so a later ask reads the URL again."""
         if not task.cancelled() and task.exception() is None:

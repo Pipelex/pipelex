@@ -4,9 +4,10 @@ import pytest
 from mthds.protocol.problem.registry import CoreCode
 from pytest_mock import MockerFixture
 
+from pipelex.tools.misc.exceptions import RemoteFileSizeBound, RemoteFileTooLargeError
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.uri import uri_text as uri_text_module
-from pipelex.tools.uri.exceptions import UriTextRunBudgetError, UriTextTooLargeError
+from pipelex.tools.uri.exceptions import UriTextNotUtf8Error, UriTextRunBudgetError, UriTextTooLargeError
 from pipelex.tools.uri.uri_read_scope import UriReference
 from pipelex.tools.uri.uri_text import load_text_from_any_uri, load_texts_from_any_uris
 from pipelex.tools.uri.url_text_budget import get_scoped_run_url_text_tally, scoped_run_url_text_budget
@@ -141,3 +142,35 @@ class TestRunUrlTextBudget:
         refusals = [outcome for outcome in outcomes if isinstance(outcome, UriTextRunBudgetError)]
         assert len(refusals) == 1
         assert tally.loaded == 10
+
+    async def test_a_shared_refusal_names_each_caller_s_own_input(self) -> None:
+        """Two inputs naming one URL whose bytes are not UTF-8 share its read, and each refusal names its own input."""
+        storage = InMemoryStorageProvider()
+        storage.root[PAGE_KEY] = b"\xff\xfe not utf-8"
+        uri = f"pipelex-storage://{PAGE_KEY}"
+
+        with scoped_run_url_text_budget():
+            refusals = await asyncio.gather(
+                load_text_from_any_uri(uri, read_scope=READ_SCOPE, position="the input 'first'", storage_provider=storage, input_name="first"),
+                load_text_from_any_uri(uri, read_scope=READ_SCOPE, position="the input 'second'", storage_provider=storage, input_name="second"),
+                return_exceptions=True,
+            )
+
+        assert [type(refusal) for refusal in refusals] == [UriTextNotUtf8Error, UriTextNotUtf8Error]
+        assert [refusal.input_name for refusal in refusals if isinstance(refusal, UriTextNotUtf8Error)] == ["first", "second"]
+        assert "'second'" in str(refusals[1])
+
+    async def test_a_remote_text_past_the_read_cap_keeps_the_fetch_s_refusal(self, mocker: MockerFixture) -> None:
+        """A body whose decoded size passes the read cap is the fetch's refusal, never its own cause, whatever the run had left."""
+        _limits(mocker, read_cap=20, run_budget=25)
+        storage = _storage(page_text="ten bytes!")
+        fetch_refusal = RemoteFileTooLargeError("too large", limit=15, size=40, bound=RemoteFileSizeBound.DECODED)
+
+        with scoped_run_url_text_budget():
+            await load_texts_from_any_uris(uri_references=_references(key=PAGE_KEY, count=1), read_scope=READ_SCOPE, storage_provider=storage)
+            mocker.patch.object(uri_text_module, "load_bytes_from_any_uri", side_effect=fetch_refusal)
+            with pytest.raises(RemoteFileTooLargeError) as exc_info:
+                await load_text_from_any_uri("https://files.example/page.txt", read_scope=None, position="a page")
+
+        assert exc_info.value is fetch_refusal
+        assert exc_info.value.__cause__ is not exc_info.value

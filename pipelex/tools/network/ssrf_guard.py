@@ -66,17 +66,16 @@ def name_resolver_pool() -> ThreadPoolExecutor:
 
     The pool is made on first use and made again when the configured number of threads changes, as when a host boots
     the runtime after a first resolution or boots it again with another configuration; the pool it replaces finishes
-    the resolutions it holds. A forked child makes its own (:func:`forget_parent_resolver_pool`).
+    the resolutions it holds, and its threads end once nothing refers to it. A forked child makes its own (:func:`forget_parent_resolver_pool`).
     """
     global _resolver_pool, _resolver_pool_threads  # ruff: ignore[global-statement] - the process's one pool, made on first use
     threads = name_resolution_threads()
     with _resolver_pool_lock:
         if _resolver_pool is None or _resolver_pool_threads != threads:
-            replaced_pool = _resolver_pool
+            # A pool replaced is left to finish what it holds and to end its threads once nothing refers to it: shutting it
+            # down here would refuse a resolution another event loop is just handing it.
             _resolver_pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="pipelex-name-resolution")
             _resolver_pool_threads = threads
-            if replaced_pool is not None:
-                replaced_pool.shutdown(wait=False)
         return _resolver_pool
 
 
