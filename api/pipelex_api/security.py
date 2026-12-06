@@ -8,6 +8,7 @@ Route handlers access it via the get_request_user dependency.
 """
 
 import re
+from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from typing import Annotated, Any
 
@@ -366,6 +367,36 @@ async def get_request_user(request: Request) -> RequestUser | None:
                 log.debug("Serving a request", fields={OTelLogAttr.USER_ID: user.user_id})
     """
     return getattr(request.state, "user", None)
+
+
+#: An authentication dependency run from the request's headers alone, before anything reads the request's body.
+HeaderAuthGate = Callable[[Request], Awaitable[object]]
+
+
+async def _verify_jwt_from_headers(request: Request) -> object:
+    return await verify_jwt(request, await security(request))
+
+
+async def _verify_api_key_from_headers(request: Request) -> object:
+    return await verify_api_key(request, await security(request))
+
+
+def header_auth_gate_of(dependency: object) -> HeaderAuthGate | None:
+    """The form of an authentication dependency that runs before the request's body is read, or `None` for any other.
+
+    Every mode decides from the headers alone: the bearer credential of `jwt` and `api_key`, and the forwarded `X-User-Id`
+    of `none` behind a trusted proxy. A route that reads and parses its body before FastAPI solves its dependencies
+    (`pipelex_api.json_body.JsonBodyRoute`) runs this first, so a request whose credential is missing or refused is
+    answered before any of its body is read, with the same refusal the dependency itself would raise. A request it lets
+    through is authenticated again where FastAPI solves the dependency, which binds the same identity.
+    """
+    if dependency is verify_jwt:
+        return _verify_jwt_from_headers
+    if dependency is verify_api_key:
+        return _verify_api_key_from_headers
+    if dependency is no_auth:
+        return no_auth
+    return None
 
 
 def get_auth_dependency() -> Any:
