@@ -8,7 +8,7 @@ refused with the `UriReadRefusedError` an image read raises, before any byte is 
 `load_stored_values` loads every value a tree of contents holds, as `find_unloaded_stored_values`
 (`pipelex.core.stuffs.stored_value_walker`) found them: what a content-generation leaf does before it renders a prompt.
 The reads overlap, at most `MAX_CONCURRENT_URI_READS` at a time, so a list of many stored pages does not open as many
-reads at once.
+reads at once; values naming one URL share one read, and the texts count against the run's budget of URL text.
 
 A stored value that cannot be read as one of its kind is a URL a caller or a method pointed at the wrong file, so each
 refusal is an input's (`input.file_unreadable`, `input.too_large`), naming the stuff whose value it is.
@@ -24,6 +24,7 @@ from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
 from pipelex.tools.uri.uri_text import load_text_from_any_uri
+from pipelex.tools.uri.url_text_budget import scoped_run_url_text_budget
 
 
 async def load_stored_value(
@@ -51,6 +52,7 @@ async def load_stored_value(
         UriReadRefusedError: The URL is outside the run's read scope, or a local path, on a scoped run.
         StorageNotConfiguredError: The URL is a storage URI and no storage provider is given.
         UriTextTooLargeError: The stored value is past `[runtime.network] max_fetch_bytes`.
+        UriTextRunBudgetError: The value would take the run's URL text past `[runtime.network] max_run_url_text_bytes`.
         UriTextNotUtf8Error: The stored bytes are not UTF-8.
         StoredValueUnreadableError: The stored text is not a value of the content's kind.
     """
@@ -74,6 +76,10 @@ async def load_stored_values(
 ) -> None:
     """Load each of the stored values found in a tree of contents, a bounded number at a time, each refusal naming its path.
 
+    Values naming one URL share one read, the texts count against the run's budget of URL text
+    (`pipelex.tools.uri.url_text_budget`), and each value keeps its text as soon as it is read, even when another
+    value's read fails.
+
     Args:
         stored_values: The values to load, as `find_unloaded_stored_values` lists them.
         read_scope: The run's read scope, ``None`` for an unscoped run.
@@ -83,20 +89,24 @@ async def load_stored_values(
         UriReadRefusedError: A URL is outside the run's read scope, or a local path, on a scoped run.
         StorageNotConfiguredError: A URL is a storage URI and no storage provider is given.
         UriTextTooLargeError: A stored value is past `[runtime.network] max_fetch_bytes`.
+        UriTextRunBudgetError: The values would take the run's URL text past `[runtime.network] max_run_url_text_bytes`.
         UriTextNotUtf8Error: The stored bytes of a value are not UTF-8.
         StoredValueUnreadableError: The stored text of a value is not a value of its content's kind.
     """
     if not stored_values:
         return
-    load_factories: list[Callable[[], Awaitable[None]]] = [
-        partial(
-            load_stored_value,
-            stored_value.content,
-            read_scope=read_scope,
-            position=stored_value.position,
-            storage_provider=storage_provider,
-            input_name=stored_value.input_name,
-        )
-        for stored_value in stored_values
-    ]
-    await gather_bounded(load_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
+    # One scope for the call, so its values count on one tally, the run's when there is one, and naming one URL share one
+    # read. Each value keeps its text as soon as it is read, whether or not another read of the call fails.
+    with scoped_run_url_text_budget():
+        load_factories: list[Callable[[], Awaitable[None]]] = [
+            partial(
+                load_stored_value,
+                stored_value.content,
+                read_scope=read_scope,
+                position=stored_value.position,
+                storage_provider=storage_provider,
+                input_name=stored_value.input_name,
+            )
+            for stored_value in stored_values
+        ]
+        await gather_bounded(load_factories, max_concurrency=MAX_CONCURRENT_URI_READS)

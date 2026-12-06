@@ -108,6 +108,7 @@ class TestDeclaredItemCountMaximum:
                 max_file_input_walk_visits=10,
                 max_method_load_pattern_search_seconds=5.0,
                 max_run_input_pattern_search_seconds=5.0,
+                max_nested_image_paths=10,
             ).max_declared_item_count
             == 1000
         )
@@ -121,6 +122,7 @@ class TestDeclaredItemCountMaximum:
                 max_file_input_walk_visits=10,
                 max_method_load_pattern_search_seconds=5.0,
                 max_run_input_pattern_search_seconds=5.0,
+                max_nested_image_paths=10,
             )
 
     @pytest.mark.parametrize(

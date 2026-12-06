@@ -9,6 +9,7 @@ from pipelex.observer.observer_protocol import ObserverProtocol, PayloadKey, Pay
 from pipelex.pipe_run.exceptions import PipeRouterError, find_failure_location
 from pipelex.pipe_run.large_batch_advisory import LARGE_BATCH_ADVISORY_THRESHOLD, warn_of_large_batch
 from pipelex.pipe_run.pipe_job import PipeJob
+from pipelex.tools.uri.url_text_budget import scoped_run_url_text_budget
 
 
 class PipeRouterProtocol(Protocol):
@@ -59,7 +60,9 @@ class PipeRouterProtocol(Protocol):
         try:
             # The run spends the budget of mock items its setup opened for the mock inputs, carried on its job, unless a
             # scope around it already counts, such as a validation's: a run's setup and its pipes build within one budget.
-            with scoped_dry_run_mock_budget(tally=pipe_job.dry_run_mock_tally):
+            # The text it loads from URLs counts against one budget the same way: the outermost pipe opens it, and every
+            # pipe and batch branch run inside it joins it.
+            with scoped_dry_run_mock_budget(tally=pipe_job.dry_run_mock_tally), scoped_run_url_text_budget():
                 pipe_output = await self._run_pipe_job(pipe_job)
         except Exception as exc:
             # Case (2), unbounded code: a pipe's run reaches user functions, plugin routers and

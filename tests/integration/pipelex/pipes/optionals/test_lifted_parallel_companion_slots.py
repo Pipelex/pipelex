@@ -184,6 +184,9 @@ class TestLiftedParallelCompanionSlots:
             return get_optional_pipe(pipe_code=pipe_code)
 
         mocker.patch.object(parallel_module, "get_optional_pipe", side_effect=get_optional_pipe_but_comp_find)
+        # A library where `comp_find` no longer resolves is another state of the library than the one the parallel was
+        # validated in, so what the parallel derived there is not kept.
+        mocker.patch.object(parallel_module, "current_library_state", return_value=(-1, -1))
 
         companion_slots = parallel.lifted_companion_slots()
 

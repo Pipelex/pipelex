@@ -1,10 +1,10 @@
 import uuid
 from collections import deque
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ForwardRef, Literal, get_args, get_origin
+from typing import TYPE_CHECKING, Any, ForwardRef, Literal, NoReturn, get_args, get_origin
 
 from kajson.class_registry import ClassRegistry
 from kajson.kajson_manager import KajsonManager
@@ -2474,35 +2474,48 @@ class LibraryManager(LibraryManagerAbstract):
 
             return refs
 
-        def check_for_cycle(concept_ref: str, *, visiting: set[str], path: list[str]) -> None:
-            """Recursively check for cycles starting from concept_ref."""
-            if concept_ref in visiting:
-                # Found a cycle - build error message
-                cycle_start = path.index(concept_ref)
-                cycle = [*path[cycle_start:], concept_ref]
-                cycle_str = " -> ".join(cycle)
-                source = concept_sources.get(concept_ref)
-                where = f" (declared in '{source}')" if source else ""
-                msg = f"Cycle detected in concept references: {cycle_str}{where}"
-                raise LibraryLoadingError(msg).with_error_code(CoreCode.METHOD_CYCLE)
-
-            # Find the concept by ref
-            concept = next((c for c in concepts if c.concept_ref == concept_ref), None)
-            if concept is None:
-                return  # External concept, skip
-
-            visiting.add(concept_ref)
-            path.append(concept_ref)
-
-            for ref in get_referenced_concepts(concept):
-                check_for_cycle(ref, visiting=visiting, path=path)
-
-            path.pop()
-            visiting.remove(concept_ref)
-
-        # Check each concept as a starting point
+        # Each concept's distinct references, computed once: a structure with two fields typed by the same concept
+        # has one edge to it, not two.
+        references_by_ref: dict[str, list[str]] = {}
         for concept in concepts:
-            check_for_cycle(concept.concept_ref, visiting=set(), path=[])
+            if concept.concept_ref not in references_by_ref:
+                references_by_ref[concept.concept_ref] = list(dict.fromkeys(get_referenced_concepts(concept)))
+
+        def raise_cycle(*, concept_ref: str, path: list[str]) -> NoReturn:
+            cycle_start = path.index(concept_ref)
+            cycle = [*path[cycle_start:], concept_ref]
+            cycle_str = " -> ".join(cycle)
+            source = concept_sources.get(concept_ref)
+            where = f" (declared in '{source}')" if source else ""
+            msg = f"Cycle detected in concept references: {cycle_str}{where}"
+            raise LibraryLoadingError(msg).with_error_code(CoreCode.METHOD_CYCLE)
+
+        # Depth-first search with three states, iterative so a long chain cannot reach the recursion limit. A concept
+        # on the current path is in `on_path`; one whose references are all proven acyclic is in `done` and is never
+        # walked again, so the search visits each concept and each reference once, whatever the shape of the graph.
+        done: set[str] = set()
+        for root_ref, root_references in references_by_ref.items():
+            if root_ref in done:
+                continue
+            path: list[str] = [root_ref]
+            on_path: set[str] = {root_ref}
+            pending: list[Iterator[str]] = [iter(root_references)]
+            while pending:
+                next_ref = next(pending[-1], None)
+                if next_ref is None:
+                    finished_ref = path.pop()
+                    on_path.remove(finished_ref)
+                    done.add(finished_ref)
+                    pending.pop()
+                    continue
+                if next_ref in on_path:
+                    raise_cycle(concept_ref=next_ref, path=path)
+                if next_ref in done or next_ref not in references_by_ref:
+                    # Already proven acyclic, or a concept from outside this load, which cannot reference back into it
+                    continue
+                path.append(next_ref)
+                on_path.add(next_ref)
+                pending.append(iter(references_by_ref[next_ref]))
 
 
 def _building_bundle_of(

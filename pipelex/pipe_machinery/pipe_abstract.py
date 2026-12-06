@@ -1,3 +1,4 @@
+import asyncio
 import traceback
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
@@ -36,6 +37,7 @@ from pipelex.language.contract_facts import PATTERN_INPUT_SEARCH_BUDGET_SECONDS,
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.pipe_machinery.memory_writes import MemoryWrite
 from pipelex.pipe_machinery.pipe_blueprint import PipeCategory, PipeType, valid_pipe_type_tags
+from pipelex.pipe_run.pipe_run_budget import scoped_pipe_run_budget, spend_pipe_run
 from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_to_apply
 from pipelex.pipe_signature.exceptions import PipeSignatureNotExecutableError
 from pipelex.pipeline.pipeline_factory import PipelineFactory
@@ -890,6 +892,10 @@ class PipeAbstract(ABC, BaseModel):
         # escapes the interpreter — is still attributed to the person the run is for.
         # Every pipe, at every depth, opens the scope from its own job metadata: a
         # Temporal activity runs a sub-pipe with no outer scope to inherit.
+        #
+        # Every pipe run first hands the event loop back once, so a run of many pipes that never wait on anything, such as
+        # a tree of controllers over templates, lets the other requests the loop serves through between two of its pipes.
+        await asyncio.sleep(0)
         pipe_run_params.push_pipe_to_stack(pipe_code=self.code)
         try:
             with (
@@ -901,7 +907,11 @@ class PipeAbstract(ABC, BaseModel):
                 # unless a validation or the run's own router already did with the tally its setup opened, and every
                 # pipe below it, a batch's concurrent branches included, adds to it. A worker's activity opens its own.
                 scoped_dry_run_mock_budget(),
+                # One budget of pipe runs for this process's share of the run: the outermost pipe run opens it, every pipe
+                # below it, a batch's or a parallel's concurrent branches included, adds itself to it before it starts.
+                scoped_pipe_run_budget() as pipe_run_tally,
             ):
+                spend_pipe_run(tally=pipe_run_tally, pipe_code=self.code, budget=pipe_run_params.max_pipe_runs)
                 return await self._run_pipe_traced(
                     job_metadata=job_metadata,
                     working_memory=working_memory,
