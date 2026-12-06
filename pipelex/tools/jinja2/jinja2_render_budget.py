@@ -286,6 +286,13 @@ class ChargedIterator(Generic[_ElementT]):
         self._element_units = element_units
         self._iterator = iter(iterable)
 
+    @property
+    def element_units(self) -> int:
+        """The units each element drawn costs, besides what a lazy iterable produced: a recursive loop's
+        `loop(children)` charges its turns the same.
+        """
+        return self._element_units
+
     def __iter__(self) -> ChargedIterator[_ElementT]:
         return self
 
@@ -323,6 +330,11 @@ class ChargedAsyncIterator(Generic[_ElementT]):
         self._budget = budget
         self._element_units = element_units
         self._iterator: AsyncIterator[_ElementT] = aiter(iterable)
+
+    @property
+    def element_units(self) -> int:
+        """The units each element drawn costs, as `ChargedIterator.element_units`."""
+        return self._element_units
 
     def __aiter__(self) -> ChargedAsyncIterator[_ElementT]:
         return self

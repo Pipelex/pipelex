@@ -958,6 +958,15 @@ def _rendered_text(*, inputs: CostInputs) -> int:
     return text_size(inputs.value, limit=inputs.limit)
 
 
+def _formatted_text(*, inputs: CostInputs) -> int:
+    """What the `format` filter renders: an object of the run's data, estimated before it is converted; any other
+    value it returns as it is, or as the text of an enum member, so its result is charged once it is printed.
+    """
+    if is_data_object(value=inputs.value):
+        return data_text_bound(inputs.value, limit=inputs.limit)
+    return 0
+
+
 def _rendered_with_images(*, inputs: CostInputs) -> int:
     # A list renders each of its items and joins them, so an item repeated a thousand times renders a
     # thousand times; a single value renders its own data once, estimated before it renders.
@@ -1035,7 +1044,7 @@ FILTER_COSTS: Final[dict[Callable[..., Any], OperationCost]] = {
     _FILTERS["wordwrap"]: OperationCost(estimate=_wrapped, work=_wrapping_work),
     _FILTERS["xmlattr"]: OperationCost(estimate=_escaped_text),
     # Each renders its value in a format of its own, a run's data object estimated before it is converted.
-    text_format: OperationCost(estimate=_rendered_text),
+    text_format: OperationCost(estimate=_formatted_text),
     tag: OperationCost(estimate=_rendered_text),
     # Each conversion charges itself, by its source and its output (`markdown_parser.py` for HTML,
     # `markdown_formatting.py` for a document engine), once the value is converted to the text it reads.

@@ -37,7 +37,9 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     CALL_UNITS,
     DEFAULT_RENDER_BUDGET_UNITS,
     EAGER_TYPES,
+    ELEMENT_UNITS,
     ESCAPE_FACTOR,
+    NODE_UNITS,
     STEP_UNITS,
     BudgetKind,
     DescribedOperation,
@@ -337,8 +339,9 @@ def charged_call(*, context: Context, obj: Any, args: tuple[Any, ...], kwargs: d
                 refuse_int_result(bits=bound.bit_length(), operation="a range bound", kind=BudgetKind.LOOP)
     elif isinstance(obj, LoopContext) and args:
         # A recursive loop's `loop(children)` iterates `children` without passing the loop's own
-        # iterable through the rewrite, so the elements are charged here.
-        args = (charged_iterable(iterable=args[0], budget=budget), *args[1:])
+        # iterable through the rewrite, so the elements are charged here, each turn as much as a turn of
+        # the loop itself, which runs the same body.
+        args = (charged_iterable(iterable=args[0], budget=budget, element_units=_loop_turn_units(loop=obj)), *args[1:])
     budget.afford(units=estimate, operation=operation, kind=kind)
     result = context.call(obj, *args, **kwargs)
     return _finish(budget=budget, result=result, operation=operation, kind=kind) if cost.reads_value else result
@@ -595,6 +598,7 @@ COMPARED_FILTER: Final = "_pipelex_charged_operand"
 SLICED_FILTER: Final = "_pipelex_charged_slice"
 LITERAL_FILTER: Final = "_pipelex_charged_literal"
 PRINTED_BLOCK_FILTER: Final = "_pipelex_printed_block"
+BODY_FILTER: Final = "_pipelex_charged_body"
 
 _COMPARISONS: Final[dict[str, Callable[[Any, Any], Any]]] = {
     "eq": operator.eq,
@@ -612,6 +616,28 @@ _COMPARISONS: Final[dict[str, Callable[[Any, Any], Any]]] = {
 def charged_iteration(context: Context, iterable: Any, body_nodes: int = 0) -> Any:
     """A loop's iterable, charged for every element the loop draws and for the `body_nodes` nodes each turn runs."""
     return charged_iterable(iterable=iterable, budget=render_budget_of(context), element_units=loop_body_units(body_nodes=body_nodes))
+
+
+def _loop_turn_units(*, loop: LoopContext) -> int:
+    """The units a turn of `loop` costs, read off the charged iterator the rewrite made of its iterable.
+
+    Jinja 3.1's `LoopContext` keeps the iterable it was given as `_iterable`: the charged iterator itself in a
+    sync render, and in an async one the async wrapper Jinja's `auto_aiter` put around it, which keeps it as
+    `_iterator`.
+    """
+    iterable = getattr(loop, "_iterable", None)
+    for candidate in (iterable, getattr(iterable, "_iterator", None)):
+        units = getattr(candidate, "element_units", None)
+        if isinstance(units, int):
+            return units
+    return ELEMENT_UNITS
+
+
+@pass_context
+def charged_body(context: Context, body_nodes: int) -> str:
+    """The first thing a macro's or a call block's body runs: charge the `body_nodes` nodes of the body, and print nothing."""
+    render_budget_of(context).charge(units=NODE_UNITS * body_nodes, operation="running a macro's body", kind=BudgetKind.LOOP)
+    return ""
 
 
 @pass_context
@@ -705,4 +731,5 @@ INTERNAL_FILTERS: Final[dict[str, Callable[..., Any]]] = {
     SLICED_FILTER: charged_slice,
     LITERAL_FILTER: charged_literal,
     PRINTED_BLOCK_FILTER: printed_block,
+    BODY_FILTER: charged_body,
 }

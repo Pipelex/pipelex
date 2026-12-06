@@ -5660,6 +5660,10 @@ rationale = "Reads the budget off the render context it is given."
 param = "value"
 rationale = "Estimates the escaped length of the value, also passed as a positional measure; the limit stays keyword."
 
+["pipelex/tools/jinja2/jinja2_render_rewrite.py::_RenderBudgetRewriter._rewrite_callable_body"]
+param = "node"
+rationale = "Jinja NodeVisitor dispatch: visit() calls the visitor get_visitor returns with the node positionally."
+
 ["pipelex/tools/jinja2/jinja2_render_rewrite.py::_RenderBudgetRewriter._rewrite_comparison"]
 param = "node"
 rationale = "Jinja NodeVisitor dispatch: visit() calls the visitor get_visitor returns with the node positionally."

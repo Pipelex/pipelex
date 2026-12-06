@@ -26,7 +26,13 @@ from pipelex.tools.jinja2.exceptions import Jinja2TemplateBudgetError, Jinja2Tem
 from pipelex.tools.jinja2.jinja2_environment import make_jinja2_env_without_loader
 from pipelex.tools.jinja2.jinja2_models import Jinja2ContextKey
 from pipelex.tools.jinja2.jinja2_parsing import check_jinja2_parsing, parse_jinja2_template
-from pipelex.tools.jinja2.jinja2_render_budget import DEFAULT_RENDER_BUDGET_UNITS, RenderBudget, RenderBudgetExceededError, data_text_bound
+from pipelex.tools.jinja2.jinja2_render_budget import (
+    DEFAULT_RENDER_BUDGET_UNITS,
+    NODE_UNITS,
+    RenderBudget,
+    RenderBudgetExceededError,
+    data_text_bound,
+)
 from pipelex.tools.jinja2.jinja2_render_charging import RENDER_BUDGET_KEY
 from pipelex.tools.jinja2.jinja2_required_variables import ReadPathsCache, detect_jinja2_read_paths
 from pipelex.tools.jinja2.jinja2_sandbox import PipelexTemplateEnvironment
@@ -88,6 +94,30 @@ class TestTemplateReadsAndSizes:
             PipelexTemplateEnvironment().from_string(template_source).render()
         assert exc_info.value.kind == PipeTemplateBudgetExceededOperation.LOOP
 
+    @pytest.mark.parametrize(
+        ("short_template", "long_template"),
+        [
+            (
+                "{% for i in range(100) %}{% for j in [] %}{% else %}{% if a %}{% endif %}{% endfor %}{% endfor %}",
+                "{% for i in range(100) %}{% for j in [] %}{% else %}" + "{% if a %}{% endif %}" * 20 + "{% endfor %}{% endfor %}",
+            ),
+            (
+                "{% for x in [1] recursive %}{% if a %}{% endif %}{% if loop.depth < 2 %}{{ loop(range(100)) }}{% endif %}{% endfor %}",
+                "{% for x in [1] recursive %}"
+                + "{% if a %}{% endif %}" * 20
+                + "{% if loop.depth < 2 %}{{ loop(range(100)) }}{% endif %}{% endfor %}",
+            ),
+            (
+                "{% macro m() %}{% if a %}{% endif %}{% endmacro %}{% for i in range(100) %}{{ m() }}{% endfor %}",
+                "{% macro m() %}" + "{% if a %}{% endif %}" * 20 + "{% endmacro %}{% for i in range(100) %}{{ m() }}{% endfor %}",
+            ),
+        ],
+        ids=["inner_loop_else", "recursive_loop", "macro_body"],
+    )
+    def test_a_body_run_on_its_own_is_charged_for_its_nodes(self, short_template: str, long_template: str) -> None:
+        # The long body runs a hundred times with nineteen more `if` tests, each an `If` and a `Name` node.
+        assert _spent(long_template, a=0) - _spent(short_template, a=0) >= 100 * 19 * 2 * NODE_UNITS
+
     def test_reads_render_as_before(self) -> None:
         template_source = "{% for row in rows %}{{ row.name }}={{ row['value'] }};{% endfor %}"
         rows = [{"name": "a", "value": 1}, {"name": "b", "value": 2}]
@@ -121,6 +151,17 @@ class TestTemplateReadsAndSizes:
         value = _shared_parts(levels=6)
         text_length = len(str(value))
         assert text_length <= data_text_bound(value, limit=10**12) < 50 * text_length
+
+    def test_format_passes_a_list_through_without_sizing_its_text(self) -> None:
+        template = make_jinja2_env_without_loader(template_category=TemplateCategory.LLM_PROMPT, enable_async=True).from_string(
+            "{{ items | format | length }}"
+        )
+        context: dict[str, Any] = {
+            "items": ["x" * 10_000] * 20,
+            Jinja2ContextKey.TEXT_FORMAT: TextFormat.PLAIN,
+            RENDER_BUDGET_KEY: RenderBudget(total=100_000),
+        }
+        assert asyncio.run(template.render_async(**context)) == "20"
 
     def test_a_small_value_renders_as_before(self) -> None:
         value = _shared_parts(levels=2)
