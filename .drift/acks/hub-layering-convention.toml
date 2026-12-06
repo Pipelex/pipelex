@@ -1,10 +1,10 @@
 contract = "hub-layering-convention"
-digest = "sha256:9f1f830597d79bd8e6197cb4472642f23057160b6303b1b465d1d1a9009a2625"
+digest = "sha256:5345f30dc9444e7ddf827fa8b0e049d40911ae5f592c65e0e6a9c8e81c2bd342"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-03T05:11:41Z"
-rationale = "real-catch: runtime_hub gains the audio converter slot (set_audio_converter, get_optional_audio_converter); hub-layering.md lists the accessor beside get_optional_document_converter"
+reviewed_at = "2026-12-06T10:40:12Z"
+rationale = "real-catch: runtime_hub gains the boot-scoped integration mode (set_integration_mode, get_optional_integration_mode); hub-layering.md lists the accessor beside get_boot_orchestrator"
 
 [trigger_files]
 "pipelex/cli/dev_cli/commands/hub_layering_guard.py" = "blob:fda2237457fe0b6830ff2ae8f720698735bec4c3"
 "pipelex/interpreter_hub.py" = "blob:8572e31eafdfa9eb5ecde01326ef51a971f86b2e"
-"pipelex/runtime_hub.py" = "blob:d3583764ea0ccf1e145ec2695458788978eb19ce"
+"pipelex/runtime_hub.py" = "blob:5f55b998cc4dc1642e2b6811f2ee99f3325a363b"

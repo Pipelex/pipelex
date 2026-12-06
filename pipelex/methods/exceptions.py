@@ -94,6 +94,20 @@ class MethodStructuresRefusedError(MethodRefError):
     error_code = PipelexErrorCode.DEPLOYMENT_PYTHON_STRUCTURES_REFUSED
 
 
+class MethodFetchedPythonRefusedError(MethodRefError):
+    """A package this runtime fetched by address ships Python, which this deployment runs nowhere but in a sandbox.
+
+    Raised when a process that runs its callers' methods, the API server, loads such a package while PipeFunc runs
+    in-process: the package is refused before any of its bundles is read, as a request shipping Python is.
+    """
+
+    error_code = PipelexErrorCode.DEPLOYMENT_CUSTOM_CODE_REQUIRES_SANDBOX
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"origin": "package"}
+
+
 class MethodInstallError(MethodRefError):
     """Installing a fetched method package into the installed-methods directory failed (occupied target, path escape, or copy failure).
 
