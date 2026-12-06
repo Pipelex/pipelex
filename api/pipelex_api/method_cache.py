@@ -19,14 +19,21 @@ cached clone on every request, so a deployment-mode change (or a ceiling change)
 immediately.
 
 Concurrency: clones land in a per-request staging directory, outside any lock, and are
-installed with a `rename`. Everything that reads or changes the installed entries — the
-lookup, the install, the eviction, and the caller's reads out of the clone it was handed —
-runs under the cache lock (`_cache_locked`): a `threading.Lock` for the threads of this
-process, and a lock file in the cache directory for every worker process sharing it. A clone
-a request is reading is therefore never evicted, whichever thread or process evicts. The
-resolution seam (`pipelex_api.method_source`) reads everything it needs out of the clone
-inside `pinned_package`, before the run starts, so the lock is held only for those reads,
-never across a run, and the slow steps, `git ls-remote` and the clone, run outside it.
+installed with a `rename`. Everything that changes the installed entries, and the lookup that hands
+one to a request, runs under the cache lock (`_cache_locked`): a `threading.Lock` for the threads of
+this process, and a lock file in the cache directory for every worker process sharing it. A request
+reads the clone it was handed off that lock: under it, the lookup or the install pins the clone,
+and the pin is released when the request leaves `pinned_package`. A pin is a lock file of its own
+under `.pins/`, held by the request, which the eviction (under the cache lock) tries without waiting:
+a clone with a pin still held is never evicted, whichever thread or process evicts, and a pin whose
+holder ended without releasing it, its process gone, is free and removed. An eviction that had to
+spare a pinned clone to stay over the bounds leaves a marker, and the request releasing the last pin
+runs the eviction again, so the bounds converge once nothing reads the clones; meanwhile every install
+evicts what no request pins. The listing of one
+package therefore holds up no other request, and the slow steps, `git ls-remote`, the clone, the
+location of the package and the reads of its files, all run off the cache lock. The resolution
+seam (`pipelex_api.method_source`) reads everything it needs out of the clone inside
+`pinned_package`, before the run starts, so a pin is never held across a run.
 """
 
 import os
@@ -40,8 +47,9 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
+from typing import NamedTuple
 
-from filelock import FileLock
+from filelock import FileLock, Timeout
 from mthds.protocol.problem.registry import CoreCode
 from pipelex import log
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
@@ -58,6 +66,9 @@ LS_REMOTE_TIMEOUT_SECONDS = 60
 
 _STAGING_DIR_NAME = ".staging"
 _LOCK_FILE_NAME = ".lock"
+_PINS_DIR_NAME = ".pins"
+_EVICTION_PENDING_NAME = ".eviction-pending"
+_PIN_SUFFIX = ".pin"
 _DEFAULT_CACHE_DIR_NAME = "pipelex-api-method-cache"
 
 
@@ -148,6 +159,13 @@ def _directory_size_bytes(directory: Path) -> int:
     return total
 
 
+class _ClonePin(NamedTuple):
+    """A request's pin on one cached clone: the lock file it holds, which the eviction finds held."""
+
+    lock: FileLock
+    path: Path
+
+
 class MethodCloneCache:
     """SHA-keyed, bounded, on-disk cache of method-package clones (see the module docstring)."""
 
@@ -171,9 +189,10 @@ class MethodCloneCache:
     def pinned_package(self, *, ref: MethodRef, clone_url: str | None = None) -> Generator[FetchedMethodPackage, None, None]:
         """The package a reference points at, its clone kept from eviction until the caller leaves the block.
 
-        The reference is resolved to its commit SHA, and on a miss cloned into staging, before the cache is taken. From
-        the lookup, or the install, to the end of the block, the cache is held (`_cache_locked`), so the caller reads the
-        clone while no thread and no process can evict it, and keeps the block to those reads.
+        The reference is resolved to its commit SHA, and on a miss cloned into staging, before the cache is taken. The
+        lookup, or the install, pins the clone under the cache lock (`_cache_locked`) and releases the lock: the package
+        is located, bounded and read by the caller off it, while no thread and no process can evict the pinned clone. The
+        pin is released when the caller leaves the block, which the caller keeps to its reads of the clone.
 
         Always re-runs package location and the bounds check against the (possibly cached)
         clone — only the clone itself is cached, never a verdict about it.
@@ -191,12 +210,18 @@ class MethodCloneCache:
             MethodPackageSymlinkError: If the selected package contains a symlink.
         """
         commit_sha = resolve_remote_commit_sha(ref=ref, clone_url=clone_url)
+        hit_pin: _ClonePin | None = None
+        clone_dir = self._root / commit_sha
         with self._cache_locked():
-            clone_dir = self._root / commit_sha
             if clone_dir.is_dir():
                 os.utime(clone_dir)  # LRU bookkeeping: mtime is the eviction order
+                hit_pin = self._pin(clone_dir=clone_dir)
+        if hit_pin is not None:
+            try:
                 yield self._package_from_clone(ref=ref, clone_dir=clone_dir, commit_sha=commit_sha)
-                return
+            finally:
+                self._unpin(pin=hit_pin)
+            return
 
         # Miss: clone into a per-request staging dir (outside the lock — clones are slow), then
         # install. A tag repointed between ls-remote and clone resolves to the clone's ACTUAL
@@ -215,10 +240,61 @@ class MethodCloneCache:
                 else:
                     staging_dir.rename(target_dir)
                 os.utime(target_dir)  # the clone just installed, or used, is the newest entry
+                install_pin = self._pin(clone_dir=target_dir)
                 self._evict(keep=target_dir)
+            try:
                 yield self._package_from_clone(ref=ref, clone_dir=target_dir, commit_sha=fetched.commit_sha)
+            finally:
+                self._unpin(pin=install_pin)
         finally:
             shutil.rmtree(staging_dir, ignore_errors=True)
+
+    def _pin(self, *, clone_dir: Path) -> _ClonePin:
+        """Pin `clone_dir` against eviction: take a lock file of its own, which the eviction finds held. Under the cache lock."""
+        pins_dir = self._root / _PINS_DIR_NAME
+        pins_dir.mkdir(exist_ok=True)
+        pin_path = pins_dir / f"{clone_dir.name}.{uuid.uuid4().hex}{_PIN_SUFFIX}"
+        # Not thread-local: a request may leave its block on another thread than the one that entered it.
+        pin_lock = FileLock(pin_path, thread_local=False)
+        pin_lock.acquire()
+        return _ClonePin(lock=pin_lock, path=pin_path)
+
+    def _unpin(self, *, pin: _ClonePin) -> None:
+        """Release a pin; the last one released runs the eviction an earlier one left pending for the pinned clones.
+
+        Run while other pins hold, the eviction could only take the clones nobody reads, newer ones included, and leave
+        the older pinned ones; the last release lets it evict in the order of last use.
+        """
+        with self._cache_locked():
+            pin.lock.release()
+            pin.path.unlink(missing_ok=True)
+            pending_marker = self._root / _EVICTION_PENDING_NAME
+            if pending_marker.exists() and not self._pinned_clone_names():
+                pending_marker.unlink(missing_ok=True)
+                self._evict(keep=None)
+
+    def _pinned_clone_names(self) -> set[str]:
+        """The names of the clones some request still pins, removing the pins whose holder ended. Under the cache lock.
+
+        A pin is held while its lock file is: trying it without waiting fails for a live pin, whichever thread or process
+        holds it, and succeeds for one whose process ended without releasing it, which the operating system released.
+        """
+        pins_dir = self._root / _PINS_DIR_NAME
+        if not pins_dir.is_dir():
+            return set()
+        pinned: set[str] = set()
+        for pin_path in pins_dir.iterdir():
+            if not pin_path.name.endswith(_PIN_SUFFIX):
+                continue
+            probe = FileLock(pin_path, thread_local=False)
+            try:
+                probe.acquire(timeout=0)
+            except Timeout:
+                pinned.add(pin_path.name.split(".", 1)[0])
+                continue
+            probe.release()
+            pin_path.unlink(missing_ok=True)
+        return pinned
 
     def enforce_bounds(self) -> None:
         """Evict what the age, count and byte bounds leave no room for, keeping nothing for being the newest.
@@ -245,18 +321,22 @@ class MethodCloneCache:
     def _evict(self, *, keep: Path | None) -> None:
         """Enforce the age, count, and byte bounds — an entry over the byte bound by itself first, then oldest-first.
 
-        Called with the cache held (`_cache_locked`), so no request is reading any entry but `keep`, the one the caller
-        is about to read, which is spared. That entry was refused before its install had it been larger than the byte
-        bound by itself, so once every other entry is gone the bounds hold.
+        Called with the cache held (`_cache_locked`). An entry some request pins is spared, as is `keep`, the one the
+        caller has just pinned. That entry was refused before its install had it been larger than the byte bound by
+        itself, so once every other entry is gone the bounds hold. When sparing pinned entries leaves the cache over its
+        bounds, a marker asks the request releasing a pin to run the eviction again.
         """
+        pinned_names = self._pinned_clone_names()
         entries = sorted(
-            (entry for entry in self._root.iterdir() if entry.is_dir() and entry.name != _STAGING_DIR_NAME),
+            (entry for entry in self._root.iterdir() if entry.is_dir() and entry.name not in {_STAGING_DIR_NAME, _PINS_DIR_NAME}),
             key=lambda entry: entry.stat().st_mtime,
         )
         now = time.time()
         survivors: list[tuple[Path, int]] = []
+        spared: set[Path] = set()
         for entry in entries:
-            if entry == keep:
+            if entry == keep or entry.name in pinned_names:
+                spared.add(entry)
                 survivors.append((entry, _directory_size_bytes(entry)))
                 continue
             if now - entry.stat().st_mtime > MAX_METHOD_CACHE_AGE_SECONDS:
@@ -270,12 +350,18 @@ class MethodCloneCache:
             survivors.append((entry, entry_bytes))
         clone_count = len(survivors)
         total_bytes = sum(entry_bytes for _, entry_bytes in survivors)
-        evictable = [(entry, entry_bytes) for entry, entry_bytes in survivors if entry != keep]
+        evictable = [(entry, entry_bytes) for entry, entry_bytes in survivors if entry not in spared]
         while evictable and (clone_count > MAX_METHOD_CACHE_CLONES or total_bytes > MAX_METHOD_CACHE_TOTAL_BYTES):
             oldest, oldest_bytes = evictable.pop(0)
             clone_count -= 1
             total_bytes -= oldest_bytes
             shutil.rmtree(oldest, ignore_errors=True)
+        pending_marker = self._root / _EVICTION_PENDING_NAME
+        spared_beyond_keep = any(entry != keep for entry in spared)
+        if spared_beyond_keep and (clone_count > MAX_METHOD_CACHE_CLONES or total_bytes > MAX_METHOD_CACHE_TOTAL_BYTES):
+            pending_marker.touch()
+        else:
+            pending_marker.unlink(missing_ok=True)
 
 
 def _ensure_clone_fits_the_cache(*, clone_dir: Path, ref: MethodRef) -> None:
