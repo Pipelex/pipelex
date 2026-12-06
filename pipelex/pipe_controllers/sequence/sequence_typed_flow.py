@@ -30,10 +30,9 @@ lists (`StoredSpec.is_stored_by_pipe_step`), so a declared input or a binding's 
 place is checked as any other, whatever spec it holds.
 """
 
-from typing import Any, NamedTuple, Self
+from typing import NamedTuple
 
-from pydantic import BaseModel, ConfigDict, Field
-from typing_extensions import override
+from pydantic import BaseModel, ConfigDict
 
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.pipes.exceptions import PipeValidationError
@@ -46,6 +45,7 @@ from pipelex.pipe_controllers.binding.binding_concept_resolvers import LibraryCo
 from pipelex.pipe_controllers.binding.binding_derivation import BindingDerivation, BindingRoot, derive_binding
 from pipelex.pipe_controllers.binding.binding_step import BindingStep
 from pipelex.pipe_controllers.binding.exceptions import BindingPathUnresolvedError
+from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo
 from pipelex.pipe_controllers.sub_pipe import SubPipe
 from pipelex.pipe_machinery.memory_writes import MemoryWrite, SpecDisagreement, is_same_value_spec, possible_values
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
@@ -103,71 +103,17 @@ class SequenceTypedFlow(BaseModel):
     memory_writes_by_pipe_step: dict[int, dict[str, MemoryWrite]]
 
 
-class SequenceFlowMemo(BaseModel):
+class SequenceFlowMemo(ControllerWalkMemo):
     """What one PipeSequence derived from one state of the libraries its steps resolve in, kept so it is built once.
 
-    The typed flow and what the sequence stores in its caller's memory depend only on the sequence's own steps and on the
-    pipes and concepts they resolve to in the current library, so the memo records the state tokens of the current pipe
-    and concept libraries (`library_state`) and is discarded once either differs: a library that loads or removes a pipe or
-    a concept, or another library where a pipe code resolves differently, never reads a flow built before.
-
-    A walk that cut a cycle short, having already visited a pipe the sequence reaches, builds a flow that depends on what it
-    visited, so only the flows built by a walk that visited none of `reachable_visit_keys` are kept: those are the same
-    whatever else the walk visited.
-
-    The memo rests on one assumption: a pipe is never changed in place after it is built, and a changed pipe enters a library
-    as a new pipe, which replaces the library's state token.
-
-    A memo is a cache, never part of what its sequence is. Pydantic compares the private attributes of two models, where a
-    sequence keeps its memo, so every memo compares equal to every other: two sequences of one definition are equal whatever
-    each has derived, and comparing them never walks from a memo to its owner, whose memo it would compare again without end.
-    A sequence holds a memo from its creation, an empty one that is valid for no sequence, so that no comparison weighs a memo
-    against none. A copy of a memo, by `copy`, `deepcopy` or pickling, is empty.
+    Beside what every controller keeps (`ControllerWalkMemo`), a sequence keeps its typed flow and the declared inputs its
+    steps accept, which depend only on the sequence's own steps and on the pipes and concepts they resolve to in the current
+    library, and are kept on the same terms.
     """
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-    # The sequence that built the memo, `None` for an empty memo, compared by identity only. A shallow copy of the sequence
-    # shares the memo object, and must not read it.
-    owner: Any = Field(default=None, repr=False)
-    # The state tokens of the pipe library and of the concept library the memo was built in, `(0, 0)` for an empty memo: no
-    # library state has the token 0.
-    library_state: tuple[int, int] = (0, 0)
-    # The `visit_key` of every pipe the sequence reaches through its steps, at any depth, itself excepted.
-    reachable_visit_keys: frozenset[str] | None = None
     typed_flow: SequenceTypedFlow | None = None
-    memory_writes: dict[str, MemoryWrite] | None = None
     # The declared inputs the check of each step accepts for every pipe step reading the caller's value under them.
     accepted_declared_names: frozenset[str] | None = None
-
-    def is_valid_for(self, *, owner: object, library_state: tuple[int, int]) -> bool:
-        return self.owner is owner and self.library_state == library_state
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        """Every memo equals every other, so that what a sequence derived never takes part in what it equals."""
-        if isinstance(other, SequenceFlowMemo):
-            return True
-        return NotImplemented
-
-    # A memo is never hashed, as the sequence holding it, a mutable model, is not. Python's own idiom for an unhashable class
-    # beside its `__eq__`, which mypy reads as an override of `object.__hash__`.
-    __hash__ = None  # type: ignore[assignment]
-
-    @override
-    def __copy__(self) -> Self:
-        """A copy is empty: what the memo derived belongs to the sequence that built it."""
-        return self.__class__()
-
-    @override
-    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
-        """A copy is empty, and never copies the sequence that owns the memo, which would copy the memo again."""
-        return self.__class__()
-
-    @override
-    def __reduce__(self) -> tuple[type[Self], tuple[()]]:
-        """A pickled memo comes back empty, as a copy does: the sequence unpickled beside it never built what it derived."""
-        return (self.__class__, ())
 
 
 class DerivedBinding(NamedTuple):

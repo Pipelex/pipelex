@@ -108,7 +108,9 @@ class TestOperatorOutputTitle:
                 run_metadata=RunMetadata(user_id="pytest", storage_scope="test/scope", read_scope=None, pipeline_run_id="plr-output-title")
             ),
             working_memory=WorkingMemoryFactory.make_empty(),
-            pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, batch_max_concurrency=1, pipe_stack_limit=10, pipe_stack=[PIPE_CODE]),
+            pipe_run_params=PipeRunParams(
+                run_mode=PipeRunMode.LIVE, batch_max_concurrency=1, pipe_stack_limit=10, max_pipe_runs=1000, pipe_stack=[PIPE_CODE]
+            ),
         )
 
         title = pretty_print_spy.call_args.kwargs["title"]

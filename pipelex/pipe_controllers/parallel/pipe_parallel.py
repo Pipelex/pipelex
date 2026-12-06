@@ -8,7 +8,7 @@ from mthds.protocol.problem.registry import (
     MethodOptionalUnhandledSite,
     MethodOutputMultiplicityMismatchExpected,
 )
-from pydantic import ValidationError, field_validator
+from pydantic import PrivateAttr, ValidationError, field_validator
 from typing_extensions import override
 
 from pipelex import log
@@ -43,6 +43,7 @@ from pipelex.pipe_controllers.absence_taint import (
     optional_input_taints,
     scan_taint_triggers,
 )
+from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, is_independent_of_walk
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.sub_pipe import SubPipe
 from pipelex.pipe_machinery.memory_writes import MemoryWrite, SlotTaint
@@ -66,6 +67,19 @@ class PipeParallel(PipeController):
 
     parallel_sub_pipes: list[SubPipe]
     add_each_output: bool
+    # What the parallel derived by walking its branches, kept for the state of the libraries it was derived in
+    # (`ControllerWalkMemo`). An empty memo until the parallel derives something, never `None`: pydantic compares private
+    # attributes, and every memo equals every other, so what the parallel derived never changes what it equals.
+    _walk_memo: ControllerWalkMemo = PrivateAttr(default_factory=ControllerWalkMemo)
+
+    def _current_walk_memo(self) -> ControllerWalkMemo:
+        """The memo of what this parallel derived from the current pipe and concept libraries, a fresh one once either changed."""
+        library_state = current_library_state()
+        memo = self._walk_memo
+        if not memo.is_valid_for(owner=self, library_state=library_state):
+            memo = ControllerWalkMemo(owner=self, library_state=library_state)
+            self._walk_memo = memo
+        return memo
 
     @field_validator("parallel_sub_pipes", mode="before")
     @classmethod
@@ -100,6 +114,10 @@ class PipeParallel(PipeController):
             visited_pipes = set()
         if self.visit_key in visited_pipes:
             return {}
+        memo = self._current_walk_memo()
+        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
+        if is_kept and memo.memory_writes is not None:
+            return dict(memo.memory_writes)
         branch_taints = self.analyze_branch_taint(visited_pipes=visited_pipes | {self.visit_key}).branch_taints
         branch_writes: dict[str, MemoryWrite] = {}
         for branch in self.parallel_sub_pipes:
@@ -110,7 +128,9 @@ class PipeParallel(PipeController):
                 stuff_spec=branch.result_spec(step_pipe=branch_pipe) if branch_pipe is not None else None,
                 absence=branch_taints.get(branch.output_name),
             )
-        return branch_writes
+        if is_kept:
+            memo.memory_writes = branch_writes
+        return dict(branch_writes)
 
     @override
     def needed_inputs(self, *, visited_pipes: set[str] | None = None) -> InputStuffSpecs:
@@ -120,6 +140,13 @@ class PipeParallel(PipeController):
         # If we've already visited this pipe, stop recursion
         if self.visit_key in visited_pipes:
             return InputStuffSpecsFactory.make_empty()
+
+        # Built once per state of the current libraries, so a branch pipe that several controllers reach is walked once
+        # rather than once per path leading to it.
+        memo = self._current_walk_memo()
+        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
+        if is_kept and memo.needed_inputs is not None:
+            return copy_of_needed_inputs(needed_inputs=memo.needed_inputs)
 
         # Add this pipe to visited set for recursive calls
         visited_pipes_with_current = visited_pipes | {self.visit_key}
@@ -155,6 +182,8 @@ class PipeParallel(PipeController):
                     needed_inputs.add_stuff_spec(
                         variable_name=input_name, concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity, presence=stuff_spec.presence
                     )
+        if is_kept:
+            memo.needed_inputs = copy_of_needed_inputs(needed_inputs=needed_inputs)
         return needed_inputs
 
     @override

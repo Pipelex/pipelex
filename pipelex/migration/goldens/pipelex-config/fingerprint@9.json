@@ -641,6 +641,15 @@
         "ge": 1
       }
     },
+    "interpreter.method_limits.max_nested_image_paths": {
+      "value_type": "int",
+      "required": true,
+      "default": 1000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
     "interpreter.method_tree_limits": {
       "value_type": "table",
       "required": true,
@@ -784,6 +793,15 @@
       "value_type": "table",
       "required": true,
       "open_node": false
+    },
+    "interpreter.pipe_run.max_pipe_runs": {
+      "value_type": "int",
+      "required": true,
+      "default": 100000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
     },
     "interpreter.pipe_run.pipe_stack_limit": {
       "value_type": "int",

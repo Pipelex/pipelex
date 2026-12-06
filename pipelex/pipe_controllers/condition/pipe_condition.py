@@ -1,7 +1,7 @@
 from typing import TYPE_CHECKING, Any, Literal
 
 from mthds.protocol.problem.registry import CoreCode, MethodOptionalUnhandledSite
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 from typing_extensions import override
 
 from pipelex.cogt.templating.template_preprocessor import rewrite_template_sigils
@@ -30,6 +30,7 @@ from pipelex.pipe_controllers.absence_taint import (
 )
 from pipelex.pipe_controllers.condition.pipe_condition_blueprint import ConditionExpressionField, describe_expression_parse_failure
 from pipelex.pipe_controllers.condition.special_outcome import SpecialOutcome
+from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, is_independent_of_walk
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_machinery.memory_writes import AlternativeWrites, MemoryWrite, SlotTaint, merge_alternative_writes, write_after_lift
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
@@ -89,6 +90,19 @@ class PipeCondition(PipeController):
     outcome_words: dict[str, PresentationWords] = Field(default_factory=dict)
     default_outcome_words: PresentationWords | None = None
     add_alias_from_expression_to: str | None = None
+    # What the condition derived by walking its outcomes, kept for the state of the libraries it was derived in
+    # (`ControllerWalkMemo`). An empty memo until the condition derives something, never `None`: pydantic compares private
+    # attributes, and every memo equals every other, so what the condition derived never changes what it equals.
+    _walk_memo: ControllerWalkMemo = PrivateAttr(default_factory=ControllerWalkMemo)
+
+    def _current_walk_memo(self) -> ControllerWalkMemo:
+        """The memo of what this condition derived from the current pipe and concept libraries, a fresh one once either changed."""
+        library_state = current_library_state()
+        memo = self._walk_memo
+        if not memo.is_valid_for(owner=self, library_state=library_state):
+            memo = ControllerWalkMemo(owner=self, library_state=library_state)
+            self._walk_memo = memo
+        return memo
 
     @property
     def expression_read_paths(self) -> frozenset[str]:
@@ -115,6 +129,9 @@ class PipeCondition(PipeController):
 
     @override
     def required_variables(self) -> set[str]:
+        memo = self._current_walk_memo()
+        if memo.required_variables is not None:
+            return set(memo.required_variables)
         required_variables: set[str] = set()
 
         # Variables from the expression/expression_template
@@ -125,7 +142,9 @@ class PipeCondition(PipeController):
             required_variables.update(get_required_pipe(pipe_code=pipe_code, referring_pipe_code=self.code).required_variables())
 
         # Exclude internal variables starting with `_`
-        return {var for var in required_variables if not var.startswith("_")}
+        public_variables = {var for var in required_variables if not var.startswith("_")}
+        memo.required_variables = frozenset(public_variables)
+        return public_variables
 
     @override
     def memory_writes(self, *, visited_pipes: set[str] | None = None) -> dict[str, MemoryWrite]:
@@ -144,6 +163,10 @@ class PipeCondition(PipeController):
             visited_pipes = set()
         if self.visit_key in visited_pipes:
             return {}
+        memo = self._current_walk_memo()
+        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
+        if is_kept and memo.memory_writes is not None:
+            return dict(memo.memory_writes)
         visited_pipes_with_current = visited_pipes | {self.visit_key}
         input_taints = optional_input_taints(pipe=self)
         outcome_writes: list[AlternativeWrites] = []
@@ -158,7 +181,10 @@ class PipeCondition(PipeController):
             outcome_writes.append(AlternativeWrites(label=f"outcome '{outcome_pipe.code}' of pipe '{self.code}'", writes=writes))
         if self._continue_reachable:
             outcome_writes.append(AlternativeWrites(label=f"the `continue` outcome of pipe '{self.code}'", writes={}))
-        return merge_alternative_writes(alternatives=outcome_writes)
+        written = merge_alternative_writes(alternatives=outcome_writes)
+        if is_kept:
+            memo.memory_writes = written
+        return dict(written)
 
     @classmethod
     def _writes_after_outcome_lift(
@@ -240,6 +266,13 @@ class PipeCondition(PipeController):
         if self.visit_key in visited_pipes:
             return InputStuffSpecsFactory.make_empty()
 
+        # Built once per state of the current libraries, so an outcome pipe that several controllers reach is walked once
+        # rather than once per path leading to it.
+        memo = self._current_walk_memo()
+        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
+        if is_kept and memo.needed_inputs is not None:
+            return copy_of_needed_inputs(needed_inputs=memo.needed_inputs)
+
         # Add this pipe to visited set for recursive calls
         visited_pipes_with_current = visited_pipes | {self.visit_key}
 
@@ -269,6 +302,8 @@ class PipeCondition(PipeController):
                     variable_name=input_name, concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity, presence=stuff_spec.presence
                 )
 
+        if is_kept:
+            memo.needed_inputs = copy_of_needed_inputs(needed_inputs=needed_inputs)
         return needed_inputs
 
     @override

@@ -23,7 +23,7 @@ from pipelex.core.pipes.variable_multiplicity import (
 from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff import Stuff
-from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_optional_pipe, get_pipe_library, get_required_pipe
+from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_optional_pipe, get_required_pipe
 from pipelex.pipe_controllers.absence_taint import (
     ForceConsumptionInfo,
     LiftableStepInfo,
@@ -36,6 +36,7 @@ from pipelex.pipe_controllers.absence_taint import (
 from pipelex.pipe_controllers.binding.binding_derivation import BindingDerivation
 from pipelex.pipe_controllers.binding.binding_step import BindingOutcome, BindingStep
 from pipelex.pipe_controllers.binding.exceptions import BindingStepRunError
+from pipelex.pipe_controllers.controller_walk_memo import copy_of_needed_inputs, current_library_state, is_independent_of_walk
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.sequence.exceptions import PipeSequenceValueError
 from pipelex.pipe_controllers.sequence.sequence_typed_flow import (
@@ -61,7 +62,6 @@ from pipelex.validation_error_types import PipeValidationErrorType
 if TYPE_CHECKING:
     from pipelex.core.concepts.concept import Concept
     from pipelex.libraries.library_crate import LibraryCrate
-    from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 
 
 class PipeSequence(PipeController):
@@ -140,7 +140,7 @@ class PipeSequence(PipeController):
 
     def _current_flow_memo(self) -> SequenceFlowMemo:
         """The memo of what this sequence derived from the current pipe and concept libraries, a fresh one once either changed."""
-        library_state = (get_pipe_library().state_token, get_concept_library().state_token)
+        library_state = current_library_state()
         memo = self._flow_memo
         if not memo.is_valid_for(owner=self, library_state=library_state):
             memo = SequenceFlowMemo(owner=self, library_state=library_state)
@@ -148,28 +148,8 @@ class PipeSequence(PipeController):
         return memo
 
     def _is_independent_of_walk(self, *, memo: SequenceFlowMemo, visited_pipes: set[str]) -> bool:
-        """Whether what the sequence derives inside a walk that visited `visited_pipes` is what it derives in any walk.
-
-        It is unless the walk visited a pipe the sequence reaches, which only a cycle does: the sequence's own walk then
-        stops at that pipe, which it would otherwise enter.
-        """
-        if memo.reachable_visit_keys is None:
-            memo.reachable_visit_keys = self._reachable_visit_keys()
-        return memo.reachable_visit_keys.isdisjoint(visited_pipes)
-
-    def _reachable_visit_keys(self) -> frozenset[str]:
-        """The `visit_key` of every pipe the sequence reaches through its steps' pipes, at any depth, itself excepted."""
-        reached_keys: set[str] = {self.visit_key}
-        pending_pipes: list[PipeAbstract] = [self]
-        while pending_pipes:
-            pending_pipe = pending_pipes.pop()
-            for dependency_code in pending_pipe.pipe_dependencies():
-                dependency = get_optional_pipe(pipe_code=dependency_code)
-                if dependency is None or dependency.visit_key in reached_keys:
-                    continue
-                reached_keys.add(dependency.visit_key)
-                pending_pipes.append(dependency)
-        return frozenset(reached_keys - {self.visit_key})
+        """Whether what the sequence derives inside a walk that visited `visited_pipes` is what it derives in any walk."""
+        return is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
 
     @override
     def memory_writes(self, *, visited_pipes: set[str] | None = None) -> dict[str, MemoryWrite]:
@@ -1023,25 +1003,33 @@ class PipeSequence(PipeController):
         if self.visit_key in visited_pipes:
             return InputStuffSpecsFactory.make_empty()
 
+        # Built once per state of the current libraries, as the typed flow is, so a step pipe that several sequences reach
+        # is walked once rather than once per path leading to it.
+        memo = self._current_flow_memo()
+        is_kept = self._is_independent_of_walk(memo=memo, visited_pipes=visited_pipes)
+        if is_kept and memo.needed_inputs is not None:
+            return copy_of_needed_inputs(needed_inputs=memo.needed_inputs)
+
         walked_needs, _ = self._walk_needed_inputs(visited_pipes=visited_pipes)
         differing_names = [
             input_name
             for input_name, walked_spec in walked_needs.items
             if input_name in self.inputs.root and not is_same_value_spec(first_spec=self.inputs.root[input_name], second_spec=walked_spec)
         ]
-        if not differing_names:
-            return walked_needs
-        accepted_names = self._accepted_declared_names(visited_pipes=visited_pipes)
-        for input_name in differing_names:
-            if input_name not in accepted_names:
-                continue
-            declared_spec = self.inputs.root[input_name]
-            walked_needs.add_stuff_spec(
-                variable_name=input_name,
-                concept=declared_spec.concept,
-                multiplicity=declared_spec.multiplicity,
-                presence=walked_needs.root[input_name].presence,
-            )
+        if differing_names:
+            accepted_names = self._accepted_declared_names(visited_pipes=visited_pipes)
+            for input_name in differing_names:
+                if input_name not in accepted_names:
+                    continue
+                declared_spec = self.inputs.root[input_name]
+                walked_needs.add_stuff_spec(
+                    variable_name=input_name,
+                    concept=declared_spec.concept,
+                    multiplicity=declared_spec.multiplicity,
+                    presence=walked_needs.root[input_name].presence,
+                )
+        if is_kept:
+            memo.needed_inputs = copy_of_needed_inputs(needed_inputs=walked_needs)
         return walked_needs
 
     @override

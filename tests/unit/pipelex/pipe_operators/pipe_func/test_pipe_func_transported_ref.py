@@ -58,7 +58,7 @@ class TestPipeFuncTransportedRef:
         await the_pipe_func._live_run_operator_pipe(  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
             job_metadata=JobMetadata(run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="user", pipeline_run_id="run")),
             working_memory=WorkingMemoryFactory.make_empty(),
-            pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, batch_max_concurrency=None),
+            pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
         )
 
         # The discriminating assertion: `self.code` would send the bare 'probe_pipe'.

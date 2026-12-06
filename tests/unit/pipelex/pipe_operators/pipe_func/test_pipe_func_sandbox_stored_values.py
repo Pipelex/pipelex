@@ -94,7 +94,7 @@ def _notes_request(*, tmp_path: Path, notes_url: str) -> Generator[PipeFuncExecu
                     pipe_code="notes_demo.summarize_notes",
                     function_name="notes_funcs.summary.summarize_notes",
                     working_memory=WorkingMemoryFactory.make_from_single_stuff(notes_stuff),
-                    pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, batch_max_concurrency=None),
+                    pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
                 )
         finally:
             library_manager.teardown(library_id=build_library_id)

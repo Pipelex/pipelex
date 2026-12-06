@@ -131,7 +131,7 @@ def _job_metadata() -> JobMetadata:
 
 
 def _pipe_run_params(*, run_mode: PipeRunMode, pipe_stack: list[str]) -> PipeRunParams:
-    return PipeRunParams(run_mode=run_mode, batch_max_concurrency=1, pipe_stack_limit=10, pipe_stack=list(pipe_stack))
+    return PipeRunParams(run_mode=run_mode, batch_max_concurrency=1, pipe_stack_limit=10, max_pipe_runs=1000, pipe_stack=list(pipe_stack))
 
 
 async def _announcement(*, caplog: pytest.LogCaptureFixture, pipe_stack: list[str]) -> logging.LogRecord:
