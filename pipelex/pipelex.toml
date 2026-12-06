@@ -477,6 +477,11 @@ max_classes = 1000
 
 [interpreter.pipe_run]
 pipe_stack_limit = 20
+# The most pipe runs one run starts in all, the pipe the run starts with included, live or dry: a controller whose steps
+# or branches each run the level below again multiplies them with each level, which the stack limit above, a bound on
+# depth, does not bound. A pipe run past it is refused before it starts. A validation counts each pipe it dry-runs
+# against a budget of its own. A request cannot change it.
+max_pipe_runs = 100000
 
 ####################################################################################################
 # PipeFunc config
@@ -597,6 +602,11 @@ max_declared_item_count_ceiling = 1000
 # whose every branch builds another list. A dry run that would build more is refused. A distributed dry run counts each
 # worker activity against a budget of its own. A request cannot change it.
 max_dry_run_mock_items = 100000
+# The most image fields one structure may hold at any depth, counting each place a nested structure is held, when a
+# template reads it: a template is analyzed for the images it reaches, and a structure whose every level holds the level
+# below more than once holds a number of them that doubles with each level. A pipe whose template reads a structure
+# holding more is refused when it is built. A request cannot change it.
+max_nested_image_paths = 1000
 
 [interpreter.builder]
 fix_loop_max_attempts = 10

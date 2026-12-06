@@ -3776,10 +3776,6 @@ rationale = "Verb-object: checks visibility across the blueprints; single operan
 param = "concepts"
 rationale = "Verb-object: detects cycles among the concepts; single operand."
 
-["pipelex/libraries/library_manager.py::LibraryManager._detect_concept_cycles.check_for_cycle"]
-param = "concept_ref"
-rationale = "Nested DFS visitor on the concept ref; single operand."
-
 ["pipelex/libraries/library_manager.py::LibraryManager._detect_concept_cycles.get_referenced_concepts"]
 param = "concept"
 rationale = "Nested helper: reads the concept's references; single operand."

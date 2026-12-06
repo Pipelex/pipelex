@@ -66,6 +66,8 @@ class PipelexErrorCode(StrEnum):
     DEPLOYMENT_PYTHON_STRUCTURES_REFUSED = "pipelex.deployment.python_structures_refused"
     DEPLOYMENT_DECLARED_COUNT_OVER_LIMIT = "pipelex.deployment.declared_count_over_limit"
     DEPLOYMENT_DRY_RUN_MOCK_BUDGET_EXCEEDED = "pipelex.deployment.dry_run_mock_budget_exceeded"
+    DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT = "pipelex.deployment.image_paths_over_limit"
+    DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED = "pipelex.deployment.pipe_run_budget_exceeded"
     DEPLOYMENT_TOKEN_CLAIMS_INVALID = "pipelex.deployment.token_claims_invalid"
     DOCGEN_ENGINE_UNAVAILABLE = "pipelex.docgen.engine_unavailable"
     DOCGEN_TEMPLATE_INVALID = "pipelex.docgen.template_invalid"
@@ -857,6 +859,38 @@ class DeploymentDryRunMockBudgetExceededParams(PipelexErrorParams):
     budget: int
 
 
+class DeploymentImagePathsOverLimitParams(PipelexErrorParams):
+    """The parameters of `pipelex.deployment.image_paths_over_limit`.
+
+    A structure a template reads holds more image fields than this runtime analyzes.
+
+    Attributes:
+        structure: The structure class holding too many image fields.
+        limit: The most image fields this runtime analyzes for one structure.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT
+
+    structure: str
+    limit: int
+
+
+class DeploymentPipeRunBudgetExceededParams(PipelexErrorParams):
+    """The parameters of `pipelex.deployment.pipe_run_budget_exceeded`.
+
+    A run of the method would start more pipe runs than this runtime allows.
+
+    Attributes:
+        pipe: The pipe whose run would have passed the budget.
+        budget: The most pipe runs this runtime starts for one run.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED
+
+    pipe: str
+    budget: int
+
+
 class DeploymentTokenClaimsInvalidParams(PipelexErrorParams):
     """The parameters of `pipelex.deployment.token_claims_invalid`.
 
@@ -1191,6 +1225,8 @@ PIPELEX_ERROR_PARAMS: dict[PipelexErrorCode, type[PipelexErrorParams]] = {
     PipelexErrorCode.DEPLOYMENT_PYTHON_STRUCTURES_REFUSED: DeploymentPythonStructuresRefusedParams,
     PipelexErrorCode.DEPLOYMENT_DECLARED_COUNT_OVER_LIMIT: DeploymentDeclaredCountOverLimitParams,
     PipelexErrorCode.DEPLOYMENT_DRY_RUN_MOCK_BUDGET_EXCEEDED: DeploymentDryRunMockBudgetExceededParams,
+    PipelexErrorCode.DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT: DeploymentImagePathsOverLimitParams,
+    PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED: DeploymentPipeRunBudgetExceededParams,
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: DeploymentTokenClaimsInvalidParams,
     PipelexErrorCode.DOCGEN_ENGINE_UNAVAILABLE: DocgenEngineUnavailableParams,
     PipelexErrorCode.DOCGEN_TEMPLATE_INVALID: DocgenTemplateInvalidParams,
@@ -1823,6 +1859,37 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         ),
         other_step="contact_owner",
         other_step_detail="Ask the method's owner to declare fewer items across the method, so that a dry run builds at most {budget} mock items.",
+    ),
+    PipelexErrorCode.DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT: PipelexErrorEntry(
+        title="A structure a template reads holds more image fields than this runtime analyzes",
+        domain="method",
+        retry="no",
+        status=422,
+        detail="The structure '{structure}' holds more than {limit} image fields, the most this runtime analyzes for a template reading it.",
+        actor_step="change_method",
+        actor_step_detail=(
+            "Hold the images of '{structure}' in lists rather than in separate fields, so that it holds at most {limit} image fields at any depth, "
+            "then run it again."
+        ),
+        other_step="contact_owner",
+        other_step_detail="Ask the method's owner to hold the images of '{structure}' in lists rather than in separate fields.",
+    ),
+    PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED: PipelexErrorEntry(
+        title="A run of the method would start more pipe runs than this runtime allows",
+        domain="method",
+        retry="no",
+        status=422,
+        detail=(
+            "A run of the method would start more than {budget} pipe runs in all, the most this runtime starts for one run, when it reached the "
+            "pipe '{pipe}'."
+        ),
+        actor_step="change_method",
+        actor_step_detail=(
+            "Make the method start at most {budget} pipe runs, such as with fewer steps or branches that each run the level below again, then run "
+            "it again."
+        ),
+        other_step="contact_owner",
+        other_step_detail="Ask the method's owner to make the method start at most {budget} pipe runs.",
     ),
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: PipelexErrorEntry(
         title="The token's claims cannot be used",

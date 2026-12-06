@@ -63,7 +63,15 @@ class KitConfig(ConfigModel):
 
 
 class PipeRunConfig(ConfigModel):
+    """`[interpreter.pipe_run]`: the bounds of one run's pipe runs.
+
+    `pipe_stack_limit` bounds how deeply pipe runs nest. `max_pipe_runs` bounds how many one run starts in all, live or
+    dry: a controller whose steps or branches each run the level below again multiplies them with each level, which a
+    bound on depth leaves open (`pipelex.pipe_run.pipe_run_budget`).
+    """
+
     pipe_stack_limit: int
+    max_pipe_runs: int = Field(ge=1)
 
 
 class ReportingConfig(ConfigModel):
@@ -141,11 +149,17 @@ class MethodLimitsConfig(ConfigModel):
     slots: the per-slot maximum leaves their sum and their products unbounded, such as many inputs each declaring the
     maximum, or a batch over a list whose every branch builds another list. A distributed dry run counts each of its
     worker activities against a budget of its own. A request cannot change it.
+
+    `max_nested_image_paths` is the most image fields one structure a template reads may hold at any depth, counting each
+    place a nested structure is held: a structure whose every level holds the level below more than once holds a number
+    of them that doubles with each level, and a pipe whose template reads one holding more is refused when it is built
+    (`pipelex.core.stuffs.image_field_search`). A request cannot change it.
     """
 
     max_declared_item_count: int = Field(ge=1, le=DECLARED_ITEM_COUNT_CEILING)
     max_declared_item_count_ceiling: int = Field(ge=1, le=DECLARED_ITEM_COUNT_CEILING)
     max_dry_run_mock_items: int = Field(ge=1)
+    max_nested_image_paths: int = Field(ge=1)
 
     @model_validator(mode="after")
     def validate_max_declared_item_count_within_ceiling(self) -> Self:

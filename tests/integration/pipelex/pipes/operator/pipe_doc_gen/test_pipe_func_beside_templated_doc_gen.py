@@ -109,7 +109,7 @@ def _report_request(*, tmp_path: Path) -> Generator[PipeFuncExecutionRequest, No
                     pipe_code="report_demo.compute_figures",
                     function_name="report_funcs.figures.compute_figures",
                     working_memory=WorkingMemoryFactory.make_from_single_stuff(figures_stuff),
-                    pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, batch_max_concurrency=None),
+                    pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
                 )
         finally:
             library_manager.teardown(library_id=build_library_id)

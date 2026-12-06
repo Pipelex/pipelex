@@ -52,7 +52,7 @@ class TestPipeFuncExecutionTransport:
             pipe_code="my_domain.my_pipe",
             function_name="funcs.totals.compute_totals",
             job_metadata=JobMetadata(run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="user", pipeline_run_id="run")),
-            pipe_run_params=PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=10, batch_max_concurrency=None),
+            pipe_run_params=PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
         )
 
         again = PipeFuncExecutionRequest.model_validate_json(request.model_dump_json())
@@ -74,7 +74,7 @@ class TestPipeFuncExecutionTransport:
             pipe_code="my_domain.my_pipe",
             function_name="funcs.totals.compute_totals",
             working_memory=WorkingMemory(),
-            pipe_run_params=PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=10, batch_max_concurrency=None),
+            pipe_run_params=PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
         )
 
         assert request.tree_digest == (tree_digest if in_a_tree else None)
@@ -90,6 +90,6 @@ class TestPipeFuncExecutionTransport:
                 job_metadata=JobMetadata(
                     run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="user", pipeline_run_id="run")
                 ),
-                pipe_run_params=PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=10, batch_max_concurrency=None),
+                pipe_run_params=PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
                 timeout_seconds=float("inf"),
             )
