@@ -1,0 +1,88 @@
+"""Small PDFs written object by object, so a test states exactly the pages and images a file declares."""
+
+import base64
+import io
+import zlib
+
+from PIL import Image
+
+PDF_CATALOG = b"<</Type/Catalog/Pages 2 0 R>>"
+
+
+def pdf_bytes(*, objects: dict[int, bytes]) -> bytes:
+    """A PDF of exactly these objects, numbered from 1, with a sound cross-reference table so that PDFium opens it."""
+    body = bytearray(b"%PDF-1.7\n")
+    offsets: dict[int, int] = {}
+    for number, content in objects.items():
+        offsets[number] = len(body)
+        body += f"{number} 0 obj\n".encode() + content + b"\nendobj\n"
+    xref_offset = len(body)
+    size = max(objects) + 1
+    body += f"xref\n0 {size}\n0000000000 65535 f \n".encode()
+    for number in range(1, size):
+        body += f"{offsets[number]:010d} 00000 n \n".encode()
+    body += f"trailer\n<</Size {size}/Root 1 0 R>>\nstartxref\n{xref_offset}\n%%EOF\n".encode()
+    return bytes(body)
+
+
+def pdf_data_url(*, data: bytes) -> str:
+    return "data:application/pdf;base64," + base64.b64encode(data).decode("ascii")
+
+
+def _stream(*, dictionary: bytes, data: bytes) -> bytes:
+    return b"<<" + dictionary + f"/Length {len(data)}>>stream\n".encode() + data + b"\nendstream"
+
+
+def blank_pages_pdf(*, page_sizes: list[tuple[int, int]]) -> bytes:
+    """A PDF of blank pages, each of the given width and height in points."""
+    first_page = 3
+    kids = " ".join(f"{first_page + index} 0 R" for index in range(len(page_sizes)))
+    objects: dict[int, bytes] = {1: PDF_CATALOG, 2: f"<</Type/Pages/Kids[{kids}]/Count {len(page_sizes)}>>".encode()}
+    for index, (width, height) in enumerate(page_sizes):
+        objects[first_page + index] = f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 {width} {height}]>>".encode()
+    return pdf_bytes(objects=objects)
+
+
+def gray_image_xobject(*, width: int, height: int) -> bytes:
+    """An 8-bit gray image XObject compressed with FlateDecode, which PDFium decodes into a bitmap of its declared size."""
+    return _stream(
+        dictionary=f"/Type/XObject/Subtype/Image/Width {width}/Height {height}/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/FlateDecode".encode(),
+        data=zlib.compress(bytes(width * height)),
+    )
+
+
+def jpeg_image_xobject(*, width: int, height: int) -> bytes:
+    """An RGB image XObject holding a JPEG, under the DCTDecode filter alone."""
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), color=(200, 30, 30)).save(buffer, format="JPEG")
+    return _stream(
+        dictionary=f"/Type/XObject/Subtype/Image/Width {width}/Height {height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode".encode(),
+        data=buffer.getvalue(),
+    )
+
+
+def pages_with_images_pdf(*, page_images: list[list[bytes]]) -> bytes:
+    """A PDF whose pages each draw the given image XObjects, one after the other, on a 200-point square page."""
+    nb_pages = len(page_images)
+    first_page = 3
+    next_number = first_page + nb_pages
+    objects: dict[int, bytes] = {1: PDF_CATALOG}
+    kids: list[str] = []
+    for page_index, images in enumerate(page_images):
+        page_number = first_page + page_index
+        kids.append(f"{page_number} 0 R")
+        xobject_entries: list[str] = []
+        drawing = bytearray()
+        for image_index, image_xobject in enumerate(images):
+            objects[next_number] = image_xobject
+            xobject_entries.append(f"/Im{image_index} {next_number} 0 R")
+            drawing += f"q 20 0 0 20 {image_index * 25} 0 cm /Im{image_index} Do Q\n".encode()
+            next_number += 1
+        content_number = next_number
+        objects[content_number] = _stream(dictionary=b"", data=bytes(drawing))
+        next_number += 1
+        objects[page_number] = (
+            f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Resources<</XObject<<{''.join(xobject_entries)}>>>>/Contents {content_number} 0 R>>"
+        ).encode()
+    objects[2] = f"<</Type/Pages/Kids[{' '.join(kids)}]/Count {nb_pages}>>".encode()
+    return pdf_bytes(objects=dict(sorted(objects.items())))
