@@ -145,6 +145,16 @@ class LocalMethodFileStore(MethodFileStoreProtocol):
         with self._lock:
             return tree_digest in self._held.get(holder, {})
 
+    def held_directories(self) -> set[Path]:
+        """The directories the trees held from the disk were listed from, whose files a run may still read."""
+        directories: set[Path] = set()
+        with self._lock:
+            for held_trees in self._held.values():
+                for held_tree in held_trees.values():
+                    if held_tree.tree.directory is not None:
+                        directories.add(held_tree.tree.directory)
+        return directories
+
     def _held_trees(self, *, tree_digest: str) -> list[_HeldTree]:
         """Every holder's record of the tree `tree_digest`, in the order the holders first held a tree."""
         with self._lock:

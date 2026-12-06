@@ -40,6 +40,28 @@ class IntegrationMode(StrEnum):
             ):
                 return False
 
+    @property
+    def runs_methods_for_callers(self) -> bool:
+        """Whether this process runs the methods other people send it, as the API server does, rather than its user's own.
+
+        Such a process holds a method package it fetched by address to the rule it holds a request's method to: where
+        PipeFunc runs in-process, a fetched package shipping Python is refused rather than imported. A person's own tools,
+        the command line, an MCP server they run, an embedding program or a test run, run the packages their user named.
+        """
+        match self:
+            case IntegrationMode.FASTAPI:
+                return True
+            case (
+                IntegrationMode.CI
+                | IntegrationMode.CLI
+                | IntegrationMode.DOCKER
+                | IntegrationMode.MCP
+                | IntegrationMode.N8N
+                | IntegrationMode.PYTEST
+                | IntegrationMode.PYTHON
+            ):
+                return False
+
 
 class RunMode(StrEnum):
     NORMAL = "normal"
