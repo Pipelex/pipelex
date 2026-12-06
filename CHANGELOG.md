@@ -2,11 +2,6 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- **A run submitted again under the id of a run that has ended gets a graph and a usage report of its own**: with runtime tracing on, a run's trace events are kept under its `pipeline_run_id`, and a second run under the same id read the first one's events back as well as its own, so its `graph_spec` and its `tokens_usages` described the first run. Each execution now writes its events, and keys its library and graph tracer, under a key the runtime mints for it, and its graph and usage are assembled from its own events alone, while the run is still reported under its own id; a direct run's NDJSON trace files now end in `__w_exec_<hex>`.
-- **A `PipeParallel` whose branch fails waits for its other branches before it fails**: the branches still running were left at work after the run had reported the failure and released its resources. They are now awaited to their end, as a `PipeBatch` awaits its items, and the failure reported is the first failed branch's in declaration order.
-
 ### Changed
 
 - **Fetching on a miss is bounded**: one library load fetches at most `PIPELEX_MAX_FETCHES_PER_LOAD` packages (default 32), and a load that would fetch more is refused before it fetches any, with an `unresolved_package_dependency` item for each; one load starts no fetch once `PIPELEX_LOAD_FETCH_SECONDS` have passed since its first (default 300), a fetch under way running to its own time limits, at most `PIPELEX_MAX_CONCURRENT_FETCHES` fetches run at once in a process (default 2), and a reference whose fetch failed is answered with that failure for `PIPELEX_FAILED_FETCH_RETRY_SECONDS` (default 60) before it is fetched again. The copies fetched on a miss that `~/.mthds/methods/` keeps are held within `PIPELEX_MAX_KEPT_FETCHED_PACKAGES` copies (default 256) and `PIPELEX_MAX_KEPT_FETCHED_TOTAL_MIB` (default 1 GiB), the least recently used removed after each fetch and fetched again on their next miss; a package installed another way is never removed.
@@ -14,6 +9,8 @@
 
 ### Fixed
 
+- **A run submitted again under the id of a run that has ended gets a graph and a usage report of its own**: with runtime tracing on, a run's trace events are kept under its `pipeline_run_id`, and a second run under the same id read the first one's events back as well as its own, so its `graph_spec` and its `tokens_usages` described the first run. Each execution now writes its events, and keys its library and graph tracer, under a key the runtime mints for it, and its graph and usage are assembled from its own events alone, while the run is still reported under its own id; a direct run's NDJSON trace files now end in `__w_exec_<hex>`.
+- **A `PipeParallel` whose branch fails waits for its other branches before it fails**: the branches still running were left at work after the run had reported the failure and released its resources. They are now awaited to their end, as a `PipeBatch` awaits its items, and the failure reported is the first failed branch's in declaration order.
 - **The API server holds a fetched package's Python to the rule a request's Python follows**: where PipeFunc runs in the server's own process, a package a method calls by address that the server fetched on a miss, or for an earlier request, and that holds any `.py` file, is now refused when the method loads, before any of its bundles is read, with the `501` `pipelex.deployment.custom_code_requires_sandbox` whose `origin` is `package`, as a method sending Python is; a sandbox-hosted server, the command line and a program embedding Pipelex load such a package as before.
 
 ## [v0.126.1] - 2026-12-04
