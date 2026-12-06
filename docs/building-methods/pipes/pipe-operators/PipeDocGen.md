@@ -31,6 +31,14 @@ With no template, the step lays its inputs out by itself, which is called the au
 
 A single input is the document itself: an invoice's fields fill the page. Several inputs each get a section, in the order the step declares them. Every page carries the document's title in a running header and "Page N of M" in its footer, on A4 portrait, in a font bundled with Pipelex so that a PDF looks the same on every machine.
 
+### How large a document can be
+
+The runtime bounds what one step lays out and prints, under `[runtime.doc_gen_limits]` in its `pipelex.toml`, which a deployment may raise or lower:
+
+- **The auto-layout** may hold at most `max_layout_cells` cells and `max_layout_text_bytes` bytes of text. A field of a grid counts two cells, its label and its value; a table cell, a paragraph, a heading, a Markdown text and an image count one each; and a Markdown table counts every cell of its rows as wide as its header row, since a short row is printed padded to it. A value the method reaches through several fields, such as one a step copied into two fields, is laid out, and counted, once for each. A layout past either bound is refused before anything is printed, as `input.too_large` naming the input it was laying out, the bound and whether it counts `cells` or `bytes`.
+- **The images the built-in PDF engine prints** may have at most `max_image_pixels` pixels each and `max_document_image_pixels` in all, each image counted once however many times the document prints it. An image past either is refused before it is decoded, as `pipelex.docgen.content_unprintable` with the reason `image_too_large`, naming the image's place in the document. An image whose longer side passes `max_image_side_pixels` is embedded scaled down to it: it prints at the same size on the page, at a lower resolution. Each image is read once, however many times it prints.
+- **The reads of one print**, such as its images fetched over https, end within `print_reads_timeout_seconds` of the print's start, each read also limited to two minutes; past either, the print fails as `pipelex.docgen.print_timeout`. The images of a document laid out without a template are read before the engine starts printing.
+
 ## Document engines
 
 A document engine is a model of the `doc_gen` family. A step names one with `model`; a step that names none prints on the model deck's default for its format and for whether it has a template:

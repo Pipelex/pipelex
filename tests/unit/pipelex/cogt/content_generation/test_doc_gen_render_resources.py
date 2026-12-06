@@ -12,10 +12,11 @@ from pipelex.cogt.content_generation.doc_gen_generate import RunRenderResources
 from pipelex.cogt.doc_gen.doc_gen_format import DocGenFormat, DocGenSource
 from pipelex.cogt.doc_gen.document_composition import DocumentComposition
 from pipelex.cogt.doc_gen.exceptions import DocGenRenderError, TemplateUrlRefusedError
-from pipelex.cogt.doc_gen.layout_tree import LayoutDocument
+from pipelex.cogt.doc_gen.layout_tree import ImageBlock, LayoutDocument
 from pipelex.cogt.doc_gen.method_file_urls import RelativeUrlBase
 from pipelex.cogt.doc_gen.render_job import METHOD_FILE_URL_PREFIX, LoadedResource
 from pipelex.core.method_trees.method_file_store import HeldFile, LocalMethodFileStore
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, StorageProviderAbstract, StoredData
 from pipelex.tools.uri.exceptions import UriReadRefusedError
 from pipelex.tools.uri.uri_bytes import UriBytes
@@ -302,3 +303,59 @@ class TestRunRenderResources:
         with pytest.raises(DocGenRenderError, match="image 1 of the document"):
             await asyncio.to_thread(resources.load, uri="https://example.com/photo.png", position="image 1 of the document")
         await asyncio.wait_for(was_cancelled.wait(), timeout=5)
+
+    async def test_the_images_of_a_layout_are_read_on_the_loop_once_each_and_served_to_the_engine(self, mocker: MockerFixture) -> None:
+        """An image printed twice is read once, before the print takes its thread, and the engine's read returns it."""
+        loader = mocker.patch.object(
+            doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", new_callable=mocker.AsyncMock, return_value=UriBytes(data=b"\x89PNG chart")
+        )
+        layout = LayoutDocument(
+            title="Report",
+            blocks=[ImageBlock(url="https://example.com/chart.png"), ImageBlock(url="https://example.com/chart.png", caption="Again")],
+        )
+        resources = RunRenderResources(
+            storage_provider=mocker.MagicMock(spec=StorageProviderAbstract), read_scope=None, loop=asyncio.get_running_loop()
+        )
+
+        await resources.preload_images(layout=layout)
+        loaded = await asyncio.to_thread(resources.load, uri="https://example.com/chart.png", position="image 2 of the document")
+
+        assert loaded.data == b"\x89PNG chart"
+        loader.assert_awaited_once()
+
+    async def test_the_reads_of_a_print_end_at_its_deadline_even_when_each_read_is_within_its_own_limit(self, mocker: MockerFixture) -> None:
+        """Images that each arrive within the per-read limit still fail the print once their reads pass the print's limit."""
+
+        async def _slow_answer(uri: str, *, storage_provider: StorageProviderAbstract) -> UriBytes:  # ruff: ignore[unused-function-argument]
+            await asyncio.sleep(0.06)
+            return UriBytes(data=b"\x89PNG photo")
+
+        mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", _slow_answer)
+        layout = LayoutDocument(title="Album", blocks=[ImageBlock(url=f"https://example.com/photo-{index}.png") for index in range(10)])
+        resources = RunRenderResources(
+            storage_provider=mocker.MagicMock(spec=StorageProviderAbstract),
+            read_scope=None,
+            loop=asyncio.get_running_loop(),
+            reads_timeout_seconds=0.15,
+        )
+
+        with pytest.raises(DocGenRenderError, match="all the reads of a print") as exc_info:
+            await resources.preload_images(layout=layout)
+
+        assert exc_info.value.resolve_error_code() == PipelexErrorCode.DOCGEN_PRINT_TIMEOUT
+        assert exc_info.value.given_params == {"limit": 0.15}
+
+    async def test_an_engine_read_after_the_deadline_is_refused_without_reading(self, mocker: MockerFixture) -> None:
+        loader = mocker.patch.object(doc_gen_generate, "load_bytes_and_mime_type_from_any_uri", new_callable=mocker.AsyncMock)
+        resources = RunRenderResources(
+            storage_provider=mocker.MagicMock(spec=StorageProviderAbstract),
+            read_scope=None,
+            loop=asyncio.get_running_loop(),
+            reads_timeout_seconds=0.01,
+        )
+        await asyncio.sleep(0.02)
+
+        with pytest.raises(DocGenRenderError, match="stylesheet 1 of the document"):
+            await asyncio.to_thread(resources.load, uri="https://example.com/print.css", position="stylesheet 1 of the document")
+
+        loader.assert_not_awaited()

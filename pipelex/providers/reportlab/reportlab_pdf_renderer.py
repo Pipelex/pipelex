@@ -11,6 +11,12 @@ It writes the tree as ReportLab flowables on A4 portrait pages:
 - paragraphs as they are, Markdown through its converter (`markdown_flowables`), and an image from the bytes the
   render's resources read, scaled to the page with its caption under it.
 
+Before the build, and so before the lock below, the engine does the work whose cost grows with the run's data, once for
+both passes: it reads each image once, whatever number of times the document prints it, refuses one whose header
+declares more pixels than `[runtime.doc_gen_limits]` allow, and a document whose images declare more in all, before
+decoding it, and scales one whose longer side passes the limit down to it, so the build embeds it at a bounded size; and
+it parses each Markdown text once, charged to a render budget (`charged_parse`) as the other engines' conversion is.
+
 A value is written as text, and a column found numeric, by the contract's rules (`layout_display.py`), which every
 engine shares, so a document reads the same whichever engine printed it.
 
@@ -23,7 +29,8 @@ into the next, so renders on any thread do not meet.
 Renders are built one at a time in a process (`_BUILD_LOCK`): ReportLab subsets a registered TrueType font through a
 cursor the font keeps on its file, so two documents saved at once corrupt each other's fonts. That costs no
 throughput, since a build is pure Python and would hold the interpreter lock anyway, and the images are read before
-the lock is taken, so a slow image does not hold up another render.
+the lock is taken, so a slow image does not hold up another render. The print stage reads a layout's images on its
+event loop before it hands the render to its thread, so the reads the engine makes return what was already read.
 """
 
 import io
@@ -31,6 +38,7 @@ import threading
 from functools import cache
 from typing import NamedTuple
 
+from markdown_it.tree import SyntaxTreeNode
 from PIL import Image as PilImage
 from reportlab.lib.pagesizes import A4  # type: ignore[import-untyped]
 from reportlab.lib.units import mm  # type: ignore[import-untyped]
@@ -40,8 +48,9 @@ from reportlab.platypus.doctemplate import LayoutError  # type: ignore[import-un
 from typing_extensions import override
 
 from pipelex.cogt.doc_gen.doc_gen_format import DocGenFormat, DocGenSource
+from pipelex.cogt.doc_gen.doc_gen_limits_config import DocGenLimitsConfig
 from pipelex.cogt.doc_gen.doc_gen_worker_abstract import DocGenWorkerAbstract
-from pipelex.cogt.doc_gen.exceptions import DocGenRenderError
+from pipelex.cogt.doc_gen.exceptions import DocGenRenderError, MarkdownFormattingBudgetError
 from pipelex.cogt.doc_gen.layout_display import display_scalar, is_numeric_column
 from pipelex.cogt.doc_gen.layout_tree import (
     FieldGridBlock,
@@ -55,8 +64,9 @@ from pipelex.cogt.doc_gen.layout_tree import (
 )
 from pipelex.cogt.doc_gen.render_job import RenderedDocument, RenderJob, RenderResources
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
+from pipelex.config import doc_gen_limits
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.providers.reportlab.markdown_flowables import markdown_to_flowables
+from pipelex.providers.reportlab.markdown_flowables import markdown_nodes_to_flowables
 from pipelex.providers.reportlab.pdf_elements import (
     MUTED_COLOR,
     RULE_COLOR,
@@ -75,6 +85,8 @@ from pipelex.providers.reportlab.pdf_elements import (
     text_cell,
 )
 from pipelex.reporting.reporting_protocol import ReportingProtocol
+from pipelex.tools.jinja2.jinja2_render_budget import MARKDOWN_UNITS_PER_CHARACTER, RenderBudget, RenderBudgetExceededError
+from pipelex.tools.markdown.markdown_parser import charged_parse, html_length_bound, markdown_syntax_tree
 
 PAGE_WIDTH, PAGE_HEIGHT = A4
 LEFT_MARGIN = RIGHT_MARGIN = 18 * mm
@@ -96,6 +108,14 @@ _HEADER_BASELINE = PAGE_HEIGHT - 12 * mm
 _FOOTER_BASELINE = 10 * mm
 
 _PDF_CREATOR = "Pipelex"
+
+# An image scaled down is stored as a PNG at this zlib level, which favours speed: the build compresses it again.
+_SCALED_PNG_COMPRESS_LEVEL = 1
+# A JPEG scaled down stays a JPEG, at this quality.
+_SCALED_JPEG_QUALITY = 90
+# The modes an image is scaled in as it is; any other is converted first, to RGBA when it may be transparent.
+_SCALABLE_MODES = frozenset({"L", "LA", "RGB", "RGBA"})
+_MARKDOWN_CONVERSION = "converting a Markdown text to print it"
 
 _BUILD_LOCK = threading.Lock()
 
@@ -128,16 +148,21 @@ class ReportlabPdfWorker(DocGenWorkerAbstract):
             UriReadRefusedError: the run's read scope does not allow an image the document names.
         """
         layout = _layout_of_pdf_job(job=job)
-        images = _RenderImages(resources=resources)
+        limits = doc_gen_limits()
+        images = _RenderImages(resources=resources, limits=limits)
         images.preload(layout=layout)
+        markdown = _ParsedMarkdown(limits=limits)
+        markdown.preload(layout=layout)
         with _BUILD_LOCK:
-            first_pass = self._build(job=job, layout=layout, images=images, page_count=None)
-            second_pass = self._build(job=job, layout=layout, images=images, page_count=first_pass.page_count)
+            first_pass = self._build(job=job, layout=layout, images=images, markdown=markdown, page_count=None)
+            second_pass = self._build(job=job, layout=layout, images=images, markdown=markdown, page_count=first_pass.page_count)
         return RenderedDocument(data=second_pass.data)
 
-    def _build(self, *, job: RenderJob, layout: LayoutDocument, images: "_RenderImages", page_count: int | None) -> "_BuiltPass":
+    def _build(
+        self, *, job: RenderJob, layout: LayoutDocument, images: "_RenderImages", markdown: "_ParsedMarkdown", page_count: int | None
+    ) -> "_BuiltPass":
         origins: dict[int, str] = {}
-        story = _LayoutWriter(styles=self._styles, images=images, origins=origins).document(layout=layout)
+        story = _LayoutWriter(styles=self._styles, images=images, markdown=markdown, origins=origins).document(layout=layout)
         buffer = io.BytesIO()
         doc_template = _PagedDocTemplate(buffer=buffer, title=job.title, page_count=page_count, origins=origins)
         try:
@@ -180,7 +205,8 @@ class _BuiltPass(NamedTuple):
 
 
 class _LoadedImage(NamedTuple):
-    url: str
+    """An image as the build embeds it: its bytes, scaled down when it was too large, and its size as its file declares it."""
+
     data: bytes
     width_px: int
     height_px: int
@@ -189,47 +215,143 @@ class _LoadedImage(NamedTuple):
 class _RenderImages:
     """The images of one render, each read once through the render's resources, and kept for both build passes.
 
-    They are numbered in document order, the order `LayoutDocument.image_urls` and the writer both follow, and each
-    read names its number as its position: "image 2 of the document".
+    An image is read once whatever number of times the document prints it, and is named after the first place it
+    prints, counted in document order, the order `LayoutDocument.image_urls` and the writer both follow: "image 2 of the
+    document". The pixels its file declares are counted, once per image, against the document's budget.
     """
 
-    def __init__(self, *, resources: RenderResources):
+    def __init__(self, *, resources: RenderResources, limits: DocGenLimitsConfig):
         self._resources = resources
-        self._images: dict[int, _LoadedImage] = {}
+        self._limits = limits
+        self._images: dict[str, _LoadedImage] = {}
+        self._pixels = 0
 
     def preload(self, *, layout: LayoutDocument) -> None:
         """Read every image of the layout, before the build takes its lock."""
         for number, url in enumerate(layout.image_urls(), start=1):
-            self.get(number=number, url=url)
+            if url not in self._images:
+                self._load(url=url, position=f"image {number} of the document")
 
-    def get(self, *, number: int, url: str) -> _LoadedImage:
-        loaded = self._images.get(number)
-        if loaded is None or loaded.url != url:
-            position = f"image {number} of the document"
-            # The media type goes unread: Pillow identifies the image from its bytes, whatever its source declared.
-            resource = self._resources.load(uri=url, position=position)
-            loaded = _decode_image(url=url, data=resource.data, position=position)
-            self._images[number] = loaded
+    def get(self, *, url: str, position: str) -> _LoadedImage:
+        loaded = self._images.get(url)
+        if loaded is None:
+            loaded = self._load(url=url, position=position)
+        return loaded
+
+    def _load(self, *, url: str, position: str) -> _LoadedImage:
+        # The media type goes unread: Pillow identifies the image from its bytes, whatever its source declared.
+        resource = self._resources.load(uri=url, position=position)
+        loaded = _decode_image(data=resource.data, position=position, limits=self._limits, pixels_before=self._pixels)
+        self._pixels += loaded.width_px * loaded.height_px
+        self._images[url] = loaded
         return loaded
 
 
-def _decode_image(*, url: str, data: bytes, position: str) -> _LoadedImage:
-    """Decode an image fully, so a file that is not an image, or a truncated one, fails here and names its position."""
+def _image_too_large(*, position: str, detail: str) -> DocGenRenderError:
+    msg = f"The PDF engine cannot print {position}: {detail} ([runtime.doc_gen_limits])."
+    return DocGenRenderError(msg).with_error_code(PipelexErrorCode.DOCGEN_CONTENT_UNPRINTABLE).with_params(reason="image_too_large", element=position)
+
+
+def _decode_image(*, data: bytes, position: str, limits: DocGenLimitsConfig, pixels_before: int) -> _LoadedImage:
+    """Decode an image fully, so a file that is not an image, or a truncated one, fails here and names its position.
+
+    Its size is read from its header first, and an image past the limits is refused before it is decoded. One whose
+    longer side is past `max_image_side_pixels` is scaled down to it and stored again, so the build embeds the smaller
+    one; the size returned stays the file's, which decides the size it prints at.
+    """
     try:
         with PilImage.open(io.BytesIO(data)) as pil_image:
-            pil_image.load()
             width_px, height_px = pil_image.size
-    except (OSError, ValueError, SyntaxError, PilImage.DecompressionBombError) as exc:
+            if width_px <= 0 or height_px <= 0:
+                msg = f"The PDF engine cannot print {position}: the image is empty."
+                raise (
+                    DocGenRenderError(msg)
+                    .with_error_code(PipelexErrorCode.DOCGEN_CONTENT_UNPRINTABLE)
+                    .with_params(reason="image_empty", element=position)
+                )
+            pixels = width_px * height_px
+            if pixels > limits.max_image_pixels:
+                detail = f"it is {width_px} by {height_px} pixels, more than the {limits.max_image_pixels:,} pixels an image may have"
+                raise _image_too_large(position=position, detail=detail)
+            if pixels_before + pixels > limits.max_document_image_pixels:
+                detail = (
+                    f"the document's images would have more than the {limits.max_document_image_pixels:,} pixels a document's images may have in all"
+                )
+                raise _image_too_large(position=position, detail=detail)
+            embedded = _embedded_image_bytes(pil_image=pil_image, data=data, max_side=limits.max_image_side_pixels)
+    except (PilImage.DecompressionBombError, PilImage.DecompressionBombWarning) as exc:
+        # Pillow's own bound, past ours unless the deployment raised ours: the warning is an error where the process escalates warnings.
+        raise _image_too_large(position=position, detail="it has more pixels than the image library decodes") from exc
+    except (OSError, ValueError, SyntaxError) as exc:
         msg = f"The PDF engine cannot print {position}: its file is not an image it reads, such as PNG, JPEG, GIF or WebP."
         raise (
             DocGenRenderError(msg)
             .with_error_code(PipelexErrorCode.DOCGEN_CONTENT_UNPRINTABLE)
             .with_params(reason="image_unreadable", element=position)
         ) from exc
-    if width_px <= 0 or height_px <= 0:
-        msg = f"The PDF engine cannot print {position}: the image is empty."
-        raise DocGenRenderError(msg).with_error_code(PipelexErrorCode.DOCGEN_CONTENT_UNPRINTABLE).with_params(reason="image_empty", element=position)
-    return _LoadedImage(url=url, data=data, width_px=width_px, height_px=height_px)
+    return _LoadedImage(data=embedded, width_px=width_px, height_px=height_px)
+
+
+def _embedded_image_bytes(*, pil_image: PilImage.Image, data: bytes, max_side: int) -> bytes:
+    """The bytes the build embeds: the file's own, decoded in full to check it, or, past `max_side`, the image scaled down to it.
+
+    Raises:
+        OSError: the file is truncated or not an image Pillow decodes.
+    """
+    width_px, height_px = pil_image.size
+    if max(width_px, height_px) <= max_side:
+        pil_image.load()
+        return data
+    is_jpeg = pil_image.format == "JPEG"
+    if is_jpeg:
+        # A JPEG decodes at a fraction of its size when that is still at least the size it is scaled to.
+        pil_image.draft("RGB", (max_side, max_side))
+    pil_image.load()
+    scalable: PilImage.Image = pil_image
+    if scalable.mode not in _SCALABLE_MODES:
+        is_transparent = "A" in scalable.mode or "transparency" in scalable.info
+        scalable = scalable.convert("RGBA" if is_transparent else "RGB")
+    scalable.thumbnail((max_side, max_side))
+    buffer = io.BytesIO()
+    if is_jpeg and scalable.mode in {"L", "RGB"}:
+        scalable.save(buffer, format="JPEG", quality=_SCALED_JPEG_QUALITY)
+    else:
+        scalable.save(buffer, format="PNG", compress_level=_SCALED_PNG_COMPRESS_LEVEL)
+    return buffer.getvalue()
+
+
+class _ParsedMarkdown:
+    """The Markdown texts of one render, each parsed once before the build, and kept for both build passes.
+
+    Each text is parsed through `charged_parse`, charged to a render budget of its own for every character and every
+    table cell before it is parsed, as the other engines' conversion is (`format_markdown`); the budget is the one a
+    layout within `[runtime.doc_gen_limits]` spends at most, so a text the layout admitted always parses.
+    """
+
+    def __init__(self, *, limits: DocGenLimitsConfig):
+        self._budget_units = MARKDOWN_UNITS_PER_CHARACTER * (limits.max_layout_text_bytes + limits.max_layout_cells)
+        self._trees: dict[str, SyntaxTreeNode] = {}
+
+    def preload(self, *, layout: LayoutDocument) -> None:
+        """Parse every Markdown text of the layout, before the build takes its lock."""
+        for markdown_text in layout.markdown_texts():
+            self.get(markdown_text=markdown_text)
+
+    def get(self, *, markdown_text: str) -> SyntaxTreeNode:
+        tree = self._trees.get(markdown_text)
+        if tree is None:
+            budget = RenderBudget(total=self._budget_units)
+            try:
+                parsed = charged_parse(markdown_text=markdown_text, budget=budget, operation=_MARKDOWN_CONVERSION, output_bound=html_length_bound)
+            except RenderBudgetExceededError as exc:
+                msg = (
+                    f"The PDF engine cannot print a Markdown text of {len(markdown_text):,} characters: its text, its tables or "
+                    f"what they parse into would spend more than the {budget.total:,} work units a conversion may spend."
+                )
+                raise MarkdownFormattingBudgetError(msg).with_params(limit=budget.total) from exc
+            tree = markdown_syntax_tree(tokens=parsed.tokens)
+            self._trees[markdown_text] = tree
+        return tree
 
 
 class _PagedDocTemplate(BaseDocTemplate):
@@ -310,9 +432,10 @@ def _fit_line(*, text: str, font_name: str, font_size: float, max_width: float) 
 class _LayoutWriter:
     """Writes one layout tree as the flowables of one build pass."""
 
-    def __init__(self, *, styles: PdfStyles, images: _RenderImages, origins: dict[int, str]):
+    def __init__(self, *, styles: PdfStyles, images: _RenderImages, markdown: _ParsedMarkdown, origins: dict[int, str]):
         self._styles = styles
         self._images = images
+        self._markdown = markdown
         self._origins = origins
         self._image_count = 0
 
@@ -339,7 +462,8 @@ class _LayoutWriter:
                             self._tagged(flowable=Paragraph(escape_text(text=paragraph), self._styles.body), origin=f"the text of {where}")
                         )
                 case MarkdownBlock():
-                    for flowable in markdown_to_flowables(markdown_text=block.markdown, styles=self._styles, available_width=FRAME_WIDTH):
+                    tree = self._markdown.get(markdown_text=block.markdown)
+                    for flowable in markdown_nodes_to_flowables(nodes=tree.children, styles=self._styles, available_width=FRAME_WIDTH):
                         flowables.append(self._tagged(flowable=flowable, origin=f"the Markdown of {where}"))
                 case ImageBlock():
                     flowables.append(self._image(block=block))
@@ -407,7 +531,7 @@ class _LayoutWriter:
     def _image(self, *, block: ImageBlock) -> Flowable:
         self._image_count += 1
         number = self._image_count
-        loaded = self._images.get(number=number, url=block.url)
+        loaded = self._images.get(url=block.url, position=f"image {number} of the document")
         natural_width = loaded.width_px * _IMAGE_POINTS_PER_PIXEL
         natural_height = loaded.height_px * _IMAGE_POINTS_PER_PIXEL
         scale = min(1.0, FRAME_WIDTH / natural_width, _IMAGE_MAX_HEIGHT / natural_height)

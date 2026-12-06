@@ -88,6 +88,12 @@ class LayoutDocument(BaseModel):
         _collect_image_urls(blocks=self.blocks, urls=urls)
         return urls
 
+    def markdown_texts(self) -> list[str]:
+        """The text of every Markdown block, in document order: what an engine will parse to print the tree."""
+        texts: list[str] = []
+        _collect_markdown_texts(blocks=self.blocks, texts=texts)
+        return texts
+
 
 def _collect_image_urls(*, blocks: list[LayoutBlock], urls: list[str]) -> None:
     for block in blocks:
@@ -97,6 +103,17 @@ def _collect_image_urls(*, blocks: list[LayoutBlock], urls: list[str]) -> None:
             case SectionBlock():
                 _collect_image_urls(blocks=block.blocks, urls=urls)
             case FieldGridBlock() | TableBlock() | ParagraphsBlock() | MarkdownBlock():
+                pass
+
+
+def _collect_markdown_texts(*, blocks: list[LayoutBlock], texts: list[str]) -> None:
+    for block in blocks:
+        match block:
+            case MarkdownBlock():
+                texts.append(block.markdown)
+            case SectionBlock():
+                _collect_markdown_texts(blocks=block.blocks, texts=texts)
+            case FieldGridBlock() | TableBlock() | ParagraphsBlock() | ImageBlock():
                 pass
 
 

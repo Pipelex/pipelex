@@ -32,6 +32,11 @@ A relative URL of an HTML document, such as an image beside its template, names 
 store, under the run's read scope, and never from a disk, when it is an image, a stylesheet or a font. The listing is
 read the first time the engine asks for such a file, so a document that names none reads nothing more than it did.
 
+Every read of one print, whatever the engine, ends within `[runtime.doc_gen_limits] print_reads_timeout_seconds` of the
+print's start, each read also bounded on its own. The images of a document printed from its layout are read on the
+event loop, each once whatever number of times it prints, before the print takes a thread of the pool, and the engine's
+reads of them return what was read: a thread of the pool is never held waiting on a remote server for a layout's image.
+
 Engines run on a thread pool of their own rather than the event loop's default executor, because an engine's
 thread waits while the loop reads a file for it, and that read may itself need a default-executor thread (a
 local file read, a DNS lookup, a cloud storage call). Were the engines on the default executor, as many
@@ -61,6 +66,7 @@ from pipelex.cogt.doc_gen.doc_gen_worker_abstract import DocGenWorkerAbstract
 from pipelex.cogt.doc_gen.doc_gen_worker_factory import DocGenWorkerFactory
 from pipelex.cogt.doc_gen.document_composition import ComposedTemplateFile, DocumentComposition
 from pipelex.cogt.doc_gen.exceptions import DocGenRenderError, TemplateUrlRefusedError
+from pipelex.cogt.doc_gen.layout_tree import LayoutDocument
 from pipelex.cogt.doc_gen.method_file_urls import RelativeUrlBase, is_relative_url, template_asset_refusal
 from pipelex.cogt.doc_gen.render_job import LoadedResource, RenderedDocument, RenderJob, RenderResources, is_method_file_url
 from pipelex.cogt.doc_gen.sheet_range import SHEET_RANGE_REFUSALS, SheetRangeFill
@@ -68,6 +74,7 @@ from pipelex.cogt.doc_gen.table_fill import CellPolicy, TableFill
 from pipelex.cogt.doc_gen.template_check import TemplateCheckRequest, TemplateFinding, TemplateFindingSeverity
 from pipelex.cogt.inference.inference_call_summary import InferenceCallSummary, InferenceOperation
 from pipelex.cogt.inference.inference_span import InferenceSpanScope, start_inference_span
+from pipelex.config import doc_gen_limits
 from pipelex.core.method_trees.method_files import TreeListing, read_listed_file, read_method_file, read_tree_listing
 from pipelex.core.pipes.declared_item_count import dry_leaf_limits
 from pipelex.core.stuffs.document_content import DocumentContent
@@ -108,11 +115,17 @@ class RunRenderResources(RenderResources):
         read_scope: str | None,
         loop: asyncio.AbstractEventLoop,
         document: DocumentComposition | None = None,
+        reads_timeout_seconds: float | None = None,
     ):
         self._storage_provider = storage_provider
         self._read_scope = read_scope
         self._loop = loop
         self._loop_thread_id = threading.get_ident()
+        # Every read of the print ends by this time on the loop's clock, whichever thread asks for it.
+        self._reads_timeout_seconds = reads_timeout_seconds or doc_gen_limits().print_reads_timeout_seconds
+        self._reads_deadline = loop.time() + self._reads_timeout_seconds
+        # The files read before the print took its thread, by URI: an image of the layout, read once however often it prints.
+        self._preloaded: dict[str, LoadedResource] = {}
         self._source = document.source if document is not None else None
         self._prints_html = document is not None and document.source.is_html
         self._url_base = document.url_base if document is not None else None
@@ -174,19 +187,57 @@ class RunRenderResources(RenderResources):
                 self._tree_listing = await read_tree_listing(tree_digest=url_base.tree_digest, read_scope=self._read_scope)
             return self._tree_listing
 
+    def _read_timeout(self, *, position: str) -> float:
+        """How long the next read may take: its own limit, or the time left to the print's reads when that is shorter.
+
+        Raises:
+            DocGenRenderError: the print's reads have no time left.
+        """
+        time_left = self._reads_deadline - self._loop.time()
+        if time_left <= 0:
+            raise self._reads_timeout_error(position=position)
+        return min(_RESOURCE_LOAD_TIMEOUT_SECONDS, time_left)
+
+    def _reads_timeout_error(self, *, position: str) -> DocGenRenderError:
+        msg = (
+            f"Reading {position} did not end in time: one read may take {_RESOURCE_LOAD_TIMEOUT_SECONDS} seconds, "
+            f"and all the reads of a print {self._reads_timeout_seconds:g} seconds ([runtime.doc_gen_limits])."
+        )
+        return DocGenRenderError(msg).with_error_code(PipelexErrorCode.DOCGEN_PRINT_TIMEOUT).with_params(limit=self._reads_timeout_seconds)
+
+    async def preload_images(self, *, layout: LayoutDocument) -> None:
+        """Read every image of a layout on the event loop, once each, before the print takes a thread of the pool.
+
+        Raises:
+            DocGenRenderError: the reads did not end within their limits.
+            UriReadRefusedError: the run's read scope does not allow an image the document names.
+        """
+        for number, uri in enumerate(layout.image_urls(), start=1):
+            if uri in self._preloaded:
+                continue
+            position = f"image {number} of the document"
+            try:
+                async with asyncio.timeout(self._read_timeout(position=position)):
+                    self._preloaded[uri] = await self._load(uri=uri, position=position)
+            except TimeoutError as exc:
+                raise self._reads_timeout_error(position=position) from exc
+
     @override
     def load(self, *, uri: str, position: str) -> LoadedResource:
+        preloaded = self._preloaded.get(uri)
+        if preloaded is not None:
+            return preloaded
         if threading.get_ident() == self._loop_thread_id:
             msg = "An engine reads its resources from the worker thread it prints in, never from the event loop's own thread."
             raise RuntimeError(msg)
+        timeout = self._read_timeout(position=position)
         future = asyncio.run_coroutine_threadsafe(self._load(uri=uri, position=position), self._loop)
         try:
-            return future.result(timeout=_RESOURCE_LOAD_TIMEOUT_SECONDS)
+            return future.result(timeout=timeout)
         except TimeoutError as exc:
             # Stop the read too, which would otherwise go on running on the loop after the print has failed.
             future.cancel()
-            msg = f"Reading {position} took longer than {_RESOURCE_LOAD_TIMEOUT_SECONDS} seconds."
-            raise DocGenRenderError(msg).with_error_code(PipelexErrorCode.DOCGEN_PRINT_TIMEOUT) from exc
+            raise self._reads_timeout_error(position=position) from exc
 
 
 async def render_document_and_store(
@@ -526,6 +577,9 @@ async def _print_document(*, render_assignment: RenderDocumentAssignment, storag
                 loop=asyncio.get_running_loop(),
                 document=composition,
             )
+            if render_job.layout is not None:
+                # Read on the loop, so the print's thread does only the engine's own work.
+                await resources.preload_images(layout=render_job.layout)
             # The context is carried into the thread, as `asyncio.to_thread` would, so the engine logs under the run.
             run_context = contextvars.copy_context()
 

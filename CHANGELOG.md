@@ -2,7 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **The PDF engine reads and parses each part of a document once**: the built-in PDF engine reads an image once however many times the document prints it, the print stage reads the images of a laid-out document before the engine takes its print thread, so a slow image no longer holds a thread other prints wait for, and the engine parses each Markdown text once for both of its build passes, before it takes its build lock, charged to a conversion budget as the other engines' Markdown conversion is.
+
 ### Changed
+
+- **Limits on the documents a PipeDocGen step lays out and prints**: the new `[runtime.doc_gen_limits]` section of `pipelex.toml` bounds the auto-layout of a step with no template to `max_layout_cells` cells and `max_layout_text_bytes` bytes of text, a value reached through several fields counting once for each and a Markdown table counting its rows padded to its header, and a layout past either is refused before printing as `input.too_large`, naming the input, the bound and its unit. The built-in PDF engine refuses an image of more than `max_image_pixels` pixels, or a document whose images have more than `max_document_image_pixels` in all, before decoding it, as `pipelex.docgen.content_unprintable` with the reason `image_too_large`, and it embeds an image whose longer side passes `max_image_side_pixels` scaled down to it, at the same printed size. All the reads of one print end within `print_reads_timeout_seconds`, failing as `pipelex.docgen.print_timeout`, which now carries its `limit`.
 
 - **`pipelex login` names the Pipelex Studio**: the command's help, its messages and its documentation now call the place that creates and revokes keys the Pipelex Studio, the product's new name, where they said the Pipelex app; the address it opens, `app.pipelex.com`, and the `PIPELEX_APP_URL` variable that overrides it are unchanged.
 

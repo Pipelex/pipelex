@@ -4,6 +4,12 @@ What counts as a table is decided by the CSV codec's own flatness gate, `flat_fi
 that makes a table" means the same thing everywhere in Pipelex. The builder deliberately does not reuse
 `StructuredContent.rendered_html`, which renders a list of structures as a list of small two-column
 tables, so an invoice's line items would never come out as one table.
+
+The layout is measured as it is built (`_LayoutMeter`), in cells and in bytes of text, against
+`[runtime.doc_gen_limits]`, and refused with `DocGenLayoutTooLargeError` at the first block past either bound. A value
+the run reaches by several fields, such as one a construct step copied into two, is laid out once for each, so the
+layout can grow much faster than the run's data: each block is charged before the work it takes, and the bound holds
+whatever the value's shape.
 """
 
 import datetime
@@ -12,9 +18,12 @@ from enum import Enum
 from html.parser import HTMLParser
 from typing import Any
 
+from mthds.protocol.problem.registry import InputTooLargeUnit
 from pydantic import BaseModel
 from typing_extensions import override
 
+from pipelex.cogt.doc_gen.doc_gen_limits_config import DocGenLimitsConfig
+from pipelex.cogt.doc_gen.exceptions import DocGenLayoutTooLargeError
 from pipelex.cogt.doc_gen.layout_tree import (
     FieldGridBlock,
     ImageBlock,
@@ -28,6 +37,7 @@ from pipelex.cogt.doc_gen.layout_tree import (
     SectionBlock,
     TableBlock,
 )
+from pipelex.config import doc_gen_limits
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.choice_content import ChoiceContent
 from pipelex.core.stuffs.date_content import DateContent
@@ -44,6 +54,7 @@ from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.core.stuffs.time_content import TimeContent
 from pipelex.core.stuffs.yes_no_content import YesNoContent
+from pipelex.tools.markdown.markdown_parser import table_cells_bound
 from pipelex.tools.tabular.csv_codec import flat_field_names
 from pipelex.tools.tabular.exceptions import CsvFlatnessError
 from pipelex.tools.uri.data_url import is_data_url
@@ -112,6 +123,53 @@ def html_to_paragraphs(html: str) -> list[str]:
     extractor.feed(html)
     extractor.close()
     return extractor.paragraphs()
+
+
+def _text_bytes(*, text: str) -> int:
+    """The bytes of a text in UTF-8, counted without encoding it when it is ASCII."""
+    if text.isascii():
+        return len(text)
+    return len(text.encode("utf-8", errors="replace"))
+
+
+class _LayoutMeter:
+    """The size of one layout as it is built, in cells and in bytes of text, refused once past its limits.
+
+    Every block is charged before the work it takes where that work grows with its value, and after it otherwise, so a
+    layout never grows by more than one value's own size past the bounds before it is refused. `input_name` is the
+    step's input being laid out, which the refusal names.
+    """
+
+    def __init__(self, *, limits: DocGenLimitsConfig):
+        self._limits = limits
+        self.cells = 0
+        self.text_bytes = 0
+        self.input_name = ""
+
+    def charge_cells(self, *, cell_count: int) -> None:
+        self.cells += cell_count
+        if self.cells > self._limits.max_layout_cells:
+            self._refuse(what="cells", limit=self._limits.max_layout_cells, size=self.cells, unit=InputTooLargeUnit.CELLS)
+
+    def charge_text(self, *, text: str) -> None:
+        self.text_bytes += _text_bytes(text=text)
+        if self.text_bytes > self._limits.max_layout_text_bytes:
+            self._refuse(what="bytes of text", limit=self._limits.max_layout_text_bytes, size=self.text_bytes, unit=InputTooLargeUnit.BYTES)
+
+    def charge_field(self, *, label: str, value: LayoutScalar) -> None:
+        """A field of a grid: its label's cell and its value's, and their text."""
+        self.charge_cells(cell_count=2)
+        self.charge_text(text=label)
+        if isinstance(value, str):
+            self.charge_text(text=value)
+
+    def _refuse(self, *, what: str, limit: int, size: int, unit: InputTooLargeUnit) -> None:
+        msg = (
+            f"The document laid out from the input '{self.input_name}' would hold more than {limit:,} {what}, "
+            "the most a PipeDocGen step lays out without a template ([runtime.doc_gen_limits]). "
+            "A value reached through several fields is laid out once for each of them."
+        )
+        raise DocGenLayoutTooLargeError(msg, input_name=self.input_name, limit=limit, size=size, unit=unit)
 
 
 def humanize(name: str) -> str:
@@ -204,20 +262,57 @@ def _flat_columns(items: list[Any]) -> list[LayoutColumn] | None:
     return columns
 
 
-def _table(*, title: str, path: str, items: list[Any], columns: list[LayoutColumn]) -> TableBlock:
+def _table(*, title: str, path: str, items: list[Any], columns: list[LayoutColumn], meter: _LayoutMeter) -> TableBlock:
+    meter.charge_cells(cell_count=1 + (len(items) + 1) * len(columns))
+    meter.charge_text(text=title)
+    for column in columns:
+        meter.charge_text(text=column.label)
     rows: list[dict[str, LayoutScalar]] = []
     for item in items:
         row: dict[str, LayoutScalar] = {}
         for column in columns:
             _, cell = _scalar(getattr(item, column.key))
+            if isinstance(cell, str):
+                meter.charge_text(text=cell)
             row[column.key] = cell
         rows.append(row)
     return TableBlock(title=title, path=path, columns=columns, rows=rows)
 
 
-def _paragraphs(text: str) -> ParagraphsBlock:
+def _paragraphs(*, text: str, meter: _LayoutMeter) -> ParagraphsBlock:
+    meter.charge_text(text=text)
     paragraphs = [paragraph.strip() for paragraph in text.split("\n\n") if paragraph.strip()]
+    meter.charge_cells(cell_count=len(paragraphs))
     return ParagraphsBlock(paragraphs=paragraphs)
+
+
+def _html_paragraphs(*, html: str, meter: _LayoutMeter) -> ParagraphsBlock:
+    meter.charge_text(text=html)
+    paragraphs = html_to_paragraphs(html)
+    meter.charge_cells(cell_count=len(paragraphs))
+    return ParagraphsBlock(paragraphs=paragraphs)
+
+
+def _markdown(*, markdown: str, meter: _LayoutMeter) -> MarkdownBlock:
+    """A Markdown text, charged a cell for itself and one for every cell its tables parse into, padded rows included."""
+    meter.charge_text(text=markdown)
+    meter.charge_cells(cell_count=1 + table_cells_bound(markdown_text=markdown))
+    return MarkdownBlock(markdown=markdown)
+
+
+def _charge_heading(*, title: str, meter: _LayoutMeter) -> None:
+    """A section's heading: a cell, and its title's text."""
+    meter.charge_cells(cell_count=1)
+    meter.charge_text(text=title)
+
+
+def _section(*, title: str, level: int, blocks: list[LayoutBlock]) -> SectionBlock:
+    return SectionBlock(title=title, level=level, blocks=blocks)
+
+
+def _single_field_grid(*, label: str, value: LayoutScalar, meter: _LayoutMeter) -> FieldGridBlock:
+    meter.charge_field(label=label, value=value)
+    return FieldGridBlock(fields=[LayoutField(label=label, value=value)])
 
 
 def _file_location(*, url: str, public_url: str | None, mime_type: str | None) -> str:
@@ -229,54 +324,67 @@ def _file_location(*, url: str, public_url: str | None, mime_type: str | None) -
     return url
 
 
-def _blocks_for_value(*, value: Any, title: str, path: str, level: int) -> list[LayoutBlock]:
+def _blocks_for_value(*, value: Any, title: str, path: str, level: int, meter: _LayoutMeter) -> list[LayoutBlock]:
     """The blocks that show one value, which is either a whole input or a field inside one."""
     is_scalar, scalar = _scalar(value)
     if is_scalar and not isinstance(value, TextContent):
-        return [FieldGridBlock(fields=[LayoutField(label=title, value=scalar)])]
+        return [_single_field_grid(label=title, value=scalar, meter=meter)]
     match value:
         case MarkdownContent():
-            return [SectionBlock(title=title, level=level, blocks=[MarkdownBlock(markdown=value.require_text())])]
+            _charge_heading(title=title, meter=meter)
+            return [_section(title=title, level=level, blocks=[_markdown(markdown=value.require_text(), meter=meter)])]
         case TextContent():
-            return [SectionBlock(title=title, level=level, blocks=[_paragraphs(value.require_text())])]
+            _charge_heading(title=title, meter=meter)
+            return [_section(title=title, level=level, blocks=[_paragraphs(text=value.require_text(), meter=meter)])]
         case HtmlContent():
-            return [SectionBlock(title=title, level=level, blocks=[ParagraphsBlock(paragraphs=html_to_paragraphs(value.require_inner_html()))])]
+            _charge_heading(title=title, meter=meter)
+            return [_section(title=title, level=level, blocks=[_html_paragraphs(html=value.require_inner_html(), meter=meter)])]
         case ImageContent():
-            return [ImageBlock(url=value.url, caption=value.caption or title)]
+            caption = value.caption or title
+            meter.charge_cells(cell_count=1)
+            meter.charge_text(text=caption)
+            if not is_data_url(uri=value.url):
+                # An embedded image's URL is its file, which the print reads rather than lays out.
+                meter.charge_text(text=value.url)
+            return [ImageBlock(url=value.url, caption=caption)]
         case DocumentContent() | AudioContent():
             label = value.title or value.filename or title
-            return [
-                FieldGridBlock(
-                    fields=[LayoutField(label=label, value=_file_location(url=value.url, public_url=value.public_url, mime_type=value.mime_type))]
-                )
-            ]
+            location = _file_location(url=value.url, public_url=value.public_url, mime_type=value.mime_type)
+            return [_single_field_grid(label=label, value=location, meter=meter)]
         case JSONContent():
-            return _blocks_for_value(value=value.require_json_obj(), title=title, path=path, level=level)
+            return _blocks_for_value(value=value.require_json_obj(), title=title, path=path, level=level, meter=meter)
         case ListContent():
-            return _blocks_for_list(items=list(value.items), title=title, path=path, level=level)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
+            return _blocks_for_list(items=list(value.items), title=title, path=path, level=level, meter=meter)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
         case list() | tuple() | set() | frozenset():
-            return _blocks_for_list(items=_collection_items(value=value) or [], title=title, path=path, level=level)
+            return _blocks_for_list(items=_collection_items(value=value) or [], title=title, path=path, level=level, meter=meter)
         case BaseModel():
-            return [SectionBlock(title=title, level=level, blocks=_blocks_for_structure(structure=value, path=path, level=level + 1))]
+            _charge_heading(title=title, meter=meter)
+            return [_section(title=title, level=level, blocks=_blocks_for_structure(structure=value, path=path, level=level + 1, meter=meter))]
         case dict():
+            _charge_heading(title=title, meter=meter)
             json_object: dict[Any, Any] = value  # pyright: ignore[reportUnknownVariableType]
             named_values = [(str(key), humanize(str(key)), item) for key, item in json_object.items()]
-            return [SectionBlock(title=title, level=level, blocks=_blocks_for_named_values(named_values=named_values, path=path, level=level + 1))]
+            return [
+                _section(
+                    title=title, level=level, blocks=_blocks_for_named_values(named_values=named_values, path=path, level=level + 1, meter=meter)
+                )
+            ]
         case _:
-            return [FieldGridBlock(fields=[LayoutField(label=title, value=str(value))])]
+            return [_single_field_grid(label=title, value=str(value), meter=meter)]
 
 
-def _blocks_for_list(*, items: list[Any], title: str, path: str, level: int) -> list[LayoutBlock]:
+def _blocks_for_list(*, items: list[Any], title: str, path: str, level: int, meter: _LayoutMeter) -> list[LayoutBlock]:
     if _is_list_of_scalars(items):
-        return [FieldGridBlock(fields=[LayoutField(label=title, value=_joined_scalars(items))])]
+        return [_single_field_grid(label=title, value=_joined_scalars(items), meter=meter)]
     columns = _flat_columns(items)
     if columns is not None:
-        return [_table(title=title, path=path, items=items, columns=columns)]
+        return [_table(title=title, path=path, items=items, columns=columns, meter=meter)]
+    _charge_heading(title=title, meter=meter)
     item_title = title[:-1] if title.endswith("s") and len(title) > 1 else title
     blocks: list[LayoutBlock] = []
     for index, item in enumerate(items, start=1):
-        blocks.extend(_blocks_for_value(value=item, title=f"{item_title} {index}", path=f"{path}.{index - 1}", level=level + 1))
-    return [SectionBlock(title=title, level=level, blocks=blocks)]
+        blocks.extend(_blocks_for_value(value=item, title=f"{item_title} {index}", path=f"{path}.{index - 1}", level=level + 1, meter=meter))
+    return [_section(title=title, level=level, blocks=blocks)]
 
 
 def _named_fields(*, structure: BaseModel) -> list[tuple[str, str, Any]]:
@@ -294,22 +402,25 @@ def _named_fields(*, structure: BaseModel) -> list[tuple[str, str, Any]]:
     return named_fields
 
 
-def _blocks_for_structure(*, structure: BaseModel, path: str, level: int) -> list[LayoutBlock]:
-    return _blocks_for_named_values(named_values=_named_fields(structure=structure), path=path, level=level)
+def _blocks_for_structure(*, structure: BaseModel, path: str, level: int, meter: _LayoutMeter) -> list[LayoutBlock]:
+    return _blocks_for_named_values(named_values=_named_fields(structure=structure), path=path, level=level, meter=meter)
 
 
-def _blocks_for_named_values(*, named_values: list[tuple[str, str, Any]], path: str, level: int) -> list[LayoutBlock]:
+def _blocks_for_named_values(*, named_values: list[tuple[str, str, Any]], path: str, level: int, meter: _LayoutMeter) -> list[LayoutBlock]:
     """Named values, a structure's fields or a JSON object's, lay out as one grid of the scalar ones, then the others in order."""
     grid_fields: list[LayoutField] = []
     other_blocks: list[LayoutBlock] = []
     for name, label, value in named_values:
         is_scalar, scalar = _scalar(value)
         if is_scalar:
+            meter.charge_field(label=label, value=scalar)
             grid_fields.append(LayoutField(label=label, value=scalar))
         elif _is_list_of_scalars(value):
-            grid_fields.append(LayoutField(label=label, value=_joined_scalars(_collection_items(value=value) or [])))
+            joined = _joined_scalars(_collection_items(value=value) or [])
+            meter.charge_field(label=label, value=joined)
+            grid_fields.append(LayoutField(label=label, value=joined))
         else:
-            other_blocks.extend(_blocks_for_value(value=value, title=label, path=f"{path}.{name}", level=level))
+            other_blocks.extend(_blocks_for_value(value=value, title=label, path=f"{path}.{name}", level=level, meter=meter))
     blocks: list[LayoutBlock] = []
     if grid_fields:
         blocks.append(FieldGridBlock(fields=grid_fields))
@@ -325,18 +436,29 @@ def _is_structure_input(content: StuffContent) -> bool:
     return not is_scalar
 
 
-def build_layout_document(*, title: str, named_contents: list[tuple[str, StuffContent]]) -> LayoutDocument:
+def build_layout_document(*, title: str, named_contents: list[tuple[str, StuffContent]], limits: DocGenLimitsConfig | None = None) -> LayoutDocument:
     """Lay out a step's inputs as one document.
 
     A single input is the document itself: a structure's fields fill the top level, and a text, such as a
     `Markdown` report, is the whole body, under the given title in both cases. Several inputs each get a
     section of their own, in the order the step declares them.
+
+    Args:
+        title: The document's title.
+        named_contents: The step's inputs, by name, in the order the step declares them.
+        limits: The bounds the layout is held to; this process's `[runtime.doc_gen_limits]` when None.
+
+    Raises:
+        DocGenLayoutTooLargeError: the layout would hold more cells or more bytes of text than `limits` allow.
     """
+    meter = _LayoutMeter(limits=limits or doc_gen_limits())
+    meter.charge_text(text=title)
     if len(named_contents) == 1:
         name, content = named_contents[0]
+        meter.input_name = name
         if _is_structure_input(content):
-            return LayoutDocument(title=title, blocks=_blocks_for_structure(structure=content, path=name, level=1))
-        single_blocks = _blocks_for_value(value=content, title=humanize(name), path=name, level=1)
+            return LayoutDocument(title=title, blocks=_blocks_for_structure(structure=content, path=name, level=1, meter=meter))
+        single_blocks = _blocks_for_value(value=content, title=humanize(name), path=name, level=1, meter=meter)
         match single_blocks:
             case [SectionBlock(blocks=[MarkdownBlock() | ParagraphsBlock() as body_block])]:
                 return LayoutDocument(title=title, blocks=[body_block])
@@ -344,5 +466,6 @@ def build_layout_document(*, title: str, named_contents: list[tuple[str, StuffCo
                 return LayoutDocument(title=title, blocks=single_blocks)
     blocks: list[LayoutBlock] = []
     for name, content in named_contents:
-        blocks.extend(_blocks_for_value(value=content, title=humanize(name), path=name, level=1))
+        meter.input_name = name
+        blocks.extend(_blocks_for_value(value=content, title=humanize(name), path=name, level=1, meter=meter))
     return LayoutDocument(title=title, blocks=blocks)

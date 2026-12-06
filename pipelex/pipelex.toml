@@ -71,6 +71,21 @@ max_output_bytes = 500_000_000
 max_workbook_uncompressed_bytes = 100_000_000
 max_table_cells = 2_000_000
 
+# How large a document a PipeDocGen step lays out and prints. The auto-layout of a step with no template is refused
+# once it holds more than max_layout_cells cells (two per field, one per table cell, paragraph, heading, Markdown text
+# or image, and one per cell of a Markdown table) or more than max_layout_text_bytes bytes of text, a value laid out
+# in several places counting each time. The built-in PDF engine refuses an image of more than max_image_pixels pixels,
+# and a document whose images hold more than max_document_image_pixels in all, before decoding them, and scales an
+# image whose longer side passes max_image_side_pixels down to it. All the reads of one print, such as its images
+# fetched over https, must end within print_reads_timeout_seconds.
+[runtime.doc_gen_limits]
+max_layout_cells = 50_000
+max_layout_text_bytes = 10_000_000
+max_image_pixels = 50_000_000
+max_document_image_pixels = 200_000_000
+max_image_side_pixels = 3000
+print_reads_timeout_seconds = 300
+
 ####################################################################################################
 # Log config
 ####################################################################################################
