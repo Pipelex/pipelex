@@ -7,6 +7,7 @@ import pytest
 from pytest_mock import MockerFixture, MockType
 
 from pipelex.base_exceptions import PipelexError
+from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.pipe_run import pipe_run as pipe_run_module
 from pipelex.pipe_run.pipe_run import PipeRun
 from pipelex.pipe_run.tracing_assembly import RunTraceEvents
@@ -64,6 +65,7 @@ def _call_then_fail(pipe_job: Any) -> Any:
 
 class _RunOutput:
     graph_spec = None
+    working_memory = WorkingMemoryFactory.make_empty()
 
     def set_job_metadata(self, *, job_metadata: JobMetadata) -> None:
         del job_metadata

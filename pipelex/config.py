@@ -1,5 +1,6 @@
 from pipelex import log
 from pipelex.cogt.doc_gen.doc_gen_limits_config import DocGenLimitsConfig
+from pipelex.core.stuffs.repeated_values import REPEATED_VALUES_FALLBACK, RepeatedValuesLimits
 from pipelex.plugins.pipe_func_executor_registry import DIRECT_PIPE_FUNC_EXECUTION_MODE
 from pipelex.runtime_hub import get_optional_config, get_optional_integration_mode, get_required_config
 from pipelex.system.configuration.configs import PipelexConfig
@@ -245,3 +246,16 @@ def is_fetched_python_refused() -> bool:
         return False
     integration_mode = get_optional_integration_mode()
     return integration_mode is not None and integration_mode.runs_methods_for_callers
+
+
+def repeated_values_limits_from_config() -> RepeatedValuesLimits:
+    """The limits a dump of a run's values is held to, `[interpreter.method_limits]` (non-raising).
+
+    The resolver `Pipelex` installs in `pipelex.core.stuffs.repeated_values`, read at each check so a config set later
+    applies; :data:`REPEATED_VALUES_FALLBACK` when no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return REPEATED_VALUES_FALLBACK
+    method_limits = optional_config.interpreter.method_limits
+    return RepeatedValuesLimits(max_values=method_limits.max_repeated_values, max_characters=method_limits.max_repeated_characters)

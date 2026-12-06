@@ -70,6 +70,7 @@ class PipelexErrorCode(StrEnum):
     DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED = "pipelex.deployment.file_input_walk_budget_exceeded"
     DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT = "pipelex.deployment.image_paths_over_limit"
     DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED = "pipelex.deployment.pipe_run_budget_exceeded"
+    DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT = "pipelex.deployment.repeated_values_over_limit"
     DEPLOYMENT_TOKEN_CLAIMS_INVALID = "pipelex.deployment.token_claims_invalid"
     DOCGEN_ENGINE_UNAVAILABLE = "pipelex.docgen.engine_unavailable"
     DOCGEN_TEMPLATE_INVALID = "pipelex.docgen.template_invalid"
@@ -926,6 +927,27 @@ class DeploymentPipeRunBudgetExceededParams(PipelexErrorParams):
     budget: int
 
 
+class DeploymentRepeatedValuesOverLimitParams(PipelexErrorParams):
+    """The parameters of `pipelex.deployment.repeated_values_over_limit`.
+
+    A value of the run repeats its shared parts more than this runtime writes out.
+
+    Attributes:
+        slot: The value that would repeat too much once written out, such as the output of the pipe 'combine'
+            or the run's values.
+        unit: What is counted: the values written (each object, list, field value or list item), or the
+            characters of their text.
+        limit: The most values, or characters, this runtime writes out beyond the distinct parts a value
+            holds.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT
+
+    slot: str
+    unit: Literal["values", "characters"]
+    limit: int
+
+
 class DeploymentTokenClaimsInvalidParams(PipelexErrorParams):
     """The parameters of `pipelex.deployment.token_claims_invalid`.
 
@@ -1264,6 +1286,7 @@ PIPELEX_ERROR_PARAMS: dict[PipelexErrorCode, type[PipelexErrorParams]] = {
     PipelexErrorCode.DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED: DeploymentFileInputWalkBudgetExceededParams,
     PipelexErrorCode.DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT: DeploymentImagePathsOverLimitParams,
     PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED: DeploymentPipeRunBudgetExceededParams,
+    PipelexErrorCode.DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT: DeploymentRepeatedValuesOverLimitParams,
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: DeploymentTokenClaimsInvalidParams,
     PipelexErrorCode.DOCGEN_ENGINE_UNAVAILABLE: DocgenEngineUnavailableParams,
     PipelexErrorCode.DOCGEN_TEMPLATE_INVALID: DocgenTemplateInvalidParams,
@@ -1966,6 +1989,20 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         ),
         other_step="contact_owner",
         other_step_detail="Ask the method's owner to make the method start at most {budget} pipe runs.",
+    ),
+    PipelexErrorCode.DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT: PipelexErrorEntry(
+        title="A value of the run repeats its shared parts more than this runtime writes out",
+        domain="method",
+        retry="no",
+        status=422,
+        detail="Written out, {slot} would repeat more than {limit} {unit} of the parts it shares, the most this runtime writes out.",
+        actor_step="change_method",
+        actor_step_detail=(
+            "Change the method so that {slot} copies a shared value into fewer places, such as fewer fields reading one input with `from`, or "
+            "fewer steps each doubling the last one's value, then run it again."
+        ),
+        other_step="contact_owner",
+        other_step_detail="Ask the method's owner to change the method so that {slot} copies a shared value into fewer places.",
     ),
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: PipelexErrorEntry(
         title="The token's claims cannot be used",

@@ -26,6 +26,7 @@ from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.pipes.variable_multiplicity import PresenceMarker
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.repeated_values import ensure_repeats_within_limits
 from pipelex.core.stuffs.stored_value_content import StoredValueContent
 from pipelex.core.stuffs.stuff import Stuff
 from pipelex.core.stuffs.stuff_content import StuffContent
@@ -1008,6 +1009,12 @@ class PipeAbstract(ABC, BaseModel):
                 await self.validate_after_run(
                     job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
                 )
+                # A pipe's output may hold one part in several places, such as two fields composed from one input: written out,
+                # as a step of the run's graph, a prompt or the run's results, it is repeated wherever it is reached. Refused
+                # here, before anything writes it, once that would pass this runtime's limits.
+                produced = pipe_output.working_memory.get_optional_main_stuff()
+                if produced is not None:
+                    ensure_repeats_within_limits(value=produced.content, slot=f"the output of the pipe '{self.code}'")
         except Exception as exc:
             # Broad catch is intentional: graph tracing must record EVERY failure mode,
             # including unexpected ones — an untraced failure is an observability hole.

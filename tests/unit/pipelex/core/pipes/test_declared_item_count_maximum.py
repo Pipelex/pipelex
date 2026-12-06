@@ -107,6 +107,8 @@ class TestDeclaredItemCountMaximum:
                 max_expected_shape_fields=10,
                 max_file_input_walk_visits=10,
                 max_nested_image_paths=10,
+                max_repeated_values=10,
+                max_repeated_characters=10,
             ).max_declared_item_count
             == 1000
         )
@@ -119,6 +121,8 @@ class TestDeclaredItemCountMaximum:
                 max_expected_shape_fields=10,
                 max_file_input_walk_visits=10,
                 max_nested_image_paths=10,
+                max_repeated_values=10,
+                max_repeated_characters=10,
             )
 
     @pytest.mark.parametrize(

@@ -179,6 +179,9 @@ class PipeRun(PipeRunProtocol):
                 # output stays in-process, so stamping at every `PipeOutput(...)` site
                 # would be noise on ~17 constructors to serve one of them.
                 pipe_output.set_job_metadata(job_metadata=pipe_job.job_metadata)
+                # The run's values are held to the repetition limits together before the run counts as completed, so
+                # no webhook is told it completed while writing its output out would be refused.
+                pipe_output.working_memory.ensure_contents_repeats_within_limits()
                 # The run's own output takes its result line, once, here where the run ends with a value.
                 pipe_output.result_line = await result_line_of_run(
                     result_line=pipe_job.pipe.result_line, pipe_output=pipe_output, pipe_code=pipe_job.pipe.code
