@@ -630,6 +630,16 @@ max_nested_image_paths = 1000
 # run that would build more is refused. A distributed dry run counts each worker activity against a budget of its own. A
 # request cannot change it.
 max_dry_run_mock_text_characters = 20000000
+# The most time, in seconds, the searches of the patterns a method's contract facts state may take together in its
+# examples and defaults while one method load judges them, each search still stopped at 0.1 s: a pattern that backtracks
+# on many examples would otherwise hold the load's thread for as long as it has examples. A load past it refuses the
+# pattern it was searching as malformed. A request cannot change it.
+max_method_load_pattern_search_seconds = 5.0
+# The most time, in seconds, the searches of the patterns a method's contract facts state may take in one run's input
+# values in each of the two steps that check them, each search still stopped at 0.1 s and the values of one input at 1 s:
+# the shaping of its structured inputs' fields has this budget, and the check of every slot's values at its entry pipe's
+# input gate has it again. A value searched past it is refused as not checked. A request cannot change it.
+max_run_input_pattern_search_seconds = 5.0
 # How many fields an example of a concept's shape renders before it stops expanding nested concepts: the example a
 # refused input's message quotes, an inputs template, and an output's JSON or Python rendering. Past it, a nested
 # concept is named, ClassName(...), rather than expanded: a concept whose fields each hold the next concept describes an

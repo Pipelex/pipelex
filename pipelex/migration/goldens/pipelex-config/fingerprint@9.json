@@ -641,6 +641,15 @@
         "ge": 1
       }
     },
+    "interpreter.method_limits.max_method_load_pattern_search_seconds": {
+      "value_type": "float",
+      "required": true,
+      "default": 5.0,
+      "open_node": false,
+      "constraints": {
+        "gt": 0
+      }
+    },
     "interpreter.method_limits.max_nested_image_paths": {
       "value_type": "int",
       "required": true,
@@ -666,6 +675,15 @@
       "open_node": false,
       "constraints": {
         "ge": 0
+      }
+    },
+    "interpreter.method_limits.max_run_input_pattern_search_seconds": {
+      "value_type": "float",
+      "required": true,
+      "default": 5.0,
+      "open_node": false,
+      "constraints": {
+        "gt": 0
       }
     },
     "interpreter.method_tree_limits": {

@@ -157,6 +157,16 @@ class MethodLimitsConfig(ConfigModel):
     their length. A distributed dry run counts each of its worker activities against a budget of its own. A request
     cannot change it.
 
+    `max_method_load_pattern_search_seconds` is the most time the searches of authored `pattern` facts in the examples
+    and defaults of one method load may take together, each search still stopped at its own time limit: a load past it
+    refuses the pattern it was searching as malformed. A request cannot change it.
+
+    `max_run_input_pattern_search_seconds` is the most time the searches of authored `pattern` facts in one run's input
+    values may take in each of the two steps that check them, each search still stopped at its own time limit and the
+    values of one input at their shared limit: the shaping of its structured inputs' fields has this budget, and the
+    check of every slot's values at its entry pipe's input gate has it again. A value searched past it is refused as not
+    checked. A request cannot change it.
+
     `max_expected_shape_fields` is how many fields an example of a concept's shape renders before it stops expanding
     nested concepts: the example a refused input's message quotes, an inputs template and an output's JSON or Python
     rendering (`StuffSpec.render_stuff_spec`); a class it expands is written whole. Past it, a nested concept is named
@@ -184,6 +194,8 @@ class MethodLimitsConfig(ConfigModel):
     max_dry_run_mock_items: int = Field(ge=1)
     max_nested_image_paths: int = Field(ge=1)
     max_dry_run_mock_text_characters: int = Field(ge=1)
+    max_method_load_pattern_search_seconds: float = Field(gt=0)
+    max_run_input_pattern_search_seconds: float = Field(gt=0)
     max_expected_shape_fields: int = Field(ge=1)
     max_file_input_walk_visits: int = Field(ge=1)
     max_repeated_values: int = Field(ge=0)

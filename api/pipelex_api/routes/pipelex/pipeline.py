@@ -1015,7 +1015,12 @@ async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str) 
             submitted_files=submitted_files,
         )
         return
-    pipe_code = run_request.pipe_code or select_tree_entry(tree=request_method.tree, method_label=method_label).pipe_ref
+    pipe_code = run_request.pipe_code
+    if not pipe_code:
+        # Reading the entry pipe parses every bundle, so it runs as a method load: off the event loop, its pattern
+        # searches charged to one method load's budget.
+        entry = await run_method_load(select_tree_entry, tree=request_method.tree, method_label=method_label)
+        pipe_code = entry.pipe_ref
     async with written_method_async(request_method=request_method) as written:
         yield _ResolvedRunSource(
             mthds_contents=None,

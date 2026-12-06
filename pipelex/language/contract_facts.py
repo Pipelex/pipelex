@@ -29,7 +29,9 @@ import re
 import sys
 import threading
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, time
 from enum import StrEnum
 from time import monotonic
@@ -377,26 +379,97 @@ PATTERN_INPUT_SEARCH_BUDGET_SECONDS = 1.0
 once per item. A value searched once the budget is spent counts as not checked, and is refused.
 """
 
+_DECIDED_SEARCHES_KEPT = 10_000
+"""How many decided searches one budget keeps, so the same text searched again for the same pattern is answered at once."""
+
 
 class PatternSearchBudget:
-    """One time budget that the pattern searches of several values share, such as the items of one input (spec: the input
-    gate, `PipeAbstract.ensure_inputs_honour_their_contracts`).
+    """The time the pattern searches of several values may take together, such as the values of one input, the inputs of
+    one run or the examples and defaults of one method load.
+
+    A budget counts the time its searches take, never the time between them, so the work a load or a run does between two
+    searches, such as reading a stored value, spends none of it. Each search is still stopped at
+    `PATTERN_SEARCH_TIMEOUT_SECONDS` and at what is left of every budget it is charged to, and a value searched once one
+    of them is spent counts as not checked. A budget also keeps the outcome of the searches it decided, up to
+    `_DECIDED_SEARCHES_KEPT` of them, so a text searched again for the same pattern, such as an example a load judges both
+    when it parses a structure and when it builds its concept, or a value repeated in a list, costs nothing more.
+
+    Its charges are atomic across threads, since a load's or a run's worker threads may search under the same budget.
+
+    Attributes:
+        seconds: The time the searches may take together.
+        holder: What shares the budget, as a refusal names it, such as "the values of one input".
     """
 
-    def __init__(self, *, seconds: float) -> None:
-        self._deadline = monotonic() + seconds
+    def __init__(self, *, seconds: float, holder: str) -> None:
+        self.seconds = seconds
+        self.holder = holder
+        self._spent = 0.0
+        self._decided: dict[tuple[str, str], bool] = {}
+        self._lock = threading.Lock()
 
     @classmethod
     def for_input(cls) -> "PatternSearchBudget":
         """The budget the values of one input share, `PATTERN_INPUT_SEARCH_BUDGET_SECONDS`."""
-        return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS)
+        return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one input")
 
-    def search_timeout(self) -> float | None:
-        """How long the next search may take, never past `PATTERN_SEARCH_TIMEOUT_SECONDS`, or `None` once the budget is spent."""
-        remaining = self._deadline - monotonic()
-        if remaining <= 0:
-            return None
-        return min(remaining, PATTERN_SEARCH_TIMEOUT_SECONDS)
+    @property
+    def remaining(self) -> float:
+        """The search time left, at most 0 once the budget is spent."""
+        with self._lock:
+            return self.seconds - self._spent
+
+    @property
+    def is_spent(self) -> bool:
+        """Whether no search time is left."""
+        return self.remaining <= 0
+
+    def charge(self, *, seconds: float) -> None:
+        """Count `seconds` of searching against the budget."""
+        with self._lock:
+            self._spent += seconds
+
+    def decided(self, *, pattern: str, text: str) -> bool | None:
+        """Whether a search of `text` for `pattern` this budget already decided matched, or `None` when it decided none."""
+        with self._lock:
+            return self._decided.get((pattern, text))
+
+    def remember(self, *, pattern: str, text: str, matches: bool) -> None:
+        """Keep a decided search, while the budget keeps fewer than `_DECIDED_SEARCHES_KEPT`."""
+        with self._lock:
+            if len(self._decided) < _DECIDED_SEARCHES_KEPT:
+                self._decided[pattern, text] = matches
+
+
+_scoped_pattern_search_budgets: ContextVar[tuple[PatternSearchBudget, ...]] = ContextVar("scoped_pattern_search_budgets", default=())
+
+
+@contextmanager
+def charging_pattern_searches_to(*, budget: PatternSearchBudget) -> Generator[PatternSearchBudget, None, None]:
+    """Charge every pattern search made inside the block to `budget`, besides the budgets of the blocks around it.
+
+    A search made inside is stopped at what is left of each budget it is charged to, so a block opened inside another
+    never lets its searches take more than the outer block has left. The budgets live in the context: a worker thread
+    started with a copy of the block's context, such as a method load's, charges the same budget.
+    """
+    token = _scoped_pattern_search_budgets.set((*_scoped_pattern_search_budgets.get(), budget))
+    try:
+        yield budget
+    finally:
+        _scoped_pattern_search_budgets.reset(token)
+
+
+def _budgets_in_effect(*, budget: PatternSearchBudget | None) -> tuple[PatternSearchBudget, ...]:
+    scoped = _scoped_pattern_search_budgets.get()
+    return (*scoped, budget) if budget is not None else scoped
+
+
+def spent_pattern_search_budget(*, budget: PatternSearchBudget | None = None) -> PatternSearchBudget | None:
+    """The first spent budget a search would be charged to, `budget` and those of the blocks around it, or `None`."""
+    for candidate in _budgets_in_effect(budget=budget):
+        if candidate.is_spent:
+            return candidate
+    return None
 
 
 _SHOWN_TEXT_MAX_CHARACTERS = 60
@@ -733,17 +806,48 @@ def _compiled_pattern(*, pattern: str) -> "regex.Pattern[str]":
 
 def search_pattern(*, text: str, pattern: str, budget: PatternSearchBudget | None = None) -> bool | None:
     """Whether a text matches a compiling pattern anywhere, as JSON Schema's `pattern` does (an anchored pattern matches the
-    whole text), or `None` when the search passed `PATTERN_SEARCH_TIMEOUT_SECONDS`, or what is left of a shared `budget`,
-    and was stopped undecided, or the budget was already spent.
+    whole text), or `None` when the search was stopped undecided.
+
+    The search is charged to `budget` and to every budget of the blocks it runs in (`charging_pattern_searches_to`), and
+    stopped at `PATTERN_SEARCH_TIMEOUT_SECONDS` or at what is left of any of them, whichever comes first; it is not made
+    at all once one of them is spent. A search one of them already decided is answered without searching again.
     """
-    timeout = budget.search_timeout() if budget is not None else PATTERN_SEARCH_TIMEOUT_SECONDS
-    if timeout is None:
-        return None
+    budgets = _budgets_in_effect(budget=budget)
+    for charged in budgets:
+        decided = charged.decided(pattern=pattern, text=text)
+        if decided is not None:
+            return decided
+    timeout = PATTERN_SEARCH_TIMEOUT_SECONDS
+    for charged in budgets:
+        remaining = charged.remaining
+        if remaining <= 0:
+            return None
+        timeout = min(timeout, remaining)
+    compiled = _compiled_pattern(pattern=pattern)
+    started = monotonic()
+    matches: bool | None = None
     try:
-        # The stubs type `timeout` with a `_typeshed` alias newer than the one pyright bundles, which it reads as unknown.
-        return _compiled_pattern(pattern=pattern).search(text, timeout=timeout) is not None  # pyright: ignore[reportUnknownMemberType]
-    except TimeoutError:
-        return None
+        # The engine's timeout counts the whole process's processor time, so work in other threads can stop a search
+        # before its own time has passed. A search stopped early is made again for the time left, so a value is refused
+        # only once its search has had the time its limit gives, and a budget that capped the search is then spent.
+        time_left = timeout
+        while True:
+            try:
+                # The stubs type `timeout` with a `_typeshed` alias newer than the one pyright bundles, read as unknown.
+                matches = compiled.search(text, timeout=time_left) is not None  # pyright: ignore[reportUnknownMemberType]
+                break
+            except TimeoutError:
+                time_left = timeout - (monotonic() - started)
+                if time_left <= 0:
+                    break
+    finally:
+        elapsed = monotonic() - started
+        for charged in budgets:
+            charged.charge(seconds=elapsed)
+    if matches is not None:
+        for charged in budgets:
+            charged.remember(pattern=pattern, text=text, matches=matches)
+    return matches
 
 
 def pattern_search_overruns(*, value: Any, facts: Mapping[str, Any]) -> bool:
@@ -958,53 +1062,83 @@ def value_type_message(*, value: Any, site_type: FactSiteType) -> str | None:
     return f"{shown_value(value=value)} is not a value of a {str(site_type).replace('_', ' ')} site"
 
 
-def constraint_break_message(*, value: Any, facts: Mapping[str, Any], pattern_budget: PatternSearchBudget | None = None) -> str | None:
-    """The first constraint of a site a value of the site's type breaks, as a sentence, or `None` when it breaks none.
+class _ConstraintBreak(NamedTuple):
+    """The first constraint of a site a value breaks: its key, the sentence naming the break, and whether the value broke
+    its `pattern` only because the search was stopped undecided.
+    """
 
-    The value is quoted cut short (`shown_value`). A text whose search for the site's `pattern` passes the time limit, or
-    the `pattern_budget` it shares with other values, breaks it: a value the runtime could not check is refused, never let
-    through.
+    key: str
+    message: str
+    is_unchecked: bool = False
+
+
+def _constraint_break(*, value: Any, facts: Mapping[str, Any], pattern_budget: PatternSearchBudget | None) -> _ConstraintBreak | None:
+    """The first constraint of a site a value breaks, in the standard's order, or `None` when it breaks none.
+
+    Each check reads its own key alone, so the first break found is also the first constraint the value breaks on its
+    own, the one a refusal names. The `pattern` is searched once.
     """
     shown = shown_value(value=value)
     if is_plain_number(value=value):
         minimum = facts.get(ContractFactKey.MINIMUM)
         if minimum is not None and value < minimum:
-            return f"{shown} is below the minimum {minimum!r}"
+            return _ConstraintBreak(ContractFactKey.MINIMUM, f"{shown} is below the minimum {minimum!r}")
         maximum = facts.get(ContractFactKey.MAXIMUM)
         if maximum is not None and value > maximum:
-            return f"{shown} is above the maximum {maximum!r}"
+            return _ConstraintBreak(ContractFactKey.MAXIMUM, f"{shown} is above the maximum {maximum!r}")
         exclusive_minimum = facts.get(ContractFactKey.EXCLUSIVE_MINIMUM)
         if exclusive_minimum is not None and value <= exclusive_minimum:
-            return f"{shown} is not above the exclusive minimum {exclusive_minimum!r}"
+            return _ConstraintBreak(ContractFactKey.EXCLUSIVE_MINIMUM, f"{shown} is not above the exclusive minimum {exclusive_minimum!r}")
         exclusive_maximum = facts.get(ContractFactKey.EXCLUSIVE_MAXIMUM)
         if exclusive_maximum is not None and value >= exclusive_maximum:
-            return f"{shown} is not below the exclusive maximum {exclusive_maximum!r}"
+            return _ConstraintBreak(ContractFactKey.EXCLUSIVE_MAXIMUM, f"{shown} is not below the exclusive maximum {exclusive_maximum!r}")
     if isinstance(value, str):
         min_length = facts.get(ContractFactKey.MIN_LENGTH)
         if min_length is not None and len(value) < min_length:
-            return f"{shown} holds fewer than {min_length} characters"
+            return _ConstraintBreak(ContractFactKey.MIN_LENGTH, f"{shown} holds fewer than {min_length} characters")
         max_length = facts.get(ContractFactKey.MAX_LENGTH)
         if max_length is not None and len(value) > max_length:
-            return f"{shown} holds more than {max_length} characters"
+            return _ConstraintBreak(ContractFactKey.MAX_LENGTH, f"{shown} holds more than {max_length} characters")
         pattern = facts.get(ContractFactKey.PATTERN)
         if isinstance(pattern, str) and pattern_compile_error(pattern=pattern) is None:
             matches = search_pattern(text=value, pattern=pattern, budget=pattern_budget)
             if matches is None:
-                budget_words = f", or the {PATTERN_INPUT_SEARCH_BUDGET_SECONDS} s the values of one input share" if pattern_budget is not None else ""
-                return (
-                    f"{shown} could not be checked against the pattern {pattern!r}: the search passed its time limit of "
-                    f"{PATTERN_SEARCH_TIMEOUT_SECONDS} s{budget_words}, as a pattern that backtracks catastrophically does"
+                return _ConstraintBreak(
+                    ContractFactKey.PATTERN,
+                    f"{shown} could not be checked against the pattern {pattern!r}: {_unchecked_search_words(budget=pattern_budget)}",
+                    is_unchecked=True,
                 )
             if not matches:
-                return f"{shown} does not match the pattern {pattern!r}"
+                return _ConstraintBreak(ContractFactKey.PATTERN, f"{shown} does not match the pattern {pattern!r}")
         text_format = facts.get(ContractFactKey.FORMAT)
         if (
             isinstance(text_format, str)
             and text_format in set(ValueFormat)
             and not text_matches_format(text=value, text_format=ValueFormat(text_format))
         ):
-            return f"{shown} is not well-formed as {text_format}"
+            return _ConstraintBreak(ContractFactKey.FORMAT, f"{shown} is not well-formed as {text_format}")
     return None
+
+
+def _unchecked_search_words(*, budget: PatternSearchBudget | None) -> str:
+    """Why a search was stopped undecided: a budget it was charged to is spent, or the search passed the per-value limit."""
+    spent = spent_pattern_search_budget(budget=budget)
+    if spent is not None:
+        return (
+            f"the {spent.seconds:g} s of pattern searching {spent.holder} share were spent, as a pattern that backtracks catastrophically spends them"
+        )
+    return f"the search passed its time limit of {PATTERN_SEARCH_TIMEOUT_SECONDS} s, as a pattern that backtracks catastrophically does"
+
+
+def constraint_break_message(*, value: Any, facts: Mapping[str, Any], pattern_budget: PatternSearchBudget | None = None) -> str | None:
+    """The first constraint of a site a value of the site's type breaks, as a sentence, or `None` when it breaks none.
+
+    The value is quoted cut short (`shown_value`). A text whose search for the site's `pattern` passes the time limit, or
+    what is left of the `pattern_budget` it shares with other values or of a budget of the block it runs in
+    (`charging_pattern_searches_to`), breaks it: a value the runtime could not check is refused, never let through.
+    """
+    found = _constraint_break(value=value, facts=facts, pattern_budget=pattern_budget)
+    return found.message if found is not None else None
 
 
 def value_findings(*, facts: Mapping[str, Any], site_type: FactSiteType, default_value: Any = None) -> list[ContractFactFinding]:
@@ -1012,53 +1146,66 @@ def value_findings(*, facts: Mapping[str, Any], site_type: FactSiteType, default
 
     Judged once the site's type is known: an example must be a value of the site's type that satisfies every constraint the
     site declares, and so must a default. (`examples` beside `choices` never reaches here: an enumeration field holds no value
-    class, and a slot's options refuse it as `inapplicable`.)
+    class, and a slot's options refuse it as `inapplicable`.) Each value is searched once for the site's `pattern`, charged
+    to the budgets of the block the judgment runs in, such as the one a method load shares (`charging_pattern_searches_to`).
     """
     findings: list[ContractFactFinding] = []
     examples = facts.get(ContractFactKey.EXAMPLES)
     if isinstance(examples, list):
         for example in cast("list[Any]", examples):
-            if pattern_search_overruns(value=example, facts=facts):
-                findings.append(_overrunning_pattern_finding(value_name="an example"))
-                break
-            example_message = value_type_message(value=example, site_type=site_type) or constraint_break_message(value=example, facts=facts)
-            if example_message is not None:
+            type_message = value_type_message(value=example, site_type=site_type)
+            if type_message is not None:
                 findings.append(
-                    ContractFactFinding(ContractFactKey.EXAMPLES, ContractFactReason.VALUE_BREAKS_CONTRACT, f"the example {example_message}")
+                    ContractFactFinding(ContractFactKey.EXAMPLES, ContractFactReason.VALUE_BREAKS_CONTRACT, f"the example {type_message}")
                 )
                 break
-    if default_value is not None and pattern_search_overruns(value=default_value, facts=facts):
-        findings.append(_overrunning_pattern_finding(value_name="the default_value"))
-    elif default_value is not None:
-        default_message = constraint_break_message(value=default_value, facts=facts)
-        if default_message is not None:
-            broken_key = broken_constraint_key(value=default_value, facts=facts)
-            findings.append(ContractFactFinding(broken_key, ContractFactReason.VALUE_BREAKS_CONTRACT, f"the default_value {default_message}"))
+            found = _constraint_break(value=example, facts=facts, pattern_budget=None)
+            if found is None:
+                continue
+            if found.is_unchecked:
+                findings.append(_overrunning_pattern_finding(value_name="an example"))
+            else:
+                findings.append(
+                    ContractFactFinding(ContractFactKey.EXAMPLES, ContractFactReason.VALUE_BREAKS_CONTRACT, f"the example {found.message}")
+                )
+            break
+    if default_value is not None:
+        found = _constraint_break(value=default_value, facts=facts, pattern_budget=None)
+        if found is not None and found.is_unchecked:
+            findings.append(_overrunning_pattern_finding(value_name="the default_value"))
+        elif found is not None:
+            findings.append(ContractFactFinding(found.key, ContractFactReason.VALUE_BREAKS_CONTRACT, f"the default_value {found.message}"))
     return findings
 
 
 def _overrunning_pattern_finding(*, value_name: str) -> ContractFactFinding:
-    """The refusal of a `pattern` whose search in the site's own example or default passes the time limit: the pattern
-    backtracks catastrophically, and it would hold every run whose input it checks.
+    """The refusal of a `pattern` that could not be searched in the site's own example or default: it backtracks
+    catastrophically, and it would hold every run whose input it checks, or the searches of the block it was judged in,
+    such as a method load's, were spent on it.
     """
-    return ContractFactFinding(
-        ContractFactKey.PATTERN,
-        ContractFactReason.MALFORMED,
-        f"'pattern' could not be searched in {value_name} within {PATTERN_SEARCH_TIMEOUT_SECONDS} s: it backtracks catastrophically "
-        "(a quantified group whose branches overlap, such as '(a|aa)+'); rewrite it so each character can match one way",
-    )
+    spent = spent_pattern_search_budget()
+    if spent is not None:
+        reason = (
+            f"'pattern' could not be searched in {value_name}: the {spent.seconds:g} s of pattern searching {spent.holder} "
+            "share were spent, as a pattern that backtracks catastrophically (a quantified group whose branches overlap, such "
+            "as '(a|aa)+') spends them over many values"
+        )
+    else:
+        reason = (
+            f"'pattern' could not be searched in {value_name} within {PATTERN_SEARCH_TIMEOUT_SECONDS} s: it backtracks "
+            "catastrophically (a quantified group whose branches overlap, such as '(a|aa)+')"
+        )
+    return ContractFactFinding(ContractFactKey.PATTERN, ContractFactReason.MALFORMED, f"{reason}; rewrite it so each character can match one way")
 
 
 def broken_constraint_key(*, value: Any, facts: Mapping[str, Any]) -> str:
     """The first constraint of a site, in the standard's order, that a value breaks on its own: the fact a refusal names.
 
     Each constraint is judged alone, so `{minimum: 0, maximum: 10}` refusing 20 names `maximum`, not the first key declared.
-    `default_value` stands in when no single constraint is broken alone, which `constraint_break_message` never lets happen.
+    `default_value` stands in when no constraint is broken.
     """
-    for key in CONTRACT_FACT_KEY_NAMES:
-        if key in facts and ContractFactKey(key).is_constraint and constraint_break_message(value=value, facts={key: facts[key]}) is not None:
-            return key
-    return "default_value"
+    found = _constraint_break(value=value, facts=facts, pattern_budget=None)
+    return found.key if found is not None else "default_value"
 
 
 def authored_facts(*, values: Mapping[str, Any]) -> dict[str, Any]:

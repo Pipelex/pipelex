@@ -41,6 +41,7 @@ from pipelex.core.method_trees.tree_bundle import TreeBundle, TreeBundleRef
 from pipelex.core.method_trees.tree_python import TREE_PYTHON_HOLD, sharing_module_name_checks
 from pipelex.core.pipes.declared_item_count import get_max_declared_item_count
 from pipelex.core.pipes.exceptions import PipeLoadRefusalError, PipeOperatorModelChoiceError, PipeValidationError
+from pipelex.core.pipes.pattern_search_budgets import method_load_pattern_searches
 from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.validation import report_validation_error
@@ -757,7 +758,8 @@ class LibraryManager(LibraryManagerAbstract):
         # Bind the target library as current for the whole load: class registration and the
         # blueprint loads beneath resolve through the ambient current library, so a load into
         # a non-current library must not read the caller's binding.
-        with scoped_current_library(library_id=library_id), listing.loading():
+        # The pattern searches of the load's examples and defaults share one budget, within the one of a block around it.
+        with scoped_current_library(library_id=library_id), listing.loading(), method_load_pattern_searches():
             if not library_dirs:
                 library_dirs = []
 
@@ -933,15 +935,16 @@ class LibraryManager(LibraryManagerAbstract):
                 held_tree = LOCAL_METHOD_FILES.held_tree(tree_digest=tree_digest)
                 if held_tree is not None:
                     held_trees[tree_digest] = held_tree
-        return self._load_crate(
-            library_id=library_id,
-            crate=crate,
-            is_crate_prevalidated=is_crate_prevalidated,
-            refuses_unresolved_structures=False,
-            shares_built_classes=True,
-            live_trees=held_trees,
-            written_pipe_trees=written_pipe_trees or {},
-        )
+        with method_load_pattern_searches():
+            return self._load_crate(
+                library_id=library_id,
+                crate=crate,
+                is_crate_prevalidated=is_crate_prevalidated,
+                refuses_unresolved_structures=False,
+                shares_built_classes=True,
+                live_trees=held_trees,
+                written_pipe_trees=written_pipe_trees or {},
+            )
 
     def _load_crate(
         self,
@@ -1196,7 +1199,7 @@ class LibraryManager(LibraryManagerAbstract):
         # (concept resolution, class-registry access) resolve through the ambient current
         # library, so a load into a non-current library must not read the caller's binding.
         listing = tree_listing if tree_listing is not None else MethodTreeListing()
-        with scoped_current_library(library_id=library_id), sharing_module_name_checks(), listing.loading():
+        with scoped_current_library(library_id=library_id), sharing_module_name_checks(), listing.loading(), method_load_pattern_searches():
             # A bundle read from a file on this host that no loader placed in a method tree, such as a bundle file a CLI
             # names alone, is read as a member of its own file's tree, taken from the run's listing: the steps of every
             # bundle read from this host's disk read only the files of their tree. A tree a caller placed a bundle in

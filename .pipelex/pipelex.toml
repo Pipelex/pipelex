@@ -329,6 +329,11 @@ max_nested_image_paths = 1000
 # The most characters one in-process dry run or one validation builds of the mock texts filled to a field's
 # constraints, such as a min_length.
 max_dry_run_mock_text_characters = 20000000
+# The most seconds the pattern searches in one method load's examples and defaults take together.
+max_method_load_pattern_search_seconds = 5.0
+# The most seconds the pattern searches in one run's input values take while they are shaped, and again, as a budget of
+# its own, at the entry pipe's input gate.
+max_run_input_pattern_search_seconds = 5.0
 # How many fields an example of a concept's shape renders before it stops expanding nested concepts: the example a
 # refused input's message quotes, an inputs template, an output's rendering. Past it, a nested concept is named.
 max_expected_shape_fields = 1000

@@ -23,6 +23,7 @@ from pipelex.core.pipes.exceptions import PipeValidationError
 from pipelex.core.pipes.inputs.exceptions import OptionalValueAbsentError, PipeRunInputsError
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs, NamedStuffSpec
 from pipelex.core.pipes.pipe_output import PipeOutput
+from pipelex.core.pipes.run_input_threads import run_input_work
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.pipes.variable_multiplicity import PresenceMarker
 from pipelex.core.stuffs.list_content import ListContent
@@ -33,7 +34,7 @@ from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.graph.graph_tracer_manager import GraphTracerManager, IOSpec, NodeKind
 from pipelex.graph.node_problem import make_node_problem
 from pipelex.graph.stuff_io_spec import make_stuff_io_spec
-from pipelex.language.contract_facts import PatternSearchBudget
+from pipelex.language.contract_facts import PATTERN_INPUT_SEARCH_BUDGET_SECONDS, PatternSearchBudget, charging_pattern_searches_to
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.pipe_machinery.memory_writes import MemoryWrite
 from pipelex.pipe_machinery.pipe_blueprint import PipeCategory, PipeType, valid_pipe_type_tags
@@ -724,13 +725,25 @@ class PipeAbstract(ABC, BaseModel):
         if not roots:
             return
         await self._load_stored_input_values(roots=roots, job_metadata=job_metadata, pipe_run_params=pipe_run_params)
+        # Off the event loop, with the pattern searches of every slot charged to one budget for the run's inputs, so
+        # neither more values nor more slots let the check take longer than it.
+        with charging_pattern_searches_to(budget=self._run_input_pattern_search_budget()):
+            await run_input_work(self._check_input_contracts, roots=roots, constrained_specs=constrained_specs, run_mode=pipe_run_params.run_mode)
+
+    def _check_input_contracts(self, *, roots: dict[str, Any], constrained_specs: dict[str, StuffSpec], run_mode: PipeRunMode) -> None:
+        """Refuse the first input value that breaks its slot's contract facts or options, as `input.invalid`.
+
+        Blocking work, run in the run-input pool by `ensure_inputs_honour_their_contracts`, whose context carries the budget
+        of the run's inputs.
+        """
         for variable_name, root_content in roots.items():
             stuff_spec = constrained_specs[variable_name]
             contents: list[Any] = (
                 list(cast("ListContent[StuffContent]", root_content).items) if isinstance(root_content, ListContent) else [root_content]
             )
             # The values of one input share one search budget, so a long list of values that each fall just under the
-            # per-value limit cannot spend it once per item; the first value checked past it is refused.
+            # per-value limit cannot spend it once per item; the first value checked past it is refused. The run's
+            # budget, opened around this check, bounds the slots together.
             pattern_budget = PatternSearchBudget.for_input()
             for content in contents:
                 message: str | None
@@ -746,13 +759,23 @@ class PipeAbstract(ABC, BaseModel):
                 raise (
                     PipeRunInputsError(
                         message=msg,
-                        run_mode=pipe_run_params.run_mode,
+                        run_mode=run_mode,
                         pipe_code=self.code,
                         variable_name=variable_name,
                     )
                     .with_error_code(CoreCode.INPUT_INVALID)
                     .with_params(input=variable_name, field=carried_field_name(value=content))
                 )
+
+    def _run_input_pattern_search_budget(self) -> PatternSearchBudget:
+        """The budget the pattern searches of every slot share at the input gate, the run's inputs' budget.
+
+        Implemented once, by `pipelex.pipe_machinery.pipe_reading_stored_inputs.PipeReadingStoredInputs`, which reads the
+        deployment's `max_run_input_pattern_search_seconds`: the configuration cannot be imported here, for the cycle
+        `_load_stored_input_values` describes. This body gives the slots together what one input may take,
+        `PATTERN_INPUT_SEARCH_BUDGET_SECONDS`, so a pipe class that does not derive from that base is bounded more tightly.
+        """
+        return PatternSearchBudget(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="one run's inputs")
 
     async def _load_stored_input_values(self, *, roots: dict[str, Any], job_metadata: JobMetadata, pipe_run_params: PipeRunParams) -> None:
         """Load the stored values under the given input contents through the content generator's leaf, for the input gate.

@@ -2900,6 +2900,10 @@ rationale = "Type-directed accessor: the target item type; single operand."
 param = "item_type"
 rationale = "Type-directed accessor: the target item type; single operand."
 
+["pipelex/core/pipes/run_input_threads.py::run_input_work"]
+param = "func"
+rationale = "Verb-object: runs the given input-shaping or input-checking callable in the run-input pool, forwarding its own arguments as asyncio.to_thread does; positional-only, so no keyword of the callable is shadowed."
+
 ["pipelex/core/pipes/variable_multiplicity.py::format_concept_with_multiplicity"]
 param = "concept_code_or_string"
 rationale = "Transforms the concept string; multiplicity stays keyword."

@@ -35,6 +35,8 @@ from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.method_trees.file_references import BundleFileOrigin
 from pipelex.core.pipes.dry_run_mock_threads import run_dry_run_mock_build
+from pipelex.core.pipes.pattern_search_budgets import run_input_pattern_searches
+from pipelex.core.pipes.run_input_threads import run_input_work
 from pipelex.interpreter_hub import (
     clear_current_library,
     get_concept_library,
@@ -489,14 +491,18 @@ async def prepare_pipe_job(
             # signature (Smart Inputs). `pipe.inputs` is the method-boundary contract — the same
             # source the Optionals pass reads below — not the aggregated `needed_inputs()`. Through
             # the kernel op so the interpreter and a programmatic caller shape inputs identically.
-            working_memory = shape_inputs(
-                inputs=inputs,
-                concept_provider=get_concept_library(),
-                input_specs=pipe.inputs,
-                search_scope=search_scope,
-                inputs_base_dir=inputs_base_dir,
-                read_scope=read_scope,
-            )
+            # Off the event loop, with the pattern searches of the structured inputs' fields charged to one budget for
+            # the run's inputs: the caller's values decide how long they take.
+            with run_input_pattern_searches():
+                working_memory = await run_input_work(
+                    shape_inputs,
+                    inputs=inputs,
+                    concept_provider=get_concept_library(),
+                    input_specs=pipe.inputs,
+                    search_scope=search_scope,
+                    inputs_base_dir=inputs_base_dir,
+                    read_scope=read_scope,
+                )
 
     # If mock inputs is enabled, generate mock data for missing required inputs.
     if execution_config.is_mock_inputs:
