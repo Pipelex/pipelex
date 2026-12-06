@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 from fastapi import APIRouter, FastAPI
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from pytest_mock import MockerFixture
 
@@ -167,7 +168,9 @@ class TestToolsRoutes:
     def test_the_body_bound_fits_a_file_at_the_limit_written_with_every_byte_escaped(self):
         body = json.dumps({"content": "\x00" * MAX_MTHDS_FILE_BYTES, "source": "method.mthds"}).encode()
 
-        assert tools.MthdsToolRoute.max_body_bytes == MAX_MTHDS_TOOL_BODY_BYTES
+        tool_routes = [route for route in api_router.routes if isinstance(route, APIRoute) and route.path in {"/lint", "/format"}]
+        assert {route.path for route in tool_routes} == {"/lint", "/format"}
+        assert all(getattr(route, "max_body_bytes", None) == MAX_MTHDS_TOOL_BODY_BYTES for route in tool_routes)
         assert len(body) <= MAX_MTHDS_TOOL_BODY_BYTES
 
     @pytest.mark.parametrize("is_chunked", [False, True])
