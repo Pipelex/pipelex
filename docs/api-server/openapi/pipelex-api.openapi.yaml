@@ -1694,6 +1694,13 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDocument'
+        '503':
+          description: '`runtime.unavailable` — every MTHDS tool thread of this process is busy and as many calls as `MAX_WAITING_MTHDS_TOOL_CALLS`
+            already wait for one. Send the request again after a while.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
   /v1/format:
     post:
       tags:
@@ -1708,7 +1715,15 @@ paths:
 
         naming `options`. A formatted file past `MAX_FORMATTED_MTHDS_BYTES` is a 413
 
-        `request.too_large` naming `content`.'
+        `request.too_large` naming `content`: the formatter stops building it as soon as
+
+        it passes the limit, so its `size` is the least it would have reached, one byte
+
+        past the limit. Content with a syntax error comes back unchanged, which the
+
+        formatter does not hold to its budget, so its size is checked here, against
+
+        the same limit, and a refusal of it gives its exact size.'
       operationId: format_mthds_v1_format_post
       requestBody:
         content:
@@ -1759,6 +1774,13 @@ paths:
           description: 'A failure the caller cannot fix: the runner''s own configuration (`runtime.misconfigured`, such as
             a missing env var), a bad TOML override, a backend fault, or an unexpected error answered as `runtime.unexpected`.
             Report the `request_id`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
+        '503':
+          description: '`runtime.unavailable` — every MTHDS tool thread of this process is busy and as many calls as `MAX_WAITING_MTHDS_TOOL_CALLS`
+            already wait for one. Send the request again after a while.'
           content:
             application/problem+json:
               schema:
