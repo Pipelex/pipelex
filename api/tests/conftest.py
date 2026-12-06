@@ -2,6 +2,7 @@ import os
 from collections.abc import Generator
 
 import pytest
+from pipelex.methods.fetch_on_miss import forget_failed_fetches
 from pipelex.test_extras.usage_stats_isolation import turn_usage_stats_off_for_the_session, usage_stats_guarded
 
 # Set a placeholder for COMPLETION_CALLBACK_SECRET so tests that give /start a completion
@@ -27,3 +28,9 @@ def isolate_usage_stats() -> Generator[None, None, None]:
     """Keep the shared statistics state in a temporary home, and fail any attempt to send to a host that is not loopback."""
     with usage_stats_guarded(home=USAGE_STATS_TEST_HOME):
         yield
+
+
+@pytest.fixture(autouse=True)
+def forget_failed_fetches_between_tests() -> None:
+    """Start every test with no failed fetch remembered, so a test fetching a reference another test failed to fetch fetches it."""
+    forget_failed_fetches()
