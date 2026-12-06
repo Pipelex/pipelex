@@ -666,34 +666,12 @@ class PipeAbstract(ABC, BaseModel):
         if presence_scan.liftable:
             return presence_scan
 
-        # Validate external resources (URLs, file paths) referenced by input contents.
-        # Skipped in dry-run mode because inputs are mock-generated with fake URLs.
-        # Skipped on a run with a read scope too: the only thing this checks is that a local path
-        # exists, and such a run reads no local path at all, which the leaves refuse before any IO.
-        # Checking first would stat the host's disk on the method's say-so, and a missing path failing
-        # here while an existing one is refused later would tell the caller which files exist.
-        if not pipe_run_params.run_mode.is_dry and job_metadata.run_metadata.read_scope is None:
-            for named_stuff_spec in self.needed_inputs().named_stuff_specs:
-                variable_name = named_stuff_spec.variable_name
-                stuff = working_memory.get_optional_stuff(variable_name)
-                if stuff is not None:
-                    try:
-                        stuff.content.validate_resources()
-                    except ValueError as exc:
-                        # No parameter repeats the check's message, although the resource is the
-                        # caller's: it names the path as resolved on this host, which only the
-                        # operator's diagnostics may show, as `PipelineInputContentError`'s.
-                        msg = f"Input '{variable_name}' of pipe '{self.code}' references an invalid resource: {exc}"
-                        raise PipeRunInputsError(
-                            message=msg,
-                            run_mode=pipe_run_params.run_mode,
-                            pipe_code=self.code,
-                            variable_name=variable_name,
-                        ).with_error_code(CoreCode.INPUT_REFERENCE_NOT_FOUND) from exc
+        self._validate_input_resources(working_memory=working_memory, pipe_run_params=pipe_run_params, job_metadata=job_metadata)
 
         # The input gate's contract check: the caller's value of a slot declaring contract facts or options must satisfy
-        # them. Only at the run's entry pipe, whose inputs are the caller's, and never on a dry run's mock values.
-        if not pipe_run_params.run_mode.is_dry and len(pipe_run_params.pipe_stack) <= 1:
+        # them. Only at the run's entry pipe, whose inputs are the caller's, and never on a dry run's mock values. A run
+        # whose dispatcher already checked them (`check_entry_inputs_ahead`) does not check them again.
+        if not pipe_run_params.run_mode.is_dry and len(pipe_run_params.pipe_stack) <= 1 and not pipe_run_params.are_entry_inputs_checked:
             await self.ensure_inputs_honour_their_contracts(working_memory=working_memory, pipe_run_params=pipe_run_params, job_metadata=job_metadata)
 
         # Specific pipe validation function
@@ -701,6 +679,57 @@ class PipeAbstract(ABC, BaseModel):
             job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
         )
         return presence_scan
+
+    def _validate_input_resources(self, *, working_memory: WorkingMemory, pipe_run_params: PipeRunParams, job_metadata: JobMetadata) -> None:
+        """Refuse an input whose content references an external resource (a URL, a file path) that is not valid.
+
+        Skipped in dry-run mode because inputs are mock-generated with fake URLs. Skipped on a run with a read scope too:
+        the only thing this checks is that a local path exists, and such a run reads no local path at all, which the
+        leaves refuse before any IO. Checking first would stat the host's disk on the method's say-so, and a missing path
+        failing here while an existing one is refused later would tell the caller which files exist.
+        """
+        if pipe_run_params.run_mode.is_dry or job_metadata.run_metadata.read_scope is not None:
+            return
+        for named_stuff_spec in self.needed_inputs().named_stuff_specs:
+            variable_name = named_stuff_spec.variable_name
+            stuff = working_memory.get_optional_stuff(variable_name)
+            if stuff is not None:
+                try:
+                    stuff.content.validate_resources()
+                except ValueError as exc:
+                    # No parameter repeats the check's message, although the resource is the
+                    # caller's: it names the path as resolved on this host, which only the
+                    # operator's diagnostics may show, as `PipelineInputContentError`'s.
+                    msg = f"Input '{variable_name}' of pipe '{self.code}' references an invalid resource: {exc}"
+                    raise PipeRunInputsError(
+                        message=msg,
+                        run_mode=pipe_run_params.run_mode,
+                        pipe_code=self.code,
+                        variable_name=variable_name,
+                    ).with_error_code(CoreCode.INPUT_REFERENCE_NOT_FOUND) from exc
+
+    async def check_entry_inputs_ahead(self, *, working_memory: WorkingMemory, pipe_run_params: PipeRunParams, job_metadata: JobMetadata) -> bool:
+        """Check this entry pipe's input contracts before its run starts, and say whether they were checked.
+
+        For a dispatcher that runs the entry pipe in another process, such as a workflow engine's, where the check's
+        pattern-search budget, measured in wall time, should not be spent. It makes the checks `validate_before_run`
+        makes before its input gate, in the same order, then the gate's own contract check, so it refuses the same
+        input with the same error. It returns False, having checked nothing, when the run would not reach the gate:
+        a dry run, a pipe that is not the run's entry (its params' pipe stack is not empty yet), a signature pipe on a
+        live run, an input missing or recorded absent, so the run refuses or lifts the pipe as before. Once it returns
+        True, the caller marks the run's params (`PipeJob.check_entry_inputs_ahead`).
+
+        Returns:
+            Whether the input contracts were checked, and passed.
+        """
+        if pipe_run_params.run_mode.is_dry or pipe_run_params.pipe_stack or self.is_signature:
+            return False
+        presence_scan = self._scan_input_presence(working_memory=working_memory)
+        if presence_scan.missing_names or presence_scan.forced_absent or presence_scan.liftable:
+            return False
+        self._validate_input_resources(working_memory=working_memory, pipe_run_params=pipe_run_params, job_metadata=job_metadata)
+        await self.ensure_inputs_honour_their_contracts(working_memory=working_memory, pipe_run_params=pipe_run_params, job_metadata=job_metadata)
+        return True
 
     async def ensure_inputs_honour_their_contracts(
         self, *, working_memory: WorkingMemory, pipe_run_params: PipeRunParams, job_metadata: JobMetadata

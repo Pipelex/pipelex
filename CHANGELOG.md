@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A run's entry inputs can be checked before it is dispatched**: `PipeJob.check_entry_inputs_ahead()` checks the entry pipe's input contracts and options in the process that dispatches the run, refusing a value with the input gate's own `input.invalid`, and marks the job's params with the new `PipeRunParams.are_entry_inputs_checked`, so the entry pipe does not check them again in the process that runs it, such as a workflow engine's. A run nobody checked ahead checks its inputs at its entry pipe as before.
+
 ## [v0.127.1] - 2026-12-06
 
 ### Fixed
