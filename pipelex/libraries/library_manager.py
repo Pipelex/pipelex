@@ -24,7 +24,7 @@ from typing_extensions import override
 from pipelex import log
 from pipelex.base_exceptions import ErrorDomain, PipelexError, SecurityError, iter_cause_chain
 from pipelex.cogt.exceptions import ModelChoiceNotFoundError
-from pipelex.config import crate_class_cache_max_classes, is_pipe_func_sandbox_hosted
+from pipelex.config import crate_class_cache_max_classes, is_fetched_python_refused, is_pipe_func_sandbox_hosted
 from pipelex.core.bundle_resources.bundle_resource import canonical_submitted_files, path_refusal_error, root_escape_of
 from pipelex.core.bundle_resources.exceptions import BundleResourcePathError
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
@@ -61,7 +61,7 @@ from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.libraries.library_crate_factory import LibraryCrateFactory
 from pipelex.libraries.library_factory import LibraryFactory
 from pipelex.libraries.library_manager_abstract import LibraryManagerAbstract
-from pipelex.libraries.method_requirements import ensure_method_requirements_met, ensure_package_requirements_met
+from pipelex.libraries.method_requirements import PYTHON_SUFFIX, ensure_method_requirements_met, ensure_package_requirements_met
 from pipelex.libraries.method_tree_listing import MethodTreeListing
 from pipelex.libraries.method_trees import (
     LibraryBundleFile,
@@ -78,8 +78,21 @@ from pipelex.libraries.pipe.exceptions import PipeLibraryError
 from pipelex.libraries.visibility_utils import make_visibility_checker
 from pipelex.libraries.written_trees import WRITTEN_METHOD_TREES
 from pipelex.methods.address_dependencies import AddressDependencySources, unshipped_address_dependency_message
-from pipelex.methods.exceptions import MethodDependencyFetchError, MethodDependencyNotShippedError, MethodFetchDisabledError
-from pipelex.methods.fetch_on_miss import find_vendored_method, resolve_address_based_method, split_address_reference
+from pipelex.methods.exceptions import (
+    MethodDependencyFetchError,
+    MethodDependencyNotShippedError,
+    MethodFetchDisabledError,
+    MethodFetchedPythonRefusedError,
+)
+from pipelex.methods.fetch_limits import MAX_FETCHES_PER_LOAD
+from pipelex.methods.fetch_on_miss import (
+    LoadFetches,
+    addresses_to_fetch,
+    find_vendored_method,
+    resolve_address_based_method,
+    split_address_reference,
+    too_many_fetches_message,
+)
 from pipelex.methods.method_lock import FetchedCopy, FetchedTree, ensure_fetched_tree_locked
 from pipelex.methods.structures_check import ensure_no_structured_content_in_library_sources
 from pipelex.mthds_parsing.exceptions import MthdsParserError
@@ -1738,6 +1751,7 @@ class LibraryManager(LibraryManagerAbstract):
         tree_listing: MethodTreeListing | None = None,
         fetched_copy: FetchedCopy | None = None,
         caller_trees: tuple[MethodTree, ...] = (),
+        refuses_python: bool = False,
     ) -> None:
         """Load a single resolved dependency into an isolated child library.
 
@@ -1766,9 +1780,12 @@ class LibraryManager(LibraryManagerAbstract):
                 the locks of ``caller_trees`` before any of its files is read, and recorded for a later load batch calling
                 it; None for a package shipped or installed otherwise, which no lock is checked against here
             caller_trees: The trees of the bundles calling the package, whose locks a fetched copy is checked against
+            refuses_python: Refuse the package when its tree holds any Python file, before any of its files is read:
+                a copy this runtime fetched, loaded where its Python may not run (`is_fetched_python_refused`)
 
         Raises:
             MthdsParserError: A bundle of the dependency does not parse, its items named by the bundle's source.
+            MethodFetchedPythonRefusedError: ``refuses_python`` is set and the package's tree holds a Python file.
             MethodRequirementsError: The package's requirements.txt holds a line the standard refuses, or names
                 packages its PipeFunc environment does not hold, named by the package's address.
             MethodLockMismatchError: The package is a fetched copy whose tree digest differs from the one a calling
@@ -1786,6 +1803,14 @@ class LibraryManager(LibraryManagerAbstract):
         # run's listing lists it once and keeps its verdict, so the package is hashed and judged once per run.
         listing = tree_listing if tree_listing is not None else MethodTreeListing()
         package_tree = listing.package_tree(root=resolved_dep.package_root, package_address=package_address)
+        if refuses_python and any(tree_path.endswith(PYTHON_SUFFIX) for tree_path in package_tree.tree_paths):
+            # Refused as a request shipping Python is, before any bundle of the package is parsed or any of its
+            # functions bound, which would import its modules into this process.
+            msg = (
+                f"The method package '{package_address}', which this runtime fetched, ships custom Python (.py); "
+                "running it requires a sandbox-hosted deployment."
+            )
+            raise MethodFetchedPythonRefusedError(msg)
         fetched_tree: FetchedTree | None = None
         if fetched_copy is not None:
             # The tree this load lists, and so loads, is the one checked: a fetched copy that is not the tree its callers'
@@ -2005,8 +2030,11 @@ class LibraryManager(LibraryManagerAbstract):
         A package that cannot be resolved is the caller's to fix, since the reference is part of their bundle: every
         address is tried, then the load is refused with one ``unresolved_package_dependency`` item per address that
         failed, located on the first pipe naming it. A failure of the host's own store (``MethodInstallError``), the
-        refusal of a package's Python structures (``MethodStructuresRefusedError``) and the refusal of a fetched copy
-        its callers' locks do not record (``MethodLockMismatchError``, ``MethodLockInvalidError``) propagate as they are. An
+        refusal of a package's Python structures (``MethodStructuresRefusedError``), the refusal of a fetched copy's
+        Python where it may not run (``MethodFetchedPythonRefusedError``) and the refusal of a fetched copy
+        its callers' locks do not record (``MethodLockMismatchError``, ``MethodLockInvalidError``) propagate as they are.
+        Fetching is bounded per load: a load that would fetch more than ``MAX_FETCHES_PER_LOAD`` packages is refused
+        before any fetch, with an item for each of them, and the fetches it makes share one time budget (``LoadFetches``). An
         address an earlier batch of the library already loaded is not loaded again, but when it was loaded from a copy
         this runtime fetched, the locks of this batch's callers are checked against the tree it loaded, which they run.
 
@@ -2052,6 +2080,38 @@ class LibraryManager(LibraryManagerAbstract):
             case AddressDependencySources.ANYWHERE:
                 extra_search_dirs = find_methods_dirs_from_blueprints(blueprints)
 
+        # One load fetches a bounded number of packages: a load that would fetch more is refused before any fetch,
+        # with an item for each package it would have fetched.
+        match address_dependency_sources:
+            case AddressDependencySources.SHIPPED:
+                pass
+            case AddressDependencySources.ANYWHERE:
+                to_fetch = addresses_to_fetch(
+                    full_addresses=[alias for alias in first_references if alias not in library.dependency_libraries],
+                    methods_dirs=methods_dirs,
+                    extra_search_dirs=extra_search_dirs,
+                )
+                if len(to_fetch) > MAX_FETCHES_PER_LOAD:
+                    too_many_items: list[PipesAndConceptValidationErrorData] = []
+                    for full_address in to_fetch:
+                        reference, blueprint = first_references[full_address]
+                        too_many_items.append(
+                            PipesAndConceptValidationErrorData(
+                                error_type=PipeValidationErrorType.UNRESOLVED_PACKAGE_DEPENDENCY,
+                                domain_code=blueprint.domain,
+                                source=blueprint.source,
+                                pipe_code=reference.referring_pipe_code,
+                                missing_pipe_code=reference.pipe_ref,
+                                message=too_many_fetches_message(full_address=full_address, fetch_count=len(to_fetch)),
+                                field_path=reference.field_path,
+                            )
+                        )
+                    raise LibraryLoadingError(
+                        message=" ".join(item.message for item in too_many_items),
+                        pipe_concept_validation_errors=too_many_items,
+                    )
+
+        load_fetches = LoadFetches()
         unresolved_items: list[PipesAndConceptValidationErrorData] = []
         for full_address, (reference, blueprint) in first_references.items():
             if full_address in library.dependency_libraries:
@@ -2071,6 +2131,7 @@ class LibraryManager(LibraryManagerAbstract):
                     address_dependency_sources=address_dependency_sources,
                     caller_trees=tuple(caller_trees.get(full_address, [])),
                     tree_listing=tree_listing,
+                    load_fetches=load_fetches,
                 )
             except (MethodFetchDisabledError, MethodDependencyFetchError, MethodDependencyNotShippedError) as exc:
                 # The item carries the sentence its code renders; the host's log keeps the whole cause chain, git's raw output
@@ -2109,6 +2170,7 @@ class LibraryManager(LibraryManagerAbstract):
         address_dependency_sources: AddressDependencySources = AddressDependencySources.ANYWHERE,
         caller_trees: tuple[MethodTree, ...] = (),
         tree_listing: MethodTreeListing | None = None,
+        load_fetches: LoadFetches | None = None,
     ) -> None:
         """Load a method package on demand using its full address, fetching it on a miss.
 
@@ -2129,6 +2191,7 @@ class LibraryManager(LibraryManagerAbstract):
             caller_trees: The trees of the bundles calling the package, whose locks a copy this runtime fetched, for
                 this load or an earlier one, is checked against
             tree_listing: The run's listing, which lists the package's tree once and judges its requirements once
+            load_fetches: The fetches of the load, held to the load's bounds on fetching
 
         Raises:
             MethodRefError: The address resolves to no vendored or installed method and could not be
@@ -2138,6 +2201,8 @@ class LibraryManager(LibraryManagerAbstract):
             MethodLockMismatchError: The package is a copy this runtime fetched, and a calling method's lock records
                 another tree digest for its address.
             MethodLockInvalidError: A calling method's lock, needed to check a fetched copy, cannot be read.
+            MethodFetchedPythonRefusedError: The package is a copy this runtime fetched, it ships Python, and this
+                process runs its callers' methods in-process (`is_fetched_python_refused`).
         """
         vendored = find_vendored_method(full_address=full_address, methods_dirs=methods_dirs) if methods_dirs else None
         match address_dependency_sources:
@@ -2146,7 +2211,9 @@ class LibraryManager(LibraryManagerAbstract):
                     raise MethodDependencyNotShippedError(unshipped_address_dependency_message(alias=full_address))
                 installed = vendored
             case AddressDependencySources.ANYWHERE:
-                installed = vendored or resolve_address_based_method(full_address=full_address, extra_search_dirs=extra_search_dirs)
+                installed = vendored or resolve_address_based_method(
+                    full_address=full_address, extra_search_dirs=extra_search_dirs, load_fetches=load_fetches
+                )
 
         exported_pipe_codes = determine_exported_pipes(manifest=installed.manifest)
 
@@ -2182,6 +2249,9 @@ class LibraryManager(LibraryManagerAbstract):
             fetched_copy=fetched_copy,
             caller_trees=caller_trees,
             tree_listing=tree_listing,
+            # A copy this runtime fetched, now or for an earlier load, holds the Python of whoever published it: where
+            # this process runs its callers' methods in-process, it is refused as a request shipping Python is.
+            refuses_python=fetched_copy is not None and is_fetched_python_refused(),
         )
 
     def _remove_pipes_from_blueprint(self, blueprint: PipelexBundleBlueprint) -> None:

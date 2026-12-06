@@ -653,6 +653,9 @@ If you need help, drop by our Discord: we're happy to assist: {URLs.discord}.
         # discovery, and the unknown-name guard above reads the argument. What reads it is run-time
         # code asking whether it owns the process, so it must be set before the thunks below run.
         self.runtime_hub.set_boot_orchestrator(boot_orchestrator=boot_orchestrator)
+        # How the process was integrated, boot-scoped for the same reason: a load reads it back to tell the API server,
+        # which runs methods for its callers, from a person's own tools (`is_fetched_python_refused`).
+        self.runtime_hub.set_integration_mode(integration_mode=integration_mode)
         # Injection precedence (codex C8): explicit setup() param > plugin slot-claim thunk > core default.
         # A boot-orchestrator plugin (Temporal worker) claims the CONTENT_GENERATOR slot; its thunk runs
         # only here, never at register, so booting a non-worker process imports no host-runtime SDK.

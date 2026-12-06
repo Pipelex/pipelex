@@ -109,6 +109,14 @@ PIPELEX_ENV=dev
 # PIPELEX_MAX_FETCHED_PACKAGE_TOTAL_KIB=8192  # bytes across the selected package (default 8 MiB)
 # PIPELEX_MAX_SCANNED_MANIFESTS=100           # METHODS.toml files considered per repository
 # PIPELEX_MAX_MANIFEST_FILE_KIB=256           # per METHODS.toml read during package location
+#
+# Fetching the packages a method calls by address, on a miss (enforced by the pipelex runtime):
+# PIPELEX_MAX_FETCHES_PER_LOAD=32             # packages one load fetches; a load needing more fetches none
+# PIPELEX_LOAD_FETCH_SECONDS=300              # time one load spends fetching, all its fetches together
+# PIPELEX_MAX_CONCURRENT_FETCHES=2            # fetches running at once in the process
+# PIPELEX_FAILED_FETCH_RETRY_SECONDS=60       # a failed fetch is answered with its failure this long
+# PIPELEX_MAX_KEPT_FETCHED_PACKAGES=256       # fetched copies kept in ~/.mthds/methods/, least recently used leave first
+# PIPELEX_MAX_KEPT_FETCHED_TOTAL_MIB=1024     # their bytes together (default 1 GiB)
 ```
 
 Pipelex config TOML files can reference env vars via `${VAR}` substitution — that's how secrets like provider API keys flow from the container's environment into Pipelex's runtime config without hard-coding them. Set whichever vars your mounted `.pipelex/` files reference.
