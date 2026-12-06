@@ -255,8 +255,11 @@ class DynamoDBEventLog(EventLogProtocol):
         return item
 
     @override
-    def read_events(self, pipeline_run_id: str) -> list[TraceEvent]:
-        """Read all events for a pipeline run from DynamoDB.
+    def read_events(self, pipeline_run_id: str, *, writer_id: str | None = None) -> list[TraceEvent]:
+        """Read all events for a pipeline run from DynamoDB, or only those one writer wrote.
+
+        With ``writer_id``, a row another writer wrote is passed over by its `writer_id` attribute before its payload is
+        decoded.
 
         The events are ordered by (chain, sequence, writer_id), as every event
         log returns them, whatever order the sort keys give the rows. A row in
@@ -297,6 +300,8 @@ class DynamoDBEventLog(EventLogProtocol):
         refused_count = 0
         first_refusal: str | None = None
         for item in items:
+            if writer_id is not None and item.get("writer_id") != writer_id:
+                continue
             payload = item.get("payload")
             if payload is None:
                 log.warning(

@@ -30,6 +30,7 @@ from pipelex.pipe_run.pipe_run_params import (
 )
 from pipelex.pipeline.exceptions import PipeExecutionError
 from pipelex.pipeline.execution_seams import acquire_library_async, prepare_pipe_job
+from pipelex.pipeline.pipeline_factory import PipelineFactory
 from pipelex.runtime_hub import (
     get_event_log_override,
     get_otel_tracer,
@@ -107,7 +108,8 @@ async def pipeline_run_setup(
         Must be provided by the caller (typically resolved at the entry point).
     library_id:
         Unique identifier for the library instance. If not provided, defaults to the
-        auto-generated ``pipeline_run_id``. Use a custom ID when you need to manage
+        execution key the runtime mints for this run (never the ``pipeline_run_id``, which a
+        caller may choose and submit again). Use a custom ID when you need to manage
         multiple library instances or maintain library state across executions.
     library_dirs:
         List of directory paths to load pipe definitions from. Combined with directories
@@ -381,8 +383,14 @@ async def pipeline_run_setup(
         # the run's first event.
         storage_scope = validate_storage_scope(value=pipeline_run_id)
 
+    # What this execution holds in the process, its library, its graph tracer and its usage-event registration, is keyed
+    # by a key minted here, and its trace events are written under it as their writer. The run id cannot key them: a
+    # caller may choose it, and submit it again once the run has ended, so it names no single execution. Keyed by it, a
+    # second execution under one id would read back the first one's trace events, and anything the first left at work
+    # would find the second's library and tracer under the id. The run id still names the run everywhere it is reported.
+    execution_key = PipelineFactory.make_execution_key()
     if not library_id:
-        library_id = pipeline_run_id
+        library_id = execution_key
 
     # Capture the caller's outer current-library before acquire_library overwrites it with the new id,
     # so a post-acquire failure can restore it instead of clobbering it (mirrors validate_bundle and
@@ -460,8 +468,13 @@ async def pipeline_run_setup(
             # A scoped override (see hub.scoped_event_log) is the run's transport and implies
             # tracing-enabled (D1); otherwise build the configured backend when tracing is on.
             event_log = get_event_log_override()
+            store_writer_id: str | None = None
             if event_log is None and tracing_config.is_enabled:
-                event_log = make_event_log(tracing_config)
+                # The configured store keeps the events of every execution of a run id under that id; this execution
+                # writes as a writer of its own, its execution key, so its events never share a store key with
+                # another's, and its assembly reads back its own (`PipeRun`).
+                store_writer_id = execution_key
+                event_log = make_event_log(tracing_config, writer_id=store_writer_id)
 
             graph_tracer_manager = GraphTracerManager.get_or_create_instance()
             # The emit flags (D4) are threaded into open_tracer so the returned TraceContext is born with
@@ -477,6 +490,8 @@ async def pipeline_run_setup(
                 event_log=event_log if is_generate_graph else None,
                 workflow_id="direct",
                 pipeline_run_id=pipeline_run_id,
+                tracer_key=execution_key,
+                store_writer_id=store_writer_id,
                 emit_graph_events=is_generate_graph,
                 emit_usage_events=is_generate_usage,
                 # The I/O artifacts are the graphspec's companions: a run that writes no graphspec builds none.
@@ -490,7 +505,7 @@ async def pipeline_run_setup(
         # gates on emit_usage_events).
         if is_generate_usage and event_log is not None:
             get_report_delegate().set_event_log(
-                context_key=pipeline_run_id,
+                context_key=execution_key,
                 event_log=event_log,
                 pipeline_run_id=pipeline_run_id,
             )
@@ -561,9 +576,8 @@ async def pipeline_run_setup(
             # library teardown for its own load-time failures (the `library_acquired` guard); this
             # block owns the post-acquire window.
             try:
-                # close_tracer must run before remove_pipeline: while the entry is registered,
-                # add_new_pipeline's collision raise shields the live direct-mode tracer (keyed by the
-                # caller-suppliable pipeline_run_id) from open_tracer's stale-key pop-and-replace healing.
+                # close_tracer runs before remove_pipeline, so the run id is freed only once nothing of this
+                # execution is left open; the tracer is keyed by the execution key, never by the run id.
                 # It can also raise — GraphTracer.teardown closes the event log, and a file-backed
                 # transport's close() flushes to disk. The known OSError is suppressed below so it cannot
                 # mask the original setup failure (callers type-match: runner.py wraps PipelexError into
@@ -575,7 +589,7 @@ async def pipeline_run_setup(
                     tracer_manager = GraphTracerManager.get_instance()
                     if tracer_manager is not None:
                         try:
-                            tracer_manager.close_tracer(pipeline_run_id)
+                            tracer_manager.close_tracer(execution_key)
                         except OSError as close_error:
                             # A secondary failure rides as fields with no traceback: Python chains the setup error onto
                             # it, so its traceback would print the setup error's text, which the setup error's own
@@ -586,7 +600,7 @@ async def pipeline_run_setup(
                             )
             finally:
                 if event_log is not None:
-                    get_report_delegate().clear_event_log(context_key=pipeline_run_id)
+                    get_report_delegate().clear_event_log(context_key=execution_key)
                 # Free the per-run registry entry so the same pipeline_run_id can be resubmitted after
                 # this failure. Placed before the library block so a teardown raise cannot strand the
                 # entry (remove_pipeline itself is a pop-with-default and cannot raise).
@@ -619,17 +633,19 @@ def release_run_setup(*, pipe_job: PipeJob, library_id: str, prev_library_id: st
         prev_library_id: The caller's current library before `pipeline_run_setup` ran, None when it had none.
     """
     pipeline_run_id = pipe_job.job_metadata.run_metadata.pipeline_run_id
+    trace_context = pipe_job.job_metadata.trace_context
     try:
-        if pipe_job.job_metadata.trace_context is not None:
+        if trace_context is not None:
             tracer_manager = GraphTracerManager.get_instance()
             if tracer_manager is not None:
                 try:
-                    tracer_manager.close_tracer(pipeline_run_id)
+                    tracer_manager.close_tracer(trace_context.lookup_key)
                 except OSError as close_error:
                     # A secondary failure rides as fields with no traceback, for the reason the setup's own teardown gives.
                     log.error("The graph tracer could not be closed after the run was not dispatched", fields=error_fields(exc=close_error))
     finally:
-        get_report_delegate().clear_event_log(context_key=pipeline_run_id)
+        if trace_context is not None:
+            get_report_delegate().clear_event_log(context_key=trace_context.lookup_key)
         # After the tracer, for the reason the setup's own teardown gives: the entry shields the tracer's key until then.
         get_pipeline_manager().remove_pipeline(pipeline_run_id=pipeline_run_id)
         if prev_library_id is not None and prev_library_id != library_id:

@@ -57,9 +57,13 @@ class BufferingEventLog(EventLogProtocol):
         return events
 
     @override
-    def read_events(self, pipeline_run_id: str) -> list[TraceEvent]:
-        """Return the buffered events of the run, deduplicated and ordered as every event log returns them."""
-        return deduplicate_and_order_events(events=[event for event in self._buffer if event.pipeline_run_id == pipeline_run_id])
+    def read_events(self, pipeline_run_id: str, *, writer_id: str | None = None) -> list[TraceEvent]:
+        """Return the buffered events of the run, or of one of its writers, deduplicated and ordered as every event log returns them."""
+        return deduplicate_and_order_events(
+            events=[
+                event for event in self._buffer if event.pipeline_run_id == pipeline_run_id and (writer_id is None or event.writer_id == writer_id)
+            ]
+        )
 
     @override
     def close(self) -> None:

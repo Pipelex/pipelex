@@ -11,7 +11,7 @@ The `PipeParallel` controller executes multiple pipes simultaneously, then combi
 `PipeParallel` runs a list of sub-pipes in concurrent branches.
 
 1.  **Isolation**: Before execution, `PipeParallel` creates a deep copy of the current `WorkingMemory` for each branch. This means every parallel pipe starts with the exact same state, but they run in complete isolation—a change in one branch will not affect another.
-2.  **Concurrent Execution**: All specified pipes are executed at the same time using `asyncio.gather`.
+2.  **Concurrent Execution**: All specified pipes are executed at the same time. When a branch fails, the branches still running are left to finish before the `PipeParallel` reports the failure, the first branch's in declaration order among those that failed, so no branch is still at work once the run has ended.
 3.  **Combination**: After all branches have finished, their results are always combined into a single object of the pipe's declared `output` concept, keyed by each branch's `result` name. That combined object is the pipe's main output.
 4.  **Optional branch exposure**: If `add_each_output` is `true`, each branch's individual result is also added to the working memory under the name specified in its `result` key, so downstream pipes can consume branches directly.
 
