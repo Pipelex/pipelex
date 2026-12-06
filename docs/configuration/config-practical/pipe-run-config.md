@@ -40,7 +40,7 @@ The `pipe_stack_limit` prevents infinite recursion in pipe execution by:
 The stack limit bounds how deeply pipe runs nest, not how many a run starts: a controller whose steps or branches each run the level below again multiplies the pipe runs with each level, so a method whose every level runs the level below twice starts a number of them that doubles with each level. Every pipe run, the one the run starts with included, therefore counts against `max_pipe_runs`, and the one that would pass it is refused before it starts with [`pipelex.deployment.pipe_run_budget_exceeded`](../../errors/pipelex/deployment/pipe_run_budget_exceeded.md), a `422` on the API, naming the pipe and the budget.
 
 - The budget covers one run, the concurrent branches of a batch or a parallel included, and a dry run alike; a validation dry-runs each pipe of a bundle as a run of its own, each with a budget of its own.
-- The budget travels with the run's parameters, so a worker applies the budget the run was started with. A distributed run counts each worker activity against a budget of its own, so there the bound holds per activity, not per run.
+- The budget travels with the run's parameters, so a worker applies the budget the run was started with. The tally lives in one process, so a distributed run counts each part it runs elsewhere against a budget of its own, such as each workflow a batch dispatches for one of its items: there the bound holds for each such part, not for the run as a whole.
 - A request cannot change it.
 
 Every pipe run also hands the event loop back once before it starts, so a run of many pipes that wait on nothing, such as a tree of controllers over templates, lets the other requests a server handles through between two of its pipes.

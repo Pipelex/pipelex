@@ -88,7 +88,15 @@ class TemplateImageAnalyzer:
 
             # Determine what type the variable path resolves to
             # For nested paths like "doc.cover", we need to traverse the structure
-            resolved_type_info = cls._resolve_variable_type(var_ref.path, root_var=root_var, root_concept=concept, image_search=image_search)
+            # Check if | with_images filter is used: only then are the image fields it reaches listed, and their count bounded
+            has_with_images_filter = Jinja2FilterName.WITH_IMAGES in var_ref.filters
+            resolved_type_info = cls._resolve_variable_type(
+                var_ref.path,
+                root_var=root_var,
+                root_concept=concept,
+                image_search=image_search,
+                is_listing_nested_paths=has_with_images_filter,
+            )
             if resolved_type_info is None:
                 continue
 
@@ -98,9 +106,6 @@ class TemplateImageAnalyzer:
             if has_multiplicity and is_image_content:
                 is_image_content = False
                 is_list_of_images = True
-
-            # Check if | with_images filter is used
-            has_with_images_filter = Jinja2FilterName.WITH_IMAGES in var_ref.filters
 
             if has_with_images_filter:
                 # Validate: | with_images should only be used on types with nested images
@@ -168,6 +173,7 @@ class TemplateImageAnalyzer:
         root_var: str,
         root_concept: Concept,
         image_search: NestedImageSearch,
+        is_listing_nested_paths: bool,
     ) -> tuple[bool, bool, bool, list[str] | None] | None:
         """Resolve what type a variable path points to.
 
@@ -176,13 +182,16 @@ class TemplateImageAnalyzer:
             root_var: Root variable name (e.g., "doc", "pages")
             root_concept: The concept for the root variable
             image_search: The template's search for image fields, which remembers each structure it searched
+            is_listing_nested_paths: Whether the reference carries `| with_images`, the one reader of the nested paths: only
+                then are they listed, and bounded; otherwise whether the structure holds an image is answered without them
 
         Returns:
             Tuple of (is_image_content, is_list_of_images, has_nested_images, nested_paths)
             or None if type cannot be resolved
 
         Raises:
-            NestedImagePathLimitError: The structure the path reaches holds more image fields than this runtime analyzes.
+            NestedImagePathLimitError: A `| with_images` reference reaches a structure holding more image fields than this
+                runtime analyzes.
         """
         # A dynamic concept gets no static classification: the question here is "is this
         # definitely an image", and Dynamic's universal compatibility answers a different
@@ -214,9 +223,11 @@ class TemplateImageAnalyzer:
             nested_paths: list[str] | None = None
             if has_nested:
                 root_class = get_concept_library().get_structure_class(concept=root_concept)
-                nested_paths = list(image_search.image_paths(content_class=root_class))
-                if not nested_paths:
-                    has_nested = False
+                if is_listing_nested_paths:
+                    nested_paths = list(image_search.image_paths(content_class=root_class))
+                    has_nested = bool(nested_paths)
+                else:
+                    has_nested = image_search.holds_image(content_class=root_class)
 
             return (False, False, has_nested, nested_paths)
 
@@ -229,11 +240,18 @@ class TemplateImageAnalyzer:
         reached_types = _types_reached(content_class=root_class, field_names=field_names)
         if any(image_search.is_image_field_type(member_type=reached_type) for reached_type in reached_types):
             return (True, False, False, None)
+        reached_classes = [
+            reached_class for reached_type in reached_types if (reached_class := structure_class_of(member_type=reached_type)) is not None
+        ]
+        if not is_listing_nested_paths:
+            if any(image_search.holds_image(content_class=reached_class) for reached_class in reached_classes):
+                return (False, False, True, None)
+            return None
         sub_paths: list[str] = []
-        for reached_type in reached_types:
-            reached_class = structure_class_of(member_type=reached_type)
-            if reached_class is not None:
-                sub_paths.extend(image_search.image_paths(content_class=reached_class))
+        for reached_class in reached_classes:
+            for sub_path in image_search.image_paths(content_class=reached_class):
+                if sub_path not in sub_paths:
+                    sub_paths.append(sub_path)
         if sub_paths:
             return (False, False, True, sub_paths)
         return None

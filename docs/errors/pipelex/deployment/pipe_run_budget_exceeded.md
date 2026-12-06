@@ -50,6 +50,6 @@ Every parameter is present on every occurrence of the code.
 
 ## See also
 
-- [Library Configuration](../../../configuration/config-technical/library-config.md)
+- [Pipe Run Configuration](../../../configuration/config-practical/pipe-run-config.md)
 - [The MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/), which describes the members of this page
 - [Error Codes](../../index.md), every Pipelex code

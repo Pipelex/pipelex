@@ -1834,8 +1834,8 @@
       "what_to_do": "Restructure the method so that it starts fewer pipe runs, such as a batch over a list in place of steps that repeat the same pipe. On your own runtime, the budget is `max_pipe_runs` under `[interpreter.pipe_run]` in `.pipelex/pipelex.toml`.",
       "see": [
         {
-          "title": "Library Configuration",
-          "href": "configuration/config-technical/library-config.md"
+          "title": "Pipe Run Configuration",
+          "href": "configuration/config-practical/pipe-run-config.md"
         }
       ]
     },

@@ -6,11 +6,22 @@ from pytest_mock import MockerFixture
 from pipelex.core.pipes.exceptions import PipeLoadRefusalError
 from pipelex.core.stuffs import image_field_search
 from pipelex.core.stuffs.exceptions import NestedImagePathLimitError
+from pipelex.core.stuffs.image_content import ImageContent
+from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.interpreter_hub import get_library_manager
 from pipelex.kernel.prompt_references import ImageReferenceKind
 from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.pipe_operators.shared.template_image_analyzer import TemplateImageAnalyzer
+
+
+class _LabeledImage(ImageContent):
+    label: str = ""
+
+
+class _LabeledCard(StructuredContent):
+    photo: ImageContent | _LabeledImage
+
 
 # Every level of the album holds two pages of the level below, so its bottom, which holds a photo, is reached by 2^depth paths.
 _DEPTH = 20
@@ -87,6 +98,26 @@ class TestTemplateImageAnalyzerNesting:
             )
 
         assert exc_info.value.problem_params()["limit"] == 8
+
+    @pytest.mark.parametrize("template_source", ["{{ album.left }}", "$album.right.left", "{{ album }}"])
+    def test_a_template_printing_such_a_structure_as_text_lists_no_image_field(
+        self, load_empty_library: Callable[[], str], mocker: MockerFixture, template_source: str
+    ) -> None:
+        """Without `| with_images`, a structure past the limit is read as text: its image fields are never listed."""
+        mocker.patch.object(image_field_search, "get_max_nested_image_paths", return_value=8)
+        _load_album(library_id=load_empty_library(), depth=6)
+
+        image_references = TemplateImageAnalyzer.analyze_template_for_images(
+            template_source=template_source, input_specs={"album": "Level0"}, domain_code="invented_album"
+        )
+
+        assert image_references == []
+
+    def test_an_image_field_reached_through_several_union_members_counts_once(self) -> None:
+        """A field typed as a union of image types is one image field, listed once and counted once against the limit."""
+        image_search = image_field_search.NestedImageSearch(max_paths=1)
+
+        assert image_search.image_paths(content_class=_LabeledCard) == ("photo",)
 
     def test_a_pipe_whose_template_reads_such_a_structure_is_refused_when_it_loads(
         self, load_empty_library: Callable[[], str], mocker: MockerFixture

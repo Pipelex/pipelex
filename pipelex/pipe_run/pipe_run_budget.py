@@ -9,8 +9,9 @@ one to its run's tally (:func:`spend_pipe_run`), refused past the budget with
 **One tally per run, in one process.** The outermost pipe run opens the tally (:func:`scoped_pipe_run_budget`), and every
 pipe run below it joins it, a batch's or a parallel's concurrent branches included, each run as a task in its own copy of
 the context that shares the one mutable tally. A validation's sweep dry-runs each pipe of the bundle as a run of its own,
-each with a tally of its own. The tally lives in one process, so a distributed run counts each worker activity against a
-budget of its own: there the bound holds per activity, not per run.
+each with a tally of its own. The tally lives in one process, so a distributed run counts each part it runs elsewhere
+against a budget of its own, such as each workflow a batch dispatches for one of its items: there the bound holds for each
+such part, not for the run as a whole.
 
 **The budget travels with the run.** `PipeRunParamsFactory` writes the deployment's `max_pipe_runs` into the run's
 `PipeRunParams`, which a worker receives with its job, so the worker applies the budget its run was started with. This

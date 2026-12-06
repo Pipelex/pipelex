@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Callable
 
 import pytest
+from pydantic import ValidationError
 
 from pipelex.interpreter_hub import get_library_manager, get_pipe_router
 from pipelex.mthds_parsing.parser import MthdsParser
@@ -87,6 +88,11 @@ class TestPipeRunBudget:
         )
 
         assert pipe_output.main_stuff.content.rendered_plain() == "An invented line"
+
+    def test_a_budget_of_zero_is_refused_rather_than_replaced(self) -> None:
+        """Only an absent budget takes the deployment's: a zero given by the caller is refused, never read as the default."""
+        with pytest.raises(ValidationError, match="max_pipe_runs"):
+            PipeRunParamsFactory.make_run_params(pipe_run_mode=PipeRunMode.DRY, max_pipe_runs=0)
 
     async def test_other_tasks_run_between_the_pipes_of_a_run(self, load_empty_library: Callable[[], str], job_metadata: JobMetadata) -> None:
         """A run of many pipes that wait on nothing lets another task of the event loop run between them."""

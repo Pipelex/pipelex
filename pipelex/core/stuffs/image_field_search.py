@@ -69,17 +69,20 @@ class NestedImageSearch:
         try:
             paths: list[str] = []
             for field_name, field_info in content_class.model_fields.items():
+                # A path counts once, however many members of a union field reach it.
+                field_paths: dict[str, None] = {}
                 for member_type in field_member_types(field_type=field_info.annotation):
                     if self.is_image_field_type(member_type=member_type):
-                        paths.append(field_name)
-                        self._ensure_within_limit(content_class=content_class, path_count=len(paths))
+                        field_paths[field_name] = None
+                        self._ensure_within_limit(content_class=content_class, path_count=len(paths) + len(field_paths))
                         continue
                     nested_class = structure_class_of(member_type=member_type)
                     if nested_class is None:
                         continue
                     nested_paths = self.image_paths(content_class=nested_class)
-                    self._ensure_within_limit(content_class=content_class, path_count=len(paths) + len(nested_paths))
-                    paths.extend(f"{field_name}.{nested_path}" for nested_path in nested_paths)
+                    self._ensure_within_limit(content_class=content_class, path_count=len(paths) + len(field_paths) + len(nested_paths))
+                    field_paths.update(dict.fromkeys(f"{field_name}.{nested_path}" for nested_path in nested_paths))
+                paths.extend(field_paths)
         finally:
             self._paths_in_progress.discard(content_class)
         found_paths = tuple(paths)
@@ -198,8 +201,3 @@ def search_for_nested_image_fields(content_class: type[StuffContent]) -> list[st
         NestedImagePathLimitError: The class holds more image paths than `max_nested_image_paths`.
     """
     return list(NestedImageSearch().image_paths(content_class=content_class))
-
-
-def check_generic_container_for_images(container_type: Any) -> bool:
-    """Whether a generic list or tuple type holds an image at any depth, from a search of its own."""
-    return NestedImageSearch().container_holds_image(container_type=container_type)
