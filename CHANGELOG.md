@@ -10,6 +10,7 @@
 
 - **The objects a model writes, and a construct's structure, share one second of pattern search time**: the `pattern` searches of the objects a `PipeLLM` step generates, a list of them included, and of the structure a `PipeCompose` `construct` composes, its nested structures and list items included, now share the one second the values of one input share, as structured inputs do while they are shaped, where each value had its own tenth of a second. A value searched once that second is spent is refused as not checked.
 - **A verbose `pattern`'s count is read through a comment inside its braces**: in verbose mode, `(?x)`, a counted repetition whose braces hold a `#` comment line before or after its digits is now counted as the `regex` engine reads it, toward the 10,000 positions a pattern may write out and in the size its compiled form is charged in the kept-pattern cache, where the braces were read as literal characters.
+- **A dry run draws a mock text from a wide character class at once**: a mock drawn from a `pattern` now picks a character class's character by its place among the class's members, with the same random draw as before, where it listed every character of the class's ranges on each visit, so a class spanning many code points, such as `[\x00-\U0010ffff]`, repeated, no longer holds a dry run's mock threads for seconds.
 
 ## [v0.127.1] - 2026-12-06
 
