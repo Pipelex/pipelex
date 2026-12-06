@@ -336,12 +336,12 @@ class PipeRun(PipeRunProtocol):
         counts_usage = usage_tally is not None and trace_context is not None and trace_context.emit_usage_events
         trace_events: RunTraceEvents | None = None
         if assembles_output or counts_usage:
-            # A run set up under an execution key wrote its events to the configured store as that key, its tracer key
-            # (`pipeline_run_setup`): reading that writer's events alone keeps out those an earlier execution of the same
-            # run id left in the store.
+            # A run whose setup built the configured store wrote its events there as a writer of its own
+            # (`TraceContext.store_writer_id`): reading that writer's events alone keeps out those an earlier execution of
+            # the same run id left in the store.
             trace_events = read_run_trace_events(
                 pipeline_run_id=pipeline_run_id,
-                writer_id=trace_context.tracer_key if trace_context is not None else None,
+                writer_id=trace_context.store_writer_id if trace_context is not None else None,
             )
         if pipe_output is not None and trace_context is not None and assembles_output:
             assemble_tracing_on_output(

@@ -125,11 +125,9 @@ def read_run_trace_events(*, pipeline_run_id: str, writer_id: str | None = None)
         else:
             event_log = make_event_log(tracing_config)
             try:
-                events = event_log.read_events(pipeline_run_id)
+                events = event_log.read_events(pipeline_run_id, writer_id=writer_id)
             finally:
                 event_log.close()
-            if writer_id is not None:
-                events = [event for event in events if event.writer_id == writer_id]
     except (OSError, json.JSONDecodeError, ValidationError, PipelexConfigError, MissingDependencyError, EventLogError) as read_error:
         log.warning("The trace events of a run could not be read for its tracing assembly", fields=error_fields(exc=read_error))
         # A ValidationError is written by its reasons, never the traced values it quotes, which are the run's data.

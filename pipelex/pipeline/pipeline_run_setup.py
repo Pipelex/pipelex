@@ -468,11 +468,13 @@ async def pipeline_run_setup(
             # A scoped override (see hub.scoped_event_log) is the run's transport and implies
             # tracing-enabled (D1); otherwise build the configured backend when tracing is on.
             event_log = get_event_log_override()
+            store_writer_id: str | None = None
             if event_log is None and tracing_config.is_enabled:
                 # The configured store keeps the events of every execution of a run id under that id; this execution
                 # writes as a writer of its own, its execution key, so its events never share a store key with
                 # another's, and its assembly reads back its own (`PipeRun`).
-                event_log = make_event_log(tracing_config, writer_id=execution_key)
+                store_writer_id = execution_key
+                event_log = make_event_log(tracing_config, writer_id=store_writer_id)
 
             graph_tracer_manager = GraphTracerManager.get_or_create_instance()
             # The emit flags (D4) are threaded into open_tracer so the returned TraceContext is born with
@@ -489,6 +491,7 @@ async def pipeline_run_setup(
                 workflow_id="direct",
                 pipeline_run_id=pipeline_run_id,
                 tracer_key=execution_key,
+                store_writer_id=store_writer_id,
                 emit_graph_events=is_generate_graph,
                 emit_usage_events=is_generate_usage,
                 # The I/O artifacts are the graphspec's companions: a run that writes no graphspec builds none.

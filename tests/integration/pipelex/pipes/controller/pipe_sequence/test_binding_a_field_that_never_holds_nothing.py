@@ -18,6 +18,7 @@ from pipelex.core.memory.exceptions import InputShapingError
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
 from pipelex.interpreter_hub import clear_current_library, get_library_manager, get_pipe_router
+from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.pipeline.pipeline_run_setup import pipeline_run_setup
 from pipelex.runtime_hub import get_report_delegate
 
@@ -48,19 +49,24 @@ steps = [{ from = "doc.note", result = "note" }]
 """
 
 
-def _cleanup(*, pipeline_run_id: str, library_id: str) -> None:
-    """Tear down what `pipeline_run_setup` leaves open on its success path, which its caller owns when it runs the job itself."""
-    get_report_delegate().clear_event_log(context_key=pipeline_run_id)
-    tracer_manager = GraphTracerManager.get_instance()
-    if tracer_manager is not None:
-        tracer_manager.close_tracer(pipeline_run_id)
+def _cleanup(*, pipe_job: PipeJob, library_id: str) -> None:
+    """Tear down what `pipeline_run_setup` leaves open on its success path, which its caller owns when it runs the job itself.
+
+    The tracer and the event log are held under the run's trace context's key, the execution key its setup mints.
+    """
+    trace_context = pipe_job.job_metadata.trace_context
+    if trace_context is not None:
+        get_report_delegate().clear_event_log(context_key=trace_context.lookup_key)
+        tracer_manager = GraphTracerManager.get_instance()
+        if tracer_manager is not None:
+            tracer_manager.close_tracer(trace_context.lookup_key)
     get_library_manager().teardown(library_id=library_id)
     clear_current_library()
 
 
 async def _run_bind_note(*, doc: dict[str, Any]) -> AbsenceRecord | TextContent:
     execution_config = get_config().interpreter.pipeline_execution.with_execution_overrides(generate_graph=False)
-    pipe_job, pipeline_run_id, library_id = await pipeline_run_setup(
+    pipe_job, _pipeline_run_id, library_id = await pipeline_run_setup(
         storage_scope="test/scope",
         read_scope=None,
         user_id="test-user",
@@ -72,7 +78,7 @@ async def _run_bind_note(*, doc: dict[str, Any]) -> AbsenceRecord | TextContent:
     try:
         pipe_output = await get_pipe_router().run(pipe_job=pipe_job)
     finally:
-        _cleanup(pipeline_run_id=pipeline_run_id, library_id=library_id)
+        _cleanup(pipe_job=pipe_job, library_id=library_id)
     resolved = pipe_output.working_memory.resolve_main_stuff()
     if isinstance(resolved, AbsenceRecord):
         return resolved
