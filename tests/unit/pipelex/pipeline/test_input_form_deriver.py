@@ -174,3 +174,47 @@ class TestInputFormDeriverEscapeHatches:
         assert tag_list.item.kind == FieldKind.TEXT
         assert tag_list.concept_ref == "demo.TagList", "A root-valued concept IS the whole value, so its ref rides the list node"
         assert tag_list.description == "The tags"
+
+
+def _branching_concepts(*, width: int, depth: int) -> dict[str, ConceptBlueprint | str]:
+    """Concepts in which each level holds `width` fields of the next level, the last level a plain label."""
+    concepts: dict[str, ConceptBlueprint | str] = {"demo.Level0": ConceptBlueprint(description="Level 0", structure={"label": "The label"})}
+    for level_index in range(1, depth + 1):
+        concepts[f"demo.Level{level_index}"] = ConceptBlueprint(
+            description=f"Level {level_index}",
+            structure={f"part_{field_index}": _concept_field(concept_ref=f"demo.Level{level_index - 1}") for field_index in range(width)},
+        )
+    return concepts
+
+
+class TestInputFormDeriverSharedConcepts:
+    def test_a_concept_referenced_by_several_fields_is_derived_once(self) -> None:
+        """Sibling fields typed with one concept share its derived payload, so a deep branching crate derives level by level."""
+        top = InputFormDeriver(concepts=_branching_concepts(width=4, depth=12), position=FormPosition.INPUT).derive_concept(
+            name="top", concept_ref="demo.Level12"
+        )
+
+        parts = as_object(top).fields
+        assert [part.name for part in parts] == ["part_0", "part_1", "part_2", "part_3"]
+        assert all(part.concept_ref == "demo.Level11" for part in parts)
+        assert as_object(parts[0]).fields is as_object(parts[3]).fields
+
+    def test_a_shared_concept_inside_a_cycle_is_cut_where_its_own_path_revisits(self) -> None:
+        """A node reused across paths still cuts a cycle at the concept its own path revisits, never at another path's."""
+        concepts: dict[str, ConceptBlueprint | str] = {
+            "demo.Root": ConceptBlueprint(
+                description="Root",
+                structure={"via_left": _concept_field(concept_ref="demo.Left"), "via_right": _concept_field(concept_ref="demo.Right")},
+            ),
+            "demo.Left": ConceptBlueprint(description="Left", structure={"right": _concept_field(concept_ref="demo.Right")}),
+            "demo.Right": ConceptBlueprint(description="Right", structure={"left": _concept_field(concept_ref="demo.Left")}),
+        }
+        root = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT).derive_concept(name="root", concept_ref="demo.Root")
+
+        via_left, via_right = as_object(root).fields
+        right_under_left = as_object(as_object(via_left).fields[0])
+        assert right_under_left.fields[0].kind == FieldKind.UNKNOWN
+        assert right_under_left.fields[0].concept_ref == "demo.Left"
+        left_under_right = as_object(as_object(via_right).fields[0])
+        assert left_under_right.fields[0].kind == FieldKind.UNKNOWN
+        assert left_under_right.fields[0].concept_ref == "demo.Right"

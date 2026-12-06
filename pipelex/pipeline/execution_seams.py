@@ -57,7 +57,7 @@ from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.pipeline.blueprint_selection import select_primary_blueprint
 from pipelex.pipeline.doc_gen_template_bindings import check_doc_gen_template_bindings
 from pipelex.pipeline.doc_gen_template_inputs import check_doc_gen_template_inputs
-from pipelex.pipeline.file_input_consumers import check_file_inputs_against_consumers
+from pipelex.pipeline.file_input_consumers import check_file_inputs_against_consumers, collect_file_input_consumers
 from pipelex.pipeline.input_normalizer import collect_file_inputs, prepare_file_inputs
 from pipelex.pipeline.validate_bundle_translation import (
     reporting_host_library_faults,
@@ -543,11 +543,15 @@ async def prepare_pipe_job(
             is_relocation_enabled=execution_config.is_normalize_data_urls_to_storage,
             is_dry_run=resolve_effective_run_mode(requested=pipe_run_mode, is_mock_usage=is_mock_usage).is_dry,
         )
+        file_inputs = collect_file_inputs(working_memory)
+        # Which steps read each file input is found by walking the entry pipe once, for both checks below: blocking work
+        # that grows with the method, done in a worker thread of the method-load pool, where the run's library is current.
+        consumers_by_slot = await run_method_load(collect_file_input_consumers, pipe) if file_inputs else {}
         # Refuse the run now, rather than at the step that would fail mid-run, when a file input is
         # certain to reach a pipe whose model cannot read its format.
         foreseen_conversions = check_file_inputs_against_consumers(
-            entry_pipe=pipe,
-            file_inputs=collect_file_inputs(working_memory),
+            consumers_by_slot=consumers_by_slot,
+            file_inputs=file_inputs,
             can_convert_documents=get_optional_document_converter() is not None,
         )
         # Setup only says it: each step decides again when it runs, and converts then.
@@ -563,7 +567,7 @@ async def prepare_pipe_job(
             )
         # The templates the run supplies to its PipeDocGen steps are known now, before any step starts: each is checked
         # against its engine's template checker, and one that does not fit refuses the run as the caller's.
-        await check_doc_gen_template_inputs(entry_pipe=pipe, working_memory=working_memory, read_scope=read_scope)
+        await check_doc_gen_template_inputs(consumers_by_slot=consumers_by_slot, working_memory=working_memory, read_scope=read_scope)
 
     # The files the host binds to the template roles of the run's PipeDocGen steps are checked now, before any step starts,
     # against every step naming a bound role: a step prints on its bound file only when this check found it fit.

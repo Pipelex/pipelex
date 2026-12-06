@@ -15,12 +15,14 @@ from pytest_mock import MockerFixture
 
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.models.model_reference_specs import resolve_model_specs
+from pipelex.config import get_config
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.interpreter_hub import get_library_manager, get_required_pipe
 from pipelex.kernel.llm_ops import resolve_llm_setting_for_object, resolve_llm_setting_for_text
 from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.pipeline import file_input_consumers as file_input_consumers_module
+from pipelex.pipeline.exceptions import FileInputWalkBudgetError
 from pipelex.pipeline.file_input_consumers import FileConsumerKind, FileInputConsumer, collect_file_input_consumers
 from pipelex.runtime_hub import get_model_deck
 from pipelex.system.registries.func_registry import pipe_func
@@ -579,3 +581,43 @@ model = "~fic-mixed-extractors"
         # Its members are different models, so the consumer names the waterfall as the pipe writes it, sigil included.
         assert consumer.model == "~fic-mixed-extractors"
         assert consumer.readable_formats == DOCLING_FORMATS
+
+
+def _shared_levels_pipes(*, depth: int) -> str:
+    """A chain of sequences in which each level calls the next level twice, the last level extracting the transcript."""
+    level_pipes: list[str] = []
+    for level_index in range(depth):
+        next_pipe = "extract_pdf" if level_index == depth - 1 else f"level_{level_index + 1}"
+        pipe_code = "main" if level_index == 0 else f"level_{level_index}"
+        level_pipes.append(f"""
+[pipe.{pipe_code}]
+type = "PipeSequence"
+description = "Call the next level twice"
+inputs = {{ transcript = "Document" }}
+output = "Page[]"
+steps = [{{ pipe = "{next_pipe}", result = "first_pages" }}, {{ pipe = "{next_pipe}", result = "pages" }}]
+""")
+    return "".join(level_pipes)
+
+
+class TestFileInputConsumersSharedSteps:
+    def test_a_step_called_from_several_places_is_one_consumer(self, load_empty_library: Callable[[], str], mocker: MockerFixture):
+        """Each level calls the next twice: the walk visits each level once and finds the extractor once."""
+        visit_spy = mocker.spy(file_input_consumers_module, "_visit_pipe")
+        consumers = _consumers(load_empty_library=load_empty_library, domain="fic_shared_levels", pipes=_shared_levels_pipes(depth=12))
+
+        (consumer,) = consumers["transcript"]
+        assert consumer.pipe_code == "extract_pdf"
+        assert consumer.consumed_path == ("transcript",)
+        # The twelve sequences and the extractor, each once.
+        assert visit_spy.call_count == 13
+
+    def test_a_walk_past_its_budget_refuses_the_method(self, load_empty_library: Callable[[], str], mocker: MockerFixture):
+        method_limits = get_config().interpreter.method_limits
+        mocker.patch.object(method_limits, "max_file_input_walk_visits", 5)
+
+        with pytest.raises(FileInputWalkBudgetError) as exc_info:
+            _consumers(load_empty_library=load_empty_library, domain="fic_walk_budget", pipes=_shared_levels_pipes(depth=12))
+
+        assert exc_info.value.budget == 5
+        assert exc_info.value.pipe_ref == "fic_walk_budget.main"

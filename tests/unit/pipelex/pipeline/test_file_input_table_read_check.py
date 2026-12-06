@@ -6,7 +6,6 @@ consumer is given, and only the comparison with the file inputs is exercised.
 """
 
 import pytest
-from pytest_mock import MockerFixture
 
 from pipelex.errors.problem import ProblemView
 from pipelex.pipeline.exceptions import PipelineInputFormatUnsupportedError
@@ -24,7 +23,7 @@ XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
-def _check(*, mocker: MockerFixture, mime_type: str | None, can_convert_documents: bool = False, file_name: str | None = None) -> None:
+def _check(*, mime_type: str | None, can_convert_documents: bool = False, file_name: str | None = None) -> None:
     consumer = FileInputConsumer(
         slot_name="budget",
         consumed_path=("budget",),
@@ -38,25 +37,24 @@ def _check(*, mocker: MockerFixture, mime_type: str | None, can_convert_document
         is_conditional=False,
         asks_for_page_views=False,
     )
-    mocker.patch("pipelex.pipeline.file_input_consumers.collect_file_input_consumers", return_value={"budget": [consumer]})
     file_input = IdentifiedFileInput(
         path=("budget",), kind=FileInputKind.DOCUMENT, uri_kind=UriKind.PIPELEX_STORAGE, mime_type=mime_type, file_name=file_name
     )
     conversions = check_file_inputs_against_consumers(
-        entry_pipe=mocker.MagicMock(), file_inputs=[file_input], can_convert_documents=can_convert_documents
+        consumers_by_slot={"budget": [consumer]}, file_inputs=[file_input], can_convert_documents=can_convert_documents
     )
     assert conversions == []
 
 
 class TestFileInputTableReadCheck:
     @pytest.mark.parametrize("mime_type", [XLSX_MIME, "text/csv", None])
-    def test_a_workbook_a_csv_file_or_an_unknown_format_passes(self, mocker: MockerFixture, mime_type: str | None) -> None:
-        _check(mocker=mocker, mime_type=mime_type)
+    def test_a_workbook_a_csv_file_or_an_unknown_format_passes(self, mime_type: str | None) -> None:
+        _check(mime_type=mime_type)
 
     @pytest.mark.parametrize("mime_type", ["application/vnd.ms-excel", "text/plain", "application/octet-stream", "text/x-csv"])
-    def test_a_csv_file_declared_with_a_type_naming_no_table_format_passes_by_its_name(self, mocker: MockerFixture, mime_type: str) -> None:
+    def test_a_csv_file_declared_with_a_type_naming_no_table_format_passes_by_its_name(self, mime_type: str) -> None:
         """The step judges such a file by its name and its bytes, so run setup leaves it to the step."""
-        _check(mocker=mocker, mime_type=mime_type, file_name="data.csv")
+        _check(mime_type=mime_type, file_name="data.csv")
 
     @pytest.mark.parametrize(
         ("mime_type", "format_key", "described"),
@@ -65,9 +63,9 @@ class TestFileInputTableReadCheck:
             pytest.param(DOCX_MIME, "docx", "a Word document (.docx)", id="word-even-with-a-converter"),
         ],
     )
-    def test_another_format_is_refused_naming_the_reader(self, mocker: MockerFixture, mime_type: str, format_key: str, described: str) -> None:
+    def test_another_format_is_refused_naming_the_reader(self, mime_type: str, format_key: str, described: str) -> None:
         with pytest.raises(PipelineInputFormatUnsupportedError) as exc_info:
-            _check(mocker=mocker, mime_type=mime_type, can_convert_documents=True)
+            _check(mime_type=mime_type, can_convert_documents=True)
 
         message = exc_info.value.message
         assert f"Input 'budget' is {described}: pipe 'read_budget' reads a table from it" in message

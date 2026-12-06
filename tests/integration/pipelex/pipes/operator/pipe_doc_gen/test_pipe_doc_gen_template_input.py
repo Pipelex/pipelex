@@ -20,15 +20,15 @@ from pipelex.cogt.doc_gen.exceptions import DocGenRenderError
 from pipelex.cogt.doc_gen.table_fill import TableFill
 from pipelex.cogt.doc_gen.template_check import TemplateFinding, TemplateFindingSeverity
 from pipelex.config import get_config
-from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.errors.problem import ProblemView
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager, set_current_library
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_operators.doc_gen.exceptions import PipeDocGenTemplateInputUnfitError
-from pipelex.pipeline import doc_gen_template_inputs, execution_seams
+from pipelex.pipeline import doc_gen_template_inputs, execution_seams, file_input_consumers
 from pipelex.pipeline.exceptions import ValidateBundleError
+from pipelex.pipeline.file_input_consumers import FileInputConsumer
 from pipelex.pipeline.pipeline_run_setup import pipeline_run_setup
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.pipeline.validate_bundle import validate_bundle
@@ -228,14 +228,12 @@ class TestPipeDocGenTemplateInput:
         The entry step is handed to the check under a code the library does not hold, so a lookup by its reference finds
         nothing: the check must use the step the walk reached, and refuse the run before any step starts.
         """
-        real_check = doc_gen_template_inputs.check_doc_gen_template_inputs
+        real_collect = file_input_consumers.collect_file_input_consumers
 
-        async def _check_with_an_unkeyed_step(*, entry_pipe: PipeAbstract, working_memory: WorkingMemory, read_scope: str | None) -> None:
-            await real_check(
-                entry_pipe=entry_pipe.model_copy(update={"code": "kept_under_another_key"}), working_memory=working_memory, read_scope=read_scope
-            )
+        def _collect_from_an_unkeyed_step(entry_pipe: PipeAbstract) -> dict[str, list[FileInputConsumer]]:
+            return real_collect(entry_pipe.model_copy(update={"code": "kept_under_another_key"}))
 
-        mocker.patch.object(execution_seams, "check_doc_gen_template_inputs", side_effect=_check_with_an_unkeyed_step)
+        mocker.patch.object(execution_seams, "collect_file_input_consumers", side_effect=_collect_from_an_unkeyed_step)
         setup_checker_spy = mocker.spy(doc_gen_template_inputs, "check_office_template")
         xlsx_stub_engines.findings = [TemplateFinding(severity=TemplateFindingSeverity.ERROR, message="The workbook holds no Table")]
 

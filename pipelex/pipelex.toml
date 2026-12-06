@@ -620,6 +620,15 @@ max_dry_run_mock_items = 100000
 # run that would build more is refused. A distributed dry run counts each worker activity against a budget of its own. A
 # request cannot change it.
 max_dry_run_mock_text_characters = 20000000
+# How many fields the example of an input's expected shape renders before it stops expanding nested concepts, the
+# example a refused input's message quotes. Past it, a nested concept is named, ClassName(...), rather than expanded:
+# a concept whose fields each hold the next concept describes an example that multiplies at every level, while the
+# message shows only its beginning. An ordinary concept's example is far smaller, so it is quoted whole.
+max_expected_shape_fields = 1000
+# The most pipe visits run setup makes when it walks the entry pipe to find which steps will read a run's file inputs, a
+# pipe reached with the same tracked inputs being visited once. A method whose walk would visit more is refused before
+# the run starts. A method of ordinary size visits far fewer.
+max_file_input_walk_visits = 10000
 
 [interpreter.builder]
 fix_loop_max_attempts = 10
