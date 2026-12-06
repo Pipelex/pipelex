@@ -23,18 +23,20 @@ from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.structured_content import StructuredContent
-from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_operators.doc_gen.pipe_doc_gen import PipeDocGen
-from pipelex.pipeline.file_input_consumers import FileInputConsumer, collect_file_input_consumers
+from pipelex.pipeline.file_input_consumers import FileInputConsumer
 from pipelex.pipeline.input_normalizer import FileInputPath, collect_file_inputs
 from pipelex.runtime_hub import get_report_delegate, get_storage_provider
 
 
-async def check_doc_gen_template_inputs(*, entry_pipe: PipeAbstract, working_memory: WorkingMemory, read_scope: str | None) -> None:
+async def check_doc_gen_template_inputs(
+    *, consumers_by_slot: dict[str, list[FileInputConsumer]], working_memory: WorkingMemory, read_scope: str | None
+) -> None:
     """Check every template a run input supplies to a `PipeDocGen` step certain to run, against its engine's template checker.
 
     Args:
-        entry_pipe: The pipe the run starts from. Its library must be loaded.
+        consumers_by_slot: The consumers of the run's entry pipe, by entry input slot (`collect_file_input_consumers`),
+            the walk run setup made once for this check and the check of the file inputs against their consumers.
         working_memory: The run's inputs, prepared by run setup.
         read_scope: The run's read scope, under which each template is read.
 
@@ -48,7 +50,7 @@ async def check_doc_gen_template_inputs(*, entry_pipe: PipeAbstract, working_mem
         return
     template_consumers = [
         consumer
-        for consumers in collect_file_input_consumers(entry_pipe).values()
+        for consumers in consumers_by_slot.values()
         for consumer in consumers
         if consumer.kind.is_doc_gen_template and not consumer.is_conditional
     ]

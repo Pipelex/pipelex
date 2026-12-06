@@ -6,13 +6,15 @@ deployment's configuration outside any scope:
 - **The maximum declared item count**, the most items one slot may hold. A host opens
   :func:`scoped_max_declared_item_count` from a request's own maximum, such as a hosted plane from the caller's plan, and
   everything run in that context, the library load and the dry run's mock builders included, reads it.
-- **The dry run's mock budget**, the most mock items one in-process dry run or one validation builds in all, whatever
-  the slots. :func:`scoped_dry_run_mock_budget` opens one tally for the block, or joins the one already open, so a
-  validation's sweep, a run's mock inputs and pipes, and the concurrent branches of a batch all add to the same tally.
-  The tally lives in one process: each worker activity of a distributed dry run counts against a budget of its own.
+- **The dry run's mock budgets**, the most mock items, and the most characters of mock text, one in-process dry run or
+  one validation builds in all, whatever the slots. :func:`scoped_dry_run_mock_budget` opens one tally for the block, or
+  joins the one already open, so a validation's sweep, a run's mock inputs and pipes, and the concurrent branches of a
+  batch all add to the same tally. The tally lives in one process: each worker activity of a distributed dry run counts
+  against budgets of its own.
 
 This module reads no configuration, so the pipe machinery can open the scopes without importing the configuration
-singleton: the budget's size is the configuration's, read when an item is added (`spend_dry_run_mock_items`).
+singleton: the budgets' sizes are the configuration's, read when an item or a text is added (`spend_dry_run_mock_items`,
+`spend_dry_run_mock_text_characters`).
 """
 
 import threading
@@ -65,7 +67,7 @@ def get_scoped_max_declared_item_count() -> int | None:
 
 
 class DryRunMockTally:
-    """The mock items one dry run has built so far, against the budget the configuration sets.
+    """The mock items, and the characters of mock text, one dry run has built so far, against the budgets the configuration sets.
 
     The scope holds this one mutable object rather than a number, so every context copied from the scope's shares it:
     the concurrent branches of a batch, each run as a task in its own copy of the context, and a load's worker thread
@@ -75,6 +77,7 @@ class DryRunMockTally:
 
     def __init__(self) -> None:
         self._built = 0
+        self._text_characters = 0
         self._lock = threading.Lock()
 
     @property
@@ -82,12 +85,25 @@ class DryRunMockTally:
         """How many mock items the dry run has built so far."""
         return self._built
 
+    @property
+    def text_characters(self) -> int:
+        """How many characters of mock text the dry run has built so far."""
+        return self._text_characters
+
     def add_within(self, *, count: int, budget: int) -> bool:
         """Add `count` mock items when the tally stays within `budget`, and say whether it did; past it, add nothing."""
         with self._lock:
             if self._built + count > budget:
                 return False
             self._built += count
+            return True
+
+    def add_text_characters_within(self, *, count: int, budget: int) -> bool:
+        """Add `count` characters of mock text when the tally stays within `budget`, and say whether it did; past it, add nothing."""
+        with self._lock:
+            if self._text_characters + count > budget:
+                return False
+            self._text_characters += count
             return True
 
 

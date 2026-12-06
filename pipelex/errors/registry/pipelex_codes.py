@@ -66,6 +66,8 @@ class PipelexErrorCode(StrEnum):
     DEPLOYMENT_PYTHON_STRUCTURES_REFUSED = "pipelex.deployment.python_structures_refused"
     DEPLOYMENT_DECLARED_COUNT_OVER_LIMIT = "pipelex.deployment.declared_count_over_limit"
     DEPLOYMENT_DRY_RUN_MOCK_BUDGET_EXCEEDED = "pipelex.deployment.dry_run_mock_budget_exceeded"
+    DEPLOYMENT_DRY_RUN_MOCK_TEXT_BUDGET_EXCEEDED = "pipelex.deployment.dry_run_mock_text_budget_exceeded"
+    DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED = "pipelex.deployment.file_input_walk_budget_exceeded"
     DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT = "pipelex.deployment.repeated_values_over_limit"
     DEPLOYMENT_TOKEN_CLAIMS_INVALID = "pipelex.deployment.token_claims_invalid"
     DOCGEN_ENGINE_UNAVAILABLE = "pipelex.docgen.engine_unavailable"
@@ -858,6 +860,39 @@ class DeploymentDryRunMockBudgetExceededParams(PipelexErrorParams):
     budget: int
 
 
+class DeploymentDryRunMockTextBudgetExceededParams(PipelexErrorParams):
+    """The parameters of `pipelex.deployment.dry_run_mock_text_budget_exceeded`.
+
+    A dry run of the method would build more mock text than this runtime allows.
+
+    Attributes:
+        slot: What the dry run was building when it passed the budget, such as a dry run's mock text.
+        budget: The most characters of mock text this runtime builds for one dry run.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_DRY_RUN_MOCK_TEXT_BUDGET_EXCEEDED
+
+    slot: str
+    budget: int
+
+
+class DeploymentFileInputWalkBudgetExceededParams(PipelexErrorParams):
+    """The parameters of `pipelex.deployment.file_input_walk_budget_exceeded`.
+
+    Finding which steps read the run's file inputs would visit more pipes than this runtime allows.
+
+    Attributes:
+        pipe_ref: The pipe the run starts from.
+        budget: The most pipes this runtime visits for one run when it finds which steps read the run's file
+            inputs.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED
+
+    pipe_ref: str
+    budget: int
+
+
 class DeploymentRepeatedValuesOverLimitParams(PipelexErrorParams):
     """The parameters of `pipelex.deployment.repeated_values_over_limit`.
 
@@ -1213,6 +1248,8 @@ PIPELEX_ERROR_PARAMS: dict[PipelexErrorCode, type[PipelexErrorParams]] = {
     PipelexErrorCode.DEPLOYMENT_PYTHON_STRUCTURES_REFUSED: DeploymentPythonStructuresRefusedParams,
     PipelexErrorCode.DEPLOYMENT_DECLARED_COUNT_OVER_LIMIT: DeploymentDeclaredCountOverLimitParams,
     PipelexErrorCode.DEPLOYMENT_DRY_RUN_MOCK_BUDGET_EXCEEDED: DeploymentDryRunMockBudgetExceededParams,
+    PipelexErrorCode.DEPLOYMENT_DRY_RUN_MOCK_TEXT_BUDGET_EXCEEDED: DeploymentDryRunMockTextBudgetExceededParams,
+    PipelexErrorCode.DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED: DeploymentFileInputWalkBudgetExceededParams,
     PipelexErrorCode.DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT: DeploymentRepeatedValuesOverLimitParams,
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: DeploymentTokenClaimsInvalidParams,
     PipelexErrorCode.DOCGEN_ENGINE_UNAVAILABLE: DocgenEngineUnavailableParams,
@@ -1846,6 +1883,45 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         ),
         other_step="contact_owner",
         other_step_detail="Ask the method's owner to declare fewer items across the method, so that a dry run builds at most {budget} mock items.",
+    ),
+    PipelexErrorCode.DEPLOYMENT_DRY_RUN_MOCK_TEXT_BUDGET_EXCEEDED: PipelexErrorEntry(
+        title="A dry run of the method would build more mock text than this runtime allows",
+        domain="method",
+        retry="no",
+        status=422,
+        detail=(
+            "A dry run of the method would build more than {budget} characters of mock text in all, the most this runtime builds for one dry run, "
+            "when it reached {slot}."
+        ),
+        actor_step="change_method",
+        actor_step_detail=(
+            "Ask for shorter texts across the method, such as a smaller min_length on the text fields of the concepts it builds many of, so that a "
+            "dry run builds at most {budget} characters of mock text, then run it again."
+        ),
+        other_step="contact_owner",
+        other_step_detail=(
+            "Ask the method's owner to ask for shorter texts across the method, so that a dry run builds at most {budget} characters of mock text."
+        ),
+    ),
+    PipelexErrorCode.DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED: PipelexErrorEntry(
+        title="Finding which steps read the run's file inputs would visit more pipes than this runtime allows",
+        domain="method",
+        retry="no",
+        status=422,
+        detail=(
+            "Finding which steps of {pipe_ref} read the run's file inputs would visit more than {budget} pipes, the most this runtime visits for "
+            "one run."
+        ),
+        actor_step="change_method",
+        actor_step_detail=(
+            "Call fewer steps from more than one place with different inputs, so that finding the steps reading the run's files visits at most "
+            "{budget} pipes, then run it again."
+        ),
+        other_step="contact_owner",
+        other_step_detail=(
+            "Ask the method's owner to simplify how its steps call one another, so that finding the steps reading the run's files visits at most "
+            "{budget} pipes."
+        ),
     ),
     PipelexErrorCode.DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT: PipelexErrorEntry(
         title="A value of the run repeats its shared parts more than this runtime writes out",

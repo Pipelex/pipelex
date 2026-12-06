@@ -101,6 +101,7 @@ DryRunError | inherits cause, else runtime.unexpected
 DryRunGraphNotProducedError | runtime.unexpected
 DryRunMockBudgetError | pipelex.deployment.dry_run_mock_budget_exceeded
 DryRunMockBuildError | method.mock_unsatisfiable
+DryRunMockTextBudgetError | pipelex.deployment.dry_run_mock_text_budget_exceeded
 DryRunObjectFidelityError | method.mock_unsatisfiable
 DuplicateAudioConverterError | pipelex.plugin.conflict
 DuplicateBundleValidatorError | pipelex.plugin.conflict
@@ -136,6 +137,7 @@ ExtractInputError | one of runtime.unexpected, model.capability_unsupported
 ExtractInputFormatError | input.file_type_unsupported
 ExtractJobFailureError | inherits cause, else runtime.unexpected; or chosen: runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, provider.outcome_unknown, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted
 ExtractModelNotFoundError | model.unavailable
+FileInputWalkBudgetError | pipelex.deployment.file_input_walk_budget_exceeded
 FileTypeError | one of input.file_type_unsupported, provider.response_invalid
 FixTransactionError | runtime.unexpected
 FixWriteConflictError | method.changed_concurrently

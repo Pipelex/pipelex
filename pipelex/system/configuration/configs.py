@@ -141,6 +141,22 @@ class MethodLimitsConfig(ConfigModel):
     `max_dry_run_mock_items` is the most mock items one in-process validation or dry run builds in all, whatever the
     slots: the per-slot maximum leaves their sum and their products unbounded, such as many inputs each declaring the
     maximum, or a batch over a list whose every branch builds another list. A distributed dry run counts each of its
+    worker activities against a budget of its own. A request cannot change it. A mock object counts as many items as it
+    holds objects, itself and every object nested in it at any depth.
+
+    `max_dry_run_mock_text_characters` is the most characters of mock text one in-process validation or dry run builds
+    in all, such as the texts a dry run fills to a field's `min_length`, which the mock-item budget counts once whatever
+    their length. A distributed dry run counts each of its worker activities against a budget of its own. A request
+    cannot change it.
+
+    `max_expected_shape_fields` is how many fields the example of an input's expected shape renders before it stops
+    expanding nested concepts, the example a refused input's message quotes; a class it expands is written whole. Past
+    it, a nested concept is named rather than expanded (`ConceptRepresentationGenerator`), so a concept whose fields
+    each hold the next concept cannot make a refusal render an example that multiplies at every level.
+
+    `max_file_input_walk_visits` is the most pipes run setup visits when it walks the entry pipe to find the steps that
+    will read a run's file inputs (`pipelex.pipeline.file_input_consumers`), a pipe reached with the same tracked inputs
+    being visited once. A method whose walk would visit more is refused before the run starts, as the method's own.
     worker activities against a budget of its own. A request cannot change it.
 
     `max_repeated_values` and `max_repeated_characters` bound how much writing a value out may repeat of the parts it
@@ -153,6 +169,9 @@ class MethodLimitsConfig(ConfigModel):
     max_declared_item_count: int = Field(ge=1, le=DECLARED_ITEM_COUNT_CEILING)
     max_declared_item_count_ceiling: int = Field(ge=1, le=DECLARED_ITEM_COUNT_CEILING)
     max_dry_run_mock_items: int = Field(ge=1)
+    max_dry_run_mock_text_characters: int = Field(ge=1)
+    max_expected_shape_fields: int = Field(ge=1)
+    max_file_input_walk_visits: int = Field(ge=1)
     max_repeated_values: int = Field(ge=0)
     max_repeated_characters: int = Field(ge=0)
 

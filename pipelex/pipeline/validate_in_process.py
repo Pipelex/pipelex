@@ -21,12 +21,13 @@ point that bypasses this orchestrator.)
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from pipelex import log
 from pipelex.base_exceptions import PipelexError, ValidationErrorItem
 from pipelex.core.pipes.declared_item_count import validate_requested_max_declared_item_count
 from pipelex.core.pipes.declared_item_count_scope import scoped_dry_run_mock_budget, scoped_max_declared_item_count
+from pipelex.core.pipes.pipe_io_artifacts import PipeIOArtifacts
 from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager, set_current_library
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.libraries.method_tree_listing import MethodTreeListing, get_scoped_tree_listing
@@ -43,7 +44,7 @@ from pipelex.pipeline.liftable_pipes import LiftablePipeEntry, build_liftable_pi
 from pipelex.pipeline.method_entry import select_method_entry
 from pipelex.pipeline.tree_files_read import TreeFilesRead, build_tree_files_read
 from pipelex.pipeline.usage_stats_reporting import MethodValidationReport
-from pipelex.pipeline.validate_bundle import validate_bundle
+from pipelex.pipeline.validate_bundle import ValidateBundleResult, validate_bundle
 from pipelex.pipeline.validation_report import PipelexValidationReport, build_validation_report
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.system.job_metadata import validate_request_id
@@ -72,6 +73,44 @@ def _graph_target_ref(
         return select_method_entry(tree=tree_listing.method_tree(handed_over=method_dir)).pipe_ref
     except MethodEntryError:
         return None
+
+
+class _WindowArtifacts(NamedTuple):
+    """What a validation derives from its open library besides the graph: the I/O artifacts and the report's projections."""
+
+    artifacts: PipeIOArtifacts
+    liftable_pipes: list[LiftablePipeEntry]
+    tree_files_read: TreeFilesRead
+    warnings: list[ValidationErrorItem]
+
+
+def _derive_window_artifacts(*, result: ValidateBundleResult) -> _WindowArtifacts:
+    """Derive the I/O artifacts, the liftable pipes, the tree files read and the advisory warnings of a validated bundle.
+
+    Must run while the validation library is current: the descriptors and the hint lint read its crate, and the
+    contracts resolve its structure classes.
+    """
+    # One crate qualification per validate pass — the descriptors and the hint lint read the same one.
+    qualified_crate = qualify_current_library_crate()
+    # The three I/O artifacts come from the one builder a run uses too, so a validate report and
+    # a run's results directory cannot drift on how they are derived.
+    artifacts = build_pipe_io_artifacts(result.pipes, qualified_crate=qualified_crate)
+    # One taint walk per validate pass — both report projections read the same analyses.
+    taint_analyses = collect_controller_taint_analyses(result.pipes)
+    warnings: list[ValidationErrorItem] = build_advisory_warnings(
+        taint_analyses=taint_analyses,
+        input_form=artifacts.input_form,
+        entry_pipe_refs=collect_entry_pipe_refs(result.blueprints),
+        qualified_crate=qualified_crate,
+        dry_run_result=result.dry_run_result,
+    )
+    return _WindowArtifacts(
+        artifacts=artifacts,
+        liftable_pipes=build_liftable_pipes(taint_analyses),
+        # The files of the method's tree each pipe reads, as building and validating it resolved them.
+        tree_files_read=build_tree_files_read(pipes=result.pipes),
+        warnings=warnings,
+    )
 
 
 async def validate_bundles_in_process(
@@ -144,7 +183,9 @@ async def validate_bundles_in_process(
             ``[interpreter.method_limits] max_declared_item_count`` (`pipelex.core.pipes.declared_item_count`). It may
             not pass the deployment's ``max_declared_item_count_ceiling``. Whatever it is, the whole pass builds at most
             ``max_dry_run_mock_items`` mock items, past which its dry run is the invalid verdict
-            ``pipelex.deployment.dry_run_mock_budget_exceeded``.
+            ``pipelex.deployment.dry_run_mock_budget_exceeded``, and at most ``max_dry_run_mock_text_characters``
+            characters of mock text filled to a field's constraints, past which it is
+            ``pipelex.deployment.dry_run_mock_text_budget_exceeded``.
 
     Returns:
         PipelexValidationReport with the structural artifacts of a valid bundle.
@@ -236,23 +277,13 @@ async def _validate_bundles_in_scope(
         # something inside the window later moves the contextvar.
         validation_library_id = get_current_library_id_or_none()
         validation_report.describe(pipes=result.pipes)
-        # One crate qualification per validate pass — the descriptors and the hint lint read the same one.
-        qualified_crate = qualify_current_library_crate()
-        # The three I/O artifacts come from the one builder a run uses too, so a validate report and
-        # a run's results directory cannot drift on how they are derived.
-        artifacts = build_pipe_io_artifacts(result.pipes, qualified_crate=qualified_crate)
-        # One taint walk per validate pass — both report projections read the same analyses.
-        taint_analyses = collect_controller_taint_analyses(result.pipes)
-        liftable_pipes: list[LiftablePipeEntry] = build_liftable_pipes(taint_analyses)
-        # The files of the method's tree each pipe reads, as building and validating it resolved them.
-        tree_files_read: TreeFilesRead = build_tree_files_read(pipes=result.pipes)
-        warnings: list[ValidationErrorItem] = build_advisory_warnings(
-            taint_analyses=taint_analyses,
-            input_form=artifacts.input_form,
-            entry_pipe_refs=collect_entry_pipe_refs(result.blueprints),
-            qualified_crate=qualified_crate,
-            dry_run_result=result.dry_run_result,
-        )
+        # Deriving the artifacts walks every pipe's concepts, blocking work that a large method makes long: it runs in a
+        # worker thread, inside the same window, the open validation library being current there too.
+        window_artifacts = await run_method_load(_derive_window_artifacts, result=result)
+        artifacts = window_artifacts.artifacts
+        liftable_pipes = window_artifacts.liftable_pipes
+        tree_files_read = window_artifacts.tree_files_read
+        warnings = window_artifacts.warnings
         validation_report.count_warnings(count=len(warnings))
         # A method tree's entry pipe is read from its files on this host's disk: blocking work, done in a worker thread.
         graph_target_ref = await run_method_load(
