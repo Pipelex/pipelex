@@ -1706,7 +1706,9 @@ paths:
 
         formatter options are caller input errors and return a 422 `request.invalid`
 
-        naming `options`.'
+        naming `options`. A formatted file past `MAX_FORMATTED_MTHDS_BYTES` is a 413
+
+        `request.too_large` naming `content`.'
       operationId: format_mthds_v1_format_post
       requestBody:
         content:
@@ -4250,7 +4252,7 @@ components:
           - type: 'null'
           title: Options
           description: Optional formatter options passed through to `pipelex_tools.format_mthds`, such as `column_width`.
-            Malformed option values return a 422 problem response.
+            `indent_string` holds at most 16 spaces or tabs. Malformed option values return a 422 problem response.
       type: object
       required:
       - content

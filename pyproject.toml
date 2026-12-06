@@ -39,7 +39,7 @@ dependencies = [
   "opentelemetry-semantic-conventions>=0.59b0",
   "opentelemetry-sdk>=1.39.0",                      # 1.39+ exports InMemoryLogRecordExporter, which the otlp sink's tests use
   "pillow>=13.0.0",
-  "pipelex-tools-py>=0.8.2",
+  "pipelex-tools-py>=0.8.3",
   # The client for the hosted Pipelex API, behind hosted runs (pipelex/hosted/). Pinned exactly, like
   # mthds: each pipelex-sdk release pins mthds exactly too, so the release chosen here must pin the
   # same mthds as this file, and the two pins move together (the bump-mthds skill says so).
