@@ -29,6 +29,7 @@ from mthds.protocol.pipeline_inputs import PipelineInputs
 
 from pipelex import log
 from pipelex.base_exceptions import PipelexUnexpectedError
+from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
@@ -384,6 +385,20 @@ def load_libraries_and_activate(library_dirs: Sequence[str | Path] | None = None
     return library_id
 
 
+def _declares_an_input_taking_any_file(*, pipe: PipeAbstract) -> bool:
+    """Whether the pipe declares an input a run may fill with a file although its mock is none.
+
+    A `native.Anything` input takes any value and a `Dynamic` one keeps whatever it is given, a document or an image
+    included, yet their mocks are a text and a dynamic content. A dry run on mock inputs walks for such a pipe as for one
+    whose mocks hold a file, so a validation refuses a method past the walk's budget as its first run with files would.
+    """
+    for named_stuff_spec in pipe.inputs.named_stuff_specs:
+        concept = named_stuff_spec.concept
+        if NativeConceptCode.is_dynamic_concept(concept_code=concept.code) or not concept.declares_a_structure_class:
+            return True
+    return False
+
+
 async def prepare_pipe_job(
     pipe: PipeAbstract,
     *,
@@ -539,7 +554,7 @@ async def prepare_pipe_job(
     # worker thread of the method-derivation pool, where the run's library is current. A dry run on mock inputs walks
     # too, though it reads no file: a validation then refuses a method past the budget as its first run with files would.
     consumers_by_slot: dict[str, list[FileInputConsumer]] = {}
-    if working_memory and holds_file_inputs(working_memory):
+    if working_memory and (holds_file_inputs(working_memory) or (execution_config.is_mock_inputs and _declares_an_input_taking_any_file(pipe=pipe))):
         consumers_by_slot = await run_method_derivation(collect_file_input_consumers, pipe)
 
     # Establish the format of every image and document input, which runs whether or not relocation is

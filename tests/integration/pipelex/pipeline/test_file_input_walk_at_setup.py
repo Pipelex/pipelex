@@ -52,6 +52,35 @@ output = "Page[]"
 """
 
 
+def _shared_levels_reading_any_value_bundle(*, depth: int, concept: str) -> str:
+    """The shared levels with every slot typed `concept`, whose mock holds no file, the last level reading it in a prompt."""
+    level_pipes: list[str] = []
+    for level_index in range(depth):
+        next_pipe = "summarize" if level_index == depth - 1 else f"level_{level_index + 1}"
+        pipe_code = "main" if level_index == 0 else f"level_{level_index}"
+        level_pipes.append(f"""
+[pipe.{pipe_code}]
+type = "PipeSequence"
+description = "Call the next level twice"
+inputs = {{ transcript = "{concept}" }}
+output = "Text"
+steps = [{{ pipe = "{next_pipe}", result = "first_summary" }}, {{ pipe = "{next_pipe}", result = "summary" }}]
+""")
+    return f"""domain = "{_DOMAIN}_any"
+description = "Shared levels reading a value of any kind"
+main_pipe = "main"
+{"".join(level_pipes)}
+[pipe.summarize]
+type = "PipeLLM"
+description = "Summarize the transcript"
+inputs = {{ transcript = "{concept}" }}
+output = "Text"
+prompt = '''Summarize:
+@transcript
+'''
+"""
+
+
 def _run_config(*, mock_inputs: bool) -> PipelineExecutionConfig:
     return (
         get_config()
@@ -147,3 +176,14 @@ class TestFileInputWalkAtSetup:
 
         assert len(derivation_threads) == 1
         assert derivation_threads[0].startswith(METHOD_DERIVATION_THREADS.name)
+
+    @pytest.mark.parametrize("concept", ["Anything", "Dynamic"])
+    async def test_a_validation_reports_the_budget_for_an_input_taking_any_file(self, mocker: MockerFixture, concept: str) -> None:
+        """A run may send a document to an `Anything` or `Dynamic` input, whose mock is no file, so the validation walks too."""
+        mocker.patch.object(get_config().interpreter.method_limits, "max_file_input_walk_visits", 3)
+
+        with pytest.raises(ValidateBundleError) as exc_info:
+            await validate_bundles_in_process(mthds_contents=[_shared_levels_reading_any_value_bundle(depth=4, concept=concept)])
+
+        problem = exc_info.value.to_problem(view=ProblemView.OPERATOR)
+        assert any(item.code == PipelexErrorCode.DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED for item in problem.errors or [])
