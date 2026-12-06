@@ -37,3 +37,41 @@ class PdfDocumentUnreadableError(ToolError):
     @override
     def problem_params(self) -> dict[str, Any]:
         return {"input": self.input_name, "file_type": "pdf", "reason": "pdf_load_failed"}
+
+
+class PdfTooManyPagesError(ToolError):
+    """A PDF has more pages than the runtime draws page views of, ``[runtime.pdf_reading] max_page_views_pages``.
+
+    Refused before any page is drawn, as ``input.too_large``, the input's fault: ``size`` is the document's page count and
+    ``limit`` the most pages drawn. A count of pages is none of the units the code's ``unit`` takes, so the problem
+    withholds ``unit`` and its sentences name the counts without one, as a ``PipeBatch`` refused for the width of its
+    list does (``pipelex.errors.problem``). The renderer does not know the input; the leaf that does names it with
+    :meth:`with_input`.
+    """
+
+    error_code = CoreCode.INPUT_TOO_LARGE
+    user_action = UserAction(
+        kind=UserActionKind.CHANGE_INPUT,
+        detail="Split the PDF into documents with fewer pages, or raise [runtime.pdf_reading] max_page_views_pages if you run the runtime yourself.",
+    )
+
+    def __init__(self, message: str, *, limit: int, size: int):
+        super().__init__(message)
+        # The most pages a document may have for its page views to be drawn, and the pages this one has.
+        self.limit = limit
+        self.size = size
+        # The input the file came from, as a caller writes it, which the catch site that knows it gives.
+        self.input_name: str | None = None
+
+    def with_input(self, *, input_name: str) -> Self:
+        """Name, where it is caught, the input whose file has too many pages.
+
+        Returns:
+            This error, so that the catch site can re-raise it.
+        """
+        self.input_name = input_name
+        return self
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"input": self.input_name, "limit": self.limit, "size": self.size}
