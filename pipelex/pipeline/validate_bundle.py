@@ -45,6 +45,7 @@ from pipelex.pipeline.validate_bundle_translation import (
     withholding_host_library_files,
 )
 from pipelex.system.caller_identity import CallerIdentity
+from pipelex.tools.jinja2.jinja2_parsing import sharing_template_parses
 
 PYTHON_SUFFIX = ".py"
 
@@ -243,17 +244,20 @@ async def validate_bundle(
         set_current_library(library_id=library_id)
 
         if method_dir is not None:
-            result = await _validate_method_dir(
-                method_dir=method_dir,
-                methods_dirs=methods_dirs,
-                library_dirs=library_dirs,
-                library_id=library_id,
-                allow_signatures=allow_signatures,
-                dry_run_pipe_codes=dry_run_pipe_codes,
-                caller_identity=caller_identity,
-                collect_dry_run_warnings=collect_dry_run_warnings,
-                tree_listing=listing,
-            )
+            # Each template is parsed once for the whole validation, its loads and its dry runs alike (a scope the caller
+            # opened around it is the one shared).
+            with sharing_template_parses():
+                result = await _validate_method_dir(
+                    method_dir=method_dir,
+                    methods_dirs=methods_dirs,
+                    library_dirs=library_dirs,
+                    library_id=library_id,
+                    allow_signatures=allow_signatures,
+                    dry_run_pipe_codes=dry_run_pipe_codes,
+                    caller_identity=caller_identity,
+                    collect_dry_run_warnings=collect_dry_run_warnings,
+                    tree_listing=listing,
+                )
             success = True
             return result
 
@@ -278,7 +282,9 @@ async def validate_bundle(
             host_library_tree_faults = nullcontext()
         # Every load below, the reading and parsing of the bundles it loads included, runs in a worker thread, off the
         # event loop (see `validate_bundle`), its refusals translated here, while the library is still open and current.
-        with host_library_withholding, translate_to_validate_bundle_error():
+        # Each template is parsed once for the whole validation, its loads and its dry runs alike (a scope the caller
+        # opened around it is the one shared).
+        with host_library_withholding, translate_to_validate_bundle_error(), sharing_template_parses():
             if effective_dirs:
                 log.verbose(f"Loading libraries from {len(effective_dirs)} directory(ies) ({source_label}) for validation")
                 with host_library_tree_faults:
