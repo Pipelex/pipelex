@@ -19,6 +19,7 @@ from pipelex.language.contract_facts import (
     ValueClass,
     ValueFormat,
     _SizedCache,  # pyright: ignore[reportPrivateUsage]
+    _estimated_compiled_bytes,  # pyright: ignore[reportPrivateUsage]
     applicability_findings,
     constraint_break_message,
     contradiction_findings,
@@ -168,6 +169,11 @@ class TestContractFacts:
             ("(?x)(?-x:a {3})", 4),
             ("(?x)[ ]{3}", 9),
             ("(ab){ 100}", 8),
+            ("(?x)(ab){#ten\n100}", 200),
+            ("(?x)(ab){100#ten\n}", 200),
+            ("(?x)(ab){1#ten\n00}", 200),
+            ("(?x)(ab){#a } inside a comment\n100}", 200),
+            ("(?x)(ab){#no line end", 3),
         ],
     )
     def test_expanded_positions(self, pattern: str, positions: int) -> None:
@@ -186,6 +192,9 @@ class TestContractFacts:
             "(?ix)(ab){ 100000}",
             "(?x)(a{100})\n{1000}",
             "(?x)(a{100}# a comment )\n){1000}",
+            "(?x)(ab){#c\n100000}",
+            "(?x)(ab){100000#c\n}",
+            "(?x)(ab){ 100000 , #c\n}",
             "[A-Za-z0-9+/]{4000}",
             "[a-z]{2001}",
         ],
@@ -231,6 +240,12 @@ class TestContractFacts:
         started = time.perf_counter()
         assert pattern_compile_error(pattern=pattern) is None
         assert time.perf_counter() - started < 1.0
+
+    def test_a_verbose_count_holding_a_comment_is_estimated_at_its_count(self) -> None:
+        """The size a kept compiled pattern is charged reads a verbose count holding a comment as the engine reads it."""
+        plain = _estimated_compiled_bytes(pattern="(?x)(ab){100}")
+        assert _estimated_compiled_bytes(pattern="(?x)(ab){#c\n100}") == plain
+        assert _estimated_compiled_bytes(pattern="(?x)(ab){100#c\n}") == plain
 
     def test_a_kept_pattern_counts_its_source_text_against_the_cache_bound(self) -> None:
         """A pattern kept for the next search counts its own text, a long comment included, not only its compiled form."""

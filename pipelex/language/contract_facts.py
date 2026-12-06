@@ -506,10 +506,7 @@ form or a record means comes near this bound, which also keeps a pattern within 
 
 _QUANTIFIER_COUNT = re.compile(r"\{(\d+)(?:,\d*)?\}")
 _VERBOSE_QUANTIFIER_COUNT = re.compile(r"(\d+)(?:,\d*)?")
-# The braces of a counted repetition in verbose mode, read no further than the first character a count cannot hold, so a
-# `#` (which makes the braces literal) or any other character ends the reading where it stands.
-_VERBOSE_QUANTIFIER_BRACES = re.compile(r"\{([\s\d,]*)\}")
-_WHITESPACE = re.compile(r"\s+")
+_COUNT_CHARACTERS = frozenset("0123456789,")
 _MAX_COUNT_DIGITS = 7
 
 # A group's inline flags: those it turns on, those it turns off, and whether they hold for its contents (`:`) or for the
@@ -549,17 +546,33 @@ def _count_at(*, pattern: str, start: int, is_verbose: bool) -> tuple[str, int] 
     """The digits of the lower count of the counted repetition whose `{` is at `start`, and the index just past its `}`,
     or `None` when the braces hold no count.
 
-    In verbose mode the `regex` engine ignores whitespace inside the braces, so `{ 1 000 }` counts a thousand there, while a
-    comment inside them makes the braces literal.
+    In verbose mode the `regex` engine ignores whitespace and `#` comments inside the braces, so `{ 1 000 }` counts a
+    thousand there, and so do the same braces with a comment line before or after the digits. The braces are read no further than the first character a count cannot hold, a comment
+    skipped to the end of its line, so each part of a pattern is read once.
     """
     if not is_verbose:
         count_match = _QUANTIFIER_COUNT.match(pattern, start)
         return None if count_match is None else (count_match.group(1), count_match.end())
-    braces_match = _VERBOSE_QUANTIFIER_BRACES.match(pattern, start)
-    if braces_match is None:
-        return None
-    count_match = _VERBOSE_QUANTIFIER_COUNT.fullmatch(_WHITESPACE.sub("", braces_match.group(1)))
-    return None if count_match is None else (count_match.group(1), braces_match.end())
+    count_characters: list[str] = []
+    index = start + 1
+    while index < len(pattern):
+        character = pattern[index]
+        if character == "}":
+            count_match = _VERBOSE_QUANTIFIER_COUNT.fullmatch("".join(count_characters))
+            return None if count_match is None else (count_match.group(1), index + 1)
+        if character == "#":
+            line_end = pattern.find("\n", index)
+            if line_end < 0:
+                return None
+            index = line_end + 1
+        elif character.isspace():
+            index += 1
+        elif character in _COUNT_CHARACTERS:
+            count_characters.append(character)
+            index += 1
+        else:
+            return None
+    return None
 
 
 def _verbose_inside_group(*, pattern: str, start: int, is_verbose: bool) -> tuple[bool, bool]:
