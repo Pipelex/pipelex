@@ -154,10 +154,10 @@ class MethodLimitsConfig(ConfigModel):
     refuses the pattern it was searching as malformed. A request cannot change it.
 
     `max_run_input_pattern_search_seconds` is the most time the searches of authored `pattern` facts in one run's input
-    values may take together, each search still stopped at its own time limit and the values of one input at their
-    shared limit: the fields of its structured inputs while they are shaped, then the values of every slot at its entry
-    pipe's input gate, each against this budget. A value searched past it is refused as not checked. A request cannot
-    change it.
+    values may take in each of the two steps that check them, each search still stopped at its own time limit and the
+    values of one input at their shared limit: the shaping of its structured inputs' fields has this budget, and the
+    check of every slot's values at its entry pipe's input gate has it again. A value searched past it is refused as not
+    checked. A request cannot change it.
 
     `max_expected_shape_fields` is how many fields the example of an input's expected shape renders before it stops
     expanding nested concepts, the example a refused input's message quotes; a class it expands is written whole. Past

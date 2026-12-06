@@ -321,8 +321,8 @@ max_dry_run_mock_items = 100000
 max_dry_run_mock_text_characters = 20000000
 # The most seconds the pattern searches in one method load's examples and defaults take together.
 max_method_load_pattern_search_seconds = 5.0
-# The most seconds the pattern searches in one run's input values take together, while they are shaped and again at the
-# entry pipe's input gate.
+# The most seconds the pattern searches in one run's input values take while they are shaped, and again, as a budget of
+# its own, at the entry pipe's input gate.
 max_run_input_pattern_search_seconds = 5.0
 # How many fields the example of an input's expected shape renders before it stops expanding nested concepts, which a
 # refused input's message quotes; past it, a nested concept is named rather than expanded.
