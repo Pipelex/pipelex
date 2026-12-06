@@ -1621,6 +1621,56 @@
       "default": "results/observer",
       "open_node": false
     },
+    "runtime.pdf_reading": {
+      "value_type": "table",
+      "required": true,
+      "open_node": false
+    },
+    "runtime.pdf_reading.max_embedded_image_pixels": {
+      "value_type": "int",
+      "required": true,
+      "default": 100000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.pdf_reading.max_embedded_images_pixels": {
+      "value_type": "int",
+      "required": true,
+      "default": 2000000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.pdf_reading.max_page_view_pixels": {
+      "value_type": "int",
+      "required": true,
+      "default": 50000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.pdf_reading.max_page_views_pages": {
+      "value_type": "int",
+      "required": true,
+      "default": 5000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.pdf_reading.max_page_views_pixels": {
+      "value_type": "int",
+      "required": true,
+      "default": 2000000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
     "runtime.plugins": {
       "value_type": "table",
       "required": true,

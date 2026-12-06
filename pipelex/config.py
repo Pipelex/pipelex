@@ -5,6 +5,7 @@ from pipelex.runtime_hub import get_optional_config, get_optional_integration_mo
 from pipelex.system.configuration.configs import PipelexConfig
 from pipelex.system.environment import get_optional_env
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
+from pipelex.tools.pdf.pdf_reading_config import PdfReadingConfig
 from pipelex.tools.tabular.table_reading_config import TableReadingConfig
 
 METHODS_FETCH_ON_MISS_ENV_VAR = "PIPELEX_METHODS_FETCH_ON_MISS"
@@ -112,6 +113,31 @@ def table_reading_limits() -> TableReadingConfig:
     if not isinstance(optional_config, PipelexConfig):
         return TABLE_READING_FALLBACK
     return optional_config.runtime.table_reading
+
+
+PDF_READING_FALLBACK = PdfReadingConfig(
+    max_page_view_pixels=50_000_000,
+    max_page_views_pixels=2_000_000_000,
+    max_page_views_pages=5_000,
+    max_embedded_image_pixels=100_000_000,
+    max_embedded_images_pixels=2_000_000_000,
+)
+"""The limits a PDF is drawn and decoded under when no config is loaded: the defaults ``pipelex/pipelex.toml`` ships, which a test pins.
+
+A safety floor, as :data:`TABLE_READING_FALLBACK` is: a process that reads a PDF before, or without, loading the config
+must still bound the pixels a file's declared dimensions make it allocate.
+"""
+
+
+def pdf_reading_limits() -> PdfReadingConfig:
+    """The limits drawing a PDF's pages and decoding its embedded images are held to in this process (non-raising).
+
+    The config's ``runtime.pdf_reading``, falling back to :data:`PDF_READING_FALLBACK` when no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return PDF_READING_FALLBACK
+    return optional_config.runtime.pdf_reading
 
 
 DOC_GEN_LIMITS_FALLBACK = DocGenLimitsConfig(
