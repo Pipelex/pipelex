@@ -2082,6 +2082,7 @@ class LibraryManager(LibraryManagerAbstract):
 
         # One load fetches a bounded number of packages: a load that would fetch more is refused before any fetch,
         # with an item for each package it would have fetched.
+        load_fetches = LoadFetches()
         match address_dependency_sources:
             case AddressDependencySources.SHIPPED:
                 pass
@@ -2090,6 +2091,7 @@ class LibraryManager(LibraryManagerAbstract):
                     full_addresses=[alias for alias in first_references if alias not in library.dependency_libraries],
                     methods_dirs=methods_dirs,
                     extra_search_dirs=extra_search_dirs,
+                    load_fetches=load_fetches,
                 )
                 if len(to_fetch) > MAX_FETCHES_PER_LOAD:
                     too_many_items: list[PipesAndConceptValidationErrorData] = []
@@ -2111,7 +2113,6 @@ class LibraryManager(LibraryManagerAbstract):
                         pipe_concept_validation_errors=too_many_items,
                     )
 
-        load_fetches = LoadFetches()
         unresolved_items: list[PipesAndConceptValidationErrorData] = []
         for full_address, (reference, blueprint) in first_references.items():
             if full_address in library.dependency_libraries:

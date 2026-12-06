@@ -14,7 +14,8 @@ identity, and only searched, never written (:func:`find_vendored_method`).
 
 What fetching costs is bounded (`pipelex.methods.fetch_limits`): one load fetches at most
 `MAX_FETCHES_PER_LOAD` packages, refused all together before any fetch when it would need more
-(:func:`addresses_to_fetch`), and spends at most `LOAD_FETCH_SECONDS` fetching (:class:`LoadFetches`);
+(:func:`addresses_to_fetch`), and starts no fetch once `LOAD_FETCH_SECONDS` have passed since its first
+(:class:`LoadFetches`), a fetch under way running to its own time limits;
 at most `MAX_CONCURRENT_FETCHES` fetches run at once in the process, whatever load asked for them;
 a reference whose fetch failed is answered with that failure for `FAILED_FETCH_RETRY_SECONDS`
 before it is fetched again; and the copies fetched on a miss are kept within a bound in the store
@@ -36,6 +37,7 @@ from pipelex.config import METHODS_FETCH_ON_MISS_ENV_VAR, is_method_fetch_on_mis
 from pipelex.methods.exceptions import (
     MethodDependencyFetchError,
     MethodFetchDisabledError,
+    MethodInstallError,
     MethodRefError,
     MethodRefParseError,
     MethodStructuresRefusedError,
@@ -62,33 +64,41 @@ _SHIP_OR_INSTALL_HINT = f"Ship the packages with the bundle under `.mthds/method
 _FETCH_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_FETCHES)
 
 
+def _failure_key(*, ref: MethodRef) -> str:
+    """The key a reference's failed fetch is remembered under: its address case-folded, as the store looks it up, and its
+    tag as written, since git tags are case-sensitive."""
+    folded_address = ref.address.casefold()
+    return folded_address if ref.tag is None else f"{folded_address}@{ref.tag}"
+
+
 class _FailedFetches:
-    """The references whose fetch failed lately, each with the refusal it gave, answered again without a fetch."""
+    """The references whose fetch failed lately, each with the error it raised, raised again without a fetch."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        # reference, case-folded -> (when the fetch failed, on the monotonic clock; the refusal it gave)
-        self._failures: dict[str, tuple[float, str]] = {}
+        # failure key -> (when the fetch failed, on the monotonic clock; the error it raised)
+        self._failures: dict[str, tuple[float, MethodRefError]] = {}
 
-    def recent_refusal(self, *, ref_str: str) -> str | None:
-        """The refusal a fetch of `ref_str` gave less than `FAILED_FETCH_RETRY_SECONDS` ago, or None."""
+    def recent_failure(self, *, ref: MethodRef) -> MethodRefError | None:
+        """The error a fetch of `ref` raised less than `FAILED_FETCH_RETRY_SECONDS` ago, or None."""
+        key = _failure_key(ref=ref)
         with self._lock:
-            failure = self._failures.get(ref_str.casefold())
+            failure = self._failures.get(key)
             if failure is None:
                 return None
-            failed_at, refusal = failure
+            failed_at, error = failure
             if monotonic() - failed_at >= FAILED_FETCH_RETRY_SECONDS:
-                del self._failures[ref_str.casefold()]
+                del self._failures[key]
                 return None
-            return refusal
+            return error
 
-    def record(self, *, ref_str: str, refusal: str) -> None:
+    def record(self, *, ref: MethodRef, error: MethodRefError) -> None:
         now = monotonic()
         with self._lock:
-            expired = [key for key, (failed_at, _refusal) in self._failures.items() if now - failed_at >= FAILED_FETCH_RETRY_SECONDS]
+            expired = [key for key, (failed_at, _error) in self._failures.items() if now - failed_at >= FAILED_FETCH_RETRY_SECONDS]
             for key in expired:
                 del self._failures[key]
-            self._failures[ref_str.casefold()] = (now, refusal)
+            self._failures[_failure_key(ref=ref)] = (now, error)
 
     def forget_all(self) -> None:
         with self._lock:
@@ -103,12 +113,29 @@ def forget_failed_fetches() -> None:
     _FAILED_FETCHES.forget_all()
 
 
+def _raise_recent_failure(*, ref: MethodRef) -> None:
+    """Raise again the error a fetch of `ref` raised lately, when it did, rather than fetch it again."""
+    recent_failure = _FAILED_FETCHES.recent_failure(ref=ref)
+    if recent_failure is not None:
+        raise recent_failure.with_traceback(None)
+
+
 class LoadFetches:
     """The fetches one library load made on a miss, held to the load's bounds: a count, and a time from its first fetch."""
 
     def __init__(self) -> None:
         self._fetch_count = 0
         self._deadline: float | None = None
+        self._relied_on_copies: set[Path] = set()
+
+    def rely_on(self, *, method_dir: Path) -> None:
+        """Record that the load resolves a package to the installed copy at `method_dir`, which its fetches never remove."""
+        self._relied_on_copies.add(method_dir)
+
+    @property
+    def relied_on_copies(self) -> frozenset[Path]:
+        """The installed copies the load resolves packages to, found before its fetches or installed by them."""
+        return frozenset(self._relied_on_copies)
 
     def claim(self, *, ref: MethodRef) -> float:
         """Count one more fetch of the load, the fetch of `ref`, and return the seconds the load has left to fetch.
@@ -227,17 +254,21 @@ def addresses_to_fetch(
     full_addresses: Iterable[str],
     methods_dirs: list[Path] | None = None,
     extra_search_dirs: list[Path] | None = None,
+    load_fetches: LoadFetches | None = None,
 ) -> list[str]:
     """The references among ``full_addresses`` a load would fetch, found before anything is fetched.
 
-    A reference is fetched when fetch-on-miss is enabled, its address is one this runtime fetches, and no package the
-    load was handed (``methods_dirs``) nor any installed one answers it. References naming one address with different
-    tags are answered by one fetch, so only the first of them is listed.
+    A reference is fetched when fetch-on-miss is enabled, its address is one this runtime fetches, no package the load
+    was handed (``methods_dirs``) nor any installed one answers it, and its fetch did not fail lately (that failure is
+    given again without a fetch). References naming one address with different tags are answered by one fetch, so only
+    the first of them is listed.
 
     Args:
         full_addresses: The address-based aliases the load's bundles call, as written, with any ``@<tag>``.
         methods_dirs: The load's own methods directories, searched first.
         extra_search_dirs: Additional ``.mthds/methods/`` directories the installed lookup scans.
+        load_fetches: The load's fetches, told which installed copies answer the load, so its own fetches never
+            remove them before the load reaches them.
 
     Returns:
         The references the load would fetch, in the order given.
@@ -259,14 +290,19 @@ def addresses_to_fetch(
         seen_addresses.add(folded_address)
         if find_method_by_full_address(lookup.address, methods=vendored_methods) is not None:
             continue
-        if find_method_by_full_address(lookup.address, methods=installed_methods) is not None:
+        installed = find_method_by_full_address(lookup.address, methods=installed_methods)
+        if installed is not None:
+            if load_fetches is not None:
+                load_fetches.rely_on(method_dir=installed.path)
+            continue
+        if _FAILED_FETCHES.recent_failure(ref=lookup.ref) is not None:
             continue
         to_fetch.append(full_address)
     return to_fetch
 
 
 def _fetch_package(*, ref: MethodRef, clone_dir: Path) -> FetchedMethodPackage:
-    """Fetch the package `ref` names into `clone_dir`, a failure recorded so the reference is not fetched again at once.
+    """Fetch the package `ref` names into `clone_dir`, a failure remembered so the reference is not fetched again at once.
 
     Raises:
         MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
@@ -276,19 +312,63 @@ def _fetch_package(*, ref: MethodRef, clone_dir: Path) -> FetchedMethodPackage:
         # Sandbox-hosted deployments hard-refuse fetched packages that declare in-process
         # Python structure classes (the security seam); locally the caller's scan warns instead.
         return fetch_method_package(ref=ref, dest_dir=clone_dir, refuse_structures=is_pipe_func_sandbox_hosted())
-    except MethodStructuresRefusedError:
-        # Already the rule-naming refusal — surface it as-is, not as a generic fetch failure.
+    except MethodStructuresRefusedError as exc:
+        # Already the rule-naming refusal — surfaced as-is, not as a generic fetch failure, and given again as-is.
+        _FAILED_FETCHES.record(ref=ref, error=exc)
         raise
     except MethodRefError as exc:
         msg = (
             f"Method '{ref.ref_str}' is referenced but not installed, and fetching it failed: {exc} "
             f"Correct the address or the tag, {VENDORING_HINT}, or {MANUAL_INSTALL_HINT}."
         )
-        _FAILED_FETCHES.record(
-            ref_str=ref.ref_str,
-            refusal=f"{msg} This runtime fetches it again {FAILED_FETCH_RETRY_SECONDS} seconds after the failed fetch.",
-        )
+        remembered = MethodDependencyFetchError(f"{msg} This runtime fetches it again {FAILED_FETCH_RETRY_SECONDS} seconds after the failed fetch.")
+        remembered.__cause__ = exc
+        _FAILED_FETCHES.record(ref=ref, error=remembered)
         raise MethodDependencyFetchError(msg) from exc
+
+
+def _fetch_and_install(*, ref: MethodRef, methods_dir: Path | None) -> tuple[FetchedMethodPackage, InstalledMethod]:
+    """Fetch the package `ref` names and install it into the store, a failure to install remembered like a failed fetch.
+
+    Raises:
+        MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
+        MethodDependencyFetchError: The fetch failed.
+        MethodInstallError: Installing the package failed.
+    """
+    clone_dir = Path(tempfile.mkdtemp(prefix="mthds_fetch_on_miss_"))
+    try:
+        fetched = _fetch_package(ref=ref, clone_dir=clone_dir)
+
+        violations = scan_structured_content_classes(package_dir=fetched.package_dir)
+        if violations:
+            # The remedy rides in `user_action`, which the console prints whole; `STRUCTURES_REFUSAL_REMEDY` says it at length in the refusal.
+            log.warning(
+                "A fetched method declares Python structure classes, which hosted runs refuse",
+                fields={
+                    "package_address": fetched.full_address,
+                    "structure_classes": describe_structured_content_violations(violations=violations),
+                    USER_ACTION_FIELD: "Declare these types as MTHDS concepts with inline structures",
+                },
+            )
+
+        name = fetched.manifest.name or fetched.package_dir.name
+        # An occupied install target is resolved by identity inside install_method_package: a
+        # concurrent install of the same package (by full address) is returned and used, while a
+        # different occupant — two packages sharing the bare name — is a loud collision error.
+        try:
+            installed = install_method_package(
+                package_dir=fetched.package_dir,
+                name=name,
+                full_address=fetched.full_address,
+                provenance=fetched.provenance,
+                methods_dir=methods_dir,
+            )
+        except MethodInstallError as exc:
+            _FAILED_FETCHES.record(ref=ref, error=exc)
+            raise
+    finally:
+        shutil.rmtree(clone_dir, ignore_errors=True)
+    return fetched, installed
 
 
 def _warn_on_tag_mismatch(*, installed: InstalledMethod, ref: MethodRef | None) -> None:
@@ -354,6 +434,8 @@ def resolve_address_based_method(
     if installed is not None:
         _warn_on_tag_mismatch(installed=installed, ref=ref)
         mark_fetched_copy_used(method_dir=installed.path)
+        if load_fetches is not None:
+            load_fetches.rely_on(method_dir=installed.path)
         return installed
 
     if parse_error is not None:
@@ -376,45 +458,26 @@ def resolve_address_based_method(
         )
         raise MethodFetchDisabledError(msg)
 
-    recent_refusal = _FAILED_FETCHES.recent_refusal(ref_str=ref.ref_str)
-    if recent_refusal is not None:
-        raise MethodDependencyFetchError(recent_refusal)
+    _raise_recent_failure(ref=ref)
     seconds_left = (load_fetches or LoadFetches()).claim(ref=ref)
 
-    clone_dir = Path(tempfile.mkdtemp(prefix="mthds_fetch_on_miss_"))
-    try:
-        with _fetch_slot(ref=ref, seconds_left=seconds_left):
-            fetched = _fetch_package(ref=ref, clone_dir=clone_dir)
-
-        violations = scan_structured_content_classes(package_dir=fetched.package_dir)
-        if violations:
-            # The remedy rides in `user_action`, which the console prints whole; `STRUCTURES_REFUSAL_REMEDY` says it at length in the refusal.
-            log.warning(
-                "A fetched method declares Python structure classes, which hosted runs refuse",
-                fields={
-                    "package_address": fetched.full_address,
-                    "structure_classes": describe_structured_content_violations(violations=violations),
-                    USER_ACTION_FIELD: "Declare these types as MTHDS concepts with inline structures",
-                },
+    with _fetch_slot(ref=ref, seconds_left=seconds_left):
+        # While this load waited for its slot, another may have fetched the package, or failed to: the store and the
+        # failures are read again, so the package is not fetched twice.
+        _raise_recent_failure(ref=ref)
+        installed = find_method_by_full_address(lookup.address, extra_search_dirs=extra_search_dirs)
+        if installed is not None:
+            mark_fetched_copy_used(method_dir=installed.path)
+        else:
+            fetched, installed = _fetch_and_install(ref=ref, methods_dir=methods_dir)
+            log.info(
+                "Fetched a method package and installed it",
+                fields={"package_address": fetched.full_address, "commit_sha": fetched.commit_sha, OTelLogAttr.FILE_PATH: str(installed.path)},
             )
-
-        name = fetched.manifest.name or fetched.package_dir.name
-        # An occupied install target is resolved by identity inside install_method_package: a
-        # concurrent install of the same package (by full address) is returned and used, while a
-        # different occupant — two packages sharing the bare name — is a loud collision error.
-        installed = install_method_package(
-            package_dir=fetched.package_dir,
-            name=name,
-            full_address=fetched.full_address,
-            provenance=fetched.provenance,
-            methods_dir=methods_dir,
-        )
-    finally:
-        shutil.rmtree(clone_dir, ignore_errors=True)
-
-    bound_fetched_copies(store_root=installed.path.parent, keep=installed.path)
-    log.info(
-        "Fetched a method package and installed it",
-        fields={"package_address": fetched.full_address, "commit_sha": fetched.commit_sha, OTelLogAttr.FILE_PATH: str(installed.path)},
-    )
+    if load_fetches is None:
+        keep = {installed.path}
+    else:
+        load_fetches.rely_on(method_dir=installed.path)
+        keep = set(load_fetches.relied_on_copies)
+    bound_fetched_copies(store_root=installed.path.parent, keep=keep)
     return installed

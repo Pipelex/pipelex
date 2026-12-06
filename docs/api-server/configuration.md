@@ -112,7 +112,7 @@ PIPELEX_ENV=dev
 #
 # Fetching the packages a method calls by address, on a miss (enforced by the pipelex runtime):
 # PIPELEX_MAX_FETCHES_PER_LOAD=32             # packages one load fetches; a load needing more fetches none
-# PIPELEX_LOAD_FETCH_SECONDS=300              # time one load spends fetching, all its fetches together
+# PIPELEX_LOAD_FETCH_SECONDS=300              # time after a load's first fetch past which it starts no other
 # PIPELEX_MAX_CONCURRENT_FETCHES=2            # fetches running at once in the process
 # PIPELEX_FAILED_FETCH_RETRY_SECONDS=60       # a failed fetch is answered with its failure this long
 # PIPELEX_MAX_KEPT_FETCHED_PACKAGES=256       # fetched copies kept in ~/.mthds/methods/, least recently used leave first

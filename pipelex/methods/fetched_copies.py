@@ -21,6 +21,7 @@ import shutil
 import threading
 import time
 import uuid
+from collections.abc import Collection
 from pathlib import Path
 from typing import NamedTuple
 
@@ -29,6 +30,7 @@ from pipelex.cli.installed_methods import PROVENANCE_FILENAME
 from pipelex.core.method_trees.method_file_store import LOCAL_METHOD_FILES
 from pipelex.methods.fetch_limits import MAX_KEPT_FETCHED_PACKAGES, MAX_KEPT_FETCHED_TOTAL_BYTES
 from pipelex.system.telemetry.otel_constants import OTelLogAttr
+from pipelex.tools.log.error_fields import error_fields
 
 #: How long after a load used a fetched copy it is kept whatever the bound: the time between a lookup answering a load
 #: and the load holding the copy's files is short, and this covers it with room to spare.
@@ -108,37 +110,50 @@ def _remove_copy(*, path: Path) -> bool:
     return True
 
 
-def bound_fetched_copies(*, store_root: Path, keep: Path) -> None:
+def bound_fetched_copies(*, store_root: Path, keep: Collection[Path]) -> None:
     """Remove the least recently used copies fetched on a miss from ``store_root`` until it holds no more than the bound.
+
+    The pass runs after an install that succeeded, so it never fails the load that made it: a store it cannot read
+    whole, for instance because another process removed a copy while it was walked, is left as it is until the next pass.
 
     Args:
         store_root: The installed-methods store the copies were installed into.
-        keep: The copy just installed, which this pass never removes.
+        keep: The copies this pass never removes: the copy just installed, and those the load it is part of resolves to.
     """
     with _BOUNDING_LOCK:
-        copies = _fetched_copies(store_root=store_root)
-        copy_count = len(copies)
-        total_bytes = sum(fetched_copy.size for fetched_copy in copies)
-        if copy_count <= MAX_KEPT_FETCHED_PACKAGES and total_bytes <= MAX_KEPT_FETCHED_TOTAL_BYTES:
-            return
-        kept_path = keep.resolve()
-        held_directories = {held.resolve() for held in LOCAL_METHOD_FILES.held_directories()}
-        recent_since = time.time() - RECENT_USE_SECONDS
-        removed_count = 0
-        for fetched_copy in copies:
-            if copy_count <= MAX_KEPT_FETCHED_PACKAGES and total_bytes <= MAX_KEPT_FETCHED_TOTAL_BYTES:
-                break
-            if fetched_copy.path == kept_path or fetched_copy.last_used >= recent_since:
-                continue
-            if _is_held(path=fetched_copy.path, held_directories=held_directories):
-                continue
-            if not _remove_copy(path=fetched_copy.path):
-                continue
-            copy_count -= 1
-            total_bytes -= fetched_copy.size
-            removed_count += 1
-        if removed_count:
-            log.info(
-                "Removed the least recently used fetched methods",
-                fields={"removed_count": removed_count, "kept_count": copy_count, OTelLogAttr.FILE_PATH: str(store_root)},
+        try:
+            _bound_fetched_copies(store_root=store_root, keep=keep)
+        except OSError as exc:
+            log.warning(
+                "Could not bring the fetched methods within their bound",
+                fields={OTelLogAttr.FILE_PATH: str(store_root), **error_fields(exc=exc)},
             )
+
+
+def _bound_fetched_copies(*, store_root: Path, keep: Collection[Path]) -> None:
+    copies = _fetched_copies(store_root=store_root)
+    copy_count = len(copies)
+    total_bytes = sum(fetched_copy.size for fetched_copy in copies)
+    if copy_count <= MAX_KEPT_FETCHED_PACKAGES and total_bytes <= MAX_KEPT_FETCHED_TOTAL_BYTES:
+        return
+    kept_paths = {kept.resolve() for kept in keep}
+    held_directories = {held.resolve() for held in LOCAL_METHOD_FILES.held_directories()}
+    recent_since = time.time() - RECENT_USE_SECONDS
+    removed_count = 0
+    for fetched_copy in copies:
+        if copy_count <= MAX_KEPT_FETCHED_PACKAGES and total_bytes <= MAX_KEPT_FETCHED_TOTAL_BYTES:
+            break
+        if fetched_copy.path in kept_paths or fetched_copy.last_used >= recent_since:
+            continue
+        if _is_held(path=fetched_copy.path, held_directories=held_directories):
+            continue
+        if not _remove_copy(path=fetched_copy.path):
+            continue
+        copy_count -= 1
+        total_bytes -= fetched_copy.size
+        removed_count += 1
+    if removed_count:
+        log.info(
+            "Removed the least recently used fetched methods",
+            fields={"removed_count": removed_count, "kept_count": copy_count, OTelLogAttr.FILE_PATH: str(store_root)},
+        )

@@ -44,7 +44,7 @@ class TestBoundFetchedCopies:
         older = _add_copy(store_root, name="older", last_used=_AN_HOUR_AGO - 50)
         newest = _add_copy(store_root, name="newest")
 
-        bound_fetched_copies(store_root=store_root, keep=newest)
+        bound_fetched_copies(store_root=store_root, keep={newest})
 
         assert not oldest.exists()
         assert older.is_dir()
@@ -56,7 +56,7 @@ class TestBoundFetchedCopies:
         first = _add_copy(store_root, name="first")
         second = _add_copy(store_root, name="second")
 
-        bound_fetched_copies(store_root=store_root, keep=second)
+        bound_fetched_copies(store_root=store_root, keep={second})
 
         assert installed_by_hand.is_dir()
         assert first.is_dir()
@@ -67,7 +67,7 @@ class TestBoundFetchedCopies:
         large = _add_copy(store_root, name="large", size=90, last_used=_AN_HOUR_AGO - 100)
         small = _add_copy(store_root, name="small", size=20)
 
-        bound_fetched_copies(store_root=store_root, keep=small)
+        bound_fetched_copies(store_root=store_root, keep={small})
 
         assert not large.exists()
         assert small.is_dir()
@@ -79,7 +79,7 @@ class TestBoundFetchedCopies:
         newest = _add_copy(store_root, name="newest")
         mocker.patch.object(LOCAL_METHOD_FILES, "held_directories", return_value={held})
 
-        bound_fetched_copies(store_root=store_root, keep=newest)
+        bound_fetched_copies(store_root=store_root, keep={newest})
 
         assert held.is_dir()
         assert used_lately.is_dir()
@@ -91,3 +91,12 @@ class TestBoundFetchedCopies:
         mark_fetched_copy_used(method_dir=installed_by_hand)
 
         assert not (installed_by_hand / PROVENANCE_FILENAME).exists()
+
+    def test_a_store_that_cannot_be_read_whole_fails_nothing(self, store_root: Path, mocker: MockerFixture) -> None:
+        """The pass runs after a good install: a copy removed while it walks the store leaves the store as it is."""
+        newest = _add_copy(store_root, name="newest")
+        mocker.patch("pipelex.methods.fetched_copies._fetched_copies", side_effect=FileNotFoundError("removed while walked"))
+
+        bound_fetched_copies(store_root=store_root, keep={newest})
+
+        assert newest.is_dir()
