@@ -148,7 +148,7 @@ class TestPromptRenderingPurity:
                 )
             ),
             working_memory=_make_working_memory(),
-            pipe_run_params=PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=10, batch_max_concurrency=None),
+            pipe_run_params=PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
         )
 
         assert pipe_llm.model_dump() == snapshot
