@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol
 from markdown_it import MarkdownIt
 from markdown_it.tree import SyntaxTreeNode
 
-from pipelex.tools.jinja2.jinja2_render_budget import MARKDOWN_UNITS_PER_CHARACTER, RenderBudget, active_render_budget
+from pipelex.tools.jinja2.jinja2_render_budget import MARKDOWN_UNITS_PER_CHARACTER, BudgetKind, RenderBudget, active_render_budget
 from pipelex.tools.markdown.exceptions import MarkdownParserDependencyError
 
 if TYPE_CHECKING:
@@ -121,7 +121,7 @@ def render_markdown_as_html(markdown_text: str) -> str:
         return html
     parsed = charged_parse(markdown_text=markdown_text, budget=budget, operation=_CONVERTING, output_bound=html_length_bound)
     rendered: str = parser.renderer.render(parsed.tokens, parser.options, parsed.env)
-    budget.charge(units=len(rendered), operation=_CONVERTING)
+    budget.charge(units=len(rendered), operation=_CONVERTING, kind=BudgetKind.OUTPUT)
     return rendered
 
 
@@ -149,11 +149,11 @@ def charged_parse(*, markdown_text: str, budget: RenderBudget, operation: str, o
     Raises:
         RenderBudgetExceededError: a step would overdraw the budget, `operation` naming the conversion.
     """
-    budget.charge(units=MARKDOWN_UNITS_PER_CHARACTER * len(markdown_text), operation=operation)
-    budget.charge(units=MARKDOWN_UNITS_PER_CHARACTER * table_cells_bound(markdown_text=markdown_text), operation=operation)
+    budget.charge(units=MARKDOWN_UNITS_PER_CHARACTER * len(markdown_text), operation=operation, kind=BudgetKind.OUTPUT)
+    budget.charge(units=MARKDOWN_UNITS_PER_CHARACTER * table_cells_bound(markdown_text=markdown_text), operation=operation, kind=BudgetKind.OUTPUT)
     env: dict[str, Any] = {}
     tokens = get_markdown_parser().parse(markdown_text, env)
-    budget.afford(units=output_bound(tokens=tokens), operation=operation)
+    budget.afford(units=output_bound(tokens=tokens), operation=operation, kind=BudgetKind.OUTPUT)
     return ParsedMarkdown(tokens=tokens, env=env)
 
 

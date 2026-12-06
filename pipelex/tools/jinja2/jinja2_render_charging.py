@@ -37,16 +37,21 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     CALL_UNITS,
     DEFAULT_RENDER_BUDGET_UNITS,
     EAGER_TYPES,
+    ELEMENT_UNITS,
     ESCAPE_FACTOR,
+    NODE_UNITS,
     STEP_UNITS,
+    BudgetKind,
     DescribedOperation,
     RenderBudget,
     charged_if_lazy,
     charged_iterable,
     check_int_result,
     compare_weight,
+    data_text_bound,
     describe_operation,
     is_data_object,
+    loop_body_units,
     produced_size,
     refuse_int_result,
     size_of,
@@ -149,26 +154,48 @@ def _inputs_units(*, values: tuple[Any, ...], keywords: dict[str, Any], step: in
     return units
 
 
-def _charge_result(*, budget: RenderBudget, result: Any, operation: str | Callable[[], str | DescribedOperation], produces_int: bool) -> Any:
+def _charge_result(
+    *, budget: RenderBudget, result: Any, operation: str | Callable[[], str | DescribedOperation], kind: BudgetKind, produces_int: bool
+) -> Any:
     if produces_int and type(result) is int:
         # Only an operator or a filter produces an integer it checks, and neither quotes a name a value supplied.
-        check_int_result(value=result, operation=describe_operation(operation=operation).anonymous_text)
-    budget.charge(units=produced_size(result), operation=operation)
+        check_int_result(value=result, operation=describe_operation(operation=operation).anonymous_text, kind=kind)
+    budget.charge(units=produced_size(result), operation=operation, kind=kind)
     return result
 
 
 async def _charge_awaited(
-    *, budget: RenderBudget, pending: Awaitable[Any], operation: str | Callable[[], str | DescribedOperation], produces_int: bool
+    *, budget: RenderBudget, pending: Awaitable[Any], operation: str | Callable[[], str | DescribedOperation], kind: BudgetKind, produces_int: bool
 ) -> Any:
     result = await pending
-    return _charge_result(budget=budget, result=result, operation=operation, produces_int=produces_int)
+    return _charge_result(budget=budget, result=result, operation=operation, kind=kind, produces_int=produces_int)
 
 
-def _finish(*, budget: RenderBudget, result: Any, operation: str | Callable[[], str | DescribedOperation], produces_int: bool = False) -> Any:
+def _finish(
+    *, budget: RenderBudget, result: Any, operation: str | Callable[[], str | DescribedOperation], kind: BudgetKind, produces_int: bool = False
+) -> Any:
     """Charge an operation's result, once awaited when the operation is async."""
     if type(result) not in EAGER_TYPES and inspect.isawaitable(result):
-        return _charge_awaited(budget=budget, pending=result, operation=operation, produces_int=produces_int)
-    return _charge_result(budget=budget, result=result, operation=operation, produces_int=produces_int)
+        return _charge_awaited(budget=budget, pending=result, operation=operation, kind=kind, produces_int=produces_int)
+    return _charge_result(budget=budget, result=result, operation=operation, kind=kind, produces_int=produces_int)
+
+
+# The plain-value methods and the filters whose refusal is reported as padding text to a width, or as joining text or
+# items; every other method or filter as printing what it produces, and Jinja's runtime calls (a macro, `caller`, a
+# recursive `loop`) as the repeated work of a loop. Pipelex's `format` filter renders a value in a text format, which
+# is printing, while `str.format` pads its fields to their widths.
+_PADDING_METHODS: Final = frozenset({"center", "ljust", "rjust", "zfill", "expandtabs", "format", "format_map"})
+_PADDING_FILTERS: Final = frozenset({"center", "indent", "wordwrap", "truncate"})
+_JOINING_NAMES: Final = frozenset({"join", "sum"})
+
+
+def _kind_of_name(*, name: str, padding_names: frozenset[str]) -> BudgetKind:
+    """The family a refusal of the method or the filter named `name` is reported as."""
+    if name in padding_names:
+        return BudgetKind.PAD
+    if name in _JOINING_NAMES:
+        return BudgetKind.JOIN
+    return BudgetKind.OUTPUT
 
 
 ########################################################################################
@@ -197,9 +224,9 @@ class _ChargedFormatter(SandboxedFormatter):
     def format_field(self, value: Any, format_spec: str) -> Any:
         budget = self._budget
         estimate = format_field_units(value=value, spec=format_spec, limit=budget.remaining, escaping=self._escaping, memo=self._text_sizes)
-        budget.afford(units=STEP_UNITS + estimate, operation=_FORMATTING)
+        budget.afford(units=STEP_UNITS + estimate, operation=_FORMATTING, kind=BudgetKind.PAD)
         text = super().format_field(value, format_spec)
-        budget.charge(units=STEP_UNITS + size_of(text), operation=_FORMATTING)
+        budget.charge(units=STEP_UNITS + size_of(text), operation=_FORMATTING, kind=BudgetKind.PAD)
         return text
 
 
@@ -280,7 +307,10 @@ def charged_call(*, context: Context, obj: Any, args: tuple[Any, ...], kwargs: d
     plain_method = _plain_method_cost(obj=obj)
     bound_value: Any = plain_method[0] if plain_method is not None else None
     cost = plain_method[1] if plain_method is not None else LINEAR
-    budget.charge(units=_call_inputs_units(obj=obj, plain_method=plain_method, args=args, kwargs=kwargs), operation=operation)
+    kind = (
+        BudgetKind.LOOP if isinstance(obj, (Macro, LoopContext)) else _kind_of_name(name=getattr(obj, "__name__", ""), padding_names=_PADDING_METHODS)
+    )
+    budget.charge(units=_call_inputs_units(obj=obj, plain_method=plain_method, args=args, kwargs=kwargs), operation=operation, kind=kind)
     if any(type(argument) not in EAGER_TYPES for argument in args):
         args = tuple(charged_if_lazy(value=argument, budget=budget) for argument in args)
     if kwargs:
@@ -289,29 +319,32 @@ def charged_call(*, context: Context, obj: Any, args: tuple[Any, ...], kwargs: d
         args = (list(args[0]), *args[1:])
     estimate = 0
     if isinstance(obj, SandboxedStrFormat):
-        return _finish(budget=budget, result=obj.format_charged(args=args, kwargs=kwargs, budget=budget), operation=operation)
+        return _finish(budget=budget, result=obj.format_charged(args=args, kwargs=kwargs, budget=budget), operation=operation, kind=BudgetKind.PAD)
     if cost.work is not None:
         inputs = CostInputs(value=bound_value, args=args, kwargs=kwargs, limit=budget.remaining, escaping=False, environment=context.environment)
-        budget.charge(units=cost.work(inputs=inputs), operation=operation)
+        budget.charge(units=cost.work(inputs=inputs), operation=operation, kind=kind)
     if cost.estimate is not None:
         inputs = CostInputs(value=bound_value, args=args, kwargs=kwargs, limit=budget.remaining, escaping=False, environment=context.environment)
         estimate = cost.estimate(inputs=inputs)
     elif obj is generate_lorem_ipsum:
         # Spent rather than only checked: every paragraph is generated, whatever text it ends with.
         budget.charge(
-            units=lipsum_units(inputs=CostInputs(value=None, args=args, kwargs=kwargs, limit=budget.remaining, escaping=False)), operation=operation
+            units=lipsum_units(inputs=CostInputs(value=None, args=args, kwargs=kwargs, limit=budget.remaining, escaping=False)),
+            operation=operation,
+            kind=BudgetKind.OUTPUT,
         )
     elif obj is safe_range:
         for bound in (*args, *kwargs.values()):
             if isinstance(bound, int):
-                refuse_int_result(bits=bound.bit_length(), operation="a range bound")
+                refuse_int_result(bits=bound.bit_length(), operation="a range bound", kind=BudgetKind.LOOP)
     elif isinstance(obj, LoopContext) and args:
         # A recursive loop's `loop(children)` iterates `children` without passing the loop's own
-        # iterable through the rewrite, so the elements are charged here.
-        args = (charged_iterable(iterable=args[0], budget=budget), *args[1:])
-    budget.afford(units=estimate, operation=operation)
+        # iterable through the rewrite, so the elements are charged here, each turn as much as a turn of
+        # the loop itself, which runs the same body.
+        args = (charged_iterable(iterable=args[0], budget=budget, element_units=_loop_turn_units(loop=obj)), *args[1:])
+    budget.afford(units=estimate, operation=operation, kind=kind)
     result = context.call(obj, *args, **kwargs)
-    return _finish(budget=budget, result=result, operation=operation) if cost.reads_value else result
+    return _finish(budget=budget, result=result, operation=operation, kind=kind) if cost.reads_value else result
 
 
 ########################################################################################
@@ -333,6 +366,17 @@ def _repeat_units(*, sequence: Any, times: Any) -> int | None:
 
 _ESTIMATED_OPERATORS: Final = frozenset({"*", "**", "%", "+"})
 
+# The family a refusal of each operator is reported as: `*` and `**` repeat, `%` formats to a width, `+` joins.
+_OPERATOR_KINDS: Final[dict[str, BudgetKind]] = {
+    "*": BudgetKind.REPEAT,
+    "**": BudgetKind.REPEAT,
+    "%": BudgetKind.PAD,
+    "+": BudgetKind.JOIN,
+    "-": BudgetKind.LOOP,
+    "/": BudgetKind.LOOP,
+    "//": BudgetKind.LOOP,
+}
+
 
 def _estimate_binop(*, operator: str, left: Any, right: Any, limit: int, describe: str) -> int:
     """Estimate an operator's result before it runs, refusing an integer result that would be too wide."""
@@ -344,10 +388,10 @@ def _estimate_binop(*, operator: str, left: Any, right: Any, limit: int, describ
             if repeated is not None:
                 return repeated
             if isinstance(left, int) and isinstance(right, int):
-                refuse_int_result(bits=left.bit_length() + right.bit_length(), operation=describe)
+                refuse_int_result(bits=left.bit_length() + right.bit_length(), operation=describe, kind=BudgetKind.REPEAT)
         case "**":
             if isinstance(left, int) and isinstance(right, int) and right > 0 and abs(left) > 1:
-                refuse_int_result(bits=(abs(left).bit_length() - 1) * right + 1, operation=describe)
+                refuse_int_result(bits=(abs(left).bit_length() - 1) * right + 1, operation=describe, kind=BudgetKind.REPEAT)
         case "%":
             if isinstance(left, str):
                 return percent_format_units(template=left, arguments=right, limit=limit, escaping=isinstance(left, Markup))
@@ -366,10 +410,12 @@ def charged_binop(*, context: Context, operator: str, left: Any, right: Any, com
     """Apply a binary operator the sandbox intercepted, charging it to the render's budget."""
     budget = render_budget_of(context)
     describe = _OPERATOR_DESCRIPTIONS[operator]
-    budget.charge(units=STEP_UNITS + size_of(left) + size_of(right), operation=describe)
+    kind = _OPERATOR_KINDS[operator]
+    budget.charge(units=STEP_UNITS + size_of(left) + size_of(right), operation=describe, kind=kind)
     if operator in _ESTIMATED_OPERATORS:
-        budget.afford(units=_estimate_binop(operator=operator, left=left, right=right, limit=budget.remaining, describe=describe), operation=describe)
-    return _charge_result(budget=budget, result=compute(left, right), operation=describe, produces_int=True)
+        estimate = _estimate_binop(operator=operator, left=left, right=right, limit=budget.remaining, describe=describe)
+        budget.afford(units=estimate, operation=describe, kind=kind)
+    return _charge_result(budget=budget, result=compute(left, right), operation=describe, kind=kind, produces_int=True)
 
 
 ########################################################################################
@@ -424,24 +470,25 @@ def charged_filter(*, name: str, function: Callable[..., Any]) -> Callable[..., 
     produces_int = function in INTEGER_FILTERS
     pass_arg = _pass_arg_of(function=function)
     operation = f"the filter '{name}'"
+    kind = _kind_of_name(name=name, padding_names=_PADDING_FILTERS)
 
     def apply(*, context: Context, budget: RenderBudget, value: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         escaping = bool(context.eval_ctx.autoescape)
         if cost.work is not None:
             inputs = CostInputs(value=value, args=args, kwargs=kwargs, limit=budget.remaining, escaping=escaping, environment=context.environment)
-            budget.charge(units=cost.work(inputs=inputs), operation=operation)
+            budget.charge(units=cost.work(inputs=inputs), operation=operation, kind=kind)
         if cost.estimate is not None:
             inputs = CostInputs(value=value, args=args, kwargs=kwargs, limit=budget.remaining, escaping=escaping, environment=context.environment)
-            budget.afford(units=cost.estimate(inputs=inputs), operation=operation)
+            budget.afford(units=cost.estimate(inputs=inputs), operation=operation, kind=kind)
         result = function(*_first_argument(pass_arg=pass_arg, context=context), value, *args, **kwargs)
         if not cost.reads_value:
             return result
-        return _finish(budget=budget, result=result, operation=operation, produces_int=produces_int)
+        return _finish(budget=budget, result=result, operation=operation, kind=kind, produces_int=produces_int)
 
     @pass_context
     def charged(context: Context, value: Any, *args: Any, **kwargs: Any) -> Any:
         budget = render_budget_of(context)
-        budget.charge(units=_inputs_units(values=(value, *args) if cost.reads_value else args, keywords=kwargs), operation=operation)
+        budget.charge(units=_inputs_units(values=(value, *args) if cost.reads_value else args, keywords=kwargs), operation=operation, kind=kind)
         value = charged_if_lazy(value=value, budget=budget)
         if cost.materializes and type(value) not in EAGER_TYPES:
             if hasattr(value, "__aiter__"):
@@ -475,7 +522,7 @@ def charged_test(*, name: str, function: Callable[..., Any]) -> Callable[..., An
             units += comparison_units(operator=cost.comparison, left=value, right=args[0], limit=budget.remaining)
         elif cost.scans_text and isinstance(value, str):
             units += len(value)
-        budget.charge(units=units, operation=operation)
+        budget.charge(units=units, operation=operation, kind=BudgetKind.LOOP)
         return function(*_first_argument(pass_arg=pass_arg, context=context), value, *args, **kwargs)
 
     _mark_charged(charged=charged, function=function)
@@ -525,14 +572,16 @@ def make_charged_finalize(*, inner: Callable[..., Any] | None) -> Callable[..., 
             value = inner(*_first_argument(pass_arg=inner_pass_arg, context=context), value)
         budget = render_budget_of(context)
         autoescape = context.eval_ctx.autoescape
-        # An object of the run's data is not estimated: its estimate would convert it, which printing it
-        # does once anyway, and it is charged once converted.
-        if autoescape and not is_data_object(value=value):
-            budget.afford(units=STEP_UNITS + escaped_text_size(value, limit=budget.remaining), operation=_PRINTING)
-        elif type(value) is not str and not is_data_object(value=value):
-            budget.afford(units=STEP_UNITS + text_size(value, limit=budget.remaining), operation=_PRINTING)
+        # An object of the run's data is estimated without converting it (`data_text_bound`), since its exact size
+        # would take the conversion printing it makes anyway, and charged once converted.
+        if is_data_object(value=value):
+            budget.afford(units=STEP_UNITS + data_text_bound(value, limit=budget.remaining), operation=_PRINTING, kind=BudgetKind.OUTPUT)
+        elif autoescape:
+            budget.afford(units=STEP_UNITS + escaped_text_size(value, limit=budget.remaining), operation=_PRINTING, kind=BudgetKind.OUTPUT)
+        elif type(value) is not str:
+            budget.afford(units=STEP_UNITS + text_size(value, limit=budget.remaining), operation=_PRINTING, kind=BudgetKind.OUTPUT)
         text: Any = escape(value) if autoescape else value if isinstance(value, str) else str(value)
-        budget.charge(units=STEP_UNITS + size_of(text), operation=_PRINTING)
+        budget.charge(units=STEP_UNITS + size_of(text), operation=_PRINTING, kind=BudgetKind.OUTPUT)
         return text
 
     return charged_finalize
@@ -549,6 +598,7 @@ COMPARED_FILTER: Final = "_pipelex_charged_operand"
 SLICED_FILTER: Final = "_pipelex_charged_slice"
 LITERAL_FILTER: Final = "_pipelex_charged_literal"
 PRINTED_BLOCK_FILTER: Final = "_pipelex_printed_block"
+BODY_FILTER: Final = "_pipelex_charged_body"
 
 _COMPARISONS: Final[dict[str, Callable[[Any, Any], Any]]] = {
     "eq": operator.eq,
@@ -563,9 +613,31 @@ _COMPARISONS: Final[dict[str, Callable[[Any, Any], Any]]] = {
 
 
 @pass_context
-def charged_iteration(context: Context, iterable: Any) -> Any:
-    """A loop's iterable, charged for every element the loop draws."""
-    return charged_iterable(iterable=iterable, budget=render_budget_of(context))
+def charged_iteration(context: Context, iterable: Any, body_nodes: int = 0) -> Any:
+    """A loop's iterable, charged for every element the loop draws and for the `body_nodes` nodes each turn runs."""
+    return charged_iterable(iterable=iterable, budget=render_budget_of(context), element_units=loop_body_units(body_nodes=body_nodes))
+
+
+def _loop_turn_units(*, loop: LoopContext) -> int:
+    """The units a turn of `loop` costs, read off the charged iterator the rewrite made of its iterable.
+
+    Jinja 3.1's `LoopContext` keeps the iterable it was given as `_iterable`: the charged iterator itself in a
+    sync render, and in an async one the async wrapper Jinja's `auto_aiter` put around it, which keeps it as
+    `_iterator`.
+    """
+    iterable = getattr(loop, "_iterable", None)
+    for candidate in (iterable, getattr(iterable, "_iterator", None)):
+        units = getattr(candidate, "element_units", None)
+        if isinstance(units, int):
+            return units
+    return ELEMENT_UNITS
+
+
+@pass_context
+def charged_body(context: Context, body_nodes: int) -> str:
+    """The first thing a macro's or a call block's body runs: charge the `body_nodes` nodes of the body, and print nothing."""
+    render_budget_of(context).charge(units=NODE_UNITS * body_nodes, operation="running a macro's body", kind=BudgetKind.LOOP)
+    return ""
 
 
 @pass_context
@@ -575,9 +647,9 @@ def charged_concat(context: Context, parts: list[Any]) -> Any:
     autoescape = bool(context.eval_ctx.autoescape)
     measure = escaped_text_size if autoescape else text_size
     estimate = sum(measure(part, limit=budget.remaining) for part in parts)
-    budget.afford(units=STEP_UNITS + estimate, operation="joining text with '~'")
+    budget.afford(units=STEP_UNITS + estimate, operation="joining text with '~'", kind=BudgetKind.JOIN)
     joined = markup_join(parts) if autoescape else str_join(parts)
-    budget.charge(units=STEP_UNITS + size_of(joined), operation="joining text with '~'")
+    budget.charge(units=STEP_UNITS + size_of(joined), operation="joining text with '~'", kind=BudgetKind.JOIN)
     return joined
 
 
@@ -588,7 +660,7 @@ def charged_comparison(context: Context, left: Any, operator: str, right: Any) -
     if operator in {"in", "notin"}:
         right = charged_if_lazy(value=right, budget=budget)
     units = STEP_UNITS + comparison_units(operator=operator, left=left, right=right, limit=budget.remaining)
-    budget.charge(units=units, operation="a comparison")
+    budget.charge(units=units, operation="a comparison", kind=BudgetKind.LOOP)
     return _COMPARISONS[operator](left, right)
 
 
@@ -596,7 +668,7 @@ def charged_comparison(context: Context, left: Any, operator: str, right: Any) -
 def charged_operand(context: Context, value: Any) -> Any:
     """An operand of a chained comparison (`a < b < c`), charged for everything comparing it can cost."""
     budget = render_budget_of(context)
-    budget.charge(units=STEP_UNITS + compare_weight(value, limit=budget.remaining), operation="a comparison")
+    budget.charge(units=STEP_UNITS + compare_weight(value, limit=budget.remaining), operation="a comparison", kind=BudgetKind.LOOP)
     return value
 
 
@@ -604,7 +676,7 @@ def charged_operand(context: Context, value: Any) -> Any:
 def charged_slice(context: Context, value: Any) -> Any:
     """The result of `value[start:stop]`, which Jinja slices without its `getitem` hook."""
     budget = render_budget_of(context)
-    budget.charge(units=STEP_UNITS + produced_size(value), operation="a slice")
+    budget.charge(units=STEP_UNITS + produced_size(value), operation="a slice", kind=BudgetKind.LOOP)
     return value
 
 
@@ -618,7 +690,9 @@ def charged_literal(context: Context, value: Any) -> Any:
     """
     budget = render_budget_of(context)
     units = STEP_UNITS + produced_size(value)
-    budget.charge(units=units + tuple_keys_weight(literal=value, limit=budget.remaining), operation="building a list, a tuple or a dict")
+    budget.charge(
+        units=units + tuple_keys_weight(literal=value, limit=budget.remaining), operation="building a list, a tuple or a dict", kind=BudgetKind.LOOP
+    )
     return value
 
 
@@ -641,7 +715,7 @@ def printed_block(context: Context, value: Any) -> Any:
     a printed one, so that everything a template prints is charged as printing.
     """
     if isinstance(value, str):
-        render_budget_of(context).charge(units=STEP_UNITS + size_of(value), operation=_PRINTING)
+        render_budget_of(context).charge(units=STEP_UNITS + size_of(value), operation=_PRINTING, kind=BudgetKind.OUTPUT)
         return value
     finalize = context.environment.finalize
     if finalize is not None:
@@ -657,4 +731,5 @@ INTERNAL_FILTERS: Final[dict[str, Callable[..., Any]]] = {
     SLICED_FILTER: charged_slice,
     LITERAL_FILTER: charged_literal,
     PRINTED_BLOCK_FILTER: printed_block,
+    BODY_FILTER: charged_body,
 }
