@@ -100,13 +100,25 @@ class TestDeclaredItemCountMaximum:
     def test_the_deployments_maximum_may_not_pass_its_ceiling(self) -> None:
         assert (
             MethodLimitsConfig(
-                max_declared_item_count=1000, max_declared_item_count_ceiling=1000, max_dry_run_mock_items=10, max_nested_image_paths=10
+                max_declared_item_count=1000,
+                max_declared_item_count_ceiling=1000,
+                max_dry_run_mock_items=10,
+                max_dry_run_mock_text_characters=10,
+                max_expected_shape_fields=10,
+                max_file_input_walk_visits=10,
+                max_nested_image_paths=10,
             ).max_declared_item_count
             == 1000
         )
         with pytest.raises(ValidationError, match="raise the ceiling with it"):
             MethodLimitsConfig(
-                max_declared_item_count=2000, max_declared_item_count_ceiling=1000, max_dry_run_mock_items=10, max_nested_image_paths=10
+                max_declared_item_count=2000,
+                max_declared_item_count_ceiling=1000,
+                max_dry_run_mock_items=10,
+                max_dry_run_mock_text_characters=10,
+                max_expected_shape_fields=10,
+                max_file_input_walk_visits=10,
+                max_nested_image_paths=10,
             )
 
     @pytest.mark.parametrize(

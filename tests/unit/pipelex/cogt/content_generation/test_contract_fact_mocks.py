@@ -1,11 +1,16 @@
+import time
 from typing import Any
 
 import pytest
 from pydantic import create_model
+from pytest_mock import MockerFixture
 
-from pipelex.cogt.content_generation.contract_fact_mocks import MAX_MOCK_TEXT_LENGTH, mock_text
+from pipelex.cogt.content_generation.contract_fact_mocks import MAX_MOCK_TEXT_LENGTH, MAX_PATTERN_DRAW_LENGTH, mock_text
 from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
+from pipelex.config import get_config
 from pipelex.core.concepts.contract_fact_projection import constrained_annotation
+from pipelex.core.pipes.declared_item_count_scope import scoped_dry_run_mock_budget
+from pipelex.core.pipes.exceptions import DryRunMockTextBudgetError
 from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.text_content import TextContent
@@ -87,3 +92,52 @@ class TestContractFactMocks:
     def test_a_pattern_the_generator_cannot_read_never_crashes_the_mock(self, pattern: str) -> None:
         """The runtime searches patterns the regex generator cannot draw from: the mock still comes back, as a text."""
         assert isinstance(mock_text(facts={"pattern": pattern}), str)
+
+    @pytest.mark.parametrize(
+        ("facts", "longest"),
+        [
+            pytest.param({"pattern": "^(((((((a+)+)+)+)+)+)+)$"}, MAX_PATTERN_DRAW_LENGTH, id="open-repeats-nested-seven-deep"),
+            pytest.param({"pattern": "^(((((a+)+)+)+)+)$", "max_length": 5}, 5, id="open-repeats-nested-within-a-max-length"),
+            pytest.param({"pattern": "^((([a-z]+ ?)+, )+)$"}, MAX_PATTERN_DRAW_LENGTH, id="nested-words-and-lists"),
+            pytest.param({"pattern": "a" + "(?:" * 12 + "$" + ")+" * 12}, MAX_PATTERN_DRAW_LENGTH, id="open-repeats-of-an-anchor-nested"),
+            pytest.param({"pattern": "^x" + "(?:" * 12 + ")*" * 12 + "$"}, MAX_PATTERN_DRAW_LENGTH, id="open-repeats-of-an-empty-group-nested"),
+        ],
+    )
+    def test_open_repeats_nested_deep_draw_short_texts_quickly(self, facts: dict[str, Any], longest: int) -> None:
+        """The generator's repeat limits multiply when open repeats nest, so the draws are planned to fit the site: the mock
+        honours the pattern, stays within the site's length and the draw bound, and comes back at once.
+        """
+        started = time.perf_counter()
+        text = mock_text(facts=facts)
+        assert time.perf_counter() - started < 1.0
+        assert constraint_break_message(value=text, facts=facts) is None, text
+        assert len(text) <= longest
+
+    @pytest.mark.parametrize(
+        "facts",
+        [
+            pytest.param({"pattern": "^[A-Z]{3}-[0-9]{4000}(x+)$"}, id="long-counted-repetition"),
+            pytest.param({"pattern": r"^(a{5000})\1\1$"}, id="group-read-back-twice"),
+            pytest.param({"pattern": "^b{2,3}c{2,3}$", "min_length": 5, "max_length": 5}, id="exact-length-between-repeat-counts"),
+        ],
+    )
+    def test_a_pattern_requiring_a_long_or_exact_text_is_still_drawn(self, facts: dict[str, Any]) -> None:
+        """A pattern whose texts must be long, or of a length only some repeat counts reach, is still drawn from."""
+        assert constraint_break_message(value=mock_text(facts=facts), facts=facts) is None
+
+    def test_every_mock_text_adds_its_length_to_the_dry_runs_text_budget(self) -> None:
+        """Mock texts add their lengths to the tally of the budget scope they are built in."""
+        with scoped_dry_run_mock_budget() as tally:
+            first = mock_text(facts={"min_length": 300})
+            second = mock_text(facts={"pattern": "^PO-[0-9]{6}$"})
+        assert tally.text_characters == len(first) + len(second)
+
+    def test_mock_texts_past_the_text_budget_are_refused(self, mocker: MockerFixture) -> None:
+        """Once the texts a dry run built would pass `max_dry_run_mock_text_characters`, the next one is refused."""
+        mocker.patch.object(get_config().interpreter.method_limits, "max_dry_run_mock_text_characters", 1000)
+        with scoped_dry_run_mock_budget() as tally:
+            mock_text(facts={"min_length": 600})
+            with pytest.raises(DryRunMockTextBudgetError) as exc_info:
+                mock_text(facts={"min_length": 600})
+        assert tally.text_characters == 600
+        assert exc_info.value.budget == 1000

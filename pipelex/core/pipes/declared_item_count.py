@@ -49,7 +49,7 @@ from pipelex.core.pipes.declared_item_count_scope import (
     scoped_max_declared_item_count,
     validate_max_declared_item_count,
 )
-from pipelex.core.pipes.exceptions import DeclaredItemCountLimitError, DryRunMockBudgetError
+from pipelex.core.pipes.exceptions import DeclaredItemCountLimitError, DryRunMockBudgetError, DryRunMockTextBudgetError
 from pipelex.system.exceptions import RunParameterError
 
 
@@ -190,6 +190,36 @@ def spend_dry_run_mock_items(*, count: int, slot: str) -> None:
         "`max_dry_run_mock_items` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`."
     )
     raise DryRunMockBudgetError(msg, slot=slot, budget=budget)
+
+
+def get_max_dry_run_mock_text_characters() -> int:
+    """The most characters of mock text one dry run builds in all, `[interpreter.method_limits] max_dry_run_mock_text_characters`."""
+    return get_config().interpreter.method_limits.max_dry_run_mock_text_characters
+
+
+def spend_dry_run_mock_text_characters(*, count: int, slot: str) -> None:
+    """Add `count` characters of mock text just built for `slot` to the dry run's tally, refused when it would pass the budget.
+
+    Every builder of a mock text that may be long, such as one filled to a field's `min_length`, calls it with the text's
+    length. It shares the scope of :func:`spend_dry_run_mock_items`: one tally per in-process validation or dry run, or
+    per worker activity of a distributed dry run, and a budget of its own for a call outside every scope.
+
+    Raises:
+        DryRunMockTextBudgetError: The tally would pass `max_dry_run_mock_text_characters`; nothing is added.
+    """
+    budget = get_max_dry_run_mock_text_characters()
+    tally = get_scoped_dry_run_mock_tally()
+    already_built = tally.text_characters if tally is not None else 0
+    is_within = tally.add_text_characters_within(count=count, budget=budget) if tally is not None else count <= budget
+    if is_within:
+        return
+    msg = (
+        f"A dry run would build {count} more characters of mock text for {slot}, after {already_built} already built, past "
+        f"the {budget} this runtime builds for one dry run. Ask for shorter texts across the method, such as a smaller "
+        "`min_length` on the text fields of the concepts it builds many of, or raise `max_dry_run_mock_text_characters` "
+        "under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`."
+    )
+    raise DryRunMockTextBudgetError(msg, slot=slot, budget=budget)
 
 
 @contextmanager

@@ -1766,12 +1766,18 @@
       ]
     },
     {
+<<<<<<< HEAD
       "code": "pipelex.deployment.image_paths_over_limit",
       "title": "A structure a template reads holds more image fields than this runtime analyzes",
+=======
+      "code": "pipelex.deployment.dry_run_mock_text_budget_exceeded",
+      "title": "A dry run of the method would build more mock text than this runtime allows",
+>>>>>>> origin/dev
       "domain": "method",
       "retry": "no",
       "raised_as": "problem",
       "status": 422,
+<<<<<<< HEAD
       "detail": "The structure '{structure}' holds more than {limit} image fields, the most this runtime analyzes for a template reading it.",
       "steps": {
         "actor": {
@@ -1795,6 +1801,31 @@
       },
       "meaning": "A template that reads a structure is analyzed for the images it reaches, so that they are sent to the model beside the prompt. Each place a nested structure is held counts its image fields again, so a structure whose every level holds the level below more than once holds a number of image fields that doubles with each level. The method is valid, but this runtime refuses to build a pipe whose template reads a structure holding more image fields than its bound.",
       "what_to_do": "Hold the images in lists rather than in separate fields, or nest the structures less. On your own runtime, the bound is `max_nested_image_paths` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`.",
+=======
+      "detail": "A dry run of the method would build more than {budget} characters of mock text in all, the most this runtime builds for one dry run, when it reached {slot}.",
+      "steps": {
+        "actor": {
+          "kind": "change_method",
+          "detail": "Ask for shorter texts across the method, such as a smaller min_length on the text fields of the concepts it builds many of, so that a dry run builds at most {budget} characters of mock text, then run it again."
+        },
+        "other": {
+          "kind": "contact_owner",
+          "detail": "Ask the method's owner to ask for shorter texts across the method, so that a dry run builds at most {budget} characters of mock text."
+        }
+      },
+      "params": {
+        "slot": {
+          "type": "caller_text",
+          "description": "What the dry run was building when it passed the budget, such as a dry run's mock text."
+        },
+        "budget": {
+          "type": "integer",
+          "description": "The most characters of mock text this runtime builds for one dry run."
+        }
+      },
+      "meaning": "A validation dry-runs the method, building a mock value for every field of every object it mocks. A text field that states a min_length gets a mock text at least that long, so a method whose concepts hold long texts, nested in other concepts or in lists, makes one dry run build a great deal of text. The method is valid, but this runtime refuses to finish its dry run once the mock text it built would pass the budget. The budget covers one in-process validation or dry run, its mock inputs and its pipes together; a distributed dry run counts each of its worker activities against a budget of its own.",
+      "what_to_do": "Ask for shorter texts across the method: a smaller min_length on the text fields of the concepts it builds, or fewer of those objects in lists. On your own runtime, the budget is `max_dry_run_mock_text_characters` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`.",
+>>>>>>> origin/dev
       "see": [
         {
           "title": "Library Configuration",
@@ -1803,12 +1834,18 @@
       ]
     },
     {
+<<<<<<< HEAD
       "code": "pipelex.deployment.pipe_run_budget_exceeded",
       "title": "A run of the method would start more pipe runs than this runtime allows",
+=======
+      "code": "pipelex.deployment.file_input_walk_budget_exceeded",
+      "title": "Finding which steps read the run's file inputs would visit more pipes than this runtime allows",
+>>>>>>> origin/dev
       "domain": "method",
       "retry": "no",
       "raised_as": "problem",
       "status": 422,
+<<<<<<< HEAD
       "detail": "A run of the method would start more than {budget} pipe runs in all, the most this runtime starts for one run, when it reached the pipe '{pipe}'.",
       "steps": {
         "actor": {
@@ -1836,6 +1873,35 @@
         {
           "title": "Pipe Run Configuration",
           "href": "configuration/config-practical/pipe-run-config.md"
+=======
+      "detail": "Finding which steps of {pipe_ref} read the run's file inputs would visit more than {budget} pipes, the most this runtime visits for one run.",
+      "steps": {
+        "actor": {
+          "kind": "change_method",
+          "detail": "Call fewer steps from more than one place with different inputs, so that finding the steps reading the run's files visits at most {budget} pipes, then run it again."
+        },
+        "other": {
+          "kind": "contact_owner",
+          "detail": "Ask the method's owner to simplify how its steps call one another, so that finding the steps reading the run's files visits at most {budget} pipes."
+        }
+      },
+      "params": {
+        "pipe_ref": {
+          "type": "caller_text",
+          "description": "The pipe the run starts from."
+        },
+        "budget": {
+          "type": "integer",
+          "description": "The most pipes this runtime visits for one run when it finds which steps read the run's file inputs."
+        }
+      },
+      "meaning": "Before a run with file inputs starts, run setup walks the method from its entry pipe to find the steps that will read each file, so that a file no step can read is refused before any model is called. A pipe reached again with the same inputs is visited once, but a method whose steps call shared steps with different inputs at every level makes the walk visit more pipes at every level. The method is valid, but this runtime refuses to start a run whose walk would pass the budget.",
+      "what_to_do": "Call fewer shared steps with different inputs at each level of the method. On your own runtime, the budget is `max_file_input_walk_visits` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`.",
+      "see": [
+        {
+          "title": "Library Configuration",
+          "href": "configuration/config-technical/library-config.md"
+>>>>>>> origin/dev
         }
       ]
     },
