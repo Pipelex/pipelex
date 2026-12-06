@@ -21,6 +21,7 @@ from pipelex.interpreter_hub import get_concept_library, get_native_concept
 from pipelex.kernel.compose_ops import run_compose_template
 from pipelex.kernel.stored_value_ops import load_stored_values_read_from_memory
 from pipelex.kernel.templating_style_ops import resolve_templating_style
+from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.pipe_machinery.template_guard_lint import lint_authored_template, lint_template_private_names
 from pipelex.pipe_operators.compose.construct_blueprint import ConstructBlueprint
 from pipelex.pipe_operators.compose.exceptions import PipeComposeError, PipeComposeTemplateError, StructuredContentComposerValueError
@@ -341,7 +342,10 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
             await self._load_stored_values_read_in_step(
                 read_paths=frozenset(read_paths), job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params
             )
-            the_content = await composer.compose()
+            # The pattern searches of the composed structure's fields, nested structures and list items included, share
+            # one budget, as an input's do.
+            with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+                the_content = await composer.compose()
         except PipeComposeError as exc:
             msg = f"In pipe '{self.code}' (output: {self.output.concept.code}): {exc.message}"
             raise PipeComposeError(msg) from exc

@@ -374,9 +374,9 @@ backtracks catastrophically reaches it, and the value it was searched in is then
 """
 
 PATTERN_INPUT_SEARCH_BUDGET_SECONDS = 1.0
-"""The longest the searches of all the values of one input may take together, each search still stopped at
-`PATTERN_SEARCH_TIMEOUT_SECONDS`: a list of values that each fall just under the per-value limit would otherwise spend it
-once per item. A value searched once the budget is spent counts as not checked, and is refused.
+"""The longest the searches of all the values of one input, or of one generated output, may take together, each search
+still stopped at `PATTERN_SEARCH_TIMEOUT_SECONDS`: a list of values that each fall just under the per-value limit would
+otherwise spend it once per item. A value searched once the budget is spent counts as not checked, and is refused.
 """
 
 _DECIDED_SEARCHES_KEPT = 10_000
@@ -412,6 +412,13 @@ class PatternSearchBudget:
     def for_input(cls) -> "PatternSearchBudget":
         """The budget the values of one input share, `PATTERN_INPUT_SEARCH_BUDGET_SECONDS`."""
         return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one input")
+
+    @classmethod
+    def for_output(cls) -> "PatternSearchBudget":
+        """The budget the values of one generated output share, such as the objects a model writes for one step or the
+        structure one construct composes, `PATTERN_INPUT_SEARCH_BUDGET_SECONDS` as for an input.
+        """
+        return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one output")
 
     @property
     def remaining(self) -> float:

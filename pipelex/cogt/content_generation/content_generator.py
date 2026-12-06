@@ -57,6 +57,7 @@ from pipelex.core.stuffs.page_content import PageContent
 from pipelex.core.stuffs.search_result_content import SearchResultContent
 from pipelex.core.stuffs.transcript_content import TranscriptContent
 from pipelex.kernel.llm_prompt_content import render_llm_prompt
+from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.tools.audio_conversion.readable_audio import ReadableAudio
@@ -141,8 +142,10 @@ class ContentGenerator(ContentGeneratorProtocol):
             object_class=object_class,
             llm_assignment=llm_assignment_for_object,
         )
-        raw_obj = await llm_gen_object(object_assignment=object_assignment, object_class=object_class)
-        generated_object = revalidate_leaf_object(raw_obj, object_class=object_class, is_mock_built=cogt_run_params.run_mode.is_dry)
+        # The pattern searches of the object's fields, its list items included, share one budget, as an input's do.
+        with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+            raw_obj = await llm_gen_object(object_assignment=object_assignment, object_class=object_class)
+            generated_object = revalidate_leaf_object(raw_obj, object_class=object_class, is_mock_built=cogt_run_params.run_mode.is_dry)
         return LLMObjectGeneration(generated_object=generated_object, rendered_prompt=LLMPromptTrace.make_from_prompt(llm_prompt=rendered_prompt))
 
     @override
@@ -169,10 +172,12 @@ class ContentGenerator(ContentGeneratorProtocol):
             llm_assignment=llm_assignment_for_object,
             nb_items=nb_items,
         )
-        raw_list = await llm_gen_object_list(object_assignment=object_assignment, object_class=object_class)
-        generated_objects = [
-            revalidate_leaf_object(raw_obj, object_class=object_class, is_mock_built=cogt_run_params.run_mode.is_dry) for raw_obj in raw_list
-        ]
+        # The pattern searches of every object of the list share one budget, as the values of an input do.
+        with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+            raw_list = await llm_gen_object_list(object_assignment=object_assignment, object_class=object_class)
+            generated_objects = [
+                revalidate_leaf_object(raw_obj, object_class=object_class, is_mock_built=cogt_run_params.run_mode.is_dry) for raw_obj in raw_list
+            ]
         return LLMObjectListGeneration(
             generated_objects=generated_objects, rendered_prompt=LLMPromptTrace.make_from_prompt(llm_prompt=rendered_prompt)
         )
