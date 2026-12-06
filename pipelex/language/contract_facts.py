@@ -825,11 +825,21 @@ def search_pattern(*, text: str, pattern: str, budget: PatternSearchBudget | Non
         timeout = min(timeout, remaining)
     compiled = _compiled_pattern(pattern=pattern)
     started = monotonic()
+    matches: bool | None = None
     try:
-        # The stubs type `timeout` with a `_typeshed` alias newer than the one pyright bundles, which it reads as unknown.
-        matches: bool | None = compiled.search(text, timeout=timeout) is not None  # pyright: ignore[reportUnknownMemberType]
-    except TimeoutError:
-        matches = None
+        # The engine's timeout counts the whole process's processor time, so work in other threads can stop a search
+        # before its own time has passed. A search stopped early is made again for the time left, so a value is refused
+        # only once its search has had the time its limit gives, and a budget that capped the search is then spent.
+        time_left = timeout
+        while True:
+            try:
+                # The stubs type `timeout` with a `_typeshed` alias newer than the one pyright bundles, read as unknown.
+                matches = compiled.search(text, timeout=time_left) is not None  # pyright: ignore[reportUnknownMemberType]
+                break
+            except TimeoutError:
+                time_left = timeout - (monotonic() - started)
+                if time_left <= 0:
+                    break
     finally:
         elapsed = monotonic() - started
         for charged in budgets:

@@ -74,3 +74,35 @@ class TestPatternSearchBudget:
         assert [(finding.fact, finding.reason) for finding in findings] == [(ContractFactKey.PATTERN, ContractFactReason.MALFORMED)]
         assert "one method load" in findings[0].message
         assert elapsed < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+
+    def test_a_search_the_engine_stops_before_its_time_limit_is_made_again(self, mocker: MockerFixture) -> None:
+        """Work elsewhere in the process can stop the engine's search early; it is made again for the time left."""
+        engine = _EngineStoppingEarly(stops=1)
+        mocker.patch.object(contract_facts, "_compiled_pattern", return_value=engine)
+        assert search_pattern(text="abc", pattern="^[a-z]+$") is True
+        assert len(engine.timeouts) == 2
+        assert engine.timeouts[1] <= engine.timeouts[0] == contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+
+    def test_a_budget_that_caps_a_search_is_spent_when_the_search_is_stopped(self, mocker: MockerFixture) -> None:
+        """A search capped at what a budget has left, stopped however early by the engine, spends that budget and names it."""
+        mocker.patch.object(contract_facts, "_compiled_pattern", return_value=_EngineStoppingEarly(stops=None))
+        budget = PatternSearchBudget(seconds=0.03, holder="one run's inputs")
+        with charging_pattern_searches_to(budget=budget):
+            message = constraint_break_message(value="abc", facts={"pattern": "^[a-z]+$"})
+        assert budget.is_spent
+        assert message is not None
+        assert "the 0.03 s of pattern searching one run's inputs share were spent" in message
+
+
+class _EngineStoppingEarly:
+    """A compiled pattern whose searches the engine stops at once, as a busy process can, `stops` times or every time."""
+
+    def __init__(self, *, stops: int | None) -> None:
+        self.stops = stops
+        self.timeouts: list[float] = []
+
+    def search(self, text: str, *, timeout: float) -> str | None:
+        self.timeouts.append(timeout)
+        if self.stops is None or len(self.timeouts) <= self.stops:
+            raise TimeoutError
+        return text
