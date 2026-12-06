@@ -2,7 +2,12 @@
 
 These constructs compile to plain Python, with no hook the sandbox could use to charge them:
 
-- iterating a `{% for %}` loop, which an empty loop body makes free;
+- iterating a `{% for %}` loop, which an empty loop body makes free, and the nodes of its body that no hook charges
+  either (a test on a name, `and`, `or`, `not`, a conditional), which each turn of the loop runs again: every element
+  drawn is charged for the number of nodes in the loop's body, and a recursive loop's `loop(children)` charges its
+  turns the same;
+- running a macro's or a call block's body, whose nodes the call that runs it does not see: the body starts by
+  charging its own nodes;
 - joining with `~`;
 - comparing (`==`, `<`, `in` and the rest);
 - slicing (`value[a:b]`), which bypasses the sandbox's `getitem`;
@@ -29,6 +34,7 @@ from jinja2.visitor import NodeTransformer
 from typing_extensions import override
 
 from pipelex.tools.jinja2.jinja2_render_charging import (
+    BODY_FILTER,
     COMPARE_FILTER,
     COMPARED_FILTER,
     CONCAT_FILTER,
@@ -58,6 +64,8 @@ class _RenderBudgetRewriter(NodeTransformer):
         match node:
             case nodes.For():
                 return self._rewrite_loop
+            case nodes.Macro() | nodes.CallBlock():
+                return self._rewrite_callable_body
             case nodes.Concat():
                 return self._rewrite_concat
             case nodes.Compare():
@@ -81,7 +89,16 @@ class _RenderBudgetRewriter(NodeTransformer):
     def _rewrite_loop(self, node: nodes.For) -> nodes.Node:
         self.generic_visit(node)
         if not _is_charging_filter(node=node.iter, name=ITERATE_FILTER):
-            node.iter = _charging_filter(node=node.iter, name=ITERATE_FILTER)
+            body_nodes = _turn_node_count(loop=node)
+            node.iter = _charging_filter(node=node.iter, name=ITERATE_FILTER, args=[nodes.Const(body_nodes, lineno=node.lineno)])
+        return node
+
+    def _rewrite_callable_body(self, node: nodes.Macro | nodes.CallBlock) -> nodes.Node:
+        self.generic_visit(node)
+        if not (node.body and _is_body_charge(node=node.body[0])):
+            body_nodes = _run_node_count(roots=list(node.body))
+            charge = _charging_filter(node=nodes.Const(body_nodes, lineno=node.lineno), name=BODY_FILTER)
+            node.body = [nodes.Output([charge], lineno=node.lineno), *node.body]
         return node
 
     def _rewrite_concat(self, node: nodes.Concat) -> nodes.Node:
@@ -141,6 +158,40 @@ class _RenderBudgetRewriter(NodeTransformer):
                 children.append(child)
         node.nodes = children
         return node
+
+
+def _is_body_charge(*, node: nodes.Node) -> bool:
+    return isinstance(node, nodes.Output) and len(node.nodes) == 1 and _is_charging_filter(node=node.nodes[0], name=BODY_FILTER)
+
+
+def _turn_node_count(*, loop: nodes.For) -> int:
+    """The nodes one turn of `loop` runs: its body's and its filter's."""
+    roots: list[nodes.Node] = list(loop.body)
+    if loop.test is not None:
+        roots.append(loop.test)
+    return _run_node_count(roots=roots)
+
+
+def _run_node_count(*, roots: list[nodes.Node]) -> int:
+    """The nodes running `roots` runs, each body that runs on its own charge left out: a nested loop's body and
+    filter, charged at its own draws, and a macro's or a call block's body, charged when it is called.
+    """
+    count = 0
+    stack: list[nodes.Node] = list(roots)
+    while stack:
+        current = stack.pop()
+        count += 1
+        match current:
+            case nodes.For():
+                # Its iterable and target run once per turn, and so does its `else`, when it draws nothing.
+                stack.extend((current.target, current.iter, *current.else_))
+            case nodes.Macro():
+                pass
+            case nodes.CallBlock():
+                stack.append(current.call)
+            case _:
+                stack.extend(current.iter_child_nodes())
+    return count
 
 
 def rewrite_for_render_budget(template: nodes.Template) -> nodes.Template:

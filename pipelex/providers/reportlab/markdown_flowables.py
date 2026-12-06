@@ -1,6 +1,6 @@
 """Markdown as ReportLab flowables, for the built-in PDF engine.
 
-The Markdown is parsed by the one parser Pipelex formats Markdown with (`get_markdown_parser`), so a PDF reads it
+The Markdown is parsed by the one parser Pipelex formats Markdown with (`get_markdown_parser`, through `charged_parse`), so a PDF reads it
 as the `markdown` filter of HTML templates parses it, and the converter walks markdown-it's syntax tree rather than
 its flat token stream, so a nested list lives inside its item and each list numbers its own items. The tree is built
 with its inline nesting capped (`markdown_syntax_tree`), so emphasis nested hundreds deep prints its text rather than
@@ -45,7 +45,6 @@ from pipelex.providers.reportlab.pdf_elements import (
     heading_break,
     measure_column,
 )
-from pipelex.tools.markdown.markdown_parser import get_markdown_parser, markdown_syntax_tree
 from pipelex.tools.markdown.markdown_rules import (
     CellAlignment,
     cell_alignment,
@@ -63,14 +62,12 @@ _QUOTE_INDENT = 2 * BOX_PADDING
 _MINIMUM_CODE_LINE_LENGTH = 20
 
 
-def markdown_to_flowables(*, markdown_text: str, styles: PdfStyles, available_width: float) -> list[Flowable]:
-    """The flowables that print a Markdown text in a frame `available_width` points wide."""
-    tree = markdown_syntax_tree(tokens=get_markdown_parser().parse(markdown_text))
-    return markdown_nodes_to_flowables(nodes=tree.children, styles=styles, available_width=available_width)
-
-
 def markdown_nodes_to_flowables(*, nodes: list[SyntaxTreeNode], styles: PdfStyles, available_width: float) -> list[Flowable]:
-    """The flowables that print the top-level block nodes of a parsed Markdown text."""
+    """The flowables that print the top-level block nodes of a parsed Markdown text, in a frame `available_width` points wide.
+
+    The text is parsed by the engine before its build (`charged_parse`, then `markdown_syntax_tree`), charged to a
+    budget, so the same tree serves both build passes.
+    """
     return _MarkdownWriter(styles=styles).blocks(nodes=nodes, available_width=available_width, list_depth=0, is_contained=False)
 
 

@@ -85,6 +85,23 @@ max_page_views_pages = 5_000
 max_embedded_image_pixels = 100_000_000
 max_embedded_images_pixels = 2_000_000_000
 
+# How large a document a PipeDocGen step lays out and prints. The auto-layout of a step with no template is refused
+# once it holds more than max_layout_cells cells (two per field, one per table cell, paragraph, heading, Markdown text
+# or image, and one per cell of a Markdown table) or more than max_layout_text_bytes bytes of text, a value laid out
+# in several places counting each time. The built-in PDF engine refuses an image of more than max_image_pixels pixels,
+# and a document whose images hold more than max_document_image_pixels in all, before decoding them, and scales an
+# image whose longer side passes max_image_side_pixels down to it. It converts about max_markdown_characters characters
+# of Markdown for one document, each cell of a Markdown table counted as one. The reads of one print's images, such as
+# images fetched over https, must end within print_reads_timeout_seconds.
+[runtime.doc_gen_limits]
+max_layout_cells = 50_000
+max_layout_text_bytes = 10_000_000
+max_image_pixels = 50_000_000
+max_document_image_pixels = 200_000_000
+max_image_side_pixels = 3000
+max_markdown_characters = 1_000_000
+print_reads_timeout_seconds = 300
+
 ####################################################################################################
 # Log config
 ####################################################################################################

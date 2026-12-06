@@ -4,6 +4,7 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, field_validator, model_validator
 
 from pipelex.cogt.config_cogt import InferenceConfig
+from pipelex.cogt.doc_gen.doc_gen_limits_config import DocGenLimitsConfig
 from pipelex.core.pipes.declared_count_bounds import DECLARED_ITEM_COUNT_CEILING
 from pipelex.graph.graph_config import GraphConfig
 from pipelex.hosted.run_config import RunConfig
@@ -246,6 +247,7 @@ class RuntimeConfig(ConfigModel):
     The machinery present at execution time whatever is loaded, per
     ``docs/contribute/hub-layering.md``: storage, secrets, logging, cloud credentials,
     error tracking, reporting, tracing, observation, outbound network posture, document and audio conversion, spreadsheet and PDF reading limits,
+    the limits a document is laid out and printed under,
     and the plugin system's own denylist.
     """
 
@@ -256,6 +258,7 @@ class RuntimeConfig(ConfigModel):
     audio_conversion: AudioConversionConfig
     table_reading: TableReadingConfig
     pdf_reading: PdfReadingConfig
+    doc_gen_limits: DocGenLimitsConfig
     log: LogConfig
     error_tracking: ErrorTrackingConfig
     aws: AwsConfig
