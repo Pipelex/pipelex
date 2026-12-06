@@ -7,6 +7,7 @@ from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.pipes.inputs.exceptions import PipeRunInputsError
+from pipelex.core.stuffs.text_content import TextContent
 from pipelex.interpreter_hub import (
     clear_current_library,
     get_concept_library,
@@ -19,6 +20,7 @@ from pipelex.pipe_run.pipe_job_factory import PipeJobFactory
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.pipeline.validate_bundle import validate_bundle
+from pipelex.runtime_hub import scoped_content_generator
 from pipelex.system.pipe_run_mode import PipeRunMode
 
 if TYPE_CHECKING:
@@ -164,6 +166,47 @@ class TestEntryInputsCheckedAhead:
             gate_spy = mocker.spy(PipeAbstract, "ensure_inputs_honour_their_contracts")
             await pipe_job.check_entry_inputs_ahead()
             gate_spy.assert_not_called()
+            assert not pipe_job.pipe_run_params.are_entry_inputs_checked
+        finally:
+            _teardown_validation_library(outer_library_id)
+
+    async def test_an_input_given_by_url_is_loaded_in_process_and_its_checked_value_held_inline(
+        self, mocker: MockerFixture, load_empty_library: Callable[[], str], job_metadata: JobMetadata
+    ) -> None:
+        """A dispatcher whose generator loads only inside a workflow still checks a value given by URL, and the run reads that value."""
+        outer_library_id = load_empty_library()
+        try:
+            pipe_job = await _make_job(
+                inputs={"code": TextContent(url="data:text/plain;base64,QUJD"), "tone": "warm"},
+                job_metadata=job_metadata,
+            )
+            workflow_generator = mocker.MagicMock()
+            workflow_generator.load_stored_texts = mocker.AsyncMock(side_effect=RuntimeError("Not in workflow event loop"))
+            with scoped_content_generator(workflow_generator):
+                await pipe_job.check_entry_inputs_ahead()
+
+            workflow_generator.load_stored_texts.assert_not_called()
+            assert pipe_job.pipe_run_params.are_entry_inputs_checked
+            code_content = pipe_job.get_working_memory().get_stuff("code").content
+            assert isinstance(code_content, TextContent)
+            assert code_content.url is None
+            assert code_content.text == "ABC"
+        finally:
+            _teardown_validation_library(outer_library_id)
+
+    async def test_an_input_given_by_url_breaking_its_contract_is_refused_ahead(
+        self, load_empty_library: Callable[[], str], job_metadata: JobMetadata
+    ) -> None:
+        """The value a URL holds is checked as an inline value is, and the job is left unmarked."""
+        outer_library_id = load_empty_library()
+        try:
+            pipe_job = await _make_job(
+                inputs={"code": TextContent(url="data:text/plain;base64,QUI="), "tone": "warm"},
+                job_metadata=job_metadata,
+            )
+            with pytest.raises(PipeRunInputsError, match="fewer than 3 characters") as exc_info:
+                await pipe_job.check_entry_inputs_ahead()
+            assert exc_info.value.resolve_error_code() == CoreCode.INPUT_INVALID
             assert not pipe_job.pipe_run_params.are_entry_inputs_checked
         finally:
             _teardown_validation_library(outer_library_id)
