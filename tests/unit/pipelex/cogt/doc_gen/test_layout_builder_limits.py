@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -40,19 +39,25 @@ def _value_shared_by_both_fields(*, depth: int) -> StructuredContent:
 
 
 class TestLayoutBuilderLimits:
-    def test_a_value_shared_by_many_fields_is_refused_quickly_naming_its_input(self) -> None:
-        started = time.perf_counter()
+    def test_a_value_shared_by_many_fields_is_refused_quickly_naming_its_input(self, mocker: MockerFixture) -> None:
+        """A value shared by both fields at every level would lay out over a hundred thousand copies: the walk stops at the
+        cell limit, so the refusal comes after a few hundred values whatever the depth. The work is counted, not timed, so
+        the test holds on a slow machine.
+        """
+        limits = DOC_GEN_LIMITS_FALLBACK.model_copy(update={"max_layout_cells": 1000})
+        walked_values = mocker.spy(layout_builder, "_blocks_for_value")
         with pytest.raises(DocGenLayoutTooLargeError) as exc_info:
-            build_layout_document(title="Report", named_contents=[("report", _value_shared_by_both_fields(depth=16))], limits=DOC_GEN_LIMITS_FALLBACK)
-        assert time.perf_counter() - started < 1
+            build_layout_document(title="Report", named_contents=[("report", _value_shared_by_both_fields(depth=16))], limits=limits)
+        assert walked_values.call_count <= 1000
         caller = exc_info.value.to_problem(view=ProblemView.CALLER)
         assert caller.code == CoreCode.INPUT_TOO_LARGE
         assert caller.params is not None
         wire = caller.params.as_wire()
         assert wire["input"] == "report"
         assert wire["unit"] == "cells"
-        assert wire["limit"] == DOC_GEN_LIMITS_FALLBACK.max_layout_cells
-        assert wire["size"] > DOC_GEN_LIMITS_FALLBACK.max_layout_cells
+        assert wire["limit"] == 1000
+        # Refused at the first block past the limit: one heading or one field past it, never the rest of the value.
+        assert 1000 < wire["size"] <= 1002
 
     def test_a_shared_value_within_the_limits_is_laid_out_in_every_field(self) -> None:
         document = build_layout_document(title="Report", named_contents=[("report", _value_shared_by_both_fields(depth=3))])
