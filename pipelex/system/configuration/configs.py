@@ -142,10 +142,10 @@ class MethodLimitsConfig(ConfigModel):
     maximum, or a batch over a list whose every branch builds another list. A distributed dry run counts each of its
     worker activities against a budget of its own. A request cannot change it.
 
-    `max_expected_shape_fields` is the most fields the example of an input's expected shape renders, the example a
-    refused input's message quotes. Past it, a nested concept is named rather than expanded
-    (`ConceptRepresentationGenerator`), so a concept whose fields each hold the next concept cannot make a refusal render
-    an example that multiplies at every level.
+    `max_expected_shape_fields` is how many fields the example of an input's expected shape renders before it stops
+    expanding nested concepts, the example a refused input's message quotes; a class it expands is written whole. Past
+    it, a nested concept is named rather than expanded (`ConceptRepresentationGenerator`), so a concept whose fields
+    each hold the next concept cannot make a refusal render an example that multiplies at every level.
 
     `max_file_input_walk_visits` is the most pipes run setup visits when it walks the entry pipe to find the steps that
     will read a run's file inputs (`pipelex.pipeline.file_input_consumers`), a pipe reached with the same tracked inputs

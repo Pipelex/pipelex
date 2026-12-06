@@ -264,10 +264,11 @@ def collect_file_input_consumers(entry_pipe: PipeAbstract) -> dict[str, list[Fil
     _visit(pipe=entry_pipe, frame=frame, is_conditional=False, visiting=frozenset(), walk=walk)
     consumers_by_slot: dict[str, list[FileInputConsumer]] = {}
     # Two paths can reach one step with the same consumption, through different variables naming the same input: it is
-    # one consumer, kept where the walk found it first.
-    seen_consumers: set[tuple[str, tuple[str, ...], str, FileConsumerKind, bool]] = set()
+    # one consumer, kept where the walk found it first. Distinct pipes can share a `pipe_ref`, a host's and a dependency's,
+    # so a consumer is the same one only when everything the checks read of it is, the PipeDocGen step by identity.
+    seen_consumers: set[tuple[str, int]] = set()
     for consumer in walk.consumers:
-        identity = (consumer.slot_name, consumer.consumed_path, consumer.pipe_ref, consumer.kind, consumer.is_conditional)
+        identity = (consumer.model_dump_json(), id(consumer.doc_gen_step))
         if identity in seen_consumers:
             continue
         seen_consumers.add(identity)
@@ -633,7 +634,6 @@ def _pipe_writes(*, pipe: PipeAbstract, visiting: frozenset[str], walk: _Consume
 
 def _compute_pipe_writes(*, pipe: PipeAbstract, visiting: frozenset[str], walk: _ConsumerWalk) -> _Writes:
     """The writes `_pipe_writes` remembers for a pipe; `visiting` already holds it."""
-    walk.count_visit()
     if isinstance(pipe, PipeSequence):
         return _merge_writes(
             writes=[
