@@ -41,9 +41,13 @@ def _value_shared_by_both_fields(*, depth: int) -> StructuredContent:
 
 class TestLayoutBuilderLimits:
     def test_a_value_shared_by_many_fields_is_refused_quickly_naming_its_input(self) -> None:
+        """A value shared by both fields at every level would lay out tens of thousands of copies: the walk stops at the
+        cell limit, so the refusal comes back at once, whatever the depth.
+        """
+        limits = DOC_GEN_LIMITS_FALLBACK.model_copy(update={"max_layout_cells": 1000})
         started = time.perf_counter()
         with pytest.raises(DocGenLayoutTooLargeError) as exc_info:
-            build_layout_document(title="Report", named_contents=[("report", _value_shared_by_both_fields(depth=16))], limits=DOC_GEN_LIMITS_FALLBACK)
+            build_layout_document(title="Report", named_contents=[("report", _value_shared_by_both_fields(depth=16))], limits=limits)
         assert time.perf_counter() - started < 1
         caller = exc_info.value.to_problem(view=ProblemView.CALLER)
         assert caller.code == CoreCode.INPUT_TOO_LARGE
@@ -51,8 +55,8 @@ class TestLayoutBuilderLimits:
         wire = caller.params.as_wire()
         assert wire["input"] == "report"
         assert wire["unit"] == "cells"
-        assert wire["limit"] == DOC_GEN_LIMITS_FALLBACK.max_layout_cells
-        assert wire["size"] > DOC_GEN_LIMITS_FALLBACK.max_layout_cells
+        assert wire["limit"] == 1000
+        assert wire["size"] > 1000
 
     def test_a_shared_value_within_the_limits_is_laid_out_in_every_field(self) -> None:
         document = build_layout_document(title="Report", named_contents=[("report", _value_shared_by_both_fields(depth=3))])
