@@ -205,20 +205,25 @@ def table_cells_bound(*, markdown_text: str) -> int:
     table costs the parser its cells rather than its characters: a header of two hundred columns over three
     hundred one-character rows makes sixty thousand cells, about sixty megabytes of tokens, out of two
     kilobytes of text. A table needs a delimiter row, a line of `|`, `-`, `:`, spaces and tabs under its
-    header once its container's indentation and `>` markers are left out, with at most one column more than
-    it has `|`; and its rows end at the latest at the next blank line.
+    header once its container's indentation and `>` markers are left out, under a header line holding a `|`;
+    it has as many columns as its delimiter row has cells between its `|`, the outer ones left out, since the
+    parser refuses a header of another width; and its rows end at the latest at the next blank line.
     """
+    lines = LINE_ENDING.split(markdown_text)
     total = 0
     # Read from the bottom: the lines under the current one, down to the next blank line.
     lines_below = 0
-    for line in reversed(LINE_ENDING.split(markdown_text)):
+    for index in range(len(lines) - 1, -1, -1):
+        line = lines[index]
         if not line.strip():
             lines_below = 0
             continue
         content = line.lstrip(" \t>")
-        if content[:1] in {"|", "-", ":"} and "-" in content and _DELIMITER_ROW_CHARACTERS.issuperset(content):
+        is_delimiter_row = content[:1] in {"|", "-", ":"} and "-" in content and _DELIMITER_ROW_CHARACTERS.issuperset(content)
+        if is_delimiter_row and index > 0 and "|" in lines[index - 1]:
             # The header row, and every row down to the next blank line.
-            total += (content.count("|") + 1) * (lines_below + 1)
+            column_count = max(1, sum(1 for cell in content.split("|") if cell.strip()))
+            total += column_count * (lines_below + 1)
         lines_below += 1
     return total
 

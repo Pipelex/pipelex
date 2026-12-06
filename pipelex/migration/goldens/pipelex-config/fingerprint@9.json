@@ -1161,6 +1161,74 @@
       "default": "aws_access",
       "open_node": false
     },
+    "runtime.doc_gen_limits": {
+      "value_type": "table",
+      "required": true,
+      "open_node": false
+    },
+    "runtime.doc_gen_limits.max_document_image_pixels": {
+      "value_type": "int",
+      "required": true,
+      "default": 200000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.doc_gen_limits.max_image_pixels": {
+      "value_type": "int",
+      "required": true,
+      "default": 50000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.doc_gen_limits.max_image_side_pixels": {
+      "value_type": "int",
+      "required": true,
+      "default": 3000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.doc_gen_limits.max_layout_cells": {
+      "value_type": "int",
+      "required": true,
+      "default": 50000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.doc_gen_limits.max_layout_text_bytes": {
+      "value_type": "int",
+      "required": true,
+      "default": 10000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.doc_gen_limits.max_markdown_characters": {
+      "value_type": "int",
+      "required": true,
+      "default": 1000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.doc_gen_limits.print_reads_timeout_seconds": {
+      "value_type": "float",
+      "required": true,
+      "default": 300,
+      "open_node": false,
+      "constraints": {
+        "gt": 0
+      }
+    },
     "runtime.document_conversion": {
       "value_type": "table",
       "required": true,
