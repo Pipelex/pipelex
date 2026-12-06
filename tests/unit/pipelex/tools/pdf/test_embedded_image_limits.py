@@ -1,0 +1,109 @@
+"""A PDF extraction decodes its embedded images within pixel limits, and stops once it keeps the images it was asked for."""
+
+from typing import Any
+
+import pytest
+from pytest_mock import MockerFixture
+
+from pipelex.cogt.extract.extract_output import ExtractedImageFromPage
+from pipelex.config import PDF_READING_FALLBACK
+from pipelex.providers.pypdfium2.pypdfium2_worker import Pypdfium2Worker
+from pipelex.tools.misc.image_utils import ImageFormat
+from pipelex.tools.pdf import pypdfium2_renderer as renderer_module
+from pipelex.tools.pdf.pdf_reading_config import PdfReadingConfig
+from pipelex.tools.pdf.pypdfium2_renderer import pypdfium2_renderer
+from tests.unit.pipelex.tools.pdf.pdf_builder import gray_image_xobject, jpeg_image_xobject, pages_with_images_pdf, pdf_data_url
+
+
+def _limits(**overrides: int) -> PdfReadingConfig:
+    return PDF_READING_FALLBACK.model_copy(update=overrides)
+
+
+def _image_size(image: ExtractedImageFromPage) -> tuple[int, int]:
+    assert image.size is not None
+    return (image.size.width, image.size.height)
+
+
+def _image_sizes(all_images: dict[int, list[ExtractedImageFromPage]]) -> dict[int, list[tuple[int, int]]]:
+    return {page: [_image_size(image) for image in images] for page, images in all_images.items()}
+
+
+@pytest.mark.asyncio(loop_scope="class")
+class TestEmbeddedImageLimits:
+    async def test_extraction_stops_once_it_keeps_the_images_asked_for(self, mocker: MockerFixture):
+        original = renderer_module._extract_image_from_pdf_object  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+        extract_image = mocker.patch.object(renderer_module, "_extract_image_from_pdf_object", side_effect=original)
+        pdf = pages_with_images_pdf(page_images=[[gray_image_xobject(width=8, height=8)] for _ in range(4)])
+
+        all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=2)
+
+        assert _image_sizes(all_images) == {1: [(8, 8)], 2: [(8, 8)]}
+        assert extract_image.call_count == 2
+
+    async def test_without_a_maximum_every_image_is_kept(self):
+        pdf = pages_with_images_pdf(page_images=[[gray_image_xobject(width=8, height=8)], [gray_image_xobject(width=6, height=4)]])
+
+        all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(), max_nb_images=None)
+
+        assert _image_sizes(all_images) == {1: [(8, 8)], 2: [(6, 4)]}
+
+    @pytest.mark.parametrize(
+        ("limit_overrides", "expected_sizes"),
+        [
+            pytest.param(
+                {"max_embedded_image_pixels": 1_000}, {1: [(20, 20), (30, 30)], 2: [(30, 30)]}, id="an-image-past-its-own-limit-is-left-out"
+            ),
+            pytest.param(
+                {"max_embedded_images_pixels": 1_500},
+                {1: [(20, 20), (30, 30)], 2: []},
+                id="the-images-past-the-document-limit-are-left-out",
+            ),
+        ],
+    )
+    async def test_images_past_the_pixel_limits_are_left_out_undecoded(
+        self,
+        mocker: MockerFixture,
+        limit_overrides: dict[str, int],
+        expected_sizes: dict[int, list[tuple[int, int]]],
+    ):
+        get_bitmap = mocker.spy(renderer_module.PdfImage, "get_bitmap")
+        pdf = pages_with_images_pdf(
+            page_images=[
+                [gray_image_xobject(width=20, height=20), gray_image_xobject(width=30, height=30)],
+                [gray_image_xobject(width=40, height=40), gray_image_xobject(width=30, height=30)],
+            ]
+        )
+
+        all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf, limits=_limits(**limit_overrides), max_nb_images=None)
+
+        assert _image_sizes(all_images) == expected_sizes
+        assert get_bitmap.call_count == sum(len(sizes) for sizes in expected_sizes.values())
+
+    async def test_a_jpeg_kept_as_it_is_is_not_counted_against_the_pixel_limits(self):
+        pdf = pages_with_images_pdf(page_images=[[jpeg_image_xobject(width=40, height=30)]])
+
+        all_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(
+            pdf_input=pdf,
+            limits=_limits(max_embedded_image_pixels=1, max_embedded_images_pixels=1),
+            max_nb_images=None,
+        )
+
+        [image] = all_images[1]
+        assert image.image_format == ImageFormat.JPEG
+        assert _image_size(image) == (40, 30)
+        assert image.actual_bytes is not None
+        assert image.actual_bytes.startswith(b"\xff\xd8")
+
+    async def test_the_extract_worker_keeps_the_images_asked_for_on_the_first_pages(self, mocker: MockerFixture):
+        worker = object.__new__(Pypdfium2Worker)
+        job: Any = mocker.MagicMock()
+        job.extract_input.image_uri = None
+        job.extract_input.document_uri = pdf_data_url(
+            data=pages_with_images_pdf(page_images=[[gray_image_xobject(width=8, height=8)] for _ in range(3)]),
+        )
+        job.job_params.max_nb_images = 1
+
+        output = await worker._extract_pages(extract_job=job)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert sorted(output.pages) == [1, 2, 3]
+        assert [len(page.extracted_images) for page in output.pages.values()] == [1, 0, 0]

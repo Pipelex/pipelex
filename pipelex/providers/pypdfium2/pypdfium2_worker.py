@@ -3,7 +3,6 @@ from typing import Any
 
 from typing_extensions import override
 
-from pipelex import log
 from pipelex.cogt.exceptions import ExtractCapabilityError
 from pipelex.cogt.extract.exceptions import ExtractInputError
 from pipelex.cogt.extract.extract_job import ExtractJob
@@ -14,6 +13,7 @@ from pipelex.cogt.inference.error_classify import InferenceErrorFamily, classify
 from pipelex.cogt.inference.error_render import render_inference_error
 from pipelex.cogt.inference.provider_name import ProviderName
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
+from pipelex.config import pdf_reading_limits
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.tools.misc.file_fetch_utils import fetch_file_from_url_httpx
@@ -85,7 +85,12 @@ class Pypdfium2Worker(ExtractWorkerAbstract):
 
         try:
             if should_extract_images:
-                all_page_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(pdf_input=pdf_input)
+                # Extraction stops once max_nb_images images are kept, and leaves out an image past the pixel limits.
+                all_page_images = await pypdfium2_renderer.extract_embedded_images_from_pdf(
+                    pdf_input=pdf_input,
+                    limits=pdf_reading_limits(),
+                    max_nb_images=max_nb_images,
+                )
             else:
                 all_page_images = {}
 
@@ -102,31 +107,11 @@ class Pypdfium2Worker(ExtractWorkerAbstract):
                 model_handle=self.inference_model.name,
             ) from sdk_exc
         pages: dict[int, Page] = {}
-        total_images_count = 0
-
         for page_index, page_text in enumerate(all_page_texts):
             page_number = page_index + 1
-            if should_extract_images and page_number in all_page_images:
-                page_images = all_page_images[page_number]
-                # Apply truncation if max_nb_images is set
-                if max_nb_images is not None:
-                    remaining_slots = max_nb_images - total_images_count
-                    if remaining_slots <= 0:
-                        page_images = []
-                    elif len(page_images) > remaining_slots:
-                        original_count = len(page_images)
-                        page_images = page_images[:remaining_slots]
-                        log.debug(
-                            "Truncated the images extracted from a page to the requested maximum",
-                            fields={"page_number": page_number, "image_count": original_count, "kept_image_count": len(page_images)},
-                        )
-                total_images_count += len(page_images)
-                pages[page_number] = Page(text=page_text, extracted_images=page_images)
+            if page_number in all_page_images:
+                pages[page_number] = Page(text=page_text, extracted_images=all_page_images[page_number])
             else:
                 pages[page_number] = Page(text=page_text)
-
-        if max_nb_images is not None and total_images_count < sum(len(imgs) for imgs in all_page_images.values()):
-            # The caller gets the number of images it asked for: Pypdfium2 cannot limit them natively, so they are all extracted then truncated
-            log.debug("Extracted every image of the document, then truncated them to the requested maximum", fields={"max_nb_images": max_nb_images})
 
         return ExtractOutput(pages=pages)
