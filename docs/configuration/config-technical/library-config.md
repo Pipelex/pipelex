@@ -338,6 +338,20 @@ max_run_input_pattern_search_seconds = 5.0
 
 A budget counts the time its searches take, never the time between them, so a load that fetches a package or a run that reads a stored value spends none of it doing so. The engine stops a search by the processor time of the whole process, so work in other threads can stop one before its limit has passed; such a search is made again for the time left, and a value is refused only once its search has had its full time. A pattern an author means is searched in microseconds, so the defaults leave room for hundreds of thousands of values; only a pattern that backtracks catastrophically spends them. A request cannot change either budget.
 
+## How Much a Run's Values May Repeat When Written Out
+
+A value a run builds may hold one part in several places. A `PipeCompose` field written `{ from = "x" }` holds the very value `x` names, so two fields reading one input share it: the run keeps that part once. Writing the value out, as the run's response, its stored results, a prompt or a step of its graph, writes the shared part again wherever it is reached. A chain of steps each copying the previous value into two fields therefore keeps a few objects per step while what is written doubles at every step.
+
+So this runtime counts what writing a value out would repeat beyond the distinct parts it holds, visiting each part once, and refuses past two limits under `[interpreter.method_limits]`:
+
+```toml
+[interpreter.method_limits]
+max_repeated_values = 1000000
+max_repeated_characters = 100000000
+```
+
+`max_repeated_values` counts the values written again (each object, list, field value or list item), and `max_repeated_characters` the characters of their text, a text copied into several fields counting again in each. An empty list or tuple counts as a plain value, never as a shared part. Each pipe's output is measured as the pipe ends, the run's values together when the run ends, before any webhook is told it completed, and again whenever they are written out, since two values may share one part. A value past either limit fails its run with [`pipelex.deployment.repeated_values_over_limit`](../../errors/pipelex/deployment/repeated_values_over_limit.md), naming the value and the limit. A value that shares nothing repeats nothing and is never refused, however large: the limits bound what sharing adds to what is written, not the size of a run's output. A process that writes values out without loading a configuration is held to the defaults above.
+
 ## Project Organization
 
 **Golden rule:** Put `.mthds` files where they make sense in YOUR project. Pipelex finds them automatically.

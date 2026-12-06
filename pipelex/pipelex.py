@@ -28,7 +28,8 @@ from pipelex.cogt.content_generation.content_generator_protocol import (
 )
 from pipelex.cogt.inference.inference_manager import InferenceManager
 from pipelex.cogt.models.model_manager_abstract import ModelManagerAbstract
-from pipelex.config import get_config, get_pipe_func_execution_mode
+from pipelex.config import get_config, get_pipe_func_execution_mode, repeated_values_limits_from_config
+from pipelex.core.stuffs.repeated_values import repeated_values_limits_slot
 from pipelex.interpreter_hub import InterpreterHub, set_interpreter_hub
 from pipelex.interpreter_plugins.builtins import BUILTIN_PLUGINS, CORE_UNCONDITIONAL_PLUGIN_NAMES, ENTRY_POINT_GROUPS
 from pipelex.libraries.library_manager import LibraryManager
@@ -77,6 +78,8 @@ class Pipelex(RuntimeBoot):
         super().__init__(config_dir=config_dir, config_cls=config_cls, config_overrides=config_overrides)
         self.interpreter_hub = InterpreterHub()
         set_interpreter_hub(self.interpreter_hub)
+        # The check of what a dump of a run's values repeats reads its limits from the loaded config from now on.
+        repeated_values_limits_slot.install(resolver=repeated_values_limits_from_config)
 
         # pipeline
         self.library_manager: LibraryManagerAbstract | None = None

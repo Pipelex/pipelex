@@ -1,0 +1,214 @@
+"""How much writing a value out repeats of the parts it shares, and the limits a run's values are held to.
+
+A run holds its values as Python objects, and one object may sit in several places: a `PipeCompose` field written
+`{ from = "x" }` holds the very value `x` names, so two fields reading one input share it, and pydantic keeps the shared
+instance when it validates the composed output. A dump (`model_dump`, then JSON) writes a shared part again wherever it
+is reached. A chain of steps each copying the previous value into two fields therefore holds a few objects per step
+while its dump doubles at every step.
+
+`measure_repeats` counts, in time linear in the distinct objects, what a dump of a value would write beyond the distinct
+parts it holds: each object, list, mapping and scalar written counts as one value, and each text its characters. The
+expanded size of every object is memoised by its identity, so a part shared a million times is measured once, and a text
+held in several places counts its characters as distinct once. An empty list, mapping or tuple weighs as a scalar.
+`ensure_repeats_within_limits` refuses a value past `[interpreter.method_limits]` `max_repeated_values` or
+`max_repeated_characters` with `RepeatedValuesOverLimitError`. A value that shares nothing repeats nothing, so it is
+never refused, however large: this bounds what sharing adds to a dump, not the size of a run's output.
+
+The limits are read without raising (`repeated_values_limits`), through a slot the boot points at the loaded config: a
+process that dumps a working memory before, or without, booting is held to the defaults `pipelex/pipelex.toml` ships.
+"""
+
+from collections.abc import Callable, Iterable, Sized
+from typing import NamedTuple, cast
+
+from pydantic import BaseModel
+
+from pipelex.core.stuffs.exceptions import RepeatedValuesOverLimitError
+
+
+class RepeatedValuesLimits(NamedTuple):
+    """The most a dump may repeat of a value's shared parts: values, and characters of text."""
+
+    max_values: int
+    max_characters: int
+
+
+REPEATED_VALUES_FALLBACK = RepeatedValuesLimits(max_values=1_000_000, max_characters=100_000_000)
+"""The limits when no config is loaded: the defaults `pipelex/pipelex.toml` ships, which a test pins."""
+
+
+class Repeats(NamedTuple):
+    """What a dump of a value would write beyond the distinct parts the value holds."""
+
+    values: int
+    characters: int
+
+
+def _shipped_limits() -> RepeatedValuesLimits:
+    return REPEATED_VALUES_FALLBACK
+
+
+class RepeatedValuesLimitsSlot:
+    """Process-global slot holding how the limits are read, which the boot points at the loaded config.
+
+    The check runs inside `WorkingMemory` and `PipeAbstract`, which neither hub can be imported from, so the config
+    reaches it the way the library-scoped class registry does (`pipelex.system.registries.class_registry_access`): a
+    defaulted callable that a higher layer replaces at boot (`Pipelex.__init__`), never an unset attribute, so a process
+    that dumps a working memory without booting is held to the shipped defaults instead of raising.
+    """
+
+    def __init__(self) -> None:
+        self._resolver: Callable[[], RepeatedValuesLimits] = _shipped_limits
+
+    def install(self, *, resolver: Callable[[], RepeatedValuesLimits]) -> None:
+        self._resolver = resolver
+
+    def reset(self) -> None:
+        self._resolver = _shipped_limits
+
+    def resolve(self) -> RepeatedValuesLimits:
+        return self._resolver()
+
+
+repeated_values_limits_slot = RepeatedValuesLimitsSlot()
+
+
+def repeated_values_limits() -> RepeatedValuesLimits:
+    """The limits a dump is held to in this process (non-raising): the loaded config's, or the shipped defaults."""
+    return repeated_values_limits_slot.resolve()
+
+
+def _is_composite(*, value: object) -> bool:
+    """Whether a dump writes parts inside `value`. An empty container writes none, so it weighs as a scalar.
+
+    The interpreter keeps one empty tuple and one empty frozenset, so many values each holding `()` hold the same object:
+    counted as a shared part, it would make a large value that shares nothing meaningful look repeated.
+    """
+    if isinstance(value, BaseModel):
+        return True
+    if isinstance(value, (dict, list, tuple, set, frozenset)):
+        container = cast("Sized", value)
+        return len(container) > 0
+    return False
+
+
+def _parts_of(*, value: object) -> list[object]:
+    """The parts a dump writes inside a composite value: a model's fields and extra fields, a mapping's keys and values, a sequence's items."""
+    if isinstance(value, BaseModel):
+        parts: list[object] = list(value.__dict__.values())
+        extra = value.__pydantic_extra__
+        if extra:
+            parts.extend(extra.values())
+        return parts
+    if isinstance(value, dict):
+        mapping = cast("dict[object, object]", value)
+        return [*mapping.keys(), *mapping.values()]
+    if isinstance(value, (list, tuple, set, frozenset)):
+        items = cast("Iterable[object]", value)
+        return list(items)
+    return []
+
+
+def _scalar_weight(*, value: object) -> tuple[int, int]:
+    """What a dump writes for a scalar: one value, and its characters when it is a text."""
+    if isinstance(value, (str, bytes, bytearray)):
+        return 1, len(value)
+    return 1, 0
+
+
+def _is_text(*, value: object) -> bool:
+    return isinstance(value, (str, bytes, bytearray))
+
+
+def measure_repeats(*, value: object) -> Repeats:
+    """Count what a dump of `value` would write beyond the distinct parts it holds.
+
+    The walk is iterative, so a deep value does not exhaust the interpreter's recursion, and it visits every distinct
+    composite once: the expanded size of each is memoised by its identity. A composite met again inside itself, which a
+    dump could not write, counts as one value.
+
+    Args:
+        value: Any value a run holds, such as a stuff's content or a list of contents.
+
+    Returns:
+        The values and characters the dump would repeat.
+    """
+    expanded_sizes: dict[int, tuple[int, int]] = {}
+    in_progress: set[int] = set()
+    texts_seen: set[int] = set()
+    # The texts measured are kept alive here, so that no identity in `texts_seen` is reused by another text meanwhile.
+    texts_held: list[object] = []
+    distinct_values = 0
+    distinct_characters = 0
+
+    if not _is_composite(value=value):
+        return Repeats(values=0, characters=0)
+
+    stack: list[tuple[object, bool]] = [(value, False)]
+    while stack:
+        node, parts_measured = stack.pop()
+        node_id = id(node)
+        if not parts_measured:
+            if node_id in expanded_sizes or node_id in in_progress:
+                continue
+            in_progress.add(node_id)
+            stack.append((node, True))
+            for part in _parts_of(value=node):
+                if _is_composite(value=part):
+                    part_id = id(part)
+                    if part_id not in expanded_sizes and part_id not in in_progress:
+                        stack.append((part, False))
+            continue
+
+        expanded_values = 1
+        expanded_characters = 0
+        distinct_values += 1
+        for part in _parts_of(value=node):
+            if _is_composite(value=part):
+                part_values, part_characters = expanded_sizes.get(id(part), (1, 0))
+            else:
+                part_values, part_characters = _scalar_weight(value=part)
+                distinct_values += part_values
+                # A text held in several places, such as one input copied into several text fields, is written once
+                # for each, so its characters count as distinct once.
+                if _is_text(value=part):
+                    if id(part) not in texts_seen:
+                        texts_seen.add(id(part))
+                        texts_held.append(part)
+                        distinct_characters += part_characters
+                else:
+                    distinct_characters += part_characters
+            expanded_values += part_values
+            expanded_characters += part_characters
+        expanded_sizes[node_id] = (expanded_values, expanded_characters)
+        in_progress.discard(node_id)
+
+    root_values, root_characters = expanded_sizes[id(value)]
+    return Repeats(values=root_values - distinct_values, characters=root_characters - distinct_characters)
+
+
+def ensure_repeats_within_limits(*, value: object, slot: str, limits: RepeatedValuesLimits | None = None) -> None:
+    """Refuse `value` when a dump of it would repeat more of its shared parts than this runtime writes out.
+
+    Args:
+        value: The value about to be kept or written out, such as a pipe's output content or a run's contents.
+        slot: The value as a caller reads it, such as "the output of the pipe 'combine'".
+        limits: The limits to hold it to, `repeated_values_limits()` when None.
+
+    Raises:
+        RepeatedValuesOverLimitError: A dump would repeat more values, or more characters, than the limits allow.
+    """
+    effective_limits = limits or repeated_values_limits()
+    repeats = measure_repeats(value=value)
+    if repeats.values > effective_limits.max_values:
+        msg = (
+            f"Writing out {slot} would repeat more than {effective_limits.max_values} values of the parts it shares "
+            f"({repeats.values}): `max_repeated_values` under `[interpreter.method_limits]`."
+        )
+        raise RepeatedValuesOverLimitError(msg, slot=slot, unit="values", limit=effective_limits.max_values)
+    if repeats.characters > effective_limits.max_characters:
+        msg = (
+            f"Writing out {slot} would repeat more than {effective_limits.max_characters} characters of the parts it "
+            f"shares ({repeats.characters}): `max_repeated_characters` under `[interpreter.method_limits]`."
+        )
+        raise RepeatedValuesOverLimitError(msg, slot=slot, unit="characters", limit=effective_limits.max_characters)

@@ -180,6 +180,11 @@ class MethodLimitsConfig(ConfigModel):
     place a nested structure is held: a structure whose every level holds the level below more than once holds a number
     of them that doubles with each level, and a pipe whose template reads one holding more is refused when it is built
     (`pipelex.core.stuffs.image_field_search`). A request cannot change it.
+    `max_repeated_values` and `max_repeated_characters` bound how much writing a value out may repeat of the parts it
+    shares, beyond the distinct parts it holds: a `PipeCompose` field written `{ from = "x" }` holds the very value `x`
+    names, so a chain of steps each copying the last value into two fields doubles what is written at every step while
+    the run holds almost nothing. A pipe's output, and the run's values together when they are written out, are refused
+    past either limit (`pipelex.core.stuffs.repeated_values`). A value that shares nothing is never refused.
     """
 
     max_declared_item_count: int = Field(ge=1, le=DECLARED_ITEM_COUNT_CEILING)
@@ -191,6 +196,8 @@ class MethodLimitsConfig(ConfigModel):
     max_run_input_pattern_search_seconds: float = Field(gt=0)
     max_expected_shape_fields: int = Field(ge=1)
     max_file_input_walk_visits: int = Field(ge=1)
+    max_repeated_values: int = Field(ge=0)
+    max_repeated_characters: int = Field(ge=0)
 
     @model_validator(mode="after")
     def validate_max_declared_item_count_within_ceiling(self) -> Self:
