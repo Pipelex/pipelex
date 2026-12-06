@@ -5,8 +5,11 @@ template binds (a `{% set %}`, a loop target, a macro argument) is not reported 
 reported as the input of that name everywhere else, such as after an `if` whose branches do not all set it.
 """
 
+import hashlib
+import sys
+import threading
+from collections import OrderedDict
 from dataclasses import field
-from functools import lru_cache
 
 from jinja2 import nodes
 from jinja2.exceptions import (
@@ -20,6 +23,7 @@ from pipelex.tools.jinja2.jinja2_environment import make_jinja2_env_without_load
 from pipelex.tools.jinja2.jinja2_parsing import read_jinja2_template
 from pipelex.tools.jinja2.jinja2_scopes import ScopeBindings, dotted_attribute_path, walk_template_reads
 from pipelex.tools.jinja2.template_category import TemplateCategory
+from pipelex.tools.jinja2.template_limits import READ_PATHS_CACHE_BYTES, READ_PATHS_CACHE_ENTRY_BYTES
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 
 
@@ -161,24 +165,89 @@ def detect_jinja2_read_paths(
     return paths
 
 
-# How many distinct templates keep their parsed read paths in one process: every template of the methods a long-running
-# worker serves, bounded so that the cache never grows with them.
-_READ_PATHS_CACHE_SIZE = 4096
+def _path_set_bytes(*, paths: frozenset[str]) -> int:
+    """The bytes a set of read paths holds: the set's own storage and each path's."""
+    return sys.getsizeof(paths) + sum(sys.getsizeof(path) for path in paths)
 
 
-@lru_cache(maxsize=_READ_PATHS_CACHE_SIZE)
+class ReadPathsCache:
+    """The read paths parsed from each template, kept least recently used first within a byte budget.
+
+    An entry is keyed by a digest of the template's category and source, so a key never holds the source, and weighs
+    what its path set holds. Storing one evicts the least recently used entries until the total fits `budget_bytes`; a
+    path set heavier than `entry_bytes` is never stored, and its template is parsed again at each reading. Readings
+    from several threads share it, under a lock.
+    """
+
+    def __init__(self, *, budget_bytes: int, entry_bytes: int) -> None:
+        self.budget_bytes = budget_bytes
+        self.entry_bytes = entry_bytes
+        self.held_bytes = 0
+        self._entries: OrderedDict[bytes, tuple[frozenset[str], int]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def make_key(*, template_category: TemplateCategory, template_source: str) -> bytes:
+        digest = hashlib.sha256()
+        digest.update(str(template_category).encode())
+        digest.update(b"\0")
+        digest.update(template_source.encode("utf-8", "surrogatepass"))
+        return digest.digest()
+
+    def get(self, *, key: bytes) -> frozenset[str] | None:
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None:
+                return None
+            self._entries.move_to_end(key)
+            return entry[0]
+
+    def put(self, *, key: bytes, paths: frozenset[str]) -> None:
+        weight = _path_set_bytes(paths=paths)
+        if weight > self.entry_bytes or weight > self.budget_bytes:
+            return
+        with self._lock:
+            previous = self._entries.pop(key, None)
+            if previous is not None:
+                self.held_bytes -= previous[1]
+            self._entries[key] = (paths, weight)
+            self.held_bytes += weight
+            while self.held_bytes > self.budget_bytes:
+                _evicted_key, (_evicted_paths, evicted_weight) = self._entries.popitem(last=False)
+                self.held_bytes -= evicted_weight
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+            self.held_bytes = 0
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+
+# Every template of the methods a long-running worker serves keeps its parsed read paths here, within a byte budget
+# (`template_limits.py`), so that the cache never grows with them.
+READ_PATHS_CACHE = ReadPathsCache(budget_bytes=READ_PATHS_CACHE_BYTES, entry_bytes=READ_PATHS_CACHE_ENTRY_BYTES)
+
+
 def parse_jinja2_read_paths(*, template_category: TemplateCategory, template_source: str) -> frozenset[str]:
     """The read paths of `detect_jinja2_read_paths`, parsed once per template source and category in a process.
 
     A pipe reads the paths of its templates at validation and again at every step it runs, so they are parsed once and
-    shared. The cache is keyed on the template category and source and held outside every model: a path set cached on a pydantic
-    instance would sit in its `__dict__`, which a host runtime's data converter (kajson) encodes the model from. A
-    template that does not parse caches nothing, so each call raises again.
+    shared (`READ_PATHS_CACHE`, within a byte budget). The cache is keyed on a digest of the template category and
+    source and held outside every model: a path set cached on a pydantic instance would sit in its `__dict__`, which a
+    host runtime's data converter (kajson) encodes the model from. A template that does not parse caches nothing, so
+    each call raises again.
 
     Raises:
         Jinja2DetectVariablesError: If there is an error parsing the template
     """
-    return frozenset(detect_jinja2_read_paths(template_category=template_category, template_source=template_source))
+    key = ReadPathsCache.make_key(template_category=template_category, template_source=template_source)
+    paths = READ_PATHS_CACHE.get(key=key)
+    if paths is None:
+        paths = frozenset(detect_jinja2_read_paths(template_category=template_category, template_source=template_source))
+        READ_PATHS_CACHE.put(key=key, paths=paths)
+    return paths
 
 
 def _extract_filters_and_variable(node: nodes.Node) -> tuple[list[str], nodes.Node | None]:

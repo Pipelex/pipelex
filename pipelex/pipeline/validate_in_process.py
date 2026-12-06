@@ -47,6 +47,7 @@ from pipelex.pipeline.validate_bundle import validate_bundle
 from pipelex.pipeline.validation_report import PipelexValidationReport, build_validation_report
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.system.job_metadata import validate_request_id
+from pipelex.tools.jinja2.jinja2_parsing import sharing_template_parses
 from pipelex.tools.log.error_fields import error_fields
 
 if TYPE_CHECKING:
@@ -167,6 +168,8 @@ async def validate_bundles_in_process(
         scoped_max_declared_item_count(maximum=max_declared_item_count),
         # One budget of mock items for the whole validation: the sweep's dry runs and the graph arm spend it together.
         scoped_dry_run_mock_budget(),
+        # Each template is parsed once for the whole validation, its load, its dry runs and the graph arm alike.
+        sharing_template_parses(),
         MethodValidationReport() as validation_report,
     ):
         return await _validate_bundles_in_scope(
