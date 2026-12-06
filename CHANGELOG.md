@@ -4,6 +4,7 @@
 
 ### Changed
 
+- **`mthds` and `pipelex-sdk` versions (Breaking)**: the pins move to `mthds==0.30.1`, whose method tree matches a `.gitignore` or `[package] exclude` pattern holding `**/` with less work, every pattern still matching exactly as git matches it, and `pipelex-sdk==0.80.0`, the release built on it. Everyone downstream inherits those exact versions, so a project that also pins `mthds` or `pipelex-sdk` itself moves with them.
 - **`pipelex login` names the Pipelex Studio**: the command's help, its messages and its documentation now call the place that creates and revokes keys the Pipelex Studio, the product's new name, where they said the Pipelex app; the address it opens, `app.pipelex.com`, and the `PIPELEX_APP_URL` variable that overrides it are unchanged.
 
 ## [v0.126.1] - 2026-12-04
