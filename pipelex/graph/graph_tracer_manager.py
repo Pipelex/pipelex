@@ -113,6 +113,7 @@ class GraphTracerManager(metaclass=ABCSingletonMeta):
         received_context: TraceContext | None = None,
         pipeline_run_id: str | None = None,
         tracer_key: str | None = None,
+        store_writer_id: str | None = None,
         emit_graph_events: bool = True,
         emit_usage_events: bool = True,
         describe_pipe_io: bool = True,
@@ -141,6 +142,8 @@ class GraphTracerManager(metaclass=ABCSingletonMeta):
             tracer_key: Lookup key for the tracer in the manager's dict. Defaults to graph_id.
                 In Temporal mode, use the workflow_id to avoid collisions when multiple
                 workflows share the same graph_id on the same process.
+            store_writer_id: The writer the run's events carry in the configured store, when the caller built that store
+                with a writer of its own, so that the run reads back its own events by it (``TraceContext.store_writer_id``).
             emit_graph_events: Whether this run assembles a GraphSpec / emits graph events.
                 Threaded into setup so the returned TraceContext is born with the correct flag
                 (no post-hoc model_copy needed at the call site).
@@ -205,6 +208,8 @@ class GraphTracerManager(metaclass=ABCSingletonMeta):
         # Set the tracer_key on the TraceContext so downstream lookups use the same key
         if tracer_key is not None:
             trace_context = trace_context.model_copy(update={"tracer_key": tracer_key})
+        if store_writer_id is not None:
+            trace_context = trace_context.model_copy(update={"store_writer_id": store_writer_id})
         if not describe_pipe_io:
             trace_context = trace_context.model_copy(update={"describe_pipe_io": False})
         if received_context is not None:

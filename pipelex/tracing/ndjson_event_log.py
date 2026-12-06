@@ -9,6 +9,7 @@ The chain digest is the SHA-256 of the events' chain key, their lineage followed
 directory.
 """
 
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -27,6 +28,9 @@ from pipelex.tracing.exceptions import EventLogSchemaMismatchError
 from pipelex.tracing.trace_events import AnyTraceEvent, TraceEvent, json_invalid_message
 
 _any_trace_event_adapter: TypeAdapter[TraceEvent] = TypeAdapter(AnyTraceEvent)
+
+# The end of a file name `_file_name_for` writes: the chain digest, then the writer for any writer but `primary`.
+_FILE_NAME_WRITER_PATTERN = re.compile(r"__c_[0-9a-f]+(?:__w_(?P<writer>.+))?\.ndjson$")
 
 
 class NdjsonEventLog(EventLogProtocol):
@@ -104,6 +108,21 @@ class NdjsonEventLog(EventLogProtocol):
             return f"wf_{safe_id}__c_{chain_digest}.ndjson"
         return f"wf_{safe_id}__c_{chain_digest}__w_{writer_id}.ndjson"
 
+    @staticmethod
+    def _file_names_writer(*, file_name: str, writer_id: str) -> bool:
+        """Whether a file of the run directory, named by `_file_name_for`, holds the events of ``writer_id``.
+
+        The writer is read off the end of the name, after the chain digest, which is hexadecimal, so a workflow id
+        holding `__w_` cannot be mistaken for it: `primary` writes the names that end with the digest.
+        """
+        name_match = _FILE_NAME_WRITER_PATTERN.search(file_name)
+        if name_match is None:
+            return False
+        named_writer = name_match.group("writer")
+        if named_writer is None:
+            return writer_id == "primary"
+        return named_writer == writer_id
+
     # ------------------------------------------------------------------
     # Write
     # ------------------------------------------------------------------
@@ -138,8 +157,11 @@ class NdjsonEventLog(EventLogProtocol):
     # ------------------------------------------------------------------
 
     @override
-    def read_events(self, pipeline_run_id: str) -> list[TraceEvent]:
-        """Read all events for a pipeline run from NDJSON files.
+    def read_events(self, pipeline_run_id: str, *, writer_id: str | None = None) -> list[TraceEvent]:
+        """Read all events for a pipeline run from NDJSON files, or only those one writer wrote.
+
+        With ``writer_id``, only that writer's files are opened (`_file_names_writer`), so another writer's lines are
+        never decoded.
 
         Deduplicates by `TraceEvent.store_key` (chain, writer_id, type,
         sequence) to handle Temporal replay re-emission, while keeping the
@@ -158,6 +180,8 @@ class NdjsonEventLog(EventLogProtocol):
             return []
 
         ndjson_files = sorted(run_dir.glob("*.ndjson"))
+        if writer_id is not None:
+            ndjson_files = [ndjson_path for ndjson_path in ndjson_files if self._file_names_writer(file_name=ndjson_path.name, writer_id=writer_id)]
 
         events: list[TraceEvent] = []
         refused_count = 0

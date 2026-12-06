@@ -19,6 +19,7 @@ from pytest_mock import MockerFixture
 from pipelex.config import get_config
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
 from pipelex.interpreter_hub import clear_current_library, get_library_manager
+from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.pipeline.pipeline_run_setup import pipeline_run_setup
 from pipelex.runtime_hub import get_report_delegate
 from pipelex.system.configuration.configs import NdjsonTracingConfig, PipelineExecutionConfig, TracingBackend
@@ -53,16 +54,19 @@ def _config(*, generate_graph: bool, generate_usage: bool) -> PipelineExecutionC
     )
 
 
-def _cleanup(pipeline_run_id: str, library_id: str) -> None:
+def _cleanup(pipe_job: PipeJob, library_id: str) -> None:
     """Tear down the per-run state pipeline_run_setup leaves open on the success path.
 
     The success path intentionally does NOT close the tracer / event-log context; execute
     normally owns this teardown. Since this test calls pipeline_run_setup directly, it cleans up itself.
+    Both are held under the trace context's lookup key, the execution key the setup minted.
     """
-    get_report_delegate().clear_event_log(context_key=pipeline_run_id)
-    tracer_manager = GraphTracerManager.get_instance()
-    if tracer_manager is not None:
-        tracer_manager.close_tracer(pipeline_run_id)
+    trace_context = pipe_job.job_metadata.trace_context
+    if trace_context is not None:
+        get_report_delegate().clear_event_log(context_key=trace_context.lookup_key)
+        tracer_manager = GraphTracerManager.get_instance()
+        if tracer_manager is not None:
+            tracer_manager.close_tracer(trace_context.lookup_key)
     get_library_manager().teardown(library_id=library_id)
     clear_current_library()
 
@@ -94,17 +98,18 @@ class TestPipelineRunSetupEmitGates:
             assert trace_context is not None
             assert trace_context.emit_graph_events is False
             assert trace_context.emit_usage_events is True
-            # The usage event-log context IS registered for this run (costs on).
+            # The usage event-log context IS registered for this run (costs on), under its execution key, not its run id.
             registered_keys = [call.kwargs.get("context_key") for call in set_event_log_spy.call_args_list]
-            assert pipeline_run_id in registered_keys
+            assert trace_context.lookup_key in registered_keys
+            assert trace_context.lookup_key != pipeline_run_id
         finally:
-            _cleanup(pipeline_run_id, library_id)
+            _cleanup(pipe_job, library_id)
 
     async def test_graph_only_does_not_register_usage_log(self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture) -> None:
         self._enable_ndjson_tracing(mocker, str(tmp_path_factory.mktemp("traces_graph_only")))
         set_event_log_spy = mocker.spy(get_report_delegate(), "set_event_log")
 
-        pipe_job, pipeline_run_id, library_id = await pipeline_run_setup(
+        pipe_job, _pipeline_run_id, library_id = await pipeline_run_setup(
             storage_scope="test/scope",
             read_scope=None,
             user_id="test-user",
@@ -120,9 +125,9 @@ class TestPipelineRunSetupEmitGates:
             assert trace_context.emit_usage_events is False
             # No usage event-log context registered for this run (costs off) -> usage events suppressed.
             registered_keys = [call.kwargs.get("context_key") for call in set_event_log_spy.call_args_list]
-            assert pipeline_run_id not in registered_keys
+            assert trace_context.lookup_key not in registered_keys
         finally:
-            _cleanup(pipeline_run_id, library_id)
+            _cleanup(pipe_job, library_id)
 
 
 @pytest.mark.asyncio(loop_scope="class")
@@ -159,7 +164,7 @@ class TestTheLocalScopeIsPerRun:
                 assert scope == pipeline_run_id
                 seen.append(scope)
             finally:
-                _cleanup(pipeline_run_id, library_id)
+                _cleanup(pipe_job, library_id)
 
         assert seen[0] != seen[1], "two local runs shared a storage scope, so their results overwrite each other"
 
@@ -170,7 +175,7 @@ class TestTheLocalScopeIsPerRun:
         scope and must come out the other side with precisely that, or the
         per-run suffix would be corrupting the tenant boundary it computed.
         """
-        pipe_job, pipeline_run_id, library_id = await pipeline_run_setup(
+        pipe_job, _pipeline_run_id, library_id = await pipeline_run_setup(
             storage_scope="org_a/mt_b/run_c",
             read_scope=None,
             user_id="test-user",
@@ -182,4 +187,4 @@ class TestTheLocalScopeIsPerRun:
         try:
             assert pipe_job.job_metadata.run_metadata.storage_scope == "org_a/mt_b/run_c"
         finally:
-            _cleanup(pipeline_run_id, library_id)
+            _cleanup(pipe_job, library_id)

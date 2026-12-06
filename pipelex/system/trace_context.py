@@ -72,6 +72,13 @@ class TraceContext(BaseModel):
 
     Attributes:
         graph_id: Unique identifier for this execution trace (typically pipeline_run_id).
+        tracer_key: The key the run's tracer and its usage-event registration are held under in this process, the
+            graph id when None. A direct run's setup sets it to the execution key it mints (never the run id, which a
+            caller may choose and submit again). A Temporal workflow sets it to its run id.
+        store_writer_id: The writer the run's events carry in the configured store, set only by a direct run's setup
+            when it builds that store itself, as the execution key it mints. The store keeps the events of every
+            execution of a run id under that id, so the run reads back its own events by this writer. None when the run
+            writes to a scoped event log of its own, or to none, and so reads back what that log holds.
         parent_node_id: The node ID of the parent pipe (None for root). The shared anchor —
             read by the graph stream (edges) and the usage stream (cost attribution).
         node_sequence: Monotonic counter for generating unique node IDs within this trace.
@@ -105,6 +112,7 @@ class TraceContext(BaseModel):
 
     graph_id: str = Field(description="Unique identifier for this execution trace (typically the pipeline run id)")
     tracer_key: str | None = Field(default=None, description="Lookup key in GraphTracerManager. Defaults to graph_id when None.")
+    store_writer_id: str | None = Field(default=None, description="Writer the run's events carry in the configured store, read back by it")
     parent_node_id: str | None = Field(default=None, description="Node ID of the parent pipe, None for root")
     node_sequence: int = Field(default=0, description="Monotonic counter for generating node IDs")
     data_inclusion: DataInclusionConfig = Field(description="Controls which data formats to capture")
@@ -187,6 +195,7 @@ class TraceContext(BaseModel):
         return TraceContext(
             graph_id=self.graph_id,
             tracer_key=self.tracer_key,
+            store_writer_id=self.store_writer_id,
             parent_node_id=child_node_id,
             node_sequence=next_sequence,
             data_inclusion=self.data_inclusion,
