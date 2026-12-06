@@ -3174,10 +3174,11 @@ A fact that does not apply where it is written, two facts that contradict each o
 
 A pattern runs against values a caller sends, so the runtime keeps it from holding a run:
 
-- **Each search has a time limit of a tenth of a second.** A pattern you mean answers in microseconds; only one that backtracks catastrophically, such as `^(a|aa)+$`, whose branches can match the same characters in many ways, reaches the limit. A value whose search is stopped is refused as breaking the pattern, never let through unchecked, and a pattern that cannot be searched in its own example or default within the limit is refused as `malformed`. Write each part so that a character can match only one way: `^a+$` rather than `^(a|aa)+$`. The values a caller sends for one input, the items of a list included, share one second of search time at the run's entry pipe, so a long list of values that each take just under the limit is refused once that second is spent rather than holding the run for as many tenths of a second as it has items.
-- **Counted repetitions are bounded.** A pattern whose counts, written out and multiplied through nested groups, pass 10,000 positions, such as `(ab){1000000}`, is refused as `malformed`: the engine that searches it would hold memory in proportion to the counts. `{0,1000000}` writes out nothing and is accepted.
+- **Each search has a time limit of a tenth of a second.** A pattern you mean answers in microseconds; only one that backtracks catastrophically, such as `^(a|aa)+$`, whose branches can match the same characters in many ways, reaches the limit. A value whose search is stopped is refused as breaking the pattern, never let through unchecked, and a pattern that cannot be searched in its own example or default within the limit is refused as `malformed`. Write each part so that a character can match only one way: `^a+$` rather than `^(a|aa)+$`. The values a caller sends for one input, the items of a list included, share one second of search time at the run's entry pipe, so a long list of values that each take just under the limit is refused once that second is spent rather than holding the run for as many tenths of a second as it has items. The items of a structured input whose fields carry a pattern share that second the same way while they are shaped. Beyond one input, the searches of all of a run's inputs share `max_run_input_pattern_search_seconds` while they are shaped, and again at the entry pipe, and the searches of the examples and defaults of one method load share `max_method_load_pattern_search_seconds`, both five seconds by default under `[interpreter.method_limits]` ([How Long Pattern Searches May Take](../../configuration/config-technical/library-config.md#how-long-pattern-searches-may-take)): a load that spends its budget refuses the pattern as `malformed`, and a value searched past the run's is refused as not checked.
+- **Counted repetitions are bounded.** A pattern whose counts, written out and multiplied through nested groups, pass 10,000 positions, such as `(ab){1000000}`, is refused as `malformed`: the engine that searches it would hold memory in proportion to the counts. `{0,1000000}` writes out nothing and is accepted. A pattern in verbose mode, `(?x)`, is counted as the engine reads it: its whitespace and `#` comments are no part of it, and a count may hold whitespace, so `(?x)(ab){ 1000000}` is refused like `(ab){1000000}`.
 - **A dry run's mock text holds at most 100,000 characters.** A field whose `min_length` passes that bound has no mock that satisfies it, so its dry run refuses the mock as it would any value that breaks the field.
-- **A dry run mocks a text from its `examples`, else by drawing from its `pattern`.** The draw reads atomic groups and possessive repeats in their plain form and checks each draw against the pattern; a pattern it cannot draw from, such as one holding a conditional `(?(1)…|…)`, is mocked from the field's `examples`, so give such a field an example, or its dry run reports `method.mock_unsatisfiable`. A number mock keeps integers exact, so an integer bound or example past a float's precision is honoured.
+- **A dry run's mock texts count against a budget.** Every mock text a dry run builds adds its length to `max_dry_run_mock_text_characters` under `[interpreter.method_limits]`, twenty million characters by default, so a structure whose many objects each hold a text with a long `min_length` is refused with [`pipelex.deployment.dry_run_mock_text_budget_exceeded`](../../errors/pipelex/deployment/dry_run_mock_text_budget_exceeded.md) once its mock texts pass it.
+- **A dry run mocks a text from its `examples`, else by drawing from its `pattern`.** A draw is kept short: an open repeat (`+`, `*`, `{n,}`) is drawn a few times at most, fewer when open repeats nest, so the longest text the pattern can draw fits the field's `max_length` and the steps a draw takes stay few, even for open repeats of an anchor or an empty group. A second draw at the generator's usual repeat counts keeps within reach the texts a `min_length` asks for, such as `b{2,3}c{2,3}` with a length of exactly 5. The draw reads atomic groups and possessive repeats in their plain form and checks each draw against the pattern; a pattern it cannot draw from, such as one holding a conditional `(?(1)…|…)`, is mocked from the field's `examples`, so give such a field an example, or its dry run reports `method.mock_unsatisfiable`. A number mock keeps integers exact, so an integer bound or example past a float's precision is honoured.
 
 ## All-Optional Structures and the `input_presence_vacuous` Lint
 
@@ -5411,7 +5412,7 @@ response = await runner.execute(
 )
 ```
 
-A temporary library will be created holding the Pipelex bundle, and the library_id will be pipeline_run_id. Since no `pipe_code` is passed, the generated content must declare `main_pipe` at the top of the bundle (e.g. `main_pipe = "my_pipe"`) so the runner knows which pipe to execute — otherwise pass `pipe_code=` explicitly.
+A temporary library will be created holding the Pipelex bundle, under a library id the runtime mints for this execution, so that two executions never share a library, even under the same `pipeline_run_id`. Since no `pipe_code` is passed, the generated content must declare `main_pipe` at the top of the bundle (e.g. `main_pipe = "my_pipe"`) so the runner knows which pipe to execute — otherwise pass `pipe_code=` explicitly.
 
 ### 3. Reuse Library IDs for Related Executions
 
@@ -5866,7 +5867,7 @@ When executing pipelines programmatically, Pipelex can load pipe **libraries** -
 
 When using `PipelexMTHDSProtocol`, you can control library behavior with these parameters:
 
-- **`library_id`**: A unique identifier for the library instance. If not specified, it defaults to the `pipeline_run_id` (a unique ID generated for each pipeline execution).
+- **`library_id`**: A unique identifier for the library instance. If not specified, the runtime mints one for each execution, distinct from the `pipeline_run_id`, so that a run submitted again under the same `pipeline_run_id` gets a library of its own.
 
 - **`library_dirs`**: A list of directory paths to load pipe definitions from. **These directories must contain both your `.mthds` files AND any Python files defining `StructuredContent` classes** (e.g., `*_struct.py` files). If not specified, Pipelex falls back to the default library directories passed to `Pipelex.make(library_dirs=...)`, then to the `PIPELEXPATH` environment variable; if none of these are set, no library directories are loaded.
 
@@ -7124,7 +7125,7 @@ Use fixed output multiplicity when:
 - External requirements dictate a fixed count
 - You want consistent batch sizes for processing
 
-The language sets no upper bound on `N`, but a runtime may: validating a method dry-runs it with one mock item per declared item, so a runtime can refuse to load a method declaring more items for one slot than it allows. Pipelex's maximum, and how to raise it, is described in [Library Configuration](../../configuration/config-technical/library-config.md#how-many-items-a-method-may-declare). It covers `Concept[N]` on inputs and outputs, a controller step's `nb_output`, and a run's own `output_multiplicity` alike, and a dependency package's pipes as well as the method's own. Variable lists, `Concept[]`, declare no count and are never refused by it. A dry run also builds at most a budget of mock items in all, `max_dry_run_mock_items`, so many fixed counts together, or a batch over a fixed list whose branches each build another, can be refused even when every count is within the maximum.
+The language sets no upper bound on `N`, but a runtime may: validating a method dry-runs it with one mock item per declared item, so a runtime can refuse to load a method declaring more items for one slot than it allows. Pipelex's maximum, and how to raise it, is described in [Library Configuration](../../configuration/config-technical/library-config.md#how-many-items-a-method-may-declare). It covers `Concept[N]` on inputs and outputs, a controller step's `nb_output`, and a run's own `output_multiplicity` alike, and a dependency package's pipes as well as the method's own. Variable lists, `Concept[]`, declare no count and are never refused by it. A dry run also builds at most a budget of mock items in all, `max_dry_run_mock_items`, so many fixed counts together, or a batch over a fixed list whose branches each build another, can be refused even when every count is within the maximum. A mock object counts one item for itself and one for every object nested in it, and the mock texts filled to a field's constraints, such as a long `min_length`, are held to a budget of characters of their own, `max_dry_run_mock_text_characters`.
 
 ### When to Use Variable Input (Empty Brackets `[]`)
 
@@ -8242,6 +8243,28 @@ Page views are drawn from a PDF, whatever the step's `model` reads, so a `Docume
 
 A file known not to be a PDF, and that the runtime does not convert, is refused before anything is paid for: before the run starts when the step is certain to run, and at the step, before the extraction call, when a condition may skip it or the document comes from an earlier step. A step whose model reads no PDF, such as `linkup-fetch`, is refused before the run starts for a URL that declares a PDF or no type. Any other file of unknown format, usually a URL that declares no type, is opened as a PDF, and a file that does not open, or holds a page that cannot be drawn, fails the step with `input.file_unreadable`.
 
+### Limits on page views and embedded images
+
+A PDF declares the size of its pages and of the images it embeds, and the runtime sizes what it draws before drawing it, within the limits set under `[runtime.pdf_reading]`:
+
+```toml
+[runtime.pdf_reading]
+max_page_view_pixels = 50_000_000
+max_page_views_pixels = 2_000_000_000
+max_page_views_pages = 5_000
+max_embedded_image_pixels = 100_000_000
+max_embedded_images_pixels = 2_000_000_000
+```
+
+- A page whose view at `page_views_dpi` would hold more than `max_page_view_pixels` pixels is drawn at the largest resolution within that limit, keeping its proportions.
+- When the page views of one document would together hold more than `max_page_views_pixels` pixels, every page is drawn smaller by the same factor, the largest that keeps them within the limit once each side is rounded to whole pixels.
+- A PDF with more pages than `max_page_views_pages`, or than `max_page_views_pixels` gives one pixel each, gets no page views: the step fails with `input.too_large`, naming the input, before any page is drawn.
+- Each page view is drawn, encoded and freed before it is stored, and stored before the next page is drawn, so a long PDF holds at most one page bitmap in memory at a time, and none while it is stored.
+
+When the extraction's model is the built-in `pypdfium2-extract-pdf`, it reads the embedded images page by page and stops once it holds `max_page_images` images. An image it would have to decode into more than `max_embedded_image_pixels` pixels is left out, and so is an image that would take the pixels decoded from one document past `max_embedded_images_pixels`, while a later, smaller image that still fits is decoded and kept; a warning is logged when any is left out. An embedded JPEG returned as it is decodes nothing and counts toward neither limit.
+
+The defaults leave every ordinary document untouched. If you run the runtime yourself, raise them in your `.pipelex/pipelex.toml` for documents that need more.
+
 ### Example: Processing a PDF
 
 This example defines a pipe that takes a PDF, extracts text and full-page images, and outputs them as a list of pages.
@@ -9263,6 +9286,15 @@ With no template, the step lays its inputs out by itself, which is called the au
 
 A single input is the document itself: an invoice's fields fill the page. Several inputs each get a section, in the order the step declares them. Every page carries the document's title in a running header and "Page N of M" in its footer, on A4 portrait, in a font bundled with Pipelex so that a PDF looks the same on every machine.
 
+### How large a document can be
+
+The runtime bounds what one step lays out and prints, under `[runtime.doc_gen_limits]` in its `pipelex.toml`, which a deployment may raise or lower:
+
+- **The auto-layout** may hold at most `max_layout_cells` cells and `max_layout_text_bytes` bytes of text. A field of a grid counts two cells, its label and its value; a table cell, a paragraph, a heading, a Markdown text and an image count one each; and a Markdown table counts every cell of its rows as wide as its header row, since a short row is printed padded to it. A value the method reaches through several fields, such as one a step copied into two fields, is laid out, and counted, once for each. A layout past either bound is refused before anything is printed, as `input.too_large` naming the input it was laying out, the bound and whether it counts `cells` or `bytes`.
+- **The images the built-in PDF engine prints** may have at most `max_image_pixels` pixels each and `max_document_image_pixels` in all, each image counted once however many times the document prints it. An image past either is refused before it is decoded, as `pipelex.docgen.content_unprintable` with the reason `image_too_large`, naming the image's place in the document. An image whose longer side passes `max_image_side_pixels` is embedded scaled down to it: it prints at the same size on the page, at a lower resolution. Each image is read once, however many times it prints, and no larger than `[runtime.network] max_fetch_bytes`, wherever it is stored; the images are read one after the other before the engine starts printing, and the first one refused stops the reads.
+- **The Markdown the built-in PDF engine prints** comes to about `max_markdown_characters` characters for one document, its texts taken together, each cell of a Markdown table counted as one. A document past it fails as `input.too_large`.
+- **The reads of one print's images**, such as images fetched over https, end within `print_reads_timeout_seconds` together, each read also limited to two minutes; past either, the print fails as `pipelex.docgen.print_timeout`, whose `limit` is the bound that expired. The template, read before, is not counted.
+
 ## Document engines
 
 A document engine is a model of the `doc_gen` family. A step names one with `model`; a step that names none prints on the model deck's default for its format and for whether it has a template:
@@ -10012,7 +10044,7 @@ The `PipeParallel` controller executes multiple pipes simultaneously, then combi
 `PipeParallel` runs a list of sub-pipes in concurrent branches.
 
 1.  **Isolation**: Before execution, `PipeParallel` creates a deep copy of the current `WorkingMemory` for each branch. This means every parallel pipe starts with the exact same state, but they run in complete isolation—a change in one branch will not affect another.
-2.  **Concurrent Execution**: All specified pipes are executed at the same time using `asyncio.gather`.
+2.  **Concurrent Execution**: All specified pipes are executed at the same time. When a branch fails, the branches still running are left to finish before the `PipeParallel` reports the failure, the first branch's in declaration order among those that failed, so no branch is still at work once the run has ended.
 3.  **Combination**: After all branches have finished, their results are always combined into a single object of the pipe's declared `output` concept, keyed by each branch's `result` name. That combined object is the pipe's main output.
 4.  **Optional branch exposure**: If `add_each_output` is `true`, each branch's individual result is also added to the working memory under the name specified in its `result` key, so downstream pipes can consume branches directly.
 
@@ -11441,7 +11473,7 @@ Where should your runs execute?
 
 Enter takes the hosted Pipelex API. Your answer is written to `[run] execution` in the target `pipelex.toml`, the default every `pipelex run` and `pipelex-agent run` takes when the command passes neither `--hosted` nor `--local` (see [Run Configuration](../../configuration/config-practical/run-config.md)). A single run can always go the other way with one of those flags.
 
-- **The hosted Pipelex API** writes `execution = "hosted"` and then gets you a key: it runs [`pipelex login`](login.md), which opens the Pipelex app in your browser and saves the key it returns to `~/.pipelex/.env`. When a Pipelex API key is already set, in `PIPELEX_API_KEY` or saved in that file, it is kept and nothing opens; run `pipelex login` to replace it. An empty `PIPELEX_API_KEY=` counts as no key, and a `.env` in the working directory that sets another value is named, since Pipelex loads it after the home one. No provider key is asked for, since a hosted run uses none, and the inference files are the kit's defaults: like every reset, a re-init copies the kit's backends, model deck and routing over customised ones, and on this path nothing reconfigures them afterwards. Run `pipelex init inference` to set up this machine's backends again for `--local` runs. If the login does not complete, or its key cannot be saved, the rest of the setup is kept, and `pipelex login` (or `pipelex login --paste`) gets the key later.
+- **The hosted Pipelex API** writes `execution = "hosted"` and then gets you a key: it runs [`pipelex login`](login.md), which opens the Pipelex Studio in your browser and saves the key it returns to `~/.pipelex/.env`. When a Pipelex API key is already set, in `PIPELEX_API_KEY` or saved in that file, it is kept and nothing opens; run `pipelex login` to replace it. An empty `PIPELEX_API_KEY=` counts as no key, and a `.env` in the working directory that sets another value is named, since Pipelex loads it after the home one. No provider key is asked for, since a hosted run uses none, and the inference files are the kit's defaults: like every reset, a re-init copies the kit's backends, model deck and routing over customised ones, and on this path nothing reconfigures them afterwards. Run `pipelex init inference` to set up this machine's backends again for `--local` runs. If the login does not complete, or its key cannot be saved, the rest of the setup is kept, and `pipelex login` (or `pipelex login --paste`) gets the key later.
 - **This machine** writes `execution = "local"` and runs the backend selection, routing and credential prompts described below.
 
 `pipelex init inference` configures the backends of runs on this machine and never asks this question, so it does not change where your runs execute. To switch, run `pipelex init` again, or set `[run] execution` yourself.
@@ -11574,9 +11606,9 @@ pipelex login --paste
 
 ## What It Does
 
-1. It opens the Pipelex app in your browser, on a page that creates a key for the command line, and prints the same link in case the browser does not open. When no browser can be opened at all, it says so at once: open the link in a browser on this machine, or press Ctrl-C and run `pipelex login --paste`. Sign in, or create an account, on that page.
-2. The page shows the organization the key will act for, where its runs are billed, and creates nothing until you confirm with one click: **Create the key**, or **Replace the key** when the login names the label of a key you already hold there (see [Name the Key](#name-the-key)). The key acts for your active organization in the app; to use another one, switch to it in the app, then log in again.
-3. The app hands the new key back to `pipelex login`, which waits for it on a port of `127.0.0.1` it opened for this one login. It waits up to five minutes, signing in and confirming included. The browser then shows "Key received": the key is checked and saved after that page, so the terminal, not the browser, says whether the login worked.
+1. It opens the Pipelex Studio in your browser, on a page that creates a key for the command line, and prints the same link in case the browser does not open. When no browser can be opened at all, it says so at once: open the link in a browser on this machine, or press Ctrl-C and run `pipelex login --paste`. Sign in, or create an account, on that page.
+2. The page shows the organization the key will act for, where its runs are billed, and creates nothing until you confirm with one click: **Create the key**, or **Replace the key** when the login names the label of a key you already hold there (see [Name the Key](#name-the-key)). The key acts for your active organization in the Studio; to use another one, switch to it in the Studio, then log in again.
+3. The Studio hands the new key back to `pipelex login`, which waits for it on a port of `127.0.0.1` it opened for this one login. It waits up to five minutes, signing in and confirming included. The browser then shows "Key received": the key is checked and saved after that page, so the terminal, not the browser, says whether the login worked.
 4. It checks the key: the key must start with `plx_sk_`, and the hosted API must accept it, which it asks by reading the account the key belongs to.
 5. It saves the key as `PIPELEX_API_KEY` in `~/.pipelex/.env` (or in the `.env` of the directory `PIPELEX_HOME` names), the file Pipelex loads into its environment at startup, with the `PIPELEX_BASE_URL` it was checked against when that file would otherwise send it to another API (see [The Key Keeps Its API](#the-key-keeps-its-api)).
 
@@ -11585,13 +11617,13 @@ The key is never printed. The `.env` file is readable and writable by you only (
 **The check decides what is saved:**
 
 - When the hosted API accepts the key, it is saved, and the command says which account it belongs to and which organization it acts for, by name and id (`org_…`): `Logged in as ada@example.com. Your Pipelex API key acts for the organization Analytical Engines (org_…) and is saved to …`. An organization the platform holds no name for, as one still being set up, is named by its id alone, and a hosted API that does not say, such as an older one, leaves the organization out; neither stops the login. A control character in what the hosted API sends, such as the escape that starts a terminal sequence, is shown as `�` rather than sent to your terminal.
-- When the hosted API refuses it (HTTP 401 or 403), nothing is saved and the command exits with code `1`, naming the status and the API the key had to belong to, with the `.env` file that set its `PIPELEX_BASE_URL` when one did. The app created a browser login's key for that login, so a refused one is a live key nobody holds: the command says to revoke it on the Developer page of the Pipelex app. Such a refusal usually means `PIPELEX_APP_URL` and `PIPELEX_BASE_URL` name different deployments. A pasted key is still yours, so the command only says to check that it is current and belongs to that API.
+- When the hosted API refuses it (HTTP 401 or 403), nothing is saved and the command exits with code `1`, naming the status and the API the key had to belong to, with the `.env` file that set its `PIPELEX_BASE_URL` when one did. The Studio created a browser login's key for that login, so a refused one is a live key nobody holds: the command says to revoke it on the Developer page of the Pipelex Studio. Such a refusal usually means `PIPELEX_APP_URL` and `PIPELEX_BASE_URL` name different deployments. A pasted key is still yours, so the command only says to check that it is current and belongs to that API.
 - When the key cannot be checked, because the hosted API cannot be reached, answers anything else, or `PIPELEX_BASE_URL` is not an origin, it is saved anyway, with a warning saying why it was not checked. It keeps the API it was meant for as an accepted key does, unless `PIPELEX_BASE_URL` is not an origin, in which case the file's base URL is left as it is.
 - A value that does not start with `plx_sk_` is refused before any check.
 
 **A `.env` in the working directory wins.** Pipelex loads the `.env` of the directory a command runs in after `~/.pipelex/.env`, so a `PIPELEX_API_KEY` line there, even an empty one, is what commands run in that directory send. When that file sets another value than the key just saved, `pipelex login` names it, without printing either value: remove the line from it. Both files also win over your shell, since each `.env` Pipelex loads replaces the variables it sets: a `PIPELEX_API_KEY` exported in your shell is read only when neither file sets it.
 
-**The handover is protected.** Each login sends the app a random `state` value along with the port, and the app sends it back with the key. A request to the port that does not carry this login's `state` is refused and its key discarded: any page open in your browser can send a request to a local port, so a key that arrives without it did not come from the page this login opened. The command says so in the terminal and keeps waiting.
+**The handover is protected.** Each login sends the Studio a random `state` value along with the port, and the Studio sends it back with the key. A request to the port that does not carry this login's `state` is refused and its key discarded: any page open in your browser can send a request to a local port, so a key that arrives without it did not come from the page this login opened. The command says so in the terminal and keeps waiting.
 
 When no key arrives in time, the command exits with code `1` and names `pipelex login --paste`.
 
@@ -11601,7 +11633,7 @@ When no key arrives in time, the command exits with code `1` and names `pipelex 
 pipelex login --label "my laptop"
 ```
 
-Without `--label`, each browser login adds a key, labelled `Pipelex CLI`, or `Pipelex CLI` followed by the date and time once you already hold a key of that name, so repeated logins pile up keys on the Developer page of the app. With `--label`, the login names its key: when you already hold a key of that label in your active organization, the app replaces it, the old key stopping working as the new one is created with the same label, and otherwise it creates a key of that label. Logging in again under the same label, on the same machine or for the same job, therefore keeps one key. Labels are shared with the keys you create on the Developer page, so a login can also replace one made there; it only ever replaces a key of your own, never another member's.
+Without `--label`, each browser login adds a key, labelled `Pipelex CLI`, or `Pipelex CLI` followed by the date and time once you already hold a key of that name, so repeated logins pile up keys on the Developer page of the Studio. With `--label`, the login names its key: when you already hold a key of that label in your active organization, the Studio replaces it, the old key stopping working as the new one is created with the same label, and otherwise it creates a key of that label. Logging in again under the same label, on the same machine or for the same job, therefore keeps one key. Labels are shared with the keys you create on the Developer page, so a login can also replace one made there; it only ever replaces a key of your own, never another member's.
 
 A label is trimmed of leading and trailing spaces, then holds 1 to 64 characters, as on the Developer page. It holds no control character, such as a tab or a line break, since the platform stores some of them otherwise than the login names them and the terminal would print them, and it does not start with `plx_sk_`, since a key given as a label would travel in plain text in the printed link and in your browser's history. Any other label is refused before the browser opens, with the reason, and the command exits with code `1`; the workshop's `pipelex login` (`@pipelex/mcp`) holds a label to the same rule. When the login fails afterwards, the command it tells you to run again names the same label, quoted for your shell, since logging in again without it would add a key rather than replace the labelled one. On Windows, a label holding `"`, `%`, `$` or a backtick has no quoting both cmd.exe and PowerShell read as written, so the command names `<the same label>` instead.
 
@@ -11615,7 +11647,7 @@ A key belongs to one Pipelex deployment. When the key was checked against anothe
 PIPELEX_APP_URL=https://app-dev.pipelex.com PIPELEX_BASE_URL=https://api-dev.pipelex.com pipelex login
 ```
 
-A command started without that shell's variables, such as a new terminal or an app launched from the desktop, then sends the key to the API it belongs to, where it would have sent it to `https://api.pipelex.com` and been refused. The Pipelex workshop (`@pipelex/mcp`) reads and writes the same file under the same rule.
+A command started without that shell's variables, such as a new terminal or an application launched from the desktop, then sends the key to the API it belongs to, where it would have sent it to `https://api.pipelex.com` and been refused. The Pipelex workshop (`@pipelex/mcp`) reads and writes the same file under the same rule.
 
 Since `~/.pipelex/.env` wins over your shell, a `PIPELEX_BASE_URL` exported afterwards no longer changes where Pipelex commands send the saved key, and a later `pipelex login` checks its key against the file's API too. To use another API, change or remove the `PIPELEX_BASE_URL` line in that file first, then log in again. A `PIPELEX_BASE_URL` in the file that refers to another variable, such as `${DEV_API_URL}`, names an API only where that variable is set, so the login replaces it with the URL that checked the key. A base URL that holds whitespace, a quote, `#`, `$` or a backslash cannot be written to a `.env` file unquoted, so it is left out, with a warning.
 
@@ -11625,7 +11657,7 @@ Since `~/.pipelex/.env` wins over your shell, a `PIPELEX_BASE_URL` exported afte
 pipelex login --paste
 ```
 
-On a machine where no browser can reach a local port, such as a remote server over SSH or a CI job, create a key in the Pipelex app on any machine, then paste it at the prompt. The key is not shown as you type. It goes through the same check and is saved the same way. Name the key when you create it in the app, since `--label` is refused with `--paste`.
+On a machine where no browser can reach a local port, such as a remote server over SSH or a CI job, create a key in the Pipelex Studio on any machine, then paste it at the prompt. The key is not shown as you type. It goes through the same check and is saved the same way. Name the key when you create it in the Studio, since `--label` is refused with `--paste`.
 
 In CI, you can also skip the file entirely and set `PIPELEX_API_KEY` as a secret of the job. The job's value is read as long as no `.env` file Pipelex loads, in the home configuration directory or in the working directory, sets the variable.
 
@@ -11633,7 +11665,7 @@ In CI, you can also skip the file entirely and set `PIPELEX_API_KEY` as a secret
 
 | Variable | What it changes | Default |
 | --- | --- | --- |
-| `PIPELEX_APP_URL` | The Pipelex app the browser opens, given as an origin (`scheme://host[:port]`, no path) | `https://app.pipelex.com` |
+| `PIPELEX_APP_URL` | The Pipelex Studio the browser opens, given as an origin (`scheme://host[:port]`, no path) | `https://app.pipelex.com` |
 | `PIPELEX_BASE_URL` | The hosted API the key is checked against, and that hosted runs go to | `https://api.pipelex.com` |
 
 A `PIPELEX_APP_URL` that is not an origin is refused before anything opens. A `PIPELEX_BASE_URL` that is not one is only met when the key is checked, after the browser has handed it back or the key was pasted: the key cannot be checked, so it is saved anyway, with a warning that names `PIPELEX_BASE_URL` and what an origin looks like, and the command exits with code `0`. Correct the value before a hosted run uses it.
@@ -11643,7 +11675,7 @@ Most people never set either; they point the command at a development or staging
 ## Exit Codes
 
 - `0`: a key was saved, checked or not.
-- `1`: nothing was saved: no key arrived in time, none was pasted, the value was not a Pipelex API key, the hosted API refused it, `PIPELEX_APP_URL` is not an origin, the label was refused or given with `--paste`, or the `.env` could not be written. In that last case the command names the file and the error. A key a browser login received and did not save, refused or unwritable, went unused: revoke it on the Developer page of the Pipelex app, then run `pipelex login` again. A pasted key that could not be saved is still yours to paste again once the file can be written.
+- `1`: nothing was saved: no key arrived in time, none was pasted, the value was not a Pipelex API key, the hosted API refused it, `PIPELEX_APP_URL` is not an origin, the label was refused or given with `--paste`, or the `.env` could not be written. In that last case the command names the file and the error. A key a browser login received and did not save, refused or unwritable, went unused: revoke it on the Developer page of the Pipelex Studio, then run `pipelex login` again. A pasted key that could not be saved is still yours to paste again once the file can be written.
 
 ## Related
 
@@ -13810,7 +13842,7 @@ In addition to the base `pipelex.toml`, Pipelex applies override files from **in
 
 The configuration is organized into these main sections. The first three mirror the layers of the runtime:
 
-1. `[runtime]` - process-scoped infrastructure: storage (including `inline_text_max_bytes`, the size past which a text, HTML or JSON value is stored rather than kept inline, see [Cloud Storage › Large texts](../features/cloud-storage.md#large-texts)), secrets, logging, error trackers (see [Error Tracking](config-practical/error-tracking-config.md)), cloud credentials, outbound network posture, document conversion (Office files to PDF, off by default, see [Document Conversion](config-technical/document-conversion-config.md)), audio conversion (recordings a model cannot read or write, off by default, see [Audio Conversion](config-technical/audio-conversion-config.md)), the limits a spreadsheet is read under (`[runtime.table_reading]`, see [PipeStructure › Reading a spreadsheet](../building-methods/pipes/pipe-operators/PipeStructure.md#reading-a-spreadsheet)), reporting, tracing, observation, and the plugin denylist
+1. `[runtime]` - process-scoped infrastructure: storage (including `inline_text_max_bytes`, the size past which a text, HTML or JSON value is stored rather than kept inline, see [Cloud Storage › Large texts](../features/cloud-storage.md#large-texts)), secrets, logging, error trackers (see [Error Tracking](config-practical/error-tracking-config.md)), cloud credentials, outbound network posture, document conversion (Office files to PDF, off by default, see [Document Conversion](config-technical/document-conversion-config.md)), audio conversion (recordings a model cannot read or write, off by default, see [Audio Conversion](config-technical/audio-conversion-config.md)), the limits a spreadsheet is read under (`[runtime.table_reading]`, see [PipeStructure › Reading a spreadsheet](../building-methods/pipes/pipe-operators/PipeStructure.md#reading-a-spreadsheet)), the limits a document is laid out and printed under (`[runtime.doc_gen_limits]`, see [PipeDocGen › How large a document can be](../building-methods/pipes/pipe-operators/PipeDocGen.md#how-large-a-document-can-be)), the pages and pixels drawn or decoded from a PDF (`[runtime.pdf_reading]`, see [PipeExtract › Limits on page views and embedded images](../building-methods/pipes/pipe-operators/PipeExtract.md#limits-on-page-views-and-embedded-images)), reporting, tracing, observation, and the plugin denylist
 2. `[inference]` - the model-calling seam: the model deck, LLM, image generation, extraction, the default templating style, and dry-run mocks
 3. `[interpreter]` - library-scoped method machinery: MTHDS parsing, the limits a method tree is listed under, pipe runs, pipe functions, pipeline execution, source scanning, and the builder
 4. `[run]` - where `pipelex run` and `pipelex-agent run` execute a method by default: on this machine or on the hosted Pipelex API, see [Run Configuration](config-practical/run-config.md)
@@ -14403,6 +14435,25 @@ The `PIPELEX_METHODS_FETCH_ON_MISS` environment variable overrides the config wh
 export PIPELEX_METHODS_FETCH_ON_MISS=0
 ```
 
+## Bounds on Fetching
+
+What fetching on a miss costs is bounded, by environment variables read once when the process starts:
+
+| Variable | Default | What it bounds |
+| --- | --- | --- |
+| `PIPELEX_MAX_FETCHES_PER_LOAD` | 32 | The packages one load fetches. A load that would fetch more is refused before it fetches any, with an `unresolved_package_dependency` item for each package it would have fetched. |
+| `PIPELEX_LOAD_FETCH_SECONDS` | 300 | The time from one load's first fetch past which it starts no other: a package the load reaches after that is refused with its item, while a fetch under way runs to its own time limits. |
+| `PIPELEX_MAX_CONCURRENT_FETCHES` | 2 | The fetches running at once in the process, whichever loads asked for them. A fetch waits for its turn within its load's time. |
+| `PIPELEX_FAILED_FETCH_RETRY_SECONDS` | 60 | How long a reference whose fetch failed, or whose fetched package was refused or could not be installed, is answered with that failure before it is fetched again. A tag counts as written, so another case of it is another reference. |
+| `PIPELEX_MAX_KEPT_FETCHED_PACKAGES` | 256 | The copies fetched on a miss that `~/.mthds/methods/` keeps. |
+| `PIPELEX_MAX_KEPT_FETCHED_TOTAL_MIB` | 1024 | Their bytes together. |
+
+After each fetch, the copies fetched on a miss are kept within the last two bounds: the least recently used leave first, and are fetched again on their next miss. Only copies this runtime fetched are counted, recognized by the `.provenance.json` their install writes, so a package installed another way, such as with `mthds install`, is never removed. A copy a library still holds for a run, or that a load used in the last minute, stays even when that leaves the store over the bound for a while.
+
+## Python in a Fetched Package
+
+On the API server, where PipeFunc runs in the server's own process (the `direct` execution mode), a package fetched on a miss, or for an earlier request, that holds any `.py` file is refused when the method loads, before any of its bundles is read, with a `501` `pipelex.deployment.custom_code_requires_sandbox` whose `origin` is `package`, as a method sending Python is. A sandbox-hosted server loads it and runs its Python in the sandbox. The command line, an MCP server you run, and a program embedding Pipelex load the packages their user named, Python included.
+
 ## When to Disable It
 
 - Offline or air-gapped environments, where a fetch could only hang or fail.
@@ -14426,17 +14477,20 @@ The `PipeRunConfig` class controls execution parameters for pipes in Pipelex.
 ```python
 class PipeRunConfig(ConfigModel):
     pipe_stack_limit: int
+    max_pipe_runs: int
 ```
 
 ### Fields
 
 - `pipe_stack_limit`: Maximum depth of nested pipe executions allowed
+- `max_pipe_runs`: Maximum number of pipe runs one run starts in all, live or dry
 
 ## Example Configuration
 
 ```toml
 [interpreter.pipe_run]
 pipe_stack_limit = 20
+max_pipe_runs = 100000
 ```
 
 ## Stack Limit
@@ -14446,6 +14500,16 @@ The `pipe_stack_limit` prevents infinite recursion in pipe execution by:
 - Limiting the depth of nested pipe calls
 - Throwing an exception when the limit is exceeded
 - Protecting against accidental circular dependencies
+
+## Pipe Run Budget
+
+The stack limit bounds how deeply pipe runs nest, not how many a run starts: a controller whose steps or branches each run the level below again multiplies the pipe runs with each level, so a method whose every level runs the level below twice starts a number of them that doubles with each level. Every pipe run, the one the run starts with included, therefore counts against `max_pipe_runs`, and the one that would pass it is refused before it starts with [`pipelex.deployment.pipe_run_budget_exceeded`](../../errors/pipelex/deployment/pipe_run_budget_exceeded.md), a `422` on the API, naming the pipe and the budget.
+
+- The budget covers one run, the concurrent branches of a batch or a parallel included, and a dry run alike; a validation dry-runs each pipe of a bundle as a run of its own, each with a budget of its own.
+- The budget travels with the run's parameters, so a worker applies the budget the run was started with. The tally lives in one process, so a distributed run counts each part it runs elsewhere against a budget of its own, such as each workflow a batch dispatches for one of its items: there the bound holds for each such part, not for the run as a whole.
+- A request cannot change it.
+
+Every pipe run also hands the event loop back once before it starts, so a run of many pipes that wait on nothing, such as a tree of controllers over templates, lets the other requests a server handles through between two of its pipes.
 
 ## Best Practices
 
@@ -16430,13 +16494,17 @@ A process that loads the same transported method again and again, such as a host
 
 A method can declare a fixed number of items for one slot in three ways: an input or an output written `Concept[N]`, and a controller step's `nb_output = N`, which reaches a `PipeLLM` step as the number of objects it generates and a `PipeImgGen` step as the number of images. A run can ask for one too, with its `output_multiplicity`. A dry run, the one every validation runs, builds one mock item for each declared item, so a few characters of a method could otherwise make a validation build millions of objects.
 
-Every load therefore holds each declared count to a maximum, and every dry run to a budget, set under `[interpreter.method_limits]`:
+Every load therefore holds each declared count to a maximum, and every dry run to a budget, set under `[interpreter.method_limits]` beside two bounds on a method's shape described below:
 
 ```toml
 [interpreter.method_limits]
 max_declared_item_count = 1000
 max_declared_item_count_ceiling = 1000
 max_dry_run_mock_items = 100000
+max_nested_image_paths = 1000
+max_dry_run_mock_text_characters = 20000000
+max_expected_shape_fields = 1000
+max_file_input_walk_visits = 10000
 ```
 
 A load for a validation or a run reads every count the method declares, in its own bundles and in the dependency packages it loads, before it builds anything, and refuses a method declaring more items for one slot than the maximum with [`pipelex.deployment.declared_count_over_limit`](../../errors/pipelex/deployment/declared_count_over_limit.md), naming the slot, the count and the maximum. A validation answers it as its invalid verdict, and a run refuses to start. A run whose own `output_multiplicity` passes the maximum is refused the same way before it starts. The dry run's mock builders hold the same maximum, so a path that skipped the load's check cannot build more mock items either: for a fixed count they refuse rather than build fewer, since a fixed slot's value must have its declared length. A variable list, `Concept[]`, declares no count: the dry run builds it at its own default length, `inference.dry_run.nb_list_items`, shortened to the maximum when the maximum is lower, so a method declaring no count is never refused by it.
@@ -16447,7 +16515,41 @@ A host serving several callers may raise the maximum per request: the Pipelex AP
 
 The maximum bounds one slot at a time, which leaves their sum and their products open: twenty inputs each declaring the maximum, or a batch over a list whose every branch builds another list, make one dry run build far more than any slot declares. So every item a dry run builds, a mock input, a mock output or a text a dry `PipeCompose` renders, whatever the slot, counts against one budget, `max_dry_run_mock_items`, shared by the concurrent branches of a batch. The budget covers one in-process validation, the hosted validation sweep included since it runs in one activity, and one in-process dry run, its mock inputs and its pipes together. A dry run that would pass it is refused with [`pipelex.deployment.dry_run_mock_budget_exceeded`](../../errors/pipelex/deployment/dry_run_mock_budget_exceeded.md), naming the budget. A request cannot change the budget. A distributed dry run, whose pipes run in worker activities, counts each activity against a budget of its own, so there the bound holds per activity, not per run.
 
+A template that reads a structure is analyzed, when its pipe is built, for the images the structure holds, so that a `| with_images` reference sends them to the model beside the prompt. Each place a nested structure is held counts its image fields again, so a structure whose every level holds the level below twice holds a number of image fields that doubles with each level. A pipe whose template reads a structure holding more image fields than `max_nested_image_paths` is refused when its method loads with [`pipelex.deployment.image_paths_over_limit`](../../errors/pipelex/deployment/image_paths_over_limit.md), naming the structure and the limit; holding the images in a list counts that list once. A request cannot change it.
+A mock object counts as many items as it holds objects: itself, and every object of a concept nested in its fields, at any depth, optional fields and the items of a list field included, so a structure whose concepts nest several others counts every object it makes a dry run build. A mock text counts once whatever its length, so its length is held to a second budget, `max_dry_run_mock_text_characters`: every mock text a dry run fills to a field's constraints, such as a `min_length`, a `pattern` or a `format`, adds its length to it, and a dry run that would pass it is refused with [`pipelex.deployment.dry_run_mock_text_budget_exceeded`](../../errors/pipelex/deployment/dry_run_mock_text_budget_exceeded.md). Both budgets share the same scope, and neither can be changed by a request. A dry run builds its mock inputs and every mock object or record its pipes make, structured searches, spreadsheet reads and function pipes included, in a small pool of worker threads, off the event loop, so a structure that takes long to mock never holds up the other requests a server is answering.
+
+Two more bounds cover work whose size a method's shape, rather than its counts, decides. Pipelex writes examples of a concept's shape in three places: the example a refused input's message quotes, the inputs template `pipelex build inputs` and `pipelex-agent inputs` write, and an output's JSON or Python rendering by `pipelex build output`. A concept whose fields each hold several fields of the next concept describes an example that multiplies at every level, so past `max_expected_shape_fields` fields, a nested concept in any of these examples is named, as `ClassName(...)`, rather than written out; the JSON Schema rendering refers to each concept once and needs no bound. To find the steps that will read a run's files, Pipelex walks the method from its entry pipe, visiting a pipe reached again with the same inputs once; a method whose walk would visit more than `max_file_input_walk_visits` pipes is refused with [`pipelex.deployment.file_input_walk_budget_exceeded`](../../errors/pipelex/deployment/file_input_walk_budget_exceeded.md), naming the budget. The walk depends on the method alone, never on the input values, so a validation makes it from each pipe it dry-runs whose mock inputs hold a file or that takes an `Anything` or `Dynamic` input, either of which a run may fill with a file, and reports a method past the budget as its invalid verdict rather than leaving it to the first run with files; a run with file inputs makes it before any of them is stored, so a refused run leaves nothing behind. Neither default changes anything for a method of ordinary size, and a request cannot change either.
+
 Whatever the maximum, a count is written with at most nine significant digits, leading zeros aside: the parser refuses a longer one before it reads the number, and no configuration or request may set a maximum above 999,999,999.
+
+## How Long Pattern Searches May Take
+
+A `pattern` contract fact is a regular expression an author wrote, searched in values a caller sends and in the examples and defaults the method declares. Each search is stopped after a tenth of a second, and the values of one input share one second ([Inline Structures](../../building-methods/concepts/inline-structures.md)). Neither bounds how many values are searched, so two more budgets, set under `[interpreter.method_limits]`, bound the searches together:
+
+```toml
+[interpreter.method_limits]
+max_method_load_pattern_search_seconds = 5.0
+max_run_input_pattern_search_seconds = 5.0
+```
+
+- **`max_method_load_pattern_search_seconds`** bounds the searches of one method load: every example and default its structure fields and input slots declare, judged when the load parses a bundle, builds its concepts and checks its sites. A load that spends it refuses the pattern it was searching as `malformed`, with `method.contract_fact_invalid`, naming the field. One load is one call into the pool of threads that loads run in, so a validation's own load of the bundles a request submits shares one budget, and a value judged twice in the same load is searched once.
+- **`max_run_input_pattern_search_seconds`** bounds the searches of one run's input values in each of the two steps that check them: the shaping of its structured inputs' fields has this budget, and the check of every slot's values at the entry pipe's input gate has it again, so a run spends at most twice it. A value searched once it is spent is refused as not checked, with `input.invalid` at the gate. The shaping and the gate run in a small pool of worker threads, off the event loop, so a run whose inputs take long to check never holds up the other requests a server is answering.
+
+A budget counts the time its searches take, never the time between them, so a load that fetches a package or a run that reads a stored value spends none of it doing so. The engine stops a search by the processor time of the whole process, so work in other threads can stop one before its limit has passed; such a search is made again for the time left, and a value is refused only once its search has had its full time. A pattern an author means is searched in microseconds, so the defaults leave room for hundreds of thousands of values; only a pattern that backtracks catastrophically spends them. A request cannot change either budget.
+
+## How Much a Run's Values May Repeat When Written Out
+
+A value a run builds may hold one part in several places. A `PipeCompose` field written `{ from = "x" }` holds the very value `x` names, so two fields reading one input share it: the run keeps that part once. Writing the value out, as the run's response, its stored results, a prompt or a step of its graph, writes the shared part again wherever it is reached. A chain of steps each copying the previous value into two fields therefore keeps a few objects per step while what is written doubles at every step.
+
+So this runtime counts what writing a value out would repeat beyond the distinct parts it holds, visiting each part once, and refuses past two limits under `[interpreter.method_limits]`:
+
+```toml
+[interpreter.method_limits]
+max_repeated_values = 1000000
+max_repeated_characters = 100000000
+```
+
+`max_repeated_values` counts the values written again (each object, list, field value or list item), and `max_repeated_characters` the characters of their text, a text copied into several fields counting again in each. An empty list or tuple counts as a plain value, never as a shared part. Each pipe's output is measured as the pipe ends, the run's values together when the run ends, before any webhook is told it completed, and again whenever they are written out, since two values may share one part. A value past either limit fails its run with [`pipelex.deployment.repeated_values_over_limit`](../../errors/pipelex/deployment/repeated_values_over_limit.md), naming the value and the limit. A value that shares nothing repeats nothing and is never refused, however large: the limits bound what sharing adds to what is written, not the size of a run's output. A process that writes values out without loading a configuration is held to the defaults above.
 
 ## Project Organization
 
@@ -16725,6 +16827,9 @@ A method's values can carry `http://` and `https://` URLs: an image input, a PDF
 [runtime.network]
 is_fetch_ssrf_guard_enabled = true
 max_fetch_bytes = 100_000_000
+max_run_url_text_bytes = 500_000_000
+name_resolution_threads = 32
+name_resolution_timeout_seconds = 10.0
 ```
 
 The values above are the defaults.
@@ -16780,9 +16885,28 @@ max_fetch_bytes = 500_000_000
 
 Every download holds its whole body in memory, and most are then encoded once more to be sent to a model, so leave the process room for several downloads of that size at once.
 
+## How much text a run loads from URLs
+
+A `Text`, `Markdown`, `Html` or `JSON` value can be given as a URL, read when a step first reads it and then kept for the rest of the run. Each such text is read under `max_fetch_bytes`, and all the texts one run loads are held together to `max_run_url_text_bytes`, 500 MB by default, so that a list naming many URLs, or one URL many times, cannot make a single run hold more text than the deployment allows. It must be at least 1.
+
+Each URL is read once for the run: the run keeps the text it read and shares it with every value, step and batch branch that names the URL, so a list naming one URL five times, or a hundred batch branches reading one large text, read it once and count it once. The texts the run keeps are the ones the total counts, so they never pass it, and they are dropped when the run ends. The run's pipes, the branches of its batches running at once and its delivery share the one total. A read reserves what it may load before it starts, the smaller of `max_fetch_bytes` and what the run has left, and settles to what it loaded, so reads running at the same time never hold more than the total between them; a read that would get less once those in flight settle waits for them rather than reading under a smaller limit. A read nobody waits for any more, its run cancelled, is cancelled too. A text that would pass it fails the step with `input.too_large`, naming the input, whose `limit` is `max_run_url_text_bytes` and whose `size` is at least what the run would hold with it, in bytes; its advice names this setting. The total is kept in the process that runs the step, so where a run's steps run as activities on separate workers, each step's loads have a total of their own.
+
+Raise it on a self-hosted deployment whose methods read many large texts by URL, leaving the process room for several runs that size at once:
+
+```toml
+[runtime.network]
+max_run_url_text_bytes = 2_000_000_000
+```
+
+## How host names are resolved
+
+Every outbound connection to a URL the runtime did not choose, a download of a value's URL as well as a webhook delivery, resolves its host name on a thread pool of its own, `name_resolution_threads` threads, rather than on the threads the process shares for storage reads and other work done off its event loop. The operating system's resolver cannot be interrupted once it starts, so a name whose name servers are slow to answer holds its thread until the resolver gives up; on its own pool, it holds one of these threads and nothing else waits on it. The pool takes the thread count of the configuration loaded when it resolves, so a process that resolved a name before loading its configuration, or that loads another, resizes it then, and a process forked from one that had resolved names makes its own.
+
+Each resolution is given at most `name_resolution_timeout_seconds`, a wait for a free resolver thread included, or less when the request's own connect timeout is shorter. A resolution that runs out of time fails the request as a connection timeout, and one still waiting for a thread is dropped without taking one. Raise the thread count on a deployment that makes many outbound requests at once.
+
 ## What the switch does not cover
 
-- **Webhook delivery** is always guarded, whatever this switch says: a run's callback URL on a private address is refused.
+- **Webhook delivery** is always guarded, whatever this switch says: a run's callback URL on a private address is refused. A webhook's answer is judged by its status alone, and its body is never read.
 - **Local paths and storage keys** (`pipelex-storage://`) are not network fetches; what a run may read from them is governed by the run's read scope, described in [Distributed content generation](../../under-the-hood/distributed-content-generation.md#what-a-leaf-may-read-the-read-scope).
 
 
@@ -19997,12 +20121,14 @@ manager.on_pipe_end_success(
 )
 
 # 5. Manager closes tracer and returns GraphSpec
-graph_spec = manager.close_tracer(pipeline_run_id)
+graph_spec = manager.close_tracer(trace_context.lookup_key)
 ```
 
 ### Event-Log Transport and the Scoped Override
 
 Trace events travel through an `EventLogProtocol` backend (`pipelex/tracing/`): the tracer emits events into it during the run (write side, wired in `pipeline_run_setup`), and `assemble_tracing` reads them back after the run to build the `GraphSpec` and usage aggregates (read side, triggered from `PipeRun.run`). Both sides normally build their backend instance independently from `tracing_config` via `make_event_log` — NDJSON files or DynamoDB bridge the two instances through external storage.
+
+A run's id may be chosen by its caller and submitted again once the run has ended, so the configured store can hold the events of several executions under one id. Each direct execution is therefore set up under an execution key the runtime mints (`PipelineFactory.make_execution_key`, `exec_<32 hex digits>`), which never leaves the runtime. It keys what the execution holds in this process: its library, unless the host names one, its graph tracer, which the trace context carries as its `tracer_key` and so its `lookup_key`, and its usage-event registration on the report delegate. Its events are written to the configured store with the execution key as their `writer_id`, so two executions of one id never share a store key, and the run's assembly (`read_run_trace_events` with the `writer_id` `PipeRun` passes) keeps that writer's events alone, so a run's graph and usage are its own whatever an earlier execution of its id left in the store. The run id still names the run everywhere it is reported: the events' `pipeline_run_id`, the `graph_id`, the node ids and the response. A scoped event log, described below, belongs to its scope and is read whole.
 
 The DynamoDB backend (`pipelex/tracing/dynamodb_event_log.py`) writes each event as one item keyed by the run (`PK = PIPELINE_RUN#{pipeline_run_id}`, `SK = EVENT#{chain_digest}#{writer_id}#{sequence}`, see [Executions and Their Attempts](#executions-and-their-attempts)), and every item carries a `ttl` in epoch seconds, set to the time of the write plus `runtime.tracing.dynamodb.retention_days` (30 days by default). DynamoDB deletes an item once its `ttl` has passed, provided the table names `ttl` as its TTL attribute, so a run's events, which by default hold its full output data, are not kept forever. The retention counts from the write rather than from the event's own `timestamp`, and a Temporal replay that re-emits an event overwrites the same item, pushing its expiry back by no more than the time between the two writes. A reader that needs a run's events, such as the graph and usage assembly, must therefore read them within the retention. Only the items written by a version that sets `ttl` expire: an item an earlier version wrote has no `ttl`, so it stays in the table until it is deleted or given one.
 
@@ -20175,7 +20301,7 @@ A higher attempt of an execution, dispatched under the same attempts, supersedes
 
 The event logs keep every attempt's events: their dedup key is the event's chain, its writer, its kind and its sequence (`TraceEvent.store_key`), since attempts of one execution number their events from the same start. The chain key reads `<execution>@<attempt>` for each entry of the chain, percent-encoded and joined by `/`. The DynamoDB log's sort key is `EVENT#<chain digest>#<writer_id>#<sequence>`, the chain digest being the SHA-256 hex digest of the chain key and the sequence zero-padded to ten digits: the chain key grows with the lineage and with the length of its workflow ids, while DynamoDB refuses a sort key over 1,024 bytes, so the digest keeps the key one length at any depth, and, being the same for the same chain, lets a replayed write overwrite its own row. The row's chain is read back from its payload, which holds the whole event. A row an earlier version wrote, whose event carries no `attempt`, `lineage` or `path`, is refused with `EventLogSchemaMismatchError` when it is read, as in every event log, rather than deduplicated against a current row; the schema is the backend's own, and no other writer's is promised to match it. Every event log returns a run's events by one rule, `deduplicate_and_order_events` (`pipelex/tracing/event_log_protocol.py`): one event per store key, ordered by chain, then sequence, then writer, whatever order its store holds them in, which for DynamoDB is the order of the digests. The deduplication drops the second write of an event that a replay wrote again, which a log that appends holds twice; the DynamoDB log's key already keeps one row per event.
 
-The NDJSON log writes one file per attempt of each execution and per writer, `<pipeline_run_id>/wf_<workflow_id>__c_<chain digest>.ndjson`, with `__w_<writer_id>` before the extension for a writer other than `primary`, the chain digest being the one the DynamoDB sort key carries. Two attempts of one workflow, or a workflow that a new attempt dispatched again under the same name while its predecessor still drains, may write at once through handles of their own; naming the file by the chain keeps them from appending to one file, where their partial lines could interleave and leave the whole run's log unreadable. The reader reads every `.ndjson` file of the run's directory.
+The NDJSON log writes one file per attempt of each execution and per writer, `<pipeline_run_id>/wf_<workflow_id>__c_<chain digest>.ndjson`, with `__w_<writer_id>` before the extension for a writer other than `primary`, which a direct run's own events always are, since they are written under its execution key, the chain digest being the one the DynamoDB sort key carries. Two attempts of one workflow, or a workflow that a new attempt dispatched again under the same name while its predecessor still drains, may write at once through handles of their own; naming the file by the chain keeps them from appending to one file, where their partial lines could interleave and leave the whole run's log unreadable. The reader reads every `.ndjson` file of the run's directory.
 
 ### Producer/Consumer Paradigm
 
@@ -22099,18 +22225,29 @@ The sandbox limits what a template can reach, not what it can spend, and a templ
 
 So every render gets a budget of work units, roughly one byte read or allocated each, and every operation spends from it. The default, `DEFAULT_RENDER_BUDGET_UNITS` in `pipelex/tools/jinja2/jinja2_render_budget.py`, is 128 Mi units: it prints about a hundred megabytes of text, and in the measurements behind it the slowest refusal of a hostile template took about half a second. A template included by another spends from its includer's budget, and a macro from its caller's, unless it was imported without `with context` (see below).
 
-Each operation is charged for its inputs before it runs and for its result after. An operation whose result can outgrow its inputs, such as `*`, `**`, `%`, a format width, `center`, `ljust`, `replace`, `join`, `batch`, `wordwrap` or `lipsum`, is estimated first and refused before it allocates anything. An operation that reads a fixed part of its value, such as `length`, `first`, `default` or `dict.get`, is charged a step and its arguments, whatever the size of the value. An object of the run's data, such as a text content, is converted to count its text when an estimate needs it, so repeating it (`([doc] * 20000) | join`) is refused like repeating a string. `str.format` charges each replacement field as it formats it, with its spec resolved, so a width passed as an argument or through `format_map` counts. A filter that orders or deduplicates its input, `sort`, `dictsort`, `groupby`, `min`, `max` or `unique`, is charged for its comparisons, each weighing the heaviest key, read the way the filter reads it, and so are a list's or a tuple's `count` and `index`. Work that grows faster than an operation's result, such as `striptags`, `wordwrap` on long words or `sum` over lists, is spent at every call, not only checked. Integer arithmetic stops at 64 bits, which also keeps a template from building the huge integers whose hashing and printing cost the square of their size. Jinja's own cap on `range` still applies: a range of more than a hundred thousand items fails the render with `Jinja2TemplateRenderError`.
+Each operation is charged for its inputs before it runs and for its result after. An operation whose result can outgrow its inputs, such as `*`, `**`, `%`, a format width, `center`, `ljust`, `replace`, `join`, `batch`, `wordwrap` or `lipsum`, is estimated first and refused before it allocates anything. An operation that reads a fixed part of its value, such as `length`, `first`, `default` or `dict.get`, is charged a step and its arguments, whatever the size of the value. The `format` filter is estimated only for a value it converts, since it returns a list, a dict or plain text as it is. An object of the run's data, such as a text content, is first sized without converting it, by walking its fields, lists and dicts: each part is sized once and counted at every place it is held, so a structure holding the same part under several fields, as a construct step's output can, is sized like the text it renders to, and one that would render to more than what is left is refused before any conversion starts, whether it is printed (`{{ v }}`), formatted (`$v`), tagged (`@v`) or converted by a filter. Within the budget it is converted to count its text exactly when an estimate needs it, so repeating it (`([doc] * 20000) | join`) is refused like repeating a string. `str.format` charges each replacement field as it formats it, with its spec resolved, so a width passed as an argument or through `format_map` counts. A filter that orders or deduplicates its input, `sort`, `dictsort`, `groupby`, `min`, `max` or `unique`, is charged for its comparisons, each weighing the heaviest key, read the way the filter reads it, and so are a list's or a tuple's `count` and `index`. Work that grows faster than an operation's result, such as `striptags`, `wordwrap` on long words or `sum` over lists, is spent at every call, not only checked. Integer arithmetic stops at 64 bits, which also keeps a template from building the huge integers whose hashing and printing cost the square of their size. Jinja's own cap on `range` still applies: a range of more than a hundred thousand items fails the render with `Jinja2TemplateRenderError`.
 
 The environment charges through the sandbox's hooks and one rewrite, all in `PipelexTemplateEnvironment`. They rely on internals of Jinja 3.1, which is why Pipelex requires a Jinja below 3.2.
 
 - **Calls and operators** go through the sandbox's `call` and `call_binop` hooks, and every arithmetic operator is intercepted.
+- **Attribute and item reads** go through the sandbox's `getattr` and `getitem` hooks, and each read is charged 1,024 units (`READ_UNITS`), about as long as a call takes, since each runs the sandbox's name check and Jinja's own lookup.
 - **Filters and tests** are wrapped before a template compiles. A filter or a test registered on the environment must have a cost in `FILTER_COSTS` or `TEST_COSTS` (`pipelex/tools/jinja2/jinja2_render_costs.py`), or the first compile fails with a `TypeError` naming it.
 - **Printed values** go through the environment's `finalize`, which charges the text it produces. A caller's own `finalize` is passed to the constructor and runs first.
-- **What no hook reaches**, which is loop iteration, `~`, comparisons, slices, list, tuple and dict literals, the template's static text and a `{% filter %}` block's result, is routed through internal filters by a rewrite of the parsed template (`pipelex/tools/jinja2/jinja2_render_rewrite.py`). The rewrite changes what is charged, never what a template that renders without it renders. A tuple used as a key, in a dict literal or an item read, is also charged for hashing, since a tuple hashes every element again each time.
+- **What no hook reaches**, which is loop iteration, `~`, comparisons, slices, list, tuple and dict literals, the template's static text and a `{% filter %}` block's result, is routed through internal filters by a rewrite of the parsed template (`pipelex/tools/jinja2/jinja2_render_rewrite.py`). Each element a loop draws is charged for the nodes of the loop's body too, 8 units a node (`NODE_UNITS`), since a test on a name, `and`, `or`, `not` and a conditional take some time at every turn and no hook charges them: a loop's turn costs in proportion to the length of its body. A recursive loop's `loop(children)` charges its turns the same, a nested loop's `else` counts among the nodes of the turn that runs it, and a macro's or a call block's body starts by charging its own nodes, since the call that runs it does not see them. The rewrite changes what is charged, never what a template that renders without it renders. A tuple used as a key, in a dict literal or an item read, is also charged for hashing, since a tuple hashes every element again each time.
 - **A filter block's result** is printed as a `{{ }}` tag prints a value. Jinja writes it out as it is, with neither `finalize` nor a conversion to text, so a filter returning something other than text, such as `{% filter length %}`, would otherwise fail the render. The rewrite hands the result to an internal filter that returns text as it is, unescaped under autoescape as Jinja leaves it, and passes any other result through `finalize`, the caller's own included, then converts it as a printed value is. Either way the result is charged as a print.
 - **Converting Markdown to HTML** is charged where it happens, in `pipelex/tools/markdown/markdown_parser.py`, since markupsafe converts a Markdown value through its `__html__` wherever an HTML template prints, escapes, joins or formats one, and no hook sees that call. The template makes its budget the active one while it renders, and the conversion charges it 2,048 units for every character of its source and every cell of its tables before it parses, then checks that its output, bounded from the parsed tokens, fits what is left before it renders, since a reference link is printed at every use. A conversion costs microseconds a character, so a render converts at most about 65,000 characters of Markdown, a document printed twice counting twice. Formatting Markdown for a document engine, which the `markdown` filter of plain-data templates does, is charged the same way, in `pipelex/tools/markdown/markdown_formatting.py`: both conversions parse through `charged_parse`, which holds the order of the charges.
 
 The budget is the same for every template category and is not a setting in `pipelex.toml`: it is a safety bound, not a tuning knob. `PipelexTemplateEnvironment` takes it as the `render_budget_units` constructor argument, which the tests use to exercise small budgets.
+
+A refusal gives its problem the `operation` and `limit` parameters `pipe.template_budget_exceeded` declares. `operation` is the kind of the refused operation: `repeat` for `*` and `**`, `pad` for a width, `ljust`, `center`, `str.format` and `%`, `join` for `~`, `+`, `join` and `sum`, `loop` for the steps a loop repeats (drawing an element, a read, a call of a macro, a comparison, a literal, a test), `recursion` for nesting deeper than Python allows, and `output` for what a render prints or converts to text, the other filters and methods included. `limit` is the budget's total in work units, 64 for an integer wider than 64 bits, and Python's recursion limit for a recursion.
+
+## Parsing and compiling a template
+
+Every template a method or a caller gives is parsed through one bounded parse (`parse_jinja2_template` in `pipelex/tools/jinja2/jinja2_parsing.py`), and so is each of Pipelex's own templates a render starts from, while the templates Pipelex packages and includes through its registry are compiled by Jinja's loader as they are. The bounded parse refuses a template nested deeper than `MAX_TEMPLATE_NESTING_DEPTH` or holding more nodes than this runtime compiles, as the template's syntax error when its method loads and as `method.template_invalid` when a render meets it. Compiling a template to Python takes memory in proportion to its nodes, about ten kilobytes a node, while static text costs almost nothing, so the node limit is what bounds that memory. It is 10,000 nodes by default, far more than any template written by hand holds, and a deployment sets another with the `PIPELEX_MAX_TEMPLATE_NODES` environment variable (`pipelex/tools/jinja2/template_limits.py`), read once when the process starts.
+
+A validation parses each template once for all its readings, the load's checks, its lints and its dry runs alike (`sharing_template_parses`); only a render's compile parses it again. An async render compiles a template longer than a kilobyte in a worker thread, so that compiling it never holds the event loop the process's other runs share; the render itself, bounded by its budget, stays on the loop.
+
+The paths each template reads are parsed once per process and kept (`parse_jinja2_read_paths`), within a byte budget: the cache keys each template by a digest of its source, weighs each entry by the paths it holds, evicts the least recently used entries past 32 MiB in all, and keeps no entry past 1 MiB, whose template is parsed again at each reading. `PIPELEX_READ_PATHS_CACHE_KIB` and `PIPELEX_READ_PATHS_CACHE_ENTRY_KIB` set the two bounds.
 
 ## Paths outside templates
 
@@ -23026,7 +23163,7 @@ The `PipeJob` is the universal unit of execution. It carries everything needed t
 The setup registers the run under its `pipeline_run_id`, opens its library and, when tracing is on, its graph tracer. A host that sets a run up and then cannot hand it over, such as a dispatch to an orchestrator that fails, calls `release_run_setup()` with the job, the library and the caller's current library as the setup found it, which releases all three, so the same `pipeline_run_id` can be submitted again.
 
 !!! warning "Build `PipeRunParams` through its factory"
-    `PipeRunParamsFactory.make_run_params()` is the single writer of the fields that carry a run-scoped invariant: `run_mode`, `pipe_stack_limit` and `batch_max_concurrency`. None of the three has a default — for each, a silently-defaulted value would point at the dangerous direction (real spend, an unbounded pipe stack, a fan-out that launches every branch at once), and for `batch_max_concurrency` the would-be default `None` is *also* the resolved value of an authored `max_concurrency = "unbounded"`, so "never written" and "authored unbounded" would be indistinguishable. Constructing `PipeRunParams` by hand and omitting any of them raises a `ValidationError` — at the constructor and at the wire boundary alike.
+    `PipeRunParamsFactory.make_run_params()` is the single writer of the fields that carry a run-scoped invariant: `run_mode`, `pipe_stack_limit`, `max_pipe_runs` and `batch_max_concurrency`. None of them has a default — for each, a silently-defaulted value would point at the dangerous direction (real spend, an unbounded pipe stack, an unbounded number of pipe runs, a fan-out that launches every branch at once), and for `batch_max_concurrency` the would-be default `None` is *also* the resolved value of an authored `max_concurrency = "unbounded"`, so "never written" and "authored unbounded" would be indistinguishable. Constructing `PipeRunParams` by hand and omitting any of them raises a `ValidationError` — at the constructor and at the wire boundary alike.
 
 ---
 
@@ -23350,7 +23487,7 @@ The check is `pipelex/libraries/method_requirements.py`, and a load runs it at t
 
 **A load never runs on the event loop.** It is blocking work: it lists and hashes the method's files, asks the package-offer factory to judge its requirements, reads the methods installed on this host and may fetch a package a bundle calls by its address. So every load Pipelex reaches from asynchronous code, a run's (`acquire_library_async` in `pipelex/pipeline/execution_seams.py`), a validation's (`validate_bundle`) and those of the commands that run a loop, runs in a worker thread of the method-load pool through `run_method_load` (`pipelex/libraries/method_load_threads.py`), the reading and parsing of the bundles it loads included. The thread runs in a copy of its caller's context, so it reads the current library and every other context variable its caller set, and what it sets stays in its copy. When its caller is cancelled, the shutdown of `asyncio.run` included, a load no thread has taken yet is withdrawn and never runs, and a running one is waited for until it ends before the cancellation goes through, since a thread cannot be interrupted, so a library is torn down only when nothing still loads into it.
 
-**The method-load pool is bounded.** At most `METHOD_LOAD_MAX_THREADS` loads, four, run at once in a process, together with the blocking work around them, such as the API server writing a request's tree to disk and judging its requirements. A load asked for while every thread is busy waits for one, its caller awaiting on the event loop without blocking it. The pool is its own rather than asyncio's default executor, so slow loads, each of which can hold its thread for seconds while a package is fetched or a sandbox resolves requirements, never take the threads every other blocking call of the process borrows, such as a DNS lookup. Loads running in parallel import the modules defining their structure classes under one lock, which their class discovery also holds, so no load takes another's module half executed.
+**The method-load pool is bounded.** At most `METHOD_LOAD_MAX_THREADS` loads, four, run at once in a process, together with the blocking work around them, such as the API server writing a request's tree to disk and judging its requirements. A load asked for while every thread is busy waits for one, its caller awaiting on the event loop without blocking it. The pool is its own rather than asyncio's default executor, so slow loads, each of which can hold its thread for seconds while a package is fetched or a sandbox resolves requirements, never take the threads every other blocking call of the process borrows, such as a DNS lookup. Loads running in parallel import the modules defining their structure classes under one lock, which their class discovery also holds, so no load takes another's module half executed. The work that reads a method already loaded, without loading or fetching anything, runs in a pool of its own, the method-derivation pool (`run_method_derivation` in `pipelex/libraries/method_derivation_threads.py`), bounded the same way: the I/O artifacts, input forms and report projections a validation derives from its open library, and the walk a run's setup makes to find the steps reading its file inputs. So a load holding its thread while a package is fetched never delays a validation or a run whose own method is already loaded.
 
 A requirement whose marker is false in the environment is not needed there and is skipped. One is met when the environment holds a distribution of its name, compared normalized, at a version its specifier contains, pre-releases included, and when, for each extra it names, the requirements the distribution's metadata declares under that extra are met in turn. A marker that cannot be evaluated, such as one comparing as versions a value that is not one (which releases of `packaging` before 22 refuse), refuses its requirement rather than the load.
 
@@ -23365,7 +23502,7 @@ A requirement whose marker is false in the environment is not needed there and i
 
 Each tree declaring requirements is judged against the environment resolved for its own requirements, so when one check judges several trees, such as the library directories of one load, each gets the offer stated for it and never another tree's.
 
-In the `direct` mode, a method's Python is imported into the process that loads it, when its steps first bind their functions, and that is the process the check judges. A distributed orchestrator, such as our Temporal plugin, never carries a method's Python to its worker: the library crate names the step's method tree by its digest, and in a sandbox mode the call's files are read through the method file store by whoever runs it, for the sandbox to import them, never this process. A worker in the `direct` mode therefore runs only the functions its own deployment installed, whose packages are that deployment's to install, and the API server refuses a caller's Python outright unless it is sandbox-hosted (a `501` `pipelex.deployment.custom_code_requires_sandbox`). So no worker needs to repeat the check.
+In the `direct` mode, a method's Python is imported into the process that loads it, when its steps first bind their functions, and that is the process the check judges. A distributed orchestrator, such as our Temporal plugin, never carries a method's Python to its worker: the library crate names the step's method tree by its digest, and in a sandbox mode the call's files are read through the method file store by whoever runs it, for the sandbox to import them, never this process. A worker in the `direct` mode therefore runs only the functions its own deployment installed, whose packages are that deployment's to install, and the API server refuses a caller's Python outright unless it is sandbox-hosted (a `501` `pipelex.deployment.custom_code_requires_sandbox`), the Python of a package it fetched by address for a caller's method included. So no worker needs to repeat the check.
 
 ## How a refusal names the method
 
@@ -26446,7 +26583,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.126.1` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.127.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -26576,6 +26713,11 @@ The policies of a runner deployment.
 | [`pipelex.deployment.python_structures_refused`](pipelex/deployment/python_structures_refused.md) | Python structure classes are not allowed here | `method` | `no` | `422` |
 | [`pipelex.deployment.declared_count_over_limit`](pipelex/deployment/declared_count_over_limit.md) | More items are asked for one slot than this runtime allows | `method` | `no` | `422` |
 | [`pipelex.deployment.dry_run_mock_budget_exceeded`](pipelex/deployment/dry_run_mock_budget_exceeded.md) | A dry run of the method would build more mock items than this runtime allows | `method` | `no` | `422` |
+| [`pipelex.deployment.dry_run_mock_text_budget_exceeded`](pipelex/deployment/dry_run_mock_text_budget_exceeded.md) | A dry run of the method would build more mock text than this runtime allows | `method` | `no` | `422` |
+| [`pipelex.deployment.file_input_walk_budget_exceeded`](pipelex/deployment/file_input_walk_budget_exceeded.md) | Finding which steps read the run's file inputs would visit more pipes than this runtime allows | `method` | `no` | `422` |
+| [`pipelex.deployment.image_paths_over_limit`](pipelex/deployment/image_paths_over_limit.md) | A structure a template reads holds more image fields than this runtime analyzes | `method` | `no` | `422` |
+| [`pipelex.deployment.pipe_run_budget_exceeded`](pipelex/deployment/pipe_run_budget_exceeded.md) | A run of the method would start more pipe runs than this runtime allows | `method` | `no` | `422` |
+| [`pipelex.deployment.repeated_values_over_limit`](pipelex/deployment/repeated_values_over_limit.md) | A value of the run repeats its shared parts more than this runtime writes out | `method` | `no` | `422` |
 | [`pipelex.deployment.token_claims_invalid`](pipelex/deployment/token_claims_invalid.md) | The token's claims cannot be used | `operator` | `no` | `500` |
 
 ## pipelex.docgen { #pipelex-docgen }
@@ -26986,7 +27128,7 @@ Every value is stored under `{storage_scope}/{leaf}/{hash}/value.{extension}`: t
 
 Workflow code never stores, so a `PipeCompose` output, which is assembled in the step, stays inline. A search's answer and a judgment's verdicts stay inline too, being plain strings. The `Text` fields of a structured output stay inline by design for now: structured generation runs in a leaf, which could store them, but this step stores only the leaves' text outputs, the pages of an extraction and a function's output.
 
-Reading a stored value back is bounded the same way as every read of a URL: `load_text_from_any_uri` (`pipelex/tools/uri/uri_text.py`) reads through the shared URI loader (`pipelex/tools/uri/uri_bytes.py`), which sizes a stored object, a local file or a data URL before reading it and refuses one past the reader's cap, here `[runtime.network] max_fetch_bytes`, with `input.too_large`, and a text whose bytes are not UTF-8, or a JSON value that is not an object, is the caller's `input.file_unreadable`, naming the input the value belongs to. The loaders read a bounded number of values at a time (`MAX_CONCURRENT_URI_READS`), and so do the leaves that prepare a prompt's images and documents.
+Reading a stored value back is bounded the same way as every read of a URL: `load_text_from_any_uri` (`pipelex/tools/uri/uri_text.py`) reads through the shared URI loader (`pipelex/tools/uri/uri_bytes.py`), which sizes a stored object, a local file or a data URL before reading it and refuses one past the reader's cap, here `[runtime.network] max_fetch_bytes`, with `input.too_large`, and a text whose bytes are not UTF-8, or a JSON value that is not an object, is the caller's `input.file_unreadable`, naming the input the value belongs to. The loaders read a bounded number of values at a time (`MAX_CONCURRENT_URI_READS`), and so do the leaves that prepare a prompt's images and documents. The texts one run loads are held together to `[runtime.network] max_run_url_text_bytes` (`pipelex/tools/uri/url_text_budget.py`): a direct run opens one tally around its execution and its delivery, and the outermost pipe's router opens one when nothing did, which every pipe and batch branch in its process joins. The tally reads each URL once for the run, keeps its text and shares it with every value that names it, so it counts once, and a loader outside any run, such as a host's activity, counts its call on a tally of its own.
 
 ### What a leaf may read: the read scope
 
@@ -27514,6 +27656,7 @@ There is deliberately **no** `pipelex.hub`. It was deleted rather than kept as a
 | reporting | `get_report_delegate`, `is_in_isolated_execution` |
 | run mode | `is_dry_run_forced`, `resolve_run_mode_for_boot`, `resolve_effective_run_mode` |
 | boot orchestrator | `get_boot_orchestrator` |
+| integration mode | `get_optional_integration_mode` |
 | tracing | `scoped_event_log`, `get_event_log_override` |
 | plugin registries | `get_inference_backend_registry`, `get_model_lister_registry`, `get_orchestrator_registry`, `get_bundle_validator_registry`, `get_storage_provider_registry`, `get_secrets_provider_registry`, `get_optional_service_error_vocabulary` |
 
@@ -29863,11 +30006,15 @@ To run methods on it from the `pipelex` CLI, give its origin, without `/v1`, to 
 
 The `AUTH_MODE` environment variable selects how the API authenticates its callers, with one of the modes below. An unset or empty `AUTH_MODE` means `none`. Any other value must spell a mode exactly as written here, lowercase included, or the server refuses to start with an error naming the valid modes: a mistyped mode never serves the API without the authentication it asked for.
 
+Every mode decides from the request's headers alone, and every authenticated route authenticates a request before it reads the request's body: a request whose credential is missing or refused is answered with its `401` whatever its body holds. The one check that comes first is the server-wide size limit, `MAX_REQUEST_BODY_MIB`: a request declaring a larger body is answered with a `413` before it reaches any route.
+
 ### No Authentication (Default)
 
 By default (`AUTH_MODE=none`), the API requires no authentication. This is the default for self-hosted deployments and for running behind an API Gateway that handles auth.
 
 If you sit this API behind a trusted reverse proxy that authenticates users and forwards the caller identity via the `X-User-Id` header, set `TRUST_FORWARDED_IDENTITY_HEADERS=true` to honor it. The runner is a generic execution engine — it does not own user metadata (email, OAuth subject, auth method), so a single opaque caller id is the entire trusted surface. The value must be a single path-safe segment (`is_safe_user_id`), and one that is not is refused with a `422` `request.invalid` naming the header. **Default is off** — without this flag the API ignores `X-User-Id` entirely and the deployment is treated as single-tenant. With it on, a request arriving *without* the header is rejected with `401` `auth.missing_credential`, with no `WWW-Authenticate` challenge since the runner reads no bearer token in this mode: turning the flag on asserts that a proxy authenticates every caller, so a missing id means that proxy is absent, misconfigured or bypassed. Only enable it when your proxy strips any inbound copy of the header before adding its own; otherwise, any external client can spoof user identity by sending it directly.
+
+Such a proxy owns the tenancy of what the runner stores, so it must also compute the scopes a request carries rather than forward the ones its caller sent. With this mode the runner takes both scopes as they arrive: `storage_scope` in the body of the run routes, `/v1/execute` and `/v1/start`, and `read_scope` in the body of the run routes, `/v1/validate`, `/v1/resolve`, `/v1/codegen` and `/v1/pipe-io`, and as the query parameter of `POST /v1/blobs/missing`. The proxy sets each of them to the scope of the tenant it authenticated, overwriting any value the caller sent, or removes it where the caller's own id is the right scope. A proxy that forwards them untouched lets a caller choose the storage it reads and writes. See [Host-supplied run context](pipe-run.md#host-supplied-run-context-storage_scope-and-analytics_groups) for what each scope bounds.
 
 ### API Key Authentication
 
@@ -30028,6 +30175,15 @@ PIPELEX_ENV=dev
 # A JSON body may also nest its arrays and objects at most 128 levels deep. That bound is
 # fixed, not configurable (see error-responses.md).
 
+# The editor tooling, POST /v1/lint and /v1/format (see mthds-tools.md). Read at startup.
+# MAX_MTHDS_FILE_KIB=1024        # bytes of the one .mthds file a request carries (default 1 MiB)
+# The body of these routes is bounded to six times that file limit plus 64 KiB, room for a
+# file at the limit with every byte escaped; past it is a 413, before the body is parsed.
+# MAX_FORMATTED_MTHDS_KIB=8192   # bytes of the file /v1/format answers with; past it is a 413
+#                                # (default eight times MAX_MTHDS_FILE_KIB)
+# MAX_WAITING_MTHDS_TOOL_CALLS=64  # lint and format calls that may wait in a process for one of
+#                                  # its tool threads; past them a call is a 503 runtime.unavailable
+
 # The files a request sends beside its bundle in `resources`, such as a PipeDocGen step's
 # template file (see pipe-validate.md → "Sending the files the steps read"). Over any of
 # them is a 413. Read at startup.
@@ -30073,6 +30229,13 @@ PIPELEX_ENV=dev
 # The per-instance clone cache (one entry per resolved commit SHA), which the
 # worker processes of one instance may share:
 # METHOD_CACHE_DIR=/var/cache/pipelex-api-methods  # default: under the OS temp dir
+#   The default directory is created readable and writable by the server's user
+#   alone; the server refuses to use it (500 runtime.misconfigured naming
+#   METHOD_CACHE_DIR) when it is a link, belongs to another user, or others can
+#   write it; one others can only read, as an earlier release left it, is closed
+#   to them. A directory you name here is yours to keep private to that user.
+#   The git the server runs for a fetch never prompts on a terminal: the server
+#   sets GIT_TERMINAL_PROMPT=0 at startup unless you set it yourself.
 # MAX_METHOD_CACHE_CLONES=64          # cached clones kept before oldest-first eviction
 # MAX_METHOD_CACHE_TOTAL_KIB=524288   # total bytes across cached clones (default 512 MiB);
 #                                     # a repository larger than this once cloned is refused
@@ -30083,6 +30246,14 @@ PIPELEX_ENV=dev
 # PIPELEX_MAX_FETCHED_PACKAGE_TOTAL_KIB=8192  # bytes across the selected package (default 8 MiB)
 # PIPELEX_MAX_SCANNED_MANIFESTS=100           # METHODS.toml files considered per repository
 # PIPELEX_MAX_MANIFEST_FILE_KIB=256           # per METHODS.toml read during package location
+#
+# Fetching the packages a method calls by address, on a miss (enforced by the pipelex runtime):
+# PIPELEX_MAX_FETCHES_PER_LOAD=32             # packages one load fetches; a load needing more fetches none
+# PIPELEX_LOAD_FETCH_SECONDS=300              # time after a load's first fetch past which it starts no other
+# PIPELEX_MAX_CONCURRENT_FETCHES=2            # fetches running at once in the process
+# PIPELEX_FAILED_FETCH_RETRY_SECONDS=60       # a failed fetch is answered with its failure this long
+# PIPELEX_MAX_KEPT_FETCHED_PACKAGES=256       # fetched copies kept in ~/.mthds/methods/, least recently used leave first
+# PIPELEX_MAX_KEPT_FETCHED_TOTAL_MIB=1024     # their bytes together (default 1 GiB)
 ```
 
 Pipelex config TOML files can reference env vars via `${VAR}` substitution — that's how secrets like provider API keys flow from the container's environment into Pipelex's runtime config without hard-coding them. Set whichever vars your mounted `.pipelex/` files reference.
@@ -30500,6 +30671,7 @@ Start a pipeline execution and get its `pipeline_run_id` back with a `202` ack.
 - The pipeline continues executing in the background
 - `pipe_output` will be `null` in the response (pipeline hasn't completed yet)
 - The request body MAY carry a client-supplied **`pipeline_run_id`**: this server honors it, and the `StartAck.pipeline_run_id` echoes it back. When absent, the server generates one. (`StartAck.pipeline_run_id` is always authoritative — protocol rule.) The id follows the same rule as on `/execute`: one to 128 ASCII letters, digits, `_` or `-`, never `untitled` or `dry_run_untitled`, and any other value is a `422` `request.invalid` naming `pipeline_run_id`.
+- The server keeps nothing of a started run once its orchestrator has taken it: the run's library, its graph tracer and its entry in the server's run registry are released when the orchestrator's `start` returns, whether it took the run or refused it. A later `/start` under the same `pipeline_run_id` is refused by the orchestrator while it still holds a run under that id, and accepted once it no longer does.
 
 **Response (202):**
 
@@ -30567,7 +30739,7 @@ The older `mthds_contents`, which carries only `.mthds` text, and `resources`, w
 
 **Files sent in `resources` join the tree.** Beside a tree, each file of [`resources`](pipe-validate.md#sending-the-files-the-steps-read-resources) is added at its path from the tree's root: a file the tree already holds must have the same bytes, or it is a `422` `request.invalid` naming the field `resources`, and a file no step names is kept like any other file of the tree. The tree they make is held to the tree's limits again, so files that take it past one are a `422` `method.package_invalid` naming the limit.
 
-**Sandbox-hosted only for custom Python.** A tree that holds any `.py` file is honored **only on a sandbox-hosted deployment**, where the load reads the source without importing it and execution happens in an isolated sandbox. On a deployment that is not sandbox-hosted it is refused with a `501` `pipelex.deployment.custom_code_requires_sandbox`, whose `origin` is `bundle`, before anything is written: running caller-supplied code in-process is never done implicitly. A tree without Python is accepted on any deployment.
+**Sandbox-hosted only for custom Python.** A tree that holds any `.py` file is honored **only on a sandbox-hosted deployment**, where the load reads the source without importing it and execution happens in an isolated sandbox. On a deployment that is not sandbox-hosted it is refused with a `501` `pipelex.deployment.custom_code_requires_sandbox`, whose `origin` is `bundle`, before anything is written: running caller-supplied code in-process is never done implicitly. A tree without Python is accepted on any deployment. The same rule holds for a package the method calls by address that the server fetches on a miss, or fetched for an earlier request: on a deployment that is not sandbox-hosted, such a package holding any `.py` file is refused when the method loads, before any of its bundles is read, with the same `501`, whose `origin` is `package`.
 
 **No Python structure classes.** A structure class (a `StructuredContent` subclass) can only be used by importing its module into the runner's own process, which a sandbox-hosted deployment never does, so a tree whose Python declares one is refused with a `422` problem, `pipelex.deployment.python_structures_refused`, before anything is loaded; its operator view's message names each file and class. The rule is the same however the method arrives: sent as a tree, or fetched by `method_ref`. Declare the types as MTHDS concepts with inline structures instead; a PipeFunc returns them by importing the classes the sandbox generates from those concepts (`from structures import <domain>__<Concept>`). The `structures` module that `pipelex build structures` writes is accepted as long as it is left as generated, and it is not sent to the sandbox, which generates its own.
 
@@ -30684,7 +30856,7 @@ Both `/execute` and `/start` accept **`method_ref`** — a globally resolvable a
 
 **Fetching off the event loop.** A fetch, the `git ls-remote`, the clone on a cache miss and the reads of the package out of the clone, runs in a pool of worker threads of its own, never on the server's event loop, so a slow or large repository holds up no other request, `/health` included. The pool runs at most four fetches at once in a process; a request that finds every thread busy waits for one to free, without holding up anything else meanwhile. That bound is also the bound on the clones a process stages at once.
 
-**The clone cache.** Fetched repositories are cached on local disk **keyed by resolved commit SHA** — never by tag. Each request first resolves the reference to its current SHA with a cheap `git ls-remote` (no clone); a cached SHA is reused, a new one (a moved tag, an advanced HEAD) triggers a fresh clone. The cache is per server instance and bounded by count, total bytes, and age: each install evicts the entries the bounds leave no room for, an entry larger than the byte bound by itself first, then oldest first, and the process applies its bounds once to the entries it finds when it first uses the cache. A clone is measured before it is installed, and one larger than the whole byte bound by itself is refused with a `422` `method.package_invalid` whose `reason` is `repository_too_large` and whose `limit` is the bound in bytes, the operator's `diagnostics` naming the clone's size; nothing of it is kept. The clone itself is bounded only by its two-minute timeout while it runs, which the bound on concurrent fetches keeps to a few at once. A clone a request is still reading is never evicted: the lookup, the install, the eviction and the reads of the package out of its clone all hold the cache's lock, a lock file in the cache directory that every worker process sharing `METHOD_CACHE_DIR` respects, so several worker processes can share one cache.
+**The clone cache.** Fetched repositories are cached on local disk **keyed by resolved commit SHA** — never by tag. Each request first resolves the reference to its current SHA with a cheap `git ls-remote` (no clone); a cached SHA is reused, a new one (a moved tag, an advanced HEAD) triggers a fresh clone. The cache is per server instance and bounded by count, total bytes, and age: each install evicts the entries the bounds leave no room for, an entry larger than the byte bound by itself first, then oldest first, and the process applies its bounds once to the entries it finds when it first uses the cache. A clone is measured before it is installed, and one larger than the whole byte bound by itself is refused with a `422` `method.package_invalid` whose `reason` is `repository_too_large` and whose `limit` is the bound in bytes, the operator's `diagnostics` naming the clone's size; nothing of it is kept. The clone itself is bounded only by its two-minute timeout while it runs, which the bound on concurrent fetches keeps to a few at once. A clone a request is still reading is never evicted: the lookup or the install pins it, under the cache's lock, a lock file in the cache directory that every worker process sharing `METHOD_CACHE_DIR` respects, and the eviction spares every pinned clone, whichever process pinned it, so several worker processes can share one cache. The request then locates and reads its package off that lock, so one package being read holds up no other request, and it releases the pin when it has read what the run needs; a pin left by a process that ended is released with it. An eviction that had to spare a pinned clone to stay over the bounds runs again when the last pin is released. The cache lives in `METHOD_CACHE_DIR`, or by default in a directory under the system's temp directory that the server creates private to its user; a default directory that is a link, belongs to another user or that others can write is refused with a `500` `runtime.misconfigured` naming `METHOD_CACHE_DIR` ([Configuration](configuration.md)).
 
 **Environment knobs.** The cache: `MAX_METHOD_CACHE_CLONES` (default 64), `MAX_METHOD_CACHE_TOTAL_KIB` (default 512 MiB), `MAX_METHOD_CACHE_AGE_HOURS` (default 24), `METHOD_CACHE_DIR` (default: a fixed directory under the system temp dir). The fetch itself is bounded by the pipelex runtime's fetched-package ceilings: `PIPELEX_MAX_FETCHED_PACKAGE_FILES` (default 256), `PIPELEX_MAX_FETCHED_PACKAGE_TOTAL_KIB` (default 8 MiB), and the manifest-scan bounds `PIPELEX_MAX_SCANNED_MANIFESTS` (default 100 manifests considered per fetched repository) and `PIPELEX_MAX_MANIFEST_FILE_KIB` (default 256 KiB per `METHODS.toml` read during package location). All are read once at process start.
 
@@ -30750,7 +30922,7 @@ A method declares a fixed number of items for one slot with `Concept[N]` on an i
 }
 ```
 
-A method declaring more items for one slot than the maximum in force is refused with a `422` [`pipelex.deployment.declared_count_over_limit`](../errors/pipelex/deployment/declared_count_over_limit.md), whose parameters name the `slot`, the `count` and the `limit`, before the run starts. The run's own `output_multiplicity` is held to the same maximum: an integer above it is refused with the same `422`, its `slot` naming the run's output, before the run starts, since a live run would ask a model for that many items. The maximum travels with the run to every process that runs a part of it, so a worker's dry-run mock builders hold the request's maximum rather than their own deployment's. Whatever the maximum, an in-process dry run builds at most the deployment's `max_dry_run_mock_items` mock items in all, its mock inputs and its pipes together, past which it is refused with [`pipelex.deployment.dry_run_mock_budget_exceeded`](../errors/pipelex/deployment/dry_run_mock_budget_exceeded.md).
+A method declaring more items for one slot than the maximum in force is refused with a `422` [`pipelex.deployment.declared_count_over_limit`](../errors/pipelex/deployment/declared_count_over_limit.md), whose parameters name the `slot`, the `count` and the `limit`, before the run starts. The run's own `output_multiplicity` is held to the same maximum: an integer above it is refused with the same `422`, its `slot` naming the run's output, before the run starts, since a live run would ask a model for that many items. The maximum travels with the run to every process that runs a part of it, so a worker's dry-run mock builders hold the request's maximum rather than their own deployment's. Whatever the maximum, an in-process dry run builds at most the deployment's `max_dry_run_mock_items` mock items in all, its mock inputs and its pipes together, past which it is refused with [`pipelex.deployment.dry_run_mock_budget_exceeded`](../errors/pipelex/deployment/dry_run_mock_budget_exceeded.md), a mock object counting one item for itself and one for every object nested in it. It also builds at most the deployment's `max_dry_run_mock_text_characters` characters of the mock texts filled to a field's constraints, such as a `min_length`, past which it is refused with [`pipelex.deployment.dry_run_mock_text_budget_exceeded`](../errors/pipelex/deployment/dry_run_mock_text_budget_exceeded.md). Live or dry, a run starts at most the deployment's `[interpreter.pipe_run] max_pipe_runs` pipe runs in all (see [Pipe Run Configuration](../configuration/config-practical/pipe-run-config.md#pipe-run-budget)), and the pipe run that would pass it is refused before it starts with a `422` [`pipelex.deployment.pipe_run_budget_exceeded`](../errors/pipelex/deployment/pipe_run_budget_exceeded.md), whose parameters name the `pipe` and the `budget`.
 
 The value must be a JSON integer, never a boolean or a string such as `"500"`, from 1 to the deployment's `[interpreter.method_limits] max_declared_item_count_ceiling`, 1,000 by default; any other is a `422` `request.invalid` naming the field. The field only raises the maximum, never lowers it: the maximum in force is the larger of the request's and the deployment's `max_declared_item_count`, so a value below the deployment's is accepted and changes nothing, and a method from the host's own library directories is never refused for what a request states. It raises the maximum only as far as the ceiling allows: the field arrives in the request's JSON, so by default no caller can raise its own limit. A deployment behind a trusted front that sets each request's maximum itself, such as a multi-tenant host sending the maximum of the caller's plan, raises the ceiling to the highest maximum that front sends. Omit the field, or send `null`, to keep the deployment's maximum. The same field is taken by [`/v1/validate`](pipe-validate.md) and by the method routes `/v1/resolve`, `/v1/codegen` and `/v1/pipe-io`.
 
@@ -31437,7 +31609,7 @@ A method sent in `files`, or fetched by `method_ref`, is validated whole, as it 
 
 - **Python is checked by syntax.** Every `.py` file of the tree is read and compiled, never imported or run, whether or not a step names it: a file that does not parse, or is not UTF-8, makes the verdict `is_valid: false` with an item whose `location.file` is the file's tree path and whose `location.line` is the line of the error. A `PipeFunc` step's function is then located in the tree and its form checked statically. As on a run, a tree holding Python is refused with a `501` `pipelex.deployment.custom_code_requires_sandbox` on a deployment that is not sandbox-hosted.
 - **A call by address resolves as on a run.** A package the method calls by its address is searched for in the packages the request ships, then among the methods installed on the runner, and is fetched when it is in neither and the runner fetches on a miss, as a run of the same method finds it, so the verdict says what that run would do. This is deliberate, and unlike the crate routes, [`/resolve` and `/codegen`](codegen.md) and [`/pipe-io`](pipe-io.md), which resolve only from what was shipped: their artifacts describe the method as sent, while a verdict answers whether it runs here. A package found nowhere, or whose fetch fails, makes the verdict `is_valid: false`, with a `method.dependency_missing` item naming the package's address as its `name`.
-- **The tree is written and loaded off the event loop.** Writing the tree to disk, removing it afterwards, finding its entry pipe for the graph and every load of the validation run in worker threads of the bounded method-load pool, so a slow step, such as a large tree, a fetch on a miss or a sandbox's judgment of the method's `requirements.txt`, never holds up the server's other requests.
+- **The tree is written and loaded off the event loop.** Writing the tree to disk, removing it afterwards, finding its entry pipe for the graph and every load of the validation run in worker threads of the bounded method-load pool, so a slow step, such as a large tree, a fetch on a miss or a sandbox's judgment of the method's `requirements.txt`, never holds up the server's other requests. Deriving the input and output forms and the report's projections from the loaded method runs in a bounded pool of its own, so loads waiting on a fetch never delay it.
 - **The default pipe and the graph follow the tree's entry pipe.** `default_pipe_ref` is the pipe the protocol's rule names, the `main_pipe` of the root `METHODS.toml` or the one `main_pipe` its bundles declare, and the graph is drawn from it. A tree with no entry pipe validates with neither `default_pipe_ref` nor `graph_spec`.
 - **Refusals of the tree itself produce no verdict**: a key the tree's rule refuses is a **422** `method.package_invalid` naming the rule as its `reason`, or `security.input_path_refused` for a key leaving the tree's root, a malformed entry a **422** `request.invalid`, a hash the runner does not hold a **422** `request.blobs_missing`, and a tree past its limits a **422** `method.package_invalid` naming the limit, as on a [run](pipe-run.md#sending-a-method-as-a-tree).
 - **The `mthds_contents` echo** holds the text of the tree's own bundles.
@@ -31799,7 +31971,8 @@ An empty `diagnostics` array means the file is clean.
 
 - `content` (string, required): one `.mthds` file's contents
 - `options` (object | null, optional): formatter options passed through to
-  `pipelex-tools-py`, such as `column_width`
+  `pipelex-tools-py`, such as `column_width`. `indent_string` holds at most 16
+  spaces or tabs; any other value is a `422` `request.invalid` naming `options`
 
 ```json
 {
@@ -31812,7 +31985,13 @@ An empty `diagnostics` array means the file is clean.
 
 Syntax errors return HTTP 200 with the original content unchanged and diagnostics
 describing the blocking issue. Malformed formatter options, such as a non-numeric
-`column_width`, are caller input errors and return RFC 9457 422 responses.
+`column_width`, are caller input errors and return RFC 9457 422 responses. A
+formatted file larger than `MAX_FORMATTED_MTHDS_KIB` (eight times the file limit
+by default, see [Configuration](configuration.md)) is a `413` `request.too_large`.
+The formatter stops building the file as soon as it passes that
+limit, so the problem's `size` is the least the file would have reached: one byte
+past the limit. Content with a syntax error, answered unchanged, is held to the
+same limit, and its refusal gives its exact size.
 
 ```json
 {
@@ -31823,6 +32002,12 @@ describing the blocking issue. Malformed formatter options, such as a non-numeri
 ```
 
 `changed` is `true` when `formatted` differs from `content`.
+
+## Limits
+
+Both routes read one `.mthds` file of at most `MAX_MTHDS_FILE_KIB` (1 MiB by default), and their request body is bounded to fit one: six times that limit plus 64 KiB, room for a file at the limit written with every byte escaped. A larger body is a `413` `request.too_large`, answered before the body is parsed. Content that nests its arrays, inline tables or key segments more than 128 levels deep is answered like any other syntax error: a `200` with a `syntax` diagnostic saying the nesting is too deep, and, on `/format`, the content unchanged. See [Configuration](configuration.md) for the variables.
+
+Each server process lints and formats in a small pool of worker threads, and a call that finds every thread busy waits for one. At most `MAX_WAITING_MTHDS_TOOL_CALLS` calls (64 by default) wait at once in a process; a call past them is answered with a `503` `runtime.unavailable`, which the caller may send again after a while. The bound is per process because each process runs its own threads, so a deployment running several worker processes admits that many waiting calls in each.
 
 
 ## Models
@@ -32470,7 +32655,7 @@ The receiver rejects a call whose timestamp is more than five minutes from its o
 Each URL is delivered on its own and at the same time as the others: one receiver's slowness or failure never delays or fails another's delivery.
 
 - **When it is sent**: last, once the run's results are stored and the deployment's completion target notified, and once per URL. A run that completed but whose results cannot be stored, or whose completion target cannot be notified, ends failed, and its event says so, `failed` with that failure's problem, never `completed`.
-- **What counts as delivered**: a `2xx` answered within 15 seconds of the call being sent. Anything else fails the attempt: another status, a redirect, which the server never follows, a time-out, a connection or TLS failure, and a host whose name resolves to a private, loopback, link-local or metadata address, which the server refuses to connect to and logs as a [security event](logging.md#security-events).
+- **What counts as delivered**: a `2xx` answered within 15 seconds of the call being sent. Only the status is read: the call asks for no content coding (`Accept-Encoding: identity`), and whatever body the receiver answers with is closed unread, so a receiver need send none. Anything else fails the attempt: another status, a redirect, which the server never follows, a time-out, a connection or TLS failure, and a host whose name resolves to a private, loopback, link-local or metadata address, which the server refuses to connect to and logs as a [security event](logging.md#security-events).
 - **Retries**: a delivery makes three attempts, the second one second after the first failed and the third five seconds after the second, each keeping the delivery's `webhook-id`. A refused address is not tried again. The three attempts are those of one delivery step: when the step itself runs again, as a durable orchestrator may run a step that did not finish, the event is sent again under the same `webhook-id`, so a receiver may see the same delivery more than once, more than three times in all, and deduplicates on `webhook-id`. Within one run of the step, `attempt` increases from 1. An orchestrator that passes its own attempt number when it runs the step again continues the count: the step's second run numbers its calls from 4, after the three its first run could have made, skipping the numbers of the calls a lost run never made, so a first run lost after one call and a second run that succeeds on its second call send attempts 1, 4 and 5. An orchestrator that passes none numbers each run from 1 again, under the same `webhook-id`. A receiver therefore treats `attempt` as informational, and never relies on it being unique or without gaps.
 - **A delivery failure stays a delivery failure.** It is logged, as a warning naming the receiver's host, the attempts and the reason, and it never fails a run that succeeded nor replaces a run's own failure: the `/execute` response and the run's status are the run's.
 - **No log, no replay.** The server keeps no delivery log and offers no way to send a delivery again. The receiver acknowledges at once and does its work afterwards, rather than spend its 15 seconds processing the run.
