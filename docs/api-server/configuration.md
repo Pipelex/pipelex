@@ -106,6 +106,12 @@ PIPELEX_ENV=dev
 # The per-instance clone cache (one entry per resolved commit SHA), which the
 # worker processes of one instance may share:
 # METHOD_CACHE_DIR=/var/cache/pipelex-api-methods  # default: under the OS temp dir
+#   The default directory is created readable and writable by the server's user
+#   alone; the server refuses to use it (500 runtime.misconfigured naming
+#   METHOD_CACHE_DIR) when it is a link, belongs to another user, or others can
+#   write it. A directory you name here is yours to keep private to that user.
+#   The git the server runs for a fetch never prompts on a terminal: the server
+#   sets GIT_TERMINAL_PROMPT=0 at startup unless you set it yourself.
 # MAX_METHOD_CACHE_CLONES=64          # cached clones kept before oldest-first eviction
 # MAX_METHOD_CACHE_TOTAL_KIB=524288   # total bytes across cached clones (default 512 MiB);
 #                                     # a repository larger than this once cloned is refused

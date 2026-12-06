@@ -38,7 +38,9 @@ seam (`pipelex_api.method_source`) reads everything it needs out of the clone in
 
 import os
 import shutil
+import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -60,6 +62,7 @@ from pipelex.methods.package_locator import locate_package_in_clone
 from pipelex.methods.package_reason import MethodPackageReason
 from pipelex.system.environment import get_optional_env
 
+from pipelex_api.exceptions import RunnerMisconfiguredError
 from pipelex_api.limits import MAX_METHOD_CACHE_AGE_SECONDS, MAX_METHOD_CACHE_CLONES, MAX_METHOD_CACHE_TOTAL_BYTES
 
 LS_REMOTE_TIMEOUT_SECONDS = 60
@@ -70,6 +73,23 @@ _PINS_DIR_NAME = ".pins"
 _EVICTION_PENDING_NAME = ".eviction-pending"
 _PIN_SUFFIX = ".pin"
 _DEFAULT_CACHE_DIR_NAME = "pipelex-api-method-cache"
+METHOD_CACHE_DIR_ENV = "METHOD_CACHE_DIR"
+_GIT_TERMINAL_PROMPT_ENV = "GIT_TERMINAL_PROMPT"
+
+
+def disable_git_terminal_prompts() -> None:
+    """Keep every git this server runs from asking for credentials on a terminal it does not have.
+
+    The server's git (`git ls-remote` here, the clones `mthds` runs) inherits the process's environment. With no terminal,
+    a repository asking for credentials would make git try to prompt; `GIT_TERMINAL_PROMPT=0` makes it fail at once
+    instead. A value the operator set is kept.
+    """
+    os.environ.setdefault(_GIT_TERMINAL_PROMPT_ENV, "0")
+
+
+def _git_environment() -> dict[str, str]:
+    """The environment git runs with: the process's, terminal prompts off unless the operator set otherwise."""
+    return {_GIT_TERMINAL_PROMPT_ENV: "0", **os.environ}
 
 
 def _run_ls_remote(*, clone_url: str, ref_patterns: list[str], ref_str: str) -> list[tuple[str, str]]:
@@ -81,6 +101,7 @@ def _run_ls_remote(*, clone_url: str, ref_patterns: list[str], ref_str: str) -> 
     try:
         result = subprocess.run(  # noqa: S603 — fixed argv, no shell; the URL is derived from the validated address grammar
             ["git", "ls-remote", clone_url, *ref_patterns],  # noqa: S607
+            env=_git_environment(),
             capture_output=True,
             text=True,
             check=True,
@@ -380,16 +401,55 @@ def _ensure_clone_fits_the_cache(*, clone_dir: Path, ref: MethodRef) -> None:
         raise MethodPackageTooLargeError(msg).with_params(reason=MethodPackageReason.REPOSITORY_TOO_LARGE, limit=MAX_METHOD_CACHE_TOTAL_BYTES)
 
 
+def _ensure_default_root_is_private(*, root_dir: Path) -> None:
+    """Create the default cache root private to this process's user, or refuse one another user could write.
+
+    The default root sits under the system temp dir, which other local accounts may share, so its name is one anyone could
+    take first. The root is created with mode 0700; an existing one is used only when it is a real directory, owned by this
+    process's user, that neither its group nor others can write. Windows keeps a temp dir per user, so it is not checked.
+
+    Raises:
+        RunnerMisconfiguredError: The default root is a link, belongs to another user, or others can write it; naming
+            `METHOD_CACHE_DIR`, which names a private directory instead.
+    """
+    if sys.platform == "win32":
+        root_dir.mkdir(parents=True, exist_ok=True)
+        return
+    root_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root_stat = root_dir.lstat()
+    problem: str | None = None
+    if stat.S_ISLNK(root_stat.st_mode) or not stat.S_ISDIR(root_stat.st_mode):
+        problem = "is not a directory of its own"
+    elif root_stat.st_uid != os.getuid():
+        problem = "belongs to another user"
+    elif root_stat.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        problem = "can be written by other users"
+    if problem is not None:
+        msg = (
+            f"The method cache's default directory '{root_dir}' {problem}, so this server does not keep fetched methods "
+            f"in it: set {METHOD_CACHE_DIR_ENV} to a directory only this server's user can write."
+        )
+        raise RunnerMisconfiguredError(msg, component=METHOD_CACHE_DIR_ENV)
+
+
 @cache
 def get_method_clone_cache() -> MethodCloneCache:
     """The per-instance clone cache singleton.
 
-    The root directory is `METHOD_CACHE_DIR` when set, else a fixed directory under the
-    system temp dir — per instance, surviving requests but not the host, which is exactly
-    the cache's contract (a cold instance re-clones once per SHA).
+    The root directory is `METHOD_CACHE_DIR` when set, which the operator answers for, else a fixed directory under the
+    system temp dir, kept private to this process's user (`_ensure_default_root_is_private`) — per instance, surviving
+    requests but not the host, which is exactly the cache's contract (a cold instance re-clones once per SHA).
+
+    Raises:
+        RunnerMisconfiguredError: The default root is not this process's user's alone.
     """
-    configured = get_optional_env("METHOD_CACHE_DIR")
-    root_dir = Path(configured) if configured else Path(tempfile.gettempdir()) / _DEFAULT_CACHE_DIR_NAME
+    configured = get_optional_env(METHOD_CACHE_DIR_ENV)
+    root_dir: Path
+    if configured:
+        root_dir = Path(configured)
+    else:
+        root_dir = Path(tempfile.gettempdir()) / _DEFAULT_CACHE_DIR_NAME
+        _ensure_default_root_is_private(root_dir=root_dir)
     clone_cache = MethodCloneCache(root_dir=root_dir)
     clone_cache.enforce_bounds()
     return clone_cache

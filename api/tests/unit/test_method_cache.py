@@ -23,7 +23,8 @@ from pipelex.methods.fetching import FetchedMethodPackage, fetch_method_package
 from pipelex.methods.method_ref import MethodRef, parse_method_ref
 from pytest_mock import MockerFixture
 
-from pipelex_api.method_cache import MethodCloneCache, get_method_clone_cache, resolve_remote_commit_sha
+from pipelex_api.exceptions import RunnerMisconfiguredError
+from pipelex_api.method_cache import MethodCloneCache, disable_git_terminal_prompts, get_method_clone_cache, resolve_remote_commit_sha
 from tests.unit._constants import STUB_METHOD_MANIFEST, VALID_MTHDS
 
 _REF = parse_method_ref("github.com/pipelex/methods/documents@v0.1.0")
@@ -381,6 +382,63 @@ class TestMethodCloneCache:
             get_method_clone_cache.cache_clear()
 
         assert not oversized.exists()
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps a temp dir per user, so the default root is not checked")
+    def test_the_default_root_is_created_private_to_the_servers_user(self, tmp_path: Path, mocker: MockerFixture):
+        mocker.patch("pipelex_api.method_cache.get_optional_env", return_value=None)
+        mocker.patch("pipelex_api.method_cache.tempfile.gettempdir", return_value=str(tmp_path))
+
+        get_method_clone_cache.cache_clear()
+        try:
+            get_method_clone_cache()
+        finally:
+            get_method_clone_cache.cache_clear()
+
+        assert (tmp_path / "pipelex-api-method-cache").stat().st_mode & 0o077 == 0
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps a temp dir per user, so the default root is not checked")
+    @pytest.mark.parametrize("taken_how", ["writable by others", "a link", "another user's"])
+    def test_a_default_root_another_user_could_write_is_refused(self, tmp_path: Path, mocker: MockerFixture, taken_how: str):
+        """A default root someone else took first is not used: the refusal names the setting that names a private directory."""
+        mocker.patch("pipelex_api.method_cache.get_optional_env", return_value=None)
+        mocker.patch("pipelex_api.method_cache.tempfile.gettempdir", return_value=str(tmp_path))
+        default_root = tmp_path / "pipelex-api-method-cache"
+        match taken_how:
+            case "writable by others":
+                default_root.mkdir()
+                default_root.chmod(0o777)
+            case "a link":
+                (tmp_path / "elsewhere").mkdir(mode=0o700)
+                default_root.symlink_to(tmp_path / "elsewhere")
+            case _:
+                default_root.mkdir(mode=0o700)
+                mocker.patch("pipelex_api.method_cache.os.getuid", return_value=os.getuid() + 1)
+
+        get_method_clone_cache.cache_clear()
+        try:
+            with pytest.raises(RunnerMisconfiguredError) as exc_info:
+                get_method_clone_cache()
+        finally:
+            get_method_clone_cache.cache_clear()
+
+        assert exc_info.value.component == "METHOD_CACHE_DIR"
+        assert not (default_root / ".lock").exists(), "nothing is written in a default root another user could write"
+
+    def test_git_never_waits_on_a_terminal_prompt(self, origin: tuple[str, Path], mocker: MockerFixture):
+        """The server's git runs with terminal prompts off, unless the operator set otherwise."""
+        clone_url, _ = origin
+        environment = {key: value for key, value in os.environ.items() if key != "GIT_TERMINAL_PROMPT"}
+        mocker.patch.dict(os.environ, environment, clear=True)
+        run_spy = mocker.spy(subprocess, "run")
+
+        resolve_remote_commit_sha(ref=_REF, clone_url=clone_url)
+        disable_git_terminal_prompts()
+
+        assert run_spy.call_args.kwargs["env"]["GIT_TERMINAL_PROMPT"] == "0"
+        assert os.environ["GIT_TERMINAL_PROMPT"] == "0"
+        os.environ["GIT_TERMINAL_PROMPT"] = "1"
+        disable_git_terminal_prompts()
+        assert os.environ["GIT_TERMINAL_PROMPT"] == "1", "a value the operator set is kept"
 
     def test_nonexistent_repository_is_a_fetch_error(self, tmp_path: Path):
         with pytest.raises(MethodFetchError, match="could not reach the repository") as exc_info:
