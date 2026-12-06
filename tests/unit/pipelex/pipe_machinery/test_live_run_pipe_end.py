@@ -142,7 +142,7 @@ def _job_metadata(*, otel_context: OtelContext | None = None) -> JobMetadata:
 
 
 def _pipe_run_params(*, run_mode: PipeRunMode) -> PipeRunParams:
-    return PipeRunParams(run_mode=run_mode, batch_max_concurrency=1, pipe_stack_limit=10)
+    return PipeRunParams(run_mode=run_mode, batch_max_concurrency=1, pipe_stack_limit=10, max_pipe_runs=1000)
 
 
 async def _run(*, pipe: EndingPipe, run_mode: PipeRunMode = PipeRunMode.LIVE, otel_context: OtelContext | None = None) -> None:

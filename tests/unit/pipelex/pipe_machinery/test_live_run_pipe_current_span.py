@@ -198,7 +198,7 @@ def _traced_metadata() -> JobMetadata:
 
 
 def _live_params() -> PipeRunParams:
-    return PipeRunParams(run_mode=PipeRunMode.LIVE, batch_max_concurrency=1, pipe_stack_limit=10)
+    return PipeRunParams(run_mode=PipeRunMode.LIVE, batch_max_concurrency=1, pipe_stack_limit=10, max_pipe_runs=1000)
 
 
 async def _run(pipe: CurrentSpanPipe) -> None:

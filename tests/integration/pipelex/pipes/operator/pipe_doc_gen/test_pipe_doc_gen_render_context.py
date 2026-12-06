@@ -54,7 +54,7 @@ async def _composed_template_file() -> AsyncGenerator[tuple[ComposedTemplateFile
             )
             composition = await pipe.compose(
                 working_memory=working_memory,
-                pipe_run_params=PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=10, batch_max_concurrency=None),
+                pipe_run_params=PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
             )
             assert composition.template_file is not None
             yield composition.template_file, crate

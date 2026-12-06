@@ -48,7 +48,7 @@ class TestBatchMaxConcurrency:
         `run_mode` and `pipe_stack_limit`, which are required for the same reason.
         """
         with pytest.raises(ValidationError, match="batch_max_concurrency"):
-            PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=20)  # type: ignore[call-arg] # pyright: ignore[reportCallIssue] # the static error is the runtime contract under test
+            PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=20, max_pipe_runs=1000)  # type: ignore[call-arg] # pyright: ignore[reportCallIssue] # the static error is the runtime contract under test
 
     def test_omitting_the_bound_fails_loud_on_a_decoded_payload(self) -> None:
         """The wire boundary too: `PipeRunParams` rides a distributed backend's payloads, so a

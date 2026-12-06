@@ -64,7 +64,7 @@ def _job_metadata() -> JobMetadata:
 
 
 def _dry_run_params() -> PipeRunParams:
-    return PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=10, batch_max_concurrency=None)
+    return PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None)
 
 
 _HOLDER = "test_direct_executor_workdir"

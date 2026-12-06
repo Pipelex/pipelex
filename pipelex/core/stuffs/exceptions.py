@@ -7,6 +7,7 @@ from typing_extensions import override
 from pipelex.base_exceptions import PipelexError
 from pipelex.errors.error_code_declaration import ABSTRACT_ERROR, ErrorCodeDeclaration, ErrorCodeSet
 from pipelex.errors.problem import make_location
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.tools.uri.exceptions import StoredTextUnreadableReason
 
 
@@ -114,3 +115,28 @@ class StoredValueUnreadableError(StuffError):
     @override
     def problem_location(self) -> ProblemLocation | None:
         return make_location(input_name=self.input_name, field=None)
+
+
+class NestedImagePathLimitError(StuffError):
+    """A structure holds more image fields, at any depth, than the runtime analyzes for a template reading it.
+
+    Each place a nested structure is held counts its image fields again, so a structure whose every level holds the level
+    below more than once holds a number of paths that doubles with each level. A template reading such a structure is
+    refused when its pipe is built, past `[interpreter.method_limits] max_nested_image_paths`. The method is valid MTHDS:
+    the bound is the runtime's, so the refusal carries `pipelex.deployment.image_paths_over_limit`.
+
+    Attributes:
+        structure_name: The name of the structure class holding too many image paths.
+        limit: The most image paths this runtime analyzes for one structure.
+    """
+
+    error_code = PipelexErrorCode.DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT
+
+    def __init__(self, message: str, *, structure_name: str, limit: int):
+        self.structure_name = structure_name
+        self.limit = limit
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"structure": self.structure_name, "limit": self.limit}

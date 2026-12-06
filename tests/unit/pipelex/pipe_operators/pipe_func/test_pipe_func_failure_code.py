@@ -156,7 +156,7 @@ async def _failure_of(*, pipe_func: PipeFunc, executor: PipeFuncExecutorProtocol
         await pipe_func._live_run_operator_pipe(  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
             job_metadata=job_metadata,
             working_memory=WorkingMemoryFactory.make_empty(),
-            pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, batch_max_concurrency=None),
+            pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
         )
     return exc_info.value
 

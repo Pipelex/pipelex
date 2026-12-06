@@ -2948,10 +2948,6 @@ rationale = "Verb-object: splits the raw ref string; single operand."
 param = "value"
 rationale = "Verb-object: renders the value; single operand."
 
-["pipelex/core/stuffs/image_field_search.py::check_generic_container_for_images"]
-param = "container_type"
-rationale = "Verb-object: inspects the container type; context stays keyword."
-
 ["pipelex/core/stuffs/image_field_search.py::search_for_nested_image_fields"]
 param = "content_class"
 rationale = "Verb-object: scans the content class; context stays keyword."
@@ -3791,10 +3787,6 @@ rationale = "Verb-object: checks visibility across the blueprints; single operan
 ["pipelex/libraries/library_manager.py::LibraryManager._detect_concept_cycles"]
 param = "concepts"
 rationale = "Verb-object: detects cycles among the concepts; single operand."
-
-["pipelex/libraries/library_manager.py::LibraryManager._detect_concept_cycles.check_for_cycle"]
-param = "concept_ref"
-rationale = "Nested DFS visitor on the concept ref; single operand."
 
 ["pipelex/libraries/library_manager.py::LibraryManager._detect_concept_cycles.get_referenced_concepts"]
 param = "concept"
