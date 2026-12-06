@@ -8,7 +8,8 @@ while its dump doubles at every step.
 
 `measure_repeats` counts, in time linear in the distinct objects, what a dump of a value would write beyond the distinct
 parts it holds: each object, list, mapping and scalar written counts as one value, and each text its characters. The
-expanded size of every object is memoised by its identity, so a part shared a million times is measured once.
+expanded size of every object is memoised by its identity, so a part shared a million times is measured once, and a text
+held in several places counts its characters as distinct once. An empty list, mapping or tuple weighs as a scalar.
 `ensure_repeats_within_limits` refuses a value past `[interpreter.method_limits]` `max_repeated_values` or
 `max_repeated_characters` with `RepeatedValuesOverLimitError`. A value that shares nothing repeats nothing, so it is
 never refused, however large: this bounds what sharing adds to a dump, not the size of a run's output.
@@ -17,7 +18,7 @@ The limits are read without raising (`repeated_values_limits`), through a slot t
 process that dumps a working memory before, or without, booting is held to the defaults `pipelex/pipelex.toml` ships.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sized
 from typing import NamedTuple, cast
 
 from pydantic import BaseModel
@@ -78,7 +79,17 @@ def repeated_values_limits() -> RepeatedValuesLimits:
 
 
 def _is_composite(*, value: object) -> bool:
-    return isinstance(value, (BaseModel, dict, list, tuple, set, frozenset))
+    """Whether a dump writes parts inside `value`. An empty container writes none, so it weighs as a scalar.
+
+    The interpreter keeps one empty tuple and one empty frozenset, so many values each holding `()` hold the same object:
+    counted as a shared part, it would make a large value that shares nothing meaningful look repeated.
+    """
+    if isinstance(value, BaseModel):
+        return True
+    if isinstance(value, (dict, list, tuple, set, frozenset)):
+        container = cast("Sized", value)
+        return len(container) > 0
+    return False
 
 
 def _parts_of(*, value: object) -> list[object]:
@@ -105,6 +116,10 @@ def _scalar_weight(*, value: object) -> tuple[int, int]:
     return 1, 0
 
 
+def _is_text(*, value: object) -> bool:
+    return isinstance(value, (str, bytes, bytearray))
+
+
 def measure_repeats(*, value: object) -> Repeats:
     """Count what a dump of `value` would write beyond the distinct parts it holds.
 
@@ -120,6 +135,9 @@ def measure_repeats(*, value: object) -> Repeats:
     """
     expanded_sizes: dict[int, tuple[int, int]] = {}
     in_progress: set[int] = set()
+    texts_seen: set[int] = set()
+    # The texts measured are kept alive here, so that no identity in `texts_seen` is reused by another text meanwhile.
+    texts_held: list[object] = []
     distinct_values = 0
     distinct_characters = 0
 
@@ -151,7 +169,15 @@ def measure_repeats(*, value: object) -> Repeats:
             else:
                 part_values, part_characters = _scalar_weight(value=part)
                 distinct_values += part_values
-                distinct_characters += part_characters
+                # A text held in several places, such as one input copied into several text fields, is written once
+                # for each, so its characters count as distinct once.
+                if _is_text(value=part):
+                    if id(part) not in texts_seen:
+                        texts_seen.add(id(part))
+                        texts_held.append(part)
+                        distinct_characters += part_characters
+                else:
+                    distinct_characters += part_characters
             expanded_values += part_values
             expanded_characters += part_characters
         expanded_sizes[node_id] = (expanded_values, expanded_characters)

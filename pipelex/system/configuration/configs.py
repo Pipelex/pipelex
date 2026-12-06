@@ -157,7 +157,6 @@ class MethodLimitsConfig(ConfigModel):
     `max_file_input_walk_visits` is the most pipes run setup visits when it walks the entry pipe to find the steps that
     will read a run's file inputs (`pipelex.pipeline.file_input_consumers`), a pipe reached with the same tracked inputs
     being visited once. A method whose walk would visit more is refused before the run starts, as the method's own.
-    worker activities against a budget of its own. A request cannot change it.
 
     `max_repeated_values` and `max_repeated_characters` bound how much writing a value out may repeat of the parts it
     shares, beyond the distinct parts it holds: a `PipeCompose` field written `{ from = "x" }` holds the very value `x`

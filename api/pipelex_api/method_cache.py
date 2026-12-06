@@ -406,7 +406,8 @@ def _ensure_default_root_is_private(*, root_dir: Path) -> None:
 
     The default root sits under the system temp dir, which other local accounts may share, so its name is one anyone could
     take first. The root is created with mode 0700; an existing one is used only when it is a real directory, owned by this
-    process's user, that neither its group nor others can write. Windows keeps a temp dir per user, so it is not checked.
+    process's user, that neither its group nor others can write, and one others can only read, as an earlier release left
+    it, is closed to them. Windows keeps a temp dir per user, so it is not checked.
 
     Raises:
         RunnerMisconfiguredError: The default root is a link, belongs to another user, or others can write it; naming
@@ -415,7 +416,9 @@ def _ensure_default_root_is_private(*, root_dir: Path) -> None:
     if sys.platform == "win32":
         root_dir.mkdir(parents=True, exist_ok=True)
         return
-    root_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root_dir.parent.mkdir(parents=True, exist_ok=True)
+    if not os.path.lexists(root_dir):
+        root_dir.mkdir(mode=0o700, exist_ok=True)
     root_stat = root_dir.lstat()
     problem: str | None = None
     if stat.S_ISLNK(root_stat.st_mode) or not stat.S_ISDIR(root_stat.st_mode):
@@ -423,11 +426,15 @@ def _ensure_default_root_is_private(*, root_dir: Path) -> None:
     elif root_stat.st_uid != os.getuid():
         problem = "belongs to another user"
     elif root_stat.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        # What others could write there may already be there, so tightening its mode now would not make it trustworthy.
         problem = "can be written by other users"
+    elif root_stat.st_mode & 0o077:
+        # Only this user could ever write it, as an earlier release left it: closing it to others keeps what it holds private.
+        root_dir.chmod(0o700)
     if problem is not None:
         msg = (
             f"The method cache's default directory '{root_dir}' {problem}, so this server does not keep fetched methods "
-            f"in it: set {METHOD_CACHE_DIR_ENV} to a directory only this server's user can write."
+            f"in it: remove it, or set {METHOD_CACHE_DIR_ENV} to a directory only this server's user can write."
         )
         raise RunnerMisconfiguredError(msg, component=METHOD_CACHE_DIR_ENV)
 

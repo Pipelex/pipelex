@@ -95,26 +95,13 @@ def _age(*, clone_dir: Path) -> None:
 
 
 class _EvictingRequest:
-    """A request, on a thread of its own, whose miss installs a clone and so runs the eviction.
+    """A request, on a thread of its own, whose miss installs a clone and so runs the eviction."""
 
-    `resolved` is set once its reference is resolved to a commit, so a test knows the request has nothing left to do but
-    take the cache, clone and install.
-    """
-
-    def __init__(self, *, cache: MethodCloneCache, ref: MethodRef, clone_url: str, mocker: MockerFixture) -> None:
-        self.resolved = threading.Event()
+    def __init__(self, *, cache: MethodCloneCache, ref: MethodRef, clone_url: str) -> None:
         self.package: FetchedMethodPackage | None = None
         self._cache = cache
         self._ref = ref
         self._clone_url = clone_url
-
-        def _resolve_then_signal(*, ref: MethodRef, clone_url: str | None = None) -> str:
-            commit_sha = resolve_remote_commit_sha(ref=ref, clone_url=clone_url)
-            if ref == self._ref:
-                self.resolved.set()
-            return commit_sha
-
-        mocker.patch("pipelex_api.method_cache.resolve_remote_commit_sha", side_effect=_resolve_then_signal)
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     def start(self) -> None:
@@ -219,11 +206,7 @@ class TestMethodCloneCache:
         stale = time.time() - 7200
         os.utime(tmp_path / "cache" / first.commit_sha, (stale, stale))
 
-        (repo / "methods" / "documents" / "extra.mthds").write_text(VALID_MTHDS.replace('"smoke"', '"extra"'), encoding="utf-8")
-        _git("add", "-A", cwd=repo)
-        _git("commit", "-m", "second version", cwd=repo)
-        _git("tag", "-a", "v0.2.0", "-m", "second tag", cwd=repo)
-        second_ref = parse_method_ref("github.com/pipelex/methods/documents@v0.2.0")
+        second_ref = _tag_a_new_version(repo=repo, tag="v0.2.0")
         with cache.pinned_package(ref=second_ref, clone_url=clone_url) as second:
             pass
 
@@ -236,7 +219,7 @@ class TestMethodCloneCache:
         mocker.patch("pipelex_api.method_cache.MAX_METHOD_CACHE_CLONES", 1)
         cache = MethodCloneCache(root_dir=tmp_path / "cache")
         second_ref = _tag_a_new_version(repo=repo, tag="v0.2.0")
-        evicting = _EvictingRequest(cache=cache, ref=second_ref, clone_url=clone_url, mocker=mocker)
+        evicting = _EvictingRequest(cache=cache, ref=second_ref, clone_url=clone_url)
 
         with cache.pinned_package(ref=_REF, clone_url=clone_url) as first:
             _age(clone_dir=first.clone_dir)
@@ -298,7 +281,7 @@ class TestMethodCloneCache:
             pass
         _age(clone_dir=first.clone_dir)
         second_ref = _tag_a_new_version(repo=repo, tag="v0.2.0")
-        evicting = _EvictingRequest(cache=cache, ref=second_ref, clone_url=clone_url, mocker=mocker)
+        evicting = _EvictingRequest(cache=cache, ref=second_ref, clone_url=clone_url)
 
         reader = subprocess.Popen(  # noqa: S603 — this interpreter, running the test's own script
             [sys.executable, "-c", _READER_SCRIPT, str(cache_dir), clone_url, _REF.ref_str],
@@ -397,7 +380,24 @@ class TestMethodCloneCache:
         assert (tmp_path / "pipelex-api-method-cache").stat().st_mode & 0o077 == 0
 
     @pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps a temp dir per user, so the default root is not checked")
-    @pytest.mark.parametrize("taken_how", ["writable by others", "a link", "another user's"])
+    def test_a_default_root_others_could_only_read_is_closed_to_them(self, tmp_path: Path, mocker: MockerFixture):
+        """A default root an earlier release left readable by others is kept, its mode closed to them."""
+        mocker.patch("pipelex_api.method_cache.get_optional_env", return_value=None)
+        mocker.patch("pipelex_api.method_cache.tempfile.gettempdir", return_value=str(tmp_path))
+        default_root = tmp_path / "pipelex-api-method-cache"
+        default_root.mkdir()
+        default_root.chmod(0o755)
+
+        get_method_clone_cache.cache_clear()
+        try:
+            get_method_clone_cache()
+        finally:
+            get_method_clone_cache.cache_clear()
+
+        assert default_root.stat().st_mode & 0o777 == 0o700
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps a temp dir per user, so the default root is not checked")
+    @pytest.mark.parametrize("taken_how", ["writable by others", "a link", "a link to nothing", "a file", "another user's"])
     def test_a_default_root_another_user_could_write_is_refused(self, tmp_path: Path, mocker: MockerFixture, taken_how: str):
         """A default root someone else took first is not used: the refusal names the setting that names a private directory."""
         mocker.patch("pipelex_api.method_cache.get_optional_env", return_value=None)
@@ -410,6 +410,10 @@ class TestMethodCloneCache:
             case "a link":
                 (tmp_path / "elsewhere").mkdir(mode=0o700)
                 default_root.symlink_to(tmp_path / "elsewhere")
+            case "a link to nothing":
+                default_root.symlink_to(tmp_path / "nothing")
+            case "a file":
+                default_root.write_text("", encoding="utf-8")
             case _:
                 default_root.mkdir(mode=0o700)
                 mocker.patch("pipelex_api.method_cache.os.getuid", return_value=os.getuid() + 1)
@@ -422,7 +426,8 @@ class TestMethodCloneCache:
             get_method_clone_cache.cache_clear()
 
         assert exc_info.value.component == "METHOD_CACHE_DIR"
-        assert not (default_root / ".lock").exists(), "nothing is written in a default root another user could write"
+        assert not (tmp_path / "elsewhere" / ".lock").exists(), "nothing is written through a default root another user could write"
+        assert not default_root.is_dir() or not (default_root / ".lock").exists()
 
     def test_git_never_waits_on_a_terminal_prompt(self, origin: tuple[str, Path], mocker: MockerFixture):
         """The server's git runs with terminal prompts off, unless the operator set otherwise."""

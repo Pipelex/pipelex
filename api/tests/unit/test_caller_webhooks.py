@@ -425,8 +425,8 @@ class TestCallerWebhooks:
         with pytest.raises(LibraryError):
             get_library_manager().get_library(library_id=run_library_id)
         trace_context = orchestrator.jobs[0].job_metadata.trace_context
-        if trace_context is not None:
-            assert GraphTracerManager.get_instance_tracer(lookup_key=trace_context.lookup_key) is None
+        assert trace_context is not None, "the server's config traces runs, so the started run had a tracer to release"
+        assert GraphTracerManager.get_instance_tracer(lookup_key=trace_context.lookup_key) is None
 
         second = client.post("/v1/start", json=_run_body(pipeline_run_id=_RUN_ID))
 

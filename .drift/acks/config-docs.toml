@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:6cbb43b188e02f77c3ee872a98c9d54edb2fbb39cc4bb5fe1b75e0829824b920"
+digest = "sha256:c730f617c6729ac9a9fe90dd60ff962da90017bd81987f4f0442d7bf686f9d84"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-06T12:44:10Z"
-rationale = "real-catch: merge of dev's method_limits keys (mock text, expected shape, file-input walk) beside max_repeated_values and max_repeated_characters; library-config.md documents all of them"
+reviewed_at = "2026-12-06T13:08:11Z"
+rationale = "real-catch: removed the stray merge sentence from the MethodLimitsConfig docstring; library-config.md now says shared text and the run-end check count"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -17,7 +17,7 @@ rationale = "real-catch: merge of dev's method_limits keys (mock text, expected 
 "pipelex/system/configuration/config_model.py" = "blob:b7d141d559c0302f0d8c56859ae0a8edeb9bfdf0"
 "pipelex/system/configuration/config_root.py" = "blob:c7d43851270912d17413cfc6a511247d3c7cc160"
 "pipelex/system/configuration/config_surface.py" = "blob:364ebcbad990f0404aa08e390e9b6935bfb597d2"
-"pipelex/system/configuration/configs.py" = "blob:992d63fcd486c0f51161526cd5eb6f9698af4b1e"
+"pipelex/system/configuration/configs.py" = "blob:b8bd6c5d5143fa638eb91d7b6b78a7ec56c04b10"
 "pipelex/system/configuration/pipe_func_config.py" = "blob:a1911617e74df158891760fbbf47171065a0934f"
 "pipelex/system/telemetry/telemetry_config.py" = "blob:428497b7c7a7f6f783bc10cdd55921936a074a9c"
 "pipelex/tools/aws/aws_config.py" = "blob:0a7c9dbf276e61355b1fa79b9db8caf252450a39"

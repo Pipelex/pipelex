@@ -643,7 +643,7 @@ def release_run_setup(*, pipe_job: PipeJob, library_id: str, prev_library_id: st
                     tracer_manager.close_tracer(trace_context.lookup_key)
                 except OSError as close_error:
                     # A secondary failure rides as fields with no traceback, for the reason the setup's own teardown gives.
-                    log.error("The graph tracer could not be closed after the run was not dispatched", fields=error_fields(exc=close_error))
+                    log.error("The graph tracer could not be closed when the run setup was released", fields=error_fields(exc=close_error))
     finally:
         if trace_context is not None:
             get_report_delegate().clear_event_log(context_key=trace_context.lookup_key)

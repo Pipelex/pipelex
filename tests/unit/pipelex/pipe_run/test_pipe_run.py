@@ -11,6 +11,7 @@ from pytest_mock import MockerFixture
 from typing_extensions import override
 
 from pipelex.base_exceptions import PipelexError
+from pipelex.core.stuffs.exceptions import RepeatedValuesOverLimitError
 from pipelex.errors.problem import PipelexProblem
 from pipelex.errors.security_event import SECURITY_EVENT_MESSAGE, emit_security_event
 from pipelex.errors.security_target import SecurityTargetClass
@@ -448,6 +449,25 @@ class TestPipeRun:
         call_kwargs = mock_executor_instance.execute.call_args.kwargs
         assert call_kwargs["status"] == "FAILED"
         assert call_kwargs["pipe_output"] is None
+
+    async def test_a_run_whose_values_repeat_past_the_limits_is_delivered_failed(self, mocker: MockerFixture) -> None:
+        """The run's values are held to the repetition limits together before anything is told the run completed."""
+        refusal = RepeatedValuesOverLimitError("too much repeated", slot="the run's values", unit="values", limit=10)
+        run_output = mocker.MagicMock()
+        run_output.working_memory.ensure_contents_repeats_within_limits.side_effect = refusal
+        mock_router = mocker.AsyncMock()
+        mock_router.run = mocker.AsyncMock(return_value=run_output)
+        mock_executor_instance = mocker.patch("pipelex.pipe_run.pipe_run.DeliveryExecutor").return_value
+        mock_executor_instance.execute = mocker.AsyncMock()
+        mock_job = mocker.MagicMock()
+        mock_job.job_metadata = JobMetadata(
+            run_metadata=RunMetadata(user_id="pytest", pipeline_run_id="plr-repeats", storage_scope="test/scope", read_scope=None)
+        )
+
+        with pytest.raises(RepeatedValuesOverLimitError):
+            await PipeRun(pipe_router=mock_router).run(pipe_job=mock_job, delivery_assignment=DeliveryAssignment(storage=StorageTarget()))
+
+        assert mock_executor_instance.execute.call_args.kwargs["status"] == DeliveryStatus.FAILED
 
     async def test_run_failure_bare_exception_synthesizes_problem(self, mocker: MockerFixture) -> None:
         """A bare (non-Pipelex) exception still delivers a problem, a fault of ours.

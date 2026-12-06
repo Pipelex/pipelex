@@ -67,6 +67,21 @@ class TestRepeatedValues:
         assert twice.characters == len("hello")
         assert twice.values > 0
 
+    def test_a_text_held_in_several_fields_repeats_its_characters(self) -> None:
+        """One input copied with `from` into several text fields is one string held in each: written once per field."""
+        shared_text = "x" * 1000
+        fields = ListContent[StuffContent](items=[TextContent(text=shared_text) for _ in range(5)])
+
+        assert measure_repeats(value=fields).characters == 4 * len(shared_text)
+
+    def test_empty_containers_the_interpreter_shares_repeat_nothing(self) -> None:
+        """Every empty tuple is one object: a value whose items each hold one shares nothing meaningful."""
+        items = ListContent[StuffContent](items=[ListContent[StuffContent](items=[]) for _ in range(50)])
+        empty_tuples: list[object] = [() for _ in range(50)]
+
+        assert measure_repeats(value=items) == Repeats(values=0, characters=0)
+        assert measure_repeats(value=empty_tuples) == Repeats(values=0, characters=0)
+
     def test_a_long_chain_of_doubled_parts_is_measured_without_writing_it(self) -> None:
         """Each level written out doubles the last: the measure counts two to the depth while visiting each part once."""
         repeats = measure_repeats(value=_pairs_chain(depth=200, text="abc"))

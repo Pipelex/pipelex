@@ -676,14 +676,18 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         through the concept library the method loads. Refused, as the transport dump is, when writing the contents out
         would repeat their shared parts past this runtime's limits (`pipelex.core.stuffs.repeated_values`).
         """
-        self._ensure_contents_repeats_within_limits()
+        self.ensure_contents_repeats_within_limits()
         return self.model_dump(serialize_as_any=True)
 
-    def _ensure_contents_repeats_within_limits(self) -> None:
+    def ensure_contents_repeats_within_limits(self) -> None:
         """Refuse a dump of the contents that would repeat their shared parts past this runtime's limits.
 
         Each pipe's output is held to the limits as it is produced; the contents are measured together here because two
-        of them may share one part, which a dump writes once for each.
+        of them may share one part, which a dump writes once for each. A run checks its output here when it ends, before
+        anything is told that it completed (`PipeRun`), and every dump checks again.
+
+        Raises:
+            RepeatedValuesOverLimitError: A dump of the contents would repeat more than the limits allow.
         """
         contents: list[StuffContent] = [stuff.content for stuff in self.root.values()]
         ensure_repeats_within_limits(value=contents, slot="the run's values")
@@ -705,7 +709,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         the per-workflow ``ClassRegistry`` instead, which is the only place
         dynamic-concept classes are registered in a true 3-process topology.
         """
-        self._ensure_contents_repeats_within_limits()
+        self.ensure_contents_repeats_within_limits()
         raw = self.model_dump(serialize_as_any=True)
         raw_root = raw.get("root", {})
         for stuff_name, stuff in self.root.items():
