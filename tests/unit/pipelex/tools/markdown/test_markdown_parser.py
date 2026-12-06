@@ -158,6 +158,15 @@ class TestMarkdownParser:
         document = "[a][r] " * 1000 + "\n\n[r]: /" + "y" * 10_000
         assert html_length_bound(tokens=get_markdown_parser().parse(document)) >= 1000 * 10_000
 
+    def test_a_table_with_outer_pipes_counts_its_own_columns(self) -> None:
+        document = "| a | b |\n|---|---|\n" + "| x | y |\n" * 99
+        assert table_cells_bound(markdown_text=document) == 2 * 100
+
+    def test_delimiter_lines_under_no_header_count_no_cells(self) -> None:
+        """A run of `---` lines, as in a YAML stream in a code block, makes no table: a header holds a `|`."""
+        document = "```\n" + "---\nkey: value\n" * 300 + "```\n"
+        assert table_cells_bound(markdown_text=document) == 0
+
     def test_padded_cells_are_counted(self) -> None:
         document = "|" + "a|" * 200 + "\r|" + "-|" * 200 + "\r" + "|a\r" * 300
         assert table_cells_bound(markdown_text=document) >= 200 * 301

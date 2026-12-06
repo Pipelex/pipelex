@@ -1372,10 +1372,6 @@ rationale = "Predicate over one input content."
 param = "items"
 rationale = "Joins one list of scalar items into text."
 
-["pipelex/cogt/doc_gen/layout_builder.py::_paragraphs"]
-param = "text"
-rationale = "Splits one text into paragraphs."
-
 ["pipelex/cogt/doc_gen/layout_builder.py::_scalar"]
 param = "value"
 rationale = "Converts one value into a layout scalar."
