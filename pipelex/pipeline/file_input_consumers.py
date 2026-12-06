@@ -46,7 +46,7 @@ then. Without a converter, a refusal a converter would have avoided says so.
 
 from collections.abc import Sequence
 from enum import StrEnum
-from typing import Final, NamedTuple
+from typing import Any, Final, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -266,14 +266,31 @@ def collect_file_input_consumers(entry_pipe: PipeAbstract) -> dict[str, list[Fil
     # Two paths can reach one step with the same consumption, through different variables naming the same input: it is
     # one consumer, kept where the walk found it first. Distinct pipes can share a `pipe_ref`, a host's and a dependency's,
     # so a consumer is the same one only when everything the checks read of it is, the PipeDocGen step by identity.
-    seen_consumers: set[tuple[str, int]] = set()
+    seen_consumers: set[tuple[Any, ...]] = set()
     for consumer in walk.consumers:
-        identity = (consumer.model_dump_json(), id(consumer.doc_gen_step))
+        identity: tuple[Any, ...] = (
+            consumer.slot_name,
+            consumer.consumed_path,
+            consumer.pipe_ref,
+            consumer.pipe_code,
+            consumer.kind,
+            consumer.model,
+            _sorted_formats(formats=consumer.readable_formats),
+            _sorted_formats(formats=consumer.formats_read_by_every_model),
+            consumer.reads_web_pages,
+            consumer.is_conditional,
+            consumer.asks_for_page_views,
+            id(consumer.doc_gen_step),
+        )
         if identity in seen_consumers:
             continue
         seen_consumers.add(identity)
         consumers_by_slot.setdefault(consumer.slot_name, []).append(consumer)
     return consumers_by_slot
+
+
+def _sorted_formats(*, formats: frozenset[str] | None) -> tuple[str, ...] | None:
+    return None if formats is None else tuple(sorted(formats))
 
 
 class ForeseenConversion(NamedTuple):

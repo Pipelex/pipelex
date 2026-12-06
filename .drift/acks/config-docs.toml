@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:444b24e547009768f5b5e5ddefa0686f5ee05a703fc85ec543982582fdf4e11a"
+digest = "sha256:42915586bee91f04c122a3910c9f3471c9e718e00013c82b9a54b9e9487b66d9"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-06T11:55:01Z"
-rationale = "real-catch: the two new [interpreter.method_limits] keys, max_expected_shape_fields (fields rendered before nested concepts stop expanding) and max_file_input_walk_visits (pipe visits), are documented in library-config.md and the config comments; the pipelex-config goldens carry them; added keys with shipped defaults need no migration ledger entry, and their only narrowing (>= 1) lives in Field annotations"
+reviewed_at = "2026-12-06T12:04:40Z"
+rationale = "clean-pass: rewrapped the max_expected_shape_fields comment in pipelex.toml and its golden; no setting or default changed"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "real-catch: the two new [interpreter.method_limits] keys, max_expec
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:219b811ed2e7115a77a093d4102a8ad48d76ec14"
+"pipelex/pipelex.toml" = "blob:e79055179eb34e11c98957609c60d3888743f346"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"
