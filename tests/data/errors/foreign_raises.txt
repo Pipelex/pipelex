@@ -44,7 +44,8 @@ pipelex/cogt/models/model_manager.py | ModelManager.routing_profile | RuntimeErr
 pipelex/cogt/templating/prompt_file_registrations.py | PromptFileRegistrations.with_documents | ValueError | invariant
 pipelex/config.py | get_config | TypeError | invariant
 pipelex/core/concepts/concept_representation_generator.py | ConceptRepresentationGenerator._generate_basemodel_representation | ValueError | invariant
-pipelex/core/concepts/concept_representation_generator.py | ConceptRepresentationGenerator._generate_class_value | ValueError | invariant
+pipelex/core/concepts/concept_representation_generator.py | ConceptRepresentationGenerator._expand_class_value | ValueError | invariant
+pipelex/core/concepts/concept_representation_generator.py | ConceptRepresentationGenerator._unexpanded_class_value | ValueError | invariant
 pipelex/core/concepts/concept_structure_blueprint.py | ConceptStructureBlueprint._raise_type_mismatch_error | ValueError | validator
 pipelex/core/method_trees/file_references.py | _join_lexically | MethodTreeRefusedError | carrier
 pipelex/core/method_trees/file_references.py | _join_lexically | MethodTreeRefusedError | carrier
@@ -262,3 +263,5 @@ pipelex/core/concepts/contract_fact_projection.py | constrained_annotation.enfor
 pipelex/cogt/model_backends/model_spec.py | InferenceModelSpec._refuse_unreadable_conversion_target | ValueError | validator
 pipelex/cogt/model_backends/model_spec.py | InferenceModelSpec._refuse_unreadable_conversion_target | ValueError | validator
 pipelex/cogt/model_backends/model_spec.py | InferenceModelSpec._refuse_unreadable_conversion_target | ValueError | validator
+pipelex/pipeline/input_form.py | InputFormDeriver._concept_node | TypeError | invariant
+pipelex/pipeline/input_form.py | InputFormDeriver._reflected_class_fields | TypeError | invariant
