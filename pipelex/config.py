@@ -1,4 +1,5 @@
 from pipelex import log
+from pipelex.cogt.doc_gen.doc_gen_limits_config import DocGenLimitsConfig
 from pipelex.plugins.pipe_func_executor_registry import DIRECT_PIPE_FUNC_EXECUTION_MODE
 from pipelex.runtime_hub import get_optional_config, get_optional_integration_mode, get_required_config
 from pipelex.system.configuration.configs import PipelexConfig
@@ -111,6 +112,33 @@ def table_reading_limits() -> TableReadingConfig:
     if not isinstance(optional_config, PipelexConfig):
         return TABLE_READING_FALLBACK
     return optional_config.runtime.table_reading
+
+
+DOC_GEN_LIMITS_FALLBACK = DocGenLimitsConfig(
+    max_layout_cells=50_000,
+    max_layout_text_bytes=10_000_000,
+    max_image_pixels=50_000_000,
+    max_document_image_pixels=200_000_000,
+    max_image_side_pixels=3000,
+    max_markdown_characters=1_000_000,
+    print_reads_timeout_seconds=300,
+)
+"""The limits a document is laid out and printed under when no config is loaded: the defaults ``pipelex/pipelex.toml`` ships, which a test pins.
+
+A safety floor, as :data:`TABLE_READING_FALLBACK` is: a process that lays out or prints a document before, or without,
+loading the config must still bound what a run's inputs make it build.
+"""
+
+
+def doc_gen_limits() -> DocGenLimitsConfig:
+    """The limits a `PipeDocGen` step's layout and print are held to in this process (non-raising).
+
+    The config's ``runtime.doc_gen_limits``, falling back to :data:`DOC_GEN_LIMITS_FALLBACK` when no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return DOC_GEN_LIMITS_FALLBACK
+    return optional_config.runtime.doc_gen_limits
 
 
 def crate_class_cache_max_classes() -> int:
