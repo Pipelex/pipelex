@@ -44,6 +44,7 @@ from pipelex.interpreter_hub import (
 )
 from pipelex.kernel.memory_ops import shape_inputs
 from pipelex.libraries.bundle_resources import check_submitted_files
+from pipelex.libraries.method_derivation_threads import run_method_derivation
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.libraries.method_tree_listing import MethodTreeListing
 from pipelex.libraries.method_trees import ensure_bundle_text_as_listed
@@ -57,8 +58,8 @@ from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.pipeline.blueprint_selection import select_primary_blueprint
 from pipelex.pipeline.doc_gen_template_bindings import check_doc_gen_template_bindings
 from pipelex.pipeline.doc_gen_template_inputs import check_doc_gen_template_inputs
-from pipelex.pipeline.file_input_consumers import check_file_inputs_against_consumers, collect_file_input_consumers
-from pipelex.pipeline.input_normalizer import collect_file_inputs, prepare_file_inputs
+from pipelex.pipeline.file_input_consumers import FileInputConsumer, check_file_inputs_against_consumers, collect_file_input_consumers
+from pipelex.pipeline.input_normalizer import collect_file_inputs, holds_file_inputs, prepare_file_inputs
 from pipelex.pipeline.validate_bundle_translation import (
     reporting_host_library_faults,
     translate_to_validate_bundle_error,
@@ -532,6 +533,15 @@ async def prepare_pipe_job(
                 )
             )
 
+    # Which steps read each file input is found by walking the entry pipe, for both checks below. The walk depends on the
+    # method alone, never on the input values, so it runs before anything is stored: a method whose walk passes its
+    # budget is refused before any of its inputs is relocated. It is blocking work that grows with the method, done in a
+    # worker thread of the method-derivation pool, where the run's library is current. A dry run on mock inputs walks
+    # too, though it reads no file: a validation then refuses a method past the budget as its first run with files would.
+    consumers_by_slot: dict[str, list[FileInputConsumer]] = {}
+    if working_memory and holds_file_inputs(working_memory):
+        consumers_by_slot = await run_method_derivation(collect_file_input_consumers, pipe)
+
     # Establish the format of every image and document input, which runs whether or not relocation is
     # configured, and relocate them to storage with a public_url when it is. Mock inputs are skipped:
     # they are placeholders, not files.
@@ -544,9 +554,6 @@ async def prepare_pipe_job(
             is_dry_run=resolve_effective_run_mode(requested=pipe_run_mode, is_mock_usage=is_mock_usage).is_dry,
         )
         file_inputs = collect_file_inputs(working_memory)
-        # Which steps read each file input is found by walking the entry pipe once, for both checks below: blocking work
-        # that grows with the method, done in a worker thread of the method-load pool, where the run's library is current.
-        consumers_by_slot = await run_method_load(collect_file_input_consumers, pipe) if file_inputs else {}
         # Refuse the run now, rather than at the step that would fail mid-run, when a file input is
         # certain to reach a pipe whose model cannot read its format.
         foreseen_conversions = check_file_inputs_against_consumers(

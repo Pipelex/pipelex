@@ -95,7 +95,9 @@ def _render_output_schema(*, pipe: PipeAbstract, concept_provider: ConceptProvid
             # annotations. Short-circuiting to a bare `{}` here would be strictly
             # worse — it would drop the `title`/`description` every rendered schema is
             # supposed to carry.
-            rendered = pipe.output.render_stuff_spec(concept_provider=concept_provider, output_format=ConceptRepresentationFormat.SCHEMA)
+            rendered = pipe.output.render_stuff_spec(
+                concept_provider=concept_provider, output_format=ConceptRepresentationFormat.SCHEMA, max_fields=None
+            )
             return cast("dict[str, Any]", rendered["content"])
         if not pipe.output.concept.declares_a_structure_class:
             # The plural arm is where structureless still needs saying, because the envelope
@@ -178,9 +180,9 @@ def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
                     # Indexing (not .get with a default) is deliberate: a render-shape drift
                     # must surface as the structured error below, never ship a silently
                     # empty schema on the wire.
-                    json_schema = stuff_spec.render_stuff_spec(concept_provider=concept_provider, output_format=ConceptRepresentationFormat.SCHEMA)[
-                        "content"
-                    ]
+                    json_schema = stuff_spec.render_stuff_spec(
+                        concept_provider=concept_provider, output_format=ConceptRepresentationFormat.SCHEMA, max_fields=None
+                    )["content"]
                 except (ConceptValueError, KeyError, PydanticUserError, PydanticUndefinedAnnotation) as exc:
                     msg = (
                         f"Failed to render the JSON Schema for input '{var_name}' of pipe "

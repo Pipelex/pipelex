@@ -18,7 +18,7 @@ description: "Finding which steps read the run's file inputs would visit more pi
 
 ## What it means
 
-Before a run with file inputs starts, run setup walks the method from its entry pipe to find the steps that will read each file, so that a file no step can read is refused before any model is called. A pipe reached again with the same inputs is visited once, but a method whose steps call shared steps with different inputs at every level makes the walk visit more pipes at every level. The method is valid, but this runtime refuses to start a run whose walk would pass the budget.
+Before a run with file inputs starts, run setup walks the method from its entry pipe to find the steps that will read each file, so that a file no step can read is refused before any model is called. A pipe reached again with the same inputs is visited once, but a method whose steps call shared steps with different inputs at every level makes the walk visit more pipes at every level. The walk depends on the method alone, so a validation walks each pipe it dry-runs whose inputs hold a file and reports this as its invalid verdict, and a run is refused before any of its inputs is stored. The method is well formed, but this runtime refuses to run it with file inputs.
 
 ## What to do
 

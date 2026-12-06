@@ -29,6 +29,7 @@ from pipelex.core.pipes.declared_item_count import validate_requested_max_declar
 from pipelex.core.pipes.declared_item_count_scope import scoped_dry_run_mock_budget, scoped_max_declared_item_count
 from pipelex.core.pipes.pipe_io_artifacts import PipeIOArtifacts
 from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager, set_current_library
+from pipelex.libraries.method_derivation_threads import run_method_derivation
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.libraries.method_tree_listing import MethodTreeListing, get_scoped_tree_listing
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipelexBundleBlueprint
@@ -278,8 +279,9 @@ async def _validate_bundles_in_scope(
         validation_library_id = get_current_library_id_or_none()
         validation_report.describe(pipes=result.pipes)
         # Deriving the artifacts walks every pipe's concepts, blocking work that a large method makes long: it runs in a
-        # worker thread, inside the same window, the open validation library being current there too.
-        window_artifacts = await run_method_load(_derive_window_artifacts, result=result)
+        # worker thread, inside the same window, the open validation library being current there too. The thread is the
+        # derivation pool's, never the method-load pool's, whose threads a fetch on a miss can hold for seconds.
+        window_artifacts = await run_method_derivation(_derive_window_artifacts, result=result)
         artifacts = window_artifacts.artifacts
         liftable_pipes = window_artifacts.liftable_pipes
         tree_files_read = window_artifacts.tree_files_read

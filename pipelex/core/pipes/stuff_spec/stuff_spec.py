@@ -46,9 +46,16 @@ class StuffSpec(BaseModel):
         )
 
     def render_stuff_spec(
-        self, *, concept_provider: ConceptProviderAbstract, output_format: ConceptRepresentationFormat, max_fields: int | None = None
+        self, *, concept_provider: ConceptProviderAbstract, output_format: ConceptRepresentationFormat, max_fields: int | None
     ) -> dict[str, Any]:
         """Render a representation of this stuff spec.
+
+        The JSON and PYTHON formats write an example of the shape, which every caller bounds with `max_fields`, read
+        from `[interpreter.method_limits] max_expected_shape_fields` (`expected_shape_field_budget`): past it, a nested
+        class is named, `ClassName(...)`, rather than expanded, so a concept whose fields each hold several fields of the
+        next one never makes an inputs template, an output rendering or a refused input's message write an example of
+        every combination. The SCHEMA format refers to each class once, by its definition, and ignores the bound. The
+        bound is a required argument rather than read here because this module sits below the configuration's imports.
 
         Args:
             concept_provider: Resolves this spec's concept into its structure class, so a caller
@@ -56,7 +63,7 @@ class StuffSpec(BaseModel):
                 on the structureless arm below, which resolves nothing.
             output_format: The format to generate (JSON, PYTHON, or SCHEMA)
             max_fields: For the JSON and PYTHON formats, the most fields the example renders before a nested class is
-                named rather than expanded; `None` expands every nested class.
+                named rather than expanded; `None` expands every nested class, which only a SCHEMA render may pass.
 
         Returns:
             Dictionary with concept and content structure,

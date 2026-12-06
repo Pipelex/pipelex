@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from pipelex.base_exceptions import PipelexError
 from pipelex.core.concepts.concept_representation_generator import ConceptRepresentationFormat
+from pipelex.core.concepts.expected_shape_budget import expected_shape_field_budget
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.interpreter_hub import get_concept_library, get_required_pipe
 from pipelex.pipe_controllers.binding.binding_step import BindingStep
@@ -56,7 +57,9 @@ def _collect_possible_outputs(
             for mapped_pipe_code in sorted(mapped_pipe_codes):
                 mapped_pipe = get_required_pipe(pipe_code=mapped_pipe_code, referring_pipe_code=the_pipe.code)
                 try:
-                    output_dict = mapped_pipe.output.render_stuff_spec(concept_provider=concept_provider, output_format=output_format)
+                    output_dict = mapped_pipe.output.render_stuff_spec(
+                        concept_provider=concept_provider, output_format=output_format, max_fields=expected_shape_field_budget()
+                    )
                     content = output_dict.get("content", output_dict)
                     possible_outputs.append(
                         {
@@ -92,7 +95,9 @@ def _collect_possible_outputs(
                     binding_spec = the_pipe.build_typed_flow().binding_specs.get(len(sequential_sub_pipes) - 1)
                     if binding_spec is None:
                         return []
-                    binding_output_dict = binding_spec.render_stuff_spec(concept_provider=binding_concept_provider, output_format=output_format)
+                    binding_output_dict = binding_spec.render_stuff_spec(
+                        concept_provider=binding_concept_provider, output_format=output_format, max_fields=expected_shape_field_budget()
+                    )
                 except (PipelexError, ValueError):
                     return []
                 return [
@@ -115,7 +120,9 @@ def _collect_possible_outputs(
             # the same reason as the condition branch above.
             concept_provider = get_concept_library()
             try:
-                output_dict = last_pipe.output.render_stuff_spec(concept_provider=concept_provider, output_format=output_format)
+                output_dict = last_pipe.output.render_stuff_spec(
+                    concept_provider=concept_provider, output_format=output_format, max_fields=expected_shape_field_budget()
+                )
                 content = output_dict.get("content", output_dict)
                 return [
                     {
@@ -214,7 +221,9 @@ def _render_json_output(the_pipe: PipeAbstract, *, indent: int = 2) -> str:
         return json.dumps(result, indent=indent, ensure_ascii=False)
 
     # Normal output rendering - returns dict with "concept" and "content"
-    output_dict = the_pipe.output.render_stuff_spec(concept_provider=get_concept_library(), output_format=ConceptRepresentationFormat.JSON)
+    output_dict = the_pipe.output.render_stuff_spec(
+        concept_provider=get_concept_library(), output_format=ConceptRepresentationFormat.JSON, max_fields=expected_shape_field_budget()
+    )
     return json.dumps(output_dict, indent=indent, ensure_ascii=False)
 
 
@@ -255,7 +264,9 @@ def _render_python_output(the_pipe: PipeAbstract) -> str:
         return "\n".join(lines)
 
     # Normal output rendering
-    output_dict = the_pipe.output.render_stuff_spec(concept_provider=get_concept_library(), output_format=ConceptRepresentationFormat.PYTHON)
+    output_dict = the_pipe.output.render_stuff_spec(
+        concept_provider=get_concept_library(), output_format=ConceptRepresentationFormat.PYTHON, max_fields=expected_shape_field_budget()
+    )
     concept_ref = output_dict.get("concept", "")
     content = output_dict.get("content", "")
 
@@ -299,5 +310,7 @@ def _render_schema_output(the_pipe: PipeAbstract, *, indent: int = 2) -> str:
         return json.dumps(result, indent=indent, ensure_ascii=False)
 
     # Normal output rendering - get JSON Schema directly
-    output_dict = the_pipe.output.render_stuff_spec(concept_provider=get_concept_library(), output_format=ConceptRepresentationFormat.SCHEMA)
+    output_dict = the_pipe.output.render_stuff_spec(
+        concept_provider=get_concept_library(), output_format=ConceptRepresentationFormat.SCHEMA, max_fields=None
+    )
     return json.dumps(output_dict, indent=indent, ensure_ascii=False)

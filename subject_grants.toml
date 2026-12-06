@@ -3888,6 +3888,10 @@ rationale = "Verb-object: scans the given dirs; single operand."
 param = "traversable"
 rationale = "Nested helper: scans the traversable; single operand."
 
+["pipelex/libraries/method_derivation_threads.py::run_method_derivation"]
+param = "func"
+rationale = "Runs the given callable, its single operand, in the method-derivation pool, mirroring run_method_load."
+
 ["pipelex/libraries/method_load_threads.py::run_method_load"]
 param = "func"
 rationale = "Verb-object: runs the given load callable in the method-load pool, forwarding its own arguments as asyncio.to_thread does; positional-only, so no keyword of the callable is shadowed."
@@ -4619,6 +4623,10 @@ rationale = "Reads the file inputs out of the working memory, its single operand
 ["pipelex/pipeline/input_normalizer.py::format_file_input_path"]
 param = "path"
 rationale = "Renders the file input path, its single operand."
+
+["pipelex/pipeline/input_normalizer.py::holds_file_inputs"]
+param = "working_memory"
+rationale = "Asks whether the working memory, its single operand, holds a file input."
 
 ["pipelex/pipeline/input_normalizer.py::prepare_file_inputs"]
 param = "working_memory"
