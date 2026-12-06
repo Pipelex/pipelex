@@ -12,7 +12,7 @@ import typing
 from collections.abc import Iterable, Sequence
 from decimal import Decimal
 from enum import Enum, StrEnum
-from typing import Any, Literal, Union
+from typing import Any, Literal, NamedTuple, Union
 
 from pydantic import BaseModel, Field
 
@@ -32,6 +32,7 @@ from pipelex.core.stuffs.rating_content import RatingContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.core.stuffs.time_content import TimeContent
 from pipelex.core.stuffs.yes_no_content import YesNoContent
+from pipelex.tools.misc.path_scoped_memo import PathScopedMemo
 
 
 class InputShapeKind(StrEnum):
@@ -103,55 +104,82 @@ def _content_leaf_kind(content_class: type[BaseModel]) -> InputShapeKind | None:
 
 
 def shape_of_class(content_class: type[BaseModel], *, title: str | None = None, description: str | None = None) -> InputShape:
-    """The plain-data shape of a content class, or of any pydantic class nested in one."""
-    return _shape_of_class(content_class=content_class, title=title, description=description, seen=frozenset())
+    """The plain-data shape of a content class, or of any pydantic class nested in one.
+
+    A class that several fields hold is described once and its fields reused (`PathScopedMemo`), so a few classes that
+    each hold several fields of the next one are described level by level rather than once per path to each of them.
+    """
+    return _ShapeWalk().shape_of_class(content_class=content_class, title=title, description=description, seen=frozenset())
 
 
-def _shape_of_class(*, content_class: type[BaseModel], title: str | None, description: str | None, seen: frozenset[type]) -> InputShape:
-    leaf_kind = _content_leaf_kind(content_class)
-    if leaf_kind is not None:
-        return _leaf(leaf_kind, title=title, description=description)
-    if content_class in seen:
-        # A recursive structure: the level that repeats is not described again.
-        return _leaf(InputShapeKind.ANY, title=title, description=description)
-    kind = InputShapeKind.STRUCTURE
-    if issubclass(content_class, ImageContent):
-        kind = InputShapeKind.IMAGE
-    elif issubclass(content_class, (DocumentContent, AudioContent)):
-        # A recording is printed as a file, like a document: a name and an address, never a picture.
-        kind = InputShapeKind.DOCUMENT
-    fields: dict[str, InputShape] = {}
-    for field_name, field_info in content_class.model_fields.items():
-        fields[field_name] = _shape_of_annotation(
-            annotation=field_info.annotation,
-            title=field_info.title,
-            description=field_info.description,
-            seen=seen | {content_class},
+class _StructureBody(NamedTuple):
+    """What a structure's shape holds besides its own title and description, shared by every field of its class."""
+
+    kind: InputShapeKind
+    fields: dict[str, InputShape]
+
+
+class _ShapeWalk:
+    """One description of a class's shape, which describes each nested class once."""
+
+    def __init__(self) -> None:
+        self._memo: PathScopedMemo[type[BaseModel], _StructureBody] = PathScopedMemo()
+
+    def shape_of_class(self, *, content_class: type[BaseModel], title: str | None, description: str | None, seen: frozenset[type]) -> InputShape:
+        leaf_kind = _content_leaf_kind(content_class)
+        if leaf_kind is not None:
+            return _leaf(leaf_kind, title=title, description=description)
+        self._memo.touch(node=content_class)
+        if content_class in seen:
+            # A recursive structure: the level that repeats is not described again.
+            return _leaf(InputShapeKind.ANY, title=title, description=description)
+        body = self._memo.recall_or_compute(
+            key=content_class,
+            path=seen,
+            compute=lambda: self._structure_body(content_class=content_class, seen=seen | {content_class}),
         )
-    return InputShape(kind=kind, title=title, description=description, fields=fields)
+        return InputShape(kind=body.kind, title=title, description=description, fields=body.fields)
 
+    def _structure_body(self, *, content_class: type[BaseModel], seen: frozenset[type]) -> _StructureBody:
+        kind = InputShapeKind.STRUCTURE
+        if issubclass(content_class, ImageContent):
+            kind = InputShapeKind.IMAGE
+        elif issubclass(content_class, (DocumentContent, AudioContent)):
+            # A recording is printed as a file, like a document: a name and an address, never a picture.
+            kind = InputShapeKind.DOCUMENT
+        fields: dict[str, InputShape] = {}
+        for field_name, field_info in content_class.model_fields.items():
+            fields[field_name] = self.shape_of_annotation(
+                annotation=field_info.annotation,
+                title=field_info.title,
+                description=field_info.description,
+                seen=seen,
+            )
+        return _StructureBody(kind=kind, fields=fields)
 
-def _shape_of_annotation(*, annotation: Any, title: str | None, description: str | None, seen: frozenset[type]) -> InputShape:
-    origin = typing.get_origin(annotation)
-    if origin in {Union, types.UnionType}:
-        members = [member for member in typing.get_args(annotation) if member is not _NONE_TYPE]
-        if len(members) == 1:
-            return _shape_of_annotation(annotation=members[0], title=title, description=description, seen=seen)
-        return _leaf(InputShapeKind.ANY, title=title, description=description)
-    if origin is typing.Annotated:
-        return _shape_of_annotation(annotation=typing.get_args(annotation)[0], title=title, description=description, seen=seen)
-    if origin is Literal:
-        return _leaf(_kind_of_values(values=typing.get_args(annotation)), title=title, description=description)
-    if origin in {list, tuple, set, frozenset, Sequence}:
-        item_args = typing.get_args(annotation)
-        item = _shape_of_annotation(annotation=item_args[0], title=None, description=None, seen=seen) if item_args else _leaf(InputShapeKind.ANY)
-        return InputShape(kind=InputShapeKind.LIST, title=title, description=description, item=item)
-    if origin is not None or not isinstance(annotation, type):
-        return _leaf(InputShapeKind.ANY, title=title, description=description)
-    if issubclass(annotation, BaseModel):
-        return _shape_of_class(content_class=annotation, title=title, description=description, seen=seen)
-    scalar_type: type = annotation  # pyright: ignore[reportUnknownVariableType]
-    return _leaf(_scalar_kind(scalar_type), title=title, description=description)
+    def shape_of_annotation(self, *, annotation: Any, title: str | None, description: str | None, seen: frozenset[type]) -> InputShape:
+        origin = typing.get_origin(annotation)
+        if origin in {Union, types.UnionType}:
+            members = [member for member in typing.get_args(annotation) if member is not _NONE_TYPE]
+            if len(members) == 1:
+                return self.shape_of_annotation(annotation=members[0], title=title, description=description, seen=seen)
+            return _leaf(InputShapeKind.ANY, title=title, description=description)
+        if origin is typing.Annotated:
+            return self.shape_of_annotation(annotation=typing.get_args(annotation)[0], title=title, description=description, seen=seen)
+        if origin is Literal:
+            return _leaf(_kind_of_values(values=typing.get_args(annotation)), title=title, description=description)
+        if origin in {list, tuple, set, frozenset, Sequence}:
+            item_args = typing.get_args(annotation)
+            item = (
+                self.shape_of_annotation(annotation=item_args[0], title=None, description=None, seen=seen) if item_args else _leaf(InputShapeKind.ANY)
+            )
+            return InputShape(kind=InputShapeKind.LIST, title=title, description=description, item=item)
+        if origin is not None or not isinstance(annotation, type):
+            return _leaf(InputShapeKind.ANY, title=title, description=description)
+        if issubclass(annotation, BaseModel):
+            return self.shape_of_class(content_class=annotation, title=title, description=description, seen=seen)
+        scalar_type: type = annotation  # pyright: ignore[reportUnknownVariableType]
+        return _leaf(_scalar_kind(scalar_type), title=title, description=description)
 
 
 def _kind_of_values(*, values: Iterable[Any]) -> InputShapeKind:

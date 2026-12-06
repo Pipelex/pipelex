@@ -41,7 +41,7 @@ registry, and bundle-defined classes are only reliably current while their libra
 
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
-from typing import Any, cast, get_origin
+from typing import Any, NamedTuple, cast, get_origin
 
 from annotated_types import Ge, Gt, Le, Lt, MaxLen, MinLen
 from mthds.protocol.input_form import (
@@ -109,6 +109,7 @@ from pipelex.libraries.library_crate_factory import LibraryCrateFactory
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_machinery.pipe_blueprint import InputSlotBlueprint
 from pipelex.system.registries.class_registry_access import get_class_registry
+from pipelex.tools.misc.path_scoped_memo import PathScopedMemo
 
 __all__ = [
     "BooleanField",
@@ -295,12 +296,32 @@ class FormPosition(StrEnum):
     OUTPUT = "output"
 
 
+class _ConceptNodeKey(NamedTuple):
+    """The memo key of a concept's node, which every field typed with that concept shares, its name aside."""
+
+    concept_ref: str
+
+
+class _ClassFieldsKey(NamedTuple):
+    """The memo key of a reflected class's field nodes, which every field typed with that class shares."""
+
+    structure_class: type[BaseModel]
+
+
 class InputFormDeriver:
-    """Derives field descriptors over one qualified crate's concepts (`QualifiedCrateContent.concepts`)."""
+    """Derives field descriptors over one qualified crate's concepts (`QualifiedCrateContent.concepts`).
+
+    A concept, or a reflected class, that several fields reference is derived once per deriver and its node reused
+    (`PathScopedMemo`): the walk's only guard is the path of concepts and classes it is inside, so without the memo a
+    concept reached along several paths would be derived again for each of them, and a few concepts that each reference
+    the next one several times would make the derivation multiply at every level. A reused node is the same node, under
+    the name of the field that reaches it, so the descriptor is exactly the one a derivation without the memo produces.
+    """
 
     def __init__(self, *, concepts: dict[str, ConceptBlueprint | str], position: FormPosition) -> None:
         self._concepts = concepts
         self._position = position
+        self._memo: PathScopedMemo[_ConceptNodeKey | _ClassFieldsKey, InputFormField | list[InputFormField]] = PathScopedMemo()
 
     # ---- Pipe slots -------------------------------------------------------------------------------
 
@@ -355,9 +376,21 @@ class InputFormDeriver:
 
     def _concept_node(self, *, name: str, concept_ref: str, seen: frozenset[str]) -> InputFormField:
         """The descriptor of a concept-typed node (no slot facts); `seen` is the concept-ref path."""
+        self._memo.touch(node=concept_ref)
         if concept_ref in seen:
             return _unknown_node(name=name, concept_ref=concept_ref)
-        seen |= {concept_ref}
+        node = self._memo.recall_or_compute(
+            key=_ConceptNodeKey(concept_ref=concept_ref),
+            path=seen,
+            compute=lambda: self._derive_concept_node(name=name, concept_ref=concept_ref, seen=seen | {concept_ref}),
+        )
+        if isinstance(node, list):
+            msg = f"The memo of the input-form derivation held field nodes where the node of concept '{concept_ref}' belongs"
+            raise TypeError(msg)
+        return node if node.name == name else node.model_copy(update={"name": name})
+
+    def _derive_concept_node(self, *, name: str, concept_ref: str, seen: frozenset[str]) -> InputFormField:
+        """The node `_concept_node` reuses for every field typed with this concept; `seen` already holds `concept_ref`."""
         if NativeConceptCode.is_native_concept_ref_or_code(concept_ref_or_code=concept_ref):
             native_ref = NativeConceptCode.get_validated_native_concept_ref(concept_ref_or_code=concept_ref)
             return self._native_node(name=name, native_code=_native_code_of(native_ref=native_ref), seen=seen)
@@ -567,7 +600,24 @@ class InputFormDeriver:
         with an empty `fields` list: a payload that demands nothing — the class-backed twin of an
         empty authored structure table, not an opaque payload.
         """
-        classes_seen |= {structure_class}
+        key = _ClassFieldsKey(structure_class=structure_class)
+        path: frozenset[Any] = seen | classes_seen
+        fields = self._memo.recall_or_compute(
+            key=key,
+            path=path,
+            compute=lambda: self._derive_reflected_class_fields(
+                structure_class=structure_class, seen=seen, classes_seen=classes_seen | {structure_class}
+            ),
+        )
+        if not isinstance(fields, list):
+            msg = f"The memo of the input-form derivation held a single node where the fields of class '{structure_class.__name__}' belong"
+            raise TypeError(msg)
+        return fields
+
+    def _derive_reflected_class_fields(
+        self, *, structure_class: type[BaseModel], seen: frozenset[str], classes_seen: frozenset[type[BaseModel]]
+    ) -> list[InputFormField]:
+        """The field nodes `_reflected_class_fields` reuses for every field typed with this class."""
         return [
             _with_reflected_constraints(
                 node=self._reflected_field(
@@ -618,6 +668,8 @@ class InputFormDeriver:
         native_code = native_code_for_content_class(annotation=annotation)
         if native_code is not None:
             return self._concept_node(name=name, concept_ref=native_code.concept_ref, seen=seen)
+        if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+            self._memo.touch(node=annotation)
         if isinstance(annotation, type) and issubclass(annotation, BaseModel) and annotation not in classes_seen:
             # A nested model already on the path would recurse forever; the revisit is `unknown`,
             # the same answer the concept walk gives a concept ref it has already seen.

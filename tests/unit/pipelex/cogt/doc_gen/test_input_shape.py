@@ -1,8 +1,8 @@
 import datetime
 from enum import Enum, IntEnum
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import BaseModel, Field, create_model
 
 from pipelex.cogt.doc_gen.input_shape import InputShape, InputShapeKind, shape_of_class, shape_of_input
 from pipelex.core.stuffs.audio_content import AudioContent
@@ -133,3 +133,24 @@ class TestInputShape:
 
     def test_a_composite_is_undeclared(self) -> None:
         assert shape_of_class(CompositeContent).kind == InputShapeKind.ANY
+
+
+def _branching_classes(*, width: int, depth: int) -> type[BaseModel]:
+    """Classes in which each level holds `width` fields of the next level."""
+    leaf_class: type[BaseModel] = create_model("ShapeBranchLeaf", label=(str, ...))
+    level_classes: list[type[BaseModel]] = [leaf_class]
+    for level_index in range(depth):
+        field_definitions: dict[str, Any] = {f"part_{field_index}": (level_classes[-1], ...) for field_index in range(width)}
+        level_classes.append(create_model(f"ShapeBranchLevel{level_index}", **field_definitions))
+    return level_classes[-1]
+
+
+def test_a_class_held_by_several_fields_is_described_once() -> None:
+    shape = shape_of_class(_branching_classes(width=4, depth=12))
+
+    assert shape.kind == InputShapeKind.STRUCTURE
+    assert sorted(shape.fields) == ["part_0", "part_1", "part_2", "part_3"]
+    first_part = shape.fields["part_0"]
+    last_part = shape.fields["part_3"]
+    assert first_part.kind == InputShapeKind.STRUCTURE
+    assert first_part.fields["part_0"] is last_part.fields["part_0"]

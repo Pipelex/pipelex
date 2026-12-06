@@ -13,6 +13,7 @@ from pipelex.errors.problem import PipelexProblem, ProblemView, make_problem, pr
 from pipelex.errors.security_event import emit_security_event_for_run
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
 from pipelex.interpreter_hub import get_concept_library, get_own_pipes
+from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment, DeliveryStatus
 from pipelex.pipe_run.delivery_executor import DeliveryExecutor, run_problem_of
 from pipelex.pipe_run.exceptions import DeliveryError
@@ -348,7 +349,7 @@ class PipeRun(PipeRunProtocol):
                 reports_incomplete_graph=self._reports_to_error_trackers(pipe_job=pipe_job),
             )
             if trace_context.describe_pipe_io and pipe_output.graph_spec is not None:
-                self._build_pipe_io_artifacts_on_output(pipe_output=pipe_output, pipeline_run_id=pipeline_run_id)
+                await self._build_pipe_io_artifacts_on_output(pipe_output=pipe_output, pipeline_run_id=pipeline_run_id)
 
         if usage_tally is not None:
             outcome: UsageStatsOutcome
@@ -465,7 +466,7 @@ class PipeRun(PipeRunProtocol):
             log.warning("The usage statistics of a run failed unexpectedly", fields=_secondary_failure_fields(exc=unexpected_error))
 
     @classmethod
-    def _build_pipe_io_artifacts_on_output(cls, *, pipe_output: PipeOutput, pipeline_run_id: str) -> None:
+    async def _build_pipe_io_artifacts_on_output(cls, *, pipe_output: PipeOutput, pipeline_run_id: str) -> None:
         """Describe the graph's data: build the three I/O artifacts over the run library's own pipes and set them on the output.
 
         Runs inside the run's library window — `PipelineRunner.execute` tears the run library down
@@ -478,10 +479,12 @@ class PipeRun(PipeRunProtocol):
         escaped here would replace the run's own outcome and skip the delivery of a run that
         completed. Whatever the builders raise — a contract that will not render, a crate that
         will not normalize, a protocol model that will not validate, or a bug of their own — is
-        reported on `pipe_io_artifacts_error` and the run keeps its result.
+        reported on `pipe_io_artifacts_error` and the run keeps its result. Deriving them walks every own pipe's concepts,
+        blocking work a large method makes long, so it runs in a worker thread of the method-load pool, in a copy of the
+        run's context, where the run library is current too.
         """
         try:
-            pipe_output.pipe_io_artifacts = build_pipe_io_artifacts(get_own_pipes())
+            pipe_output.pipe_io_artifacts = await run_method_load(build_pipe_io_artifacts, get_own_pipes())
         except Exception as build_error:  # ruff: ignore[blind-except]
             log.warning("The I/O artifacts of a run could not be built", fields=error_fields(exc=build_error))
             pipe_output.pipe_io_artifacts_error = f"Failed to build the I/O artifacts for pipeline_run_id={pipeline_run_id}: {build_error}"

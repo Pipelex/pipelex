@@ -66,6 +66,7 @@ class PipelexErrorCode(StrEnum):
     DEPLOYMENT_PYTHON_STRUCTURES_REFUSED = "pipelex.deployment.python_structures_refused"
     DEPLOYMENT_DECLARED_COUNT_OVER_LIMIT = "pipelex.deployment.declared_count_over_limit"
     DEPLOYMENT_DRY_RUN_MOCK_BUDGET_EXCEEDED = "pipelex.deployment.dry_run_mock_budget_exceeded"
+    DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED = "pipelex.deployment.file_input_walk_budget_exceeded"
     DEPLOYMENT_TOKEN_CLAIMS_INVALID = "pipelex.deployment.token_claims_invalid"
     DOCGEN_ENGINE_UNAVAILABLE = "pipelex.docgen.engine_unavailable"
     DOCGEN_TEMPLATE_INVALID = "pipelex.docgen.template_invalid"
@@ -857,6 +858,23 @@ class DeploymentDryRunMockBudgetExceededParams(PipelexErrorParams):
     budget: int
 
 
+class DeploymentFileInputWalkBudgetExceededParams(PipelexErrorParams):
+    """The parameters of `pipelex.deployment.file_input_walk_budget_exceeded`.
+
+    Finding which steps read the run's file inputs would visit more pipes than this runtime allows.
+
+    Attributes:
+        pipe_ref: The pipe the run starts from.
+        budget: The most pipes this runtime visits for one run when it finds which steps read the run's file
+            inputs.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED
+
+    pipe_ref: str
+    budget: int
+
+
 class DeploymentTokenClaimsInvalidParams(PipelexErrorParams):
     """The parameters of `pipelex.deployment.token_claims_invalid`.
 
@@ -1191,6 +1209,7 @@ PIPELEX_ERROR_PARAMS: dict[PipelexErrorCode, type[PipelexErrorParams]] = {
     PipelexErrorCode.DEPLOYMENT_PYTHON_STRUCTURES_REFUSED: DeploymentPythonStructuresRefusedParams,
     PipelexErrorCode.DEPLOYMENT_DECLARED_COUNT_OVER_LIMIT: DeploymentDeclaredCountOverLimitParams,
     PipelexErrorCode.DEPLOYMENT_DRY_RUN_MOCK_BUDGET_EXCEEDED: DeploymentDryRunMockBudgetExceededParams,
+    PipelexErrorCode.DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED: DeploymentFileInputWalkBudgetExceededParams,
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: DeploymentTokenClaimsInvalidParams,
     PipelexErrorCode.DOCGEN_ENGINE_UNAVAILABLE: DocgenEngineUnavailableParams,
     PipelexErrorCode.DOCGEN_TEMPLATE_INVALID: DocgenTemplateInvalidParams,
@@ -1823,6 +1842,26 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         ),
         other_step="contact_owner",
         other_step_detail="Ask the method's owner to declare fewer items across the method, so that a dry run builds at most {budget} mock items.",
+    ),
+    PipelexErrorCode.DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED: PipelexErrorEntry(
+        title="Finding which steps read the run's file inputs would visit more pipes than this runtime allows",
+        domain="method",
+        retry="no",
+        status=422,
+        detail=(
+            "Finding which steps of {pipe_ref} read the run's file inputs would visit more than {budget} pipes, the most this runtime visits for "
+            "one run."
+        ),
+        actor_step="change_method",
+        actor_step_detail=(
+            "Call fewer steps from more than one place with different inputs, so that finding the steps reading the run's files visits at most "
+            "{budget} pipes, then run it again."
+        ),
+        other_step="contact_owner",
+        other_step_detail=(
+            "Ask the method's owner to simplify how its steps call one another, so that finding the steps reading the run's files visits at most "
+            "{budget} pipes."
+        ),
     ),
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: PipelexErrorEntry(
         title="The token's claims cannot be used",
