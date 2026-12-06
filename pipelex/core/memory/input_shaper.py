@@ -29,6 +29,7 @@ from mthds.protocol.pipeline_inputs import PipelineInputs, StuffContentOrData
 from pydantic import ValidationError
 
 from pipelex.base_exceptions import PipelexUnexpectedError
+from pipelex.config import get_config
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
 from pipelex.core.concepts.concept_representation_generator import ConceptRepresentationFormat
@@ -1168,8 +1169,17 @@ class InputShaper:
 
     @classmethod
     def _render_expected_shape(cls, *, concept_provider: ConceptProviderAbstract, stuff_spec: StuffSpec) -> str:
-        """Render the expected input shape from the signature, reused verbatim in D4 error hints."""
-        rendered = stuff_spec.render_stuff_spec(concept_provider=concept_provider, output_format=ConceptRepresentationFormat.JSON)
+        """Render the expected input shape from the signature, reused verbatim in D4 error hints.
+
+        The example is bounded by `[interpreter.method_limits] max_expected_shape_fields`: past it, a nested concept is
+        named, `ClassName(...)`, rather than expanded, so a concept whose nested fields multiply at every level does not
+        make a refusal render an example of every combination.
+        """
+        rendered = stuff_spec.render_stuff_spec(
+            concept_provider=concept_provider,
+            output_format=ConceptRepresentationFormat.JSON,
+            max_fields=get_config().interpreter.method_limits.max_expected_shape_fields,
+        )
         return json.dumps(rendered, ensure_ascii=False)
 
     @classmethod

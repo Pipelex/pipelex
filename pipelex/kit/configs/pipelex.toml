@@ -324,6 +324,11 @@ max_method_load_pattern_search_seconds = 5.0
 # The most seconds the pattern searches in one run's input values take together, while they are shaped and again at the
 # entry pipe's input gate.
 max_run_input_pattern_search_seconds = 5.0
+# How many fields the example of an input's expected shape renders before it stops expanding nested concepts, which a
+# refused input's message quotes; past it, a nested concept is named rather than expanded.
+max_expected_shape_fields = 1000
+# The most pipes run setup visits to find which steps read a run's file inputs; a method past it is refused.
+max_file_input_walk_visits = 10000
 
 ####################################################################################################
 # Builder Config

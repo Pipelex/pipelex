@@ -45,7 +45,9 @@ class StuffSpec(BaseModel):
             presence=self.presence,
         )
 
-    def render_stuff_spec(self, *, concept_provider: ConceptProviderAbstract, output_format: ConceptRepresentationFormat) -> dict[str, Any]:
+    def render_stuff_spec(
+        self, *, concept_provider: ConceptProviderAbstract, output_format: ConceptRepresentationFormat, max_fields: int | None = None
+    ) -> dict[str, Any]:
         """Render a representation of this stuff spec.
 
         Args:
@@ -53,6 +55,8 @@ class StuffSpec(BaseModel):
                 states which library it means instead of every renderer reaching for one. Unused
                 on the structureless arm below, which resolves nothing.
             output_format: The format to generate (JSON, PYTHON, or SCHEMA)
+            max_fields: For the JSON and PYTHON formats, the most fields the example renders before a nested class is
+                named rather than expanded; `None` expands every nested class.
 
         Returns:
             Dictionary with concept and content structure,
@@ -70,5 +74,6 @@ class StuffSpec(BaseModel):
             structure_class=concept_provider.get_structure_class(concept=self.concept),
             output_format=output_format,
             multiplicity=self.multiplicity,
+            max_fields=max_fields,
         )
         return json_value
