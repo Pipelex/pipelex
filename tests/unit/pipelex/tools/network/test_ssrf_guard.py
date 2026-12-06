@@ -1,4 +1,6 @@
+import asyncio
 import socket
+import threading
 import time
 from typing import cast
 
@@ -8,6 +10,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from pipelex.errors.security_target import SecurityTargetClass
+from pipelex.tools.network import ssrf_guard as ssrf_guard_module
 from pipelex.tools.network.exceptions import SsrfBlockedError
 from pipelex.tools.network.ssrf_guard import SsrfGuardedBackend, SsrfGuardedTransport, resolve_to_allowed_ips
 
@@ -95,6 +98,87 @@ class TestSsrfGuard:
         mocker.patch("socket.getaddrinfo", side_effect=slow)
         with pytest.raises(httpcore.ConnectTimeout):
             await resolve_to_allowed_ips("slow.example", port=80, timeout=0.01)
+
+    async def test_a_resolution_without_a_connect_timeout_still_ends(self, mocker: MockerFixture) -> None:
+        """The configured resolution deadline bounds a resolution whose request set no connect timeout."""
+
+        def slow(*_args: object, **_kwargs: object) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+            time.sleep(0.2)
+            return _addrinfo("93.184.216.34", 80)
+
+        mocker.patch("socket.getaddrinfo", side_effect=slow)
+        mocker.patch.object(ssrf_guard_module, "name_resolution_timeout_seconds", return_value=0.01)
+        with pytest.raises(httpcore.ConnectTimeout):
+            await resolve_to_allowed_ips("slow.example", port=80, timeout=None)
+
+    async def test_names_are_resolved_off_the_default_executor(self, mocker: MockerFixture) -> None:
+        """A resolution runs on the resolver's own threads, so a slow one never holds a default-executor thread."""
+        resolving_threads: list[str] = []
+
+        def fake(*_args: object, **_kwargs: object) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+            resolving_threads.append(threading.current_thread().name)
+            return _addrinfo("93.184.216.34", 80)
+
+        mocker.patch("socket.getaddrinfo", side_effect=fake)
+        await resolve_to_allowed_ips("public.example", port=80, timeout=1.0)
+
+        (thread_name,) = resolving_threads
+        assert thread_name.startswith("pipelex-name-resolution")
+
+    async def test_slow_resolutions_leave_the_default_executor_free(self, mocker: MockerFixture) -> None:
+        """While every resolver thread waits on a stalled name, work on the default executor still runs at once."""
+        release_resolutions = threading.Event()
+
+        def stalled(*_args: object, **_kwargs: object) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+            release_resolutions.wait(timeout=5.0)
+            return _addrinfo("93.184.216.34", 80)
+
+        mocker.patch("socket.getaddrinfo", side_effect=stalled)
+        mocker.patch.object(ssrf_guard_module, "name_resolution_threads", return_value=2)
+        mocker.patch.object(ssrf_guard_module, "_resolver_pool", None)
+        mocker.patch.object(ssrf_guard_module, "_resolver_pool_threads", 0)
+        loop = asyncio.get_running_loop()
+        try:
+            resolutions = [
+                asyncio.ensure_future(resolve_to_allowed_ips(f"stalled-{index_name}.example", port=80, timeout=0.05)) for index_name in range(4)
+            ]
+            default_executor_answer = await asyncio.wait_for(loop.run_in_executor(None, lambda: "free"), timeout=1.0)
+            for resolution in resolutions:
+                with pytest.raises(httpcore.ConnectTimeout):
+                    await resolution
+        finally:
+            release_resolutions.set()
+        assert default_executor_answer == "free"
+
+    async def test_the_resolver_pool_follows_the_configured_thread_count(self, mocker: MockerFixture) -> None:
+        """A pool made before the configuration was loaded, or under another one, is made again with the configured count."""
+        mocker.patch.object(ssrf_guard_module, "_resolver_pool", None)
+        mocker.patch.object(ssrf_guard_module, "_resolver_pool_threads", 0)
+        threads_mock = mocker.patch.object(ssrf_guard_module, "name_resolution_threads", return_value=3)
+        first_pool = ssrf_guard_module.name_resolver_pool()
+        assert ssrf_guard_module.name_resolver_pool() is first_pool
+
+        threads_mock.return_value = 5
+        second_pool = ssrf_guard_module.name_resolver_pool()
+
+        assert second_pool is not first_pool
+        assert second_pool._max_workers == 5  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+        second_pool.shutdown(wait=False)
+
+    async def test_a_forked_child_makes_its_own_resolver_pool(self, mocker: MockerFixture) -> None:
+        """A forked child, which has none of its parent's threads, drops the parent's pool and makes its own."""
+        mocker.patch.object(ssrf_guard_module, "_resolver_pool", None)
+        mocker.patch.object(ssrf_guard_module, "_resolver_pool_threads", 0)
+        mocker.patch.object(ssrf_guard_module, "_resolver_pool_lock", threading.Lock())
+        mocker.patch.object(ssrf_guard_module, "name_resolution_threads", return_value=2)
+        parent_pool = ssrf_guard_module.name_resolver_pool()
+
+        ssrf_guard_module.forget_parent_resolver_pool()
+        child_pool = ssrf_guard_module.name_resolver_pool()
+
+        assert child_pool is not parent_pool
+        parent_pool.shutdown(wait=False)
+        child_pool.shutdown(wait=False)
 
     async def test_connect_falls_back_across_vetted_ips(self, mocker: MockerFixture) -> None:
         # First vetted IP is unreachable; the guard must fall back to the next vetted IP.

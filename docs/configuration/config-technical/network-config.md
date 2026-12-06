@@ -14,6 +14,9 @@ A method's values can carry `http://` and `https://` URLs: an image input, a PDF
 [runtime.network]
 is_fetch_ssrf_guard_enabled = true
 max_fetch_bytes = 100_000_000
+max_run_url_text_bytes = 500_000_000
+name_resolution_threads = 32
+name_resolution_timeout_seconds = 10.0
 ```
 
 The values above are the defaults.
@@ -69,7 +72,26 @@ max_fetch_bytes = 500_000_000
 
 Every download holds its whole body in memory, and most are then encoded once more to be sent to a model, so leave the process room for several downloads of that size at once.
 
+## How much text a run loads from URLs
+
+A `Text`, `Markdown`, `Html` or `JSON` value can be given as a URL, read when a step first reads it and then kept for the rest of the run. Each such text is read under `max_fetch_bytes`, and all the texts one run loads are held together to `max_run_url_text_bytes`, 500 MB by default, so that a list naming many URLs, or one URL many times, cannot make a single run hold more text than the deployment allows. It must be at least 1.
+
+Each URL is read once for the run: the run keeps the text it read and shares it with every value, step and batch branch that names the URL, so a list naming one URL five times, or a hundred batch branches reading one large text, read it once and count it once. The texts the run keeps are the ones the total counts, so they never pass it, and they are dropped when the run ends. The run's pipes, the branches of its batches running at once and its delivery share the one total. A read reserves what it may load before it starts, the smaller of `max_fetch_bytes` and what the run has left, and settles to what it loaded, so reads running at the same time never hold more than the total between them; a read that would get less once those in flight settle waits for them rather than reading under a smaller limit. A read nobody waits for any more, its run cancelled, is cancelled too. A text that would pass it fails the step with `input.too_large`, naming the input, whose `limit` is `max_run_url_text_bytes` and whose `size` is at least what the run would hold with it, in bytes; its advice names this setting. The total is kept in the process that runs the step, so where a run's steps run as activities on separate workers, each step's loads have a total of their own.
+
+Raise it on a self-hosted deployment whose methods read many large texts by URL, leaving the process room for several runs that size at once:
+
+```toml
+[runtime.network]
+max_run_url_text_bytes = 2_000_000_000
+```
+
+## How host names are resolved
+
+Every outbound connection to a URL the runtime did not choose, a download of a value's URL as well as a webhook delivery, resolves its host name on a thread pool of its own, `name_resolution_threads` threads, rather than on the threads the process shares for storage reads and other work done off its event loop. The operating system's resolver cannot be interrupted once it starts, so a name whose name servers are slow to answer holds its thread until the resolver gives up; on its own pool, it holds one of these threads and nothing else waits on it. The pool takes the thread count of the configuration loaded when it resolves, so a process that resolved a name before loading its configuration, or that loads another, resizes it then, and a process forked from one that had resolved names makes its own.
+
+Each resolution is given at most `name_resolution_timeout_seconds`, a wait for a free resolver thread included, or less when the request's own connect timeout is shorter. A resolution that runs out of time fails the request as a connection timeout, and one still waiting for a thread is dropped without taking one. Raise the thread count on a deployment that makes many outbound requests at once.
+
 ## What the switch does not cover
 
-- **Webhook delivery** is always guarded, whatever this switch says: a run's callback URL on a private address is refused.
+- **Webhook delivery** is always guarded, whatever this switch says: a run's callback URL on a private address is refused. A webhook's answer is judged by its status alone, and its body is never read.
 - **Local paths and storage keys** (`pipelex-storage://`) are not network fetches; what a run may read from them is governed by the run's read scope, described in [Distributed content generation](../../under-the-hood/distributed-content-generation.md#what-a-leaf-may-read-the-read-scope).

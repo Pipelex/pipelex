@@ -26,6 +26,7 @@ from pipelex.pipe_run.caller_webhook_delivery import (
 )
 from pipelex.pipe_run.delivery_assignment import CallerWebhookTarget, DeliveryStatus
 from pipelex.tools.network.exceptions import SsrfBlockedError
+from tests.helpers.watched_reply import WatchedReplyBody, compressed_reply, twice_gzipped
 
 _SECRET_KEY = bytes(range(32))
 _SECRET = "whsec_" + base64.b64encode(_SECRET_KEY).decode("ascii")
@@ -310,6 +311,28 @@ class TestCallerWebhookDelivery:
         # The receivers are named by their host alone: a URL's query may carry a credential.
         assert "s3cr3t" not in caplog.text
         assert "s3cr3t" not in json.dumps([vars(record) for record in caplog.records], default=str)
+
+    async def test_only_the_receivers_status_is_read(self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The receiver's reply body is closed unread, compressed or not, and the delivery records the status alone."""
+        monkeypatch.setenv(CALLER_WEBHOOK_SECRET_ENV, _SECRET)
+        reply_bodies: list[WatchedReplyBody] = []
+
+        def compressed_receiver(_request: httpx.Request) -> httpx.Response:
+            reply_body = WatchedReplyBody(raw=twice_gzipped(data=b"a" * 4096))
+            reply_bodies.append(reply_body)
+            return compressed_reply(status_code=200 if len(reply_bodies) == 1 else 500, body=reply_body)
+
+        calls = _route_calls(mocker, handler=compressed_receiver)
+        _no_waits(mocker)
+
+        (delivered,) = await _deliver(urls=[_UP_URL])
+        (refused,) = await _deliver(urls=[_DOWN_URL])
+
+        assert delivered.is_delivered
+        assert refused.receiver_status == 500
+        assert all(call.headers["accept-encoding"] == "identity" for call in calls)
+        assert [reply_body.was_read for reply_body in reply_bodies] == [False] * len(calls)
+        assert all(reply_body.was_closed for reply_body in reply_bodies)
 
     async def test_a_redirect_fails_the_attempt_and_is_never_followed(self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch) -> None:
         """A `3xx` is a failed attempt: the signed event never goes on to the place a receiver points at."""

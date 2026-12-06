@@ -29,6 +29,7 @@ from pipelex.system.usage_stats.usage_stats_contract import UsageStatsOutcome
 from pipelex.system.usage_stats.usage_stats_runs import RunInferenceTally, tallying_inference_calls
 from pipelex.tools.log.error_fields import ERROR_CODE_FIELD, ERROR_TYPE_FIELD, error_fields
 from pipelex.tools.network.exceptions import SsrfBlockedError
+from pipelex.tools.uri.url_text_budget import scoped_run_url_text_budget
 
 if TYPE_CHECKING:
     from pipelex.core.pipes.pipe_output import PipeOutput
@@ -97,7 +98,9 @@ class PipeRun(PipeRunProtocol):
     ) -> PipeOutput:
         # The run's identifiers ride the payload; here is where a direct-mode run binds them onto every
         # record it emits, the delivery's included. The binding is released when the run returns.
-        with pipe_job.job_metadata.log_context():
+        # The run's URL text counts on one tally from its first step to its delivery, which reads the run's output in this
+        # process: the router's own scope joins it (`pipelex.tools.uri.url_text_budget`).
+        with pipe_job.job_metadata.log_context(), scoped_run_url_text_budget():
             try:
                 return await self._run_bound(pipe_job=pipe_job, delivery_assignment=delivery_assignment)
             except PipelexError as exc:
