@@ -2,10 +2,6 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- **The PDF engine reads and parses each part of a document once**: the built-in PDF engine reads an image once however many times the document prints it, the print stage reads the images of a laid-out document before the engine takes its print thread, so a slow image no longer holds a thread other prints wait for, and the engine parses each Markdown text once for both of its build passes, before it takes its build lock, charged to a conversion budget as the other engines' Markdown conversion is.
-
 ### Changed
 
 - **`mthds` and `pipelex-sdk` versions (Breaking)**: the pins move to `mthds==0.30.1`, whose method tree matches a `.gitignore` or `[package] exclude` pattern holding `**/` with less work, every pattern still matching exactly as git matches it, and `pipelex-sdk==0.80.0`, the release built on it. Everyone downstream inherits those exact versions, so a project that also pins `mthds` or `pipelex-sdk` itself moves with them.
@@ -15,6 +11,7 @@
 
 ### Fixed
 
+- **The PDF engine reads and parses each part of a document once**: the built-in PDF engine reads an image once however many times the document prints it, the print stage reads the images of a laid-out document before the engine takes its print thread, so a slow image no longer holds a thread other prints wait for, and the engine parses each Markdown text once for both of its build passes, before it takes its build lock, charged to a conversion budget as the other engines' Markdown conversion is.
 - **The API server holds a fetched package's Python to the rule a request's Python follows**: where PipeFunc runs in the server's own process, a package a method calls by address that the server fetched on a miss, or for an earlier request, and that holds any `.py` file, is now refused when the method loads, before any of its bundles is read, with the `501` `pipelex.deployment.custom_code_requires_sandbox` whose `origin` is `package`, as a method sending Python is; a sandbox-hosted server, the command line and a program embedding Pipelex load such a package as before.
 
 ## [v0.126.1] - 2026-12-04
