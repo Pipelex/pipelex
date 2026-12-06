@@ -52,6 +52,24 @@ MAX_REQUEST_BODY_MIB = get_positive_int_env(env_var="MAX_REQUEST_BODY_MIB", defa
 MAX_REQUEST_BODY_BYTES = MAX_REQUEST_BODY_MIB * 1024 * 1024
 
 MAX_MTHDS_FILE_BYTES = get_positive_int_env(env_var="MAX_MTHDS_FILE_KIB", default=DEFAULT_MAX_MTHDS_FILE_KIB) * 1024
+
+# The body of `POST /lint` and `POST /format`, which carry one .mthds file. JSON writes one byte of a string as at most six,
+# a control character escaped as `\u0000`, so the body of a file at `MAX_MTHDS_FILE_BYTES` stays within six times that,
+# and the margin holds the envelope beside it: `source`, `options` and the keys. Derived from the file limit, so raising
+# `MAX_MTHDS_FILE_KIB` raises it too.
+MTHDS_TOOL_BODY_ESCAPE_FACTOR = 6
+MTHDS_TOOL_BODY_MARGIN_BYTES = 64 * 1024
+MAX_MTHDS_TOOL_BODY_BYTES = MTHDS_TOOL_BODY_ESCAPE_FACTOR * MAX_MTHDS_FILE_BYTES + MTHDS_TOOL_BODY_MARGIN_BYTES
+# The file `POST /format` answers with. Formatting a file indents its nested values, so the answer can be larger than the
+# file it formats, and this bounds it. Its default is a multiple of the file limit, far past what formatting a real file
+# adds, and follows `MAX_MTHDS_FILE_KIB` unless it is set itself.
+DEFAULT_FORMATTED_MTHDS_FILE_FACTOR = 8
+MAX_FORMATTED_MTHDS_BYTES = (
+    get_positive_int_env(env_var="MAX_FORMATTED_MTHDS_KIB", default=DEFAULT_FORMATTED_MTHDS_FILE_FACTOR * MAX_MTHDS_FILE_BYTES // 1024) * 1024
+)
+# The longest `indent_string` option `POST /format` takes, in characters: a tab, or the spaces of one indentation level.
+# A fixed bound, not env-tunable: the formatter writes the string once per nesting level on every line it indents.
+MAX_FORMAT_INDENT_CHARS = 16
 MAX_MTHDS_FILES_PER_REQUEST = get_positive_int_env(env_var="MAX_MTHDS_FILES_PER_REQUEST", default=DEFAULT_MAX_MTHDS_FILES_PER_REQUEST)
 MAX_PIPE_CODE_LEN = get_positive_int_env(env_var="MAX_PIPE_CODE_LEN", default=DEFAULT_MAX_PIPE_CODE_LEN)
 

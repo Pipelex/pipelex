@@ -507,22 +507,22 @@ class PipelexMTHDSProtocol(MTHDSProtocol["PipeOutput"]):
         finally:
             # Close the tracer if it was opened (cleanup only — the PipeRun is responsible for capturing
             # the graph spec on pipe_output). The tracer is opened whenever graph OR cost reporting is on
-            # (costs-only mode opens it with event_log=None), so the close gate must match that condition.
-            if (execution_config.is_generate_graph or execution_config.is_generate_usage) and resolved_pipeline_run_id is not None:
+            # (costs-only mode opens it with event_log=None), which is when the job carries a trace context.
+            # The tracer and the usage-event registration are keyed by the execution key the setup minted, which the
+            # trace context carries as its lookup key, never by the run id.
+            run_trace_context = pipe_job.job_metadata.trace_context if pipe_job is not None else None
+            if run_trace_context is not None:
                 tracer_manager = GraphTracerManager.get_instance()
                 if tracer_manager is not None:
-                    tracer_manager.close_tracer(resolved_pipeline_run_id)
+                    tracer_manager.close_tracer(run_trace_context.lookup_key)
 
-            # Clear event log state from the report delegate (direct execution path)
-            if resolved_pipeline_run_id is not None:
-                get_report_delegate().clear_event_log(context_key=resolved_pipeline_run_id)
+                # Clear event log state from the report delegate (direct execution path)
+                get_report_delegate().clear_event_log(context_key=run_trace_context.lookup_key)
 
             # Free the per-run registry entry so a later run can resubmit the same explicit
             # pipeline_run_id (serial resubmission is a supported scenario; only genuinely
-            # concurrent same-id runs should collide in add_new_pipeline). Must come after
-            # close_tracer: while the entry is registered, the collision raise shields the live
-            # direct-mode tracer (keyed by the caller-suppliable pipeline_run_id) from
-            # open_tracer's stale-key pop-and-replace healing. The pop is tolerant — when
+            # concurrent same-id runs should collide in add_new_pipeline). It comes after
+            # close_tracer, so the id is freed only once nothing of this execution is left open. The pop is tolerant — when
             # pipeline_run_setup failed it already removed its own registration (and
             # the resolved id is None here anyway, so a refused collision never frees the live run's entry).
             if resolved_pipeline_run_id is not None:

@@ -64,7 +64,8 @@ An empty `diagnostics` array means the file is clean.
 
 - `content` (string, required): one `.mthds` file's contents
 - `options` (object | null, optional): formatter options passed through to
-  `pipelex-tools-py`, such as `column_width`
+  `pipelex-tools-py`, such as `column_width`. `indent_string` holds at most 16
+  spaces or tabs; any other value is a `422` `request.invalid` naming `options`
 
 ```json
 {
@@ -77,7 +78,9 @@ An empty `diagnostics` array means the file is clean.
 
 Syntax errors return HTTP 200 with the original content unchanged and diagnostics
 describing the blocking issue. Malformed formatter options, such as a non-numeric
-`column_width`, are caller input errors and return RFC 9457 422 responses.
+`column_width`, are caller input errors and return RFC 9457 422 responses. A
+formatted file larger than `MAX_FORMATTED_MTHDS_KIB` (eight times the file limit
+by default, see [Configuration](configuration.md)) is a `413` `request.too_large`.
 
 ```json
 {
@@ -88,3 +91,7 @@ describing the blocking issue. Malformed formatter options, such as a non-numeri
 ```
 
 `changed` is `true` when `formatted` differs from `content`.
+
+## Limits
+
+Both routes read one `.mthds` file of at most `MAX_MTHDS_FILE_KIB` (1 MiB by default), and their request body is bounded to fit one: six times that limit plus 64 KiB, room for a file at the limit written with every byte escaped. A larger body is a `413` `request.too_large`, answered before the body is parsed. Content that nests its arrays, inline tables or key segments more than 128 levels deep is answered like any other syntax error: a `200` with a `syntax` diagnostic saying the nesting is too deep, and, on `/format`, the content unchanged. See [Configuration](configuration.md) for the variables.

@@ -86,7 +86,7 @@ When executing pipelines programmatically, Pipelex can load pipe **libraries** -
 
 When using `PipelexMTHDSProtocol`, you can control library behavior with these parameters:
 
-- **`library_id`**: A unique identifier for the library instance. If not specified, it defaults to the `pipeline_run_id` (a unique ID generated for each pipeline execution).
+- **`library_id`**: A unique identifier for the library instance. If not specified, the runtime mints one for each execution, distinct from the `pipeline_run_id`, so that a run submitted again under the same `pipeline_run_id` gets a library of its own.
 
 - **`library_dirs`**: A list of directory paths to load pipe definitions from. **These directories must contain both your `.mthds` files AND any Python files defining `StructuredContent` classes** (e.g., `*_struct.py` files). If not specified, Pipelex falls back to the default library directories passed to `Pipelex.make(library_dirs=...)`, then to the `PIPELEXPATH` environment variable; if none of these are set, no library directories are loaded.
 

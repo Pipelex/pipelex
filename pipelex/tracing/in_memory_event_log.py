@@ -44,7 +44,7 @@ class InMemoryEventLog(EventLogProtocol):
         self._events.append(event)
 
     @override
-    def read_events(self, pipeline_run_id: str) -> list[TraceEvent]:
+    def read_events(self, pipeline_run_id: str, *, writer_id: str | None = None) -> list[TraceEvent]:
         """Return events for a pipeline run, deduplicated and sorted.
 
         Deduplicates by `TraceEvent.store_key` (chain, writer_id, type,
@@ -53,7 +53,9 @@ class InMemoryEventLog(EventLogProtocol):
         same attempt's partition do not get reordered by writer-id
         lexicographic sort.
         """
-        return deduplicate_and_order_events(events=[evt for evt in self._events if evt.pipeline_run_id == pipeline_run_id])
+        return deduplicate_and_order_events(
+            events=[evt for evt in self._events if evt.pipeline_run_id == pipeline_run_id and (writer_id is None or evt.writer_id == writer_id)]
+        )
 
     @override
     def close(self) -> None:
