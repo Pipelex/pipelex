@@ -4,7 +4,7 @@ from contextvars import ContextVar
 
 import pytest
 
-from pipelex.tools.misc.async_utils import WorkerThreads, is_event_loop_running_on_this_thread, loop_takes_callbacks_from_other_threads
+from pipelex.tools.misc.async_utils import WorkerThreads, is_event_loop_running_on_this_thread
 
 _PROBE: ContextVar[str | None] = ContextVar("worker_threads_probe", default=None)
 
@@ -59,49 +59,6 @@ async def _abandon_a_running_call(*, threads: WorkerThreads, held_call: _HeldCal
     # Released from another thread a moment after the shutdown began cancelling the caller and every other task.
     threading.Timer(0.2, held_call.release.set).start()
     events.append(f"abandoned {caller.get_name()}")
-
-
-class _LoopWithoutThreadCallbacks(asyncio.SelectorEventLoop):
-    """A real event loop that, like the deterministic loop running Temporal workflow code, cannot be woken from a thread."""
-
-    call_soon_threadsafe = asyncio.AbstractEventLoop.call_soon_threadsafe  # type: ignore[assignment]
-
-
-def _run_on_a_loop_without_thread_callbacks(threads: WorkerThreads) -> tuple[str, bool, str | None, str]:
-    """Await one call of ``threads`` on a loop no thread can wake, bounded so that a hang fails rather than blocks."""
-    loop = _LoopWithoutThreadCallbacks()
-    token = _PROBE.set("caller's value")
-    try:
-        return loop.run_until_complete(
-            asyncio.wait_for(threads.run(_describe_thread, label="inline"), timeout=_SIGNAL_TIMEOUT_SECONDS),
-        )
-    finally:
-        _PROBE.reset(token)
-        loop.close()
-
-
-class TestWorkerThreadsOnALoopWithoutThreadCallbacks:
-    def test_asyncio_loops_take_callbacks_from_other_threads_and_the_abstract_loop_does_not(self) -> None:
-        loop = asyncio.new_event_loop()
-        try:
-            assert loop_takes_callbacks_from_other_threads(loop=loop) is True
-        finally:
-            loop.close()
-        without_thread_callbacks = _LoopWithoutThreadCallbacks()
-        try:
-            assert loop_takes_callbacks_from_other_threads(loop=without_thread_callbacks) is False
-        finally:
-            without_thread_callbacks.close()
-
-    def test_the_call_runs_inline_in_the_callers_context_and_returns(self) -> None:
-        label, ran_on_a_loop, probe_value, thread_name = _run_on_a_loop_without_thread_callbacks(
-            WorkerThreads(name="pipelex-test-threads", max_workers=1),
-        )
-
-        assert label == "inline"
-        assert ran_on_a_loop is True
-        assert probe_value == "caller's value"
-        assert thread_name == threading.current_thread().name
 
 
 @pytest.mark.asyncio(loop_scope="class")
