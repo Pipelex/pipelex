@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:606488b99b8af6a3e7d5fa271b05e6cb6c06e3012af11e6b7f672a11d80615a2"
+digest = "sha256:5cb7b8ea99e755d5203a49d47aacbd46fb70b9152c9d57bc74fae3b38480f223"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-06T12:36:24Z"
-rationale = "real-catch: merging dev brings max_dry_run_mock_text_characters, max_expected_shape_fields and max_file_input_walk_visits into [interpreter.method_limits] beside this branch's max_nested_image_paths; all four are documented in the library configuration page and listed in each pipelex.toml, the keys are additive and the goldens were regenerated after the merge"
+reviewed_at = "2026-12-06T12:54:46Z"
+rationale = "clean-pass: merge of dev into this branch; this branch's three [runtime.network] keys stay documented in network-config.md and the merge changes neither them nor the docs"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "real-catch: merging dev brings max_dry_run_mock_text_characters, ma
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:22b3824ce1032541dccc74878141150e2c2ebbab"
+"pipelex/pipelex.toml" = "blob:9b866909839fdc083255ef5e1f592795d5dd40ba"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"
@@ -24,6 +24,6 @@ rationale = "real-catch: merging dev brings max_dry_run_mock_text_characters, ma
 "pipelex/tools/document_conversion/document_conversion_config.py" = "blob:e60253aa7073529674eb3ec3b9561b7b87d565cc"
 "pipelex/tools/log/log_config.py" = "blob:0a893b9e62737b7954a924eaed577ba5c8ef9eaf"
 "pipelex/tools/log/log_levels.py" = "blob:12b94e4d4793a70156ac547ee20c9d483910ecae"
-"pipelex/tools/network/network_config.py" = "blob:641e9c999a0f7845f7c07705572033dc698adf12"
+"pipelex/tools/network/network_config.py" = "blob:e77d8b0fb0eac8eeca94ff602e3042413cbe91d2"
 "pipelex/tools/secrets/secrets_config.py" = "blob:cf30aaec1c76c9cabc0531a5b9fe681e153d7024"
 "pipelex/tools/storage/storage_config.py" = "blob:1e8ef6a864134d075fd9a4391812862816617d9b"

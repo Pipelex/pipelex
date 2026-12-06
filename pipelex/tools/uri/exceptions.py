@@ -154,6 +154,22 @@ class UriTextTooLargeError(ToolError):
         return make_location(input_name=self.input_name, field=None)
 
 
+class UriTextRunBudgetError(UriTextTooLargeError):
+    """Raised when a text would take what one run loads from URLs past `[runtime.network] max_run_url_text_bytes`.
+
+    Each text a run reads from a URL is kept for the rest of the run, so the run's texts together are bounded as well as
+    each one (`pipelex.tools.uri.url_text_budget`). It is ``input.too_large`` like a text past the read cap, its
+    ``limit`` the run's budget and its ``size`` at least what the run would hold with this text, naming the input whose
+    value it is when known.
+    """
+
+    error_code = CoreCode.INPUT_TOO_LARGE
+    user_action = UserAction(
+        kind=UserActionKind.CHANGE_INPUT,
+        detail="Give a run fewer or smaller texts by URL, or raise [runtime.network] max_run_url_text_bytes if you run the runtime yourself.",
+    )
+
+
 class UriContentTooLargeError(ToolError):
     """Raised when the file behind a stored, local or data URL is past the cap its reader set, refused by its size unread.
 
