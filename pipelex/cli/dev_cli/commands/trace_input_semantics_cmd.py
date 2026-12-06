@@ -219,7 +219,9 @@ def _capture_hop4(
     captures: dict[str, str] = {}
     for pipe in pipes:
         for var_name, stuff_spec in pipe.inputs.root.items():
-            render = stuff_spec.render_stuff_spec(concept_provider=concept_provider, output_format=ConceptRepresentationFormat.SCHEMA)
+            render = stuff_spec.render_stuff_spec(
+                concept_provider=concept_provider, output_format=ConceptRepresentationFormat.SCHEMA, max_fields=None
+            )
             relative_path = f"{HOP4_DIR_NAME}/{pipe.pipe_ref}__{var_name}.json"
             _write_json(path=output_dir / relative_path, payload=render)
             captures[f"{pipe.pipe_ref}.{var_name}"] = relative_path

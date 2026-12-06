@@ -5,6 +5,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.concept_representation_generator import ConceptRepresentationFormat
+from pipelex.core.concepts.expected_shape_budget import expected_shape_field_budget
 from pipelex.libraries.concept.concept_library import ConceptLibrary
 from pipelex.pipe_machinery.rendering.output_renderer import render_output
 
@@ -67,7 +68,7 @@ class TestRenderOutputAnythingFormats:
             }
         }
         mapped_pipe.output.render_stuff_spec.assert_called_once_with(
-            concept_provider=renderer_concept_library, output_format=ConceptRepresentationFormat.JSON
+            concept_provider=renderer_concept_library, output_format=ConceptRepresentationFormat.JSON, max_fields=expected_shape_field_budget()
         )
 
     def test_anything_python_renders_option_lines(self, mocker: MockerFixture, renderer_concept_library: ConceptLibrary) -> None:
@@ -88,7 +89,7 @@ class TestRenderOutputAnythingFormats:
         assert "# Option 1: test.Summary" in result_lines
         assert 'output_1 = SummaryContent(text="hello")' in result_lines
         mapped_pipe.output.render_stuff_spec.assert_called_once_with(
-            concept_provider=renderer_concept_library, output_format=ConceptRepresentationFormat.PYTHON
+            concept_provider=renderer_concept_library, output_format=ConceptRepresentationFormat.PYTHON, max_fields=expected_shape_field_budget()
         )
 
     def test_anything_schema_renders_schema_options(self, mocker: MockerFixture, renderer_concept_library: ConceptLibrary) -> None:
@@ -112,5 +113,5 @@ class TestRenderOutputAnythingFormats:
             }
         }
         mapped_pipe.output.render_stuff_spec.assert_called_once_with(
-            concept_provider=renderer_concept_library, output_format=ConceptRepresentationFormat.SCHEMA
+            concept_provider=renderer_concept_library, output_format=ConceptRepresentationFormat.SCHEMA, max_fields=expected_shape_field_budget()
         )

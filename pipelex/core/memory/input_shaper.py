@@ -29,11 +29,11 @@ from mthds.protocol.pipeline_inputs import PipelineInputs, StuffContentOrData
 from pydantic import ValidationError
 
 from pipelex.base_exceptions import PipelexUnexpectedError
-from pipelex.config import get_config
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
 from pipelex.core.concepts.concept_representation_generator import ConceptRepresentationFormat
 from pipelex.core.concepts.exceptions import ConceptLibraryConceptNotFoundError
+from pipelex.core.concepts.expected_shape_budget import expected_shape_field_budget
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.exceptions import (
     ExplicitConceptIncompatibleError,
@@ -1171,14 +1171,11 @@ class InputShaper:
     def _render_expected_shape(cls, *, concept_provider: ConceptProviderAbstract, stuff_spec: StuffSpec) -> str:
         """Render the expected input shape from the signature, reused verbatim in D4 error hints.
 
-        The example is bounded by `[interpreter.method_limits] max_expected_shape_fields`: past it, a nested concept is
-        named, `ClassName(...)`, rather than expanded, so a concept whose nested fields multiply at every level does not
-        make a refusal render an example of every combination.
+        The example is bounded by `[interpreter.method_limits] max_expected_shape_fields`, as every example
+        `StuffSpec.render_stuff_spec` writes: past it, a nested concept is named, `ClassName(...)`, rather than expanded.
         """
         rendered = stuff_spec.render_stuff_spec(
-            concept_provider=concept_provider,
-            output_format=ConceptRepresentationFormat.JSON,
-            max_fields=get_config().interpreter.method_limits.max_expected_shape_fields,
+            concept_provider=concept_provider, output_format=ConceptRepresentationFormat.JSON, max_fields=expected_shape_field_budget()
         )
         return json.dumps(rendered, ensure_ascii=False)
 

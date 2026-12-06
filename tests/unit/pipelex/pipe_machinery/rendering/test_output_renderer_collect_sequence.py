@@ -5,6 +5,7 @@ from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.concept_representation_generator import ConceptRepresentationFormat
 from pipelex.core.concepts.exceptions import ConceptError
+from pipelex.core.concepts.expected_shape_budget import expected_shape_field_budget
 from pipelex.core.pipes.exceptions import PipeValidationError
 from pipelex.libraries.concept.concept_library import ConceptLibrary
 from pipelex.pipe_controllers.binding.binding_step import BindingStep
@@ -74,7 +75,7 @@ class TestCollectPossibleOutputsSequence:
         assert result == [{"concept_ref": "test.Final", "content": {"text": "final output"}}]
         get_pipe_mock.assert_called_once_with(pipe_code="final_step", referring_pipe_code=sequence_pipe.code)
         final_pipe.output.render_stuff_spec.assert_called_once_with(
-            concept_provider=renderer_concept_library, output_format=ConceptRepresentationFormat.JSON
+            concept_provider=renderer_concept_library, output_format=ConceptRepresentationFormat.JSON, max_fields=expected_shape_field_budget()
         )
 
     @pytest.mark.parametrize(
@@ -120,7 +121,7 @@ class TestCollectPossibleOutputsSequence:
         get_pipe_mock.assert_any_call(pipe_code="mid_sequence", referring_pipe_code=outer_pipe.code)
         get_pipe_mock.assert_any_call(pipe_code="leaf_step", referring_pipe_code=mid_pipe.code)
         leaf_pipe.output.render_stuff_spec.assert_called_once_with(
-            concept_provider=renderer_concept_library, output_format=ConceptRepresentationFormat.JSON
+            concept_provider=renderer_concept_library, output_format=ConceptRepresentationFormat.JSON, max_fields=expected_shape_field_budget()
         )
 
     def test_a_last_binding_the_flow_cannot_derive_yields_no_outputs(self, mocker: MockerFixture) -> None:

@@ -167,14 +167,16 @@ class MethodLimitsConfig(ConfigModel):
     check of every slot's values at its entry pipe's input gate has it again. A value searched past it is refused as not
     checked. A request cannot change it.
 
-    `max_expected_shape_fields` is how many fields the example of an input's expected shape renders before it stops
-    expanding nested concepts, the example a refused input's message quotes; a class it expands is written whole. Past
-    it, a nested concept is named rather than expanded (`ConceptRepresentationGenerator`), so a concept whose fields
-    each hold the next concept cannot make a refusal render an example that multiplies at every level.
+    `max_expected_shape_fields` is how many fields an example of a concept's shape renders before it stops expanding
+    nested concepts: the example a refused input's message quotes, an inputs template and an output's JSON or Python
+    rendering (`StuffSpec.render_stuff_spec`); a class it expands is written whole. Past it, a nested concept is named
+    rather than expanded (`ConceptRepresentationGenerator`), so a concept whose fields each hold the next concept cannot
+    make any of them render an example that multiplies at every level.
 
     `max_file_input_walk_visits` is the most pipes run setup visits when it walks the entry pipe to find the steps that
     will read a run's file inputs (`pipelex.pipeline.file_input_consumers`), a pipe reached with the same tracked inputs
-    being visited once. A method whose walk would visit more is refused before the run starts, as the method's own.
+    being visited once. A method whose walk would visit more is refused as the method's own: by its validation, whose
+    dry run on mock inputs walks as a run with files would, and by a run's setup before any of its inputs is stored.
 
     `max_nested_image_paths` is the most image fields one structure a template reads may hold at any depth, counting each
     place a nested structure is held: a structure whose every level holds the level below more than once holds a number

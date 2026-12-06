@@ -27,7 +27,7 @@ its inputs, and travels as its reference from then on (`pipelex.core.stuffs.stor
 
 import asyncio
 import base64
-from collections.abc import Coroutine, Sequence
+from collections.abc import Coroutine, Iterator, Sequence
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, NamedTuple, TypeAlias, TypeVar, cast
@@ -268,33 +268,45 @@ def collect_file_inputs(working_memory: WorkingMemory) -> list[IdentifiedFileInp
     Pure: it reads what `prepare_file_inputs` stamped and does no IO. The walk is the same, so the
     images inside a TextAndImagesContent are not reached either.
     """
-    file_inputs: list[IdentifiedFileInput] = []
-    for input_name, stuff in working_memory.root.items():
-        _collect_value(value=stuff.content, path=(input_name,), file_inputs=file_inputs)
-    return file_inputs
-
-
-def _collect_value(*, value: Any, path: FileInputPath, file_inputs: list[IdentifiedFileInput]) -> None:
-    if isinstance(value, FILE_CONTENT_CLASSES):
-        file_inputs.append(
-            IdentifiedFileInput(
-                path=path,
-                kind=_file_input_kind_of(content=value),
-                uri_kind=resolve_uri(value.url).kind,
-                mime_type=value.mime_type,
-                file_name=value.filename,
-            )
+    return [
+        IdentifiedFileInput(
+            path=path,
+            kind=_file_input_kind_of(content=content),
+            uri_kind=resolve_uri(content.url).kind,
+            mime_type=content.mime_type,
+            file_name=content.filename,
         )
+        for path, content in _iter_file_contents(working_memory=working_memory)
+    ]
+
+
+def holds_file_inputs(working_memory: WorkingMemory) -> bool:
+    """Whether the working memory holds a file input that `collect_file_inputs` would return.
+
+    Pure, and reads nothing it stamped: it answers before `prepare_file_inputs` has run as after, since preparing a file
+    input never adds or removes one, so run setup can do the work a file input calls for before anything is stored.
+    """
+    return next(_iter_file_contents(working_memory=working_memory), None) is not None
+
+
+def _iter_file_contents(*, working_memory: WorkingMemory) -> Iterator[tuple[FileInputPath, FileContent]]:
+    for input_name, stuff in working_memory.root.items():
+        yield from _iter_value_file_contents(value=stuff.content, path=(input_name,))
+
+
+def _iter_value_file_contents(*, value: Any, path: FileInputPath) -> Iterator[tuple[FileInputPath, FileContent]]:
+    if isinstance(value, FILE_CONTENT_CLASSES):
+        yield path, value
     elif isinstance(value, StructuredContent):
         for field_name, field_value in value:
-            _collect_value(value=field_value, path=(*path, field_name), file_inputs=file_inputs)
+            yield from _iter_value_file_contents(value=field_value, path=(*path, field_name))
     elif isinstance(value, ListContent):
         list_items = cast("list[Any]", value.items)  # pyright: ignore[reportUnknownMemberType]
         for item_index, item in enumerate(list_items):
-            _collect_value(value=item, path=(*path, item_index), file_inputs=file_inputs)
+            yield from _iter_value_file_contents(value=item, path=(*path, item_index))
     elif isinstance(value, list):
         for item_index, item in enumerate(cast("list[Any]", value)):
-            _collect_value(value=item, path=(*path, item_index), file_inputs=file_inputs)
+            yield from _iter_value_file_contents(value=item, path=(*path, item_index))
 
 
 async def _gather_cancelling(*, coroutines: Sequence[Coroutine[Any, Any, _ResultT]]) -> list[_ResultT]:

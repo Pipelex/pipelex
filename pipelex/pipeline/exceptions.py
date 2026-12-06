@@ -726,8 +726,10 @@ class FileInputWalkBudgetError(PipelexError):
     Run setup walks the entry pipe to find the steps that will read each file input (`pipelex.pipeline.file_input_consumers`),
     visiting a pipe reached again with the same tracked inputs once. A method whose shared steps are called with different
     inputs at every level still makes the walk grow at every level, so the walk counts its visits against
-    `[interpreter.method_limits] max_file_input_walk_visits` and refuses the run past it. It is the runtime's limit, so
-    the refusal carries `pipelex.deployment.file_input_walk_budget_exceeded`.
+    `[interpreter.method_limits] max_file_input_walk_visits` and refuses the method past it: at a run's setup, before
+    any input is stored, and in a validation's dry run of each pipe whose inputs may hold a file, since the walk depends
+    on the method alone. It is the runtime's limit, so the refusal carries
+    `pipelex.deployment.file_input_walk_budget_exceeded`.
 
     Attributes:
         pipe_ref: The pipe the run starts from.
