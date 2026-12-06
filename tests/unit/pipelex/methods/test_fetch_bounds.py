@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import threading
+from typing import TYPE_CHECKING
 
 import pytest
 from mthds.package.discovery import MANIFEST_FILENAME
@@ -162,7 +161,9 @@ class TestFetchBounds:
 
         assert fetch_mock.call_count == 1
 
-    def test_a_package_installed_while_the_load_waited_is_not_fetched(self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture) -> None:
+    def test_a_package_installed_while_the_load_waited_is_not_fetched(
+        self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
         """A load that misses, then finds the package installed by another load once it holds its fetch slot, uses it."""
         mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
         install_method_package(package_dir=_make_package_dir(tmp_path), name="scoring", methods_dir=isolated_methods_dirs)

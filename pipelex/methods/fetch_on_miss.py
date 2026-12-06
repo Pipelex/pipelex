@@ -66,7 +66,8 @@ _FETCH_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_FETCHES)
 
 def _failure_key(*, ref: MethodRef) -> str:
     """The key a reference's failed fetch is remembered under: its address case-folded, as the store looks it up, and its
-    tag as written, since git tags are case-sensitive."""
+    tag as written, since git tags are case-sensitive.
+    """
     folded_address = ref.address.casefold()
     return folded_address if ref.tag is None else f"{folded_address}@{ref.tag}"
 
