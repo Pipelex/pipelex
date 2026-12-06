@@ -72,6 +72,10 @@ class TraceContext(BaseModel):
 
     Attributes:
         graph_id: Unique identifier for this execution trace (typically pipeline_run_id).
+        tracer_key: The key the run's tracer and its usage-event registration are held under in this process, the
+            graph id when None. A direct run's setup sets it to the execution key it mints (never the run id, which a
+            caller may choose and submit again), and the run's events go to the configured store with that key as
+            their writer, so the run reads its own events back by it. A Temporal workflow sets it to its run id.
         parent_node_id: The node ID of the parent pipe (None for root). The shared anchor —
             read by the graph stream (edges) and the usage stream (cost attribution).
         node_sequence: Monotonic counter for generating unique node IDs within this trace.

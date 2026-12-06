@@ -11,9 +11,8 @@ and every resubmission raised ``PipelineManagerAlreadyExistsError``):
   its OWN registration — the runner never learns the id on this path, so setup must self-clean —
   and a resubmission of the same explicit id then succeeds.
 
-Only genuinely concurrent same-id runs still collide in ``add_new_pipeline`` — that raise is
-load-bearing (it shields the live direct-mode tracer from ``open_tracer``'s pop-and-replace
-healing) and is pinned by ``tests/unit/pipelex/pipeline/test_pipeline_manager.py``.
+Only genuinely concurrent same-id runs still collide in ``add_new_pipeline``, which is pinned by
+``tests/unit/pipelex/pipeline/test_pipeline_manager.py``.
 
 These cases run fully dry (``PipeRunMode.DRY`` + ``mock_inputs``) so no inference happens.
 """

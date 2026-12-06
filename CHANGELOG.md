@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **A run submitted again under the id of a run that has ended gets a graph and a usage report of its own**: with runtime tracing on, a run's trace events are kept under its `pipeline_run_id`, and a second run under the same id read the first one's events back as well as its own, so its `graph_spec` and its `tokens_usages` described the first run. Each execution now writes its events, and keys its library and graph tracer, under a key the runtime mints for it, and its graph and usage are assembled from its own events alone, while the run is still reported under its own id; a direct run's NDJSON trace files now end in `__w_exec_<hex>`.
+- **A `PipeParallel` whose branch fails waits for its other branches before it fails**: the branches still running were left at work after the run had reported the failure and released its resources. They are now awaited to their end, as a `PipeBatch` awaits its items, and the failure reported is the first failed branch's in declaration order.
+
 ### Changed
 
 - **`pipelex login` names the Pipelex Studio**: the command's help, its messages and its documentation now call the place that creates and revokes keys the Pipelex Studio, the product's new name, where they said the Pipelex app; the address it opens, `app.pipelex.com`, and the `PIPELEX_APP_URL` variable that overrides it are unchanged.

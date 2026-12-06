@@ -5,11 +5,9 @@ Pins the two-sided contract around explicit ``pipeline_run_id`` reuse:
 - Serial resubmission: once a run's entry is removed (the runner's ``finally`` does this
   after every run), re-registering the same ``pipeline_run_id`` succeeds.
 - Concurrent duplicate: while a run's entry is registered, ``add_new_pipeline`` with the
-  same ``pipeline_run_id`` raises. This raise is load-bearing — it fires before
-  ``GraphTracerManager.open_tracer`` is reached in ``pipeline_run_setup``, shielding a
-  LIVE direct-mode tracer (keyed by the caller-suppliable ``pipeline_run_id``) from
-  ``open_tracer``'s stale-key pop-and-replace healing. Do not relax it without gating
-  that healing to run-unique keys.
+  same ``pipeline_run_id`` raises, so one id names at most one live run in a process. What a
+  run holds in the process, its library and its graph tracer, is keyed by the execution key
+  ``pipeline_run_setup`` mints, never by the id.
 """
 
 import pytest
@@ -46,7 +44,7 @@ class TestPipelineManagerRemoval:
 
     def test_concurrent_duplicate_still_raises(self) -> None:
         """While the first run's entry is live, the same ``pipeline_run_id`` must collide
-        loudly (tracer shield — see module docstring).
+        loudly (see module docstring).
         """
         manager = PipelineManager()
         manager.add_new_pipeline(pipe_code="some_pipe", pipeline_run_id="run-1")
