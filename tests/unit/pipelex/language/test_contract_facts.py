@@ -10,6 +10,7 @@ from pipelex.language.contract_facts import (
     _COMPILE_VERDICTS,  # pyright: ignore[reportPrivateUsage]
     _COMPILED_PATTERNS,  # pyright: ignore[reportPrivateUsage]
     MAX_PATTERN_EXPANDED_POSITIONS,
+    MAX_PATTERN_SOURCE_CHARACTERS,
     PATTERN_SEARCH_TIMEOUT_SECONDS,
     ContractFactKey,
     ContractFactReason,
@@ -149,8 +150,9 @@ class TestContractFacts:
     @pytest.mark.parametrize(
         ("pattern", "positions"),
         [
-            ("^PO-[0-9]{6}$", 11),
-            ("[A-Za-z0-9+/]{4000}", 4000),
+            ("^PO-[0-9]{6}$", 35),
+            ("[a-z]", 5),
+            ("[A-Za-z0-9+/]{700}", 9100),
             ("(?:ab){50}", 100),
             ("((a{10}){10}){10}", 1000),
             ("x{0,1000000}", 1),
@@ -164,7 +166,7 @@ class TestContractFacts:
             ("(?x:(ab){ 50})", 100),
             ("(?ix)(ab){ 50}", 100),
             ("(?x)(?-x:a {3})", 4),
-            ("(?x)[ ]{3}", 3),
+            ("(?x)[ ]{3}", 9),
             ("(ab){ 100}", 8),
         ],
     )
@@ -184,6 +186,8 @@ class TestContractFacts:
             "(?ix)(ab){ 100000}",
             "(?x)(a{100})\n{1000}",
             "(?x)(a{100}# a comment )\n){1000}",
+            "[A-Za-z0-9+/]{4000}",
+            "[a-z]{2001}",
         ],
     )
     def test_a_pattern_writing_out_past_the_bound_is_malformed(self, pattern: str) -> None:
@@ -196,11 +200,34 @@ class TestContractFacts:
         assert message is not None
         assert str(MAX_PATTERN_EXPANDED_POSITIONS) in message
 
+    def test_a_pattern_at_the_source_bound_is_judged_as_usual(self) -> None:
+        """A pattern written with exactly the most characters a pattern may hold compiles like any other."""
+        pattern = "^" + "a" * (MAX_PATTERN_SOURCE_CHARACTERS - 2) + "$"
+        assert len(pattern) == MAX_PATTERN_SOURCE_CHARACTERS
+        assert malformed_fact_message(key=ContractFactKey.PATTERN, value=pattern) is None
+
+    def test_a_pattern_past_the_source_bound_is_malformed_and_never_compiled(self) -> None:
+        """A pattern one character longer than the bound is refused, naming the bound, before either engine reads it, and
+        neither the kept verdicts nor the kept compiled patterns hold it afterwards.
+        """
+        _COMPILE_VERDICTS.clear()  # pyright: ignore[reportPrivateUsage]
+        _COMPILED_PATTERNS.clear()  # pyright: ignore[reportPrivateUsage]
+        regex_module_cache: dict[Any, Any] = getattr(regex, "_cache", None) or getattr(getattr(regex, "_main", None), "_cache", {})
+        regex_cache_size = len(regex_module_cache)
+        pattern = "[" + "a" * (MAX_PATTERN_SOURCE_CHARACTERS - 1) + "]"
+        assert len(pattern) == MAX_PATTERN_SOURCE_CHARACTERS + 1
+        message = malformed_fact_message(key=ContractFactKey.PATTERN, value=pattern)
+        assert message is not None
+        assert str(MAX_PATTERN_SOURCE_CHARACTERS) in message
+        assert len(_COMPILE_VERDICTS) == 0  # pyright: ignore[reportPrivateUsage]
+        assert len(_COMPILED_PATTERNS) == 0  # pyright: ignore[reportPrivateUsage]
+        assert len(regex_module_cache) == regex_cache_size
+
     def test_a_verbose_pattern_of_many_literal_braces_is_judged_quickly(self) -> None:
         """In verbose mode a `{` holding no count is a literal brace, read no further than its first character a count
         cannot hold, so a long pattern of them is judged in one pass.
         """
-        pattern = "(?x)" + ("a{" + " " * 20) * 3000 + "}"
+        pattern = "(?x)" + ("a{" + " " * 20) * 170 + "}"
         started = time.perf_counter()
         assert pattern_compile_error(pattern=pattern) is None
         assert time.perf_counter() - started < 1.0
@@ -208,7 +235,7 @@ class TestContractFacts:
     def test_a_kept_pattern_counts_its_source_text_against_the_cache_bound(self) -> None:
         """A pattern kept for the next search counts its own text, a long comment included, not only its compiled form."""
         _COMPILED_PATTERNS.clear()  # pyright: ignore[reportPrivateUsage]
-        pattern = "(?x)a#" + "c" * 10_000
+        pattern = "(?x)a#" + "c" * 4000
         assert search_pattern(text="a", pattern=pattern) is True
         assert _COMPILED_PATTERNS.size > len(pattern)  # pyright: ignore[reportPrivateUsage]
 

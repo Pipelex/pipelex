@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **A contract fact's `pattern` is bounded by its source and by its character classes (Breaking)**: a `pattern` written with more than 4,096 characters is now refused when its method loads, as the fact's `contract_fact_invalid` with the reason `malformed`, before it is compiled; and a character class now counts as many positions as the characters it is written with, its brackets included, toward the 10,000 positions a pattern's counted repetitions may write out, where it counted one, so `[a-z]{2001}` is refused as `malformed`. Shorten the pattern, or lower the counts on its classes.
+
 ## [v0.127.1] - 2026-12-06
 
 ### Fixed

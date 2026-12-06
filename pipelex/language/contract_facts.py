@@ -488,12 +488,20 @@ def shown_value(*, value: Any) -> str:
     return shown
 
 
+MAX_PATTERN_SOURCE_CHARACTERS = 4096
+"""The most characters a `pattern` may be written with.
+
+The engines that judge and search a pattern hold memory and take time in proportion to its source, and a compiled pattern
+is kept for the next search. No pattern a form or a record means comes near this bound.
+"""
+
 MAX_PATTERN_EXPANDED_POSITIONS = 10_000
-"""The most positions a `pattern` may hold once its counted repetitions are written out at their lower counts.
+"""The most positions a `pattern` may hold once its counted repetitions are written out at their lower counts, a
+character class counting the characters it is written with.
 
 The `regex` engine that searches a pattern writes out a counted repetition when it compiles it, so `(ab){1000000}` holds
-half a gigabyte for a second before any value is read. No pattern a form or a record means comes near this bound, which
-also keeps a pattern within the counts RE2-based validators accept.
+half a gigabyte for a second before any value is read, and each copy of a character class holds its members. No pattern a
+form or a record means comes near this bound, which also keeps a pattern within the counts RE2-based validators accept.
 """
 
 _QUANTIFIER_COUNT = re.compile(r"\{(\d+)(?:,\d*)?\}")
@@ -571,16 +579,16 @@ def _verbose_inside_group(*, pattern: str, start: int, is_verbose: bool) -> tupl
     return (is_verbose or _VERBOSE_FLAG in turned_on) and _VERBOSE_FLAG not in turned_off, False
 
 
-def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_character_weight: int) -> int:
+def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_position_weight: int, class_character_weight: int) -> int:
     """The size a pattern holds once each counted repetition is written out at its lower count, or `limit + 1` as soon as it
     passes `limit`.
 
-    One character or one escape weighs `position_weight`, and one character class that plus `class_character_weight` for each
-    character it is written with; a group weighs its contents; a count `{n}`, `{n,}` or `{n,m}` repeats the position or
-    group before it `n` times. Read lexically, of a pattern that compiles, with a special group's prefix, such as `?:`,
-    skipped, and read as the `regex` engine reads it in verbose mode (the `x` flag), where whitespace and `#` comments are
-    no part of the pattern and a count may hold whitespace. The few shapes a lexical reading takes for more, such as a
-    backreference's digits, only ever overestimate.
+    One character or one escape weighs `position_weight`, and one character class `class_position_weight` plus
+    `class_character_weight` for each character it is written with, its brackets included; a group weighs its contents;
+    a count `{n}`, `{n,}` or `{n,m}` repeats the position or group before it `n` times. Read lexically, of a pattern that
+    compiles, with a special group's prefix, such as `?:`, skipped, and read as the `regex` engine reads it in verbose
+    mode (the `x` flag), where whitespace and `#` comments are no part of the pattern and a count may hold whitespace and
+    comments. The few shapes a lexical reading takes for more, such as a backreference's digits, only ever overestimate.
     """
     over_limit = limit + 1
     group_totals: list[int] = [0]
@@ -626,7 +634,7 @@ def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_char
                 index += 2
             elif character == "[":
                 class_end = _class_end(pattern=pattern, start=index)
-                atom += class_character_weight * (class_end - index)
+                atom = class_position_weight + class_character_weight * (class_end - index)
                 index = class_end
             else:
                 index += 1
@@ -641,14 +649,17 @@ def pattern_expanded_positions(*, pattern: str) -> int:
     """The positions a pattern holds once each counted repetition is written out at its lower count, or one past
     `MAX_PATTERN_EXPANDED_POSITIONS` as soon as it passes it.
 
-    A position is one character, one escape or one character class; a group holds the positions of its contents; a count
+    A position is one character or one escape, and a character class holds as many positions as the characters it is
+    written with, its brackets included, so `[a-z]` holds five; a group holds the positions of its contents; a count
     `{n}`, `{n,}` or `{n,m}` repeats the position or group before it `n` times. Read lexically, of a pattern that compiles,
     with a special group's prefix, such as `?:`, skipped, and in verbose mode (the `x` flag) as the `regex` engine reads
-    it: whitespace and comments hold no position, and whitespace inside a count's braces is ignored, so `(?x)(ab){ 100}`
-    holds two hundred. The few shapes a lexical reading takes for more positions, such as a backreference's digits, only
-    ever overestimate.
+    it: whitespace and comments hold no position, and whitespace or a comment inside a count's braces is ignored, so
+    `(?x)(ab){ 100}` holds two hundred. The few shapes a lexical reading takes for more positions, such as a
+    backreference's digits, only ever overestimate.
     """
-    return _expanded_size(pattern=pattern, limit=MAX_PATTERN_EXPANDED_POSITIONS, position_weight=1, class_character_weight=0)
+    return _expanded_size(
+        pattern=pattern, limit=MAX_PATTERN_EXPANDED_POSITIONS, position_weight=1, class_position_weight=0, class_character_weight=1
+    )
 
 
 # ---- Compile caches -----------------------------------------------------------------------------------------------------
@@ -753,6 +764,7 @@ def _estimated_compiled_bytes(*, pattern: str) -> int:
         pattern=pattern,
         limit=_COMPILED_PATTERN_CACHE_BYTES,
         position_weight=_ESTIMATED_BYTES_PER_POSITION,
+        class_position_weight=_ESTIMATED_BYTES_PER_POSITION,
         class_character_weight=_ESTIMATED_BYTES_PER_CLASS_CHARACTER,
     )
 
@@ -765,8 +777,8 @@ def _compile_error(*, pattern: str) -> str | None:
         return str(exc)
     if pattern_expanded_positions(pattern=pattern) > MAX_PATTERN_EXPANDED_POSITIONS:
         return (
-            f"its counted repetitions write out past {MAX_PATTERN_EXPANDED_POSITIONS} positions, "
-            "which no pattern a value is checked against needs: lower the counts"
+            f"its counted repetitions write out past {MAX_PATTERN_EXPANDED_POSITIONS} positions, each character class counting "
+            "the characters it is written with, which no pattern a value is checked against needs: lower the counts"
         )
     try:
         regex.compile(pattern, cache_pattern=False)
@@ -780,10 +792,13 @@ def pattern_compile_error(*, pattern: str) -> str | None:
 
     The pattern is compiled with Python's `re`, which reads the interoperable subset of ECMA-262 the standard has authors
     keep to alike, then with the `regex` engine that searches it (`search_pattern`), and a pattern either refuses is
-    refused. A pattern whose counted repetitions write out past `MAX_PATTERN_EXPANDED_POSITIONS` is refused before the
-    `regex` engine compiles it. The verdict is kept for the next site stating the same pattern, within a bound on the
-    characters the kept patterns hold.
+    refused. A pattern written with more than `MAX_PATTERN_SOURCE_CHARACTERS` characters is refused before either engine
+    reads it, and is not kept, and one whose counted repetitions write out past `MAX_PATTERN_EXPANDED_POSITIONS` is refused
+    before the `regex` engine compiles it. The verdict is kept for the next site stating the same pattern, within a bound
+    on the characters the kept patterns hold.
     """
+    if len(pattern) > MAX_PATTERN_SOURCE_CHARACTERS:
+        return f"it is written with {len(pattern)} characters, past the {MAX_PATTERN_SOURCE_CHARACTERS} a pattern may hold: shorten it"
     cached = _COMPILE_VERDICTS.get(key=pattern)
     if not isinstance(cached, _CacheMiss):
         return cached
