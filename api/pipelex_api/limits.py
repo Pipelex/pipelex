@@ -70,6 +70,11 @@ MAX_FORMATTED_MTHDS_BYTES = (
 # The longest `indent_string` option `POST /format` takes, in characters: a tab, or the spaces of one indentation level.
 # A fixed bound, not env-tunable: the formatter writes the string once per nesting level on every line it indents.
 MAX_FORMAT_INDENT_CHARS = 16
+# How many `POST /lint` and `POST /format` calls may wait in a process for one of its MTHDS tool threads, beside the calls
+# those threads are running. Each waiting call holds its request and the file it carries until a thread takes it, so past
+# this many a new call is refused with a 503 the caller can send again. Counted per process, as the threads are.
+DEFAULT_MAX_WAITING_MTHDS_TOOL_CALLS = 64
+MAX_WAITING_MTHDS_TOOL_CALLS = get_positive_int_env(env_var="MAX_WAITING_MTHDS_TOOL_CALLS", default=DEFAULT_MAX_WAITING_MTHDS_TOOL_CALLS)
 MAX_MTHDS_FILES_PER_REQUEST = get_positive_int_env(env_var="MAX_MTHDS_FILES_PER_REQUEST", default=DEFAULT_MAX_MTHDS_FILES_PER_REQUEST)
 MAX_PIPE_CODE_LEN = get_positive_int_env(env_var="MAX_PIPE_CODE_LEN", default=DEFAULT_MAX_PIPE_CODE_LEN)
 

@@ -1,4 +1,6 @@
+import asyncio
 import json
+import threading
 from collections.abc import Iterator
 from typing import Any
 
@@ -6,9 +8,11 @@ import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from pipelex.tools.misc.async_utils import WorkerThreads
 from pytest_mock import MockerFixture
 
 from pipelex_api.exception_handlers import register_exception_handlers
+from pipelex_api.exceptions import RunnerRequestError
 from pipelex_api.limits import MAX_FORMAT_INDENT_CHARS, MAX_MTHDS_FILE_BYTES, MAX_MTHDS_TOOL_BODY_BYTES
 from pipelex_api.openapi_schema import PipelexFastAPI
 from pipelex_api.problem_document import PROBLEM_JSON_MEDIA_TYPE
@@ -25,6 +29,10 @@ main_pipe = "echo"
 type = "Nope"
 description = "Bad"
 """
+
+
+# How long a blocked tool call waits for the test to release it, so a call admitted by mistake fails the test, not hangs it.
+_RELEASE_TIMEOUT_SECONDS = 5
 
 
 def _build_client() -> TestClient:
@@ -154,7 +162,62 @@ class TestToolsRoutes:
 
         body = assert_problem(response, status=413, code="request.too_large")
         assert body["params"]["limit"] == 4
-        assert body["params"]["size"] == len("a = 1\n")
+        assert body["params"]["size"] == 5
+
+    def test_content_answered_unchanged_past_the_limit_is_refused(self, mocker: MockerFixture):
+        mocker.patch.object(tools, "MAX_FORMATTED_MTHDS_BYTES", 4)
+        content = "a = [1,\n" * 3
+
+        response = _build_client().post("/v1/format", json={"content": content})
+
+        body = assert_problem(response, status=413, code="request.too_large")
+        assert body["params"]["limit"] == 4
+        assert body["params"]["size"] == len(content)
+
+    def test_the_formatter_is_given_the_limit_as_its_budget(self, mocker: MockerFixture):
+        format_spy = mocker.spy(tools.pipelex_tools, "format_mthds")
+
+        response = _build_client().post("/v1/format", json={"content": "a=1"})
+
+        assert response.status_code == 200, response.text
+        assert format_spy.call_args.kwargs["max_output_bytes"] == tools.MAX_FORMATTED_MTHDS_BYTES
+
+    @pytest.mark.parametrize(("route", "payload"), [("/v1/lint", {"content": VALID_MTHDS}), ("/v1/format", {"content": "a=1"})])
+    def test_a_tool_call_with_no_thread_and_no_room_to_wait_is_refused(self, mocker: MockerFixture, route: str, payload: dict[str, str]):
+        full = tools.MthdsToolCalls(threads=WorkerThreads(name="test-full-tools", max_workers=1), max_waiting=0)
+        mocker.patch.object(full, "_in_flight", 1)
+        mocker.patch.object(tools, "MTHDS_TOOL_CALLS", full)
+
+        response = _build_client().post(route, json=payload)
+
+        assert_problem(response, status=503, code="runtime.unavailable")
+
+    def test_tools_routes_advertise_the_busy_503(self):
+        schema = _build_app().openapi()
+
+        for path in ("/v1/lint", "/v1/format"):
+            assert set(schema["paths"][path]["post"]["responses"]["503"]["content"]) == {PROBLEM_JSON_MEDIA_TYPE}
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_tool_calls_past_the_waiting_bound_are_refused_until_one_ends(self):
+        release = threading.Event()
+
+        def wait_for_release() -> bool:
+            return release.wait(_RELEASE_TIMEOUT_SECONDS)
+
+        calls = tools.MthdsToolCalls(threads=WorkerThreads(name="test-waiting-tools", max_workers=1), max_waiting=1)
+        running = asyncio.create_task(calls.run(wait_for_release))
+        waiting = asyncio.create_task(calls.run(wait_for_release))
+        await asyncio.sleep(0)
+        try:
+            with pytest.raises(RunnerRequestError):
+                await calls.run(wait_for_release)
+        finally:
+            release.set()
+
+        assert await running is True
+        assert await waiting is True
+        assert await calls.run(wait_for_release) is True
 
     @pytest.mark.parametrize(("route", "payload"), [("/v1/lint", {"content": VALID_MTHDS}), ("/v1/format", {"content": "a=1"})])
     def test_tools_run_in_their_worker_threads(self, mocker: MockerFixture, route: str, payload: dict[str, str]):
