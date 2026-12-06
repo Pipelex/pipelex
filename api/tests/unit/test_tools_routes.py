@@ -31,6 +31,10 @@ description = "Bad"
 """
 
 
+# How long a blocked tool call waits for the test to release it, so a call admitted by mistake fails the test, not hangs it.
+_RELEASE_TIMEOUT_SECONDS = 5
+
+
 def _build_client() -> TestClient:
     app = FastAPI()
     app.include_router(api_router, prefix="/v1")
@@ -160,6 +164,16 @@ class TestToolsRoutes:
         assert body["params"]["limit"] == 4
         assert body["params"]["size"] == 5
 
+    def test_content_answered_unchanged_past_the_limit_is_refused(self, mocker: MockerFixture):
+        mocker.patch.object(tools, "MAX_FORMATTED_MTHDS_BYTES", 4)
+        content = "a = [1,\n" * 3
+
+        response = _build_client().post("/v1/format", json={"content": content})
+
+        body = assert_problem(response, status=413, code="request.too_large")
+        assert body["params"]["limit"] == 4
+        assert body["params"]["size"] == len(content)
+
     def test_the_formatter_is_given_the_limit_as_its_budget(self, mocker: MockerFixture):
         format_spy = mocker.spy(tools.pipelex_tools, "format_mthds")
 
@@ -187,18 +201,23 @@ class TestToolsRoutes:
     @pytest.mark.asyncio(loop_scope="function")
     async def test_tool_calls_past_the_waiting_bound_are_refused_until_one_ends(self):
         release = threading.Event()
+
+        def wait_for_release() -> bool:
+            return release.wait(_RELEASE_TIMEOUT_SECONDS)
+
         calls = tools.MthdsToolCalls(threads=WorkerThreads(name="test-waiting-tools", max_workers=1), max_waiting=1)
-        running = asyncio.create_task(calls.run(release.wait))
-        waiting = asyncio.create_task(calls.run(release.wait))
+        running = asyncio.create_task(calls.run(wait_for_release))
+        waiting = asyncio.create_task(calls.run(wait_for_release))
         await asyncio.sleep(0)
+        try:
+            with pytest.raises(RunnerRequestError):
+                await calls.run(wait_for_release)
+        finally:
+            release.set()
 
-        with pytest.raises(RunnerRequestError):
-            await calls.run(release.wait)
-
-        release.set()
         assert await running is True
         assert await waiting is True
-        assert await calls.run(release.wait) is True
+        assert await calls.run(wait_for_release) is True
 
     @pytest.mark.parametrize(("route", "payload"), [("/v1/lint", {"content": VALID_MTHDS}), ("/v1/format", {"content": "a=1"})])
     def test_tools_run_in_their_worker_threads(self, mocker: MockerFixture, route: str, payload: dict[str, str]):

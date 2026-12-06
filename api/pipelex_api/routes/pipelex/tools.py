@@ -44,8 +44,10 @@ class MthdsToolCalls:
     calls waiting, a new one is refused with a 503 `runtime.unavailable` naming `MTHDS_TOOL_THREADS_DEPENDENCY`, which the
     caller may send again after a while. The count is this process's, as the threads are: each worker process of a
     deployment runs its own pool, so its own queue is the one that grows. Calls are counted on the event loop, which
-    admits them one at a time, and a call stays counted until its thread is done with it: `WorkerThreads.run` returns only
-    then, even for a caller that has gone.
+    admits them one at a time, and a running call stays counted until its thread is done with it, since
+    `WorkerThreads.run` returns only then, even for a caller that has gone. A call cancelled before a thread takes it is
+    uncounted at once while the pool's queue keeps it until a thread reaches it, so the bound holds only while nothing
+    cancels a waiting call, which is the case on these routes: neither is abandoned when its client disconnects.
     """
 
     def __init__(self, *, threads: WorkerThreads, max_waiting: int) -> None:
@@ -187,7 +189,9 @@ async def format_mthds(request_data: FormatRequest) -> FormatResponse:
     naming `options`. A formatted file past `MAX_FORMATTED_MTHDS_BYTES` is a 413
     `request.too_large` naming `content`: the formatter stops building it as soon as
     it passes the limit, so its `size` is the least it would have reached, one byte
-    past the limit.
+    past the limit. Content with a syntax error comes back unchanged, which the
+    formatter does not hold to its budget, so its size is checked here, against
+    the same limit, and a refusal of it gives its exact size.
     """
     try:
         result = await MTHDS_TOOL_CALLS.run(
@@ -205,4 +209,12 @@ async def format_mthds(request_data: FormatRequest) -> FormatResponse:
         ) from exc
     except ValueError as exc:
         raise RunnerRequestError(str(exc), field="options") from exc
+    formatted_bytes = len(result["formatted"].encode("utf-8"))
+    if formatted_bytes > MAX_FORMATTED_MTHDS_BYTES:
+        msg = f"The file answered unchanged reaches {formatted_bytes} bytes, past the {MAX_FORMATTED_MTHDS_BYTES}-byte limit"
+        raise (
+            RunnerRequestError(msg, field="content")
+            .with_error_code(CoreCode.REQUEST_TOO_LARGE)
+            .with_params(limit=MAX_FORMATTED_MTHDS_BYTES, size=formatted_bytes)
+        )
     return FormatResponse.model_validate(result)

@@ -1719,7 +1719,11 @@ paths:
 
         it passes the limit, so its `size` is the least it would have reached, one byte
 
-        past the limit.'
+        past the limit. Content with a syntax error comes back unchanged, which the
+
+        formatter does not hold to its budget, so its size is checked here, against
+
+        the same limit, and a refusal of it gives its exact size.'
       operationId: format_mthds_v1_format_post
       requestBody:
         content:

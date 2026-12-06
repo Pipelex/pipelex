@@ -83,7 +83,8 @@ formatted file larger than `MAX_FORMATTED_MTHDS_KIB` (eight times the file limit
 by default, see [Configuration](configuration.md)) is a `413` `request.too_large`.
 The formatter stops building the file as soon as it passes that
 limit, so the problem's `size` is the least the file would have reached: one byte
-past the limit.
+past the limit. Content with a syntax error, answered unchanged, is held to the
+same limit, and its refusal gives its exact size.
 
 ```json
 {

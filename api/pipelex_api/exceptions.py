@@ -134,9 +134,11 @@ class RunnerRequestError(PipelexError):
     one, that cannot be parsed, ``request.too_large`` for a request past one of this runner's size limits,
     ``request.unsupported`` for a form this runner does not accept, ``request.blobs_missing`` for files sent by hash
     that this runner does not hold, ``request.not_found`` and ``request.method_not_allowed`` for a request no route
-    serves, and ``runtime.unavailable``, naming the rate limiter as its ``dependency``, for a request a rate limit in
-    front of a route refused, which only the web framework's own refusal answers
-    (``pipelex_api.exception_handlers.framework_refusal``). A dependency keyed by another address than its manifest
+    serves, and ``runtime.unavailable`` for a request refused because the capacity it needs is taken: naming the rate
+    limiter as its ``dependency`` for a request a rate limit in front of a route refused, which only the web framework's
+    own refusal answers (``pipelex_api.exception_handlers.framework_refusal``), and naming ``mthds_tool_threads`` for a
+    lint or format call that finds every tool thread busy and too many calls already waiting
+    (``pipelex_api.routes.pipelex.tools.MthdsToolCalls``). A dependency keyed by another address than its manifest
     declares is ``pipelex.request.dependency_key_mismatch``, which names the address to key it by.
     """
 
