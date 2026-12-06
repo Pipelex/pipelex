@@ -8,8 +8,8 @@ from pipelex.system.configuration.config_model import ConfigModel
 class PdfReadingConfig(ConfigModel):
     """`[runtime.pdf_reading]`: how many pages and pixels the runtime draws or decodes from a PDF.
 
-    A PDF's pages and images declare their own dimensions, which a file of a few hundred bytes can make as large as it
-    likes, so the runtime sizes what it draws before allocating it:
+    A PDF's pages and images declare their own dimensions, and the runtime sizes what it draws from them before
+    allocating it:
 
     - ``max_page_view_pixels`` is the most pixels one page view holds. A page that would be larger at the step's DPI is
       drawn at the largest scale within it, keeping its proportions.

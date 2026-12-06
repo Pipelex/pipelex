@@ -72,7 +72,7 @@ A file known not to be a PDF, and that the runtime does not convert, is refused 
 
 ### Limits on page views and embedded images
 
-A PDF declares the size of its pages and of the images it embeds, and a file of a few hundred bytes can declare a page or an image large enough to fill the runtime's memory, so the runtime sizes what it draws before drawing it, within the limits set under `[runtime.pdf_reading]`:
+A PDF declares the size of its pages and of the images it embeds, and the runtime sizes what it draws before drawing it, within the limits set under `[runtime.pdf_reading]`:
 
 ```toml
 [runtime.pdf_reading]
