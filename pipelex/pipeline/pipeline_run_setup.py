@@ -620,12 +620,13 @@ async def pipeline_run_setup(
 
 
 def release_run_setup(*, pipe_job: PipeJob, library_id: str, prev_library_id: str | None) -> None:
-    """Release what `pipeline_run_setup` registered for a run that will not run from here, such as a failed dispatch.
+    """Release what `pipeline_run_setup` registered for a run that will not run from here: handed over, or refused.
 
-    A host that sets a run up, then cannot hand it over, releases the run's graph tracer and its event-log state, its
-    registry entry, so the same `pipeline_run_id` can be submitted again, and its library, after restoring the caller's
-    current library as `pipeline_run_setup` found it. A tracer that cannot close is logged rather than raised, so the
-    failure the host is handling keeps propagating, and the rest is released whatever the tracer did.
+    A host that sets a run up, then hands it to an orchestrator that runs it elsewhere or fails to hand it over,
+    releases the run's graph tracer and its event-log state, its registry entry, so the same `pipeline_run_id` can be
+    submitted again, and its library, after restoring the caller's current library as `pipeline_run_setup` found it. A
+    tracer that cannot close is logged rather than raised, so a failure the host is handling keeps propagating, and the
+    rest is released whatever the tracer did.
 
     Args:
         pipe_job: The job `pipeline_run_setup` built.

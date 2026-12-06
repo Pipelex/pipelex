@@ -369,6 +369,7 @@ RecordingFormatUnsupportedError | input.file_type_unsupported
 RecordingTooLongError | input.too_large
 RemoteFileFetchError | one of input.file_unreadable, input.url_unreachable, provider.response_invalid
 RemoteFileTooLargeError | one of input.too_large, provider.response_invalid
+RepeatedValuesOverLimitError | pipelex.deployment.repeated_values_over_limit
 ReservedAudioConverterMethodError | pipelex.plugin.broken
 ReservedServiceErrorCodeError | pipelex.plugin.broken
 RetiredPluginEntryPointGroupError | pipelex.plugin.broken

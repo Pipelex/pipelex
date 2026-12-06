@@ -1,4 +1,4 @@
-from typing import Any, ClassVar, Self
+from typing import Any, ClassVar, Literal, Self
 
 from mthds.protocol.problem.models import ProblemLocation
 from mthds.protocol.problem.registry import CoreCode
@@ -7,6 +7,7 @@ from typing_extensions import override
 from pipelex.base_exceptions import PipelexError
 from pipelex.errors.error_code_declaration import ABSTRACT_ERROR, ErrorCodeDeclaration, ErrorCodeSet
 from pipelex.errors.problem import make_location
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.tools.uri.exceptions import StoredTextUnreadableReason
 
 
@@ -114,3 +115,34 @@ class StoredValueUnreadableError(StuffError):
     @override
     def problem_location(self) -> ProblemLocation | None:
         return make_location(input_name=self.input_name, field=None)
+
+
+RepeatedValuesUnit = Literal["values", "characters"]
+
+
+class RepeatedValuesOverLimitError(StuffError):
+    """Writing a value out would repeat more of the parts it shares than this runtime writes out.
+
+    A value may hold one part in several places, such as a `PipeCompose` field written `{ from = "x" }`, which holds the
+    very value `x` names. Writing the value out repeats that part wherever it is reached, so a chain of steps each
+    copying the last value into two fields doubles what is written at every step. `pipelex.core.stuffs.repeated_values`
+    counts what writing would repeat beyond the distinct parts held, and refuses past `[interpreter.method_limits]`
+    `max_repeated_values` or `max_repeated_characters`, as `pipelex.deployment.repeated_values_over_limit`.
+
+    Attributes:
+        slot: The value refused, as a caller reads it, such as "the output of the pipe 'combine'".
+        unit: Which limit it passed, "values" or "characters".
+        limit: That limit.
+    """
+
+    error_code = PipelexErrorCode.DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT
+
+    def __init__(self, message: str, *, slot: str, unit: RepeatedValuesUnit, limit: int):
+        super().__init__(message)
+        self.slot = slot
+        self.unit: RepeatedValuesUnit = unit
+        self.limit = limit
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"slot": self.slot, "unit": self.unit, "limit": self.limit}

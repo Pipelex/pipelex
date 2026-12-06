@@ -883,6 +883,25 @@ codes:
     see:
       - {title: "Library Configuration", href: "configuration/config-technical/library-config.md"}
 
+  - code: pipelex.deployment.repeated_values_over_limit
+    title: "A value of the run repeats its shared parts more than this runtime writes out"
+    domain: method
+    retry: "no"
+    raised_as: problem
+    status: 422
+    detail: "Written out, {slot} would repeat more than {limit} {unit} of the parts it shares, the most this runtime writes out."
+    steps:
+      actor: {kind: change_method, detail: "Change the method so that {slot} copies a shared value into fewer places, such as fewer fields reading one input with `from`, or fewer steps each doubling the last one's value, then run it again."}
+      other: {kind: contact_owner, detail: "Ask the method's owner to change the method so that {slot} copies a shared value into fewer places."}
+    params:
+      slot: {type: caller_text, description: "The value that would repeat too much once written out, such as the output of the pipe 'combine' or the run's values."}
+      unit: {type: enum, values: [values, characters], description: "What is counted: the values written (each object, list, field value or list item), or the characters of their text."}
+      limit: {type: integer, description: "The most values, or characters, this runtime writes out beyond the distinct parts a value holds."}
+    meaning: "A value a run builds may hold the same part in several places: a `PipeCompose` field written `{ from = \"x\" }` holds the very value `x` names, so two fields reading one input share it. The run holds that part once, but writing the value out, as a response, a stored result or a step of the run's graph, writes it again wherever it is reached. A method whose steps each copy the previous step's value into several fields doubles what is written at every step while the run holds almost nothing, so this runtime counts what writing a value out would repeat and refuses the value, and the run, once that passes its limit. A value that shares nothing is never refused, however large."
+    what_to_do: "Copy a shared value into fewer places, or stop a chain of steps that each copy the previous value into several fields. On your own runtime, the limits are `max_repeated_values` and `max_repeated_characters` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`."
+    see:
+      - {title: "Library Configuration", href: "configuration/config-technical/library-config.md"}
+
   - code: pipelex.deployment.token_claims_invalid
     title: "The token's claims cannot be used"
     domain: operator

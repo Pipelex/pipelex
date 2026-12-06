@@ -190,6 +190,7 @@ Start a pipeline execution and get its `pipeline_run_id` back with a `202` ack.
 - The pipeline continues executing in the background
 - `pipe_output` will be `null` in the response (pipeline hasn't completed yet)
 - The request body MAY carry a client-supplied **`pipeline_run_id`**: this server honors it, and the `StartAck.pipeline_run_id` echoes it back. When absent, the server generates one. (`StartAck.pipeline_run_id` is always authoritative — protocol rule.) The id follows the same rule as on `/execute`: one to 128 ASCII letters, digits, `_` or `-`, never `untitled` or `dry_run_untitled`, and any other value is a `422` `request.invalid` naming `pipeline_run_id`.
+- The server keeps nothing of a started run once its orchestrator has taken it: the run's library, its graph tracer and its entry in the server's run registry are released when the orchestrator's `start` returns, whether it took the run or refused it. A later `/start` under the same `pipeline_run_id` is refused by the orchestrator while it still holds a run under that id, and accepted once it no longer does.
 
 **Response (202):**
 

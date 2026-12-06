@@ -20,7 +20,9 @@ from pipelex.base_exceptions import PipelexUnexpectedError
 from pipelex.core.memory.working_memory import MAIN_STUFF_NAME
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.interpreter_hub import get_pipeline_manager
+from pipelex.graph.graph_tracer_manager import GraphTracerManager
+from pipelex.interpreter_hub import get_current_library_id_or_none, get_library_manager, get_pipeline_manager
+from pipelex.libraries.exceptions import LibraryError
 from pipelex.pipe_run import caller_webhook_delivery as caller_webhook_delivery_module
 from pipelex.pipe_run.caller_webhook_delivery import CALLER_WEBHOOK_SECRET_ENV
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment, DeliveryStatus
@@ -399,3 +401,36 @@ class TestCallerWebhooks:
         # The id is free again: registering it does not collide with a run left behind.
         get_pipeline_manager().add_new_pipeline(pipe_code=None, pipeline_run_id=_RUN_ID)
         get_pipeline_manager().remove_pipeline(pipeline_run_id=_RUN_ID)
+
+    def test_a_started_run_leaves_nothing_behind_in_the_runner(self, mocker: MockerFixture) -> None:
+        """Once the orchestrator took the run, the runner keeps neither its id, its library nor its tracer, and the id can be started again."""
+        orchestrator = _register(mocker, mode="temporal")
+        libraries_at_dispatch: list[str | None] = []
+        recording_start = orchestrator.start
+
+        async def start_recording_the_library(*, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:
+            libraries_at_dispatch.append(get_current_library_id_or_none())
+            return await recording_start(pipe_job=pipe_job, delivery_assignment=delivery_assignment)
+
+        mocker.patch.object(orchestrator, "start", new=start_recording_the_library)
+        client = _client()
+
+        first = client.post("/v1/start", json=_run_body(pipeline_run_id=_RUN_ID))
+
+        assert first.status_code == 202, first.text
+        assert first.json()["pipeline_run_id"] == _RUN_ID
+        assert get_pipeline_manager().get_optional_pipeline(pipeline_run_id=_RUN_ID) is None
+        run_library_id = libraries_at_dispatch[0]
+        assert run_library_id is not None
+        with pytest.raises(LibraryError):
+            get_library_manager().get_library(library_id=run_library_id)
+        trace_context = orchestrator.jobs[0].job_metadata.trace_context
+        if trace_context is not None:
+            assert GraphTracerManager.get_instance_tracer(lookup_key=trace_context.lookup_key) is None
+
+        second = client.post("/v1/start", json=_run_body(pipeline_run_id=_RUN_ID))
+
+        assert second.status_code == 202, second.text
+        assert second.json()["pipeline_run_id"] == _RUN_ID
+        assert len(orchestrator.jobs) == 2
+        assert get_pipeline_manager().get_optional_pipeline(pipeline_run_id=_RUN_ID) is None
