@@ -17,6 +17,7 @@ from pydantic.fields import FieldInfo
 from pipelex.cogt.content_generation.contract_fact_mocks import mock_provider
 from pipelex.config import get_config
 from pipelex.core.concepts.contract_fact_projection import contract_facts_of
+from pipelex.core.pipes.declared_item_count import spend_dry_run_mock_items
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.html_content import HtmlContent
@@ -82,6 +83,24 @@ class MockFormat(StrEnum):
 
 # The native content classes whose value may be stored, whose field declarations a class rebuilt from a JSON schema is matched against.
 _STORED_VALUE_CONTENT_CLASSES: tuple[type[StoredValueContent], ...] = (TextContent, MarkdownContent, HtmlContent, JSONContent)
+
+
+class _NestedMockCounting:
+    """Counts each object a nested factory builds against the dry run's budget of mock items, before it builds it.
+
+    A builder spends one item for each top-level mock it asks a factory for, while the factory fills every field of the
+    object, optional ones included, with a nested object of the field's class, at any depth and in every list: a few lines
+    of a concept structure nesting its classes make one mock hold thousands of objects. So every nested factory spends
+    one item for each object it builds, and a mock object counts as many items as it holds objects. Mixed in before
+    `ModelFactory`, never a polyfactory base factory itself, which polyfactory would pick for every model of the process.
+    """
+
+    __model__: type[BaseModel]
+
+    @classmethod
+    def build(cls, *args: Any, **kwargs: Any) -> Any:
+        spend_dry_run_mock_items(count=1, slot=f"a dry run's mock '{cls.__model__.__name__}' object nested in another")
+        return super().build(*args, **kwargs)  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownVariableType]
 
 
 class DryRunFactory:
@@ -526,7 +545,9 @@ class DryRunFactory:
         cls,
         nested_class: type[BaseModel],
     ) -> type[ModelFactory[Any]]:
-        """Create a factory for a nested BaseModel class with examples enabled."""
+        """Create a factory for a nested BaseModel class with examples enabled, each object it builds counting against the
+        dry run's budget of mock items (`_NestedMockCounting`).
+        """
         # Build class attributes for the nested factory
         class_attrs: dict[str, Any] = {
             "__model__": nested_class,
@@ -582,7 +603,7 @@ class DryRunFactory:
         # Create the factory class using ModelFactory directly
         factory: type[ModelFactory[Any]] = type(
             f"DryRunFactory_{nested_class.__name__}",
-            (ModelFactory,),
+            (_NestedMockCounting, ModelFactory),
             class_attrs,
         )
         return factory

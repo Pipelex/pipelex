@@ -614,6 +614,15 @@
         "ge": 1
       }
     },
+    "interpreter.method_limits.max_dry_run_mock_text_characters": {
+      "value_type": "int",
+      "required": true,
+      "default": 20000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
     "interpreter.method_tree_limits": {
       "value_type": "table",
       "required": true,

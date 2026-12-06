@@ -213,6 +213,7 @@ pipelex/system/usage_stats/usage_stats_core.py | UsageStatsState.replace_install
 pipelex/tools/jinja2/exceptions.py | Jinja2TemplateInvalidError.from_problem | ValueError | invariant
 pipelex/tools/jinja2/jinja2_parsing.py | parse_jinja2_template | TemplateNestingError | carrier
 pipelex/tools/jinja2/jinja2_parsing.py | parse_jinja2_template | TemplateNestingError | carrier
+pipelex/tools/jinja2/jinja2_parsing.py | parse_jinja2_template | TemplateSizeError | carrier
 pipelex/tools/jinja2/jinja2_render_budget.py | RenderBudget._refuse | RenderBudgetExceededError | carrier
 pipelex/tools/jinja2/jinja2_render_budget.py | refuse_int_result | RenderBudgetExceededError | carrier
 pipelex/tools/jinja2/jinja2_render_charging.py | charged_filter | TypeError | invariant
