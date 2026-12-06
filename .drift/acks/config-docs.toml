@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:99c45fbb916873732af4826494c0a47aaa4559c1bb91f882e5d55e941f2fcd24"
+digest = "sha256:5700bb777719a5eeb1357f8560581fde79c6f3d57addde27dc73be1adbf5a263"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-06T11:11:21Z"
-rationale = "real-catch: the new [runtime.pdf_reading] section is listed in docs/configuration/index.md's runtime summary and documented with its example in PipeExtract.md; an added section with shipped defaults needs no migration ledger entry, and its only narrowing (>= 1) lives in Field annotations, no validator"
+reviewed_at = "2026-12-06T11:32:52Z"
+rationale = "real-catch: the [runtime.pdf_reading] comment now states the one-pixel-per-page refusal and that a later embedded image that still fits is kept; PipeExtract.md and configuration/index.md reviewed and updated in the same change."
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "real-catch: the new [runtime.pdf_reading] section is listed in docs
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:8f59849fe015ad27c175309c527f0ef5414251d8"
+"pipelex/pipelex.toml" = "blob:5bba1a666cba2bb1299639a04c1f036c87ba436a"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"

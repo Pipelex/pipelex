@@ -6,7 +6,6 @@ on a worker. Rendering and storage happen inside the leaf so large binary data n
 Temporal workflow boundary — only URL-bearing ``ImageContent`` references are returned.
 """
 
-import asyncio
 from typing import TYPE_CHECKING
 
 from pipelex.cogt.content_generation.assignment_models import RenderPageViewsAssignment
@@ -44,16 +43,16 @@ async def render_page_views_and_store(
     # Deferred import: avoid pulling the pdf rendering SDK at module-load time
     from pipelex.tools.pdf.pypdfium2_renderer import pypdfium2_renderer  # ruff: ignore[import-outside-top-level]
 
-    async def _store_page_view(  # kw-only: ignore
+    def _encode_page_view(  # kw-only: ignore
         page_view_image: "Image.Image",
+    ) -> GeneratedImageRawDetails:
+        # Run by the renderer in a worker thread, which frees the page's pixel buffer once this returns, before the
+        # encoding is stored, so a long PDF or a slow store never holds more than one page bitmap.
+        return GeneratedImageRawDetails.make_from_pil_image(page_view_image, image_format=ImageFormat.PNG)
+
+    async def _store_page_view(  # kw-only: ignore
+        raw_details: GeneratedImageRawDetails,
     ) -> ImageContent:
-        # Encoding a large page is CPU work, kept off the event loop; the renderer frees the page's pixel buffer once
-        # this returns, before it draws the next page, so a long PDF never holds more than one page bitmap.
-        raw_details = await asyncio.to_thread(
-            GeneratedImageRawDetails.make_from_pil_image,
-            pil_image=page_view_image,
-            image_format=ImageFormat.PNG,
-        )
         return await generated_content_factory.make_image_content(
             storage_scope=render_assignment.job_metadata.run_metadata.storage_scope,
             raw_details=raw_details,
@@ -65,6 +64,7 @@ async def render_page_views_and_store(
                 pdf_uri=render_assignment.document_uri,
                 dpi=render_assignment.page_views_dpi,
                 limits=pdf_reading_limits(),
+                encode_page_view=_encode_page_view,
                 store_page_view=_store_page_view,
             )
         except (PdfDocumentUnreadableError, PdfTooManyPagesError) as exc:

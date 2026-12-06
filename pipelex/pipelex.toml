@@ -74,9 +74,10 @@ max_table_cells = 2_000_000
 # How many pages and pixels the runtime draws or decodes from a PDF, sized before anything is allocated. A page view
 # larger than max_page_view_pixels at the step's DPI is drawn at the largest scale within it, and when a document's page
 # views together would pass max_page_views_pixels, every page is drawn smaller by the same factor; a PDF with more pages
-# than max_page_views_pages gets no page views and is refused as input.too_large. A PDF extraction leaves out an
-# embedded image it would decode into more than max_embedded_image_pixels, and the images past
-# max_embedded_images_pixels decoded from one document.
+# than max_page_views_pages, or than max_page_views_pixels gives one pixel each, gets no page views and is refused as
+# input.too_large. A PDF extraction leaves out an embedded image it would decode into more than
+# max_embedded_image_pixels, and an image that would take the pixels decoded from one document past
+# max_embedded_images_pixels; a later image that still fits is kept.
 [runtime.pdf_reading]
 max_page_view_pixels = 50_000_000
 max_page_views_pixels = 2_000_000_000

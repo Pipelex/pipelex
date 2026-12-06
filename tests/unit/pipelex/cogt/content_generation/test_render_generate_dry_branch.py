@@ -49,8 +49,8 @@ class TestRenderGenerateDryBranch:
         """LIVE keeps the real path: pypdfium2 renders, factory stores each page view."""
         pil_image = mocker.MagicMock()
 
-        async def _render_two_pages(*, store_page_view: Any, **_kwargs: Any) -> list[Any]:
-            return [await store_page_view(pil_image), await store_page_view(pil_image)]
+        async def _render_two_pages(*, encode_page_view: Any, store_page_view: Any, **_kwargs: Any) -> list[Any]:
+            return [await store_page_view(encode_page_view(pil_image)), await store_page_view(encode_page_view(pil_image))]
 
         mocker.patch(
             "pipelex.tools.pdf.pypdfium2_renderer.pypdfium2_renderer.render_page_views_from_uri",

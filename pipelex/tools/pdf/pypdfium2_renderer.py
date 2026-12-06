@@ -15,6 +15,7 @@ from pipelex.cogt.extract.bounding_box import BoundingBox
 from pipelex.cogt.extract.extract_output import ExtractedImageFromPage
 from pipelex.cogt.image.image_size import ImageSize
 from pipelex.runtime_hub import get_storage_provider
+from pipelex.tools.misc.async_utils import WorkerThreads
 from pipelex.tools.misc.file_fetch_utils import fetch_file_from_url_httpx
 from pipelex.tools.misc.image_utils import ImageFormat, pil_image_to_bytes
 from pipelex.tools.pdf.exceptions import PdfDocumentUnreadableError, PdfTooManyPagesError
@@ -44,7 +45,15 @@ FILTER_JPEG = "DCTDecode"
 
 PdfInput = str | pathlib.Path | bytes
 
+EncodedPageView = TypeVar("EncodedPageView")
 StoredPageView = TypeVar("StoredPageView")
+
+# Every call into PDFium runs in this pool, under the renderer's lock. Unlike `asyncio.to_thread`, its `run` waits for a
+# call that has started to end before a cancellation goes through, so the lock is never released, and a document never
+# closed, while PDFium is still at work on it.
+PDFIUM_THREADS = WorkerThreads(name="pipelex-pdfium", max_workers=1)
+# Encoding a page view to PNG is Pillow's work, done outside the PDFium lock, with the same wait on cancellation.
+PAGE_VIEW_ENCODE_THREADS = WorkerThreads(name="pipelex-page-view-encode", max_workers=4)
 
 
 async def _resolve_pdf_uri_to_input(pdf_uri: str) -> PdfInput:
@@ -89,6 +98,32 @@ def _scale_within(*, width: float, height: float, scale: float, max_pixels: int)
     while _pixel_count(width=width, height=height, scale=bounded_scale) > max_pixels:
         bounded_scale *= 0.99
     return bounded_scale
+
+
+def _scale_factor_within(*, page_sizes: list[tuple[float, float]], page_scales: list[float], max_pixels: int) -> float:
+    """The largest factor, at most 1, by which every page's scale can shrink so that the page views hold at most `max_pixels`.
+
+    The pixels are counted as each page's rounded sides make them, so the bound holds exactly. They never fall below one
+    per page, which the caller checks `max_pixels` allows.
+    """
+
+    def _total_pixels(factor: float) -> int:  # kw-only: ignore
+        return sum(
+            _pixel_count(width=width, height=height, scale=page_scale * factor)
+            for (width, height), page_scale in zip(page_sizes, page_scales, strict=True)
+        )
+
+    if _total_pixels(1.0) <= max_pixels:
+        return 1.0
+    # The total grows with the factor, so the largest factor within the bound is found by halving the interval.
+    low_factor, high_factor = 0.0, 1.0
+    for _ in range(60):
+        middle_factor = (low_factor + high_factor) / 2
+        if _total_pixels(middle_factor) <= max_pixels:
+            low_factor = middle_factor
+        else:
+            high_factor = middle_factor
+    return low_factor
 
 
 class _EmbeddedImageBudget:
@@ -213,8 +248,10 @@ class PyPdfium2Renderer:
       libraries spin up worker threads. Page views take it page by page,
       so a long document does not hold every other caller's PDF work.
 
-    • Heavy work runs inside `asyncio.to_thread`, keeping the event-loop
-      responsive for the rest of your application.
+    • Heavy work runs in worker threads, keeping the event-loop responsive
+      for the rest of your application; a cancelled call is waited for
+      until its thread ends, so the lock is never released while PDFium
+      is still at work.
 
     • What a PDF declares is sized before it is allocated: a page view
       within `[runtime.pdf_reading]`'s pixel and page limits, an embedded
@@ -225,41 +262,54 @@ class PyPdfium2Renderer:
 
     # ---- internal blocking helpers -----------------------------------
     @staticmethod
-    def _open_pdf_for_page_views_sync(*, pdf_input: PdfInput) -> pdfium.PdfDocument:
+    def _open_and_plan_page_views_sync(
+        *,
+        pdf_input: PdfInput,
+        scale: float,
+        limits: PdfReadingConfig,
+        opened: list[pdfium.PdfDocument],
+    ) -> list[float]:
+        """Open the document, adding it to `opened` so that the caller closes it whatever follows, and size its page views.
+
+        Raises:
+            PdfDocumentUnreadableError: The file is not a PDF PDFium opens, or one of its pages has no size or no area.
+            PdfTooManyPagesError: The document has more pages than the limits draw.
+        """
         try:
-            return pdfium.PdfDocument(pdf_input)
+            pdf_doc = pdfium.PdfDocument(pdf_input)
         except pdfium.PdfiumError as exc:
             msg = f"The file could not be opened as a PDF ({exc}). Page views are drawn from a PDF."
             raise PdfDocumentUnreadableError(msg) from exc
+        opened.append(pdf_doc)
+        return PyPdfium2Renderer._plan_page_views_sync(pdf_doc, scale=scale, limits=limits)
 
     @staticmethod
     def _plan_page_views_sync(pdf_doc: pdfium.PdfDocument, *, scale: float, limits: PdfReadingConfig) -> list[float]:
         """The scale each page of the document is drawn at, within the limits, checked before any page is drawn.
 
+        The pages' sizes are read from the page tree, without loading the pages, which only drawing them does.
+
         Raises:
-            PdfTooManyPagesError: The document has more pages than `limits.max_page_views_pages`.
-            PdfDocumentUnreadableError: A page cannot be loaded, or has no area to draw.
+            PdfTooManyPagesError: The document has more pages than `limits.max_page_views_pages`, or than the
+                `limits.max_page_views_pixels` pixels of its page views can give one pixel each.
+            PdfDocumentUnreadableError: A page's size cannot be read, or the page has no area.
         """
         nb_pages = len(pdf_doc)
-        if nb_pages > limits.max_page_views_pages:
+        max_pages = min(limits.max_page_views_pages, limits.max_page_views_pixels)
+        if nb_pages > max_pages:
             msg = (
-                f"The PDF has {nb_pages} pages, more than the {limits.max_page_views_pages} pages whose page views are drawn "
-                "([runtime.pdf_reading] max_page_views_pages): split it into documents with fewer pages."
+                f"The PDF has {nb_pages} pages, more than the {max_pages} pages whose page views are drawn "
+                "([runtime.pdf_reading] max_page_views_pages and max_page_views_pixels): split it into documents with fewer pages."
             )
-            raise PdfTooManyPagesError(msg, limit=limits.max_page_views_pages, size=nb_pages)
+            raise PdfTooManyPagesError(msg, limit=max_pages, size=nb_pages)
         page_sizes: list[tuple[float, float]] = []
         for index in range(nb_pages):
             try:
-                page = pdf_doc[index]
+                width, height = cast("tuple[float, float]", pdf_doc.get_page_size(index))  # pyright: ignore[reportUnknownMemberType]
             except pdfium.PdfiumError as exc:
-                # A damaged file opens and then fails here: PDFium cannot load a page its page tree counts and does not hold.
+                # A damaged file opens and then fails here: PDFium cannot size a page its page tree counts and does not hold.
                 msg = f"Page {index + 1} of the PDF could not be drawn ({exc})."
                 raise PdfDocumentUnreadableError(msg) from exc
-            try:
-                width = cast("float", page.get_width())
-                height = cast("float", page.get_height())
-            finally:
-                page.close()
             # Checked rather than caught: for a page with no area pypdfium2 raises the same ValueError as for a bad
             # scale, which is the step's fault and not the file's.
             if width <= 0 or height <= 0:
@@ -271,18 +321,9 @@ class PyPdfium2Renderer:
             # Not a scale any page is drawn at: pypdfium2 refuses it when the first page is drawn, as the step's fault.
             return [scale] * nb_pages
         page_scales = [_scale_within(width=width, height=height, scale=scale, max_pixels=limits.max_page_view_pixels) for width, height in page_sizes]
-        total_pixels = sum(
-            _pixel_count(width=width, height=height, scale=page_scale) for (width, height), page_scale in zip(page_sizes, page_scales, strict=True)
-        )
-        if total_pixels > limits.max_page_views_pixels:
-            # Every page is drawn smaller by the same factor, so the page views keep their relative sizes; each side
-            # rounds up, so the factor leaves a pixel's margin per side and page.
-            margin_pixels = sum(
-                math.ceil(width * page_scale) + math.ceil(height * page_scale) + 1
-                for (width, height), page_scale in zip(page_sizes, page_scales, strict=True)
-            )
-            room_pixels = max(limits.max_page_views_pixels - margin_pixels, 1)
-            factor = math.sqrt(room_pixels / total_pixels)
+        # Every page is drawn smaller by the same factor, so the page views keep their relative sizes.
+        factor = _scale_factor_within(page_sizes=page_sizes, page_scales=page_scales, max_pixels=limits.max_page_views_pixels)
+        if factor < 1:
             page_scales = [page_scale * factor for page_scale in page_scales]
         if any(page_scale < scale for page_scale in page_scales):
             log.warning(
@@ -293,7 +334,11 @@ class PyPdfium2Renderer:
 
     @staticmethod
     def _render_page_sync(*, pdf_doc: pdfium.PdfDocument, page_index: int, scale: float) -> Image.Image:
-        page = pdf_doc[page_index]
+        try:
+            page = pdf_doc[page_index]
+        except pdfium.PdfiumError as exc:
+            msg = f"Page {page_index + 1} of the PDF could not be drawn ({exc})."
+            raise PdfDocumentUnreadableError(msg) from exc
         try:
             pil_img: Image.Image = page.render(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
                 scale=scale,  # pyright: ignore[reportArgumentType]
@@ -303,6 +348,18 @@ class PyPdfium2Renderer:
         finally:
             page.close()
         return pil_img  # pyright: ignore[reportUnknownVariableType]
+
+    @staticmethod
+    def _encode_page_view_sync(
+        *,
+        page_view: Image.Image,
+        encode_page_view: Callable[[Image.Image], EncodedPageView],
+    ) -> EncodedPageView:
+        """Encode a page view and free its pixel buffer, before anything awaits what is done with the encoding."""
+        try:
+            return encode_page_view(page_view)
+        finally:
+            page_view.close()
 
     @staticmethod
     def _count_pdf_pages_sync(*, pdf_input: PdfInput) -> int:
@@ -395,46 +452,56 @@ class PyPdfium2Renderer:
         *,
         dpi: int,
         limits: PdfReadingConfig,
-        store_page_view: Callable[[Image.Image], Awaitable[StoredPageView]],
+        encode_page_view: Callable[[Image.Image], EncodedPageView],
+        store_page_view: Callable[[EncodedPageView], Awaitable[StoredPageView]],
     ) -> list[StoredPageView]:
-        """Draw each page of a PDF and hand it to `store_page_view`, one page at a time.
+        """Draw each page of a PDF, encode it and hand the encoding to `store_page_view`, one page at a time.
 
-        The pages are sized before any is drawn, within `limits`, and each page's bitmap is closed once
-        `store_page_view` returns, before the next page is drawn, so the process holds one page view at a time. The
-        PDFium lock is taken page by page, and released while a page view is stored.
+        The pages are sized before any is drawn, within `limits`. Each page is drawn under the PDFium lock, then encoded
+        by `encode_page_view` in a thread outside it, which frees the page's pixel buffer before `store_page_view` is
+        awaited, so the process holds at most one page bitmap per document, and none while storing. A cancellation
+        waits for the PDFium call under way to end before the lock is released and the document is closed.
 
         Args:
             pdf_input: PDF file path, bytes, or pathlib.Path
             dpi: The resolution the step asks for; a page larger than `limits` allow at it is drawn smaller
             limits: The pages and pixels the page views may hold
-            store_page_view: Stores one page view and returns what stands for it
+            encode_page_view: Encodes one page view; it runs in a worker thread and must not keep the image
+            store_page_view: Stores one encoded page view and returns what stands for it
 
         Returns:
             What `store_page_view` returned for each page, in page order
 
         Raises:
             PdfDocumentUnreadableError: The file is not a PDF PDFium opens, or one of its pages cannot be drawn.
-            PdfTooManyPagesError: The document has more pages than `limits.max_page_views_pages`.
+            PdfTooManyPagesError: The document has more pages than `limits` draw.
         """
         scale = dpi / PDFIUM2_REFERENCE_DPI
-        async with self._pdfium_lock:
-            pdf_doc = await asyncio.to_thread(self._open_pdf_for_page_views_sync, pdf_input=pdf_input)
+        # Filled by the worker thread as soon as the document is open, so that it is closed even when sizing fails.
+        opened: list[pdfium.PdfDocument] = []
         try:
             async with self._pdfium_lock:
-                page_scales = await asyncio.to_thread(self._plan_page_views_sync, pdf_doc, scale=scale, limits=limits)
+                page_scales = await PDFIUM_THREADS.run(
+                    self._open_and_plan_page_views_sync, pdf_input=pdf_input, scale=scale, limits=limits, opened=opened
+                )
+            [pdf_doc] = opened
             stored_page_views: list[StoredPageView] = []
             for page_index, page_scale in enumerate(page_scales):
                 async with self._pdfium_lock:
-                    page_view = await asyncio.to_thread(self._render_page_sync, pdf_doc=pdf_doc, page_index=page_index, scale=page_scale)
-                try:
-                    stored_page_views.append(await store_page_view(page_view))
-                finally:
-                    # Free the page's pixel buffer before the next page is drawn.
-                    page_view.close()
+                    page_view = await PDFIUM_THREADS.run(self._render_page_sync, pdf_doc=pdf_doc, page_index=page_index, scale=page_scale)
+                encoded_page_view = await PAGE_VIEW_ENCODE_THREADS.run(
+                    self._encode_page_view_sync, page_view=page_view, encode_page_view=encode_page_view
+                )
+                stored_page_views.append(await store_page_view(encoded_page_view))
             return stored_page_views
         finally:
-            async with self._pdfium_lock:
-                await asyncio.to_thread(pdf_doc.close)
+            if opened:
+                # Shielded, so that a second cancellation cannot leave the document to a finalizer outside the lock.
+                await asyncio.shield(self._close_document(pdf_doc=opened[0]))
+
+    async def _close_document(self, *, pdf_doc: pdfium.PdfDocument) -> None:
+        async with self._pdfium_lock:
+            await PDFIUM_THREADS.run(pdf_doc.close)
 
     async def count_pdf_pages(self, *, pdf_input: PdfInput) -> int:
         """The number of pages of a PDF, read without drawing any of them.
@@ -443,12 +510,12 @@ class PyPdfium2Renderer:
             PdfDocumentUnreadableError: PDFium could not open the file as a PDF.
         """
         async with self._pdfium_lock:
-            return await asyncio.to_thread(self._count_pdf_pages_sync, pdf_input=pdf_input)
+            return await PDFIUM_THREADS.run(self._count_pdf_pages_sync, pdf_input=pdf_input)
 
     async def extract_text_from_pdf_pages(self, pdf_input: PdfInput) -> list[str]:
         """Extract text from all pages of a PDF."""
         async with self._pdfium_lock:
-            return await asyncio.to_thread(self._extract_text_from_pdf_pages_sync, pdf_input)
+            return await PDFIUM_THREADS.run(self._extract_text_from_pdf_pages_sync, pdf_input)
 
     async def render_page_views_from_uri(
         self,
@@ -456,11 +523,18 @@ class PyPdfium2Renderer:
         *,
         dpi: int,
         limits: PdfReadingConfig,
-        store_page_view: Callable[[Image.Image], Awaitable[StoredPageView]],
+        encode_page_view: Callable[[Image.Image], EncodedPageView],
+        store_page_view: Callable[[EncodedPageView], Awaitable[StoredPageView]],
     ) -> list[StoredPageView]:
-        """Draw and store the page views of the PDF at a URI, as :meth:`render_page_views` does."""
+        """Draw, encode and store the page views of the PDF at a URI, as :meth:`render_page_views` does."""
         pdf_input = await _resolve_pdf_uri_to_input(pdf_uri)
-        return await self.render_page_views(pdf_input=pdf_input, dpi=dpi, limits=limits, store_page_view=store_page_view)
+        return await self.render_page_views(
+            pdf_input=pdf_input,
+            dpi=dpi,
+            limits=limits,
+            encode_page_view=encode_page_view,
+            store_page_view=store_page_view,
+        )
 
     async def extract_text_from_pdf_pages_from_uri(self, pdf_uri: str) -> list[str]:
         """Extract text from all pages of a PDF from URI."""
@@ -493,7 +567,7 @@ class PyPdfium2Renderer:
             Dictionary mapping page index (1-based) to list of ExtractedImageFromPage
         """
         async with self._pdfium_lock:
-            return await asyncio.to_thread(
+            return await PDFIUM_THREADS.run(
                 self._extract_embedded_images_from_pdf_sync,
                 pdf_input,
                 limits=limits,

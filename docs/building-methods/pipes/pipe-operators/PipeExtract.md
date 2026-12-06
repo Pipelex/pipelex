@@ -84,11 +84,11 @@ max_embedded_images_pixels = 2_000_000_000
 ```
 
 - A page whose view at `page_views_dpi` would hold more than `max_page_view_pixels` pixels is drawn at the largest resolution within that limit, keeping its proportions.
-- When the page views of one document would together hold more than `max_page_views_pixels` pixels, every page is drawn smaller by the same factor.
-- A PDF with more pages than `max_page_views_pages` gets no page views: the step fails with `input.too_large`, naming the input, before any page is drawn.
-- Each page view is drawn, encoded and stored before the next page is drawn, so a long PDF holds one page view in memory at a time.
+- When the page views of one document would together hold more than `max_page_views_pixels` pixels, every page is drawn smaller by the same factor, the largest that keeps them within the limit once each side is rounded to whole pixels.
+- A PDF with more pages than `max_page_views_pages`, or than `max_page_views_pixels` gives one pixel each, gets no page views: the step fails with `input.too_large`, naming the input, before any page is drawn.
+- Each page view is drawn, encoded and freed before it is stored, and stored before the next page is drawn, so a long PDF holds at most one page bitmap in memory at a time, and none while it is stored.
 
-When the extraction's model is the built-in `pypdfium2-extract-pdf`, it reads the embedded images page by page and stops once it holds `max_page_images` images. An image it would have to decode into more than `max_embedded_image_pixels` pixels is left out, as are the images past `max_embedded_images_pixels` pixels decoded from one document; a warning is logged when any is left out. An embedded JPEG returned as it is decodes nothing and counts toward neither limit.
+When the extraction's model is the built-in `pypdfium2-extract-pdf`, it reads the embedded images page by page and stops once it holds `max_page_images` images. An image it would have to decode into more than `max_embedded_image_pixels` pixels is left out, and so is an image that would take the pixels decoded from one document past `max_embedded_images_pixels`, while a later, smaller image that still fits is decoded and kept; a warning is logged when any is left out. An embedded JPEG returned as it is decodes nothing and counts toward neither limit.
 
 The defaults leave every ordinary document untouched. If you run the runtime yourself, raise them in your `.pipelex/pipelex.toml` for documents that need more.
 

@@ -11,14 +11,18 @@ from tests.cases import DocumentTestCases
 class TestPdfRender:
     @pytest.mark.parametrize("file_path", DocumentTestCases.PDF_FILE_PATHS)
     async def test_render_pdf_from_path(self, file_path: str):
-        async def _keep_size(page_view: Image.Image) -> tuple[int, int]:  # ruff: ignore[unused-async]
+        def _keep_size(page_view: Image.Image) -> tuple[int, int]:
             return page_view.size
+
+        async def _keep_encoded(page_view_size: tuple[int, int]) -> tuple[int, int]:  # ruff: ignore[unused-async]
+            return page_view_size
 
         page_view_sizes = await pypdfium2_renderer.render_page_views(
             pdf_input=file_path,
             dpi=72,
             limits=pdf_reading_limits(),
-            store_page_view=_keep_size,
+            encode_page_view=_keep_size,
+            store_page_view=_keep_encoded,
         )
         assert len(page_view_sizes) > 0
 
