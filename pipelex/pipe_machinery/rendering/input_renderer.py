@@ -4,6 +4,7 @@ from typing import Any, cast
 
 import tomlkit
 
+from pipelex.core.concepts.expected_shape_budget import expected_shape_field_budget
 from pipelex.core.memory.input_shaper import InputKind, InputShaper
 from pipelex.core.pipes.inputs.exceptions import NoInputsRequiredError
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
@@ -45,7 +46,7 @@ def build_inputs_template(the_pipe: PipeAbstract, *, explicit: bool = False) -> 
     if not the_pipe.inputs.root:
         raise NoInputsRequiredError(no_inputs_message(pipe_ref=the_pipe.pipe_ref))
 
-    envelope_template = the_pipe.inputs.build_inputs_template(concept_provider=get_concept_library())
+    envelope_template = the_pipe.inputs.build_inputs_template(concept_provider=get_concept_library(), max_fields=expected_shape_field_budget())
     if explicit:
         return envelope_template
     return _delighten_template(envelope_template, input_specs=the_pipe.inputs)

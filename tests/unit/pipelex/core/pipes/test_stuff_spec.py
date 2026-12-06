@@ -128,7 +128,9 @@ class TestStuffSpecStructurelessRender:
         concept = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.ANYTHING)
         stuff_spec = StuffSpec(concept=concept)
 
-        result = stuff_spec.render_stuff_spec(concept_provider=_RefusingConceptProvider(), output_format=ConceptRepresentationFormat.SCHEMA)
+        result = stuff_spec.render_stuff_spec(
+            concept_provider=_RefusingConceptProvider(), output_format=ConceptRepresentationFormat.SCHEMA, max_fields=None
+        )
 
         assert result["concept"] == "native.Anything"
         assert result["content"] == {"title": "native.Anything", "description": concept.description, "not": {"type": ["array", "null"]}}
@@ -137,7 +139,9 @@ class TestStuffSpecStructurelessRender:
         concept = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.ANYTHING)
         stuff_spec = StuffSpec(concept=concept, multiplicity=True)
 
-        result = stuff_spec.render_stuff_spec(concept_provider=_RefusingConceptProvider(), output_format=ConceptRepresentationFormat.SCHEMA)
+        result = stuff_spec.render_stuff_spec(
+            concept_provider=_RefusingConceptProvider(), output_format=ConceptRepresentationFormat.SCHEMA, max_fields=None
+        )
 
         assert result["content"] == {
             "type": "array",
@@ -148,7 +152,9 @@ class TestStuffSpecStructurelessRender:
         concept = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.ANYTHING)
         stuff_spec = StuffSpec(concept=concept, multiplicity=3)
 
-        result = stuff_spec.render_stuff_spec(concept_provider=_RefusingConceptProvider(), output_format=ConceptRepresentationFormat.SCHEMA)
+        result = stuff_spec.render_stuff_spec(
+            concept_provider=_RefusingConceptProvider(), output_format=ConceptRepresentationFormat.SCHEMA, max_fields=None
+        )
 
         assert result["content"] == {
             "type": "array",
@@ -161,7 +167,9 @@ class TestStuffSpecStructurelessRender:
         concept = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.ANYTHING)
         stuff_spec = StuffSpec(concept=concept)
 
-        result = stuff_spec.render_stuff_spec(concept_provider=_RefusingConceptProvider(), output_format=ConceptRepresentationFormat.JSON)
+        result = stuff_spec.render_stuff_spec(
+            concept_provider=_RefusingConceptProvider(), output_format=ConceptRepresentationFormat.JSON, max_fields=None
+        )
 
         assert result == {"concept": "native.Anything", "content": {}}
 
@@ -170,7 +178,9 @@ class TestStuffSpecStructurelessRender:
         concept = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.ANYTHING)
         stuff_spec = StuffSpec(concept=concept, multiplicity=multiplicity)
 
-        result = stuff_spec.render_stuff_spec(concept_provider=_RefusingConceptProvider(), output_format=ConceptRepresentationFormat.JSON)
+        result = stuff_spec.render_stuff_spec(
+            concept_provider=_RefusingConceptProvider(), output_format=ConceptRepresentationFormat.JSON, max_fields=None
+        )
 
         assert result == {"concept": "native.Anything", "content": [{}]}
 
@@ -179,4 +189,6 @@ class TestStuffSpecStructurelessRender:
         stuff_spec = StuffSpec(concept=concept)
 
         with pytest.raises(ConceptValueError, match="no structure class"):
-            stuff_spec.render_stuff_spec(concept_provider=_RefusingConceptProvider(), output_format=ConceptRepresentationFormat.PYTHON)
+            stuff_spec.render_stuff_spec(
+                concept_provider=_RefusingConceptProvider(), output_format=ConceptRepresentationFormat.PYTHON, max_fields=None
+            )

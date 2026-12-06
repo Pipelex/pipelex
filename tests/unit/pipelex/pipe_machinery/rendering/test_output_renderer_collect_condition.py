@@ -5,6 +5,7 @@ from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.concept_representation_generator import ConceptRepresentationFormat
 from pipelex.core.concepts.exceptions import ConceptError
+from pipelex.core.concepts.expected_shape_budget import expected_shape_field_budget
 from pipelex.libraries.concept.concept_library import ConceptLibrary
 from pipelex.pipe_machinery.rendering.output_renderer import (
     _collect_possible_outputs,  # pyright: ignore[reportPrivateUsage]
@@ -54,7 +55,7 @@ class TestCollectPossibleOutputsCondition:
         assert result == [{"concept_ref": "test.Summary", "content": {"text": "summary text"}}]
         get_pipe_mock.assert_called_once_with(pipe_code="make_summary", referring_pipe_code=condition_pipe.code)
         mapped_pipe.output.render_stuff_spec.assert_called_once_with(
-            concept_provider=renderer_concept_library, output_format=ConceptRepresentationFormat.JSON
+            concept_provider=renderer_concept_library, output_format=ConceptRepresentationFormat.JSON, max_fields=expected_shape_field_budget()
         )
 
     def test_multiple_mapped_pipes_are_ordered_deterministically(self, mocker: MockerFixture) -> None:

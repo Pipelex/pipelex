@@ -45,7 +45,9 @@ class TestAnythingSchemaAgreement:
         """R4: the published `Anything` schema and the input shaper accept and refuse the same JSON types."""
         input_specs = build_input_specs([("payload", "native.Anything", multiplicity)])
         stuff_spec = input_specs.root["payload"]
-        rendered = stuff_spec.render_stuff_spec(concept_provider=get_concept_library(), output_format=ConceptRepresentationFormat.SCHEMA)
+        rendered = stuff_spec.render_stuff_spec(
+            concept_provider=get_concept_library(), output_format=ConceptRepresentationFormat.SCHEMA, max_fields=None
+        )
         json_schema = rendered["content"]
 
         # The `types-jsonschema` overloads of `is_valid` carry an `Unknown` arm.
