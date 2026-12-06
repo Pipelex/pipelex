@@ -207,7 +207,7 @@ response = await runner.execute(
 )
 ```
 
-A temporary library will be created holding the Pipelex bundle, and the library_id will be pipeline_run_id. Since no `pipe_code` is passed, the generated content must declare `main_pipe` at the top of the bundle (e.g. `main_pipe = "my_pipe"`) so the runner knows which pipe to execute — otherwise pass `pipe_code=` explicitly.
+A temporary library will be created holding the Pipelex bundle, under a library id the runtime mints for this execution, so that two executions never share a library, even under the same `pipeline_run_id`. Since no `pipe_code` is passed, the generated content must declare `main_pipe` at the top of the bundle (e.g. `main_pipe = "my_pipe"`) so the runner knows which pipe to execute — otherwise pass `pipe_code=` explicitly.
 
 ### 3. Reuse Library IDs for Related Executions
 

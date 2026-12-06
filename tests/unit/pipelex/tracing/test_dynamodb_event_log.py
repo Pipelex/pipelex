@@ -457,6 +457,21 @@ class TestDynamoDBEventLog:
         ]
         assert read_back == reference_log.read_events(_RUN_ID)
 
+    def test_a_read_for_one_writer_never_decodes_another_writer_s_rows(self, mocker: MockerFixture) -> None:
+        """Two executions of one run id write as two writers: a read for one returns its events and passes over the
+        other's rows before decoding them, so a row of the other's the event models refuse does not fail it.
+        """
+        event_log, fake_table = self._make_event_log_with_fake_table(mocker)
+        own_event = _chain_event(lineage=[], workflow_id="direct", attempt=1, sequence=0, writer_id="exec_second")
+        event_log.emit(_chain_event(lineage=[], workflow_id="direct", attempt=1, sequence=0, writer_id="exec_first"))
+        event_log.emit(own_event)
+        other_key = next(key for key, item in fake_table.items.items() if item["writer_id"] == "exec_first")
+        fake_table.items[other_key] = {**fake_table.items[other_key], "payload": '{"event_kind": "pipe_start", "bad": "traced-value"}'}
+
+        assert event_log.read_events(_RUN_ID, writer_id="exec_second") == [own_event]
+        with pytest.raises(EventLogSchemaMismatchError):
+            event_log.read_events(_RUN_ID)
+
     def test_init_translates_construction_error(self, mocker: MockerFixture) -> None:
         # A botocore failure while building the boto3 client (e.g. a misconfigured region) must surface as
         # the domain EventLogSetupError so best-effort callers (tracing assembly) degrade rather than abort.
