@@ -14,7 +14,8 @@ This is the self-hosted sender of the caller-webhook contract (Pipelex's conform
 - **The delivery.** Every URL is delivered on its own and at the same time as the others, with a short retry: an attempt
   succeeds on a ``2xx`` answered within :data:`ATTEMPT_BUDGET_SECONDS`, redirects are never followed, and a failed
   attempt is tried again after each wait of :data:`RETRY_WAITS_SECONDS`, so one delivery step makes at most
-  :data:`ATTEMPTS_PER_STEP` attempts at each URL. A destination the SSRF guard refuses logs its security event and is
+  :data:`ATTEMPTS_PER_STEP` attempts at each URL. Only the receiver's status is read: its reply's body is closed unread
+  (:mod:`pipelex.tools.network.status_only_send`). A destination the SSRF guard refuses logs its security event and is
   not tried again. A delivery that fails is logged and returned as its outcome, and never raises: it changes neither
   the run's outcome nor any other delivery.
 - **The attempt number.** Within one step, ``attempt`` increases from 1. A host that runs the step again for the same
@@ -50,6 +51,7 @@ from pipelex.system.environment import get_optional_env
 from pipelex.tools.network.exceptions import SsrfBlockedError
 from pipelex.tools.network.ssrf_guard import SsrfGuardedTransport
 from pipelex.tools.network.standard_webhooks import decode_webhook_secret, sign_webhook
+from pipelex.tools.network.status_only_send import post_reading_status_only
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -352,7 +354,8 @@ async def _deliver_one(
         }
         try:
             async with asyncio.timeout(ATTEMPT_BUDGET_SECONDS):
-                response = await client.post(target.url, content=body, headers=headers)
+                # Only the status is read: the receiver's reply body is closed unread, whatever it holds.
+                response = await post_reading_status_only(client=client, url=target.url, content=body, headers=headers)
         except SsrfBlockedError as refusal:
             # A security refusal, logged as its event with the run's identifiers from the delivery's log context, and
             # never tried again: the guard refuses the address the name resolves to, not a passing fault.

@@ -919,6 +919,42 @@ codes:
     see:
       - {title: "Library Configuration", href: "configuration/config-technical/library-config.md"}
 
+  - code: pipelex.deployment.image_paths_over_limit
+    title: "A structure a template reads holds more image fields than this runtime analyzes"
+    domain: method
+    retry: "no"
+    raised_as: problem
+    status: 422
+    detail: "The structure '{structure}' holds more than {limit} image fields, the most this runtime analyzes for a template reading it."
+    steps:
+      actor: {kind: change_method, detail: "Hold the images of '{structure}' in lists rather than in separate fields, so that it holds at most {limit} image fields at any depth, then run it again."}
+      other: {kind: contact_owner, detail: "Ask the method's owner to hold the images of '{structure}' in lists rather than in separate fields."}
+    params:
+      structure: {type: identifier, description: "The structure class holding too many image fields."}
+      limit: {type: integer, description: "The most image fields this runtime analyzes for one structure."}
+    meaning: "A template that reads a structure is analyzed for the images it reaches, so that they are sent to the model beside the prompt. Each place a nested structure is held counts its image fields again, so a structure whose every level holds the level below more than once holds a number of image fields that doubles with each level. The method is valid, but this runtime refuses to build a pipe whose template reads a structure holding more image fields than its bound."
+    what_to_do: "Hold the images in lists rather than in separate fields, or nest the structures less. On your own runtime, the bound is `max_nested_image_paths` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`."
+    see:
+      - {title: "Library Configuration", href: "configuration/config-technical/library-config.md"}
+
+  - code: pipelex.deployment.pipe_run_budget_exceeded
+    title: "A run of the method would start more pipe runs than this runtime allows"
+    domain: method
+    retry: "no"
+    raised_as: problem
+    status: 422
+    detail: "A run of the method would start more than {budget} pipe runs in all, the most this runtime starts for one run, when it reached the pipe '{pipe}'."
+    steps:
+      actor: {kind: change_method, detail: "Make the method start at most {budget} pipe runs, such as with fewer steps or branches that each run the level below again, then run it again."}
+      other: {kind: contact_owner, detail: "Ask the method's owner to make the method start at most {budget} pipe runs."}
+    params:
+      pipe: {type: identifier, description: "The pipe whose run would have passed the budget."}
+      budget: {type: integer, description: "The most pipe runs this runtime starts for one run."}
+    meaning: "Every pipe a run reaches is a pipe run, and a controller whose steps or branches each run the level below again multiplies them: a method whose every level runs the level below twice starts a number of pipe runs that doubles with each level. The method is valid, but this runtime refuses to start a pipe run past its budget for one run, a dry run and a validation's dry runs included."
+    what_to_do: "Restructure the method so that it starts fewer pipe runs, such as a batch over a list in place of steps that repeat the same pipe. On your own runtime, the budget is `max_pipe_runs` under `[interpreter.pipe_run]` in `.pipelex/pipelex.toml`."
+    see:
+      - {title: "Pipe Run Configuration", href: "configuration/config-practical/pipe-run-config.md"}
+
   - code: pipelex.deployment.repeated_values_over_limit
     title: "A value of the run repeats its shared parts more than this runtime writes out"
     domain: method

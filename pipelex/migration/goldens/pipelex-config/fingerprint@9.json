@@ -641,6 +641,15 @@
         "ge": 1
       }
     },
+    "interpreter.method_limits.max_nested_image_paths": {
+      "value_type": "int",
+      "required": true,
+      "default": 1000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
     "interpreter.method_limits.max_repeated_characters": {
       "value_type": "int",
       "required": true,
@@ -802,6 +811,15 @@
       "value_type": "table",
       "required": true,
       "open_node": false
+    },
+    "interpreter.pipe_run.max_pipe_runs": {
+      "value_type": "int",
+      "required": true,
+      "default": 100000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
     },
     "interpreter.pipe_run.pipe_stack_limit": {
       "value_type": "int",
@@ -1644,6 +1662,33 @@
       "open_node": false,
       "constraints": {
         "ge": 1
+      }
+    },
+    "runtime.network.max_run_url_text_bytes": {
+      "value_type": "int",
+      "required": true,
+      "default": 500000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.network.name_resolution_threads": {
+      "value_type": "int",
+      "required": true,
+      "default": 32,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.network.name_resolution_timeout_seconds": {
+      "value_type": "float",
+      "required": true,
+      "default": 10.0,
+      "open_node": false,
+      "constraints": {
+        "gt": 0
       }
     },
     "runtime.observer": {

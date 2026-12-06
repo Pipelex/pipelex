@@ -139,6 +139,8 @@ The policies of a runner deployment.
 | [`pipelex.deployment.dry_run_mock_budget_exceeded`](pipelex/deployment/dry_run_mock_budget_exceeded.md) | A dry run of the method would build more mock items than this runtime allows | `method` | `no` | `422` |
 | [`pipelex.deployment.dry_run_mock_text_budget_exceeded`](pipelex/deployment/dry_run_mock_text_budget_exceeded.md) | A dry run of the method would build more mock text than this runtime allows | `method` | `no` | `422` |
 | [`pipelex.deployment.file_input_walk_budget_exceeded`](pipelex/deployment/file_input_walk_budget_exceeded.md) | Finding which steps read the run's file inputs would visit more pipes than this runtime allows | `method` | `no` | `422` |
+| [`pipelex.deployment.image_paths_over_limit`](pipelex/deployment/image_paths_over_limit.md) | A structure a template reads holds more image fields than this runtime analyzes | `method` | `no` | `422` |
+| [`pipelex.deployment.pipe_run_budget_exceeded`](pipelex/deployment/pipe_run_budget_exceeded.md) | A run of the method would start more pipe runs than this runtime allows | `method` | `no` | `422` |
 | [`pipelex.deployment.repeated_values_over_limit`](pipelex/deployment/repeated_values_over_limit.md) | A value of the run repeats its shared parts more than this runtime writes out | `method` | `no` | `422` |
 | [`pipelex.deployment.token_claims_invalid`](pipelex/deployment/token_claims_invalid.md) | The token's claims cannot be used | `operator` | `no` | `500` |
 

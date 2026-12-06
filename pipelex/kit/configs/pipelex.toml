@@ -95,6 +95,13 @@ is_fetch_ssrf_guard_enabled = true
 # uncompressed response declaring a larger Content-Length is refused before its body is read, and one
 # that keeps coming is cut off at this size. Raise it if your methods read larger files from URLs you trust.
 max_fetch_bytes = 100_000_000
+# The most bytes of text one run loads from the URLs its Text, Markdown, Html and JSON values carry, all
+# together: a run whose texts pass it is refused as too large. Raise it if your methods read many large texts.
+max_run_url_text_bytes = 500_000_000
+# Host names are resolved on a thread pool of their own, this many threads, each resolution given at most
+# this many seconds, a wait for a free thread included.
+name_resolution_threads = 32
+name_resolution_timeout_seconds = 10.0
 
 ####################################################################################################
 # Secrets Config
@@ -316,6 +323,9 @@ max_declared_item_count_ceiling = 1000
 # The most mock items one in-process dry run or one validation builds in all, whatever the slots, a mock object
 # counting every object nested in it.
 max_dry_run_mock_items = 100000
+# The most image fields one structure a template reads may hold at any depth, counting each place a nested
+# structure is held.
+max_nested_image_paths = 1000
 # The most characters one in-process dry run or one validation builds of the mock texts filled to a field's
 # constraints, such as a min_length.
 max_dry_run_mock_text_characters = 20000000

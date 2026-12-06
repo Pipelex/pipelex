@@ -282,6 +282,7 @@ MultiplicityCountMismatchError | input.wrong_multiplicity
 NativeConceptDefinitionError | runtime.unexpected
 NativeConceptRedeclarationError | method.name_conflict
 NeitherUrlNorDataError | provider.response_invalid
+NestedImagePathLimitError | pipelex.deployment.image_paths_over_limit
 NestedKeyConflictError | pipe.template_render_failed
 NoInputsRequiredError | request.unsupported
 NullInputError | input.invalid
@@ -325,6 +326,7 @@ PipeOperatorModelAvailabilityError | inherits cause, else model.unavailable
 PipeOperatorModelChoiceError | inherits cause, else model.unknown
 PipeParallelFactoryError | method.schema_violation
 PipeRouterError | inherits cause, else runtime.unexpected
+PipeRunBudgetError | pipelex.deployment.pipe_run_budget_exceeded
 PipeRunError | inherits cause, else runtime.unexpected; or chosen: model.output_schema_mismatch, pipe.condition_unmatched, pipe.condition_refused, pipe.input_unresolved, method.function_invalid, method.template_invalid, method.pipe_unresolved, method.schema_violation, method.wiring_invalid, method.name_conflict, method.optional_unhandled, method.output_multiplicity_mismatch
 PipeRunInputsError | one of pipe.input_unresolved, input.missing, input.invalid, input.reference_not_found, method.wiring_invalid
 PipeRunParamsError | method.schema_violation
@@ -464,6 +466,7 @@ UnsupportedSchemaError | runtime.unexpected
 UriContentTooLargeError | input.too_large
 UriReadRefusedError | one of security.input_url_refused, security.method_url_refused
 UriTextNotUtf8Error | input.file_unreadable
+UriTextRunBudgetError | input.too_large
 UriTextTooLargeError | input.too_large
 UrlSyntaxError | input.invalid
 ValidateBundleError | one of method.invalid, request.invalid

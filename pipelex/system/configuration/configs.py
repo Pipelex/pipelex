@@ -64,7 +64,15 @@ class KitConfig(ConfigModel):
 
 
 class PipeRunConfig(ConfigModel):
+    """`[interpreter.pipe_run]`: the bounds of one run's pipe runs.
+
+    `pipe_stack_limit` bounds how deeply pipe runs nest. `max_pipe_runs` bounds how many one run starts in all, live or
+    dry: a controller whose steps or branches each run the level below again multiplies them with each level, which a
+    bound on depth leaves open (`pipelex.pipe_run.pipe_run_budget`).
+    """
+
     pipe_stack_limit: int
+    max_pipe_runs: int = Field(ge=1)
 
 
 class ReportingConfig(ConfigModel):
@@ -158,6 +166,10 @@ class MethodLimitsConfig(ConfigModel):
     will read a run's file inputs (`pipelex.pipeline.file_input_consumers`), a pipe reached with the same tracked inputs
     being visited once. A method whose walk would visit more is refused before the run starts, as the method's own.
 
+    `max_nested_image_paths` is the most image fields one structure a template reads may hold at any depth, counting each
+    place a nested structure is held: a structure whose every level holds the level below more than once holds a number
+    of them that doubles with each level, and a pipe whose template reads one holding more is refused when it is built
+    (`pipelex.core.stuffs.image_field_search`). A request cannot change it.
     `max_repeated_values` and `max_repeated_characters` bound how much writing a value out may repeat of the parts it
     shares, beyond the distinct parts it holds: a `PipeCompose` field written `{ from = "x" }` holds the very value `x`
     names, so a chain of steps each copying the last value into two fields doubles what is written at every step while
@@ -168,6 +180,7 @@ class MethodLimitsConfig(ConfigModel):
     max_declared_item_count: int = Field(ge=1, le=DECLARED_ITEM_COUNT_CEILING)
     max_declared_item_count_ceiling: int = Field(ge=1, le=DECLARED_ITEM_COUNT_CEILING)
     max_dry_run_mock_items: int = Field(ge=1)
+    max_nested_image_paths: int = Field(ge=1)
     max_dry_run_mock_text_characters: int = Field(ge=1)
     max_expected_shape_fields: int = Field(ge=1)
     max_file_input_walk_visits: int = Field(ge=1)

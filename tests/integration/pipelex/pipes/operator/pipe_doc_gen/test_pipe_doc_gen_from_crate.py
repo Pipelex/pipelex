@@ -138,7 +138,7 @@ def _mixed_tree_request(*, tmp_path: Path) -> Generator[PipeFuncExecutionRequest
                 pipe_code="mixed_tree.greet",
                 function_name="mixed_funcs.greet_it",
                 working_memory=WorkingMemoryFactory.make_empty(),
-                pipe_run_params=PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=10, batch_max_concurrency=None),
+                pipe_run_params=PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
             )
         finally:
             library_manager.teardown(library_id=build_library_id)

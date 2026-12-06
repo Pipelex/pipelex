@@ -68,6 +68,8 @@ class PipelexErrorCode(StrEnum):
     DEPLOYMENT_DRY_RUN_MOCK_BUDGET_EXCEEDED = "pipelex.deployment.dry_run_mock_budget_exceeded"
     DEPLOYMENT_DRY_RUN_MOCK_TEXT_BUDGET_EXCEEDED = "pipelex.deployment.dry_run_mock_text_budget_exceeded"
     DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED = "pipelex.deployment.file_input_walk_budget_exceeded"
+    DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT = "pipelex.deployment.image_paths_over_limit"
+    DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED = "pipelex.deployment.pipe_run_budget_exceeded"
     DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT = "pipelex.deployment.repeated_values_over_limit"
     DEPLOYMENT_TOKEN_CLAIMS_INVALID = "pipelex.deployment.token_claims_invalid"
     DOCGEN_ENGINE_UNAVAILABLE = "pipelex.docgen.engine_unavailable"
@@ -893,6 +895,38 @@ class DeploymentFileInputWalkBudgetExceededParams(PipelexErrorParams):
     budget: int
 
 
+class DeploymentImagePathsOverLimitParams(PipelexErrorParams):
+    """The parameters of `pipelex.deployment.image_paths_over_limit`.
+
+    A structure a template reads holds more image fields than this runtime analyzes.
+
+    Attributes:
+        structure: The structure class holding too many image fields.
+        limit: The most image fields this runtime analyzes for one structure.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT
+
+    structure: str
+    limit: int
+
+
+class DeploymentPipeRunBudgetExceededParams(PipelexErrorParams):
+    """The parameters of `pipelex.deployment.pipe_run_budget_exceeded`.
+
+    A run of the method would start more pipe runs than this runtime allows.
+
+    Attributes:
+        pipe: The pipe whose run would have passed the budget.
+        budget: The most pipe runs this runtime starts for one run.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED
+
+    pipe: str
+    budget: int
+
+
 class DeploymentRepeatedValuesOverLimitParams(PipelexErrorParams):
     """The parameters of `pipelex.deployment.repeated_values_over_limit`.
 
@@ -1250,6 +1284,8 @@ PIPELEX_ERROR_PARAMS: dict[PipelexErrorCode, type[PipelexErrorParams]] = {
     PipelexErrorCode.DEPLOYMENT_DRY_RUN_MOCK_BUDGET_EXCEEDED: DeploymentDryRunMockBudgetExceededParams,
     PipelexErrorCode.DEPLOYMENT_DRY_RUN_MOCK_TEXT_BUDGET_EXCEEDED: DeploymentDryRunMockTextBudgetExceededParams,
     PipelexErrorCode.DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED: DeploymentFileInputWalkBudgetExceededParams,
+    PipelexErrorCode.DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT: DeploymentImagePathsOverLimitParams,
+    PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED: DeploymentPipeRunBudgetExceededParams,
     PipelexErrorCode.DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT: DeploymentRepeatedValuesOverLimitParams,
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: DeploymentTokenClaimsInvalidParams,
     PipelexErrorCode.DOCGEN_ENGINE_UNAVAILABLE: DocgenEngineUnavailableParams,
@@ -1922,6 +1958,37 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
             "Ask the method's owner to simplify how its steps call one another, so that finding the steps reading the run's files visits at most "
             "{budget} pipes."
         ),
+    ),
+    PipelexErrorCode.DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT: PipelexErrorEntry(
+        title="A structure a template reads holds more image fields than this runtime analyzes",
+        domain="method",
+        retry="no",
+        status=422,
+        detail="The structure '{structure}' holds more than {limit} image fields, the most this runtime analyzes for a template reading it.",
+        actor_step="change_method",
+        actor_step_detail=(
+            "Hold the images of '{structure}' in lists rather than in separate fields, so that it holds at most {limit} image fields at any depth, "
+            "then run it again."
+        ),
+        other_step="contact_owner",
+        other_step_detail="Ask the method's owner to hold the images of '{structure}' in lists rather than in separate fields.",
+    ),
+    PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED: PipelexErrorEntry(
+        title="A run of the method would start more pipe runs than this runtime allows",
+        domain="method",
+        retry="no",
+        status=422,
+        detail=(
+            "A run of the method would start more than {budget} pipe runs in all, the most this runtime starts for one run, when it reached the "
+            "pipe '{pipe}'."
+        ),
+        actor_step="change_method",
+        actor_step_detail=(
+            "Make the method start at most {budget} pipe runs, such as with fewer steps or branches that each run the level below again, then run "
+            "it again."
+        ),
+        other_step="contact_owner",
+        other_step_detail="Ask the method's owner to make the method start at most {budget} pipe runs.",
     ),
     PipelexErrorCode.DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT: PipelexErrorEntry(
         title="A value of the run repeats its shared parts more than this runtime writes out",
