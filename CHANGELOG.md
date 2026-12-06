@@ -4,7 +4,14 @@
 
 ### Changed
 
+- **A dry run counts the objects nested in a mock and the length of its mock texts**: a mock object now counts against `max_dry_run_mock_items` as many items as it holds objects, itself and every object of a concept nested in its fields at any depth, where it counted one whatever it held; and a new budget under `[interpreter.method_limits]`, `max_dry_run_mock_text_characters`, twenty million by default, bounds the characters of mock text one validation or dry run builds, refused past it with the new `pipelex.deployment.dry_run_mock_text_budget_exceeded`. A dry run builds its mock inputs and its mock objects in a pool of worker threads, off the event loop.
 - **`pipelex login` names the Pipelex Studio**: the command's help, its messages and its documentation now call the place that creates and revokes keys the Pipelex Studio, the product's new name, where they said the Pipelex app; the address it opens, `app.pipelex.com`, and the `PIPELEX_APP_URL` variable that overrides it are unchanged.
+
+### Fixed
+
+- **A pattern in verbose mode is held to the bound on counted repetitions**: a `pattern` fact written with the inline `x` flag, such as `(?x)(ab){ 100000}`, is now counted as the search engine reads it, its whitespace and comments no part of it and a count's braces allowed to hold whitespace, so a count past 10,000 positions is refused as `malformed` as it is without the flag.
+- **A dry run draws short texts from a pattern whose open repeats nest**: a mock drawn from a pattern such as `((a+)+)+` is planned before it is drawn, the generator repeating each open repeat fewer times as they nest, so a draw never passes the field's `max_length` or 10,000 characters and comes back at once.
+- **Compiled patterns are kept within a memory bound**: the patterns a validation compiles to judge and search values are kept for the next one in caches bounded by the memory they hold, not only by their number, and no longer in the `re` and `regex` modules' own caches.
 
 ## [v0.126.1] - 2026-12-04
 

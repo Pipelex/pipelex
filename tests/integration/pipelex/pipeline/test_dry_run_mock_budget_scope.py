@@ -1,7 +1,11 @@
+import threading
+from typing import Any
+
 import pytest
 from pytest_mock import MockerFixture
 
 from pipelex.config import get_config
+from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.pipes.declared_item_count_scope import scoped_dry_run_mock_budget
 from pipelex.core.pipes.exceptions import DryRunMockBudgetError
 from pipelex.core.stuffs.text_content import TextContent
@@ -76,6 +80,34 @@ input_item_name = "item"
 """
 
 
+# A summary holding two sections, each holding a long paragraph: every mock summary holds three objects and two texts
+# of at least two thousand characters.
+_LONG_SECTIONS = """domain = "budget_scope"
+description = "Summaries of long sections"
+main_pipe = "summarize"
+
+[concept.Section]
+description = "A section"
+
+[concept.Section.structure]
+paragraph = { type = "text", description = "The section's paragraph", required = true, min_length = 2000 }
+
+[concept.Summary]
+description = "A summary"
+
+[concept.Summary.structure]
+opening = { type = "concept", concept_ref = "budget_scope.Section", description = "The opening section", required = true }
+closing = { type = "concept", concept_ref = "budget_scope.Section", description = "The closing section" }
+
+[pipe.summarize]
+type = "PipeLLM"
+description = "Summarize the texts"
+inputs = { items = "Text[10]" }
+output = "Summary[10]"
+prompt = "Summarize these texts: $items"
+"""
+
+
 def _raised_from_budget(*, error: BaseException) -> bool:
     """Whether the budget's refusal is in `error`'s chain of causes."""
     current: BaseException | None = error
@@ -125,3 +157,35 @@ class TestDryRunMockBudgetScope:
 
         problem = exc_info.value.to_problem(view=ProblemView.OPERATOR)
         assert any(item.code == PipelexErrorCode.DEPLOYMENT_DRY_RUN_MOCK_BUDGET_EXCEEDED for item in problem.errors or [])
+
+    async def test_the_objects_nested_in_a_mock_spend_the_budget(self) -> None:
+        """Ten mock summaries holding two sections each spend thirty items, beside the ten mock inputs."""
+        with scoped_dry_run_mock_budget() as tally:
+            await validate_bundles_in_process(mthds_contents=[_LONG_SECTIONS])
+        assert tally.built >= 40
+        assert tally.text_characters >= 10 * 2 * 2000
+
+    async def test_long_mock_texts_past_the_text_budget_refuse_the_validation(self, mocker: MockerFixture) -> None:
+        """Twenty mock paragraphs of two thousand characters pass a text budget of ten thousand characters."""
+        mocker.patch.object(get_config().interpreter.method_limits, "max_dry_run_mock_text_characters", 10_000)
+
+        with pytest.raises(ValidateBundleError) as exc_info:
+            await validate_bundles_in_process(mthds_contents=[_LONG_SECTIONS])
+
+        problem = exc_info.value.to_problem(view=ProblemView.OPERATOR)
+        assert any(item.code == PipelexErrorCode.DEPLOYMENT_DRY_RUN_MOCK_TEXT_BUDGET_EXCEEDED for item in problem.errors or [])
+
+    async def test_mock_inputs_are_built_off_the_event_loop(self, mocker: MockerFixture) -> None:
+        """A run's mock inputs are built in a thread of the dry-run mock pool, never on the thread running the event loop."""
+        build_threads: list[str] = []
+        make_mock_inputs = WorkingMemoryFactory.make_mock_inputs
+
+        def recording_make_mock_inputs(*, needed_inputs: Any) -> Any:
+            build_threads.append(threading.current_thread().name)
+            return make_mock_inputs(needed_inputs=needed_inputs)
+
+        mocker.patch.object(WorkingMemoryFactory, "make_mock_inputs", side_effect=recording_make_mock_inputs)
+        await _mock_inputs_runner().execute(pipe_code="rewrite_items", mthds_contents=[_TEN_IN_TEN_OUT])
+
+        assert build_threads
+        assert all(name.startswith("pipelex-dry-run-mock") for name in build_threads)

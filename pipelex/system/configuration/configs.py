@@ -139,12 +139,19 @@ class MethodLimitsConfig(ConfigModel):
     `max_dry_run_mock_items` is the most mock items one in-process validation or dry run builds in all, whatever the
     slots: the per-slot maximum leaves their sum and their products unbounded, such as many inputs each declaring the
     maximum, or a batch over a list whose every branch builds another list. A distributed dry run counts each of its
-    worker activities against a budget of its own. A request cannot change it.
+    worker activities against a budget of its own. A request cannot change it. A mock object counts as many items as it
+    holds objects, itself and every object nested in it at any depth.
+
+    `max_dry_run_mock_text_characters` is the most characters of mock text one in-process validation or dry run builds
+    in all, such as the texts a dry run fills to a field's `min_length`, which the mock-item budget counts once whatever
+    their length. A distributed dry run counts each of its worker activities against a budget of its own. A request
+    cannot change it.
     """
 
     max_declared_item_count: int = Field(ge=1, le=DECLARED_ITEM_COUNT_CEILING)
     max_declared_item_count_ceiling: int = Field(ge=1, le=DECLARED_ITEM_COUNT_CEILING)
     max_dry_run_mock_items: int = Field(ge=1)
+    max_dry_run_mock_text_characters: int = Field(ge=1)
 
     @model_validator(mode="after")
     def validate_max_declared_item_count_within_ceiling(self) -> Self:

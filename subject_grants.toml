@@ -1100,6 +1100,10 @@ rationale = "Consumes the object_assignment; single operand."
 param = "object_assignment"
 rationale = "Consumes the object_assignment; single operand."
 
+["pipelex/cogt/content_generation/dry_mock.py::_report_object_leaf"]
+param = "object_assignment"
+rationale = "Reports the job of the object_assignment; single operand."
+
 ["pipelex/cogt/content_generation/dry_mock.py::build_mock_object"]
 param = "model_class"
 rationale = "Factory from source: builds the result from the model_class; single operand."
@@ -1125,6 +1129,14 @@ param = "object_assignment"
 rationale = "Consumes the object_assignment; single operand."
 
 ["pipelex/cogt/content_generation/dry_mock.py::dry_llm_gen_object_list"]
+param = "object_assignment"
+rationale = "Consumes the object_assignment; single operand."
+
+["pipelex/cogt/content_generation/dry_mock.py::dry_llm_gen_object_list_off_loop"]
+param = "object_assignment"
+rationale = "Consumes the object_assignment; single operand."
+
+["pipelex/cogt/content_generation/dry_mock.py::dry_llm_gen_object_off_loop"]
 param = "object_assignment"
 rationale = "Consumes the object_assignment; single operand."
 
@@ -2851,6 +2863,10 @@ rationale = "Factory from source: builds from the needed inputs; single operand.
 ["pipelex/core/memory/working_memory_factory.py::WorkingMemoryFactory.make_mock_stuff"]
 param = "typed_named_stuff_spec"
 rationale = "Factory from source: builds from the typed-named spec; single operand."
+
+["pipelex/core/pipes/dry_run_mock_threads.py::run_dry_run_mock_build"]
+param = "func"
+rationale = "Verb-object: runs the given mock-building callable in the dry-run mock pool, forwarding its own arguments as asyncio.to_thread does; positional-only, so no keyword of the callable is shadowed."
 
 ["pipelex/core/pipes/inputs/input_stuff_specs.py::InputStuffSpecs.get_required_stuff_spec"]
 param = "variable_name"

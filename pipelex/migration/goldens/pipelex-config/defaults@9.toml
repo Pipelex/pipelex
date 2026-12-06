@@ -580,6 +580,12 @@ max_declared_item_count_ceiling = 1000
 # whose every branch builds another list. A dry run that would build more is refused. A distributed dry run counts each
 # worker activity against a budget of its own. A request cannot change it.
 max_dry_run_mock_items = 100000
+# Each mock item counts once, whatever it holds: a mock object counts every object nested in it, at any depth.
+# The most characters of mock text one in-process dry run or one validation builds in all, such as the texts a dry run
+# fills to a field's min_length: the mock-item budget above counts a text once, whatever its length. A dry run that
+# would build more is refused. A distributed dry run counts each worker activity against a budget of its own. A request
+# cannot change it.
+max_dry_run_mock_text_characters = 20000000
 
 [interpreter.builder]
 fix_loop_max_attempts = 10

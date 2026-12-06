@@ -1766,6 +1766,43 @@
       ]
     },
     {
+      "code": "pipelex.deployment.dry_run_mock_text_budget_exceeded",
+      "title": "A dry run of the method would build more mock text than this runtime allows",
+      "domain": "method",
+      "retry": "no",
+      "raised_as": "problem",
+      "status": 422,
+      "detail": "A dry run of the method would build more than {budget} characters of mock text in all, the most this runtime builds for one dry run, when it reached {slot}.",
+      "steps": {
+        "actor": {
+          "kind": "change_method",
+          "detail": "Ask for shorter texts across the method, such as a smaller min_length on the text fields of the concepts it builds many of, so that a dry run builds at most {budget} characters of mock text, then run it again."
+        },
+        "other": {
+          "kind": "contact_owner",
+          "detail": "Ask the method's owner to ask for shorter texts across the method, so that a dry run builds at most {budget} characters of mock text."
+        }
+      },
+      "params": {
+        "slot": {
+          "type": "caller_text",
+          "description": "What the dry run was building when it passed the budget, such as a dry run's mock text."
+        },
+        "budget": {
+          "type": "integer",
+          "description": "The most characters of mock text this runtime builds for one dry run."
+        }
+      },
+      "meaning": "A validation dry-runs the method, building a mock value for every field of every object it mocks. A text field that states a min_length gets a mock text at least that long, so a method whose concepts hold long texts, nested in other concepts or in lists, makes one dry run build a great deal of text. The method is valid, but this runtime refuses to finish its dry run once the mock text it built would pass the budget. The budget covers one in-process validation or dry run, its mock inputs and its pipes together; a distributed dry run counts each of its worker activities against a budget of its own.",
+      "what_to_do": "Ask for shorter texts across the method: a smaller min_length on the text fields of the concepts it builds, or fewer of those objects in lists. On your own runtime, the budget is `max_dry_run_mock_text_characters` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`.",
+      "see": [
+        {
+          "title": "Library Configuration",
+          "href": "configuration/config-technical/library-config.md"
+        }
+      ]
+    },
+    {
       "code": "pipelex.deployment.token_claims_invalid",
       "title": "The token's claims cannot be used",
       "domain": "operator",
