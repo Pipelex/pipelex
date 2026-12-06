@@ -232,6 +232,7 @@ MethodDependencyNotShippedError | method.dependency_missing
 MethodEntryError | one of request.pipe_unspecified, method.ref_ambiguous, request.pipe_ambiguous, request.pipe_not_found, method.pipe_unresolved, method.package_invalid, method.syntax, method.invalid
 MethodFetchDisabledError | method.dependency_missing
 MethodFetchError | one of method.fetch_failed, pipelex.config.dependency_missing, method.not_found, method.package_invalid
+MethodFetchedPythonRefusedError | pipelex.deployment.custom_code_requires_sandbox
 MethodFileUnavailableError | one of runtime.unexpected, method.resource_missing
 MethodInstallError | one of pipelex.config.invalid, method.package_invalid
 MethodLockInvalidError | method.package_invalid

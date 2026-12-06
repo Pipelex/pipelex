@@ -51,6 +51,7 @@ There is deliberately **no** `pipelex.hub`. It was deleted rather than kept as a
 | reporting | `get_report_delegate`, `is_in_isolated_execution` |
 | run mode | `is_dry_run_forced`, `resolve_run_mode_for_boot`, `resolve_effective_run_mode` |
 | boot orchestrator | `get_boot_orchestrator` |
+| integration mode | `get_optional_integration_mode` |
 | tracing | `scoped_event_log`, `get_event_log_override` |
 | plugin registries | `get_inference_backend_registry`, `get_model_lister_registry`, `get_orchestrator_registry`, `get_bundle_validator_registry`, `get_storage_provider_registry`, `get_secrets_provider_registry`, `get_optional_service_error_vocabulary` |
 

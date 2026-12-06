@@ -1,6 +1,6 @@
 from pipelex import log
 from pipelex.plugins.pipe_func_executor_registry import DIRECT_PIPE_FUNC_EXECUTION_MODE
-from pipelex.runtime_hub import get_optional_config, get_required_config
+from pipelex.runtime_hub import get_optional_config, get_optional_integration_mode, get_required_config
 from pipelex.system.configuration.configs import PipelexConfig
 from pipelex.system.environment import get_optional_env
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
@@ -153,3 +153,17 @@ def is_pipe_func_sandbox_hosted() -> bool:
     and the PipeFunc validators gate on this: ``True`` ⇒ capture source + skip callable inspection.
     """
     return get_pipe_func_execution_mode() != DIRECT_PIPE_FUNC_EXECUTION_MODE
+
+
+def is_fetched_python_refused() -> bool:
+    """Whether a method package this runtime fetched by address is refused when it ships Python (non-raising).
+
+    True in a process that runs the methods its callers send it, the API server (`IntegrationMode.runs_methods_for_callers`),
+    when PipeFunc runs in-process: there a fetched package's Python is refused as a request's own Python is, with
+    `pipelex.deployment.custom_code_requires_sandbox`, rather than imported into the process. A person's own tools, and
+    a process booted by none, run the packages their user named; a sandbox-hosted deployment imports no method's Python.
+    """
+    if is_pipe_func_sandbox_hosted():
+        return False
+    integration_mode = get_optional_integration_mode()
+    return integration_mode is not None and integration_mode.runs_methods_for_callers
