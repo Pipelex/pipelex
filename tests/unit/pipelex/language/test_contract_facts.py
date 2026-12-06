@@ -1,3 +1,4 @@
+import re
 import time
 from typing import Any
 
@@ -6,6 +7,7 @@ import regex
 
 from pipelex.language.contract_facts import (
     _CACHE_MISS,  # pyright: ignore[reportPrivateUsage]
+    _COMPILE_VERDICTS,  # pyright: ignore[reportPrivateUsage]
     _COMPILED_PATTERNS,  # pyright: ignore[reportPrivateUsage]
     MAX_PATTERN_EXPANDED_POSITIONS,
     PATTERN_SEARCH_TIMEOUT_SECONDS,
@@ -191,17 +193,38 @@ class TestContractFacts:
         assert message is not None
         assert str(MAX_PATTERN_EXPANDED_POSITIONS) in message
 
+    def test_a_verbose_pattern_of_many_literal_braces_is_judged_quickly(self) -> None:
+        """In verbose mode a `{` holding no count is a literal brace, read no further than its first character a count
+        cannot hold, so a long pattern of them is judged in one pass.
+        """
+        pattern = "(?x)" + ("a{" + " " * 20) * 3000 + "}"
+        started = time.perf_counter()
+        assert pattern_compile_error(pattern=pattern) is None
+        assert time.perf_counter() - started < 1.0
+
+    def test_a_kept_pattern_counts_its_source_text_against_the_cache_bound(self) -> None:
+        """A pattern kept for the next search counts its own text, a long comment included, not only its compiled form."""
+        _COMPILED_PATTERNS.clear()  # pyright: ignore[reportPrivateUsage]
+        pattern = "(?x)a#" + "c" * 10_000
+        assert search_pattern(text="a", pattern=pattern) is True
+        assert _COMPILED_PATTERNS.size > len(pattern)  # pyright: ignore[reportPrivateUsage]
+
     def test_judging_and_searching_a_pattern_keep_its_compiled_form_in_bounded_caches_only(self) -> None:
         """A pattern judged and searched is compiled outside the engines' own caches, and the compiled form kept for the
         next search counts against a bound on the bytes the kept patterns hold.
         """
         regex_module_cache: dict[Any, Any] = getattr(regex, "_cache", None) or getattr(getattr(regex, "_main", None), "_cache", {})
         regex_cache_size = len(regex_module_cache)
-        pattern = "^ORDER-[0-9]{4}-[a-z]{3}$"
+        _COMPILE_VERDICTS.clear()  # pyright: ignore[reportPrivateUsage]
+        _COMPILED_PATTERNS.clear()  # pyright: ignore[reportPrivateUsage]
+        pattern = "^ORDER-[0-9]{4}-[a-z]{3}-kept-in-bounded-caches$"
         assert pattern_compile_error(pattern=pattern) is None
-        assert search_pattern(text="ORDER-2026-abc", pattern=pattern) is True
+        assert search_pattern(text="ORDER-2026-abc-kept-in-bounded-caches", pattern=pattern) is True
         assert len(regex_module_cache) == regex_cache_size
-        assert _COMPILED_PATTERNS.size > 0  # pyright: ignore[reportPrivateUsage]
+        standard_library_cache_keys = [*getattr(re, "_cache", {}), *getattr(re, "_cache2", {})]
+        assert not any(pattern in key for key in standard_library_cache_keys if isinstance(key, tuple))
+        assert _COMPILE_VERDICTS.get(key=pattern) is not _CACHE_MISS  # pyright: ignore[reportPrivateUsage]
+        assert _COMPILED_PATTERNS.get(key=pattern) is not _CACHE_MISS  # pyright: ignore[reportPrivateUsage]
 
     def test_a_sized_cache_drops_its_least_recently_used_entries_past_either_bound(self) -> None:
         """Past its number of entries or its total size, the cache drops what was used least recently, and never keeps an

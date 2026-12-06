@@ -99,6 +99,8 @@ class TestContractFactMocks:
             pytest.param({"pattern": "^(((((((a+)+)+)+)+)+)+)$"}, MAX_PATTERN_DRAW_LENGTH, id="open-repeats-nested-seven-deep"),
             pytest.param({"pattern": "^(((((a+)+)+)+)+)$", "max_length": 5}, 5, id="open-repeats-nested-within-a-max-length"),
             pytest.param({"pattern": "^((([a-z]+ ?)+, )+)$"}, MAX_PATTERN_DRAW_LENGTH, id="nested-words-and-lists"),
+            pytest.param({"pattern": "a" + "(?:" * 12 + "$" + ")+" * 12}, MAX_PATTERN_DRAW_LENGTH, id="open-repeats-of-an-anchor-nested"),
+            pytest.param({"pattern": "^x" + "(?:" * 12 + ")*" * 12 + "$"}, MAX_PATTERN_DRAW_LENGTH, id="open-repeats-of-an-empty-group-nested"),
         ],
     )
     def test_open_repeats_nested_deep_draw_short_texts_quickly(self, facts: dict[str, Any], longest: int) -> None:
@@ -111,9 +113,16 @@ class TestContractFactMocks:
         assert constraint_break_message(value=text, facts=facts) is None, text
         assert len(text) <= longest
 
-    def test_a_pattern_requiring_a_long_text_is_still_drawn_in_full(self) -> None:
-        """A pattern whose counted repetitions require a long text is drawn at that length, its open repeats kept short."""
-        facts = {"pattern": "^[A-Z]{3}-[0-9]{4000}(x+)$"}
+    @pytest.mark.parametrize(
+        "facts",
+        [
+            pytest.param({"pattern": "^[A-Z]{3}-[0-9]{4000}(x+)$"}, id="long-counted-repetition"),
+            pytest.param({"pattern": r"^(a{5000})\1\1$"}, id="group-read-back-twice"),
+            pytest.param({"pattern": "^b{2,3}c{2,3}$", "min_length": 5, "max_length": 5}, id="exact-length-between-repeat-counts"),
+        ],
+    )
+    def test_a_pattern_requiring_a_long_or_exact_text_is_still_drawn(self, facts: dict[str, Any]) -> None:
+        """A pattern whose texts must be long, or of a length only some repeat counts reach, is still drawn from."""
         assert constraint_break_message(value=mock_text(facts=facts), facts=facts) is None
 
     def test_every_mock_text_adds_its_length_to_the_dry_runs_text_budget(self) -> None:

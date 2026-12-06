@@ -26,6 +26,7 @@ import importlib
 import ipaddress
 import math
 import re
+import sys
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
@@ -424,6 +425,10 @@ also keeps a pattern within the counts RE2-based validators accept.
 
 _QUANTIFIER_COUNT = re.compile(r"\{(\d+)(?:,\d*)?\}")
 _VERBOSE_QUANTIFIER_COUNT = re.compile(r"(\d+)(?:,\d*)?")
+# The braces of a counted repetition in verbose mode, read no further than the first character a count cannot hold, so a
+# `#` (which makes the braces literal) or any other character ends the reading where it stands.
+_VERBOSE_QUANTIFIER_BRACES = re.compile(r"\{([\s\d,]*)\}")
+_WHITESPACE = re.compile(r"\s+")
 _MAX_COUNT_DIGITS = 7
 
 # A group's inline flags: those it turns on, those it turns off, and whether they hold for its contents (`:`) or for the
@@ -469,14 +474,11 @@ def _count_at(*, pattern: str, start: int, is_verbose: bool) -> tuple[str, int] 
     if not is_verbose:
         count_match = _QUANTIFIER_COUNT.match(pattern, start)
         return None if count_match is None else (count_match.group(1), count_match.end())
-    closing = pattern.find("}", start)
-    if closing < 0:
+    braces_match = _VERBOSE_QUANTIFIER_BRACES.match(pattern, start)
+    if braces_match is None:
         return None
-    contents = pattern[start + 1 : closing]
-    if "#" in contents:
-        return None
-    count_match = _VERBOSE_QUANTIFIER_COUNT.fullmatch("".join(character for character in contents if not character.isspace()))
-    return None if count_match is None else (count_match.group(1), closing + 1)
+    count_match = _VERBOSE_QUANTIFIER_COUNT.fullmatch(_WHITESPACE.sub("", braces_match.group(1)))
+    return None if count_match is None else (count_match.group(1), braces_match.end())
 
 
 def _verbose_inside_group(*, pattern: str, start: int, is_verbose: bool) -> tuple[bool, bool]:
@@ -593,7 +595,8 @@ _ESTIMATED_BYTES_PER_CLASS_CHARACTER = 8
 
 _COMPILED_PATTERN_CACHE_ENTRIES = 1024
 _COMPILED_PATTERN_CACHE_BYTES = 64 * 1024 * 1024
-"""The most the compiled patterns kept for searches hold together, by `_estimated_compiled_bytes`."""
+"""The most the compiled patterns kept for searches hold together, each charged `_estimated_compiled_bytes` and the size
+of its source text, which the cache keeps as its key."""
 
 _COMPILE_VERDICT_CACHE_ENTRIES = 1024
 _COMPILE_VERDICT_CACHE_CHARACTERS = 1024 * 1024
@@ -724,7 +727,7 @@ def _compiled_pattern(*, pattern: str) -> "regex.Pattern[str]":
     if not isinstance(cached, _CacheMiss):
         return cached
     compiled = regex.compile(pattern, cache_pattern=False)
-    _COMPILED_PATTERNS.put(key=pattern, value=compiled, size=_estimated_compiled_bytes(pattern=pattern))
+    _COMPILED_PATTERNS.put(key=pattern, value=compiled, size=_estimated_compiled_bytes(pattern=pattern) + sys.getsizeof(pattern))
     return compiled
 
 

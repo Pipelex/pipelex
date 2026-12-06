@@ -5,8 +5,9 @@ caller's concept structure decides how much that is: objects nested in objects, 
 texts drawn from a field's `pattern`. That is pure Python work, bounded by the dry run's budgets
 (`pipelex.core.pipes.declared_item_count`) but able to take seconds within them, so on the event loop it would hold up
 every other request or activity the loop serves. Every mock build pipelex reaches from asynchronous code runs in this
-pool, through `run_dry_run_mock_build`: the mock inputs of a run or a validation (`prepare_pipe_job`) and the mock
-objects of a dry object-generation leaf.
+pool, through `run_dry_run_mock_build`: the mock inputs of a run or a validation (`prepare_pipe_job`), the mock objects
+of a dry object-generation or structured-search leaf, a spreadsheet read's mock records, a function pipe's mock output and
+a compose pipe's fallback mock.
 
 The call runs in a copy of the caller's context, so it reads the budget scopes the caller opened and adds to the same
 tally, whose adds are atomic across threads. The pool is bounded, like the method-load pool and for the same reason: a

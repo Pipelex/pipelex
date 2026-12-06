@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:7607d16fde6e2407edc36a5fb69445bb7d4f30f109da16cabb181066894f8c4f"
+digest = "sha256:65b34ba8dab4072d698879a3ce7b22c5fe3fc8ee0b5653eafead21e2bbe2b00c"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-06T10:46:39Z"
-rationale = "real-catch: the new [interpreter.method_limits] max_dry_run_mock_text_characters key gets its line in library-config.md's example and its paragraph beside max_dry_run_mock_items; an added key with a shipped default needs no migration ledger entry, and its only narrowing (>= 1) lives in a Field annotation, no validator"
+reviewed_at = "2026-12-06T11:09:46Z"
+rationale = "real-catch: the max_dry_run_mock_items and max_dry_run_mock_text_characters comments now say a mock object counts itself and every nested object and that the text budget covers texts filled to a field's constraints, and library-config.md, pipe-run.md and understanding-multiplicity.md name the text budget; no key, default or validator changed"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "real-catch: the new [interpreter.method_limits] max_dry_run_mock_te
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:7e33043d50afdd9b9d99eba990f03ac28ff44b99"
+"pipelex/pipelex.toml" = "blob:0f172a193b8288e7b1527ff199a8cfb14cd45943"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"
