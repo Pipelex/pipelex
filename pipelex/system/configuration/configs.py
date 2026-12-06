@@ -148,12 +148,24 @@ class MethodLimitsConfig(ConfigModel):
     in all, such as the texts a dry run fills to a field's `min_length`, which the mock-item budget counts once whatever
     their length. A distributed dry run counts each of its worker activities against a budget of its own. A request
     cannot change it.
+
+    `max_method_load_pattern_search_seconds` is the most time the searches of authored `pattern` facts in the examples
+    and defaults of one method load may take together, each search still stopped at its own time limit: a load past it
+    refuses the pattern it was searching as malformed. A request cannot change it.
+
+    `max_run_input_pattern_search_seconds` is the most time the searches of authored `pattern` facts in one run's input
+    values may take together, each search still stopped at its own time limit and the values of one input at their
+    shared limit: the fields of its structured inputs while they are shaped, then the values of every slot at its entry
+    pipe's input gate, each against this budget. A value searched past it is refused as not checked. A request cannot
+    change it.
     """
 
     max_declared_item_count: int = Field(ge=1, le=DECLARED_ITEM_COUNT_CEILING)
     max_declared_item_count_ceiling: int = Field(ge=1, le=DECLARED_ITEM_COUNT_CEILING)
     max_dry_run_mock_items: int = Field(ge=1)
     max_dry_run_mock_text_characters: int = Field(ge=1)
+    max_method_load_pattern_search_seconds: float = Field(gt=0)
+    max_run_input_pattern_search_seconds: float = Field(gt=0)
 
     @model_validator(mode="after")
     def validate_max_declared_item_count_within_ceiling(self) -> Self:

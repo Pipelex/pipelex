@@ -55,6 +55,7 @@ from pipelex.core.stuffs.stuff import DictStuff, Stuff
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_content_factory import StuffContentFactory
 from pipelex.core.stuffs.stuff_factory import StuffFactory
+from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.tools.typing.pydantic_utils import describe_exception_without_input, validation_error_locations
 from pipelex.tools.uri.uri_resolver import resolve_local_path_reference
 
@@ -190,15 +191,18 @@ class InputShaper:
         working_memory = WorkingMemory(root={})
         for variable_name, value in pipeline_inputs.items():
             stuff_spec = input_specs.get_required_stuff_spec(variable_name=variable_name)
-            stuff = cls._shape_one(
-                value,
-                concept_provider=concept_provider,
-                stuff_spec=stuff_spec,
-                variable_name=variable_name,
-                search_scope=search_scope,
-                read_scope=read_scope,
-                inputs_base_dir=inputs_base_dir,
-            )
+            # The pattern searches of one input's structured items share one budget, as the values of a slot do at the
+            # input gate, besides the budget of the run's inputs the caller may have opened around the shaping.
+            with charging_pattern_searches_to(budget=PatternSearchBudget.for_input()):
+                stuff = cls._shape_one(
+                    value,
+                    concept_provider=concept_provider,
+                    stuff_spec=stuff_spec,
+                    variable_name=variable_name,
+                    search_scope=search_scope,
+                    read_scope=read_scope,
+                    inputs_base_dir=inputs_base_dir,
+                )
             working_memory.add_new_stuff(name=variable_name, stuff=stuff)
         return working_memory
 

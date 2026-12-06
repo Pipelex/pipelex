@@ -131,8 +131,11 @@ class TestContractFacts:
         even when it would match, while a value with a budget left is searched as usual.
         """
         facts = {"pattern": "^[a-z]+$"}
-        assert constraint_break_message(value="fine", facts=facts, pattern_budget=PatternSearchBudget(seconds=10.0)) is None
-        spent = PatternSearchBudget(seconds=0.0)
+        assert (
+            constraint_break_message(value="fine", facts=facts, pattern_budget=PatternSearchBudget(seconds=10.0, holder="the values of one input"))
+            is None
+        )
+        spent = PatternSearchBudget(seconds=0.0, holder="the values of one input")
         message = constraint_break_message(value="fine", facts=facts, pattern_budget=spent)
         assert message is not None
         assert "could not be checked against the pattern" in message

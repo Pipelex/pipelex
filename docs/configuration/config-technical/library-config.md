@@ -317,6 +317,21 @@ A mock object counts as many items as it holds objects: itself, and every object
 
 Whatever the maximum, a count is written with at most nine significant digits, leading zeros aside: the parser refuses a longer one before it reads the number, and no configuration or request may set a maximum above 999,999,999.
 
+## How Long Pattern Searches May Take
+
+A `pattern` contract fact is a regular expression an author wrote, searched in values a caller sends and in the examples and defaults the method declares. Each search is stopped after a tenth of a second, and the values of one input share one second ([Inline Structures](../../building-methods/concepts/inline-structures.md)). Neither bounds how many values are searched, so two more budgets, set under `[interpreter.method_limits]`, bound the searches together:
+
+```toml
+[interpreter.method_limits]
+max_method_load_pattern_search_seconds = 5.0
+max_run_input_pattern_search_seconds = 5.0
+```
+
+- **`max_method_load_pattern_search_seconds`** bounds the searches of one method load: every example and default its structure fields and input slots declare, judged when the load parses a bundle, builds its concepts and checks its sites. A load that spends it refuses the pattern it was searching as `malformed`, with `method.contract_fact_invalid`, naming the field. One load is one call into the pool of threads that loads run in, so a validation's own load of the bundles a request submits shares one budget, and a value judged twice in the same load is searched once.
+- **`max_run_input_pattern_search_seconds`** bounds the searches of one run's input values: the fields of its structured inputs while they are shaped, then the values of every slot at the entry pipe's input gate, each against this budget. A value searched once it is spent is refused as not checked, with `input.invalid` at the gate. The shaping and the gate run in a small pool of worker threads, off the event loop, so a run whose inputs take long to check never holds up the other requests a server is answering.
+
+A budget counts the time its searches take, never the time between them, so a load that fetches a package or a run that reads a stored value spends none of it doing so. A pattern an author means is searched in microseconds, so the defaults leave room for hundreds of thousands of values; only a pattern that backtracks catastrophically spends them. A request cannot change either budget.
+
 ## Project Organization
 
 **Golden rule:** Put `.mthds` files where they make sense in YOUR project. Pipelex finds them automatically.

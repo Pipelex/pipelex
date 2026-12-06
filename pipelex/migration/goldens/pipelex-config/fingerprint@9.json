@@ -623,6 +623,24 @@
         "ge": 1
       }
     },
+    "interpreter.method_limits.max_method_load_pattern_search_seconds": {
+      "value_type": "float",
+      "required": true,
+      "default": 5.0,
+      "open_node": false,
+      "constraints": {
+        "gt": 0
+      }
+    },
+    "interpreter.method_limits.max_run_input_pattern_search_seconds": {
+      "value_type": "float",
+      "required": true,
+      "default": 5.0,
+      "open_node": false,
+      "constraints": {
+        "gt": 0
+      }
+    },
     "interpreter.method_tree_limits": {
       "value_type": "table",
       "required": true,
