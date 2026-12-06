@@ -95,6 +95,56 @@ def fetch_max_bytes() -> int:
     return optional_config.runtime.network.max_fetch_bytes
 
 
+RUN_URL_TEXT_BYTES_FALLBACK = 500_000_000
+"""The text one run loads from URLs when no config is loaded: the default ``pipelex/pipelex.toml`` ships, which a test pins.
+
+A safety floor, as :data:`FETCH_MAX_BYTES_FALLBACK` is.
+"""
+
+
+def run_url_text_max_bytes() -> int:
+    """The most bytes of text one run loads from the URLs its values carry, all together (non-raising).
+
+    The config's ``runtime.network.max_run_url_text_bytes``, falling back to :data:`RUN_URL_TEXT_BYTES_FALLBACK` when no
+    config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return RUN_URL_TEXT_BYTES_FALLBACK
+    return optional_config.runtime.network.max_run_url_text_bytes
+
+
+NAME_RESOLUTION_THREADS_FALLBACK = 32
+"""The resolver pool's size when no config is loaded: the default ``pipelex/pipelex.toml`` ships, which a test pins."""
+
+NAME_RESOLUTION_TIMEOUT_SECONDS_FALLBACK = 10.0
+"""The longest one name resolution takes when no config is loaded: the shipped default, which a test pins."""
+
+
+def name_resolution_threads() -> int:
+    """How many threads the pool that resolves outbound host names holds (non-raising).
+
+    The config's ``runtime.network.name_resolution_threads``, falling back to :data:`NAME_RESOLUTION_THREADS_FALLBACK`
+    when no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return NAME_RESOLUTION_THREADS_FALLBACK
+    return optional_config.runtime.network.name_resolution_threads
+
+
+def name_resolution_timeout_seconds() -> float:
+    """The longest one outbound host name resolution may take, a wait for a free resolver thread included (non-raising).
+
+    The config's ``runtime.network.name_resolution_timeout_seconds``, falling back to
+    :data:`NAME_RESOLUTION_TIMEOUT_SECONDS_FALLBACK` when no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return NAME_RESOLUTION_TIMEOUT_SECONDS_FALLBACK
+    return optional_config.runtime.network.name_resolution_timeout_seconds
+
+
 TABLE_READING_FALLBACK = TableReadingConfig(max_workbook_uncompressed_bytes=100_000_000, max_table_cells=2_000_000)
 """The limits a spreadsheet is read under when no config is loaded: the defaults ``pipelex/pipelex.toml`` ships, which a test pins.
 

@@ -47,6 +47,7 @@ from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.json_utils import clean_json_dumps
 from pipelex.tools.network.exceptions import SsrfBlockedError
 from pipelex.tools.network.ssrf_guard import SsrfGuardedTransport
+from pipelex.tools.network.status_only_send import post_reading_status_only
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -780,9 +781,11 @@ class DeliveryExecutor:
                 payload["error"] = problem_wire
 
             async with httpx.AsyncClient(transport=SsrfGuardedTransport()) as client:
-                response = await client.post(
-                    webhook.url,
-                    json=payload,
+                # Only the status is read: the receiver's reply body is closed unread, whatever it holds.
+                response = await post_reading_status_only(
+                    client=client,
+                    url=webhook.url,
+                    json_body=payload,
                     headers=webhook.headers,
                     timeout=30.0,
                 )

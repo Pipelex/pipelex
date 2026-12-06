@@ -19,12 +19,16 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import TYPE_CHECKING
 
 import httpcore
 import httpx
 from typing_extensions import override
 
+from pipelex.config import name_resolution_threads, name_resolution_timeout_seconds
 from pipelex.tools.network.exceptions import SsrfBlockedError
 from pipelex.tools.network.host_rules import classify_disallowed_host, is_disallowed_host, is_disallowed_ip
 
@@ -32,6 +36,25 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from httpcore import SOCKET_OPTION
+
+
+_resolver_pool: ThreadPoolExecutor | None = None
+_resolver_pool_lock = threading.Lock()
+
+
+def _name_resolver_pool() -> ThreadPoolExecutor:
+    """The process's pool for resolving outbound host names, made on first use with the configured number of threads.
+
+    ``socket.getaddrinfo`` blocks its thread until the system resolver answers or gives up, and nothing can stop it
+    early: a deadline on the await frees the request, never the thread. On the event loop's default executor, which
+    ``loop.getaddrinfo`` uses, a name whose servers stall would hold a thread that storage reads and worker-thread work
+    wait on; on a pool of its own it holds one of these threads alone. One pool serves every event loop of the process.
+    """
+    global _resolver_pool  # ruff: ignore[global-statement] - the process's one pool, made once on first use
+    with _resolver_pool_lock:
+        if _resolver_pool is None:
+            _resolver_pool = ThreadPoolExecutor(max_workers=name_resolution_threads(), thread_name_prefix="pipelex-name-resolution")
+        return _resolver_pool
 
 
 async def resolve_to_allowed_ips(
@@ -54,7 +77,12 @@ async def resolve_to_allowed_ips(
     so httpx surfaces them as the usual connect errors rather than security
     errors. Bounding resolution by ``timeout`` keeps the httpx connect timeout
     covering DNS too — stock httpcore resolves inside the same deadline, but here
-    resolution happens in a separate step.
+    resolution happens in a separate step. ``[runtime.network]
+    name_resolution_timeout_seconds`` bounds it as well, so a resolution with no
+    connect timeout still ends.
+
+    The name is resolved on a thread pool of its own (:func:`_name_resolver_pool`),
+    never on the event loop's default executor.
     """
     # No message names the host: it is part of a URL the runtime did not choose, a run's input or a callback the caller
     # gave, and a message reaches the operator's diagnostics and the logs. The refusal's code says what was refused.
@@ -62,12 +90,12 @@ async def resolve_to_allowed_ips(
         msg = "Refusing to connect: the destination is a disallowed (private/loopback/metadata) address."
         raise SsrfBlockedError(msg).with_security_target_class(classify_disallowed_host(host))
     loop = asyncio.get_running_loop()
-    getaddrinfo_coro = loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    # Every resolution has a deadline, the smaller of the connect timeout and the configured one, and runs on the
+    # resolver's own pool: one still waiting for a thread when its deadline passes is dropped without taking one.
+    resolution_timeout = name_resolution_timeout_seconds() if timeout is None else min(timeout, name_resolution_timeout_seconds())
+    getaddrinfo_future = loop.run_in_executor(_name_resolver_pool(), partial(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM))
     try:
-        if timeout is None:
-            addr_infos = await getaddrinfo_coro
-        else:
-            addr_infos = await asyncio.wait_for(getaddrinfo_coro, timeout=timeout)
+        addr_infos = await asyncio.wait_for(getaddrinfo_future, timeout=resolution_timeout)
     except socket.gaierror as exc:
         msg = "Could not resolve the destination host."
         raise httpcore.ConnectError(msg) from exc

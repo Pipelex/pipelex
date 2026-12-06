@@ -19,6 +19,7 @@ from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.typing.pydantic_utils import format_validation_error_without_input
+from pipelex.tools.uri.url_text_budget import RunUrlTextTally, get_scoped_run_url_text_tally
 
 if TYPE_CHECKING:
     from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
@@ -279,3 +280,43 @@ class TestPipeRouterRun:
             await router.run(_make_pipe_job())
 
         assert exc_info.value is control_flow_error
+
+
+class _TallyRecordingRouter(_StubPipeRouter):
+    """A router whose pipe records the URL text tally it runs under, then runs its nested pipe through the router."""
+
+    def __init__(self, *, nested_runs: int):
+        super().__init__(error=RuntimeError("never raised"))
+        self.seen_tallies: list[RunUrlTextTally | None] = []
+        self._nested_runs = nested_runs
+
+    @override
+    async def _run_pipe_job(self, pipe_job: PipeJob) -> PipeOutput:
+        self.seen_tallies.append(get_scoped_run_url_text_tally())
+        if self._nested_runs > 0:
+            self._nested_runs -= 1
+            return await self.run(pipe_job)
+        return cast("PipeOutput", None)
+
+
+@pytest.mark.asyncio(loop_scope="class")
+class TestPipeRouterRunUrlTextBudget:
+    async def test_a_run_and_its_nested_pipes_count_on_one_tally(self) -> None:
+        router = _TallyRecordingRouter(nested_runs=2)
+
+        await router.run(_make_pipe_job())
+
+        outer_tally, *nested_tallies = router.seen_tallies
+        assert outer_tally is not None
+        assert nested_tallies == [outer_tally, outer_tally]
+        assert get_scoped_run_url_text_tally() is None
+
+    async def test_separate_runs_count_on_separate_tallies(self) -> None:
+        router = _TallyRecordingRouter(nested_runs=0)
+
+        await router.run(_make_pipe_job())
+        await router.run(_make_pipe_job())
+
+        first_tally, second_tally = router.seen_tallies
+        assert first_tally is not None
+        assert first_tally is not second_tally

@@ -8,22 +8,20 @@ refused with the `UriReadRefusedError` an image read raises, before any byte is 
 `load_stored_values` loads every value a tree of contents holds, as `find_unloaded_stored_values`
 (`pipelex.core.stuffs.stored_value_walker`) found them: what a content-generation leaf does before it renders a prompt.
 The reads overlap, at most `MAX_CONCURRENT_URI_READS` at a time, so a list of many stored pages does not open as many
-reads at once.
+reads at once; values naming one URL share one read, and the texts count against the run's budget of URL text.
 
 A stored value that cannot be read as one of its kind is a URL a caller or a method pointed at the wrong file, so each
 refusal is an input's (`input.file_unreadable`, `input.too_large`), naming the stuff whose value it is.
 """
 
-from collections.abc import Awaitable, Callable, Sequence
-from functools import partial
+from collections.abc import Sequence
 
 from pipelex.core.stuffs.exceptions import StoredValueUnreadableError
 from pipelex.core.stuffs.stored_value_content import StoredValueContent
 from pipelex.core.stuffs.stored_value_walker import StoredValueAtPath
-from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
-from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
-from pipelex.tools.uri.uri_text import load_text_from_any_uri
+from pipelex.tools.uri.uri_read_scope import UriReference
+from pipelex.tools.uri.uri_text import load_text_from_any_uri, load_texts_from_any_uris
 
 
 async def load_stored_value(
@@ -74,6 +72,9 @@ async def load_stored_values(
 ) -> None:
     """Load each of the stored values found in a tree of contents, a bounded number at a time, each refusal naming its path.
 
+    Values naming one URL share one read, and the texts count against the run's budget of URL text
+    (`load_texts_from_any_uris`).
+
     Args:
         stored_values: The values to load, as `find_unloaded_stored_values` lists them.
         read_scope: The run's read scope, ``None`` for an unscoped run.
@@ -83,20 +84,22 @@ async def load_stored_values(
         UriReadRefusedError: A URL is outside the run's read scope, or a local path, on a scoped run.
         StorageNotConfiguredError: A URL is a storage URI and no storage provider is given.
         UriTextTooLargeError: A stored value is past `[runtime.network] max_fetch_bytes`.
+        UriTextRunBudgetError: The values would take the run's URL text past `[runtime.network] max_run_url_text_bytes`.
         UriTextNotUtf8Error: The stored bytes of a value are not UTF-8.
         StoredValueUnreadableError: The stored text of a value is not a value of its content's kind.
     """
-    if not stored_values:
+    unloaded_values = [stored_value for stored_value in stored_values if stored_value.content.url is not None and not stored_value.content.is_loaded]
+    if not unloaded_values:
         return
-    load_factories: list[Callable[[], Awaitable[None]]] = [
-        partial(
-            load_stored_value,
-            stored_value.content,
-            read_scope=read_scope,
-            position=stored_value.position,
-            storage_provider=storage_provider,
-            input_name=stored_value.input_name,
-        )
-        for stored_value in stored_values
+    uri_references = [
+        UriReference(uri=stored_value.content.url, position=stored_value.position, input_name=stored_value.input_name)
+        for stored_value in unloaded_values
+        if stored_value.content.url is not None
     ]
-    await gather_bounded(load_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
+    loaded_texts = await load_texts_from_any_uris(uri_references=uri_references, read_scope=read_scope, storage_provider=storage_provider)
+    for stored_value, loaded_text in zip(unloaded_values, loaded_texts, strict=True):
+        try:
+            stored_value.content.accept_loaded_text(text=loaded_text)
+        except StoredValueUnreadableError as exc:
+            exc.with_input(input_name=stored_value.input_name)
+            raise

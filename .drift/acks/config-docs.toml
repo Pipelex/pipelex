@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:2a2439ddae51bbe70ec937501388938aeeec75025ae40545206a5149ce0ca3eb"
+digest = "sha256:60a29da1f83ad09ff29be6b14770f4033ab2d2279292d5419b96ddd6cb94966c"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-06T11:06:12Z"
-rationale = "real-catch: the new max_markdown_characters key of [runtime.doc_gen_limits], a section this branch adds, is documented in the PipeDocGen page's 'How large a document can be'; the section is still new against dev, so no migration ledger entry, and its narrowing (ge=1) is a Field annotation"
+reviewed_at = "2026-12-06T12:03:03Z"
+rationale = "real-catch: the three new [runtime.network] keys (max_run_url_text_bytes, name_resolution_threads, name_resolution_timeout_seconds) are documented in network-config.md and the kit's commented copy; they are additions with shipped defaults to an existing section, so a file that omits them keeps loading and no migration ledger entry is needed, and their narrowing (ge=1, gt=0) is a Field annotation the fingerprint sees"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "real-catch: the new max_markdown_characters key of [runtime.doc_gen
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:ff9404910fb883cbd79484070bc9229af20e9612"
+"pipelex/pipelex.toml" = "blob:b181b3a61071b3903e1b1f3322a920d9a9aebae0"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"
@@ -24,6 +24,6 @@ rationale = "real-catch: the new max_markdown_characters key of [runtime.doc_gen
 "pipelex/tools/document_conversion/document_conversion_config.py" = "blob:e60253aa7073529674eb3ec3b9561b7b87d565cc"
 "pipelex/tools/log/log_config.py" = "blob:0a893b9e62737b7954a924eaed577ba5c8ef9eaf"
 "pipelex/tools/log/log_levels.py" = "blob:12b94e4d4793a70156ac547ee20c9d483910ecae"
-"pipelex/tools/network/network_config.py" = "blob:641e9c999a0f7845f7c07705572033dc698adf12"
+"pipelex/tools/network/network_config.py" = "blob:e77d8b0fb0eac8eeca94ff602e3042413cbe91d2"
 "pipelex/tools/secrets/secrets_config.py" = "blob:cf30aaec1c76c9cabc0531a5b9fe681e153d7024"
 "pipelex/tools/storage/storage_config.py" = "blob:1e8ef6a864134d075fd9a4391812862816617d9b"

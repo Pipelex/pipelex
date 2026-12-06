@@ -1601,6 +1601,33 @@
         "ge": 1
       }
     },
+    "runtime.network.max_run_url_text_bytes": {
+      "value_type": "int",
+      "required": true,
+      "default": 500000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.network.name_resolution_threads": {
+      "value_type": "int",
+      "required": true,
+      "default": 32,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.network.name_resolution_timeout_seconds": {
+      "value_type": "float",
+      "required": true,
+      "default": 10.0,
+      "open_node": false,
+      "constraints": {
+        "gt": 0
+      }
+    },
     "runtime.observer": {
       "value_type": "table",
       "required": true,

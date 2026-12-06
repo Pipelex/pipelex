@@ -460,6 +460,7 @@ UnsupportedSchemaError | runtime.unexpected
 UriContentTooLargeError | input.too_large
 UriReadRefusedError | one of security.input_url_refused, security.method_url_refused
 UriTextNotUtf8Error | input.file_unreadable
+UriTextRunBudgetError | input.too_large
 UriTextTooLargeError | input.too_large
 UrlSyntaxError | input.invalid
 ValidateBundleError | one of method.invalid, request.invalid
