@@ -16,6 +16,7 @@ from pipelex.core.concepts.exceptions import ConceptStructureClassNotFoundError
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.pipes.declared_item_count import capped_synthetic_mock_count
+from pipelex.core.pipes.dry_run_mock_threads import run_dry_run_mock_build
 from pipelex.core.pipes.exceptions import PipeRunError, PipeValidationError
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.inputs.input_stuff_specs_factory import InputStuffSpecsFactory
@@ -51,6 +52,18 @@ RowModel: TypeAlias = type[StuffContent]
 SPREADSHEET_STRUCTURING_PATH: Final[str] = "table_read"
 # The name the structuring prompt template (`structuring_prompt` in the LLM config) reads the source text by.
 STRUCTURING_PROMPT_SOURCE_NAME: Final[str] = "text"
+
+
+def _mock_records(*, row_model: RowModel, row_field: str | None, nb_records: int) -> list[StuffContent]:
+    """The dry run's mock records of a spreadsheet read, each pinning its position in `row_field` when the pipe names one.
+
+    Built in the dry-run mock pool, off the event loop (`run_dry_run_mock_build`).
+    """
+    mock_records: list[StuffContent] = []
+    for position in range(1, nb_records + 1):
+        pinned_values: dict[str, Any] = {row_field: position} if row_field is not None else {}
+        mock_records.append(build_mock_object(row_model, **pinned_values))
+    return mock_records
 
 
 class PipeStructureOutput(PipeOutput):
@@ -297,10 +310,7 @@ class PipeStructure(PipeOperator[PipeStructureOutput]):
         row_model = self.row_model()
         # The dry run's own number of records, declared by no one: shortened to the maximum in force, never refused.
         nb_records = capped_synthetic_mock_count(default=get_config().inference.dry_run.nb_list_items)
-        mock_records: list[StuffContent] = []
-        for position in range(1, nb_records + 1):
-            pinned_values: dict[str, Any] = {self.row_field: position} if self.row_field is not None else {}
-            mock_records.append(build_mock_object(row_model, **pinned_values))
+        mock_records = await run_dry_run_mock_build(_mock_records, row_model=row_model, row_field=self.row_field, nb_records=nb_records)
         working_memory = store_result(
             memory=working_memory,
             concept=self.output.concept,

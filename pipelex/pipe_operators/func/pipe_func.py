@@ -21,6 +21,7 @@ from pipelex.core.method_trees.method_file_store import LOCAL_METHOD_FILES
 from pipelex.core.method_trees.tree_bundle import TreeBundle, TreeBundleRef
 from pipelex.core.method_trees.tree_file_reads import TreeFileRead, TreeFileUse
 from pipelex.core.method_trees.tree_python import check_tree_module_names, top_level_module_names, tree_label_holding
+from pipelex.core.pipes.dry_run_mock_threads import run_dry_run_mock_build
 from pipelex.core.pipes.exceptions import PipeRunError, PipeValidationError
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs, TypedNamedStuffSpec
 from pipelex.core.pipes.pipe_output import PipeOutput
@@ -491,7 +492,7 @@ class PipeFunc(PipeOperator[PipeFuncOutput]):
             structure_class=return_type,
             multiplicity=mock_multiplicity,
         )
-        mock_content = WorkingMemoryFactory.make_mock_stuff(stuff_spec).content
+        mock_content = (await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_stuff, stuff_spec)).content
 
         output_stuff = StuffFactory.make_stuff(
             name=output_name,

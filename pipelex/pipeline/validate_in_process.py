@@ -144,7 +144,9 @@ async def validate_bundles_in_process(
             ``[interpreter.method_limits] max_declared_item_count`` (`pipelex.core.pipes.declared_item_count`). It may
             not pass the deployment's ``max_declared_item_count_ceiling``. Whatever it is, the whole pass builds at most
             ``max_dry_run_mock_items`` mock items, past which its dry run is the invalid verdict
-            ``pipelex.deployment.dry_run_mock_budget_exceeded``.
+            ``pipelex.deployment.dry_run_mock_budget_exceeded``, and at most ``max_dry_run_mock_text_characters``
+            characters of mock text filled to a field's constraints, past which it is
+            ``pipelex.deployment.dry_run_mock_text_budget_exceeded``.
 
     Returns:
         PipelexValidationReport with the structural artifacts of a valid bundle.
