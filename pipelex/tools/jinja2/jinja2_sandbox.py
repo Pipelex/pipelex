@@ -29,7 +29,8 @@ forge content, such as an image pointing at another organisation's storage key.
   the template spells it. Jinja's stock sandbox returns an undefined value that prints as nothing,
   which would send a prompt with a hole in it.
 - **Spending.** What a template may reach says nothing about what it may spend, so every render also
-  spends from one budget (`jinja2_render_budget.py`), charged by the hooks of this class, by wrappers
+  spends from one budget (`jinja2_render_budget.py`), charged by the hooks of this class (every attribute and item
+  read included, at `READ_UNITS`), by wrappers
   around every filter and test, and by a rewrite of the parsed template for what no hook reaches
   (`jinja2_render_charging.py`, `jinja2_render_rewrite.py`). Converting Markdown, which markupsafe
   does through `__html__` where no hook sees it, charges the budget the template makes active while it
@@ -65,7 +66,14 @@ from markupsafe import Markup
 from typing_extensions import override
 
 from pipelex.tools.jinja2.exceptions import SandboxRefusalError
-from pipelex.tools.jinja2.jinja2_render_budget import DEFAULT_RENDER_BUDGET_UNITS, DescribedOperation, active_render_budget, compare_weight
+from pipelex.tools.jinja2.jinja2_render_budget import (
+    DEFAULT_RENDER_BUDGET_UNITS,
+    READ_UNITS,
+    BudgetKind,
+    DescribedOperation,
+    active_render_budget,
+    compare_weight,
+)
 from pipelex.tools.jinja2.jinja2_render_charging import (
     INTERNAL_FILTERS,
     BudgetedContext,
@@ -79,12 +87,13 @@ from pipelex.tools.jinja2.jinja2_render_charging import (
 from pipelex.tools.jinja2.jinja2_render_costs import PLAIN_VALUE_METHOD_COSTS
 from pipelex.tools.jinja2.jinja2_render_rewrite import rewrite_for_render_budget
 from pipelex.tools.jinja2.template_surface import get_template_surface
-from pipelex.tools.typing.pydantic_utils import ValueFieldReadable
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from jinja2 import nodes
+
+    from pipelex.tools.typing.pydantic_utils import ValueFieldReadable
 
 # The types whose own methods a template may call on an instance: formatting, not program logic.
 _PLAIN_VALUE_TYPES: tuple[type, ...] = (
@@ -280,6 +289,35 @@ def _describe_call(*, obj: object) -> DescribedOperation:
     )
 
 
+_READING = "reading an attribute or an item"
+
+
+def _reads_value_field(*, obj: object, name: str) -> bool:
+    """Whether reading `name` on `obj` reads a value held in storage (`ValueFieldReadable`).
+
+    The check is on the value's class, never on the value: `isinstance` against a runtime-checkable protocol looks up
+    every member on the instance, which costs more than the rest of a read, and a value whose instance answers any
+    name, such as a `namespace()`, would pass it with data that is no method.
+    """
+    value_type = type(obj)
+    if getattr(value_type, "is_value_field", None) is None or getattr(value_type, "require_value", None) is None:
+        return False
+    return cast("ValueFieldReadable", obj).is_value_field(field_name=name)
+
+
+def _charge_read() -> None:
+    """Charge one attribute or item read to the render running now, before the lookup runs.
+
+    No hook of the rewrite reaches a read, and a loop's turn is charged a flat cost whatever its body reads, so without
+    this a long loop body of reads would spend far more time than its turns are charged for.
+    """
+    budget = active_render_budget()
+    if budget is not None:
+        if budget.remaining < READ_UNITS:
+            budget.charge(units=READ_UNITS, operation=_READING, kind=BudgetKind.LOOP)
+        budget.remaining -= READ_UNITS
+
+
 class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
     """The Jinja2 environment every Pipelex template renders under. The module docstring states its policy.
 
@@ -333,13 +371,14 @@ class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
 
     @override
     def getattr(self, obj: Any, attribute: str) -> Any:
+        _charge_read()
         # Refuse before the lookup, so an undeclared private name never runs a property or a
         # `__getattr__`, and never reaches Jinja's fallback to `obj[attribute]`, which it does not check.
         if _is_private_name(name=attribute) and not isinstance(obj, Undefined) and not _declares_private_name(obj=obj, name=attribute):
             self.unsafe_undefined(obj, attribute)
         # A value held in storage reads as its value, or refuses unloaded, wherever the template reaches it: its field holds None.
-        if isinstance(obj, ValueFieldReadable) and obj.is_value_field(field_name=attribute):
-            return obj.require_value()
+        if _reads_value_field(obj=obj, name=attribute):
+            return cast("ValueFieldReadable", obj).require_value()
         return super().getattr(obj, attribute)
 
     @override
@@ -348,6 +387,7 @@ class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
         # `__getitem__` answers any key would hand over what a dot could not: refuse the name up front.
         # A plain dict is the exception: its items are data, and a key it does not hold falls back to
         # an attribute read, which `is_safe_attribute` refuses for every underscore name.
+        _charge_read()
         if (
             isinstance(argument, str)
             and _is_private_name(name=argument)
@@ -356,14 +396,14 @@ class PipelexTemplateEnvironment(ImmutableSandboxedEnvironment):
             and not _declares_private_name(obj=obj, name=argument)
         ):
             self.unsafe_undefined(obj, argument)
-        if isinstance(argument, str) and isinstance(obj, ValueFieldReadable) and obj.is_value_field(field_name=argument):
-            return obj.require_value()
+        if isinstance(argument, str) and _reads_value_field(obj=cast("object", obj), name=argument):
+            return cast("ValueFieldReadable", obj).require_value()
         key: object = argument
         if isinstance(key, tuple):
             # Reading with a tuple key hashes every element of it again, nested ones included.
             budget = active_render_budget()
             if budget is not None:
-                budget.charge(units=compare_weight(key, limit=budget.remaining), operation="reading an item by a tuple key")
+                budget.charge(units=compare_weight(key, limit=budget.remaining), operation="reading an item by a tuple key", kind=BudgetKind.LOOP)
         return super().getitem(obj, argument)
 
     @override

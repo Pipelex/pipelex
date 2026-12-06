@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol
 from markdown_it import MarkdownIt
 from markdown_it.tree import SyntaxTreeNode
 
-from pipelex.tools.jinja2.jinja2_render_budget import MARKDOWN_UNITS_PER_CHARACTER, RenderBudget, active_render_budget
+from pipelex.tools.jinja2.jinja2_render_budget import MARKDOWN_UNITS_PER_CHARACTER, BudgetKind, RenderBudget, active_render_budget
 from pipelex.tools.markdown.exceptions import MarkdownParserDependencyError
 
 if TYPE_CHECKING:
@@ -121,7 +121,7 @@ def render_markdown_as_html(markdown_text: str) -> str:
         return html
     parsed = charged_parse(markdown_text=markdown_text, budget=budget, operation=_CONVERTING, output_bound=html_length_bound)
     rendered: str = parser.renderer.render(parsed.tokens, parser.options, parsed.env)
-    budget.charge(units=len(rendered), operation=_CONVERTING)
+    budget.charge(units=len(rendered), operation=_CONVERTING, kind=BudgetKind.OUTPUT)
     return rendered
 
 
@@ -149,11 +149,11 @@ def charged_parse(*, markdown_text: str, budget: RenderBudget, operation: str, o
     Raises:
         RenderBudgetExceededError: a step would overdraw the budget, `operation` naming the conversion.
     """
-    budget.charge(units=MARKDOWN_UNITS_PER_CHARACTER * len(markdown_text), operation=operation)
-    budget.charge(units=MARKDOWN_UNITS_PER_CHARACTER * table_cells_bound(markdown_text=markdown_text), operation=operation)
+    budget.charge(units=MARKDOWN_UNITS_PER_CHARACTER * len(markdown_text), operation=operation, kind=BudgetKind.OUTPUT)
+    budget.charge(units=MARKDOWN_UNITS_PER_CHARACTER * table_cells_bound(markdown_text=markdown_text), operation=operation, kind=BudgetKind.OUTPUT)
     env: dict[str, Any] = {}
     tokens = get_markdown_parser().parse(markdown_text, env)
-    budget.afford(units=output_bound(tokens=tokens), operation=operation)
+    budget.afford(units=output_bound(tokens=tokens), operation=operation, kind=BudgetKind.OUTPUT)
     return ParsedMarkdown(tokens=tokens, env=env)
 
 
@@ -205,20 +205,25 @@ def table_cells_bound(*, markdown_text: str) -> int:
     table costs the parser its cells rather than its characters: a header of two hundred columns over three
     hundred one-character rows makes sixty thousand cells, about sixty megabytes of tokens, out of two
     kilobytes of text. A table needs a delimiter row, a line of `|`, `-`, `:`, spaces and tabs under its
-    header once its container's indentation and `>` markers are left out, with at most one column more than
-    it has `|`; and its rows end at the latest at the next blank line.
+    header once its container's indentation and `>` markers are left out, under a header line holding a `|`;
+    it has as many columns as its delimiter row has cells between its `|`, the outer ones left out, since the
+    parser refuses a header of another width; and its rows end at the latest at the next blank line.
     """
+    lines = LINE_ENDING.split(markdown_text)
     total = 0
     # Read from the bottom: the lines under the current one, down to the next blank line.
     lines_below = 0
-    for line in reversed(LINE_ENDING.split(markdown_text)):
+    for index in range(len(lines) - 1, -1, -1):
+        line = lines[index]
         if not line.strip():
             lines_below = 0
             continue
         content = line.lstrip(" \t>")
-        if content[:1] in {"|", "-", ":"} and "-" in content and _DELIMITER_ROW_CHARACTERS.issuperset(content):
+        is_delimiter_row = content[:1] in {"|", "-", ":"} and "-" in content and _DELIMITER_ROW_CHARACTERS.issuperset(content)
+        if is_delimiter_row and index > 0 and "|" in lines[index - 1]:
             # The header row, and every row down to the next blank line.
-            total += (content.count("|") + 1) * (lines_below + 1)
+            column_count = max(1, sum(1 for cell in content.split("|") if cell.strip()))
+            total += column_count * (lines_below + 1)
         lines_below += 1
     return total
 

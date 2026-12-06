@@ -229,6 +229,48 @@ class MarkdownFormattingBudgetError(PipelexError):
     error_code = CoreCode.INPUT_TOO_LARGE
 
 
+class DocGenLayoutTooLargeError(PipelexError):
+    """The auto-layout of a `PipeDocGen` step's inputs would hold more than the runtime lays out.
+
+    A step with no template lays its inputs out as a tree of blocks, and a value the run reaches by several fields is laid
+    out once for each, so the layout is measured as it is built, in cells and in bytes of text, against
+    `[runtime.doc_gen_limits]` (`DocGenLimitsConfig`), and refused at the first block past either bound, before anything
+    is printed. The inputs are the caller's, so it is ``input.too_large``, naming the input being laid out, the bound it
+    passed and the size it reached; the message names no value.
+    """
+
+    error_code = CoreCode.INPUT_TOO_LARGE
+
+    user_action = UserAction(
+        kind=UserActionKind.CHANGE_INPUT,
+        detail="Lay out less of the input, or raise [runtime.doc_gen_limits] if you run the runtime yourself.",
+    )
+
+    def __init__(self, message: str, *, input_name: str, limit: int, size: int, unit: InputTooLargeUnit):
+        """The refusal of a layout past one of its bounds, named by the step's input it was laying out.
+
+        Args:
+            message: What is wrong, naming the input and the bound.
+            input_name: The step's input being laid out when the bound was passed.
+            limit: The bound, in `unit`.
+            size: The size the layout reached, in `unit`.
+            unit: What the bound counts: the layout's cells or the bytes of its text.
+        """
+        super().__init__(message)
+        self.input_name = input_name
+        self.limit = limit
+        self.size = size
+        self.unit = unit
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"input": self.input_name, "limit": self.limit, "size": self.size, "unit": self.unit}
+
+    @override
+    def problem_location(self) -> ProblemLocation | None:
+        return make_location(input_name=self.input_name)
+
+
 class TemplateUrlRefusedError(PipelexError):
     """A relative URL of an HTML document names no image, stylesheet or font of its template's method tree, so the print reads nothing.
 
