@@ -234,3 +234,19 @@ class TestStoredValueLoading:
             f"value {index_value}" for index_value in range(nb_values)
         ]
         assert 1 < storage.max_in_flight <= MAX_CONCURRENT_URI_READS
+
+    async def test_a_value_read_keeps_its_text_when_another_value_of_the_call_fails(self):
+        """Each value keeps its text as soon as it is read, so one unreadable value leaves the others loaded."""
+        storage = InMemoryStorageProvider()
+        storage.root[TEXT_KEY] = STORED_TEXT.encode("utf-8")
+        storage.root[MARKDOWN_KEY] = b"\xff\xfe\xfa not utf-8"
+        roots: dict[str, Any] = {
+            "readable": TextContent.model_validate(StoredValueCases.TEXT_REFERENCE),
+            "unreadable": MarkdownContent.model_validate(StoredValueCases.MARKDOWN_REFERENCE),
+        }
+
+        with pytest.raises(UriTextNotUtf8Error):
+            await load_stored_values(stored_values=find_unloaded_stored_values(roots=roots), read_scope=READ_SCOPE, storage_provider=storage)
+
+        assert roots["readable"].require_text() == STORED_TEXT
+        assert not roots["unreadable"].is_loaded

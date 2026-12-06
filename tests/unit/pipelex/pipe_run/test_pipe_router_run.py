@@ -107,6 +107,23 @@ def _make_pipe_job() -> PipeJob:
     )
 
 
+class _TallyRecordingRouter(_StubPipeRouter):
+    """A router whose pipe records the URL text tally it runs under, then runs its nested pipe through the router."""
+
+    def __init__(self, *, nested_runs: int):
+        super().__init__(error=RuntimeError("never raised"))
+        self.seen_tallies: list[RunUrlTextTally | None] = []
+        self._nested_runs = nested_runs
+
+    @override
+    async def _run_pipe_job(self, pipe_job: PipeJob) -> PipeOutput:
+        self.seen_tallies.append(get_scoped_run_url_text_tally())
+        if self._nested_runs > 0:
+            self._nested_runs -= 1
+            return await self.run(pipe_job)
+        return cast("PipeOutput", None)
+
+
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeRouterRun:
     @pytest.mark.builds_problems_without_required_params(
@@ -281,26 +298,6 @@ class TestPipeRouterRun:
 
         assert exc_info.value is control_flow_error
 
-
-class _TallyRecordingRouter(_StubPipeRouter):
-    """A router whose pipe records the URL text tally it runs under, then runs its nested pipe through the router."""
-
-    def __init__(self, *, nested_runs: int):
-        super().__init__(error=RuntimeError("never raised"))
-        self.seen_tallies: list[RunUrlTextTally | None] = []
-        self._nested_runs = nested_runs
-
-    @override
-    async def _run_pipe_job(self, pipe_job: PipeJob) -> PipeOutput:
-        self.seen_tallies.append(get_scoped_run_url_text_tally())
-        if self._nested_runs > 0:
-            self._nested_runs -= 1
-            return await self.run(pipe_job)
-        return cast("PipeOutput", None)
-
-
-@pytest.mark.asyncio(loop_scope="class")
-class TestPipeRouterRunUrlTextBudget:
     async def test_a_run_and_its_nested_pipes_count_on_one_tally(self) -> None:
         router = _TallyRecordingRouter(nested_runs=2)
 

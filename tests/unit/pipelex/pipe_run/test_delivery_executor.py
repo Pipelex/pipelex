@@ -302,20 +302,6 @@ class TestDeliveryExecutor:
 
         mock_storage.store.assert_not_called()
 
-    async def test_execute_empty_assignment(self) -> None:
-        """Empty assignment should do nothing without errors."""
-        executor = DeliveryExecutor()
-        assignment = DeliveryAssignment()
-
-        await executor.execute(
-            pipe_output=None,
-            storage_scope="test-user",
-            read_scope=None,
-            pipeline_run_id="plr-noop",
-            delivery_assignment=assignment,
-            status=DeliveryStatus.COMPLETED,
-        )
-
     async def test_storage_failure_raises(self, mocker: MockerFixture) -> None:
         """An uncoded failure of the storage is the storage being unavailable, naming the storage's kind."""
         mock_storage = mocker.AsyncMock()

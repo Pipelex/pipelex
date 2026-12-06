@@ -163,6 +163,7 @@ class UriTextRunBudgetError(UriTextTooLargeError):
     value it is when known.
     """
 
+    error_code = CoreCode.INPUT_TOO_LARGE
     user_action = UserAction(
         kind=UserActionKind.CHANGE_INPUT,
         detail="Give a run fewer or smaller texts by URL, or raise [runtime.network] max_run_url_text_bytes if you run the runtime yourself.",

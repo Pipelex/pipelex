@@ -2,39 +2,43 @@
 
 A `Text`, `Markdown`, `Html` or `JSON` value may be given as a URL (`pipelex.core.stuffs.stored_value_content`), read
 when a step first reads it and kept on its content for the rest of the run. Each read is capped by `[runtime.network]
-max_fetch_bytes`, and the run's reads together by this budget, so that a list repeating a URL, or naming many, cannot
-make one run hold more text than the deployment allows.
+max_fetch_bytes`, and the run's texts together by this budget, so that a list naming many URLs cannot make one run hold
+more text than the deployment allows.
 
-**One tally per run.** A run's router opens the scope (:func:`scoped_run_url_text_budget`) around the run, and every
-context copied from it, the concurrent branches of a batch included, shares the one :class:`RunUrlTextTally` it holds,
-a mutable object rather than a number. A loader outside any run's scope, such as a host's activity, opens a tally of its
-own for its call. The tally lives in one process and one event loop: a load on another loop opens a tally of its own.
+**One tally per run.** A run opens the scope (:func:`scoped_run_url_text_budget`) around its execution and its
+delivery, and every context copied from it, the concurrent branches of a batch included, shares the one
+:class:`RunUrlTextTally` it holds, a mutable object rather than a number. A loader outside any run's scope, such as a
+host's activity, opens a tally of its own for its call. The tally lives in one process and one event loop: a load on
+another loop opens a tally of its own.
 
-**Reserved before the read.** A read reserves the bytes it may load before it starts, the smaller of the per-read cap
-and what the run has left, and settles to what it loaded when it ends, so reads running at once never load more than
-the budget between them. A read that would get less than it could once the reads in flight settle waits for them rather
-than reading under a smaller limit: only the bytes actually loaded ever make a read smaller, never another read's
-reservation.
+**Each URL read once per run.** The tally keeps the text of every URL it read, so a URL that several values, several
+steps or the branches of a batch name is read once, counted once and shared as one string. A read that fails is
+forgotten, so a later read of the same URL tries again. The texts the tally keeps are the ones the budget counts, so
+what it holds never passes the budget, and it is dropped with the run.
+
+**Counted once read.** A read is capped by the smaller of the per-read cap and what the run has left, and its text is
+counted once it is read: a text that would take the run past the budget, because reads running at once loaded the rest,
+is refused then. Reads never wait for one another, and only what the run actually loaded ever makes a read smaller.
 
 This module reads no configuration: its caller passes the budget and the cap (`pipelex.tools.uri.uri_text`).
 """
 
 import asyncio
-from collections.abc import Generator
+from collections.abc import Callable, Coroutine, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import Any
 
 
 class RunUrlTextTally:
-    """The bytes of text one run has loaded from URLs, and those its reads in flight have reserved.
+    """The bytes of text one run has loaded from URLs, and the text of each URL it read.
 
     Every change happens between two awaits on the tally's one event loop, so no lock is needed.
     """
 
     def __init__(self) -> None:
         self._loaded = 0
-        self._reserved = 0
-        self._settled = asyncio.Event()
+        self._reads: dict[str, asyncio.Task[str]] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
 
     @property
@@ -43,45 +47,54 @@ class RunUrlTextTally:
         return self._loaded
 
     def belongs_to_running_loop(self) -> bool:
-        """Whether the tally serves the running event loop: the one it first reserved on, or any before its first reservation."""
+        """Whether the tally serves the running event loop: the one it first read on, or any before its first read."""
         return self._loop is None or self._loop is asyncio.get_running_loop()
 
-    async def reserve(self, *, cap: int, budget: int, copies: int = 1) -> int:
-        """Reserve what one read may load, for a text kept ``copies`` times, and return the read's own limit.
+    def limit(self, *, cap: int, budget: int) -> int:
+        """The most bytes the next read may load: the smaller of ``cap`` and what the run has left, zero once it is spent."""
+        return max(0, min(cap, budget - self._loaded))
 
-        The limit is the smaller of ``cap`` and the run's remaining budget shared by the copies, so the copies together
-        never pass the budget. While the reads in flight hold part of what this read could get, it waits for them to
-        settle. A limit of zero means the budget is spent: the read loads nothing past an empty text.
-
-        Args:
-            cap: The most bytes one read loads, whatever the budget.
-            budget: The most bytes of text the run loads in all.
-            copies: How many contents keep the text the read loads, each counted against the budget.
+    def count(self, *, size: int, budget: int) -> bool:
+        """Count a text of ``size`` bytes the run read, unless it would take the run past ``budget``.
 
         Returns:
-            The most bytes the read may load. The caller settles ``limit * copies`` reserved bytes once it ends.
+            Whether the text was counted; ``False`` leaves the tally as it was, for the caller to refuse the text.
         """
-        self._loop = self._loop or asyncio.get_running_loop()
-        while True:
-            limit = max(0, min(cap, (budget - self._loaded) // copies))
-            if self._loaded + self._reserved + limit * copies <= budget:
-                self._reserved += limit * copies
-                return limit
-            # Reads in flight hold what this one could get: wait for one of them to settle, then look again.
-            await self._settled.wait()
+        if self._loaded + size > budget:
+            return False
+        self._loaded += size
+        return True
 
-    def settle(self, *, reserved: int, loaded: int) -> None:
-        """Release a read's reservation and count what it loaded, then wake the reads waiting for room.
+    async def read_once(self, *, uri: str, read: Callable[[], Coroutine[Any, Any, str]]) -> str:
+        """The text of ``uri``, read by ``read`` the first time the run asks for it, and shared by every later ask.
+
+        The read runs as a task of its own, so a caller cancelled while it waits leaves it to finish for the others. A
+        read that fails is forgotten, and every caller waiting for it receives its error.
 
         Args:
-            reserved: The bytes the read reserved, its limit times its copies.
-            loaded: The bytes it loaded, times its copies, none when it failed.
+            uri: The URL whose text to read.
+            read: Reads the text and counts it against the tally, called only when the tally has no read of ``uri``.
+
+        Returns:
+            The text.
         """
-        self._reserved -= reserved
-        self._loaded += loaded
-        settled = self._settled
-        self._settled = asyncio.Event()
-        settled.set()
+        self._loop = self._loop or asyncio.get_running_loop()
+        task = self._reads.get(uri)
+        if task is None:
+            task = asyncio.ensure_future(read())
+            self._reads[uri] = task
+            task.add_done_callback(self._forget_failed_read)
+        return await asyncio.shield(task)
+
+    def _forget_failed_read(  # kw-only: ignore — an asyncio done callback, which asyncio calls with the task, positionally
+        self, task: "asyncio.Task[str]"
+    ) -> None:
+        """Drop a read that failed or was cancelled, so a later ask reads the URL again."""
+        if not task.cancelled() and task.exception() is None:
+            return
+        for uri, kept_task in list(self._reads.items()):
+            if kept_task is task:
+                del self._reads[uri]
 
 
 _scoped_run_url_text_tally: ContextVar[RunUrlTextTally | None] = ContextVar("scoped_run_url_text_tally", default=None)
@@ -91,8 +104,8 @@ _scoped_run_url_text_tally: ContextVar[RunUrlTextTally | None] = ContextVar("sco
 def scoped_run_url_text_budget() -> Generator[RunUrlTextTally, None, None]:
     """Count the URL text the block loads against one tally: the one a scope around it opened, else a new one.
 
-    A nested scope joins the open tally, so a run's pipes, the branches of its batches and each load they make spend one
-    budget. A tally that serves another event loop is not joined: the block counts on a tally of its own.
+    A nested scope joins the open tally, so a run's pipes, the branches of its batches, its delivery and each load they
+    make spend one budget. A tally that serves another event loop is not joined: the block counts on a tally of its own.
     """
     open_tally = _scoped_run_url_text_tally.get()
     if open_tally is not None and open_tally.belongs_to_running_loop():

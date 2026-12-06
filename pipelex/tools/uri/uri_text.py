@@ -12,8 +12,8 @@ of its text, and an http(s) URL's body as the fetch streams it.
 
 The texts one run loads are bounded together too, by `[runtime.network] max_run_url_text_bytes`
 (`pipelex.tools.uri.url_text_budget`): a read inside a run's scope is capped by what the run has left as well, and a
-text that would pass it is refused as too large. `load_texts_from_any_uris`, what a reader of several values calls,
-reads each distinct URL once and counts its text once for every value that keeps it.
+text that would pass it is refused as too large. Inside that scope each URL is read once for the run and its text shared
+by every value that names it, so it counts once.
 
 Loading performs IO, so it runs only where IO is allowed: input intake, a content-generation leaf, a PipeFunc, a
 direct run. Workflow code never calls it.
@@ -70,7 +70,6 @@ async def load_text_from_any_uri(
         storage_provider=storage_provider,
         input_name=input_name,
         tally=get_scoped_run_url_text_tally(),
-        copies=1,
     )
 
 
@@ -80,12 +79,12 @@ async def load_texts_from_any_uris(
     read_scope: str | None,
     storage_provider: StorageProviderAbstract | None = None,
 ) -> list[str]:
-    """Load the text behind each reference, each distinct URL read once, all of them within the run's budget of URL text.
+    """Load the text behind each reference, each URL read once for the run, all of them within the run's budget of URL text.
 
-    Every reference is authorized before anything is read, so a refusal names the reference it is about. References
-    naming one URL share one read and one text, which counts against the budget once for every reference, since each
-    content that keeps it keeps its own value. The reads overlap, at most `MAX_CONCURRENT_URI_READS` at a time. Outside
-    any run's scope, the call counts against a budget of its own.
+    Every reference is authorized before anything is read, so a refusal names the reference it is about. The run's
+    tally reads each URL once and shares its text, so references naming one URL share one read and count once
+    (`pipelex.tools.uri.url_text_budget`). The reads overlap, at most `MAX_CONCURRENT_URI_READS` at a time. Outside any
+    run's scope, the call counts against a budget of its own.
 
     Args:
         uri_references: The URLs to read, with where each sits.
@@ -105,29 +104,19 @@ async def load_texts_from_any_uris(
     """
     for uri_reference in uri_references:
         authorize_uri_read(uri=uri_reference.uri, read_scope=read_scope, position=uri_reference.position, input_name=uri_reference.input_name)
-    # The first reference to each URL names it in a refusal, and the others count the copies its text is kept in.
-    first_reference_by_uri: dict[str, UriReference] = {}
-    copies_by_uri: dict[str, int] = {}
-    for uri_reference in uri_references:
-        first_reference_by_uri.setdefault(uri_reference.uri, uri_reference)
-        copies_by_uri[uri_reference.uri] = copies_by_uri.get(uri_reference.uri, 0) + 1
-    distinct_references = list(first_reference_by_uri.values())
     with scoped_run_url_text_budget() as tally:
         load_factories: list[Callable[[], Awaitable[str]]] = [
             partial(
                 _load_counted_text,
-                uri=distinct_reference.uri,
-                position=distinct_reference.position,
+                uri=uri_reference.uri,
+                position=uri_reference.position,
                 storage_provider=storage_provider,
-                input_name=distinct_reference.input_name,
+                input_name=uri_reference.input_name,
                 tally=tally,
-                copies=copies_by_uri[distinct_reference.uri],
             )
-            for distinct_reference in distinct_references
+            for uri_reference in uri_references
         ]
-        distinct_texts = await gather_bounded(load_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
-    text_by_uri = {distinct_reference.uri: text for distinct_reference, text in zip(distinct_references, distinct_texts, strict=True)}
-    return [text_by_uri[uri_reference.uri] for uri_reference in uri_references]
+        return await gather_bounded(load_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
 
 
 async def _load_counted_text(
@@ -137,13 +126,12 @@ async def _load_counted_text(
     storage_provider: StorageProviderAbstract | None,
     input_name: str | None,
     tally: RunUrlTextTally | None,
-    copies: int,
 ) -> str:
-    """Load an authorized URL's text under the read cap and, with a tally, under what the run has left for ``copies`` of it.
+    """Load an authorized URL's text under the read cap and, with a tally, once for the run and within what it has left.
 
     Raises:
         UriTextTooLargeError: The text is past the read cap, by its size before the read or once read.
-        UriTextRunBudgetError: The text, kept ``copies`` times, would take the run past its budget of URL text.
+        UriTextRunBudgetError: The text would take the run past its budget of URL text.
         RemoteFileTooLargeError: The http(s) URL serves more than the read cap.
         UriTextNotUtf8Error: The bytes are not UTF-8.
     """
@@ -151,25 +139,61 @@ async def _load_counted_text(
     if tally is None:
         raw_bytes = await _load_capped_bytes(uri=uri, position=position, storage_provider=storage_provider, input_name=input_name, max_bytes=read_cap)
         return _decoded_text(raw_bytes=raw_bytes, position=position, input_name=input_name)
+    return await tally.read_once(
+        uri=uri,
+        read=partial(
+            _load_text_within_budget,
+            uri=uri,
+            position=position,
+            storage_provider=storage_provider,
+            input_name=input_name,
+            tally=tally,
+            read_cap=read_cap,
+        ),
+    )
+
+
+async def _load_text_within_budget(
+    *,
+    uri: str,
+    position: str,
+    storage_provider: StorageProviderAbstract | None,
+    input_name: str | None,
+    tally: RunUrlTextTally,
+    read_cap: int,
+) -> str:
+    """Read a URL's text under the smaller of the read cap and what the run has left, then count it against the run.
+
+    Raises:
+        UriTextTooLargeError: The text is past the read cap, by its size before the read or once read.
+        UriTextRunBudgetError: The text would take the run past its budget of URL text.
+        RemoteFileTooLargeError: The http(s) URL serves more than the read cap.
+        UriTextNotUtf8Error: The bytes are not UTF-8.
+    """
     budget = run_url_text_max_bytes()
-    limit = await tally.reserve(cap=read_cap, budget=budget, copies=copies)
-    loaded_size = 0
+    limit = tally.limit(cap=read_cap, budget=budget)
     try:
-        try:
-            raw_bytes = await load_bytes_from_any_uri(uri, storage_provider=storage_provider, max_bytes=limit, input_name=input_name)
-        except (UriContentTooLargeError, RemoteFileTooLargeError) as exc:
-            if limit >= read_cap:
-                # The read cap, not the run's budget, is what the text passed.
-                raise _read_cap_refusal(exc=exc, position=position, input_name=input_name, max_bytes=read_cap) from exc
-            msg = (
-                f"Could not read {position}: the texts this run reads from URLs would pass the {budget} bytes a run reads "
-                f"in all, {tally.loaded} bytes being read already."
-            )
-            raise UriTextRunBudgetError(msg, limit=budget, size=tally.loaded + (limit + 1) * copies, input_name=input_name) from exc
-        loaded_size = len(raw_bytes) * copies
-    finally:
-        tally.settle(reserved=limit * copies, loaded=loaded_size)
-    return _decoded_text(raw_bytes=raw_bytes, position=position, input_name=input_name)
+        raw_bytes = await load_bytes_from_any_uri(uri, storage_provider=storage_provider, max_bytes=limit, input_name=input_name)
+    except (UriContentTooLargeError, RemoteFileTooLargeError) as exc:
+        known_size = exc.size if isinstance(exc, UriContentTooLargeError) else None
+        if limit >= read_cap or (known_size is not None and known_size > read_cap):
+            # The read cap, not the run's budget, is what the text passed.
+            raise _read_cap_refusal(exc=exc, position=position, input_name=input_name, max_bytes=read_cap) from exc
+        raise _run_budget_refusal(position=position, input_name=input_name, budget=budget, tally=tally, size=known_size or limit + 1) from exc
+    text = _decoded_text(raw_bytes=raw_bytes, position=position, input_name=input_name)
+    if not tally.count(size=len(raw_bytes), budget=budget):
+        # Reads running at once loaded what this one was read within.
+        raise _run_budget_refusal(position=position, input_name=input_name, budget=budget, tally=tally, size=len(raw_bytes))
+    return text
+
+
+def _run_budget_refusal(*, position: str, input_name: str | None, budget: int, tally: RunUrlTextTally, size: int) -> UriTextRunBudgetError:
+    """The refusal of a text of at least ``size`` bytes that would take the run's URL text past ``budget``."""
+    msg = (
+        f"Could not read {position}: the texts this run reads from URLs would pass the {budget} bytes a run reads "
+        f"in all, {tally.loaded} bytes being read already."
+    )
+    return UriTextRunBudgetError(msg, limit=budget, size=tally.loaded + size, input_name=input_name)
 
 
 async def _load_capped_bytes(

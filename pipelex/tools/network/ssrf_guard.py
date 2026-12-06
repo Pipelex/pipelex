@@ -18,6 +18,7 @@ the backend therefore vets the destination IP without disturbing TLS or routing.
 from __future__ import annotations
 
 import asyncio
+import os
 import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -39,21 +40,43 @@ if TYPE_CHECKING:
 
 
 _resolver_pool: ThreadPoolExecutor | None = None
+_resolver_pool_threads = 0
 _resolver_pool_lock = threading.Lock()
 
 
-def _name_resolver_pool() -> ThreadPoolExecutor:
-    """The process's pool for resolving outbound host names, made on first use with the configured number of threads.
+def forget_parent_resolver_pool() -> None:
+    """In a forked child, drop the parent's pool, whose threads the child does not have, so its first resolution makes one."""
+    global _resolver_pool, _resolver_pool_threads, _resolver_pool_lock  # ruff: ignore[global-statement] - the process's one pool, reset in a forked child
+    _resolver_pool = None
+    _resolver_pool_threads = 0
+    _resolver_pool_lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=forget_parent_resolver_pool)
+
+
+def name_resolver_pool() -> ThreadPoolExecutor:
+    """The process's pool for resolving outbound host names, with the number of threads the loaded configuration sets.
 
     ``socket.getaddrinfo`` blocks its thread until the system resolver answers or gives up, and nothing can stop it
     early: a deadline on the await frees the request, never the thread. On the event loop's default executor, which
     ``loop.getaddrinfo`` uses, a name whose servers stall would hold a thread that storage reads and worker-thread work
     wait on; on a pool of its own it holds one of these threads alone. One pool serves every event loop of the process.
+
+    The pool is made on first use and made again when the configured number of threads changes, as when a host boots
+    the runtime after a first resolution or boots it again with another configuration; the pool it replaces finishes
+    the resolutions it holds. A forked child makes its own (:func:`forget_parent_resolver_pool`).
     """
-    global _resolver_pool  # ruff: ignore[global-statement] - the process's one pool, made once on first use
+    global _resolver_pool, _resolver_pool_threads  # ruff: ignore[global-statement] - the process's one pool, made on first use
+    threads = name_resolution_threads()
     with _resolver_pool_lock:
-        if _resolver_pool is None:
-            _resolver_pool = ThreadPoolExecutor(max_workers=name_resolution_threads(), thread_name_prefix="pipelex-name-resolution")
+        if _resolver_pool is None or _resolver_pool_threads != threads:
+            replaced_pool = _resolver_pool
+            _resolver_pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="pipelex-name-resolution")
+            _resolver_pool_threads = threads
+            if replaced_pool is not None:
+                replaced_pool.shutdown(wait=False)
         return _resolver_pool
 
 
@@ -81,7 +104,7 @@ async def resolve_to_allowed_ips(
     name_resolution_timeout_seconds`` bounds it as well, so a resolution with no
     connect timeout still ends.
 
-    The name is resolved on a thread pool of its own (:func:`_name_resolver_pool`),
+    The name is resolved on a thread pool of its own (:func:`name_resolver_pool`),
     never on the event loop's default executor.
     """
     # No message names the host: it is part of a URL the runtime did not choose, a run's input or a callback the caller
@@ -93,7 +116,7 @@ async def resolve_to_allowed_ips(
     # Every resolution has a deadline, the smaller of the connect timeout and the configured one, and runs on the
     # resolver's own pool: one still waiting for a thread when its deadline passes is dropped without taking one.
     resolution_timeout = name_resolution_timeout_seconds() if timeout is None else min(timeout, name_resolution_timeout_seconds())
-    getaddrinfo_future = loop.run_in_executor(_name_resolver_pool(), partial(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM))
+    getaddrinfo_future = loop.run_in_executor(name_resolver_pool(), partial(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM))
     try:
         addr_infos = await asyncio.wait_for(getaddrinfo_future, timeout=resolution_timeout)
     except socket.gaierror as exc:

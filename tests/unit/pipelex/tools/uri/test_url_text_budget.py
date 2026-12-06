@@ -9,7 +9,7 @@ from pipelex.tools.uri import uri_text as uri_text_module
 from pipelex.tools.uri.exceptions import UriTextRunBudgetError, UriTextTooLargeError
 from pipelex.tools.uri.uri_read_scope import UriReference
 from pipelex.tools.uri.uri_text import load_text_from_any_uri, load_texts_from_any_uris
-from pipelex.tools.uri.url_text_budget import RunUrlTextTally, get_scoped_run_url_text_tally, scoped_run_url_text_budget
+from pipelex.tools.uri.url_text_budget import get_scoped_run_url_text_tally, scoped_run_url_text_budget
 
 READ_SCOPE = "org_abc"
 PAGE_KEY = "org_abc/mt_1/run_9/generated/0123abcd/page.txt"
@@ -46,17 +46,17 @@ class TestRunUrlTextBudget:
         assert read_spy.call_count == 1
 
     async def test_references_past_the_run_budget_are_refused_as_too_large(self, mocker: MockerFixture) -> None:
-        """Each reference keeps its own copy of the text, so a list repeating one URL counts it once per item."""
-        _limits(mocker, read_cap=100, run_budget=50)
+        _limits(mocker, read_cap=100, run_budget=15)
+        uri_references = _references(key=PAGE_KEY, count=1) + _references(key=OTHER_KEY, count=1)
 
         with pytest.raises(UriTextRunBudgetError) as exc_info:
             await load_texts_from_any_uris(
-                uri_references=_references(key=PAGE_KEY, count=6), read_scope=READ_SCOPE, storage_provider=_storage(page_text="ten bytes!")
+                uri_references=uri_references, read_scope=READ_SCOPE, storage_provider=_storage(page_text="ten bytes!", other_text="ten bytes!")
             )
 
         assert exc_info.value.error_code == CoreCode.INPUT_TOO_LARGE
-        assert exc_info.value.limit == 50
-        assert exc_info.value.size > 50
+        assert exc_info.value.limit == 15
+        assert exc_info.value.size > 15
         assert exc_info.value.input_name == "pages"
         user_action = exc_info.value.user_action
         assert user_action is not None
@@ -72,6 +72,19 @@ class TestRunUrlTextBudget:
 
         assert not isinstance(exc_info.value, UriTextRunBudgetError)
         assert exc_info.value.limit == 5
+
+    async def test_a_text_past_the_read_cap_is_refused_by_the_cap_when_the_run_has_less_left(self, mocker: MockerFixture) -> None:
+        """A text the read cap refuses on its own is refused by the cap, whatever the run had left, so its advice holds."""
+        _limits(mocker, read_cap=20, run_budget=25)
+        storage = _storage(page_text="ten bytes!", other_text="thirty bytes, past the cap!!!!")
+
+        with scoped_run_url_text_budget():
+            await load_texts_from_any_uris(uri_references=_references(key=PAGE_KEY, count=1), read_scope=READ_SCOPE, storage_provider=storage)
+            with pytest.raises(UriTextTooLargeError) as exc_info:
+                await load_texts_from_any_uris(uri_references=_references(key=OTHER_KEY, count=1), read_scope=READ_SCOPE, storage_provider=storage)
+
+        assert not isinstance(exc_info.value, UriTextRunBudgetError)
+        assert exc_info.value.limit == 20
 
     async def test_the_loads_of_one_run_share_its_budget(self, mocker: MockerFixture) -> None:
         _limits(mocker, read_cap=100, run_budget=15)
@@ -98,45 +111,33 @@ class TestRunUrlTextBudget:
             assert inner_tally is outer_tally
             assert get_scoped_run_url_text_tally() is outer_tally
 
-    async def test_concurrent_branches_load_within_one_budget(self, mocker: MockerFixture) -> None:
-        """Branches of one run, each in its own copy of the context, all count on the run's tally."""
+    async def test_branches_reading_one_url_share_one_read_and_count_it_once(self, mocker: MockerFixture) -> None:
+        """Branches of one run, each in its own copy of the context, share the run's read of a URL and its text."""
         _limits(mocker, read_cap=100, run_budget=25)
+        storage = _storage(page_text="ten bytes!", other_text="ten bytes!")
+        read_spy = mocker.spy(uri_text_module, "load_bytes_from_any_uri")
+
+        async def branch(*, key: str) -> list[str]:
+            return await load_texts_from_any_uris(uri_references=_references(key=key, count=1), read_scope=READ_SCOPE, storage_provider=storage)
+
+        with scoped_run_url_text_budget() as tally:
+            outcomes = await asyncio.gather(branch(key=PAGE_KEY), branch(key=OTHER_KEY), branch(key=PAGE_KEY), branch(key=PAGE_KEY))
+
+        assert outcomes == [["ten bytes!"]] * 4
+        assert read_spy.call_count == 2
+        assert tally.loaded == 20
+
+    async def test_concurrent_branches_load_within_one_budget(self, mocker: MockerFixture) -> None:
+        """Reads running at once each read within what the run has left, and the one that would pass the budget is refused."""
+        _limits(mocker, read_cap=100, run_budget=15)
         storage = _storage(page_text="ten bytes!", other_text="ten bytes!")
 
         async def branch(*, key: str) -> list[str]:
             return await load_texts_from_any_uris(uri_references=_references(key=key, count=1), read_scope=READ_SCOPE, storage_provider=storage)
 
         with scoped_run_url_text_budget() as tally:
-            outcomes = await asyncio.gather(branch(key=PAGE_KEY), branch(key=OTHER_KEY), branch(key=PAGE_KEY), return_exceptions=True)
+            outcomes = await asyncio.gather(branch(key=PAGE_KEY), branch(key=OTHER_KEY), return_exceptions=True)
 
         refusals = [outcome for outcome in outcomes if isinstance(outcome, UriTextRunBudgetError)]
         assert len(refusals) == 1
-        assert tally.loaded == 20
-
-
-@pytest.mark.asyncio(loop_scope="class")
-class TestRunUrlTextTally:
-    async def test_a_read_waits_for_reads_in_flight_rather_than_reading_under_less(self) -> None:
-        """Reservations in flight never shrink another read's limit: only bytes actually loaded do."""
-        tally = RunUrlTextTally()
-        first_limit = await tally.reserve(cap=60, budget=100)
-        second = asyncio.ensure_future(tally.reserve(cap=60, budget=100))
-        await asyncio.sleep(0)
-        assert not second.done()
-
-        tally.settle(reserved=first_limit, loaded=10)
-
-        assert await second == 60
         assert tally.loaded == 10
-
-    async def test_a_spent_budget_gives_a_zero_limit_at_once(self) -> None:
-        tally = RunUrlTextTally()
-        limit = await tally.reserve(cap=60, budget=10)
-        tally.settle(reserved=limit, loaded=10)
-
-        assert await tally.reserve(cap=60, budget=10) == 0
-
-    async def test_copies_share_the_remaining_budget(self) -> None:
-        tally = RunUrlTextTally()
-
-        assert await tally.reserve(cap=60, budget=100, copies=4) == 25
