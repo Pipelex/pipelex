@@ -29,6 +29,7 @@ class PipeRunParamsFactory:
         pipe_run_mode: PipeRunMode = PipeRunMode.LIVE,
         is_mock_usage: bool = False,
         pipe_stack_limit: int | None = None,
+        max_pipe_runs: int | None = None,
         output_multiplicity: VariableMultiplicity | None = None,
         dynamic_output_concept_ref: str | None = None,
         batch_params: BatchParams | None = None,
@@ -52,11 +53,16 @@ class PipeRunParamsFactory:
         """
         pipe_run_mode = resolve_effective_run_mode(requested=pipe_run_mode, is_mock_usage=is_mock_usage)
         config = get_config().interpreter
-        pipe_stack_limit = pipe_stack_limit or config.pipe_run.pipe_stack_limit
+        # Only an absent value takes the deployment's: a zero is passed through, for `PipeRunParams` to refuse.
+        if pipe_stack_limit is None:
+            pipe_stack_limit = config.pipe_run.pipe_stack_limit
+        if max_pipe_runs is None:
+            max_pipe_runs = config.pipe_run.max_pipe_runs
         return PipeRunParams(
             run_mode=pipe_run_mode,
             is_mock_usage=is_mock_usage,
             pipe_stack_limit=pipe_stack_limit,
+            max_pipe_runs=max_pipe_runs,
             batch_max_concurrency=resolve_batch_max_concurrency(config.pipeline_execution.max_concurrency),
             output_multiplicity=output_multiplicity,
             dynamic_output_concept_ref=dynamic_output_concept_ref,

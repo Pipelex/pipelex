@@ -20,7 +20,20 @@ class NetworkConfig(ConfigModel):
     keeps coming is cut off once it passes it. A caller with a limit of its own,
     such as the document conversion's ``max_source_bytes``, passes it, and the smaller of the two
     applies: a caller can tighten the cap, never loosen it.
+
+    ``max_run_url_text_bytes`` is the most bytes of text one run loads from the URLs its ``Text``,
+    ``Markdown``, ``Html`` and ``JSON`` values carry, all of them together: each read is capped by
+    ``max_fetch_bytes`` and by what the run has left, and a text past that is refused as too large.
+
+    ``name_resolution_threads`` is the size of the thread pool every outbound host name is resolved
+    on, a pool of its own so that a name whose servers stall holds one of its threads and never one
+    of the event loop's default executor, which storage reads and worker-thread work share.
+    ``name_resolution_timeout_seconds`` is the longest one resolution may take, waiting for a free
+    thread included, whatever the request's own connect timeout allows.
     """
 
     is_fetch_ssrf_guard_enabled: bool
     max_fetch_bytes: Annotated[int, Field(ge=1)]
+    max_run_url_text_bytes: Annotated[int, Field(ge=1)]
+    name_resolution_threads: Annotated[int, Field(ge=1)]
+    name_resolution_timeout_seconds: Annotated[float, Field(gt=0)]

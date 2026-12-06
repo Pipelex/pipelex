@@ -194,6 +194,10 @@ class PipeRunParams(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
     pipe_stack_limit: int
+    # The most pipe runs the run starts in all (`pipelex.pipe_run.pipe_run_budget`). Payload-borne, so a worker applies
+    # the budget the run was started with. No default, as for `pipe_stack_limit`: a silent default would point at the
+    # dangerous direction, an unbounded run, so `PipeRunParamsFactory` writes it from the configuration.
+    max_pipe_runs: int = Field(ge=1)
     pipe_stack: list[str] = Field(default_factory=list)
     pipe_layers: list[str] = Field(default_factory=list)
 

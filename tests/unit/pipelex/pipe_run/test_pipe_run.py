@@ -24,6 +24,7 @@ from pipelex.pipe_run.pipe_run import PipeRun
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.network.exceptions import SsrfBlockedError
+from pipelex.tools.uri.url_text_budget import RunUrlTextTally, get_scoped_run_url_text_tally
 
 _SECURITY_EVENT_LOGGER = "pipelex.errors.security_event"
 
@@ -72,6 +73,35 @@ class TestPipeRun:
         assert result == mock_output
         mock_router.run.assert_called_once()
         mock_executor_instance.execute.assert_called_once()
+
+    async def test_the_run_and_its_delivery_count_url_text_on_one_tally(self, mocker: MockerFixture) -> None:
+        """A direct run's delivery reads the run's output in this process, against the tally its pipes counted on."""
+        seen_tallies: list[RunUrlTextTally | None] = []
+
+        async def run_pipe(*_args: object, **_kwargs: object) -> object:
+            await asyncio.sleep(0)
+            seen_tallies.append(get_scoped_run_url_text_tally())
+            return mocker.MagicMock()
+
+        async def deliver(*_args: object, **_kwargs: object) -> None:
+            await asyncio.sleep(0)
+            seen_tallies.append(get_scoped_run_url_text_tally())
+
+        mock_router = mocker.AsyncMock()
+        mock_router.run = mocker.AsyncMock(side_effect=run_pipe)
+        mock_executor = mocker.patch("pipelex.pipe_run.pipe_run.DeliveryExecutor")
+        mock_executor.return_value.execute = mocker.AsyncMock(side_effect=deliver)
+        mock_job = mocker.MagicMock()
+        mock_job.job_metadata = JobMetadata(
+            run_metadata=RunMetadata(user_id="pytest", pipeline_run_id="plr-tally", storage_scope="test/scope", read_scope=None)
+        )
+
+        await PipeRun(pipe_router=mock_router).run(pipe_job=mock_job, delivery_assignment=DeliveryAssignment(storage=StorageTarget()))
+
+        run_tally, delivery_tally = seen_tallies
+        assert run_tally is not None
+        assert delivery_tally is run_tally
+        assert get_scoped_run_url_text_tally() is None
 
     async def test_run_forwards_request_id_to_delivery_executor(self, mocker: MockerFixture) -> None:
         """Direct-mode PipeRun must forward pipe_job.job_metadata.run_metadata.request_id to DeliveryExecutor.execute.

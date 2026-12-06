@@ -19,7 +19,7 @@ from pipelex.system.pipe_run_mode import PipeRunMode
 class TestCogtRunParamsCarrier:
     def test_cogt_run_params_derives_from_run_mode_fields(self) -> None:
         """The carrier is minted from the stored fields — one copy of the facts."""
-        run_params = PipeRunParams(run_mode=PipeRunMode.DRY, is_mock_usage=True, pipe_stack_limit=20, batch_max_concurrency=None)
+        run_params = PipeRunParams(run_mode=PipeRunMode.DRY, is_mock_usage=True, pipe_stack_limit=20, max_pipe_runs=1000, batch_max_concurrency=None)
 
         cogt_run_params = run_params.cogt_run_params
         assert cogt_run_params.run_mode.is_dry
@@ -73,6 +73,7 @@ class TestCogtRunParamsCarrier:
                 run_mode=PipeRunMode.DRY,
                 cogt_run_params=CogtRunParams(run_mode=PipeRunMode.DRY),  # type: ignore[call-arg] # pyright: ignore[reportCallIssue]
                 pipe_stack_limit=20,
+                max_pipe_runs=1000,
                 batch_max_concurrency=None,
             )
 
@@ -80,7 +81,7 @@ class TestCogtRunParamsCarrier:
         """A post-construction DRY→LIVE flip (or mock-usage flip) must raise — it would bypass
         the construction validator and flow into real provider spend via the derived carrier.
         """
-        run_params = PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=20, batch_max_concurrency=None)
+        run_params = PipeRunParams(run_mode=PipeRunMode.DRY, pipe_stack_limit=20, max_pipe_runs=1000, batch_max_concurrency=None)
 
         with pytest.raises(ValidationError, match="frozen"):
             run_params.run_mode = PipeRunMode.LIVE  # type: ignore[misc]  # the static read-only error is the runtime contract under test
@@ -90,7 +91,7 @@ class TestCogtRunParamsCarrier:
     def test_mock_usage_requires_dry_on_pipe_run_params(self) -> None:
         """is_mock_usage is a sub-flag of DRY: setting it on a LIVE PipeRunParams is a contract violation."""
         with pytest.raises(ValidationError, match="is_mock_usage"):
-            PipeRunParams(run_mode=PipeRunMode.LIVE, is_mock_usage=True, pipe_stack_limit=20, batch_max_concurrency=None)
+            PipeRunParams(run_mode=PipeRunMode.LIVE, is_mock_usage=True, pipe_stack_limit=20, max_pipe_runs=1000, batch_max_concurrency=None)
 
     def test_mock_usage_requires_dry_on_carrier(self) -> None:
         """The wire carrier enforces the same rule at its own boundary (assignments cross the wire)."""

@@ -126,6 +126,32 @@ class PipeStackOverflowError(PipelexError):
         return {"limit": self.limit}
 
 
+class PipeRunBudgetError(PipelexError):
+    """A run would start more pipe runs in all than the runtime's budget for one run.
+
+    The stack limit bounds how deeply pipe runs nest; this budget bounds how many one run starts, which a controller whose
+    steps or branches each run the level below again multiplies with each level. Every pipe run adds one to its run's
+    tally (`pipelex.pipe_run.pipe_run_budget`), and the one that would pass `[interpreter.pipe_run] max_pipe_runs` is
+    refused before it starts. The method is valid MTHDS: the budget is the runtime's, so the refusal carries
+    `pipelex.deployment.pipe_run_budget_exceeded`.
+
+    Attributes:
+        pipe_code: The pipe whose run would have passed the budget.
+        budget: The most pipe runs this runtime starts for one run.
+    """
+
+    error_code = PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED
+
+    def __init__(self, message: str, *, pipe_code: str, budget: int):
+        self.pipe_code = pipe_code
+        self.budget = budget
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"pipe": self.pipe_code, "budget": self.budget}
+
+
 class PipelineManagerNotFoundError(PipelexError):
     """The pipeline manager holds no run under an id it was asked for: an internal lookup of ours."""
 

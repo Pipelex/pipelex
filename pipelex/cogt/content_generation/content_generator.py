@@ -1,5 +1,4 @@
-from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from mthds.protocol.problem.registry import CoreCode
 from typing_extensions import override
@@ -63,17 +62,12 @@ from pipelex.system.job_metadata import JobMetadata
 from pipelex.tools.audio_conversion.readable_audio import ReadableAudio
 from pipelex.tools.document_conversion.readable_pdf import ReadablePdf
 from pipelex.tools.jinja2.template_category import TemplateCategory
-from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.tabular.table_records import TableRecords
 from pipelex.tools.tabular.table_selector import TableSelector
 from pipelex.tools.templating.templating_style import TemplatingStyle
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
-from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
 from pipelex.tools.uri.uri_read_scope import UriReference
-from pipelex.tools.uri.uri_text import load_text_from_any_uri
-
-if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+from pipelex.tools.uri.uri_text import load_texts_from_any_uris
 
 
 class ContentGenerator(ContentGeneratorProtocol):
@@ -269,22 +263,13 @@ class ContentGenerator(ContentGeneratorProtocol):
         uri_references: list[UriReference],
     ) -> list[str]:
         # Read in every run mode: a dry run reads the values its caller sent by URL as a live run does, and stores none.
-        read_scope = job_metadata.run_metadata.read_scope
-        storage_provider = self._generated_content_factory.storage_provider
-        # A bounded number of reads at a time; `gather_bounded` keeps the order of the references, which the caller zips the
-        # texts back onto.
-        load_factories: list[Callable[[], Awaitable[str]]] = [
-            partial(
-                load_text_from_any_uri,
-                uri_reference.uri,
-                read_scope=read_scope,
-                position=uri_reference.position,
-                storage_provider=storage_provider,
-                input_name=uri_reference.input_name,
-            )
-            for uri_reference in uri_references
-        ]
-        return await gather_bounded(load_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
+        # Each distinct URL is read once, a bounded number at a time, within the run's budget of URL text, and the texts
+        # come back in the order of the references, which the caller zips them back onto.
+        return await load_texts_from_any_uris(
+            uri_references=uri_references,
+            read_scope=job_metadata.run_metadata.read_scope,
+            storage_provider=self._generated_content_factory.storage_provider,
+        )
 
     @override
     @update_job_metadata

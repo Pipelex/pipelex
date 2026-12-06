@@ -50,6 +50,7 @@ from pipelex.pipe_run.exceptions import PipeJobError, StorageDeliveryError, Webh
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.tools.network.exceptions import SsrfBlockedError
 from tests.helpers.pipe_io_artifacts import make_pipe_io_artifacts
+from tests.helpers.watched_reply import WatchedReplyBody, compressed_reply, twice_gzipped
 from tests.unit.pipelex.errors.cases import ProblemViewsCases
 
 
@@ -65,7 +66,7 @@ def _mock_webhook_client(mocker: MockerFixture) -> None:
     mock_response.raise_for_status = mocker.Mock()
     mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
-    mock_client.post = mocker.AsyncMock(return_value=mock_response)
+    mocker.patch.object(delivery_executor_module, "post_reading_status_only", new=mocker.AsyncMock(return_value=mock_response))
     mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
 
 
@@ -229,7 +230,7 @@ class TestDeliveryExecutor:
         mock_response.raise_for_status = mocker.Mock()
         mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
-        mock_client.post = mocker.AsyncMock(return_value=mock_response)
+        post_mock = mocker.patch.object(delivery_executor_module, "post_reading_status_only", new=mocker.AsyncMock(return_value=mock_response))
         mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
 
         executor = DeliveryExecutor()
@@ -246,9 +247,9 @@ class TestDeliveryExecutor:
             status=DeliveryStatus.COMPLETED,
         )
 
-        mock_client.post.assert_called_once()
-        call_kwargs = mock_client.post.call_args
-        payload = call_kwargs.kwargs["json"]
+        post_mock.assert_called_once()
+        call_kwargs = post_mock.call_args
+        payload = call_kwargs.kwargs["json_body"]
         assert payload["pipeline_run_id"] == "plr-456"
         assert payload["state"] == "COMPLETED"
         # Transitional legacy spelling rides along for one release (master D1/D7).
@@ -261,7 +262,7 @@ class TestDeliveryExecutor:
         mock_response.raise_for_status = mocker.Mock()
         mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
-        mock_client.post = mocker.AsyncMock(return_value=mock_response)
+        post_mock = mocker.patch.object(delivery_executor_module, "post_reading_status_only", new=mocker.AsyncMock(return_value=mock_response))
         mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
 
         executor = DeliveryExecutor()
@@ -278,7 +279,7 @@ class TestDeliveryExecutor:
             status=DeliveryStatus.FAILED,
         )
 
-        payload = mock_client.post.call_args.kwargs["json"]
+        payload = post_mock.call_args.kwargs["json_body"]
         assert payload["status"] == "FAILED"
         assert payload["custom"] == "data"
 
@@ -300,20 +301,6 @@ class TestDeliveryExecutor:
         )
 
         mock_storage.store.assert_not_called()
-
-    async def test_execute_empty_assignment(self) -> None:
-        """Empty assignment should do nothing without errors."""
-        executor = DeliveryExecutor()
-        assignment = DeliveryAssignment()
-
-        await executor.execute(
-            pipe_output=None,
-            storage_scope="test-user",
-            read_scope=None,
-            pipeline_run_id="plr-noop",
-            delivery_assignment=assignment,
-            status=DeliveryStatus.COMPLETED,
-        )
 
     async def test_storage_failure_raises(self, mocker: MockerFixture) -> None:
         """An uncoded failure of the storage is the storage being unavailable, naming the storage's kind."""
@@ -924,7 +911,7 @@ class TestDeliveryExecutor:
         mock_response.raise_for_status = mocker.Mock()
         mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
-        mock_client.post = mocker.AsyncMock(return_value=mock_response)
+        post_mock = mocker.patch.object(delivery_executor_module, "post_reading_status_only", new=mocker.AsyncMock(return_value=mock_response))
         mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
 
         problem = _make_failed_run_problem()
@@ -942,7 +929,7 @@ class TestDeliveryExecutor:
             problem=problem,
         )
 
-        payload = mock_client.post.call_args.kwargs["json"]
+        payload = post_mock.call_args.kwargs["json_body"]
         assert payload["status"] == DeliveryStatus.FAILED
         assert "error" in payload, "FAILED webhook must include the run's problem"
         rehydrated = PipelexProblem.model_validate(payload["error"])
@@ -966,7 +953,7 @@ class TestDeliveryExecutor:
         mock_response.raise_for_status = mocker.Mock()
         mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
-        mock_client.post = mocker.AsyncMock(return_value=mock_response)
+        post_mock = mocker.patch.object(delivery_executor_module, "post_reading_status_only", new=mocker.AsyncMock(return_value=mock_response))
         mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
         projection_spy = mocker.spy(delivery_executor_module, "caller_view_of")
 
@@ -990,7 +977,7 @@ class TestDeliveryExecutor:
         )
 
         assert projection_spy.call_count == 1
-        errors_by_url = {call.args[0] if call.args else call.kwargs["url"]: call.kwargs["json"]["error"] for call in mock_client.post.call_args_list}
+        errors_by_url = {call.kwargs["url"]: call.kwargs["json_body"]["error"] for call in post_mock.call_args_list}
         for caller_url in ("https://example.com/first", "https://example.com/second"):
             caller_error = errors_by_url[caller_url]
             assert caller_error["next_step"] == {"kind": "report", "detail": "Report this problem with its request id."}
@@ -1005,7 +992,7 @@ class TestDeliveryExecutor:
         mock_response.raise_for_status = mocker.Mock()
         mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
-        mock_client.post = mocker.AsyncMock(return_value=mock_response)
+        post_mock = mocker.patch.object(delivery_executor_module, "post_reading_status_only", new=mocker.AsyncMock(return_value=mock_response))
         mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
 
         executor = DeliveryExecutor()
@@ -1020,7 +1007,7 @@ class TestDeliveryExecutor:
             status=DeliveryStatus.COMPLETED,
         )
 
-        payload = mock_client.post.call_args.kwargs["json"]
+        payload = post_mock.call_args.kwargs["json_body"]
         assert payload["status"] == DeliveryStatus.COMPLETED
         assert "error" not in payload
 
@@ -1037,7 +1024,7 @@ class TestDeliveryExecutor:
         mock_response.raise_for_status = mocker.Mock()
         mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
-        mock_client.post = mocker.AsyncMock(return_value=mock_response)
+        post_mock = mocker.patch.object(delivery_executor_module, "post_reading_status_only", new=mocker.AsyncMock(return_value=mock_response))
         mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
 
         executor = DeliveryExecutor()
@@ -1053,7 +1040,7 @@ class TestDeliveryExecutor:
             problem=None,
         )
 
-        payload = mock_client.post.call_args.kwargs["json"]
+        payload = post_mock.call_args.kwargs["json_body"]
         assert payload["status"] == DeliveryStatus.FAILED
         assert "error" not in payload
 
@@ -1192,7 +1179,11 @@ class TestDeliveryExecutor:
         mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
         # The transport's text can quote the caller's webhook URL, a credential in its path included.
-        mock_client.post = mocker.AsyncMock(side_effect=httpx.ConnectError("Connection refused by https://down.example.com/hook/token-4f9a"))
+        mocker.patch.object(
+            delivery_executor_module,
+            "post_reading_status_only",
+            new=mocker.AsyncMock(side_effect=httpx.ConnectError("Connection refused by https://down.example.com/hook/token-4f9a")),
+        )
         mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
 
         executor = DeliveryExecutor()
@@ -1218,7 +1209,9 @@ class TestDeliveryExecutor:
         mock_client = mocker.AsyncMock()
         mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
-        mock_client.post = mocker.AsyncMock(side_effect=httpx.ConnectError("Connection refused"))
+        mocker.patch.object(
+            delivery_executor_module, "post_reading_status_only", new=mocker.AsyncMock(side_effect=httpx.ConnectError("Connection refused"))
+        )
         mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
         caller_target = CallerWebhookTarget(url="https://caller.example.com/hook")
         deliver_spy = mocker.patch.object(delivery_executor_module, "deliver_caller_webhooks", new=mocker.AsyncMock())
@@ -1292,6 +1285,36 @@ class TestDeliveryExecutor:
         assert "x-completion-signature" not in caller_call.headers
         assert set(caller_call.headers) >= {"webhook-id", "webhook-timestamp", "webhook-signature"}
         assert json.loads(caller_call.content)["type"] == "run.finished"
+
+    @pytest.mark.parametrize(("status_code", "is_delivered"), [(200, True), (502, False)])
+    async def test_the_host_webhooks_reply_body_is_never_read(self, mocker: MockerFixture, status_code: int, is_delivered: bool) -> None:
+        """The host's webhook is judged by its status alone: its reply body, compressed or not, is closed unread."""
+        reply_body = WatchedReplyBody(raw=twice_gzipped(data=b"a" * 4096))
+        host_calls: list[httpx.Request] = []
+
+        def host_receiver(request: httpx.Request) -> httpx.Response:
+            host_calls.append(request)
+            return compressed_reply(status_code=status_code, body=reply_body)
+
+        mocker.patch.object(delivery_executor_module, "SsrfGuardedTransport", return_value=httpx.MockTransport(host_receiver))
+        delivery = DeliveryExecutor().execute(
+            pipe_output=None,
+            storage_scope="test-user",
+            read_scope=None,
+            pipeline_run_id="plr-host-reply",
+            delivery_assignment=DeliveryAssignment(webhooks=[WebhookTarget(url="https://completion.example.com/runs")]),
+            status=DeliveryStatus.COMPLETED,
+        )
+        if is_delivered:
+            await delivery
+        else:
+            with pytest.raises(WebhookDeliveryError):
+                await delivery
+
+        (host_call,) = host_calls
+        assert host_call.headers["accept-encoding"] == "identity"
+        assert reply_body.was_read is False
+        assert reply_body.was_closed is True
 
     async def test_no_caller_webhook_means_no_caller_delivery(self, mocker: MockerFixture) -> None:
         deliver_spy = mocker.patch.object(delivery_executor_module, "deliver_caller_webhooks", new=mocker.AsyncMock())

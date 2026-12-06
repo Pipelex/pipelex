@@ -142,7 +142,7 @@ def _make_pipe(*, code: str, nested: RecordingPipe | None = None, fails: bool = 
 
 
 def _live_params() -> PipeRunParams:
-    return PipeRunParams(run_mode=PipeRunMode.LIVE, batch_max_concurrency=1, pipe_stack_limit=10)
+    return PipeRunParams(run_mode=PipeRunMode.LIVE, batch_max_concurrency=1, pipe_stack_limit=10, max_pipe_runs=1000)
 
 
 def _seam_shaped_metadata() -> JobMetadata:
