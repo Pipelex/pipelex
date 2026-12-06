@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import json
 import threading
 import time
@@ -416,8 +417,13 @@ class TestContractFactProjection:
     ) -> None:
         """Slots each within their own budget are refused once the run's inputs together pass the run's budget, and the
         check runs off the event loop.
+
+        The searches' clock is a counter, so each search is charged exactly 0.01 s: one slot's four values stay within the
+        run's 0.1 s, and only the three slots together pass it, however fast the machine searches.
         """
         mocker.patch.object(pattern_search_budgets, "get_max_run_input_pattern_search_seconds", return_value=0.1)
+        clock_ticks = itertools.count()
+        mocker.patch.object(contract_facts, "monotonic", side_effect=lambda: next(clock_ticks) * 0.01)
         checking_threads: set[str] = set()
         real_contract_break = pipe_abstract.contract_break
 
@@ -430,7 +436,7 @@ class TestContractFactProjection:
         try:
             result = await validate_bundle(mthds_contents=[_SLOTS_BACKTRACKING_MTHDS])
             pipe = next(pipe for pipe in result.pipes if pipe.code == "list_all_codes")
-            inputs = {f"codes_{slot}": _slow_codes(count=15, prefix=slot) for slot in ("a", "b", "c")}
+            inputs = {f"codes_{slot}": [f"{slot}{index_code}x" for index_code in range(4)] for slot in ("a", "b", "c")}
             working_memory = WorkingMemoryFactory.make_from_pipeline_inputs(
                 cast("PipelineInputs", inputs), concept_provider=get_concept_library(), input_specs=pipe.inputs, read_scope=None
             )
