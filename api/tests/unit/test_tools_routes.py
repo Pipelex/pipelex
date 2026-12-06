@@ -1,11 +1,19 @@
-from fastapi import FastAPI
+import json
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from fastapi import APIRouter, FastAPI
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from pytest_mock import MockerFixture
 
 from pipelex_api.exception_handlers import register_exception_handlers
-from pipelex_api.limits import MAX_MTHDS_FILE_BYTES
+from pipelex_api.limits import MAX_FORMAT_INDENT_CHARS, MAX_MTHDS_FILE_BYTES, MAX_MTHDS_TOOL_BODY_BYTES
 from pipelex_api.openapi_schema import PipelexFastAPI
 from pipelex_api.problem_document import PROBLEM_JSON_MEDIA_TYPE
 from pipelex_api.routes import router as api_router
+from pipelex_api.routes.pipelex import tools
 from tests.unit._constants import VALID_MTHDS
 from tests.unit._problems import assert_problem
 
@@ -35,7 +43,25 @@ def _build_app() -> FastAPI:
     return app
 
 
-class TestLintRoute:
+class _SmallToolRoute(tools.MthdsToolRoute):
+    max_body_bytes = 64
+
+
+def _build_small_body_client() -> TestClient:
+    router = APIRouter(route_class=_SmallToolRoute)
+    router.add_api_route("/lint", tools.lint_mthds, methods=["POST"], response_model=tools.LintResponse)
+    app = FastAPI()
+    app.include_router(router, prefix="/v1")
+    register_exception_handlers(app)
+    return TestClient(app)
+
+
+def _chunks(body: bytes) -> Iterator[bytes]:
+    for start in range(0, len(body), 16):
+        yield body[start : start + 16]
+
+
+class TestToolsRoutes:
     def test_valid_content_returns_no_diagnostics(self):
         response = _build_client().post("/v1/lint", json={"content": VALID_MTHDS})
 
@@ -64,8 +90,6 @@ class TestLintRoute:
 
         assert_problem(response, status=422, code="request.invalid", field="content")
 
-
-class TestFormatRoute:
     def test_unformatted_valid_content_returns_changed_output(self):
         response = _build_client().post("/v1/format", json={"content": "a=1"})
 
@@ -97,8 +121,6 @@ class TestFormatRoute:
 
         assert_problem(response, status=422, code="request.invalid", field="options")
 
-
-class TestToolsRouteSchema:
     def test_tools_routes_are_not_mthds_protocol_tagged(self):
         schema = _build_app().openapi()
 
@@ -111,3 +133,58 @@ class TestToolsRouteSchema:
         for path in ("/v1/lint", "/v1/format"):
             error_content = schema["paths"][path]["post"]["responses"]["422"]["content"]
             assert set(error_content) == {PROBLEM_JSON_MEDIA_TYPE}
+
+    @pytest.mark.parametrize("indent", ["", "\t", "    ", " " * MAX_FORMAT_INDENT_CHARS])
+    def test_a_short_whitespace_indent_is_taken(self, indent: str):
+        response = _build_client().post("/v1/format", json={"content": "[t]\na=1", "options": {"indent_string": indent, "indent_entries": True}})
+
+        assert response.status_code == 200, response.text
+        assert response.json()["formatted"] == f"[t]\n{indent}a = 1\n"
+
+    @pytest.mark.parametrize("indent", [" " * (MAX_FORMAT_INDENT_CHARS + 1), "--", 4, None])
+    def test_an_indent_other_than_a_short_whitespace_run_is_refused(self, indent: Any):
+        response = _build_client().post("/v1/format", json={"content": "a = 1\n", "options": {"indent_string": indent}})
+
+        assert_problem(response, status=422, code="request.invalid", field="options")
+
+    def test_a_formatted_file_past_the_limit_is_refused(self, mocker: MockerFixture):
+        mocker.patch.object(tools, "MAX_FORMATTED_MTHDS_BYTES", 4)
+
+        response = _build_client().post("/v1/format", json={"content": "a=1"})
+
+        body = assert_problem(response, status=413, code="request.too_large")
+        assert body["params"]["limit"] == 4
+        assert body["params"]["size"] == len("a = 1\n")
+
+    @pytest.mark.parametrize(("route", "payload"), [("/v1/lint", {"content": VALID_MTHDS}), ("/v1/format", {"content": "a=1"})])
+    def test_tools_run_in_their_worker_threads(self, mocker: MockerFixture, route: str, payload: dict[str, str]):
+        run_spy = mocker.spy(tools.MTHDS_TOOL_THREADS, "run")
+
+        response = _build_client().post(route, json=payload)
+
+        assert response.status_code == 200, response.text
+        assert run_spy.call_count == 1
+
+    def test_the_body_bound_fits_a_file_at_the_limit_written_with_every_byte_escaped(self):
+        body = json.dumps({"content": "\x00" * MAX_MTHDS_FILE_BYTES, "source": "method.mthds"}).encode()
+
+        tool_routes = [route for route in api_router.routes if isinstance(route, APIRoute) and route.path in {"/lint", "/format"}]
+        assert {route.path for route in tool_routes} == {"/lint", "/format"}
+        assert all(getattr(route, "max_body_bytes", None) == MAX_MTHDS_TOOL_BODY_BYTES for route in tool_routes)
+        assert len(body) <= MAX_MTHDS_TOOL_BODY_BYTES
+
+    @pytest.mark.parametrize("is_chunked", [False, True])
+    def test_a_body_past_the_route_bound_is_refused(self, is_chunked: bool):
+        body = json.dumps({"content": "a = 1\n" * 20}).encode()
+
+        response = _build_small_body_client().post(
+            "/v1/lint", content=_chunks(body) if is_chunked else body, headers={"content-type": "application/json"}
+        )
+
+        problem = assert_problem(response, status=413, code="request.too_large")
+        assert problem["params"]["limit"] == 64
+
+    def test_a_body_within_the_route_bound_is_read(self):
+        response = _build_small_body_client().post("/v1/lint", json={"content": "a = 1\n"})
+
+        assert response.status_code == 200, response.text

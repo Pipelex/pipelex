@@ -6,16 +6,22 @@ on a worker. Rendering and storage happen inside the leaf so large binary data n
 Temporal workflow boundary — only URL-bearing ``ImageContent`` references are returned.
 """
 
+from typing import TYPE_CHECKING
+
 from pipelex.cogt.content_generation.assignment_models import RenderPageViewsAssignment
 from pipelex.cogt.content_generation.dry_mock import dry_render_page_views
 from pipelex.cogt.content_generation.generated_content_factory import GeneratedContentFactory
 from pipelex.cogt.content_generation.read_authorization import authorize_assignment_reads
 from pipelex.cogt.image.generated_image import GeneratedImageRawDetails
+from pipelex.config import pdf_reading_limits
 from pipelex.core.pipes.declared_item_count import dry_leaf_limits
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.tools.misc.file_fetch_utils import fetching_for_input
 from pipelex.tools.misc.image_utils import ImageFormat
-from pipelex.tools.pdf.exceptions import PdfDocumentUnreadableError
+from pipelex.tools.pdf.exceptions import PdfDocumentUnreadableError, PdfTooManyPagesError
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 
 async def render_page_views_and_store(
@@ -37,28 +43,31 @@ async def render_page_views_and_store(
     # Deferred import: avoid pulling the pdf rendering SDK at module-load time
     from pipelex.tools.pdf.pypdfium2_renderer import pypdfium2_renderer  # ruff: ignore[import-outside-top-level]
 
-    with fetching_for_input(input_name=render_assignment.input_name):
-        try:
-            page_view_images = await pypdfium2_renderer.render_pdf_pages_from_uri(
-                pdf_uri=render_assignment.document_uri,
-                dpi=render_assignment.page_views_dpi,
-            )
-        except PdfDocumentUnreadableError as exc:
-            if render_assignment.input_name is not None:
-                exc.with_input(input_name=render_assignment.input_name)
-            raise
-    image_contents: list[ImageContent] = []
-    for page_view_image in page_view_images:
-        raw_details = GeneratedImageRawDetails.make_from_pil_image(
-            pil_image=page_view_image,
-            image_format=ImageFormat.PNG,
-        )
-        # Free the rendered page's pixel buffer as soon as its bytes are extracted — a large PDF
-        # otherwise holds every page bitmap in memory until the whole store loop finishes.
-        page_view_image.close()
-        image_content = await generated_content_factory.make_image_content(
+    def _encode_page_view(  # kw-only: ignore
+        page_view_image: "Image.Image",
+    ) -> GeneratedImageRawDetails:
+        # Run by the renderer in a worker thread, which frees the page's pixel buffer once this returns, before the
+        # encoding is stored, so a long PDF or a slow store never holds more than one page bitmap.
+        return GeneratedImageRawDetails.make_from_pil_image(page_view_image, image_format=ImageFormat.PNG)
+
+    async def _store_page_view(  # kw-only: ignore
+        raw_details: GeneratedImageRawDetails,
+    ) -> ImageContent:
+        return await generated_content_factory.make_image_content(
             storage_scope=render_assignment.job_metadata.run_metadata.storage_scope,
             raw_details=raw_details,
         )
-        image_contents.append(image_content)
-    return image_contents
+
+    with fetching_for_input(input_name=render_assignment.input_name):
+        try:
+            return await pypdfium2_renderer.render_page_views_from_uri(
+                pdf_uri=render_assignment.document_uri,
+                dpi=render_assignment.page_views_dpi,
+                limits=pdf_reading_limits(),
+                encode_page_view=_encode_page_view,
+                store_page_view=_store_page_view,
+            )
+        except (PdfDocumentUnreadableError, PdfTooManyPagesError) as exc:
+            if render_assignment.input_name is not None:
+                exc.with_input(input_name=render_assignment.input_name)
+            raise
