@@ -4,6 +4,8 @@ The DRY branch sits above both the pypdfium2 rendering and the store step (eng r
 run renders nothing and stores nothing, returning ``nb_extract_pages`` URL-only page-view mocks.
 """
 
+from typing import Any
+
 import pytest
 from pytest_mock import MockerFixture
 
@@ -46,9 +48,13 @@ class TestRenderGenerateDryBranch:
     async def test_live_renders_and_stores(self, mocker: MockerFixture) -> None:
         """LIVE keeps the real path: pypdfium2 renders, factory stores each page view."""
         pil_image = mocker.MagicMock()
+
+        async def _render_two_pages(*, store_page_view: Any, **_kwargs: Any) -> list[Any]:
+            return [await store_page_view(pil_image), await store_page_view(pil_image)]
+
         mocker.patch(
-            "pipelex.tools.pdf.pypdfium2_renderer.pypdfium2_renderer.render_pdf_pages_from_uri",
-            new=mocker.AsyncMock(return_value=[pil_image, pil_image]),
+            "pipelex.tools.pdf.pypdfium2_renderer.pypdfium2_renderer.render_page_views_from_uri",
+            new=mocker.AsyncMock(side_effect=_render_two_pages),
         )
         mocker.patch(
             "pipelex.cogt.content_generation.render_generate.GeneratedImageRawDetails.make_from_pil_image",
@@ -69,7 +75,7 @@ class TestRenderGenerateDryBranch:
     async def test_a_failed_fetch_names_the_input_the_document_came_from(self, mocker: MockerFixture) -> None:
         """The document's URL could not be fetched: the failure names the input, which the assignment carries, never the URL."""
         mocker.patch(
-            "pipelex.tools.pdf.pypdfium2_renderer.pypdfium2_renderer.render_pdf_pages_from_uri",
+            "pipelex.tools.pdf.pypdfium2_renderer.pypdfium2_renderer.render_page_views_from_uri",
             new=mocker.AsyncMock(side_effect=RemoteFileFetchError("Could not fetch a remote file", host="files.example.com")),
         )
 

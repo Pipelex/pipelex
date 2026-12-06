@@ -2,20 +2,22 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import math
 import pathlib
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, TypeVar, cast
 
 import pypdfium2 as pdfium
 from pypdfium2 import PdfImage
 from pypdfium2.raw import FPDF_PAGEOBJ_IMAGE, FPDFBitmap_BGRA
 
+from pipelex import log
 from pipelex.cogt.extract.bounding_box import BoundingBox
 from pipelex.cogt.extract.extract_output import ExtractedImageFromPage
 from pipelex.cogt.image.image_size import ImageSize
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.tools.misc.file_fetch_utils import fetch_file_from_url_httpx
 from pipelex.tools.misc.image_utils import ImageFormat, pil_image_to_bytes
-from pipelex.tools.pdf.exceptions import PdfDocumentUnreadableError
+from pipelex.tools.pdf.exceptions import PdfDocumentUnreadableError, PdfTooManyPagesError
 from pipelex.tools.uri.resolved_uri import (
     ResolvedBase64DataUrl,
     ResolvedHttpUrl,
@@ -25,7 +27,11 @@ from pipelex.tools.uri.resolved_uri import (
 from pipelex.tools.uri.uri_resolver import resolve_uri
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from PIL import Image
+
+    from pipelex.tools.pdf.pdf_reading_config import PdfReadingConfig
 
 PDFIUM2_REFERENCE_DPI = 72
 DEFAULT_IMAGE_EXTRACTION_MAX_DEPTH = 15
@@ -37,6 +43,8 @@ FILTER_JPEG = "DCTDecode"
 
 
 PdfInput = str | pathlib.Path | bytes
+
+StoredPageView = TypeVar("StoredPageView")
 
 
 async def _resolve_pdf_uri_to_input(pdf_uri: str) -> PdfInput:
@@ -66,25 +74,76 @@ async def _resolve_pdf_uri_to_input(pdf_uri: str) -> PdfInput:
     return pdf_input
 
 
+def _pixel_count(*, width: float, height: float, scale: float) -> int:
+    """The pixels of a page drawn at `scale`, its sides rounded up as pypdfium2 rounds them when it allocates the bitmap."""
+    return math.ceil(width * scale) * math.ceil(height * scale)
+
+
+def _scale_within(*, width: float, height: float, scale: float, max_pixels: int) -> float:
+    """The largest scale, at most `scale`, at which a page of `width` by `height` points is drawn in at most `max_pixels` pixels."""
+    if _pixel_count(width=width, height=height, scale=scale) <= max_pixels:
+        return scale
+    bounded_scale = min(scale, math.sqrt(max_pixels / (width * height)))
+    # Rounding each side up can still pass the bound by a row or a column, or by far for a page much thinner than a
+    # pixel at this scale, whose thin side rounds up to one pixel: shrink until the rounded sides fit.
+    while _pixel_count(width=width, height=height, scale=bounded_scale) > max_pixels:
+        bounded_scale *= 0.99
+    return bounded_scale
+
+
+class _EmbeddedImageBudget:
+    """What a PDF extraction may still decode from one document's embedded images, and how many images it still keeps.
+
+    Counted once per document, in page order: an image past `max_embedded_image_pixels`, or past what is left of
+    `max_embedded_images_pixels`, is left out without being decoded, and extraction stops once `max_nb_images` images
+    are kept.
+    """
+
+    def __init__(self, *, limits: PdfReadingConfig, max_nb_images: int | None):
+        self.max_image_pixels = limits.max_embedded_image_pixels
+        self.pixels_left = limits.max_embedded_images_pixels
+        self.images_left = max_nb_images
+        self.skipped_image_count = 0
+
+    @property
+    def is_full(self) -> bool:
+        return self.images_left is not None and self.images_left <= 0
+
+    def take_decode(self, *, pixels: int) -> bool:
+        """Whether an image of `pixels` pixels may be decoded, counting it against the document's pixels when it may."""
+        if pixels > self.max_image_pixels or pixels > self.pixels_left:
+            self.skipped_image_count += 1
+            return False
+        self.pixels_left -= pixels
+        return True
+
+    def count_kept(self) -> None:
+        if self.images_left is not None:
+            self.images_left -= 1
+
+
 def _extract_image_from_pdf_object(
     image_obj: PdfImage,
     *,
     output_format: ImageFormat | None,
-) -> ExtractedImageFromPage:
+    budget: _EmbeddedImageBudget,
+) -> ExtractedImageFromPage | None:
     """Extract an image from a PdfImage object, preferring direct extraction when possible.
 
-    For JPEG images embedded in PDFs, this extracts the original compressed bytes directly
-    without decompressing and re-compressing, which is faster and preserves quality.
+    For a JPEG image embedded in a PDF with no other filter, this extracts the original compressed bytes directly
+    without decompressing and re-compressing, which is faster, preserves quality and decodes nothing.
 
-    For other formats, falls back to bitmap extraction with PIL encoding.
+    For other images, it decodes the bitmap and encodes it with PIL, once the image's declared size is within `budget`.
 
     Args:
         image_obj: A PdfImage object from pypdfium2
         output_format: Desired output format (PNG, JPEG, WEBP), or None to preserve
             the original format when possible (JPEG) or default to PNG
+        budget: The pixels the document's images may still be decoded into
 
     Returns:
-        ExtractedImageFromPage with the extracted image data and page coordinates
+        ExtractedImageFromPage with the extracted image data and page coordinates, or None when the image would
+        decode into more pixels than `budget` allows, which leaves it out
     """
     # Get image dimensions directly from the PDF object
     width, height = image_obj.get_size()
@@ -107,12 +166,13 @@ def _extract_image_from_pdf_object(
     filters = cast("list[str]", image_obj.get_filters())
 
     # Check if we can extract directly as JPEG:
-    # - Image must be JPEG (DCTDecode filter)
+    # - Image must be JPEG (DCTDecode filter) and nothing else: another filter, such as FlateDecode, would have to be
+    #   decompressed to reach the JPEG bytes, which is a decode the image's declared size does not bound
     # - AND output_format is None (preserve original) or explicitly JPEG
-    is_embedded_jpeg = FILTER_JPEG in filters
+    is_plain_jpeg = filters == [FILTER_JPEG]
     wants_jpeg = output_format is None or output_format.is_jpeg
 
-    if is_embedded_jpeg and wants_jpeg:
+    if is_plain_jpeg and wants_jpeg:
         # Direct extraction: get the compressed JPEG bytes without decompressing
         # get_data returns a ctypes array (c_ubyte) that can be converted to bytes
         actual_bytes = bytes(image_obj.get_data(decode_simple=True))  # pyright: ignore[reportUnknownArgumentType]
@@ -126,12 +186,16 @@ def _extract_image_from_pdf_object(
 
     # Fallback: use bitmap extraction with PIL encoding
     # This is needed when:
-    # - The image is not JPEG (raw, PNG, etc.)
+    # - The image is not JPEG (raw, PNG, etc.), or is a JPEG behind another filter
     # - A specific non-JPEG output format is requested (e.g., PNG, WEBP)
+    # The bitmap is allocated at the size the image declares, so that size is checked before anything is decoded.
+    if not budget.take_decode(pixels=width * height):
+        return None
     effective_format = output_format or ImageFormat.PNG
     bitmap = image_obj.get_bitmap()
     pil_image: Image.Image = bitmap.to_pil()
     actual_bytes = pil_image_to_bytes(pil_image=pil_image, image_format=effective_format)
+    pil_image.close()
 
     return ExtractedImageFromPage(
         size=ImageSize(width=width, height=height),
@@ -146,48 +210,99 @@ class PyPdfium2Renderer:
 
     • All entry into the native PDFium library is protected by a single
       asyncio.Lock, so the enclosing *process* is safe even if other
-      libraries spin up worker threads.
+      libraries spin up worker threads. Page views take it page by page,
+      so a long document does not hold every other caller's PDF work.
 
     • Heavy work runs inside `asyncio.to_thread`, keeping the event-loop
       responsive for the rest of your application.
+
+    • What a PDF declares is sized before it is allocated: a page view
+      within `[runtime.pdf_reading]`'s pixel and page limits, an embedded
+      image within its pixel limits.
     """
 
     _pdfium_lock: asyncio.Lock = asyncio.Lock()  # shared per process
 
-    # ---- internal blocking helper ------------------------------------
+    # ---- internal blocking helpers -----------------------------------
     @staticmethod
-    def _render_pdf_pages_sync(pdf_input: PdfInput, *, scale: float) -> list[Image.Image]:
+    def _open_pdf_for_page_views_sync(*, pdf_input: PdfInput) -> pdfium.PdfDocument:
         try:
-            pdf_doc = pdfium.PdfDocument(pdf_input)
+            return pdfium.PdfDocument(pdf_input)
         except pdfium.PdfiumError as exc:
             msg = f"The file could not be opened as a PDF ({exc}). Page views are drawn from a PDF."
             raise PdfDocumentUnreadableError(msg) from exc
-        images: list[Image.Image] = []
-        try:
-            for index in range(len(pdf_doc)):
-                try:
-                    page = pdf_doc[index]
-                except pdfium.PdfiumError as exc:
-                    # A damaged file opens and then fails here: PDFium cannot load a page its page tree counts and does not hold.
-                    msg = f"Page {index + 1} of the PDF could not be drawn ({exc})."
-                    raise PdfDocumentUnreadableError(msg) from exc
-                # Checked rather than caught: for a page with no area pypdfium2 raises the same ValueError as for a bad
-                # scale, which is the step's fault and not the file's.
-                if page.get_width() <= 0 or page.get_height() <= 0:
-                    msg = f"Page {index + 1} of the PDF could not be drawn (the page has no area)."
-                    raise PdfDocumentUnreadableError(msg)
 
-                pil_img: Image.Image = page.render(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
-                    scale=scale,  # pyright: ignore[reportArgumentType]
-                    force_bitmap_format=FPDFBitmap_BGRA,  # always 4-channel
-                    rev_byteorder=True,  # so we get RGBA
-                ).to_pil()
+    @staticmethod
+    def _plan_page_views_sync(pdf_doc: pdfium.PdfDocument, *, scale: float, limits: PdfReadingConfig) -> list[float]:
+        """The scale each page of the document is drawn at, within the limits, checked before any page is drawn.
 
-                images.append(pil_img)  # pyright: ignore[reportUnknownArgumentType]
+        Raises:
+            PdfTooManyPagesError: The document has more pages than `limits.max_page_views_pages`.
+            PdfDocumentUnreadableError: A page cannot be loaded, or has no area to draw.
+        """
+        nb_pages = len(pdf_doc)
+        if nb_pages > limits.max_page_views_pages:
+            msg = (
+                f"The PDF has {nb_pages} pages, more than the {limits.max_page_views_pages} pages whose page views are drawn "
+                "([runtime.pdf_reading] max_page_views_pages): split it into documents with fewer pages."
+            )
+            raise PdfTooManyPagesError(msg, limit=limits.max_page_views_pages, size=nb_pages)
+        page_sizes: list[tuple[float, float]] = []
+        for index in range(nb_pages):
+            try:
+                page = pdf_doc[index]
+            except pdfium.PdfiumError as exc:
+                # A damaged file opens and then fails here: PDFium cannot load a page its page tree counts and does not hold.
+                msg = f"Page {index + 1} of the PDF could not be drawn ({exc})."
+                raise PdfDocumentUnreadableError(msg) from exc
+            try:
+                width = cast("float", page.get_width())
+                height = cast("float", page.get_height())
+            finally:
                 page.close()
+            # Checked rather than caught: for a page with no area pypdfium2 raises the same ValueError as for a bad
+            # scale, which is the step's fault and not the file's.
+            if width <= 0 or height <= 0:
+                msg = f"Page {index + 1} of the PDF could not be drawn (the page has no area)."
+                raise PdfDocumentUnreadableError(msg)
+            page_sizes.append((width, height))
+
+        if scale <= 0:
+            # Not a scale any page is drawn at: pypdfium2 refuses it when the first page is drawn, as the step's fault.
+            return [scale] * nb_pages
+        page_scales = [_scale_within(width=width, height=height, scale=scale, max_pixels=limits.max_page_view_pixels) for width, height in page_sizes]
+        total_pixels = sum(
+            _pixel_count(width=width, height=height, scale=page_scale) for (width, height), page_scale in zip(page_sizes, page_scales, strict=True)
+        )
+        if total_pixels > limits.max_page_views_pixels:
+            # Every page is drawn smaller by the same factor, so the page views keep their relative sizes; each side
+            # rounds up, so the factor leaves a pixel's margin per side and page.
+            margin_pixels = sum(
+                math.ceil(width * page_scale) + math.ceil(height * page_scale) + 1
+                for (width, height), page_scale in zip(page_sizes, page_scales, strict=True)
+            )
+            room_pixels = max(limits.max_page_views_pixels - margin_pixels, 1)
+            factor = math.sqrt(room_pixels / total_pixels)
+            page_scales = [page_scale * factor for page_scale in page_scales]
+        if any(page_scale < scale for page_scale in page_scales):
+            log.warning(
+                "Page views were drawn below the step's DPI to stay within their pixel limits",
+                fields={"page_count": nb_pages, "smaller_page_count": sum(1 for page_scale in page_scales if page_scale < scale)},
+            )
+        return page_scales
+
+    @staticmethod
+    def _render_page_sync(*, pdf_doc: pdfium.PdfDocument, page_index: int, scale: float) -> Image.Image:
+        page = pdf_doc[page_index]
+        try:
+            pil_img: Image.Image = page.render(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+                scale=scale,  # pyright: ignore[reportArgumentType]
+                force_bitmap_format=FPDFBitmap_BGRA,  # always 4-channel
+                rev_byteorder=True,  # so we get RGBA
+            ).to_pil()
         finally:
-            pdf_doc.close()
-        return images
+            page.close()
+        return pil_img  # pyright: ignore[reportUnknownVariableType]
 
     @staticmethod
     def _count_pdf_pages_sync(*, pdf_input: PdfInput) -> int:
@@ -215,88 +330,111 @@ class PyPdfium2Renderer:
         return texts
 
     @staticmethod
-    def _extract_embedded_images_from_page_sync(
-        pdf_input: PdfInput,
-        *,
-        page_index: int,
-        max_depth: int = DEFAULT_IMAGE_EXTRACTION_MAX_DEPTH,
-        output_format: ImageFormat | None = None,
-    ) -> list[ExtractedImageFromPage]:
-        """Extract embedded images from a single PDF page.
-
-        Args:
-            pdf_input: PDF file path, bytes, or pathlib.Path
-            page_index: Zero-based page index
-            max_depth: Maximum depth to descend into Form XObjects (default 15)
-            output_format: Output format for images, or None to preserve original
-                format when possible (JPEG) or default to PNG
-
-        Returns:
-            List of ExtractedImageFromPage for each extracted image, with page coordinates
-        """
-        pdf_doc = pdfium.PdfDocument(pdf_input)
-        page = pdf_doc[page_index]
-        images: list[ExtractedImageFromPage] = []
-
-        for obj in page.get_objects(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
-            filter=[FPDF_PAGEOBJ_IMAGE],
-            max_depth=max_depth,
-        ):
-            # obj is a PdfImage when filter is FPDF_PAGEOBJ_IMAGE
-            assert isinstance(obj, PdfImage)
-            raw_details = _extract_image_from_pdf_object(image_obj=obj, output_format=output_format)
-            images.append(raw_details)
-
-        page.close()
-        pdf_doc.close()
-        return images
-
-    @staticmethod
     def _extract_embedded_images_from_pdf_sync(
         pdf_input: PdfInput,
         *,
-        max_depth: int = DEFAULT_IMAGE_EXTRACTION_MAX_DEPTH,
-        output_format: ImageFormat | None = None,
+        limits: PdfReadingConfig,
+        max_nb_images: int | None,
+        max_depth: int,
+        output_format: ImageFormat | None,
     ) -> dict[int, list[ExtractedImageFromPage]]:
-        """Extract embedded images from all pages of a PDF.
+        """Extract embedded images from the pages of a PDF, in page order, until `max_nb_images` are kept.
 
         Args:
             pdf_input: PDF file path, bytes, or pathlib.Path
-            max_depth: Maximum depth to descend into Form XObjects (default 15)
+            limits: The pixels the document's images may be decoded into
+            max_nb_images: The most images kept, None for no limit: extraction stops once that many are kept
+            max_depth: Maximum depth to descend into Form XObjects
             output_format: Output format for images, or None to preserve original
                 format when possible (JPEG) or default to PNG
 
         Returns:
-            Dictionary mapping page index (1-based) to list of ExtractedImageFromPage
+            Dictionary mapping page index (1-based) to list of ExtractedImageFromPage, for the pages read before
+            extraction stopped
         """
+        budget = _EmbeddedImageBudget(limits=limits, max_nb_images=max_nb_images)
         pdf_doc = pdfium.PdfDocument(pdf_input)
         all_images: dict[int, list[ExtractedImageFromPage]] = {}
-
-        for page_index, page in enumerate(pdf_doc):
-            page_images: list[ExtractedImageFromPage] = []
-
-            for obj in page.get_objects(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
-                filter=[FPDF_PAGEOBJ_IMAGE],
-                max_depth=max_depth,
-            ):
-                # obj is a PdfImage when filter is FPDF_PAGEOBJ_IMAGE
-                assert isinstance(obj, PdfImage)
-                raw_details = _extract_image_from_pdf_object(image_obj=obj, output_format=output_format)
-                page_images.append(raw_details)
-
-            # Use 1-based page index for consistency with other page-related APIs
-            all_images[page_index + 1] = page_images
-            page.close()
-
-        pdf_doc.close()
+        try:
+            for page_index in range(len(pdf_doc)):
+                if budget.is_full:
+                    break
+                page = pdf_doc[page_index]
+                page_images: list[ExtractedImageFromPage] = []
+                try:
+                    for obj in page.get_objects(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+                        filter=[FPDF_PAGEOBJ_IMAGE],
+                        max_depth=max_depth,
+                    ):
+                        if budget.is_full:
+                            break
+                        # obj is a PdfImage when filter is FPDF_PAGEOBJ_IMAGE
+                        assert isinstance(obj, PdfImage)
+                        raw_details = _extract_image_from_pdf_object(image_obj=obj, output_format=output_format, budget=budget)
+                        if raw_details is None:
+                            continue
+                        page_images.append(raw_details)
+                        budget.count_kept()
+                finally:
+                    page.close()
+                # Use 1-based page index for consistency with other page-related APIs
+                all_images[page_index + 1] = page_images
+        finally:
+            pdf_doc.close()
+        if budget.skipped_image_count:
+            log.warning(
+                "Embedded images past their pixel limits were left out of a PDF extraction",
+                fields={"skipped_image_count": budget.skipped_image_count},
+            )
         return all_images
 
     # ---- public async façade -----------------------------------------
-    async def render_pdf_pages(self, pdf_input: PdfInput, *, dpi: int) -> list[Image.Image]:
+    async def render_page_views(
+        self,
+        pdf_input: PdfInput,
+        *,
+        dpi: int,
+        limits: PdfReadingConfig,
+        store_page_view: Callable[[Image.Image], Awaitable[StoredPageView]],
+    ) -> list[StoredPageView]:
+        """Draw each page of a PDF and hand it to `store_page_view`, one page at a time.
+
+        The pages are sized before any is drawn, within `limits`, and each page's bitmap is closed once
+        `store_page_view` returns, before the next page is drawn, so the process holds one page view at a time. The
+        PDFium lock is taken page by page, and released while a page view is stored.
+
+        Args:
+            pdf_input: PDF file path, bytes, or pathlib.Path
+            dpi: The resolution the step asks for; a page larger than `limits` allow at it is drawn smaller
+            limits: The pages and pixels the page views may hold
+            store_page_view: Stores one page view and returns what stands for it
+
+        Returns:
+            What `store_page_view` returned for each page, in page order
+
+        Raises:
+            PdfDocumentUnreadableError: The file is not a PDF PDFium opens, or one of its pages cannot be drawn.
+            PdfTooManyPagesError: The document has more pages than `limits.max_page_views_pages`.
+        """
         scale = dpi / PDFIUM2_REFERENCE_DPI
-        """Render *one* page and return PNG bytes."""
         async with self._pdfium_lock:
-            return await asyncio.to_thread(self._render_pdf_pages_sync, pdf_input, scale=scale)
+            pdf_doc = await asyncio.to_thread(self._open_pdf_for_page_views_sync, pdf_input=pdf_input)
+        try:
+            async with self._pdfium_lock:
+                page_scales = await asyncio.to_thread(self._plan_page_views_sync, pdf_doc, scale=scale, limits=limits)
+            stored_page_views: list[StoredPageView] = []
+            for page_index, page_scale in enumerate(page_scales):
+                async with self._pdfium_lock:
+                    page_view = await asyncio.to_thread(self._render_page_sync, pdf_doc=pdf_doc, page_index=page_index, scale=page_scale)
+                try:
+                    stored_page_views.append(await store_page_view(page_view))
+                finally:
+                    # Free the page's pixel buffer before the next page is drawn.
+                    page_view.close()
+            return stored_page_views
+        finally:
+            async with self._pdfium_lock:
+                await asyncio.to_thread(pdf_doc.close)
 
     async def count_pdf_pages(self, *, pdf_input: PdfInput) -> int:
         """The number of pages of a PDF, read without drawing any of them.
@@ -312,55 +450,41 @@ class PyPdfium2Renderer:
         async with self._pdfium_lock:
             return await asyncio.to_thread(self._extract_text_from_pdf_pages_sync, pdf_input)
 
-    async def render_pdf_pages_from_uri(self, pdf_uri: str, *, dpi: int) -> list[Image.Image]:
+    async def render_page_views_from_uri(
+        self,
+        pdf_uri: str,
+        *,
+        dpi: int,
+        limits: PdfReadingConfig,
+        store_page_view: Callable[[Image.Image], Awaitable[StoredPageView]],
+    ) -> list[StoredPageView]:
+        """Draw and store the page views of the PDF at a URI, as :meth:`render_page_views` does."""
         pdf_input = await _resolve_pdf_uri_to_input(pdf_uri)
-        return await self.render_pdf_pages(pdf_input=pdf_input, dpi=dpi)
+        return await self.render_page_views(pdf_input=pdf_input, dpi=dpi, limits=limits, store_page_view=store_page_view)
 
     async def extract_text_from_pdf_pages_from_uri(self, pdf_uri: str) -> list[str]:
         """Extract text from all pages of a PDF from URI."""
         pdf_input = await _resolve_pdf_uri_to_input(pdf_uri)
         return await self.extract_text_from_pdf_pages(pdf_input=pdf_input)
 
-    async def extract_embedded_images_from_page(
-        self,
-        pdf_input: PdfInput,
-        *,
-        page_index: int,
-        max_depth: int = DEFAULT_IMAGE_EXTRACTION_MAX_DEPTH,
-        output_format: ImageFormat | None = None,
-    ) -> list[ExtractedImageFromPage]:
-        """Extract embedded images from a single PDF page.
-
-        Args:
-            pdf_input: PDF file path, bytes, or pathlib.Path
-            page_index: Zero-based page index
-            max_depth: Maximum depth to descend into Form XObjects (default 15)
-            output_format: Output format for images, or None to preserve original
-                format when possible (JPEG) or default to PNG
-
-        Returns:
-            List of ExtractedImageFromPage for each extracted image, with page coordinates
-        """
-        async with self._pdfium_lock:
-            return await asyncio.to_thread(
-                self._extract_embedded_images_from_page_sync,
-                pdf_input,
-                page_index=page_index,
-                max_depth=max_depth,
-                output_format=output_format,
-            )
-
     async def extract_embedded_images_from_pdf(
         self,
         pdf_input: PdfInput,
         *,
+        limits: PdfReadingConfig,
+        max_nb_images: int | None,
         max_depth: int = DEFAULT_IMAGE_EXTRACTION_MAX_DEPTH,
         output_format: ImageFormat | None = None,
     ) -> dict[int, list[ExtractedImageFromPage]]:
-        """Extract embedded images from all pages of a PDF.
+        """Extract embedded images from the pages of a PDF, in page order, until `max_nb_images` are kept.
+
+        An image that would decode into more pixels than `limits` allow, alone or with those decoded before it, is
+        left out without being decoded.
 
         Args:
             pdf_input: PDF file path, bytes, or pathlib.Path
+            limits: The pixels the document's images may be decoded into
+            max_nb_images: The most images kept, None for no limit
             max_depth: Maximum depth to descend into Form XObjects (default 15)
             output_format: Output format for images, or None to preserve original
                 format when possible (JPEG) or default to PNG
@@ -372,34 +496,11 @@ class PyPdfium2Renderer:
             return await asyncio.to_thread(
                 self._extract_embedded_images_from_pdf_sync,
                 pdf_input,
+                limits=limits,
+                max_nb_images=max_nb_images,
                 max_depth=max_depth,
                 output_format=output_format,
             )
-
-    async def extract_embedded_images_from_pdf_uri(
-        self,
-        pdf_uri: str,
-        *,
-        max_depth: int = DEFAULT_IMAGE_EXTRACTION_MAX_DEPTH,
-        output_format: ImageFormat | None = None,
-    ) -> dict[int, list[ExtractedImageFromPage]]:
-        """Extract embedded images from all pages of a PDF from URI.
-
-        Args:
-            pdf_uri: PDF URI (local path or HTTP URL)
-            max_depth: Maximum depth to descend into Form XObjects (default 15)
-            output_format: Output format for images, or None to preserve original
-                format when possible (JPEG) or default to PNG
-
-        Returns:
-            Dictionary mapping page index (1-based) to list of ExtractedImageFromPage
-        """
-        pdf_input = await _resolve_pdf_uri_to_input(pdf_uri)
-        return await self.extract_embedded_images_from_pdf(
-            pdf_input=pdf_input,
-            max_depth=max_depth,
-            output_format=output_format,
-        )
 
 
 pypdfium2_renderer = PyPdfium2Renderer()

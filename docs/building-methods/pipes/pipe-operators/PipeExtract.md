@@ -70,6 +70,28 @@ Page views are drawn from a PDF, whatever the step's `model` reads, so a `Docume
 
 A file known not to be a PDF, and that the runtime does not convert, is refused before anything is paid for: before the run starts when the step is certain to run, and at the step, before the extraction call, when a condition may skip it or the document comes from an earlier step. A step whose model reads no PDF, such as `linkup-fetch`, is refused before the run starts for a URL that declares a PDF or no type. Any other file of unknown format, usually a URL that declares no type, is opened as a PDF, and a file that does not open, or holds a page that cannot be drawn, fails the step with `input.file_unreadable`.
 
+### Limits on page views and embedded images
+
+A PDF declares the size of its pages and of the images it embeds, and a file of a few hundred bytes can declare a page or an image large enough to fill the runtime's memory, so the runtime sizes what it draws before drawing it, within the limits set under `[runtime.pdf_reading]`:
+
+```toml
+[runtime.pdf_reading]
+max_page_view_pixels = 50_000_000
+max_page_views_pixels = 2_000_000_000
+max_page_views_pages = 5_000
+max_embedded_image_pixels = 100_000_000
+max_embedded_images_pixels = 2_000_000_000
+```
+
+- A page whose view at `page_views_dpi` would hold more than `max_page_view_pixels` pixels is drawn at the largest resolution within that limit, keeping its proportions.
+- When the page views of one document would together hold more than `max_page_views_pixels` pixels, every page is drawn smaller by the same factor.
+- A PDF with more pages than `max_page_views_pages` gets no page views: the step fails with `input.too_large`, naming the input, before any page is drawn.
+- Each page view is drawn, encoded and stored before the next page is drawn, so a long PDF holds one page view in memory at a time.
+
+When the extraction's model is the built-in `pypdfium2-extract-pdf`, it reads the embedded images page by page and stops once it holds `max_page_images` images. An image it would have to decode into more than `max_embedded_image_pixels` pixels is left out, as are the images past `max_embedded_images_pixels` pixels decoded from one document; a warning is logged when any is left out. An embedded JPEG returned as it is decodes nothing and counts toward neither limit.
+
+The defaults leave every ordinary document untouched. If you run the runtime yourself, raise them in your `.pipelex/pipelex.toml` for documents that need more.
+
 ### Example: Processing a PDF
 
 This example defines a pipe that takes a PDF, extracts text and full-page images, and outputs them as a list of pages.

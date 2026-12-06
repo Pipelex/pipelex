@@ -4,7 +4,13 @@
 
 ### Changed
 
+- **PDF page views and embedded images are sized before they are drawn, `[runtime.pdf_reading]`**: a page view that would hold more than `max_page_view_pixels` pixels (50 million by default) at the step's `page_views_dpi` is drawn at the largest resolution within that limit, keeping its proportions; when the page views of one document would together hold more than `max_page_views_pixels` (two billion by default), every page is drawn smaller by the same factor; and a PDF with more pages than `max_page_views_pages` (5,000 by default) gets no page views, refused before any page is drawn as `input.too_large` with the new `PdfTooManyPagesError`, naming the input and giving the page count as its `size` and the limit as its `limit`, without a `unit`. Each page view is now drawn, encoded off the event loop and stored before the next page is drawn, so a long PDF holds one page view in memory at a time, and the PDFium lock is taken page by page, so other PDF work in the process runs between its pages. The built-in `pypdfium2-extract-pdf` extraction leaves out an embedded image it would decode into more than `max_embedded_image_pixels` pixels (100 million by default), and the images past `max_embedded_images_pixels` (two billion by default) decoded from one document, logging a warning when it leaves any out; an embedded JPEG under no other filter is still returned as it is and counts toward neither limit, while one under another filter as well is decoded and returned as a PNG. `PyPdfium2Renderer.render_page_views` replaces `render_pdf_pages`, and `extract_embedded_images_from_pdf` takes the limits and `max_nb_images`; the unused `extract_embedded_images_from_page` and `extract_embedded_images_from_pdf_uri` are removed.
+
 - **`pipelex login` names the Pipelex Studio**: the command's help, its messages and its documentation now call the place that creates and revokes keys the Pipelex Studio, the product's new name, where they said the Pipelex app; the address it opens, `app.pipelex.com`, and the `PIPELEX_APP_URL` variable that overrides it are unchanged.
+
+### Fixed
+
+- **The `pypdfium2-extract-pdf` extraction stops at `max_page_images`**: it reads the embedded images page by page and stops once it holds the images the step asked for, where it decoded every image of the document before keeping the first ones. The images returned are the same.
 
 ## [v0.126.1] - 2026-12-04
 

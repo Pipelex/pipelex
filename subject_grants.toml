@@ -6432,10 +6432,6 @@ rationale = "Predicate on the host; single operand."
 param = "host"
 rationale = "Parses/reads the host; single operand."
 
-["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer._extract_embedded_images_from_page_sync"]
-param = "pdf_input"
-rationale = "Extracts/derives from the pdf_input; single operand."
-
 ["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer._extract_embedded_images_from_pdf_sync"]
 param = "pdf_input"
 rationale = "Extracts/derives from the pdf_input; single operand."
@@ -6444,21 +6440,13 @@ rationale = "Extracts/derives from the pdf_input; single operand."
 param = "pdf_input"
 rationale = "Extracts/derives from the pdf_input; single operand."
 
-["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer._render_pdf_pages_sync"]
-param = "pdf_input"
-rationale = "Jinja op on the pdf_input; single operand (context keyword-only)."
-
-["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.extract_embedded_images_from_page"]
-param = "pdf_input"
-rationale = "Extracts/derives from the pdf_input; single operand."
+["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer._plan_page_views_sync"]
+param = "pdf_doc"
+rationale = "Sizes the page views of the pdf_doc; single operand."
 
 ["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.extract_embedded_images_from_pdf"]
 param = "pdf_input"
 rationale = "Extracts/derives from the pdf_input; single operand."
-
-["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.extract_embedded_images_from_pdf_uri"]
-param = "pdf_uri"
-rationale = "Extracts/derives from the pdf_uri; single operand."
 
 ["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.extract_text_from_pdf_pages"]
 param = "pdf_input"
@@ -6468,13 +6456,13 @@ rationale = "Extracts/derives from the pdf_input; single operand."
 param = "pdf_uri"
 rationale = "Extracts/derives from the pdf_uri; single operand."
 
-["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.render_pdf_pages"]
+["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.render_page_views"]
 param = "pdf_input"
-rationale = "Jinja op on the pdf_input; single operand (context keyword-only)."
+rationale = "Draws the page views of the pdf_input; single operand."
 
-["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.render_pdf_pages_from_uri"]
+["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.render_page_views_from_uri"]
 param = "pdf_uri"
-rationale = "Jinja op on the pdf_uri; single operand (context keyword-only)."
+rationale = "Draws the page views of the PDF at pdf_uri; single operand."
 
 ["pipelex/tools/pdf/pypdfium2_renderer.py::_extract_image_from_pdf_object"]
 param = "image_obj"
