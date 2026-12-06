@@ -81,6 +81,9 @@ describing the blocking issue. Malformed formatter options, such as a non-numeri
 `column_width`, are caller input errors and return RFC 9457 422 responses. A
 formatted file larger than `MAX_FORMATTED_MTHDS_KIB` (eight times the file limit
 by default, see [Configuration](configuration.md)) is a `413` `request.too_large`.
+The formatter stops building the file as soon as it passes that
+limit, so the problem's `size` is the least the file would have reached: one byte
+past the limit.
 
 ```json
 {
@@ -95,3 +98,5 @@ by default, see [Configuration](configuration.md)) is a `413` `request.too_large
 ## Limits
 
 Both routes read one `.mthds` file of at most `MAX_MTHDS_FILE_KIB` (1 MiB by default), and their request body is bounded to fit one: six times that limit plus 64 KiB, room for a file at the limit written with every byte escaped. A larger body is a `413` `request.too_large`, answered before the body is parsed. Content that nests its arrays, inline tables or key segments more than 128 levels deep is answered like any other syntax error: a `200` with a `syntax` diagnostic saying the nesting is too deep, and, on `/format`, the content unchanged. See [Configuration](configuration.md) for the variables.
+
+Each server process lints and formats in a small pool of worker threads, and a call that finds every thread busy waits for one. At most `MAX_WAITING_MTHDS_TOOL_CALLS` calls (64 by default) wait at once in a process; a call past them is answered with a `503` `runtime.unavailable`, which the caller may send again after a while. The bound is per process because each process runs its own threads, so a deployment running several worker processes admits that many waiting calls in each.

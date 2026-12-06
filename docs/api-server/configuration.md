@@ -60,6 +60,8 @@ PIPELEX_ENV=dev
 # file at the limit with every byte escaped; past it is a 413, before the body is parsed.
 # MAX_FORMATTED_MTHDS_KIB=8192   # bytes of the file /v1/format answers with; past it is a 413
 #                                # (default eight times MAX_MTHDS_FILE_KIB)
+# MAX_WAITING_MTHDS_TOOL_CALLS=64  # lint and format calls that may wait in a process for one of
+#                                  # its tool threads; past them a call is a 503 runtime.unavailable
 
 # The files a request sends beside its bundle in `resources`, such as a PipeDocGen step's
 # template file (see pipe-validate.md → "Sending the files the steps read"). Over any of
