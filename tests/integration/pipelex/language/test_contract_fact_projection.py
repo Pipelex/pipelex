@@ -10,7 +10,6 @@ import jsonschema
 import pytest
 from mthds.protocol.input_form import Aggregate, ChoiceOption, DocumentField, EnumField, ListField, NumberField, ObjectField, ProseField, ProseItem
 from mthds.protocol.problem.registry import CoreCode
-
 from pydantic import BaseModel, ValidationError, create_model
 
 from pipelex.base_exceptions import PipelexError
@@ -18,17 +17,13 @@ from pipelex.cogt.content_generation import content_generator as content_generat
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.cogt.llm.unrendered_llm_prompt import UnrenderedLLMPrompt
-from pipelex.core.stuffs.stuff_content import StuffContent
-from pipelex.kernel.templating_style_ops import resolve_templating_style
-from pipelex.pipeline.runner import PipelexMTHDSProtocol
-from pipelex.runtime_hub import get_class_registry
-from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.core.concepts.choice_options import DubiousOptionReason
 from pipelex.core.memory.exceptions import InputShapingError
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.pipes import pattern_search_budgets
 from pipelex.core.pipes.inputs.exceptions import PipeRunInputsError
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import ProblemView
@@ -39,14 +34,18 @@ from pipelex.interpreter_hub import (
     get_library_manager,
     set_current_library,
 )
+from pipelex.kernel.templating_style_ops import resolve_templating_style
 from pipelex.language import contract_facts
 from pipelex.pipe_machinery import pipe_abstract
 from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.pipeline.choice_option_warnings import build_choice_option_warnings
 from pipelex.pipeline.input_form import build_input_form, qualify_current_library_crate
 from pipelex.pipeline.pipe_io_contracts import build_pipe_io_contracts
+from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.pipeline.validate_bundle import validate_bundle
 from pipelex.pipeline.validation_errors import warning_problem_items
+from pipelex.runtime_hub import get_class_registry
+from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.validation_error_types import PipeValidationErrorType
 
 if TYPE_CHECKING:
@@ -56,7 +55,6 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
     from pipelex.cogt.content_generation.content_generator_protocol import ContentGeneratorProtocol
-
     from pipelex.system.job_metadata import JobMetadata
 
 _FACTS_MTHDS = """
@@ -166,7 +164,7 @@ code = { type = "text", description = "The ticket code", required = true, patter
 description = "A batch of tickets"
 
 [concept.TicketBatch.structure]
-tickets = { type = "list", item_type = "concept", item_concept_ref = "facts_compose_budget_test.Ticket", description = "The tickets", required = true }
+tickets = { type = "list", item_type = "concept", item_concept_ref = "facts_compose_budget_test.Ticket", description = "The tickets" }
 
 [pipe.batch_tickets]
 type = "PipeCompose"
@@ -546,12 +544,12 @@ class TestContractFactProjection:
             rebuilt_ticket_class = create_model(ticket_class.__name__, code=(str, ...))
             rows = [{"code": code} for code in _slow_codes(count=60)]
 
-            async def leaf_writing_tickets(**_: Any) -> list[BaseModel]:
+            def leaf_writing_tickets(**_: Any) -> list[BaseModel]:
                 if is_validated_by_the_leaf:
                     return [ticket_class.model_validate(row) for row in rows]
                 return [rebuilt_ticket_class.model_validate(row) for row in rows]
 
-            mocker.patch.object(content_generator_module, "llm_gen_object_list", side_effect=leaf_writing_tickets)
+            mocker.patch.object(content_generator_module, "llm_gen_object_list", new=mocker.AsyncMock(side_effect=leaf_writing_tickets))
             started = time.perf_counter()
             with pytest.raises(ValidationError, match="the values of one output share were spent"):
                 await content_generator.make_object_list(

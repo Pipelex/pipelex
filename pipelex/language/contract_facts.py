@@ -554,8 +554,9 @@ def _count_at(*, pattern: str, start: int, is_verbose: bool) -> tuple[str, int] 
     or `None` when the braces hold no count.
 
     In verbose mode the `regex` engine ignores whitespace and `#` comments inside the braces, so `{ 1 000 }` counts a
-    thousand there, and so do the same braces with a comment line before or after the digits. The braces are read no further than the first character a count cannot hold, a comment
-    skipped to the end of its line, so each part of a pattern is read once.
+    thousand there, and so do the same braces with a comment line before or after the digits. The braces are read no
+    further than the first character a count cannot hold, a comment skipped to the end of its line, so each part of a
+    pattern is read once.
     """
     if not is_verbose:
         count_match = _QUANTIFIER_COUNT.match(pattern, start)
@@ -677,9 +678,7 @@ def pattern_expanded_positions(*, pattern: str) -> int:
     `(?x)(ab){ 100}` holds two hundred. The few shapes a lexical reading takes for more positions, such as a
     backreference's digits, only ever overestimate.
     """
-    return _expanded_size(
-        pattern=pattern, limit=MAX_PATTERN_EXPANDED_POSITIONS, position_weight=1, class_position_weight=0, class_character_weight=1
-    )
+    return _expanded_size(pattern=pattern, limit=MAX_PATTERN_EXPANDED_POSITIONS, position_weight=1, class_position_weight=0, class_character_weight=1)
 
 
 # ---- Compile caches -----------------------------------------------------------------------------------------------------

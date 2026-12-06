@@ -19,8 +19,9 @@ generator takes to draw it, the generator's repeat limit lowered until that text
 take many steps (`_pattern_draw_plan`). A second set of draws, at the highest repeat limit whose draws fit
 `MAX_PATTERN_DRAW_LENGTH`, keeps within reach the texts a site's `min_length` asks for (`_pattern_draw_plans`). A
 character class is drawn from by its character's place among its members, never by listing every character of its
-ranges, so a wide class costs a draw no more than a narrow one (`_ClassDrawingRegexFactory`). The candidates stop at the first one whose search against the pattern passes its time limit. The runtime searches a pattern
-with the `regex` engine, which reads constructs polyfactory's generator cannot draw from, such as atomic groups `(?>…)`,
+ranges, so a wide class costs a draw no more than a narrow one (`_ClassDrawingRegexFactory`). The candidates stop at
+the first one whose search against the pattern passes its time limit. The runtime searches a pattern with the `regex`
+engine, which reads constructs polyfactory's generator cannot draw from, such as atomic groups `(?>…)`,
 possessive repeats `a++` and conditionals `(?(1)…|…)`: the first two are drawn from in their plain form, `(?:…)` and
 `a+`, whose matches are checked like any draw, and a pattern the generator still cannot read gives no draw, so the mock
 falls back to the site's examples and plain candidates, never crashing the dry run.
@@ -93,11 +94,11 @@ _ATOMIC_GROUP_OPENING = "(?>"
 
 
 class _ClassDrawingRegexFactory(RegexFactory):
-    """Polyfactory's pattern generator, drawing a character class's character by its place among the class's members
+    r"""Polyfactory's pattern generator, drawing a character class's character by its place among the class's members
     rather than from a list of them all.
 
     The generator lists every character of each range of a class on every visit, so a class as wide as
-    `[\\x00-\\U0010ffff]` costs a million steps each time it is drawn from. Here a range stays a range of code points: a
+    `[\x00-\U0010ffff]` costs a million steps each time it is drawn from. Here a range stays a range of code points: a
     class costs one step for each member it is written with, and its character is drawn with the same random call, over
     the same members in the same order, as the generator's own draw.
     """

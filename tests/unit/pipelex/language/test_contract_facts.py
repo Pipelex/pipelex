@@ -18,8 +18,8 @@ from pipelex.language.contract_facts import (
     PatternSearchBudget,
     ValueClass,
     ValueFormat,
-    _SizedCache,  # pyright: ignore[reportPrivateUsage]
     _estimated_compiled_bytes,  # pyright: ignore[reportPrivateUsage]
+    _SizedCache,  # pyright: ignore[reportPrivateUsage]
     applicability_findings,
     constraint_break_message,
     contradiction_findings,
