@@ -20,10 +20,21 @@ def is_event_loop_running_on_this_thread() -> bool:
     return True
 
 
+def loop_takes_callbacks_from_other_threads(*, loop: asyncio.AbstractEventLoop) -> bool:
+    """Whether ``loop`` implements ``call_soon_threadsafe``, which a thread's result needs to wake the loop's awaiter.
+
+    asyncio's loops do. A deterministic loop that runs workflow code, such as Temporal's, inherits the abstract method,
+    which raises: a future a thread completes would never wake the task awaiting it there.
+    """
+    return type(loop).call_soon_threadsafe is not asyncio.AbstractEventLoop.call_soon_threadsafe
+
+
 class WorkerThreads:
     """A named pool of at most ``max_workers`` worker threads, which runs blocking calls off the event loop.
 
-    The pool starts its threads as calls need them. A call made while every thread is busy waits for one to free, its
+    The pool starts its threads as calls need them. On an event loop that takes no callbacks from other threads, the
+    deterministic loop that runs Temporal workflow code among them, a call runs inline instead, in a copy of the caller's
+    context, since a thread's result could never wake the caller there. A call made while every thread is busy waits for one to free, its
     caller awaiting on the event loop meanwhile, never blocking it. A process forked from one whose pool had started
     threads starts a pool of its own, since a forked child holds none of its parent's threads.
     """
@@ -65,6 +76,9 @@ class WorkerThreads:
 
         def call_in_the_callers_context() -> _T:
             return call_context.run(func, *args, **kwargs)
+
+        if not loop_takes_callbacks_from_other_threads(loop=asyncio.get_running_loop()):
+            return call_in_the_callers_context()
 
         thread_future = self._executor_of_this_process().submit(call_in_the_callers_context)
         outcome = asyncio.wrap_future(thread_future)

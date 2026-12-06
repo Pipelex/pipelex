@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Work pipelex runs in its worker-thread pools completes on an event loop that takes no callbacks from other threads**: a call made to one of the pools from such a loop, the deterministic loop that runs Temporal workflow code among them, now runs inline, in a copy of the caller's context, where it used to wait forever for a thread's result that could never wake it. A distributed run's entry pipe checking its inputs, and a dry run building its mocks, in workflow code, are what met it. `loop_takes_callbacks_from_other_threads` in `pipelex.tools.misc.async_utils` says which kind of loop is running.
+
 ## [v0.127.0] - 2026-12-06
 
 ### Changed
