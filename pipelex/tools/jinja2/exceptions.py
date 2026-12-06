@@ -33,6 +33,27 @@ class TemplateNestingError(JinjaTemplateSyntaxError):
         super().__init__(TEMPLATE_NESTING_FAULT, lineno)
 
 
+def template_size_fault(*, max_nodes: int) -> str:
+    """The fault of a template refused for its size, a fixed description naming the limit, never quoting the template source."""
+    return (
+        f"the template holds more than {max_nodes:,} expressions, tags and text runs, the most this runtime compiles "
+        "(PIPELEX_MAX_TEMPLATE_NODES): split it into several templates or shorten it."
+    )
+
+
+class TemplateSizeError(JinjaTemplateSyntaxError):
+    """A template holding more nodes than this runtime compiles (`MAX_TEMPLATE_NODES` in `template_limits.py`).
+
+    Compiling a template takes memory in proportion to its nodes, so the bounded parse refuses one past the
+    deployment's limit before anything compiles it. Jinja2's own `TemplateSyntaxError`, so that every site parsing a
+    template refuses it by the handler it already has; its message names the limit and never quotes the source.
+    """
+
+    def __init__(self, *, max_nodes: int):
+        super().__init__(template_size_fault(max_nodes=max_nodes), 1)
+        self.max_nodes = max_nodes
+
+
 class Jinja2TemplateSyntaxError(ToolError):
     """A template Jinja2 cannot parse; the blueprint validators report it as the method's syntax."""
 

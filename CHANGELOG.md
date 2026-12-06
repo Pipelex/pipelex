@@ -4,7 +4,16 @@
 
 ### Changed
 
+- **A template holding more than 10,000 nodes is refused when it is parsed**: compiling a template takes memory in proportion to its nodes, so the bounded parse every template goes through now refuses one holding more expressions, tags and text runs than this runtime compiles, as the template's syntax error when its method loads and as `method.template_invalid` when a render meets it, naming the limit and never quoting the source. A deployment sets another limit with the `PIPELEX_MAX_TEMPLATE_NODES` environment variable.
 - **`pipelex login` names the Pipelex Studio**: the command's help, its messages and its documentation now call the place that creates and revokes keys the Pipelex Studio, the product's new name, where they said the Pipelex app; the address it opens, `app.pipelex.com`, and the `PIPELEX_APP_URL` variable that overrides it are unchanged.
+
+### Fixed
+
+- **A render is charged for every attribute and item it reads, and for the length of each loop body**: each `value.name` or `value[key]` now costs the render budget about what a call does, and every turn of a loop is charged for the nodes of its body, so a loop whose body reads or tests many values costs in proportion to its length rather than a flat amount per turn. Reading whether a field holds its value in storage is decided on the value's class, which makes every read cheaper.
+- **A value of the run's data is sized before it is converted to text**: printing a structured value, formatting it (`$v`), tagging it (`@v`) or passing it to a filter that converts it now sizes the text it renders to from its fields first, counting a part held under several fields at each place, and refuses one too long for what is left of the budget before converting it, where it was converted first and refused afterwards. The `format`, `tag` and `with_images` filters estimate a single value too.
+- **A refused render reports its operation and limit**: `pipe.template_budget_exceeded` now carries the `operation` (`repeat`, `pad`, `join`, `loop`, `recursion` or `output`) and the `limit` it declares, so its detail renders in full and the problem no longer logs that both are missing.
+- **A validation parses each template once**: the checks, lints and dry runs of one validation share one parse of each template, where each parsed it again, and an async render compiles a template longer than a kilobyte in a worker thread, off the event loop.
+- **The read paths kept per template stay within a byte budget**: the process-wide cache of the paths each template reads is keyed by a digest of the source and bounded at 32 MiB in all, evicting the least recently used entries, where it held up to 4,096 sources of any size; `PIPELEX_READ_PATHS_CACHE_KIB` and `PIPELEX_READ_PATHS_CACHE_ENTRY_KIB` tune it.
 
 ## [v0.126.1] - 2026-12-04
 

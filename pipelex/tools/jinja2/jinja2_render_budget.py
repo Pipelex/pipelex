@@ -40,6 +40,7 @@ from jinja2.exceptions import TemplateError
 from jinja2.runtime import LoopContext, Undefined
 from jinja2.utils import Namespace
 from markupsafe import Markup
+from mthds.protocol.problem.registry import PipeTemplateBudgetExceededOperation
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
@@ -57,10 +58,19 @@ STEP_UNITS: Final[int] = 256
 # The flat cost of a call a template makes, a method's or a macro's, which takes several steps' time.
 CALL_UNITS: Final[int] = 1024
 
+# The flat cost of one attribute or item a template reads (`value.name`, `value[key]`): the sandbox checks the name,
+# whether the value reads that field from storage, and Jinja's own lookup, which together take about as long as a call.
+READ_UNITS: Final[int] = 1024
+
 # The cost of one element a template draws from an iterable or finds in a container it produced: a
 # reference, plus the small object behind it when the element is new, and the time a loop takes to
 # draw it.
 ELEMENT_UNITS: Final[int] = 64
+
+# The cost, at every element a loop draws, of each node of the loop's body: what no hook charges in it, a test on a
+# name, `and`, `or`, `not`, a conditional, still takes some time at every turn, so a loop's turn costs more the longer
+# its body is (`loop_body_units`).
+NODE_UNITS: Final[int] = 8
 
 # The cost of converting one character of Markdown to HTML, or one cell of a table, which a render pays
 # wherever a template sets the conversion off (`markdown_parser.py`): the `markdown` filter, or printing,
@@ -99,6 +109,11 @@ _CONTAINER_TYPES: Final[tuple[type, ...]] = (list, tuple, dict, set, frozenset, 
 
 _ElementT = TypeVar("_ElementT")
 
+# The family of an operation the budget refuses, which a refusal reports as its problem's `operation`: a sequence
+# repeated (`*`), text padded or formatted to a width, text or items joined, work repeated step by step (a loop's
+# draws, the reads, calls, comparisons and literals inside it), recursion, and what a render prints or converts to text.
+BudgetKind = PipeTemplateBudgetExceededOperation
+
 
 class RenderBudgetExceededError(TemplateError):
     """A template render tried to spend more than its budget allows.
@@ -106,16 +121,30 @@ class RenderBudgetExceededError(TemplateError):
     Raised from the hook that caught the overdraft, and turned into `Jinja2TemplateBudgetError` by the
     render functions. It derives from nothing a filter or Jinja's runtime catches on the way.
 
+    `kind` is the family of the refused operation and `limit` the bound it passed, the budget's total in work units
+    or, for an integer too wide, `MAX_INT_BITS`: the render functions give both as the problem's `operation` and
+    `limit` parameters. Every refusal Pipelex raises sets them; a refusal built elsewhere may leave them unset.
+
     Its message names the refused operation, and a call by the method it called, which a template reaching it by
     `obj[key]` or `obj | attr(key)` names by a value of the run's data: `named` holds the names the message quotes and
     `anonymous_message` words it without them, and the render reporting the overdraft keeps the message only when the
     template's own source spells every name, as it does for the sandbox's `SandboxRefusalError`.
     """
 
-    def __init__(self, message: str, *, named: tuple[str, ...] = (), anonymous_message: str | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        named: tuple[str, ...] = (),
+        anonymous_message: str | None = None,
+        kind: PipeTemplateBudgetExceededOperation | None = None,
+        limit: int | None = None,
+    ) -> None:
         super().__init__(message)
         self.named = named
         self.anonymous_message = anonymous_message or message
+        self.kind = kind
+        self.limit = limit
 
 
 class DescribedOperation(NamedTuple):
@@ -151,24 +180,24 @@ class RenderBudget:
         self.total = total
         self.remaining = total
 
-    def charge(self, *, units: int, operation: str | Callable[[], str | DescribedOperation]) -> None:
-        """Spend `units`, or refuse the operation if they are more than what is left."""
+    def charge(self, *, units: int, operation: str | Callable[[], str | DescribedOperation], kind: BudgetKind) -> None:
+        """Spend `units`, or refuse the operation, of the family `kind`, if they are more than what is left."""
         if units > self.remaining:
-            self._refuse(units=units, operation=operation)
+            self._refuse(units=units, operation=operation, kind=kind)
         self.remaining -= units
 
-    def afford(self, *, units: int, operation: str | Callable[[], str | DescribedOperation]) -> None:
-        """Refuse the operation if its estimate is more than what is left, without spending anything."""
+    def afford(self, *, units: int, operation: str | Callable[[], str | DescribedOperation], kind: BudgetKind) -> None:
+        """Refuse the operation, of the family `kind`, if its estimate is more than what is left, without spending anything."""
         if units > self.remaining:
-            self._refuse(units=units, operation=operation)
+            self._refuse(units=units, operation=operation, kind=kind)
 
-    def _refuse(self, *, units: int, operation: str | Callable[[], str | DescribedOperation]) -> None:
+    def _refuse(self, *, units: int, operation: str | Callable[[], str | DescribedOperation], kind: BudgetKind) -> None:
         described = describe_operation(operation=operation)
         preamble = f"Rendering the template would spend more than its budget of {self.total:,} work units"
         overdraft = f"needs about {units:,}, and {self.remaining:,} are left."
         msg = f"{preamble}: {described.text} {overdraft}"
         anonymous_msg = f"{preamble}: {described.anonymous_text} {overdraft}"
-        raise RenderBudgetExceededError(msg, named=described.named, anonymous_message=anonymous_msg)
+        raise RenderBudgetExceededError(msg, named=described.named, anonymous_message=anonymous_msg, kind=kind, limit=self.total)
 
 
 _ACTIVE_RENDER_BUDGET: Final[ContextVar[RenderBudget | None]] = ContextVar("pipelex_active_render_budget", default=None)
@@ -189,20 +218,20 @@ def spending_from(*, budget: RenderBudget) -> Generator[None, None, None]:
         _ACTIVE_RENDER_BUDGET.reset(token)
 
 
-def refuse_int_result(*, bits: int, operation: str) -> None:
-    """Refuse an integer result wider than `MAX_INT_BITS`."""
+def refuse_int_result(*, bits: int, operation: str, kind: BudgetKind) -> None:
+    """Refuse an integer result wider than `MAX_INT_BITS`, produced by an operation of the family `kind`."""
     if bits > MAX_INT_BITS:
         msg = (
             f"Rendering the template would produce an integer of about {bits:,} bits by {operation}; "
             f"template arithmetic stops at {MAX_INT_BITS} bits."
         )
-        raise RenderBudgetExceededError(msg)
+        raise RenderBudgetExceededError(msg, kind=kind, limit=MAX_INT_BITS)
 
 
-def check_int_result(*, value: object, operation: str) -> None:
+def check_int_result(*, value: object, operation: str, kind: BudgetKind) -> None:
     """Refuse `value` if it is an integer wider than `MAX_INT_BITS`."""
     if isinstance(value, int):
-        refuse_int_result(bits=value.bit_length(), operation=operation)
+        refuse_int_result(bits=value.bit_length(), operation=operation, kind=kind)
 
 
 def size_of(value: Any) -> int:
@@ -249,11 +278,12 @@ class ChargedIterator(Generic[_ElementT]):
     way also costs its size.
     """
 
-    __slots__ = ("_budget", "_charges_elements", "_iterator")
+    __slots__ = ("_budget", "_charges_elements", "_element_units", "_iterator")
 
-    def __init__(self, *, iterable: Iterable[_ElementT], budget: RenderBudget) -> None:
+    def __init__(self, *, iterable: Iterable[_ElementT], budget: RenderBudget, element_units: int = ELEMENT_UNITS) -> None:
         self._budget = budget
         self._charges_elements = is_lazy(iterable)
+        self._element_units = element_units
         self._iterator = iter(iterable)
 
     def __iter__(self) -> ChargedIterator[_ElementT]:
@@ -262,9 +292,9 @@ class ChargedIterator(Generic[_ElementT]):
     def __next__(self) -> _ElementT:
         element = next(self._iterator)
         budget = self._budget
-        units = ELEMENT_UNITS + produced_size(element) if self._charges_elements else ELEMENT_UNITS
+        units = self._element_units + produced_size(element) if self._charges_elements else self._element_units
         if units > budget.remaining:
-            budget.charge(units=units, operation="drawing the next element of an iteration")
+            budget.charge(units=units, operation=_DRAWING, kind=BudgetKind.LOOP)
         budget.remaining -= units
         return element
 
@@ -276,8 +306,8 @@ class ChargedSizedIterator(ChargedIterator[_ElementT]):
 
     __slots__ = ("_length",)
 
-    def __init__(self, *, iterable: Iterable[_ElementT], budget: RenderBudget) -> None:
-        super().__init__(iterable=iterable, budget=budget)
+    def __init__(self, *, iterable: Iterable[_ElementT], budget: RenderBudget, element_units: int = ELEMENT_UNITS) -> None:
+        super().__init__(iterable=iterable, budget=budget, element_units=element_units)
         self._length = len(cast("Sized", iterable))
 
     def __len__(self) -> int:
@@ -287,10 +317,11 @@ class ChargedSizedIterator(ChargedIterator[_ElementT]):
 class ChargedAsyncIterator(Generic[_ElementT]):
     """The async counterpart of `ChargedIterator`, for the async iterables Jinja's async filters return."""
 
-    __slots__ = ("_budget", "_iterator")
+    __slots__ = ("_budget", "_element_units", "_iterator")
 
-    def __init__(self, *, iterable: AsyncIterable[_ElementT], budget: RenderBudget) -> None:
+    def __init__(self, *, iterable: AsyncIterable[_ElementT], budget: RenderBudget, element_units: int = ELEMENT_UNITS) -> None:
         self._budget = budget
+        self._element_units = element_units
         self._iterator: AsyncIterator[_ElementT] = aiter(iterable)
 
     def __aiter__(self) -> ChargedAsyncIterator[_ElementT]:
@@ -298,22 +329,34 @@ class ChargedAsyncIterator(Generic[_ElementT]):
 
     async def __anext__(self) -> _ElementT:
         element = await anext(self._iterator)
-        self._budget.charge(units=ELEMENT_UNITS + produced_size(element), operation="drawing the next element of an iteration")
+        self._budget.charge(units=self._element_units + produced_size(element), operation=_DRAWING, kind=BudgetKind.LOOP)
         return element
 
 
-def charged_iterable(*, iterable: Any, budget: RenderBudget) -> ChargedIterator[Any] | ChargedAsyncIterator[Any] | Undefined:
+_DRAWING: Final = "drawing the next element of an iteration"
+
+
+def charged_iterable(
+    *, iterable: Any, budget: RenderBudget, element_units: int = ELEMENT_UNITS
+) -> ChargedIterator[Any] | ChargedAsyncIterator[Any] | Undefined:
     """Wrap `iterable` so that drawing from it is charged, keeping it async when it is async.
 
-    An undefined value is handed back as it is: it iterates as empty, or fails as Jinja would have it fail.
+    Each element drawn costs `element_units`, which a loop raises by what its body costs at every turn
+    (`loop_body_units`). An undefined value is handed back as it is: it iterates as empty, or fails as Jinja would
+    have it fail.
     """
     if isinstance(iterable, Undefined):
         return iterable
     if hasattr(iterable, "__aiter__"):
-        return ChargedAsyncIterator(iterable=iterable, budget=budget)
+        return ChargedAsyncIterator(iterable=iterable, budget=budget, element_units=element_units)
     if isinstance(iterable, Sized):
-        return ChargedSizedIterator(iterable=cast("Iterable[Any]", iterable), budget=budget)
-    return ChargedIterator(iterable=iterable, budget=budget)
+        return ChargedSizedIterator(iterable=cast("Iterable[Any]", iterable), budget=budget, element_units=element_units)
+    return ChargedIterator(iterable=iterable, budget=budget, element_units=element_units)
+
+
+def loop_body_units(*, body_nodes: int) -> int:
+    """What a loop's turn costs when its body holds `body_nodes` nodes: the element drawn, and a little per node."""
+    return ELEMENT_UNITS + NODE_UNITS * body_nodes
 
 
 _CHARGED_TYPES: Final = frozenset({ChargedIterator, ChargedSizedIterator, ChargedAsyncIterator})
@@ -485,15 +528,78 @@ def is_data_object(*, value: object) -> bool:
     return not isinstance(value, (str, int, float, type(None), Undefined, *_CONTAINER_TYPES))
 
 
-def _data_text_size(*, value: object, memo: dict[int, int] | None) -> int:
-    # An object of the run's data is converted to count its text: that is the conversion the
-    # operation being estimated makes, and the object's text is the run's, not the template's. The
-    # memo converts an object repeated a thousand times once.
-    if memo is None:
-        return len(str(value))
-    known = memo.get(id(value))
-    if known is None:
-        known = len(str(value))
+# The method by which a wrapper of the run's data, such as a stuff artefact, names the data its text is rendered
+# from, called on its class so that no attribute routing of the instance answers it. A private name, which the template
+# sandbox refuses to read.
+RENDERED_DATA_HOOK: Final = "_rendered_data"
+
+
+def _data_children(*, value: object) -> Iterator[object] | None:
+    """The parts of a value of the run's data its text is rendered from, or None when it is a leaf.
+
+    A wrapper gives the data it renders (`RENDERED_DATA_HOOK`); a content whose value lives in storage, the dict its
+    rendering reads in place of its fields (`rendered_value_form`); a pydantic model, its fields; a container, its
+    elements. Every hook is looked up on the value's class, never on the value.
+    """
+    value_type = type(value)
+    rendered_data = getattr(value_type, RENDERED_DATA_HOOK, None)
+    if rendered_data is not None:
+        return iter((rendered_data(value),))
+    rendered_value_form = getattr(value_type, "rendered_value_form", None)
+    if rendered_value_form is not None:
+        return _dict_children(value=cast("dict[Any, Any]", rendered_value_form(value)))
+    if isinstance(value, BaseModel):
+        return iter(vars(value).values())
+    return _children(value=value)
+
+
+def _data_leaf_units(value: Any) -> int:
+    if isinstance(value, (str, bytes, bytearray)):
+        return len(cast("Sized", value))
+    if isinstance(value, bool) or value is None:
+        return 5
+    if isinstance(value, int):
+        return _int_text_size(value=value)
+    if isinstance(value, float):
+        return 24
+    if isinstance(value, Undefined):
+        return 0
+    # A date, an enum member, a decimal: a value whose text is its own, short and taken in one step.
+    return len(str(value))
+
+
+def _data_container_units(value: Any) -> int:
+    # A field's name and its separators, a list's bullet, a table's cell: what a rendering writes around each part.
+    if isinstance(value, BaseModel) and getattr(type(value), RENDERED_DATA_HOOK, None) is None:
+        return ELEMENT_UNITS * len(vars(value))
+    if isinstance(value, (list, tuple, dict, set, frozenset, *_DICT_VIEW_TYPES)):
+        return ELEMENT_UNITS * len(cast("Sized", value))
+    return ELEMENT_UNITS
+
+
+def data_text_bound(value: object, *, limit: int) -> int:
+    """Estimate the length of the text an object of the run's data renders to, without converting it, stopping past `limit`.
+
+    A content renders every part it holds wherever it holds it, so a part held under several fields, as a construct
+    step's output holds its source content under each field that reads it, is rendered once per field, and a chain of
+    such steps renders exponentially more text than it holds objects. The estimate follows the rendering: each part is
+    totalled once and counted at every reference to it (see `_walk`), so it takes time proportional to the objects
+    held, while its total grows like the text, and a conversion too long for the budget is refused before it starts.
+    """
+    return _walk(root=value, leaf_units=_data_leaf_units, container_units=_data_container_units, limit=limit, children=_data_children)
+
+
+def _data_text_size(*, value: object, limit: int, memo: dict[int, int] | None) -> int:
+    # An object of the run's data is first estimated without converting it (`data_text_bound`), so that one rendering
+    # to far more text than what is left is refused before it is converted; within the budget it is converted to count
+    # its text exactly, which is the conversion the operation being estimated makes. The memo converts an object
+    # repeated a thousand times once.
+    known = memo.get(id(value)) if memo is not None else None
+    if known is not None:
+        return known
+    bound = data_text_bound(value, limit=limit)
+    known = bound if bound > limit else len(str(value))
+    if memo is not None:
         memo[id(value)] = known
     return known
 
@@ -503,8 +609,8 @@ def text_size(value: Any, *, limit: int, memo: dict[int, int] | None = None) -> 
 
     A string's length is exact. A container prints the `repr` of its elements, so it is walked (see
     `_walk`), and an element that is neither a string, a number nor a container counts the length of
-    its own `repr`, taken once. An object of the run's data at the top level is converted, once per
-    `memo` (see `_data_text_size`).
+    its own `repr`, taken once. An object of the run's data at the top level is estimated first, then converted
+    when the estimate fits under `limit`, once per `memo` (see `_data_text_size`).
     """
     if isinstance(value, str):
         return len(value)
@@ -517,7 +623,7 @@ def text_size(value: Any, *, limit: int, memo: dict[int, int] | None = None) -> 
     if isinstance(value, float):
         return 24
     if not isinstance(value, _CONTAINER_TYPES):
-        return _data_text_size(value=cast("object", value), memo=memo)
+        return _data_text_size(value=cast("object", value), limit=limit, memo=memo)
     return _walk(root=cast("object", value), leaf_units=_repr_leaf_size, container_units=_repr_container_size, limit=limit)
 
 

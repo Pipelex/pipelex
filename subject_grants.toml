@@ -5604,6 +5604,14 @@ rationale = "Positional-Callable walk callback: the walk passes each container p
 param = "value"
 rationale = "Positional-Callable walk callback: the walk passes each element positionally."
 
+["pipelex/tools/jinja2/jinja2_render_budget.py::_data_container_units"]
+param = "value"
+rationale = "Positional-Callable walk callback: the walk passes each container positionally."
+
+["pipelex/tools/jinja2/jinja2_render_budget.py::_data_leaf_units"]
+param = "value"
+rationale = "Positional-Callable walk callback: the walk passes each element positionally."
+
 ["pipelex/tools/jinja2/jinja2_render_budget.py::_repr_container_size"]
 param = "value"
 rationale = "Positional-Callable walk callback: the walk passes each container positionally."
@@ -5615,6 +5623,10 @@ rationale = "Positional-Callable walk callback: the walk passes each element pos
 ["pipelex/tools/jinja2/jinja2_render_budget.py::compare_weight"]
 param = "value"
 rationale = "Estimates what comparing the value costs; the limit stays keyword."
+
+["pipelex/tools/jinja2/jinja2_render_budget.py::data_text_bound"]
+param = "value"
+rationale = "Estimates the rendered length of the run's data value; the limit stays keyword."
 
 ["pipelex/tools/jinja2/jinja2_render_budget.py::escaped_length"]
 param = "text"

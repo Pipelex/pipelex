@@ -30,6 +30,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     ESCAPE_FACTOR,
     STEP_UNITS,
     compare_weight,
+    data_text_bound,
     escaped_length,
     is_data_object,
     json_string_length,
@@ -295,7 +296,10 @@ def _value_text(*, value: Any, limit: int) -> str | None:
     """
     if isinstance(value, str):
         return value
-    if not is_data_object(value=value) and text_size(value, limit=limit) > limit:
+    # An object of the run's data is estimated without converting it, so that one rendering to far more text than
+    # `limit` is refused before it is converted.
+    estimate = data_text_bound(value, limit=limit) if is_data_object(value=value) else text_size(value, limit=limit)
+    if estimate > limit:
         return None
     return str(value)
 
@@ -945,12 +949,21 @@ def _deduplicating_work(*, inputs: CostInputs) -> int:
     )
 
 
+def _rendered_text(*, inputs: CostInputs) -> int:
+    """The text a filter renders its value to in a format of its own: an object of the run's data estimated without
+    converting it (`data_text_bound`), since the filter converts it anyway; any other value as `str` would print it.
+    """
+    if is_data_object(value=inputs.value):
+        return data_text_bound(inputs.value, limit=inputs.limit)
+    return text_size(inputs.value, limit=inputs.limit)
+
+
 def _rendered_with_images(*, inputs: CostInputs) -> int:
     # A list renders each of its items and joins them, so an item repeated a thousand times renders a
-    # thousand times; a single value renders its own data once, and is charged once rendered.
+    # thousand times; a single value renders its own data once, estimated before it renders.
     value = inputs.value
     if not isinstance(value, (list, tuple)):
-        return 0
+        return _rendered_text(inputs=inputs)
     memo: dict[int, int] = {}
     total = 0
     for item in cast("Sequence[Any]", value):
@@ -1021,8 +1034,9 @@ FILTER_COSTS: Final[dict[Callable[..., Any], OperationCost]] = {
     _FILTERS["wordcount"]: OperationCost(estimate=_counted_words),
     _FILTERS["wordwrap"]: OperationCost(estimate=_wrapped, work=_wrapping_work),
     _FILTERS["xmlattr"]: OperationCost(estimate=_escaped_text),
-    text_format: LINEAR,
-    tag: _CONVERTS_TO_TEXT,
+    # Each renders its value in a format of its own, a run's data object estimated before it is converted.
+    text_format: OperationCost(estimate=_rendered_text),
+    tag: OperationCost(estimate=_rendered_text),
     # Each conversion charges itself, by its source and its output (`markdown_parser.py` for HTML,
     # `markdown_formatting.py` for a document engine), once the value is converted to the text it reads.
     markdown_to_html: _CONVERTS_TO_TEXT,

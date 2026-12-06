@@ -2,7 +2,9 @@
 
 These constructs compile to plain Python, with no hook the sandbox could use to charge them:
 
-- iterating a `{% for %}` loop, which an empty loop body makes free;
+- iterating a `{% for %}` loop, which an empty loop body makes free, and the nodes of its body that no hook charges
+  either (a test on a name, `and`, `or`, `not`, a conditional), which each turn of the loop runs again: every element
+  drawn is charged for the number of nodes in the loop's body;
 - joining with `~`;
 - comparing (`==`, `<`, `in` and the rest);
 - slicing (`value[a:b]`), which bypasses the sandbox's `getitem`;
@@ -81,7 +83,8 @@ class _RenderBudgetRewriter(NodeTransformer):
     def _rewrite_loop(self, node: nodes.For) -> nodes.Node:
         self.generic_visit(node)
         if not _is_charging_filter(node=node.iter, name=ITERATE_FILTER):
-            node.iter = _charging_filter(node=node.iter, name=ITERATE_FILTER)
+            body_nodes = _turn_node_count(loop=node)
+            node.iter = _charging_filter(node=node.iter, name=ITERATE_FILTER, args=[nodes.Const(body_nodes, lineno=node.lineno)])
         return node
 
     def _rewrite_concat(self, node: nodes.Concat) -> nodes.Node:
@@ -141,6 +144,23 @@ class _RenderBudgetRewriter(NodeTransformer):
                 children.append(child)
         node.nodes = children
         return node
+
+
+def _turn_node_count(*, loop: nodes.For) -> int:
+    """The nodes one turn of `loop` runs: its body's and its filter's, a nested loop's body left to that loop's own draws."""
+    count = 0
+    stack: list[nodes.Node] = list(loop.body)
+    if loop.test is not None:
+        stack.append(loop.test)
+    while stack:
+        current = stack.pop()
+        count += 1
+        if isinstance(current, nodes.For):
+            # A nested loop's iterable, target and filter are run once per turn; its body is charged at its own draws.
+            stack.extend((current.target, current.iter))
+            continue
+        stack.extend(current.iter_child_nodes())
+    return count
 
 
 def rewrite_for_render_budget(template: nodes.Template) -> nodes.Template:

@@ -1,0 +1,238 @@
+"""What a render is charged for reads, loop bodies and run data, and the bounds on parsing and caching a template.
+
+- Every attribute or item a template reads is charged, and every turn of a loop is charged for the nodes of its body,
+  so a long loop body costs in proportion to its length.
+- A value of the run's data is sized before it is converted to text, so one that renders to far more text than what
+  is left is refused before any conversion starts.
+- A refusal says which kind of operation passed the budget and the bound it passed.
+- A template holding more nodes than the deployment compiles is refused when it is parsed.
+- The read paths kept per template stay within a byte budget.
+- A long template is compiled in a worker thread, off the event loop.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from mthds.protocol.problem.registry import PipeTemplateBudgetExceededOperation
+
+from pipelex.core.stuffs.structured_content import StructuredContent
+from pipelex.core.stuffs.text_content import TextContent
+from pipelex.tools.jinja2 import jinja2_parsing, jinja2_rendering
+from pipelex.tools.jinja2.exceptions import Jinja2TemplateBudgetError, Jinja2TemplateInvalidError, Jinja2TemplateSyntaxError, TemplateSizeError
+from pipelex.tools.jinja2.jinja2_environment import make_jinja2_env_without_loader
+from pipelex.tools.jinja2.jinja2_models import Jinja2ContextKey
+from pipelex.tools.jinja2.jinja2_parsing import check_jinja2_parsing, parse_jinja2_template
+from pipelex.tools.jinja2.jinja2_render_budget import DEFAULT_RENDER_BUDGET_UNITS, RenderBudget, RenderBudgetExceededError, data_text_bound
+from pipelex.tools.jinja2.jinja2_render_charging import RENDER_BUDGET_KEY
+from pipelex.tools.jinja2.jinja2_required_variables import ReadPathsCache, detect_jinja2_read_paths
+from pipelex.tools.jinja2.jinja2_sandbox import PipelexTemplateEnvironment
+from pipelex.tools.jinja2.template_category import TemplateCategory
+from pipelex.tools.jinja2.template_owner import TemplateOwner
+from pipelex.tools.templating.templating_style import TagStyle, TemplatingStyle
+from pipelex.tools.templating.text_format import TextFormat
+
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
+
+_STYLE = TemplatingStyle(tag_style=TagStyle.XML, text_format=TextFormat.PLAIN)
+_LONG_TEMPLATE = "{{ a }}" * 80
+
+
+def _spent(template_source: str, **context: Any) -> int:
+    """The units one render of `template_source` spends."""
+    budget = RenderBudget(total=DEFAULT_RENDER_BUDGET_UNITS)
+    PipelexTemplateEnvironment().from_string(template_source).render(**context, **{RENDER_BUDGET_KEY: budget})
+    return budget.total - budget.remaining
+
+
+def _loop_over_blocks(*, block: str, count: int, turns: int = 100) -> str:
+    return "{% set ns = namespace(a=1) %}{% for i in range(" + str(turns) + ") %}" + block * count + "{% endfor %}"
+
+
+class _Pair(StructuredContent):
+    """A structure holding the same part under both of its fields, as a construct step's output can."""
+
+    left: Any
+    right: Any
+
+
+def _shared_parts(*, levels: int) -> Any:
+    value: Any = TextContent(text="a short leaf")
+    for _ in range(levels):
+        value = _Pair(left=value, right=value)
+    return value
+
+
+@pytest.mark.timeout(60)
+class TestTemplateReadsAndSizes:
+    @pytest.mark.parametrize("block", ["{% if ns.a %}{% endif %}", "{% if d.a %}{% endif %}", "{% if d['a'] %}{% endif %}"])
+    def test_each_read_in_a_loop_body_is_charged(self, block: str) -> None:
+        short_body = _spent(_loop_over_blocks(block=block, count=1), d={"a": 1})
+        long_body = _spent(_loop_over_blocks(block=block, count=20), d={"a": 1})
+        # Twenty reads a turn instead of one: the render costs more than ten times as much.
+        assert long_body > 10 * short_body
+
+    def test_each_node_of_a_loop_body_is_charged(self) -> None:
+        short_body = _spent(_loop_over_blocks(block="{% if a and not b %}{% endif %}", count=1), a=1, b=0)
+        long_body = _spent(_loop_over_blocks(block="{% if a and not b %}{% endif %}", count=20), a=1, b=0)
+        assert long_body > 5 * short_body
+
+    def test_a_short_template_of_many_reads_is_refused_under_the_default_budget(self) -> None:
+        template_source = _loop_over_blocks(block="{% if ns.a %}{% endif %}", count=200, turns=3000)
+        assert len(template_source) < 6000
+        with pytest.raises(RenderBudgetExceededError) as exc_info:
+            PipelexTemplateEnvironment().from_string(template_source).render()
+        assert exc_info.value.kind == PipeTemplateBudgetExceededOperation.LOOP
+
+    def test_reads_render_as_before(self) -> None:
+        template_source = "{% for row in rows %}{{ row.name }}={{ row['value'] }};{% endfor %}"
+        rows = [{"name": "a", "value": 1}, {"name": "b", "value": 2}]
+        assert PipelexTemplateEnvironment().from_string(template_source).render(rows=rows) == "a=1;b=2;"
+
+    @pytest.mark.parametrize("template_source", ["{{ v }}", "{{ v | format }}", "{{ v | tag }}", "{{ v | upper }}", "{{ [v] | join }}"])
+    def test_shared_parts_are_refused_before_they_are_converted(self, template_source: str, mocker: MockerFixture) -> None:
+        value = _shared_parts(levels=12)
+        conversions = [
+            mocker.patch.object(StructuredContent, "rendered_plain", side_effect=AssertionError("converted")),
+            mocker.patch.object(StructuredContent, "rendered_markdown", side_effect=AssertionError("converted")),
+        ]
+        # Rendered async, as a method's template is: the `tag` filter is registered only there.
+        template = make_jinja2_env_without_loader(template_category=TemplateCategory.LLM_PROMPT, enable_async=True).from_string(template_source)
+        context: dict[str, Any] = {
+            "v": value,
+            Jinja2ContextKey.TEXT_FORMAT: TextFormat.MARKDOWN,
+            Jinja2ContextKey.TAG_STYLE: TagStyle.XML,
+            RENDER_BUDGET_KEY: RenderBudget(total=64 * 1024),
+        }
+        with pytest.raises(RenderBudgetExceededError):
+            asyncio.run(template.render_async(**context))
+        for conversion in conversions:
+            conversion.assert_not_called()
+
+    def test_the_estimate_grows_with_the_text_and_not_with_the_objects(self) -> None:
+        # Each level doubles the text while adding one object: the estimate doubles too.
+        assert data_text_bound(_shared_parts(levels=11), limit=10**12) > 1.9 * data_text_bound(_shared_parts(levels=10), limit=10**12)
+
+    def test_the_estimate_is_of_the_order_of_the_text(self) -> None:
+        value = _shared_parts(levels=6)
+        text_length = len(str(value))
+        assert text_length <= data_text_bound(value, limit=10**12) < 50 * text_length
+
+    def test_a_small_value_renders_as_before(self) -> None:
+        value = _shared_parts(levels=2)
+        template = make_jinja2_env_without_loader(template_category=TemplateCategory.LLM_PROMPT, enable_async=False).from_string("{{ v }}")
+        assert template.render(v=value) == str(value)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("template_source", "operation", "limit"),
+        [
+            ("{{ 'x' * (10 ** 9) }}", PipeTemplateBudgetExceededOperation.REPEAT, DEFAULT_RENDER_BUDGET_UNITS),
+            ("{{ 'x'.ljust(10 ** 9) }}", PipeTemplateBudgetExceededOperation.PAD, DEFAULT_RENDER_BUDGET_UNITS),
+            ("{{ 2 ** 100 }}", PipeTemplateBudgetExceededOperation.REPEAT, 64),
+        ],
+    )
+    async def test_a_refusal_gives_its_operation_and_limit(
+        self, template_source: str, operation: PipeTemplateBudgetExceededOperation, limit: int
+    ) -> None:
+        with pytest.raises(Jinja2TemplateBudgetError) as exc_info:
+            await jinja2_rendering.render_jinja2_async(
+                template_source=template_source,
+                template_category=TemplateCategory.LLM_PROMPT,
+                templating_context={},
+                templating_style=_STYLE,
+                template_owner=TemplateOwner.METHOD,
+            )
+        assert exc_info.value.given_params == {"operation": operation, "limit": limit}
+
+    @pytest.mark.asyncio
+    async def test_a_recursion_gives_its_operation(self) -> None:
+        with pytest.raises(Jinja2TemplateBudgetError) as exc_info:
+            await jinja2_rendering.render_jinja2_async(
+                template_source="{% macro f(n) %}{{ f(n + 1) }}{% endmacro %}{{ f(0) }}",
+                template_category=TemplateCategory.LLM_PROMPT,
+                templating_context={},
+                templating_style=_STYLE,
+                template_owner=TemplateOwner.METHOD,
+            )
+        assert exc_info.value.given_params["operation"] == PipeTemplateBudgetExceededOperation.RECURSION
+
+    def test_a_template_past_the_limit_is_refused_when_parsed(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(jinja2_parsing, "MAX_TEMPLATE_NODES", 50)
+        env = make_jinja2_env_without_loader(template_category=TemplateCategory.LLM_PROMPT)
+        with pytest.raises(TemplateSizeError, match="50"):
+            parse_jinja2_template(jinja2_env=env, template_source=_LONG_TEMPLATE)
+        parse_jinja2_template(jinja2_env=env, template_source="{{ a }}" * 10)
+
+    def test_the_parse_check_names_the_limit_and_not_the_source(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(jinja2_parsing, "MAX_TEMPLATE_NODES", 50)
+        with pytest.raises(Jinja2TemplateSyntaxError) as exc_info:
+            check_jinja2_parsing(template_source=_LONG_TEMPLATE)
+        assert "PIPELEX_MAX_TEMPLATE_NODES" in str(exc_info.value)
+        assert _LONG_TEMPLATE not in str(exc_info.value)
+
+    def test_a_render_refuses_it_as_an_invalid_template(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(jinja2_parsing, "MAX_TEMPLATE_NODES", 50)
+        with pytest.raises(Jinja2TemplateInvalidError):
+            jinja2_rendering.render_jinja2_sync(
+                template_source=_LONG_TEMPLATE,
+                template_category=TemplateCategory.BASIC,
+                templating_context={"a": 1},
+                template_owner=TemplateOwner.METHOD,
+            )
+
+    def test_the_cache_stays_within_its_byte_budget(self) -> None:
+        cache = ReadPathsCache(budget_bytes=20_000, entry_bytes=10_000)
+        for index in range(50):
+            template_source = "".join(f"{{{{ doc{index}.field{number} }}}}" for number in range(20))
+            paths = frozenset(detect_jinja2_read_paths(template_category=TemplateCategory.LLM_PROMPT, template_source=template_source))
+            key = ReadPathsCache.make_key(template_category=TemplateCategory.LLM_PROMPT, template_source=template_source)
+            cache.put(key=key, paths=paths)
+            assert cache.held_bytes <= cache.budget_bytes
+            assert cache.get(key=key) == paths
+        assert 0 < len(cache) < 50
+
+    def test_a_path_set_past_the_entry_limit_is_not_kept(self) -> None:
+        cache = ReadPathsCache(budget_bytes=1_000_000, entry_bytes=100)
+        key = ReadPathsCache.make_key(template_category=TemplateCategory.LLM_PROMPT, template_source="{{ a.b }}{{ c.d }}")
+        cache.put(key=key, paths=frozenset({"a.b", "c.d"}))
+        assert cache.get(key=key) is None
+        assert cache.held_bytes == 0
+
+    def test_the_least_recently_read_entry_goes_first(self) -> None:
+        paths = frozenset({"doc.text"})
+        cache = ReadPathsCache(budget_bytes=10_000, entry_bytes=10_000)
+        keys = [ReadPathsCache.make_key(template_category=TemplateCategory.LLM_PROMPT, template_source=f"{{{{ doc{index} }}}}") for index in range(3)]
+        cache.put(key=keys[0], paths=paths)
+        cache.put(key=keys[1], paths=paths)
+        # Room for the two entries held, and no third.
+        cache.budget_bytes = cache.held_bytes
+        assert cache.get(key=keys[0]) == paths
+        cache.put(key=keys[2], paths=paths)
+        assert cache.get(key=keys[1]) is None
+        assert cache.get(key=keys[0]) == paths
+
+    @pytest.mark.parametrize(("template_source", "is_off_the_loop"), [("{{ a }}", False), ("{{ a }}" + "x" * 2000, True)])
+    def test_a_long_template_compiles_off_the_event_loop(self, template_source: str, is_off_the_loop: bool, mocker: MockerFixture) -> None:
+        compiling_threads: list[threading.Thread] = []
+        compile_template = jinja2_rendering._compile_jinja2_template  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        def recording_compile(*args: Any, **kwargs: Any) -> Any:
+            compiling_threads.append(threading.current_thread())
+            return compile_template(*args, **kwargs)
+
+        mocker.patch.object(jinja2_rendering, "_compile_jinja2_template", side_effect=recording_compile)
+
+        async def render() -> tuple[str, threading.Thread]:
+            text = await jinja2_rendering.render_jinja2_async(
+                template_source=template_source, template_category=TemplateCategory.BASIC, templating_context={"a": "ok"}
+            )
+            return text, threading.current_thread()
+
+        text, loop_thread = asyncio.run(render())
+        assert text.startswith("ok")
+        assert (compiling_threads[0] is not loop_thread) is is_off_the_loop
