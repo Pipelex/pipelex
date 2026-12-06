@@ -54,6 +54,13 @@ PIPELEX_ENV=dev
 # A JSON body may also nest its arrays and objects at most 128 levels deep. That bound is
 # fixed, not configurable (see error-responses.md).
 
+# The editor tooling, POST /v1/lint and /v1/format (see mthds-tools.md). Read at startup.
+# MAX_MTHDS_FILE_KIB=1024        # bytes of the one .mthds file a request carries (default 1 MiB)
+# The body of these routes is bounded to six times that file limit plus 64 KiB, room for a
+# file at the limit with every byte escaped; past it is a 413, before the body is parsed.
+# MAX_FORMATTED_MTHDS_KIB=8192   # bytes of the file /v1/format answers with; past it is a 413
+#                                # (default eight times MAX_MTHDS_FILE_KIB)
+
 # The files a request sends beside its bundle in `resources`, such as a PipeDocGen step's
 # template file (see pipe-validate.md → "Sending the files the steps read"). Over any of
 # them is a 413. Read at startup.
