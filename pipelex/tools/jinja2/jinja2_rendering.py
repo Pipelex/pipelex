@@ -1,5 +1,7 @@
+import asyncio
 import re
 import string
+import sys
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from typing import Any, NamedTuple, Protocol, TypeVar
@@ -15,7 +17,7 @@ from jinja2.exceptions import (
     TemplateSyntaxError,
     UndefinedError,
 )
-from mthds.protocol.problem.registry import CoreCode, MethodNameConflictConflict
+from mthds.protocol.problem.registry import CoreCode, MethodNameConflictConflict, PipeTemplateBudgetExceededOperation
 
 from pipelex.base_exceptions import PipelexError, PipelexUnexpectedError
 from pipelex.system.exceptions import ToolError
@@ -30,6 +32,7 @@ from pipelex.tools.jinja2.exceptions import (
     Jinja2TemplateSecurityError,
     SandboxRefusalError,
     TemplateNestingError,
+    TemplateSizeError,
 )
 from pipelex.tools.jinja2.jinja2_environment import (
     make_jinja2_env_from_registry,
@@ -109,6 +112,8 @@ def _compile_jinja2_template(
         return jinja2_env.from_string(parse_jinja2_template(jinja2_env=jinja2_env, template_source=template_source))
     except TemplateNestingError as exc:
         raise Jinja2TemplateInvalidError.make_for_owner(fault=TEMPLATE_NESTING_FAULT, template_owner=template_owner) from exc
+    except TemplateSizeError as exc:
+        raise Jinja2TemplateInvalidError.make_for_owner(fault=exc.message or "", template_owner=template_owner) from exc
     except TemplateSyntaxError as exc:
         # A filter or test the environment does not define, outside any branch, is a `TemplateAssertionError`
         # that compiling finds; a method's template is only parsed at load, so this is where it surfaces.
@@ -487,14 +492,24 @@ def _make_render_failure(
             error=_make_security_refusal(security_error=render_error, template_source=template_source), template_owner=template_owner
         )
     if isinstance(render_error, (RenderBudgetExceededError, RecursionError)):
-        budget_msg = (
-            _make_budget_error_msg(budget_error=render_error, template_source=template_source)
-            if isinstance(render_error, RenderBudgetExceededError)
-            else _RECURSION_MSG
-        )
+        budget_msg: str
+        budget_kind: PipeTemplateBudgetExceededOperation | None
+        budget_limit: int | None
+        if isinstance(render_error, RenderBudgetExceededError):
+            budget_msg = _make_budget_error_msg(budget_error=render_error, template_source=template_source)
+            budget_kind = render_error.kind
+            budget_limit = render_error.limit
+        else:
+            # The bound a recursion passed is Python's own limit on nested calls.
+            budget_msg = _RECURSION_MSG
+            budget_kind = PipeTemplateBudgetExceededOperation.RECURSION
+            budget_limit = sys.getrecursionlimit()
         match template_owner:
             case TemplateOwner.METHOD:
-                return Jinja2TemplateBudgetError(budget_msg)
+                method_budget_error = Jinja2TemplateBudgetError(budget_msg)
+                if budget_kind is not None and budget_limit is not None:
+                    method_budget_error.with_params(operation=budget_kind, limit=budget_limit)
+                return method_budget_error
             case TemplateOwner.PIPELEX:
                 # Pipelex's own template only overspends on data too large to display.
                 return Jinja2TemplateBudgetError(budget_msg).with_error_code(CoreCode.INPUT_TOO_LARGE)
@@ -575,6 +590,11 @@ async def _render_template_async(
     return generated_text
 
 
+# The longest template an async render compiles on the event loop: Jinja2 and Python compile a template of this length
+# in a few milliseconds at most, less than handing it to a thread would cost to wait for.
+_INLINE_COMPILE_MAX_CHARS = 1024
+
+
 def render_jinja2_sync(
     template_source: str,
     *,
@@ -619,15 +639,21 @@ async def render_jinja2_async(
     """Render a template; `template_owner` decides whose fault a failure is, Pipelex's own unless said otherwise.
 
     A method's template is rendered through `pipelex.cogt.templating.template_rendering.render_template`, which says so.
+    A template longer than `_INLINE_COMPILE_MAX_CHARS` is compiled in a worker thread, so that compiling it never
+    holds the event loop the other runs of the process share.
     """
-    template = _compile_jinja2_template(
-        template_source=template_source,
-        template_category=template_category,
-        template_owner=template_owner,
-        use_registry=use_registry,
-        finalize=finalize,
-        is_undefined_strict=is_undefined_strict,
-    )
+
+    def compile_template() -> _Jinja2Template:
+        return _compile_jinja2_template(
+            template_source=template_source,
+            template_category=template_category,
+            template_owner=template_owner,
+            use_registry=use_registry,
+            finalize=finalize,
+            is_undefined_strict=is_undefined_strict,
+        )
+
+    template = compile_template() if len(template_source) <= _INLINE_COMPILE_MAX_CHARS else await asyncio.to_thread(compile_template)
     prepared_templating_context = _prepare_templating_context(
         templating_context=templating_context,
         templating_style=templating_style,
