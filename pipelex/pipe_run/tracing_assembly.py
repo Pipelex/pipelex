@@ -92,12 +92,18 @@ class RunTraceEvents(NamedTuple):
         return self.events is not None
 
 
-def read_run_trace_events(*, pipeline_run_id: str) -> RunTraceEvents:
+def read_run_trace_events(*, pipeline_run_id: str, writer_id: str | None = None) -> RunTraceEvents:
     """Read the trace events of ``pipeline_run_id`` once, from the run's scoped event log or the configured backend.
 
     Best-effort, for the reasons :func:`assemble_tracing` gives: a backend failure, malformed event data or broken
     tracing infrastructure returns no events and the failure's note, never raises. With tracing off and no scoped
     event log, nothing is read.
+
+    The configured backend keeps the events of every execution of a run id under that id, and a run id may be
+    submitted again once its run has ended. An execution that wrote its events as a writer of its own, as a direct
+    run does under the execution key its setup minted, passes that writer as ``writer_id`` and reads back its own
+    events alone, never those an earlier execution of the same id left in the store. A scoped event log belongs to
+    its scope and is read whole.
     """
     tracing_config = get_config().runtime.tracing
     # A scoped override (see hub.scoped_event_log) is the run's transport and implies
@@ -119,7 +125,7 @@ def read_run_trace_events(*, pipeline_run_id: str) -> RunTraceEvents:
         else:
             event_log = make_event_log(tracing_config)
             try:
-                events = event_log.read_events(pipeline_run_id)
+                events = event_log.read_events(pipeline_run_id, writer_id=writer_id)
             finally:
                 event_log.close()
     except (OSError, json.JSONDecodeError, ValidationError, PipelexConfigError, MissingDependencyError, EventLogError) as read_error:

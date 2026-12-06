@@ -237,6 +237,25 @@ class TestNdjsonEventLog:
         assert "1 trace event(s)" in str(refusal.value)
         assert "run the pipeline again" in str(refusal.value)
 
+    def test_a_read_for_one_writer_opens_that_writer_s_files_alone(self, tmp_path: Path) -> None:
+        """Two executions of one run id write as two writers: a read for one returns its events and never decodes the
+        other's lines, so a line of the other's the event models refuse does not fail it.
+        """
+        event_log = NdjsonEventLog(traces_dir=str(tmp_path))
+        own_event = make_trace_event(sequence=0).model_copy(update={"writer_id": "exec_second"})
+        event_log.emit(make_trace_event(sequence=0).model_copy(update={"writer_id": "exec_first"}))
+        event_log.emit(own_event)
+        event_log.emit(make_trace_event(sequence=1))
+        event_log.close()
+        (other_file,) = (tmp_path / "run_001").glob("*__w_exec_first.ndjson")
+        with open(other_file, "a", encoding="utf-8") as fhandle:
+            fhandle.write('{"event_kind": "pipe_start", "bad": "traced-value"}\n')
+
+        assert event_log.read_events("run_001", writer_id="exec_second") == [own_event]
+        assert [event.sequence for event in event_log.read_events("run_001", writer_id="primary")] == [1]
+        with pytest.raises(EventLogSchemaMismatchError):
+            event_log.read_events("run_001")
+
     def test_a_refusal_does_not_quote_the_refused_event(self, tmp_path: Path) -> None:
         """The refusal travels into the run's assembly errors, and from there into API responses and the
         persisted usage file, so it names the fields it refused without quoting the traced values they held.
