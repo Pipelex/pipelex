@@ -11,7 +11,8 @@ Every JSON body the server parses goes through `ensure_json_nesting_within_limit
 - A route that declares a typed body is built with `route_class=JsonBodyRoute`, which checks the body and parses it
   before FastAPI validates it, and `tests/unit/test_json_body.py` fails when a body-declaring route of the app is not
   one. FastAPI's own parse turns any failure but a `JSONDecodeError` into a bare 400, which the error handlers could
-  only read as a fault of the server; parsing it here first answers each one as the caller's `request.malformed`.
+  only read as a fault of the server; parsing it here first answers each one as the caller's `request.malformed`. It
+  authenticates the request from its headers before it reads the body, so only an authenticated caller's body is parsed.
 - A route that reads its raw body, as the run routes do, parses it with `decode_json_body`.
 
 Both doors refuse a body in the same words: one nested too deeply (`too_deeply_nested`), one whose bytes do not decode
@@ -37,6 +38,7 @@ from typing_extensions import override
 from pipelex_api.exceptions import RunnerRequestError
 from pipelex_api.limits import MAX_JSON_NESTING_DEPTH
 from pipelex_api.run_extras_binding import bind_run_extras
+from pipelex_api.security import HeaderAuthGate, header_auth_gate_of
 
 # The two escape sequences that can hide a quote. Once they are gone, every quote left delimits a string.
 _ESCAPED_BACKSLASH = b"\\\\"
@@ -153,6 +155,11 @@ def ensure_json_nesting_within_limit(body: bytes) -> None:
         raise RunnerRequestError(msg).with_error_code(CoreCode.REQUEST_MALFORMED).with_params(reason=TOO_DEEPLY_NESTED_REASON)
 
 
+def _too_large(*, limit: int, size: int) -> RunnerRequestError:
+    msg = f"Request body reaches {size} bytes, past this route's limit of {limit} bytes"
+    return RunnerRequestError(msg).with_error_code(CoreCode.REQUEST_TOO_LARGE).with_params(limit=limit, size=size)
+
+
 def _malformed(*, message: str, reason: str) -> RunnerRequestError:
     return RunnerRequestError(message).with_error_code(CoreCode.REQUEST_MALFORMED).with_params(reason=reason)
 
@@ -215,6 +222,29 @@ class _ParsedJsonRequest(Request):
         self._parsed_body: Any = None
         self._is_body_parsed = False
 
+    async def read_body_within(self, *, max_bytes: int | None) -> bytes:
+        """Read the whole body, refusing it with a 413 `request.too_large` once it passes `max_bytes`.
+
+        With no bound, the body is read as `body()` reads it, which the server-wide cap of the body-size middleware
+        bounds. With one, a body declaring a larger `Content-Length` is refused before any of it is read, and one that
+        declares none is refused as soon as the bytes read pass the bound. The bytes read are kept as `body()` keeps them,
+        so FastAPI reads them back rather than read the connection again.
+        """
+        if max_bytes is None:
+            return await self.body()
+        declared = self.headers.get("content-length")
+        if declared is not None and declared.isdigit() and int(declared) > max_bytes:
+            raise _too_large(limit=max_bytes, size=int(declared))
+        chunks: list[bytes] = []
+        size = 0
+        async for chunk in self.stream():
+            size += len(chunk)
+            if size > max_bytes:
+                raise _too_large(limit=max_bytes, size=size)
+            chunks.append(chunk)
+        self._body = b"".join(chunks)
+        return self._body
+
     def hold_parsed_body(self, parsed: Any) -> None:
         self._parsed_body = parsed
         self._is_body_parsed = True
@@ -242,7 +272,17 @@ class JsonBodyRoute(APIRoute):
     FastAPI hands any other body to the model as raw bytes, which the model refuses field by field, and so does this route.
     A parsed body's `analytics_groups` are bound on the request before FastAPI validates any field
     (`pipelex_api.run_extras_binding`), so the security event of a refusal of the request names whose request it was.
+
+    FastAPI solves the route's dependencies only after this has read and parsed the body, so the route first runs, from
+    the headers alone, every authentication dependency it carries (`pipelex_api.security.header_auth_gate_of`): a request
+    whose credential is missing or refused is answered before any of its body is read, with the refusal the dependency
+    itself would raise. A dependency the app overrides is left to FastAPI, which runs the override in its place.
+
+    `max_body_bytes` bounds the body of a route whose content is small, below the server-wide cap of the body-size
+    middleware; a subclass sets it, and `None` leaves only that cap.
     """
+
+    max_body_bytes: int | None = None
 
     @override
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
@@ -251,10 +291,13 @@ class JsonBodyRoute(APIRoute):
             # No body, or a form body, which FastAPI never hands to `json.loads`.
             return handler
         is_strict = holds_content_type_strictly(self)
+        header_gates = self._header_auth_gates()
+        max_body_bytes = self.max_body_bytes
 
         async def parsing_handler(request: Request) -> Response:
             parsed_request = _ParsedJsonRequest(request.scope, request.receive)
-            body = await parsed_request.body()
+            await self._authenticate_from_headers(request=parsed_request, header_gates=header_gates)
+            body = await parsed_request.read_body_within(max_bytes=max_body_bytes)
             ensure_json_nesting_within_limit(body)
             if body and _reads_as_json(content_type=parsed_request.headers.get("content-type"), is_strict=is_strict):
                 parsed_body = parse_typed_json_body(body)
@@ -264,6 +307,23 @@ class JsonBodyRoute(APIRoute):
             return await handler(parsed_request)
 
         return parsing_handler
+
+    def _header_auth_gates(self) -> list[tuple[Any, HeaderAuthGate]]:
+        """The route's authentication dependencies, each with the form of it that runs from the headers alone."""
+        gates: list[tuple[Any, HeaderAuthGate]] = []
+        for dependency in self.dependencies:
+            gate = header_auth_gate_of(dependency.dependency)
+            if gate is not None:
+                gates.append((dependency.dependency, gate))
+        return gates
+
+    async def _authenticate_from_headers(self, *, request: Request, header_gates: list[tuple[Any, HeaderAuthGate]]) -> None:
+        """Run the route's authentication from the request's headers, before anything reads its body."""
+        overrides: dict[Any, Any] = getattr(self.dependency_overrides_provider, "dependency_overrides", None) or {}
+        for dependency, gate in header_gates:
+            if dependency in overrides:
+                continue
+            await gate(request)
 
 
 # FastAPI 0.132.0 added a route's `strict_content_type`, which defaults to `True`. The releases before it, which the

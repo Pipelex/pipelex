@@ -85,7 +85,7 @@ def _note_request(*, tmp_path: Path) -> Generator[PipeFuncExecutionRequest, None
                     pipe_code="note_demo.file_note",
                     function_name=_FUNCTION_NAME,
                     working_memory=WorkingMemoryFactory.make_empty(),
-                    pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, batch_max_concurrency=None),
+                    pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
                 )
         finally:
             library_manager.teardown(library_id=build_library_id)

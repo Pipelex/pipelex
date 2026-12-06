@@ -1,9 +1,14 @@
+import re
 import time
 from typing import Any
 
 import pytest
+import regex
 
 from pipelex.language.contract_facts import (
+    _CACHE_MISS,  # pyright: ignore[reportPrivateUsage]
+    _COMPILE_VERDICTS,  # pyright: ignore[reportPrivateUsage]
+    _COMPILED_PATTERNS,  # pyright: ignore[reportPrivateUsage]
     MAX_PATTERN_EXPANDED_POSITIONS,
     PATTERN_SEARCH_TIMEOUT_SECONDS,
     ContractFactKey,
@@ -12,13 +17,16 @@ from pipelex.language.contract_facts import (
     PatternSearchBudget,
     ValueClass,
     ValueFormat,
+    _SizedCache,  # pyright: ignore[reportPrivateUsage]
     applicability_findings,
     constraint_break_message,
     contradiction_findings,
     format_sample,
     is_unit_identifier,
     malformed_fact_message,
+    pattern_compile_error,
     pattern_expanded_positions,
+    search_pattern,
     text_matches_format,
     value_findings,
 )
@@ -123,8 +131,11 @@ class TestContractFacts:
         even when it would match, while a value with a budget left is searched as usual.
         """
         facts = {"pattern": "^[a-z]+$"}
-        assert constraint_break_message(value="fine", facts=facts, pattern_budget=PatternSearchBudget(seconds=10.0)) is None
-        spent = PatternSearchBudget(seconds=0.0)
+        assert (
+            constraint_break_message(value="fine", facts=facts, pattern_budget=PatternSearchBudget(seconds=10.0, holder="the values of one input"))
+            is None
+        )
+        spent = PatternSearchBudget(seconds=0.0, holder="the values of one input")
         message = constraint_break_message(value="fine", facts=facts, pattern_budget=spent)
         assert message is not None
         assert "could not be checked against the pattern" in message
@@ -144,13 +155,37 @@ class TestContractFacts:
             ("((a{10}){10}){10}", 1000),
             ("x{0,1000000}", 1),
             (r"\{5000}", 6),
+            ("(?x)(ab){ 100}", 200),
+            ("(?x)(ab){100 }", 200),
+            ("(?x)(ab){ 100 , }", 200),
+            ("(?x)a{1 0}", 10),
+            ("(?x)(ab) {3}", 6),
+            ("(?x)(a{10})  # ten letters\n{10}", 100),
+            ("(?x:(ab){ 50})", 100),
+            ("(?ix)(ab){ 50}", 100),
+            ("(?x)(?-x:a {3})", 4),
+            ("(?x)[ ]{3}", 3),
+            ("(ab){ 100}", 8),
         ],
     )
     def test_expanded_positions(self, pattern: str, positions: int) -> None:
         """Counted repetitions are written out at their lower counts, nested ones multiplied; a group prefix holds none."""
         assert pattern_expanded_positions(pattern=pattern) == positions
 
-    @pytest.mark.parametrize("pattern", ["a{100000000}", "(ab){1000000}", "((a{100}){100}){2}"])
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            "a{100000000}",
+            "(ab){1000000}",
+            "((a{100}){100}){2}",
+            "(?x)(ab){ 100000}",
+            "(?x)(ab){100000 }",
+            "(?x:(ab){ 100000})",
+            "(?ix)(ab){ 100000}",
+            "(?x)(a{100})\n{1000}",
+            "(?x)(a{100}# a comment )\n){1000}",
+        ],
+    )
     def test_a_pattern_writing_out_past_the_bound_is_malformed(self, pattern: str) -> None:
         """A pattern whose counted repetitions write out past the bound is refused before the search engine compiles it,
         which would hold memory and time in proportion to the counts.
@@ -160,6 +195,57 @@ class TestContractFacts:
         assert time.perf_counter() - started < 1.0
         assert message is not None
         assert str(MAX_PATTERN_EXPANDED_POSITIONS) in message
+
+    def test_a_verbose_pattern_of_many_literal_braces_is_judged_quickly(self) -> None:
+        """In verbose mode a `{` holding no count is a literal brace, read no further than its first character a count
+        cannot hold, so a long pattern of them is judged in one pass.
+        """
+        pattern = "(?x)" + ("a{" + " " * 20) * 3000 + "}"
+        started = time.perf_counter()
+        assert pattern_compile_error(pattern=pattern) is None
+        assert time.perf_counter() - started < 1.0
+
+    def test_a_kept_pattern_counts_its_source_text_against_the_cache_bound(self) -> None:
+        """A pattern kept for the next search counts its own text, a long comment included, not only its compiled form."""
+        _COMPILED_PATTERNS.clear()  # pyright: ignore[reportPrivateUsage]
+        pattern = "(?x)a#" + "c" * 10_000
+        assert search_pattern(text="a", pattern=pattern) is True
+        assert _COMPILED_PATTERNS.size > len(pattern)  # pyright: ignore[reportPrivateUsage]
+
+    def test_judging_and_searching_a_pattern_keep_its_compiled_form_in_bounded_caches_only(self) -> None:
+        """A pattern judged and searched is compiled outside the engines' own caches, and the compiled form kept for the
+        next search counts against a bound on the bytes the kept patterns hold.
+        """
+        regex_module_cache: dict[Any, Any] = getattr(regex, "_cache", None) or getattr(getattr(regex, "_main", None), "_cache", {})
+        regex_cache_size = len(regex_module_cache)
+        _COMPILE_VERDICTS.clear()  # pyright: ignore[reportPrivateUsage]
+        _COMPILED_PATTERNS.clear()  # pyright: ignore[reportPrivateUsage]
+        pattern = "^ORDER-[0-9]{4}-[a-z]{3}-kept-in-bounded-caches$"
+        assert pattern_compile_error(pattern=pattern) is None
+        assert search_pattern(text="ORDER-2026-abc-kept-in-bounded-caches", pattern=pattern) is True
+        assert len(regex_module_cache) == regex_cache_size
+        standard_library_cache_keys = [*getattr(re, "_cache", {}), *getattr(re, "_cache2", {})]
+        assert not any(pattern in key for key in standard_library_cache_keys if isinstance(key, tuple))
+        assert _COMPILE_VERDICTS.get(key=pattern) is not _CACHE_MISS  # pyright: ignore[reportPrivateUsage]
+        assert _COMPILED_PATTERNS.get(key=pattern) is not _CACHE_MISS  # pyright: ignore[reportPrivateUsage]
+
+    def test_a_sized_cache_drops_its_least_recently_used_entries_past_either_bound(self) -> None:
+        """Past its number of entries or its total size, the cache drops what was used least recently, and never keeps an
+        entry larger than its whole size.
+        """
+        cache: _SizedCache[int] = _SizedCache(max_entries=3, max_size=10)  # pyright: ignore[reportPrivateUsage]
+        cache.put(key="a", value=1, size=4)
+        cache.put(key="b", value=2, size=4)
+        assert cache.get(key="a") == 1
+        cache.put(key="c", value=3, size=4)
+        assert [cache.get(key=key) == value for key, value in (("a", 1), ("b", 2), ("c", 3))] == [True, False, True]
+        assert cache.size == 8
+        cache.put(key="d", value=4, size=11)
+        assert cache.get(key="d") is _CACHE_MISS  # pyright: ignore[reportPrivateUsage]
+        cache.put(key="e", value=5, size=1)
+        cache.put(key="f", value=6, size=1)
+        assert len(cache) == 3
+        assert cache.get(key="a") is _CACHE_MISS  # pyright: ignore[reportPrivateUsage]
 
     @pytest.mark.parametrize(
         ("value", "facts"),

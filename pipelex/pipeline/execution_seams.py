@@ -29,10 +29,14 @@ from mthds.protocol.pipeline_inputs import PipelineInputs
 
 from pipelex import log
 from pipelex.base_exceptions import PipelexUnexpectedError
+from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.method_trees.file_references import BundleFileOrigin
+from pipelex.core.pipes.dry_run_mock_threads import run_dry_run_mock_build
+from pipelex.core.pipes.pattern_search_budgets import run_input_pattern_searches
+from pipelex.core.pipes.run_input_threads import run_input_work
 from pipelex.interpreter_hub import (
     clear_current_library,
     get_concept_library,
@@ -43,6 +47,7 @@ from pipelex.interpreter_hub import (
 )
 from pipelex.kernel.memory_ops import shape_inputs
 from pipelex.libraries.bundle_resources import check_submitted_files
+from pipelex.libraries.method_derivation_threads import run_method_derivation
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.libraries.method_tree_listing import MethodTreeListing
 from pipelex.libraries.method_trees import ensure_bundle_text_as_listed
@@ -56,8 +61,8 @@ from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.pipeline.blueprint_selection import select_primary_blueprint
 from pipelex.pipeline.doc_gen_template_bindings import check_doc_gen_template_bindings
 from pipelex.pipeline.doc_gen_template_inputs import check_doc_gen_template_inputs
-from pipelex.pipeline.file_input_consumers import check_file_inputs_against_consumers
-from pipelex.pipeline.input_normalizer import collect_file_inputs, prepare_file_inputs
+from pipelex.pipeline.file_input_consumers import FileInputConsumer, check_file_inputs_against_consumers, collect_file_input_consumers
+from pipelex.pipeline.input_normalizer import collect_file_inputs, holds_file_inputs, prepare_file_inputs
 from pipelex.pipeline.validate_bundle_translation import (
     reporting_host_library_faults,
     translate_to_validate_bundle_error,
@@ -382,6 +387,20 @@ def load_libraries_and_activate(library_dirs: Sequence[str | Path] | None = None
     return library_id
 
 
+def _declares_an_input_taking_any_file(*, pipe: PipeAbstract) -> bool:
+    """Whether the pipe declares an input a run may fill with a file although its mock is none.
+
+    A `native.Anything` input takes any value and a `Dynamic` one keeps whatever it is given, a document or an image
+    included, yet their mocks are a text and a dynamic content. A dry run on mock inputs walks for such a pipe as for one
+    whose mocks hold a file, so a validation refuses a method past the walk's budget as its first run with files would.
+    """
+    for named_stuff_spec in pipe.inputs.named_stuff_specs:
+        concept = named_stuff_spec.concept
+        if NativeConceptCode.is_dynamic_concept(concept_code=concept.code) or not concept.declares_a_structure_class:
+            return True
+    return False
+
+
 async def prepare_pipe_job(
     pipe: PipeAbstract,
     *,
@@ -472,14 +491,18 @@ async def prepare_pipe_job(
             # signature (Smart Inputs). `pipe.inputs` is the method-boundary contract — the same
             # source the Optionals pass reads below — not the aggregated `needed_inputs()`. Through
             # the kernel op so the interpreter and a programmatic caller shape inputs identically.
-            working_memory = shape_inputs(
-                inputs=inputs,
-                concept_provider=get_concept_library(),
-                input_specs=pipe.inputs,
-                search_scope=search_scope,
-                inputs_base_dir=inputs_base_dir,
-                read_scope=read_scope,
-            )
+            # Off the event loop, with the pattern searches of the structured inputs' fields charged to one budget for
+            # the run's inputs: the caller's values decide how long they take.
+            with run_input_pattern_searches():
+                working_memory = await run_input_work(
+                    shape_inputs,
+                    inputs=inputs,
+                    concept_provider=get_concept_library(),
+                    input_specs=pipe.inputs,
+                    search_scope=search_scope,
+                    inputs_base_dir=inputs_base_dir,
+                    read_scope=read_scope,
+                )
 
     # If mock inputs is enabled, generate mock data for missing required inputs.
     if execution_config.is_mock_inputs:
@@ -495,7 +518,8 @@ async def prepare_pipe_job(
             working_memory = WorkingMemoryFactory.make_empty()
 
         if missing_inputs:
-            mock_memory = WorkingMemoryFactory.make_mock_inputs(needed_inputs=missing_inputs)
+            # Off the event loop: a caller's concept structures decide how long the mocks take to build.
+            mock_memory = await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_inputs, needed_inputs=missing_inputs)
             for name, stuff in mock_memory.root.items():
                 working_memory.add_new_stuff(name=name, stuff=stuff)
 
@@ -530,6 +554,15 @@ async def prepare_pipe_job(
                 )
             )
 
+    # Which steps read each file input is found by walking the entry pipe, for both checks below. The walk depends on the
+    # method alone, never on the input values, so it runs before anything is stored: a method whose walk passes its
+    # budget is refused before any of its inputs is relocated. It is blocking work that grows with the method, done in a
+    # worker thread of the method-derivation pool, where the run's library is current. A dry run on mock inputs walks
+    # too, though it reads no file: a validation then refuses a method past the budget as its first run with files would.
+    consumers_by_slot: dict[str, list[FileInputConsumer]] = {}
+    if working_memory and (holds_file_inputs(working_memory) or (execution_config.is_mock_inputs and _declares_an_input_taking_any_file(pipe=pipe))):
+        consumers_by_slot = await run_method_derivation(collect_file_input_consumers, pipe)
+
     # Establish the format of every image and document input, which runs whether or not relocation is
     # configured, and relocate them to storage with a public_url when it is. Mock inputs are skipped:
     # they are placeholders, not files.
@@ -541,11 +574,12 @@ async def prepare_pipe_job(
             is_relocation_enabled=execution_config.is_normalize_data_urls_to_storage,
             is_dry_run=resolve_effective_run_mode(requested=pipe_run_mode, is_mock_usage=is_mock_usage).is_dry,
         )
+        file_inputs = collect_file_inputs(working_memory)
         # Refuse the run now, rather than at the step that would fail mid-run, when a file input is
         # certain to reach a pipe whose model cannot read its format.
         foreseen_conversions = check_file_inputs_against_consumers(
-            entry_pipe=pipe,
-            file_inputs=collect_file_inputs(working_memory),
+            consumers_by_slot=consumers_by_slot,
+            file_inputs=file_inputs,
             can_convert_documents=get_optional_document_converter() is not None,
         )
         # Setup only says it: each step decides again when it runs, and converts then.
@@ -561,7 +595,7 @@ async def prepare_pipe_job(
             )
         # The templates the run supplies to its PipeDocGen steps are known now, before any step starts: each is checked
         # against its engine's template checker, and one that does not fit refuses the run as the caller's.
-        await check_doc_gen_template_inputs(entry_pipe=pipe, working_memory=working_memory, read_scope=read_scope)
+        await check_doc_gen_template_inputs(consumers_by_slot=consumers_by_slot, working_memory=working_memory, read_scope=read_scope)
 
     # The files the host binds to the template roles of the run's PipeDocGen steps are checked now, before any step starts,
     # against every step naming a bound role: a step prints on its bound file only when this check found it fit.

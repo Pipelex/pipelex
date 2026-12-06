@@ -126,6 +126,32 @@ class PipeStackOverflowError(PipelexError):
         return {"limit": self.limit}
 
 
+class PipeRunBudgetError(PipelexError):
+    """A run would start more pipe runs in all than the runtime's budget for one run.
+
+    The stack limit bounds how deeply pipe runs nest; this budget bounds how many one run starts, which a controller whose
+    steps or branches each run the level below again multiplies with each level. Every pipe run adds one to its run's
+    tally (`pipelex.pipe_run.pipe_run_budget`), and the one that would pass `[interpreter.pipe_run] max_pipe_runs` is
+    refused before it starts. The method is valid MTHDS: the budget is the runtime's, so the refusal carries
+    `pipelex.deployment.pipe_run_budget_exceeded`.
+
+    Attributes:
+        pipe_code: The pipe whose run would have passed the budget.
+        budget: The most pipe runs this runtime starts for one run.
+    """
+
+    error_code = PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED
+
+    def __init__(self, message: str, *, pipe_code: str, budget: int):
+        self.pipe_code = pipe_code
+        self.budget = budget
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"pipe": self.pipe_code, "budget": self.budget}
+
+
 class PipelineManagerNotFoundError(PipelexError):
     """The pipeline manager holds no run under an id it was asked for: an internal lookup of ours."""
 
@@ -692,6 +718,34 @@ class PipelineInputFormatUnsupportedError(PipelineInputFormatError):
         kind=UserActionKind.CHANGE_INPUT,
         detail="Give each file input in a format the pipe that consumes it can take.",
     )
+
+
+class FileInputWalkBudgetError(PipelexError):
+    """Finding which steps read a run's file inputs would visit more pipes than the runtime's budget for one run.
+
+    Run setup walks the entry pipe to find the steps that will read each file input (`pipelex.pipeline.file_input_consumers`),
+    visiting a pipe reached again with the same tracked inputs once. A method whose shared steps are called with different
+    inputs at every level still makes the walk grow at every level, so the walk counts its visits against
+    `[interpreter.method_limits] max_file_input_walk_visits` and refuses the method past it: at a run's setup, before
+    any input is stored, and in a validation's dry run of each pipe whose inputs may hold a file, since the walk depends
+    on the method alone. It is the runtime's limit, so the refusal carries
+    `pipelex.deployment.file_input_walk_budget_exceeded`.
+
+    Attributes:
+        pipe_ref: The pipe the run starts from.
+        budget: The most pipes this runtime visits for one run.
+    """
+
+    error_code = PipelexErrorCode.DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED
+
+    def __init__(self, message: str, *, pipe_ref: str, budget: int):
+        self.pipe_ref = pipe_ref
+        self.budget = budget
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"pipe_ref": self.pipe_ref, "budget": self.budget}
 
 
 class PipelineInputUrlMissingError(PipelineInputContentError):

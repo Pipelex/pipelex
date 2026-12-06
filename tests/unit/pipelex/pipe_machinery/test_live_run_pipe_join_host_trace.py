@@ -147,7 +147,7 @@ async def _run_as_pipeline_start(pipe: HostInstrumentedPipe, *, is_join_host_tra
     await pipe.live_run_pipe(
         job_metadata=job_metadata,
         working_memory=WorkingMemoryFactory.make_empty(),
-        pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, batch_max_concurrency=1, pipe_stack_limit=10),
+        pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, batch_max_concurrency=1, pipe_stack_limit=10, max_pipe_runs=1000),
     )
 
 

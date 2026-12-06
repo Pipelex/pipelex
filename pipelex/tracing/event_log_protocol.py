@@ -89,8 +89,12 @@ class EventLogProtocol(Protocol):
         ...
 
     # TODO: wip - make it async
-    def read_events(self, pipeline_run_id: str) -> list[TraceEvent]:
-        """Read all events for a pipeline run.
+    def read_events(self, pipeline_run_id: str, *, writer_id: str | None = None) -> list[TraceEvent]:
+        """Read all events for a pipeline run, or only those one writer wrote.
+
+        With ``writer_id``, only the events that writer wrote are read: a store that holds several executions of one run
+        id, each its own writer, returns the one asked for, and never decodes the others' records, so a record another
+        execution wrote in a shape this version refuses does not fail the read.
 
         Returns events deduplicated by `TraceEvent.store_key` (chain, writer_id,
         event type, sequence) and sorted by (chain, sequence, writer_id) for

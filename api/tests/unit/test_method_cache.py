@@ -23,16 +23,14 @@ from pipelex.methods.fetching import FetchedMethodPackage, fetch_method_package
 from pipelex.methods.method_ref import MethodRef, parse_method_ref
 from pytest_mock import MockerFixture
 
-from pipelex_api.method_cache import MethodCloneCache, get_method_clone_cache, resolve_remote_commit_sha
+from pipelex_api.exceptions import RunnerMisconfiguredError
+from pipelex_api.method_cache import MethodCloneCache, disable_git_terminal_prompts, get_method_clone_cache, resolve_remote_commit_sha
 from tests.unit._constants import STUB_METHOD_MANIFEST, VALID_MTHDS
 
 _REF = parse_method_ref("github.com/pipelex/methods/documents@v0.1.0")
 _BARE_REF = parse_method_ref("github.com/pipelex/methods/documents")
 #: How long a test waits for a thread or a process to reach a point, which bounds a regression's run.
 _JOIN_TIMEOUT_SECONDS = 60.0
-#: How long a test lets a thread run to show that it did not get past a point in that time: long enough for a local
-#: clone, its install and the eviction, had nothing held the request back.
-_SETTLE_SECONDS = 2.0
 
 # A request of another worker process: it reads a reference's package from the cache directory given, prints `reading`
 # while it holds the package, waits for a line on its stdin, then reads the package's bundle and prints `read`.
@@ -97,26 +95,13 @@ def _age(*, clone_dir: Path) -> None:
 
 
 class _EvictingRequest:
-    """A request, on a thread of its own, whose miss installs a clone and so runs the eviction.
+    """A request, on a thread of its own, whose miss installs a clone and so runs the eviction."""
 
-    `resolved` is set once its reference is resolved to a commit, so a test knows the request has nothing left to do but
-    take the cache, clone and install.
-    """
-
-    def __init__(self, *, cache: MethodCloneCache, ref: MethodRef, clone_url: str, mocker: MockerFixture) -> None:
-        self.resolved = threading.Event()
+    def __init__(self, *, cache: MethodCloneCache, ref: MethodRef, clone_url: str) -> None:
         self.package: FetchedMethodPackage | None = None
         self._cache = cache
         self._ref = ref
         self._clone_url = clone_url
-
-        def _resolve_then_signal(*, ref: MethodRef, clone_url: str | None = None) -> str:
-            commit_sha = resolve_remote_commit_sha(ref=ref, clone_url=clone_url)
-            if ref == self._ref:
-                self.resolved.set()
-            return commit_sha
-
-        mocker.patch("pipelex_api.method_cache.resolve_remote_commit_sha", side_effect=_resolve_then_signal)
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     def start(self) -> None:
@@ -221,43 +206,72 @@ class TestMethodCloneCache:
         stale = time.time() - 7200
         os.utime(tmp_path / "cache" / first.commit_sha, (stale, stale))
 
-        (repo / "methods" / "documents" / "extra.mthds").write_text(VALID_MTHDS.replace('"smoke"', '"extra"'), encoding="utf-8")
-        _git("add", "-A", cwd=repo)
-        _git("commit", "-m", "second version", cwd=repo)
-        _git("tag", "-a", "v0.2.0", "-m", "second tag", cwd=repo)
-        second_ref = parse_method_ref("github.com/pipelex/methods/documents@v0.2.0")
+        second_ref = _tag_a_new_version(repo=repo, tag="v0.2.0")
         with cache.pinned_package(ref=second_ref, clone_url=clone_url) as second:
             pass
 
         assert not (tmp_path / "cache" / first.commit_sha).exists(), "an entry unused past the age bound is evicted"
         assert (tmp_path / "cache" / second.commit_sha).is_dir()
 
-    def test_an_eviction_waits_for_a_request_reading_its_clone(self, origin: tuple[str, Path], tmp_path: Path, mocker: MockerFixture):
-        """A concurrent request's miss evicts the oldest clone, but only once the request reading it has finished."""
+    def test_an_eviction_spares_a_clone_a_request_is_reading(self, origin: tuple[str, Path], tmp_path: Path, mocker: MockerFixture):
+        """A concurrent request's miss installs at once but spares the clone being read, which the bounds evict once it is released."""
         clone_url, repo = origin
         mocker.patch("pipelex_api.method_cache.MAX_METHOD_CACHE_CLONES", 1)
         cache = MethodCloneCache(root_dir=tmp_path / "cache")
         second_ref = _tag_a_new_version(repo=repo, tag="v0.2.0")
-        evicting = _EvictingRequest(cache=cache, ref=second_ref, clone_url=clone_url, mocker=mocker)
+        evicting = _EvictingRequest(cache=cache, ref=second_ref, clone_url=clone_url)
 
         with cache.pinned_package(ref=_REF, clone_url=clone_url) as first:
             _age(clone_dir=first.clone_dir)
             evicting.start()
-            assert evicting.resolved.wait(timeout=_JOIN_TIMEOUT_SECONDS), "the second request never resolved its reference"
-            evicting.thread.join(timeout=_SETTLE_SECONDS)
-            assert evicting.thread.is_alive(), "the second request installs only once the first has finished reading"
+            evicting.thread.join(timeout=_JOIN_TIMEOUT_SECONDS)
+            assert not evicting.thread.is_alive(), "the second request installs without waiting for the first to finish reading"
             assert first.clone_dir.is_dir(), "a clone a request is reading is never evicted"
             assert (first.package_dir / "documents.mthds").read_text(encoding="utf-8") == VALID_MTHDS
 
-        evicting.thread.join(timeout=_JOIN_TIMEOUT_SECONDS)
-        assert not evicting.thread.is_alive()
         assert not first.clone_dir.exists(), "once nothing reads a clone, the bounds evict it"
         assert evicting.package is not None
         assert evicting.package.clone_dir.is_dir()
 
-    def test_an_eviction_waits_for_a_request_reading_its_clone_in_another_process(
-        self, origin: tuple[str, Path], tmp_path: Path, mocker: MockerFixture
-    ):
+    def test_a_request_does_not_wait_on_another_requests_reads(self, origin: tuple[str, Path], tmp_path: Path):
+        """A cache hit is served while another request is still reading a different package out of the cache."""
+        clone_url, repo = origin
+        cache = MethodCloneCache(root_dir=tmp_path / "cache")
+        second_ref = _tag_a_new_version(repo=repo, tag="v0.2.0")
+        with cache.pinned_package(ref=second_ref, clone_url=clone_url):
+            pass
+        served = threading.Event()
+
+        def _read_the_second_package() -> None:
+            with cache.pinned_package(ref=second_ref, clone_url=clone_url) as package:
+                (package.package_dir / "documents.mthds").read_text(encoding="utf-8")
+                served.set()
+
+        with cache.pinned_package(ref=_REF, clone_url=clone_url):
+            other_request = threading.Thread(target=_read_the_second_package, daemon=True)
+            other_request.start()
+            assert served.wait(timeout=_JOIN_TIMEOUT_SECONDS), "a request waited on another request's reads"
+        other_request.join(timeout=_JOIN_TIMEOUT_SECONDS)
+
+    def test_a_pin_whose_holder_ended_does_not_keep_its_clone(self, origin: tuple[str, Path], tmp_path: Path, mocker: MockerFixture):
+        """A pin left by a process that ended without releasing it is free, so the bounds evict its clone."""
+        clone_url, repo = origin
+        mocker.patch("pipelex_api.method_cache.MAX_METHOD_CACHE_CLONES", 1)
+        cache_dir = tmp_path / "cache"
+        cache = MethodCloneCache(root_dir=cache_dir)
+        with cache.pinned_package(ref=_REF, clone_url=clone_url) as first:
+            pass
+        _age(clone_dir=first.clone_dir)
+        (cache_dir / ".pins").mkdir(exist_ok=True)
+        (cache_dir / ".pins" / f"{first.clone_dir.name}.left-behind.pin").touch()
+
+        with cache.pinned_package(ref=_tag_a_new_version(repo=repo, tag="v0.2.0"), clone_url=clone_url):
+            pass
+
+        assert not first.clone_dir.exists()
+        assert list((cache_dir / ".pins").iterdir()) == []
+
+    def test_an_eviction_spares_a_clone_another_process_is_reading(self, origin: tuple[str, Path], tmp_path: Path, mocker: MockerFixture):
         """Worker processes sharing the cache directory never evict a clone one of them is reading."""
         clone_url, repo = origin
         mocker.patch("pipelex_api.method_cache.MAX_METHOD_CACHE_CLONES", 1)
@@ -267,7 +281,7 @@ class TestMethodCloneCache:
             pass
         _age(clone_dir=first.clone_dir)
         second_ref = _tag_a_new_version(repo=repo, tag="v0.2.0")
-        evicting = _EvictingRequest(cache=cache, ref=second_ref, clone_url=clone_url, mocker=mocker)
+        evicting = _EvictingRequest(cache=cache, ref=second_ref, clone_url=clone_url)
 
         reader = subprocess.Popen(  # noqa: S603 — this interpreter, running the test's own script
             [sys.executable, "-c", _READER_SCRIPT, str(cache_dir), clone_url, _REF.ref_str],
@@ -281,9 +295,8 @@ class TestMethodCloneCache:
             assert reader.stdin is not None
             assert reader.stdout.readline().strip() == "reading", "the reader process never started reading"
             evicting.start()
-            assert evicting.resolved.wait(timeout=_JOIN_TIMEOUT_SECONDS), "the second request never resolved its reference"
-            evicting.thread.join(timeout=_SETTLE_SECONDS)
-            assert evicting.thread.is_alive(), "this process installs only once the other process has finished reading"
+            evicting.thread.join(timeout=_JOIN_TIMEOUT_SECONDS)
+            assert not evicting.thread.is_alive(), "this process installs without waiting for the other process to finish reading"
             assert first.clone_dir.is_dir(), "a clone another process is reading is never evicted"
             stdout, stderr = reader.communicate(input="done\n", timeout=_JOIN_TIMEOUT_SECONDS)
         finally:
@@ -291,9 +304,8 @@ class TestMethodCloneCache:
                 reader.kill()
         assert reader.returncode == 0, stderr
         assert stdout.strip() == "read"
-
-        evicting.thread.join(timeout=_JOIN_TIMEOUT_SECONDS)
-        assert not evicting.thread.is_alive()
+        # The reader process runs under the default bounds, so its release evicts nothing: this process's next eviction does.
+        cache.enforce_bounds()
         assert not first.clone_dir.exists(), "once nothing reads a clone, the bounds evict it"
 
     def test_a_clone_over_the_cache_limit_is_refused_with_its_size_and_the_limit(
@@ -353,6 +365,85 @@ class TestMethodCloneCache:
             get_method_clone_cache.cache_clear()
 
         assert not oversized.exists()
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps a temp dir per user, so the default root is not checked")
+    def test_the_default_root_is_created_private_to_the_servers_user(self, tmp_path: Path, mocker: MockerFixture):
+        mocker.patch("pipelex_api.method_cache.get_optional_env", return_value=None)
+        mocker.patch("pipelex_api.method_cache.tempfile.gettempdir", return_value=str(tmp_path))
+
+        get_method_clone_cache.cache_clear()
+        try:
+            get_method_clone_cache()
+        finally:
+            get_method_clone_cache.cache_clear()
+
+        assert (tmp_path / "pipelex-api-method-cache").stat().st_mode & 0o077 == 0
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps a temp dir per user, so the default root is not checked")
+    def test_a_default_root_others_could_only_read_is_closed_to_them(self, tmp_path: Path, mocker: MockerFixture):
+        """A default root an earlier release left readable by others is kept, its mode closed to them."""
+        mocker.patch("pipelex_api.method_cache.get_optional_env", return_value=None)
+        mocker.patch("pipelex_api.method_cache.tempfile.gettempdir", return_value=str(tmp_path))
+        default_root = tmp_path / "pipelex-api-method-cache"
+        default_root.mkdir()
+        default_root.chmod(0o755)
+
+        get_method_clone_cache.cache_clear()
+        try:
+            get_method_clone_cache()
+        finally:
+            get_method_clone_cache.cache_clear()
+
+        assert default_root.stat().st_mode & 0o777 == 0o700
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps a temp dir per user, so the default root is not checked")
+    @pytest.mark.parametrize("taken_how", ["writable by others", "a link", "a link to nothing", "a file", "another user's"])
+    def test_a_default_root_another_user_could_write_is_refused(self, tmp_path: Path, mocker: MockerFixture, taken_how: str):
+        """A default root someone else took first is not used: the refusal names the setting that names a private directory."""
+        mocker.patch("pipelex_api.method_cache.get_optional_env", return_value=None)
+        mocker.patch("pipelex_api.method_cache.tempfile.gettempdir", return_value=str(tmp_path))
+        default_root = tmp_path / "pipelex-api-method-cache"
+        match taken_how:
+            case "writable by others":
+                default_root.mkdir()
+                default_root.chmod(0o777)
+            case "a link":
+                (tmp_path / "elsewhere").mkdir(mode=0o700)
+                default_root.symlink_to(tmp_path / "elsewhere")
+            case "a link to nothing":
+                default_root.symlink_to(tmp_path / "nothing")
+            case "a file":
+                default_root.write_text("", encoding="utf-8")
+            case _:
+                default_root.mkdir(mode=0o700)
+                mocker.patch("pipelex_api.method_cache.os.getuid", return_value=os.getuid() + 1)
+
+        get_method_clone_cache.cache_clear()
+        try:
+            with pytest.raises(RunnerMisconfiguredError) as exc_info:
+                get_method_clone_cache()
+        finally:
+            get_method_clone_cache.cache_clear()
+
+        assert exc_info.value.component == "METHOD_CACHE_DIR"
+        assert not (tmp_path / "elsewhere" / ".lock").exists(), "nothing is written through a default root another user could write"
+        assert not default_root.is_dir() or not (default_root / ".lock").exists()
+
+    def test_git_never_waits_on_a_terminal_prompt(self, origin: tuple[str, Path], mocker: MockerFixture):
+        """The server's git runs with terminal prompts off, unless the operator set otherwise."""
+        clone_url, _ = origin
+        environment = {key: value for key, value in os.environ.items() if key != "GIT_TERMINAL_PROMPT"}
+        mocker.patch.dict(os.environ, environment, clear=True)
+        run_spy = mocker.spy(subprocess, "run")
+
+        resolve_remote_commit_sha(ref=_REF, clone_url=clone_url)
+        disable_git_terminal_prompts()
+
+        assert run_spy.call_args.kwargs["env"]["GIT_TERMINAL_PROMPT"] == "0"
+        assert os.environ["GIT_TERMINAL_PROMPT"] == "0"
+        os.environ["GIT_TERMINAL_PROMPT"] = "1"
+        disable_git_terminal_prompts()
+        assert os.environ["GIT_TERMINAL_PROMPT"] == "1", "a value the operator set is kept"
 
     def test_nonexistent_repository_is_a_fetch_error(self, tmp_path: Path):
         with pytest.raises(MethodFetchError, match="could not reach the repository") as exc_info:

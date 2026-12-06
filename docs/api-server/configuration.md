@@ -54,6 +54,15 @@ PIPELEX_ENV=dev
 # A JSON body may also nest its arrays and objects at most 128 levels deep. That bound is
 # fixed, not configurable (see error-responses.md).
 
+# The editor tooling, POST /v1/lint and /v1/format (see mthds-tools.md). Read at startup.
+# MAX_MTHDS_FILE_KIB=1024        # bytes of the one .mthds file a request carries (default 1 MiB)
+# The body of these routes is bounded to six times that file limit plus 64 KiB, room for a
+# file at the limit with every byte escaped; past it is a 413, before the body is parsed.
+# MAX_FORMATTED_MTHDS_KIB=8192   # bytes of the file /v1/format answers with; past it is a 413
+#                                # (default eight times MAX_MTHDS_FILE_KIB)
+# MAX_WAITING_MTHDS_TOOL_CALLS=64  # lint and format calls that may wait in a process for one of
+#                                  # its tool threads; past them a call is a 503 runtime.unavailable
+
 # The files a request sends beside its bundle in `resources`, such as a PipeDocGen step's
 # template file (see pipe-validate.md → "Sending the files the steps read"). Over any of
 # them is a 413. Read at startup.
@@ -99,6 +108,13 @@ PIPELEX_ENV=dev
 # The per-instance clone cache (one entry per resolved commit SHA), which the
 # worker processes of one instance may share:
 # METHOD_CACHE_DIR=/var/cache/pipelex-api-methods  # default: under the OS temp dir
+#   The default directory is created readable and writable by the server's user
+#   alone; the server refuses to use it (500 runtime.misconfigured naming
+#   METHOD_CACHE_DIR) when it is a link, belongs to another user, or others can
+#   write it; one others can only read, as an earlier release left it, is closed
+#   to them. A directory you name here is yours to keep private to that user.
+#   The git the server runs for a fetch never prompts on a terminal: the server
+#   sets GIT_TERMINAL_PROMPT=0 at startup unless you set it yourself.
 # MAX_METHOD_CACHE_CLONES=64          # cached clones kept before oldest-first eviction
 # MAX_METHOD_CACHE_TOTAL_KIB=524288   # total bytes across cached clones (default 512 MiB);
 #                                     # a repository larger than this once cloned is refused
@@ -109,6 +125,14 @@ PIPELEX_ENV=dev
 # PIPELEX_MAX_FETCHED_PACKAGE_TOTAL_KIB=8192  # bytes across the selected package (default 8 MiB)
 # PIPELEX_MAX_SCANNED_MANIFESTS=100           # METHODS.toml files considered per repository
 # PIPELEX_MAX_MANIFEST_FILE_KIB=256           # per METHODS.toml read during package location
+#
+# Fetching the packages a method calls by address, on a miss (enforced by the pipelex runtime):
+# PIPELEX_MAX_FETCHES_PER_LOAD=32             # packages one load fetches; a load needing more fetches none
+# PIPELEX_LOAD_FETCH_SECONDS=300              # time after a load's first fetch past which it starts no other
+# PIPELEX_MAX_CONCURRENT_FETCHES=2            # fetches running at once in the process
+# PIPELEX_FAILED_FETCH_RETRY_SECONDS=60       # a failed fetch is answered with its failure this long
+# PIPELEX_MAX_KEPT_FETCHED_PACKAGES=256       # fetched copies kept in ~/.mthds/methods/, least recently used leave first
+# PIPELEX_MAX_KEPT_FETCHED_TOTAL_MIB=1024     # their bytes together (default 1 GiB)
 ```
 
 Pipelex config TOML files can reference env vars via `${VAR}` substitution — that's how secrets like provider API keys flow from the container's environment into Pipelex's runtime config without hard-coding them. Set whichever vars your mounted `.pipelex/` files reference.

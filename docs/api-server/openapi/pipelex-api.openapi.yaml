@@ -14,7 +14,7 @@ info:
   license:
     name: Elastic License 2.0
     identifier: Elastic-2.0
-  version: 0.126.1
+  version: 0.127.0
 paths:
   /health:
     get:
@@ -1694,6 +1694,13 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDocument'
+        '503':
+          description: '`runtime.unavailable` — every MTHDS tool thread of this process is busy and as many calls as `MAX_WAITING_MTHDS_TOOL_CALLS`
+            already wait for one. Send the request again after a while.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
   /v1/format:
     post:
       tags:
@@ -1706,7 +1713,17 @@ paths:
 
         formatter options are caller input errors and return a 422 `request.invalid`
 
-        naming `options`.'
+        naming `options`. A formatted file past `MAX_FORMATTED_MTHDS_BYTES` is a 413
+
+        `request.too_large` naming `content`: the formatter stops building it as soon as
+
+        it passes the limit, so its `size` is the least it would have reached, one byte
+
+        past the limit. Content with a syntax error comes back unchanged, which the
+
+        formatter does not hold to its budget, so its size is checked here, against
+
+        the same limit, and a refusal of it gives its exact size.'
       operationId: format_mthds_v1_format_post
       requestBody:
         content:
@@ -1757,6 +1774,13 @@ paths:
           description: 'A failure the caller cannot fix: the runner''s own configuration (`runtime.misconfigured`, such as
             a missing env var), a bad TOML override, a backend fault, or an unexpected error answered as `runtime.unexpected`.
             Report the `request_id`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
+        '503':
+          description: '`runtime.unavailable` — every MTHDS tool thread of this process is busy and as many calls as `MAX_WAITING_MTHDS_TOOL_CALLS`
+            already wait for one. Send the request again after a while.'
           content:
             application/problem+json:
               schema:
@@ -4250,7 +4274,7 @@ components:
           - type: 'null'
           title: Options
           description: Optional formatter options passed through to `pipelex_tools.format_mthds`, such as `column_width`.
-            Malformed option values return a 422 problem response.
+            `indent_string` holds at most 16 spaces or tabs. Malformed option values return a 422 problem response.
       type: object
       required:
       - content
@@ -10855,7 +10879,7 @@ components:
 
         returns for the same bundle, with `is_valid: Literal[True]` (from the report) as the union
 
-        discriminant. The extras exist for HTTP clients only (the webapp reads back `mthds_contents`);
+        discriminant. The extras exist for HTTP clients only (the Studio reads back `mthds_contents`);
 
         they are NOT part of the canonical report and no in-process consumer should depend on them.
 

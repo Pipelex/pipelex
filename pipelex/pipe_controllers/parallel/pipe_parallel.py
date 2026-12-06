@@ -1,5 +1,5 @@
-import asyncio
 import builtins
+import functools
 from typing import TYPE_CHECKING, Any, Literal, get_origin
 
 from mthds.protocol.problem.registry import (
@@ -8,7 +8,7 @@ from mthds.protocol.problem.registry import (
     MethodOptionalUnhandledSite,
     MethodOutputMultiplicityMismatchExpected,
 )
-from pydantic import ValidationError, field_validator
+from pydantic import PrivateAttr, ValidationError, field_validator
 from typing_extensions import override
 
 from pipelex import log
@@ -43,6 +43,7 @@ from pipelex.pipe_controllers.absence_taint import (
     optional_input_taints,
     scan_taint_triggers,
 )
+from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, is_independent_of_walk
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.sub_pipe import SubPipe
 from pipelex.pipe_machinery.memory_writes import MemoryWrite, SlotTaint
@@ -51,10 +52,11 @@ from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_
 from pipelex.system.invocation_path import branch_segment
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.validation_error_types import PipeValidationErrorType
 
 if TYPE_CHECKING:
-    from collections.abc import Coroutine
+    from collections.abc import Awaitable, Callable
 
     from pipelex.core.stuffs.stuff import Stuff
     from pipelex.libraries.library_crate import LibraryCrate
@@ -65,6 +67,19 @@ class PipeParallel(PipeController):
 
     parallel_sub_pipes: list[SubPipe]
     add_each_output: bool
+    # What the parallel derived by walking its branches, kept for the state of the libraries it was derived in
+    # (`ControllerWalkMemo`). An empty memo until the parallel derives something, never `None`: pydantic compares private
+    # attributes, and every memo equals every other, so what the parallel derived never changes what it equals.
+    _walk_memo: ControllerWalkMemo = PrivateAttr(default_factory=ControllerWalkMemo)
+
+    def _current_walk_memo(self) -> ControllerWalkMemo:
+        """The memo of what this parallel derived from the current pipe and concept libraries, a fresh one once either changed."""
+        library_state = current_library_state()
+        memo = self._walk_memo
+        if not memo.is_valid_for(owner=self, library_state=library_state):
+            memo = ControllerWalkMemo(owner=self, library_state=library_state)
+            self._walk_memo = memo
+        return memo
 
     @field_validator("parallel_sub_pipes", mode="before")
     @classmethod
@@ -99,6 +114,10 @@ class PipeParallel(PipeController):
             visited_pipes = set()
         if self.visit_key in visited_pipes:
             return {}
+        memo = self._current_walk_memo()
+        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
+        if is_kept and memo.memory_writes is not None:
+            return dict(memo.memory_writes)
         branch_taints = self.analyze_branch_taint(visited_pipes=visited_pipes | {self.visit_key}).branch_taints
         branch_writes: dict[str, MemoryWrite] = {}
         for branch in self.parallel_sub_pipes:
@@ -109,7 +128,9 @@ class PipeParallel(PipeController):
                 stuff_spec=branch.result_spec(step_pipe=branch_pipe) if branch_pipe is not None else None,
                 absence=branch_taints.get(branch.output_name),
             )
-        return branch_writes
+        if is_kept:
+            memo.memory_writes = branch_writes
+        return dict(branch_writes)
 
     @override
     def needed_inputs(self, *, visited_pipes: set[str] | None = None) -> InputStuffSpecs:
@@ -119,6 +140,13 @@ class PipeParallel(PipeController):
         # If we've already visited this pipe, stop recursion
         if self.visit_key in visited_pipes:
             return InputStuffSpecsFactory.make_empty()
+
+        # Built once per state of the current libraries, so a branch pipe that several controllers reach is walked once
+        # rather than once per path leading to it.
+        memo = self._current_walk_memo()
+        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
+        if is_kept and memo.needed_inputs is not None:
+            return copy_of_needed_inputs(needed_inputs=memo.needed_inputs)
 
         # Add this pipe to visited set for recursive calls
         visited_pipes_with_current = visited_pipes | {self.visit_key}
@@ -154,6 +182,8 @@ class PipeParallel(PipeController):
                     needed_inputs.add_stuff_spec(
                         variable_name=input_name, concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity, presence=stuff_spec.presence
                     )
+        if is_kept:
+            memo.needed_inputs = copy_of_needed_inputs(needed_inputs=needed_inputs)
         return needed_inputs
 
     @override
@@ -488,22 +518,26 @@ class PipeParallel(PipeController):
         }
         self._register_execution_data(job_metadata=job_metadata, execution_data=execution_data_dict)
 
-        tasks: list[Coroutine[Any, Any, PipeOutput]] = []
+        async def _run_branch(*, branch_index: int) -> PipeOutput:
+            sub_pipe = self.parallel_sub_pipes[branch_index]
+            return await sub_pipe.run_pipe(
+                calling_pipe_code=self.code,
+                job_metadata=job_metadata.for_child_at(segment=branch_segment(branch_number=branch_index + 1)),
+                working_memory=working_memory.make_deep_copy(),
+                sub_pipe_run_params=pipe_run_params.make_deep_copy(),
+                library_crate=library_crate,
+            )
 
         # Each branch's pipe is named by its invocation path, whose `branch_<n>` segment numbers the branches from 1 in
         # the order they are declared; a branch that batches runs as the PipeBatch made for it, at that segment.
-        for branch_index, sub_pipe in enumerate(self.parallel_sub_pipes):
-            tasks.append(
-                sub_pipe.run_pipe(
-                    calling_pipe_code=self.code,
-                    job_metadata=job_metadata.for_child_at(segment=branch_segment(branch_number=branch_index + 1)),
-                    working_memory=working_memory.make_deep_copy(),
-                    sub_pipe_run_params=pipe_run_params.make_deep_copy(),
-                    library_crate=library_crate,
-                ),
-            )
+        branch_factories: list[Callable[[], Awaitable[PipeOutput]]] = [
+            functools.partial(_run_branch, branch_index=branch_index) for branch_index in range(len(self.parallel_sub_pipes))
+        ]
 
-        pipe_outputs = await asyncio.gather(*tasks)
+        # Every branch starts at once. When one fails, its siblings still running are awaited to their end before the
+        # failure of the lowest branch is raised, as a PipeBatch does with its items: no branch is left at work past this
+        # pipe, so none outlives the run that started it, whose teardown follows the failure.
+        pipe_outputs = await gather_bounded(branch_factories, max_concurrency=None)
 
         structure_class = get_concept_library().get_structure_class(concept=self.output.concept)
         seen_output_names: set[str] = set()

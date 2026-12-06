@@ -1,3 +1,4 @@
+import asyncio
 import traceback
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
@@ -22,19 +23,22 @@ from pipelex.core.pipes.exceptions import PipeValidationError
 from pipelex.core.pipes.inputs.exceptions import OptionalValueAbsentError, PipeRunInputsError
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs, NamedStuffSpec
 from pipelex.core.pipes.pipe_output import PipeOutput
+from pipelex.core.pipes.run_input_threads import run_input_work
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.pipes.variable_multiplicity import PresenceMarker
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.repeated_values import ensure_repeats_within_limits
 from pipelex.core.stuffs.stored_value_content import StoredValueContent
 from pipelex.core.stuffs.stuff import Stuff
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.graph.graph_tracer_manager import GraphTracerManager, IOSpec, NodeKind
 from pipelex.graph.node_problem import make_node_problem
 from pipelex.graph.stuff_io_spec import make_stuff_io_spec
-from pipelex.language.contract_facts import PatternSearchBudget
+from pipelex.language.contract_facts import PATTERN_INPUT_SEARCH_BUDGET_SECONDS, PatternSearchBudget, charging_pattern_searches_to
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.pipe_machinery.memory_writes import MemoryWrite
 from pipelex.pipe_machinery.pipe_blueprint import PipeCategory, PipeType, valid_pipe_type_tags
+from pipelex.pipe_run.pipe_run_budget import scoped_pipe_run_budget, spend_pipe_run
 from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_to_apply
 from pipelex.pipe_signature.exceptions import PipeSignatureNotExecutableError
 from pipelex.pipeline.pipeline_factory import PipelineFactory
@@ -721,13 +725,25 @@ class PipeAbstract(ABC, BaseModel):
         if not roots:
             return
         await self._load_stored_input_values(roots=roots, job_metadata=job_metadata, pipe_run_params=pipe_run_params)
+        # Off the event loop, with the pattern searches of every slot charged to one budget for the run's inputs, so
+        # neither more values nor more slots let the check take longer than it.
+        with charging_pattern_searches_to(budget=self._run_input_pattern_search_budget()):
+            await run_input_work(self._check_input_contracts, roots=roots, constrained_specs=constrained_specs, run_mode=pipe_run_params.run_mode)
+
+    def _check_input_contracts(self, *, roots: dict[str, Any], constrained_specs: dict[str, StuffSpec], run_mode: PipeRunMode) -> None:
+        """Refuse the first input value that breaks its slot's contract facts or options, as `input.invalid`.
+
+        Blocking work, run in the run-input pool by `ensure_inputs_honour_their_contracts`, whose context carries the budget
+        of the run's inputs.
+        """
         for variable_name, root_content in roots.items():
             stuff_spec = constrained_specs[variable_name]
             contents: list[Any] = (
                 list(cast("ListContent[StuffContent]", root_content).items) if isinstance(root_content, ListContent) else [root_content]
             )
             # The values of one input share one search budget, so a long list of values that each fall just under the
-            # per-value limit cannot spend it once per item; the first value checked past it is refused.
+            # per-value limit cannot spend it once per item; the first value checked past it is refused. The run's
+            # budget, opened around this check, bounds the slots together.
             pattern_budget = PatternSearchBudget.for_input()
             for content in contents:
                 message: str | None
@@ -743,13 +759,23 @@ class PipeAbstract(ABC, BaseModel):
                 raise (
                     PipeRunInputsError(
                         message=msg,
-                        run_mode=pipe_run_params.run_mode,
+                        run_mode=run_mode,
                         pipe_code=self.code,
                         variable_name=variable_name,
                     )
                     .with_error_code(CoreCode.INPUT_INVALID)
                     .with_params(input=variable_name, field=carried_field_name(value=content))
                 )
+
+    def _run_input_pattern_search_budget(self) -> PatternSearchBudget:
+        """The budget the pattern searches of every slot share at the input gate, the run's inputs' budget.
+
+        Implemented once, by `pipelex.pipe_machinery.pipe_reading_stored_inputs.PipeReadingStoredInputs`, which reads the
+        deployment's `max_run_input_pattern_search_seconds`: the configuration cannot be imported here, for the cycle
+        `_load_stored_input_values` describes. This body gives the slots together what one input may take,
+        `PATTERN_INPUT_SEARCH_BUDGET_SECONDS`, so a pipe class that does not derive from that base is bounded more tightly.
+        """
+        return PatternSearchBudget(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="one run's inputs")
 
     async def _load_stored_input_values(self, *, roots: dict[str, Any], job_metadata: JobMetadata, pipe_run_params: PipeRunParams) -> None:
         """Load the stored values under the given input contents through the content generator's leaf, for the input gate.
@@ -867,6 +893,10 @@ class PipeAbstract(ABC, BaseModel):
         # escapes the interpreter — is still attributed to the person the run is for.
         # Every pipe, at every depth, opens the scope from its own job metadata: a
         # Temporal activity runs a sub-pipe with no outer scope to inherit.
+        #
+        # Every pipe run first hands the event loop back once, so a run of many pipes that never wait on anything, such as
+        # a tree of controllers over templates, lets the other requests the loop serves through between two of its pipes.
+        await asyncio.sleep(0)
         pipe_run_params.push_pipe_to_stack(pipe_code=self.code)
         try:
             with (
@@ -878,7 +908,11 @@ class PipeAbstract(ABC, BaseModel):
                 # unless a validation or the run's own router already did with the tally its setup opened, and every
                 # pipe below it, a batch's concurrent branches included, adds to it. A worker's activity opens its own.
                 scoped_dry_run_mock_budget(),
+                # One budget of pipe runs for this process's share of the run: the outermost pipe run opens it, every pipe
+                # below it, a batch's or a parallel's concurrent branches included, adds itself to it before it starts.
+                scoped_pipe_run_budget() as pipe_run_tally,
             ):
+                spend_pipe_run(tally=pipe_run_tally, pipe_code=self.code, budget=pipe_run_params.max_pipe_runs)
                 return await self._run_pipe_traced(
                     job_metadata=job_metadata,
                     working_memory=working_memory,
@@ -998,6 +1032,12 @@ class PipeAbstract(ABC, BaseModel):
                 await self.validate_after_run(
                     job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
                 )
+                # A pipe's output may hold one part in several places, such as two fields composed from one input: written out,
+                # as a step of the run's graph, a prompt or the run's results, it is repeated wherever it is reached. Refused
+                # here, before anything writes it, once that would pass this runtime's limits.
+                produced = pipe_output.working_memory.get_optional_main_stuff()
+                if produced is not None:
+                    ensure_repeats_within_limits(value=produced.content, slot=f"the output of the pipe '{self.code}'")
         except Exception as exc:
             # Broad catch is intentional: graph tracing must record EVERY failure mode,
             # including unexpected ones — an untraced failure is an observability hole.

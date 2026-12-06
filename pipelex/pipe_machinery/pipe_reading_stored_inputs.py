@@ -6,13 +6,18 @@ stored ones first through `_load_stored_input_values`. Loading reaches `pipelex.
 `pipe_abstract`, a cycle pyright reports even for a deferred import. This module sits above both, and `PipeOperator`,
 `PipeController` and `PipeSignature` derive from it, so they share one implementation; a pipe class deriving from
 `PipeAbstract` directly keeps the base's body, which loads nothing, and the gate refuses a stored value it cannot read.
+
+The gate's pattern searches share the run's inputs' budget, which the deployment's configuration sets and `pipe_abstract`
+cannot read for the same cycle: it is read here too (`_run_input_pattern_search_budget`).
 """
 
 from typing import Any
 
 from typing_extensions import override
 
+from pipelex.core.pipes.pattern_search_budgets import run_input_pattern_search_budget
 from pipelex.kernel.stored_value_ops import load_stored_values_through_leaf
+from pipelex.language.contract_facts import PatternSearchBudget
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.system.job_metadata import JobMetadata
@@ -26,3 +31,7 @@ class PipeReadingStoredInputs(PipeAbstract):
         await load_stored_values_through_leaf(
             roots=roots, read_paths=None, job_metadata=job_metadata, cogt_run_params=pipe_run_params.cogt_run_params
         )
+
+    @override
+    def _run_input_pattern_search_budget(self) -> PatternSearchBudget:
+        return run_input_pattern_search_budget()

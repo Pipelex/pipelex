@@ -10,6 +10,7 @@ from pipelex.config import get_config
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.pipes.declared_item_count import spend_dry_run_mock_items
+from pipelex.core.pipes.dry_run_mock_threads import run_dry_run_mock_build
 from pipelex.core.pipes.exceptions import PipeValidationError
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.inputs.input_stuff_specs_factory import InputStuffSpecsFactory
@@ -394,7 +395,7 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
                 # With real inputs (e.g., pipelex validate), unresolvable paths are real bugs.
                 if not get_config().interpreter.pipeline_execution.is_mock_inputs:
                     raise
-                return self._make_mock_construct_output(
+                return await self._make_mock_construct_output(
                     job_metadata=job_metadata,
                     working_memory=working_memory,
                     output_name=output_name,
@@ -407,7 +408,7 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
                 output_name=output_name,
             )
 
-    def _make_mock_construct_output(
+    async def _make_mock_construct_output(
         self,
         *,
         job_metadata: JobMetadata,
@@ -420,8 +421,9 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
             base_class=StuffContent,
         )
         # Its one item of the budget was spent when the dry run began (`_dry_run_operator_pipe`).
+        # Built off the event loop, in the dry-run mock pool, like every mock build (`dry_run_mock_threads`).
         factory = DryRunFactory.make_dry_run_factory(output_class)
-        the_content = factory.build()
+        the_content = await run_dry_run_mock_build(factory.build)
         output_stuff = StuffFactory.make_stuff(concept=self.output.concept, content=the_content, name=output_name)
         working_memory.set_new_main_stuff(stuff=output_stuff, name=output_name)
         return PipeComposeOutput(

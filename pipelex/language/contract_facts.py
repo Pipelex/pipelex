@@ -22,15 +22,20 @@ guards many catastrophic shapes itself, and stops a search that passes `PATTERN_
 judgments below read as a value they could not check.
 """
 
+import importlib
 import ipaddress
 import math
 import re
-from collections.abc import Mapping, Sequence
+import sys
+import threading
+from collections import OrderedDict
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, time
 from enum import StrEnum
-from functools import lru_cache
 from time import monotonic
-from typing import Any, NamedTuple, cast
+from typing import Any, Generic, NamedTuple, TypeVar, cast
 from uuid import UUID
 
 import regex
@@ -374,26 +379,97 @@ PATTERN_INPUT_SEARCH_BUDGET_SECONDS = 1.0
 once per item. A value searched once the budget is spent counts as not checked, and is refused.
 """
 
+_DECIDED_SEARCHES_KEPT = 10_000
+"""How many decided searches one budget keeps, so the same text searched again for the same pattern is answered at once."""
+
 
 class PatternSearchBudget:
-    """One time budget that the pattern searches of several values share, such as the items of one input (spec: the input
-    gate, `PipeAbstract.ensure_inputs_honour_their_contracts`).
+    """The time the pattern searches of several values may take together, such as the values of one input, the inputs of
+    one run or the examples and defaults of one method load.
+
+    A budget counts the time its searches take, never the time between them, so the work a load or a run does between two
+    searches, such as reading a stored value, spends none of it. Each search is still stopped at
+    `PATTERN_SEARCH_TIMEOUT_SECONDS` and at what is left of every budget it is charged to, and a value searched once one
+    of them is spent counts as not checked. A budget also keeps the outcome of the searches it decided, up to
+    `_DECIDED_SEARCHES_KEPT` of them, so a text searched again for the same pattern, such as an example a load judges both
+    when it parses a structure and when it builds its concept, or a value repeated in a list, costs nothing more.
+
+    Its charges are atomic across threads, since a load's or a run's worker threads may search under the same budget.
+
+    Attributes:
+        seconds: The time the searches may take together.
+        holder: What shares the budget, as a refusal names it, such as "the values of one input".
     """
 
-    def __init__(self, *, seconds: float) -> None:
-        self._deadline = monotonic() + seconds
+    def __init__(self, *, seconds: float, holder: str) -> None:
+        self.seconds = seconds
+        self.holder = holder
+        self._spent = 0.0
+        self._decided: dict[tuple[str, str], bool] = {}
+        self._lock = threading.Lock()
 
     @classmethod
     def for_input(cls) -> "PatternSearchBudget":
         """The budget the values of one input share, `PATTERN_INPUT_SEARCH_BUDGET_SECONDS`."""
-        return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS)
+        return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one input")
 
-    def search_timeout(self) -> float | None:
-        """How long the next search may take, never past `PATTERN_SEARCH_TIMEOUT_SECONDS`, or `None` once the budget is spent."""
-        remaining = self._deadline - monotonic()
-        if remaining <= 0:
-            return None
-        return min(remaining, PATTERN_SEARCH_TIMEOUT_SECONDS)
+    @property
+    def remaining(self) -> float:
+        """The search time left, at most 0 once the budget is spent."""
+        with self._lock:
+            return self.seconds - self._spent
+
+    @property
+    def is_spent(self) -> bool:
+        """Whether no search time is left."""
+        return self.remaining <= 0
+
+    def charge(self, *, seconds: float) -> None:
+        """Count `seconds` of searching against the budget."""
+        with self._lock:
+            self._spent += seconds
+
+    def decided(self, *, pattern: str, text: str) -> bool | None:
+        """Whether a search of `text` for `pattern` this budget already decided matched, or `None` when it decided none."""
+        with self._lock:
+            return self._decided.get((pattern, text))
+
+    def remember(self, *, pattern: str, text: str, matches: bool) -> None:
+        """Keep a decided search, while the budget keeps fewer than `_DECIDED_SEARCHES_KEPT`."""
+        with self._lock:
+            if len(self._decided) < _DECIDED_SEARCHES_KEPT:
+                self._decided[pattern, text] = matches
+
+
+_scoped_pattern_search_budgets: ContextVar[tuple[PatternSearchBudget, ...]] = ContextVar("scoped_pattern_search_budgets", default=())
+
+
+@contextmanager
+def charging_pattern_searches_to(*, budget: PatternSearchBudget) -> Generator[PatternSearchBudget, None, None]:
+    """Charge every pattern search made inside the block to `budget`, besides the budgets of the blocks around it.
+
+    A search made inside is stopped at what is left of each budget it is charged to, so a block opened inside another
+    never lets its searches take more than the outer block has left. The budgets live in the context: a worker thread
+    started with a copy of the block's context, such as a method load's, charges the same budget.
+    """
+    token = _scoped_pattern_search_budgets.set((*_scoped_pattern_search_budgets.get(), budget))
+    try:
+        yield budget
+    finally:
+        _scoped_pattern_search_budgets.reset(token)
+
+
+def _budgets_in_effect(*, budget: PatternSearchBudget | None) -> tuple[PatternSearchBudget, ...]:
+    scoped = _scoped_pattern_search_budgets.get()
+    return (*scoped, budget) if budget is not None else scoped
+
+
+def spent_pattern_search_budget(*, budget: PatternSearchBudget | None = None) -> PatternSearchBudget | None:
+    """The first spent budget a search would be charged to, `budget` and those of the blocks around it, or `None`."""
+    for candidate in _budgets_in_effect(budget=budget):
+        if candidate.is_spent:
+            return candidate
+    return None
 
 
 _SHOWN_TEXT_MAX_CHARACTERS = 60
@@ -421,7 +497,17 @@ also keeps a pattern within the counts RE2-based validators accept.
 """
 
 _QUANTIFIER_COUNT = re.compile(r"\{(\d+)(?:,\d*)?\}")
+_VERBOSE_QUANTIFIER_COUNT = re.compile(r"(\d+)(?:,\d*)?")
+# The braces of a counted repetition in verbose mode, read no further than the first character a count cannot hold, so a
+# `#` (which makes the braces literal) or any other character ends the reading where it stands.
+_VERBOSE_QUANTIFIER_BRACES = re.compile(r"\{([\s\d,]*)\}")
+_WHITESPACE = re.compile(r"\s+")
 _MAX_COUNT_DIGITS = 7
+
+# A group's inline flags: those it turns on, those it turns off, and whether they hold for its contents (`:`) or for the
+# rest of the pattern (`)`), as in `(?x)`, `(?i-x:…)`.
+_INLINE_FLAGS = re.compile(r"\(\?([a-zA-Z]*)(?:-([a-zA-Z]*))?([:)])")
+_VERBOSE_FLAG = "x"
 
 
 def _class_end(*, pattern: str, start: int) -> int:
@@ -451,63 +537,230 @@ def _group_body_start(*, pattern: str, start: int) -> int:
     return index
 
 
+def _count_at(*, pattern: str, start: int, is_verbose: bool) -> tuple[str, int] | None:
+    """The digits of the lower count of the counted repetition whose `{` is at `start`, and the index just past its `}`,
+    or `None` when the braces hold no count.
+
+    In verbose mode the `regex` engine ignores whitespace inside the braces, so `{ 1 000 }` counts a thousand there, while a
+    comment inside them makes the braces literal.
+    """
+    if not is_verbose:
+        count_match = _QUANTIFIER_COUNT.match(pattern, start)
+        return None if count_match is None else (count_match.group(1), count_match.end())
+    braces_match = _VERBOSE_QUANTIFIER_BRACES.match(pattern, start)
+    if braces_match is None:
+        return None
+    count_match = _VERBOSE_QUANTIFIER_COUNT.fullmatch(_WHITESPACE.sub("", braces_match.group(1)))
+    return None if count_match is None else (count_match.group(1), braces_match.end())
+
+
+def _verbose_inside_group(*, pattern: str, start: int, is_verbose: bool) -> tuple[bool, bool]:
+    """Whether verbose mode holds inside the group opening at `start`, and whether the group sets it for the whole pattern.
+
+    A group of flags alone, `(?x)`, sets verbose mode for the whole pattern, Python reading such a group only at the
+    pattern's start; a scoped group, `(?x:…)` or `(?-x:…)`, turns it on or off for its contents; any other group keeps
+    the mode around it.
+    """
+    flags_match = _INLINE_FLAGS.match(pattern, start)
+    if flags_match is None:
+        return is_verbose, False
+    turned_on, turned_off, ending = flags_match.group(1), flags_match.group(2) or "", flags_match.group(3)
+    if ending == ")":
+        is_set_for_the_pattern = _VERBOSE_FLAG in turned_on
+        return is_verbose or is_set_for_the_pattern, is_set_for_the_pattern
+    return (is_verbose or _VERBOSE_FLAG in turned_on) and _VERBOSE_FLAG not in turned_off, False
+
+
+def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_character_weight: int) -> int:
+    """The size a pattern holds once each counted repetition is written out at its lower count, or `limit + 1` as soon as it
+    passes `limit`.
+
+    One character or one escape weighs `position_weight`, and one character class that plus `class_character_weight` for each
+    character it is written with; a group weighs its contents; a count `{n}`, `{n,}` or `{n,m}` repeats the position or
+    group before it `n` times. Read lexically, of a pattern that compiles, with a special group's prefix, such as `?:`,
+    skipped, and read as the `regex` engine reads it in verbose mode (the `x` flag), where whitespace and `#` comments are
+    no part of the pattern and a count may hold whitespace. The few shapes a lexical reading takes for more, such as a
+    backreference's digits, only ever overestimate.
+    """
+    over_limit = limit + 1
+    group_totals: list[int] = [0]
+    group_verbose_modes: list[bool] = [False]
+    last_atom = 0
+    index = 0
+    while index < len(pattern):
+        character = pattern[index]
+        is_verbose = group_verbose_modes[-1]
+        count = _count_at(pattern=pattern, start=index, is_verbose=is_verbose) if character == "{" and last_atom else None
+        if count is not None:
+            digits, index = count
+            if len(digits) > _MAX_COUNT_DIGITS:
+                return over_limit
+            group_totals[-1] += last_atom * max(int(digits) - 1, 0)
+            last_atom = 0
+        elif character == "(":
+            is_verbose_inside, is_set_for_the_pattern = _verbose_inside_group(pattern=pattern, start=index, is_verbose=is_verbose)
+            if is_set_for_the_pattern:
+                group_verbose_modes = [True] * len(group_verbose_modes)
+            group_totals.append(0)
+            group_verbose_modes.append(is_verbose_inside)
+            last_atom = 0
+            index = _group_body_start(pattern=pattern, start=index)
+            continue
+        elif character == ")" and len(group_totals) > 1:
+            last_atom = group_totals.pop()
+            group_verbose_modes.pop()
+            group_totals[-1] += last_atom
+            index += 1
+        elif is_verbose and character.isspace():
+            # Whitespace is no part of a verbose pattern: a count after it repeats the atom before it.
+            index += 1
+            continue
+        elif is_verbose and character == "#":
+            # A comment runs to the end of its line.
+            line_end = pattern.find("\n", index)
+            index = len(pattern) if line_end < 0 else line_end + 1
+            continue
+        else:
+            atom = position_weight
+            if character == "\\":
+                index += 2
+            elif character == "[":
+                class_end = _class_end(pattern=pattern, start=index)
+                atom += class_character_weight * (class_end - index)
+                index = class_end
+            else:
+                index += 1
+            last_atom = atom
+            group_totals[-1] += atom
+        if group_totals[-1] > limit:
+            return over_limit
+    return min(sum(group_totals), over_limit)
+
+
 def pattern_expanded_positions(*, pattern: str) -> int:
     """The positions a pattern holds once each counted repetition is written out at its lower count, or one past
     `MAX_PATTERN_EXPANDED_POSITIONS` as soon as it passes it.
 
     A position is one character, one escape or one character class; a group holds the positions of its contents; a count
     `{n}`, `{n,}` or `{n,m}` repeats the position or group before it `n` times. Read lexically, of a pattern that compiles,
-    with a special group's prefix, such as `?:`, skipped; the few shapes a lexical reading takes for more positions, such as
-    a backreference's digits, only ever overestimate.
+    with a special group's prefix, such as `?:`, skipped, and in verbose mode (the `x` flag) as the `regex` engine reads
+    it: whitespace and comments hold no position, and whitespace inside a count's braces is ignored, so `(?x)(ab){ 100}`
+    holds two hundred. The few shapes a lexical reading takes for more positions, such as a backreference's digits, only
+    ever overestimate.
     """
-    over_limit = MAX_PATTERN_EXPANDED_POSITIONS + 1
-    group_totals: list[int] = [0]
-    last_atom = 0
-    index = 0
-    while index < len(pattern):
-        character = pattern[index]
-        count_match = _QUANTIFIER_COUNT.match(pattern, index) if character == "{" and last_atom else None
-        if count_match is not None:
-            digits = count_match.group(1)
-            if len(digits) > _MAX_COUNT_DIGITS:
-                return over_limit
-            group_totals[-1] += last_atom * max(int(digits) - 1, 0)
-            last_atom = 0
-            index = count_match.end()
-        elif character == "(":
-            group_totals.append(0)
-            last_atom = 0
-            index = _group_body_start(pattern=pattern, start=index)
-            continue
-        elif character == ")" and len(group_totals) > 1:
-            last_atom = group_totals.pop()
-            group_totals[-1] += last_atom
-            index += 1
-        else:
-            if character == "\\":
-                index += 2
-            elif character == "[":
-                index = _class_end(pattern=pattern, start=index)
-            else:
-                index += 1
-            last_atom = 1
-            group_totals[-1] += 1
-        if group_totals[-1] > MAX_PATTERN_EXPANDED_POSITIONS:
-            return over_limit
-    return min(sum(group_totals), over_limit)
+    return _expanded_size(pattern=pattern, limit=MAX_PATTERN_EXPANDED_POSITIONS, position_weight=1, class_character_weight=0)
 
 
-@lru_cache(maxsize=1024)
-def pattern_compile_error(*, pattern: str) -> str | None:
-    """Why a `pattern` does not compile, or `None` when it does.
+# ---- Compile caches -----------------------------------------------------------------------------------------------------
+#
+# A pattern is compiled once to judge it and once more to search values with it, and both are kept for the next method
+# that states the same pattern. Each cache is bounded by the size of what it keeps, not only by how many entries: a
+# compiled pattern holds memory in proportion to its length and to its counted repetitions, so a cache bounded by its
+# entries alone would keep as much as its largest patterns hold for the life of the process. Neither compile goes through
+# the engines' own caches (`re`'s and `regex`'s), which are bounded by entries alone.
 
-    The pattern is compiled with Python's `re`, which reads the interoperable subset of ECMA-262 the standard has authors
-    keep to alike, then with the `regex` engine that searches it (`search_pattern`), and a pattern either refuses is
-    refused. A pattern whose counted repetitions write out past `MAX_PATTERN_EXPANDED_POSITIONS` is refused before the
-    `regex` engine compiles it.
+_ESTIMATED_BYTES_PER_POSITION = 256
+"""What one position of a pattern, written out, holds once the `regex` engine compiled it, rounded up: between about 30
+bytes for a plain character and 240 for a short character class repeated."""
+
+_ESTIMATED_BYTES_PER_CLASS_CHARACTER = 8
+"""What each character a character class is written with adds to the class's position, rounded up from about four."""
+
+_COMPILED_PATTERN_CACHE_ENTRIES = 1024
+_COMPILED_PATTERN_CACHE_BYTES = 64 * 1024 * 1024
+"""The most the compiled patterns kept for searches hold together, each charged `_estimated_compiled_bytes` and the size
+of its source text, which the cache keeps as its key."""
+
+_COMPILE_VERDICT_CACHE_ENTRIES = 1024
+_COMPILE_VERDICT_CACHE_CHARACTERS = 1024 * 1024
+"""The most characters the patterns whose compile verdicts are kept hold together."""
+
+_STANDARD_LIBRARY_COMPILER: Any = importlib.import_module("re._compiler")
+"""The compiler `re.compile` calls, called directly so a pattern judged here never enters the `re` module's cache."""
+
+
+class _CacheMiss:
+    """What a `_SizedCache` lookup returns for a key it does not hold, which a cached `None` cannot be confused with."""
+
+
+_CACHE_MISS = _CacheMiss()
+
+_CachedValue = TypeVar("_CachedValue")
+
+
+class _SizedCache(Generic[_CachedValue]):
+    """A least-recently-used cache bounded by the number of its entries and by their total size, each entry's size stated
+    when it is stored. An entry larger than the whole bound is not kept. Safe to share between threads, as the method-load
+    pool's threads share these caches.
     """
+
+    def __init__(self, *, max_entries: int, max_size: int) -> None:
+        self._entries: OrderedDict[str, tuple[_CachedValue, int]] = OrderedDict()
+        self._max_entries = max_entries
+        self._max_size = max_size
+        self._size = 0
+        self._lock = threading.Lock()
+
+    def get(self, *, key: str) -> _CachedValue | _CacheMiss:
+        """The value kept for `key`, marked as the most recently used, or `_CACHE_MISS`."""
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None:
+                return _CACHE_MISS
+            self._entries.move_to_end(key)
+            return entry[0]
+
+    def put(self, *, key: str, value: _CachedValue, size: int) -> None:
+        """Keep `value` for `key`, dropping the least recently used entries until both bounds hold, unless it alone passes them."""
+        if size > self._max_size:
+            return
+        with self._lock:
+            previous = self._entries.pop(key, None)
+            if previous is not None:
+                self._size -= previous[1]
+            self._entries[key] = (value, size)
+            self._size += size
+            while len(self._entries) > self._max_entries or self._size > self._max_size:
+                _, (_, dropped_size) = self._entries.popitem(last=False)
+                self._size -= dropped_size
+
+    @property
+    def size(self) -> int:
+        """The total size of the entries kept."""
+        return self._size
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def clear(self) -> None:
+        """Drop every entry."""
+        with self._lock:
+            self._entries.clear()
+            self._size = 0
+
+
+_COMPILE_VERDICTS: _SizedCache[str | None] = _SizedCache(max_entries=_COMPILE_VERDICT_CACHE_ENTRIES, max_size=_COMPILE_VERDICT_CACHE_CHARACTERS)
+_COMPILED_PATTERNS: "_SizedCache[regex.Pattern[str]]" = _SizedCache(
+    max_entries=_COMPILED_PATTERN_CACHE_ENTRIES, max_size=_COMPILED_PATTERN_CACHE_BYTES
+)
+
+
+def _estimated_compiled_bytes(*, pattern: str) -> int:
+    """About how many bytes a compiling pattern holds once the `regex` engine compiled it, never less, past
+    `_COMPILED_PATTERN_CACHE_BYTES` read as just past it.
+    """
+    return _expanded_size(
+        pattern=pattern,
+        limit=_COMPILED_PATTERN_CACHE_BYTES,
+        position_weight=_ESTIMATED_BYTES_PER_POSITION,
+        class_character_weight=_ESTIMATED_BYTES_PER_CLASS_CHARACTER,
+    )
+
+
+def _compile_error(*, pattern: str) -> str | None:
+    """Why a pattern does not compile, judged without the caches (`pattern_compile_error`)."""
     try:
-        re.compile(pattern)
+        _STANDARD_LIBRARY_COMPILER.compile(pattern, 0)
     except re.error as exc:
         return str(exc)
     if pattern_expanded_positions(pattern=pattern) > MAX_PATTERN_EXPANDED_POSITIONS:
@@ -516,31 +769,85 @@ def pattern_compile_error(*, pattern: str) -> str | None:
             "which no pattern a value is checked against needs: lower the counts"
         )
     try:
-        regex.compile(pattern)
+        regex.compile(pattern, cache_pattern=False)
     except regex.error as exc:
         return str(exc)
     return None
 
 
-@lru_cache(maxsize=1024)
+def pattern_compile_error(*, pattern: str) -> str | None:
+    """Why a `pattern` does not compile, or `None` when it does.
+
+    The pattern is compiled with Python's `re`, which reads the interoperable subset of ECMA-262 the standard has authors
+    keep to alike, then with the `regex` engine that searches it (`search_pattern`), and a pattern either refuses is
+    refused. A pattern whose counted repetitions write out past `MAX_PATTERN_EXPANDED_POSITIONS` is refused before the
+    `regex` engine compiles it. The verdict is kept for the next site stating the same pattern, within a bound on the
+    characters the kept patterns hold.
+    """
+    cached = _COMPILE_VERDICTS.get(key=pattern)
+    if not isinstance(cached, _CacheMiss):
+        return cached
+    verdict = _compile_error(pattern=pattern)
+    _COMPILE_VERDICTS.put(key=pattern, value=verdict, size=len(pattern))
+    return verdict
+
+
 def _compiled_pattern(*, pattern: str) -> "regex.Pattern[str]":
-    """A compiling pattern compiled once by the `regex` engine, however many values it is searched in."""
-    return regex.compile(pattern)
+    """A compiling pattern compiled by the `regex` engine, kept for the next search within a bound on the bytes the kept
+    patterns hold, so a pattern searched in many values is compiled once.
+    """
+    cached = _COMPILED_PATTERNS.get(key=pattern)
+    if not isinstance(cached, _CacheMiss):
+        return cached
+    compiled = regex.compile(pattern, cache_pattern=False)
+    _COMPILED_PATTERNS.put(key=pattern, value=compiled, size=_estimated_compiled_bytes(pattern=pattern) + sys.getsizeof(pattern))
+    return compiled
 
 
 def search_pattern(*, text: str, pattern: str, budget: PatternSearchBudget | None = None) -> bool | None:
     """Whether a text matches a compiling pattern anywhere, as JSON Schema's `pattern` does (an anchored pattern matches the
-    whole text), or `None` when the search passed `PATTERN_SEARCH_TIMEOUT_SECONDS`, or what is left of a shared `budget`,
-    and was stopped undecided, or the budget was already spent.
+    whole text), or `None` when the search was stopped undecided.
+
+    The search is charged to `budget` and to every budget of the blocks it runs in (`charging_pattern_searches_to`), and
+    stopped at `PATTERN_SEARCH_TIMEOUT_SECONDS` or at what is left of any of them, whichever comes first; it is not made
+    at all once one of them is spent. A search one of them already decided is answered without searching again.
     """
-    timeout = budget.search_timeout() if budget is not None else PATTERN_SEARCH_TIMEOUT_SECONDS
-    if timeout is None:
-        return None
+    budgets = _budgets_in_effect(budget=budget)
+    for charged in budgets:
+        decided = charged.decided(pattern=pattern, text=text)
+        if decided is not None:
+            return decided
+    timeout = PATTERN_SEARCH_TIMEOUT_SECONDS
+    for charged in budgets:
+        remaining = charged.remaining
+        if remaining <= 0:
+            return None
+        timeout = min(timeout, remaining)
+    compiled = _compiled_pattern(pattern=pattern)
+    started = monotonic()
+    matches: bool | None = None
     try:
-        # The stubs type `timeout` with a `_typeshed` alias newer than the one pyright bundles, which it reads as unknown.
-        return _compiled_pattern(pattern=pattern).search(text, timeout=timeout) is not None  # pyright: ignore[reportUnknownMemberType]
-    except TimeoutError:
-        return None
+        # The engine's timeout counts the whole process's processor time, so work in other threads can stop a search
+        # before its own time has passed. A search stopped early is made again for the time left, so a value is refused
+        # only once its search has had the time its limit gives, and a budget that capped the search is then spent.
+        time_left = timeout
+        while True:
+            try:
+                # The stubs type `timeout` with a `_typeshed` alias newer than the one pyright bundles, read as unknown.
+                matches = compiled.search(text, timeout=time_left) is not None  # pyright: ignore[reportUnknownMemberType]
+                break
+            except TimeoutError:
+                time_left = timeout - (monotonic() - started)
+                if time_left <= 0:
+                    break
+    finally:
+        elapsed = monotonic() - started
+        for charged in budgets:
+            charged.charge(seconds=elapsed)
+    if matches is not None:
+        for charged in budgets:
+            charged.remember(pattern=pattern, text=text, matches=matches)
+    return matches
 
 
 def pattern_search_overruns(*, value: Any, facts: Mapping[str, Any]) -> bool:
@@ -755,53 +1062,83 @@ def value_type_message(*, value: Any, site_type: FactSiteType) -> str | None:
     return f"{shown_value(value=value)} is not a value of a {str(site_type).replace('_', ' ')} site"
 
 
-def constraint_break_message(*, value: Any, facts: Mapping[str, Any], pattern_budget: PatternSearchBudget | None = None) -> str | None:
-    """The first constraint of a site a value of the site's type breaks, as a sentence, or `None` when it breaks none.
+class _ConstraintBreak(NamedTuple):
+    """The first constraint of a site a value breaks: its key, the sentence naming the break, and whether the value broke
+    its `pattern` only because the search was stopped undecided.
+    """
 
-    The value is quoted cut short (`shown_value`). A text whose search for the site's `pattern` passes the time limit, or
-    the `pattern_budget` it shares with other values, breaks it: a value the runtime could not check is refused, never let
-    through.
+    key: str
+    message: str
+    is_unchecked: bool = False
+
+
+def _constraint_break(*, value: Any, facts: Mapping[str, Any], pattern_budget: PatternSearchBudget | None) -> _ConstraintBreak | None:
+    """The first constraint of a site a value breaks, in the standard's order, or `None` when it breaks none.
+
+    Each check reads its own key alone, so the first break found is also the first constraint the value breaks on its
+    own, the one a refusal names. The `pattern` is searched once.
     """
     shown = shown_value(value=value)
     if is_plain_number(value=value):
         minimum = facts.get(ContractFactKey.MINIMUM)
         if minimum is not None and value < minimum:
-            return f"{shown} is below the minimum {minimum!r}"
+            return _ConstraintBreak(ContractFactKey.MINIMUM, f"{shown} is below the minimum {minimum!r}")
         maximum = facts.get(ContractFactKey.MAXIMUM)
         if maximum is not None and value > maximum:
-            return f"{shown} is above the maximum {maximum!r}"
+            return _ConstraintBreak(ContractFactKey.MAXIMUM, f"{shown} is above the maximum {maximum!r}")
         exclusive_minimum = facts.get(ContractFactKey.EXCLUSIVE_MINIMUM)
         if exclusive_minimum is not None and value <= exclusive_minimum:
-            return f"{shown} is not above the exclusive minimum {exclusive_minimum!r}"
+            return _ConstraintBreak(ContractFactKey.EXCLUSIVE_MINIMUM, f"{shown} is not above the exclusive minimum {exclusive_minimum!r}")
         exclusive_maximum = facts.get(ContractFactKey.EXCLUSIVE_MAXIMUM)
         if exclusive_maximum is not None and value >= exclusive_maximum:
-            return f"{shown} is not below the exclusive maximum {exclusive_maximum!r}"
+            return _ConstraintBreak(ContractFactKey.EXCLUSIVE_MAXIMUM, f"{shown} is not below the exclusive maximum {exclusive_maximum!r}")
     if isinstance(value, str):
         min_length = facts.get(ContractFactKey.MIN_LENGTH)
         if min_length is not None and len(value) < min_length:
-            return f"{shown} holds fewer than {min_length} characters"
+            return _ConstraintBreak(ContractFactKey.MIN_LENGTH, f"{shown} holds fewer than {min_length} characters")
         max_length = facts.get(ContractFactKey.MAX_LENGTH)
         if max_length is not None and len(value) > max_length:
-            return f"{shown} holds more than {max_length} characters"
+            return _ConstraintBreak(ContractFactKey.MAX_LENGTH, f"{shown} holds more than {max_length} characters")
         pattern = facts.get(ContractFactKey.PATTERN)
         if isinstance(pattern, str) and pattern_compile_error(pattern=pattern) is None:
             matches = search_pattern(text=value, pattern=pattern, budget=pattern_budget)
             if matches is None:
-                budget_words = f", or the {PATTERN_INPUT_SEARCH_BUDGET_SECONDS} s the values of one input share" if pattern_budget is not None else ""
-                return (
-                    f"{shown} could not be checked against the pattern {pattern!r}: the search passed its time limit of "
-                    f"{PATTERN_SEARCH_TIMEOUT_SECONDS} s{budget_words}, as a pattern that backtracks catastrophically does"
+                return _ConstraintBreak(
+                    ContractFactKey.PATTERN,
+                    f"{shown} could not be checked against the pattern {pattern!r}: {_unchecked_search_words(budget=pattern_budget)}",
+                    is_unchecked=True,
                 )
             if not matches:
-                return f"{shown} does not match the pattern {pattern!r}"
+                return _ConstraintBreak(ContractFactKey.PATTERN, f"{shown} does not match the pattern {pattern!r}")
         text_format = facts.get(ContractFactKey.FORMAT)
         if (
             isinstance(text_format, str)
             and text_format in set(ValueFormat)
             and not text_matches_format(text=value, text_format=ValueFormat(text_format))
         ):
-            return f"{shown} is not well-formed as {text_format}"
+            return _ConstraintBreak(ContractFactKey.FORMAT, f"{shown} is not well-formed as {text_format}")
     return None
+
+
+def _unchecked_search_words(*, budget: PatternSearchBudget | None) -> str:
+    """Why a search was stopped undecided: a budget it was charged to is spent, or the search passed the per-value limit."""
+    spent = spent_pattern_search_budget(budget=budget)
+    if spent is not None:
+        return (
+            f"the {spent.seconds:g} s of pattern searching {spent.holder} share were spent, as a pattern that backtracks catastrophically spends them"
+        )
+    return f"the search passed its time limit of {PATTERN_SEARCH_TIMEOUT_SECONDS} s, as a pattern that backtracks catastrophically does"
+
+
+def constraint_break_message(*, value: Any, facts: Mapping[str, Any], pattern_budget: PatternSearchBudget | None = None) -> str | None:
+    """The first constraint of a site a value of the site's type breaks, as a sentence, or `None` when it breaks none.
+
+    The value is quoted cut short (`shown_value`). A text whose search for the site's `pattern` passes the time limit, or
+    what is left of the `pattern_budget` it shares with other values or of a budget of the block it runs in
+    (`charging_pattern_searches_to`), breaks it: a value the runtime could not check is refused, never let through.
+    """
+    found = _constraint_break(value=value, facts=facts, pattern_budget=pattern_budget)
+    return found.message if found is not None else None
 
 
 def value_findings(*, facts: Mapping[str, Any], site_type: FactSiteType, default_value: Any = None) -> list[ContractFactFinding]:
@@ -809,53 +1146,66 @@ def value_findings(*, facts: Mapping[str, Any], site_type: FactSiteType, default
 
     Judged once the site's type is known: an example must be a value of the site's type that satisfies every constraint the
     site declares, and so must a default. (`examples` beside `choices` never reaches here: an enumeration field holds no value
-    class, and a slot's options refuse it as `inapplicable`.)
+    class, and a slot's options refuse it as `inapplicable`.) Each value is searched once for the site's `pattern`, charged
+    to the budgets of the block the judgment runs in, such as the one a method load shares (`charging_pattern_searches_to`).
     """
     findings: list[ContractFactFinding] = []
     examples = facts.get(ContractFactKey.EXAMPLES)
     if isinstance(examples, list):
         for example in cast("list[Any]", examples):
-            if pattern_search_overruns(value=example, facts=facts):
-                findings.append(_overrunning_pattern_finding(value_name="an example"))
-                break
-            example_message = value_type_message(value=example, site_type=site_type) or constraint_break_message(value=example, facts=facts)
-            if example_message is not None:
+            type_message = value_type_message(value=example, site_type=site_type)
+            if type_message is not None:
                 findings.append(
-                    ContractFactFinding(ContractFactKey.EXAMPLES, ContractFactReason.VALUE_BREAKS_CONTRACT, f"the example {example_message}")
+                    ContractFactFinding(ContractFactKey.EXAMPLES, ContractFactReason.VALUE_BREAKS_CONTRACT, f"the example {type_message}")
                 )
                 break
-    if default_value is not None and pattern_search_overruns(value=default_value, facts=facts):
-        findings.append(_overrunning_pattern_finding(value_name="the default_value"))
-    elif default_value is not None:
-        default_message = constraint_break_message(value=default_value, facts=facts)
-        if default_message is not None:
-            broken_key = broken_constraint_key(value=default_value, facts=facts)
-            findings.append(ContractFactFinding(broken_key, ContractFactReason.VALUE_BREAKS_CONTRACT, f"the default_value {default_message}"))
+            found = _constraint_break(value=example, facts=facts, pattern_budget=None)
+            if found is None:
+                continue
+            if found.is_unchecked:
+                findings.append(_overrunning_pattern_finding(value_name="an example"))
+            else:
+                findings.append(
+                    ContractFactFinding(ContractFactKey.EXAMPLES, ContractFactReason.VALUE_BREAKS_CONTRACT, f"the example {found.message}")
+                )
+            break
+    if default_value is not None:
+        found = _constraint_break(value=default_value, facts=facts, pattern_budget=None)
+        if found is not None and found.is_unchecked:
+            findings.append(_overrunning_pattern_finding(value_name="the default_value"))
+        elif found is not None:
+            findings.append(ContractFactFinding(found.key, ContractFactReason.VALUE_BREAKS_CONTRACT, f"the default_value {found.message}"))
     return findings
 
 
 def _overrunning_pattern_finding(*, value_name: str) -> ContractFactFinding:
-    """The refusal of a `pattern` whose search in the site's own example or default passes the time limit: the pattern
-    backtracks catastrophically, and it would hold every run whose input it checks.
+    """The refusal of a `pattern` that could not be searched in the site's own example or default: it backtracks
+    catastrophically, and it would hold every run whose input it checks, or the searches of the block it was judged in,
+    such as a method load's, were spent on it.
     """
-    return ContractFactFinding(
-        ContractFactKey.PATTERN,
-        ContractFactReason.MALFORMED,
-        f"'pattern' could not be searched in {value_name} within {PATTERN_SEARCH_TIMEOUT_SECONDS} s: it backtracks catastrophically "
-        "(a quantified group whose branches overlap, such as '(a|aa)+'); rewrite it so each character can match one way",
-    )
+    spent = spent_pattern_search_budget()
+    if spent is not None:
+        reason = (
+            f"'pattern' could not be searched in {value_name}: the {spent.seconds:g} s of pattern searching {spent.holder} "
+            "share were spent, as a pattern that backtracks catastrophically (a quantified group whose branches overlap, such "
+            "as '(a|aa)+') spends them over many values"
+        )
+    else:
+        reason = (
+            f"'pattern' could not be searched in {value_name} within {PATTERN_SEARCH_TIMEOUT_SECONDS} s: it backtracks "
+            "catastrophically (a quantified group whose branches overlap, such as '(a|aa)+')"
+        )
+    return ContractFactFinding(ContractFactKey.PATTERN, ContractFactReason.MALFORMED, f"{reason}; rewrite it so each character can match one way")
 
 
 def broken_constraint_key(*, value: Any, facts: Mapping[str, Any]) -> str:
     """The first constraint of a site, in the standard's order, that a value breaks on its own: the fact a refusal names.
 
     Each constraint is judged alone, so `{minimum: 0, maximum: 10}` refusing 20 names `maximum`, not the first key declared.
-    `default_value` stands in when no single constraint is broken alone, which `constraint_break_message` never lets happen.
+    `default_value` stands in when no constraint is broken.
     """
-    for key in CONTRACT_FACT_KEY_NAMES:
-        if key in facts and ContractFactKey(key).is_constraint and constraint_break_message(value=value, facts={key: facts[key]}) is not None:
-            return key
-    return "default_value"
+    found = _constraint_break(value=value, facts=facts, pattern_budget=None)
+    return found.key if found is not None else "default_value"
 
 
 def authored_facts(*, values: Mapping[str, Any]) -> dict[str, Any]:

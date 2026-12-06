@@ -14,11 +14,16 @@ and the pool being this one rather than asyncio's default executor, keep slow lo
 for seconds while a package is fetched or a sandbox resolves requirements, from taking the threads the default executor
 lends every other blocking call of the process, such as a DNS lookup, so a burst of them never starves unrelated
 requests on a small container.
+
+Each call is also one method load as the pattern searches of its examples and defaults count it: the searches made inside
+share one budget (`method_load_pattern_searches`), so a method with many examples of a pattern that backtracks cannot hold
+its thread for as long as it has examples.
 """
 
 from collections.abc import Callable
 from typing import ParamSpec, TypeVar
 
+from pipelex.core.pipes.pattern_search_budgets import method_load_pattern_searches
 from pipelex.tools.misc.async_utils import WorkerThreads
 
 _T = TypeVar("_T")
@@ -34,6 +39,9 @@ async def run_method_load(func: Callable[_P, _T], /, *args: _P.args, **kwargs: _
     """Run a method load, or the blocking work around one, in the method-load pool, off the event loop.
 
     The call runs in a copy of the caller's context, and a cancellation of the caller goes through only once the call
-    has ended, or at once when no thread has taken it yet (`WorkerThreads.run`).
+    has ended, or at once when no thread has taken it yet (`WorkerThreads.run`). The pattern searches the call makes share
+    one budget for the load (`method_load_pattern_searches`), opened here so that the thread's copy of the context
+    carries it.
     """
-    return await METHOD_LOAD_THREADS.run(func, *args, **kwargs)
+    with method_load_pattern_searches():
+        return await METHOD_LOAD_THREADS.run(func, *args, **kwargs)

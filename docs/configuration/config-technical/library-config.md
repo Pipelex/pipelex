@@ -295,13 +295,17 @@ A process that loads the same transported method again and again, such as a host
 
 A method can declare a fixed number of items for one slot in three ways: an input or an output written `Concept[N]`, and a controller step's `nb_output = N`, which reaches a `PipeLLM` step as the number of objects it generates and a `PipeImgGen` step as the number of images. A run can ask for one too, with its `output_multiplicity`. A dry run, the one every validation runs, builds one mock item for each declared item, so a few characters of a method could otherwise make a validation build millions of objects.
 
-Every load therefore holds each declared count to a maximum, and every dry run to a budget, set under `[interpreter.method_limits]`:
+Every load therefore holds each declared count to a maximum, and every dry run to a budget, set under `[interpreter.method_limits]` beside two bounds on a method's shape described below:
 
 ```toml
 [interpreter.method_limits]
 max_declared_item_count = 1000
 max_declared_item_count_ceiling = 1000
 max_dry_run_mock_items = 100000
+max_nested_image_paths = 1000
+max_dry_run_mock_text_characters = 20000000
+max_expected_shape_fields = 1000
+max_file_input_walk_visits = 10000
 ```
 
 A load for a validation or a run reads every count the method declares, in its own bundles and in the dependency packages it loads, before it builds anything, and refuses a method declaring more items for one slot than the maximum with [`pipelex.deployment.declared_count_over_limit`](../../errors/pipelex/deployment/declared_count_over_limit.md), naming the slot, the count and the maximum. A validation answers it as its invalid verdict, and a run refuses to start. A run whose own `output_multiplicity` passes the maximum is refused the same way before it starts. The dry run's mock builders hold the same maximum, so a path that skipped the load's check cannot build more mock items either: for a fixed count they refuse rather than build fewer, since a fixed slot's value must have its declared length. A variable list, `Concept[]`, declares no count: the dry run builds it at its own default length, `inference.dry_run.nb_list_items`, shortened to the maximum when the maximum is lower, so a method declaring no count is never refused by it.
@@ -312,7 +316,41 @@ A host serving several callers may raise the maximum per request: the Pipelex AP
 
 The maximum bounds one slot at a time, which leaves their sum and their products open: twenty inputs each declaring the maximum, or a batch over a list whose every branch builds another list, make one dry run build far more than any slot declares. So every item a dry run builds, a mock input, a mock output or a text a dry `PipeCompose` renders, whatever the slot, counts against one budget, `max_dry_run_mock_items`, shared by the concurrent branches of a batch. The budget covers one in-process validation, the hosted validation sweep included since it runs in one activity, and one in-process dry run, its mock inputs and its pipes together. A dry run that would pass it is refused with [`pipelex.deployment.dry_run_mock_budget_exceeded`](../../errors/pipelex/deployment/dry_run_mock_budget_exceeded.md), naming the budget. A request cannot change the budget. A distributed dry run, whose pipes run in worker activities, counts each activity against a budget of its own, so there the bound holds per activity, not per run.
 
+A template that reads a structure is analyzed, when its pipe is built, for the images the structure holds, so that a `| with_images` reference sends them to the model beside the prompt. Each place a nested structure is held counts its image fields again, so a structure whose every level holds the level below twice holds a number of image fields that doubles with each level. A pipe whose template reads a structure holding more image fields than `max_nested_image_paths` is refused when its method loads with [`pipelex.deployment.image_paths_over_limit`](../../errors/pipelex/deployment/image_paths_over_limit.md), naming the structure and the limit; holding the images in a list counts that list once. A request cannot change it.
+A mock object counts as many items as it holds objects: itself, and every object of a concept nested in its fields, at any depth, optional fields and the items of a list field included, so a structure whose concepts nest several others counts every object it makes a dry run build. A mock text counts once whatever its length, so its length is held to a second budget, `max_dry_run_mock_text_characters`: every mock text a dry run fills to a field's constraints, such as a `min_length`, a `pattern` or a `format`, adds its length to it, and a dry run that would pass it is refused with [`pipelex.deployment.dry_run_mock_text_budget_exceeded`](../../errors/pipelex/deployment/dry_run_mock_text_budget_exceeded.md). Both budgets share the same scope, and neither can be changed by a request. A dry run builds its mock inputs and every mock object or record its pipes make, structured searches, spreadsheet reads and function pipes included, in a small pool of worker threads, off the event loop, so a structure that takes long to mock never holds up the other requests a server is answering.
+
+Two more bounds cover work whose size a method's shape, rather than its counts, decides. Pipelex writes examples of a concept's shape in three places: the example a refused input's message quotes, the inputs template `pipelex build inputs` and `pipelex-agent inputs` write, and an output's JSON or Python rendering by `pipelex build output`. A concept whose fields each hold several fields of the next concept describes an example that multiplies at every level, so past `max_expected_shape_fields` fields, a nested concept in any of these examples is named, as `ClassName(...)`, rather than written out; the JSON Schema rendering refers to each concept once and needs no bound. To find the steps that will read a run's files, Pipelex walks the method from its entry pipe, visiting a pipe reached again with the same inputs once; a method whose walk would visit more than `max_file_input_walk_visits` pipes is refused with [`pipelex.deployment.file_input_walk_budget_exceeded`](../../errors/pipelex/deployment/file_input_walk_budget_exceeded.md), naming the budget. The walk depends on the method alone, never on the input values, so a validation makes it from each pipe it dry-runs whose mock inputs hold a file or that takes an `Anything` or `Dynamic` input, either of which a run may fill with a file, and reports a method past the budget as its invalid verdict rather than leaving it to the first run with files; a run with file inputs makes it before any of them is stored, so a refused run leaves nothing behind. Neither default changes anything for a method of ordinary size, and a request cannot change either.
+
 Whatever the maximum, a count is written with at most nine significant digits, leading zeros aside: the parser refuses a longer one before it reads the number, and no configuration or request may set a maximum above 999,999,999.
+
+## How Long Pattern Searches May Take
+
+A `pattern` contract fact is a regular expression an author wrote, searched in values a caller sends and in the examples and defaults the method declares. Each search is stopped after a tenth of a second, and the values of one input share one second ([Inline Structures](../../building-methods/concepts/inline-structures.md)). Neither bounds how many values are searched, so two more budgets, set under `[interpreter.method_limits]`, bound the searches together:
+
+```toml
+[interpreter.method_limits]
+max_method_load_pattern_search_seconds = 5.0
+max_run_input_pattern_search_seconds = 5.0
+```
+
+- **`max_method_load_pattern_search_seconds`** bounds the searches of one method load: every example and default its structure fields and input slots declare, judged when the load parses a bundle, builds its concepts and checks its sites. A load that spends it refuses the pattern it was searching as `malformed`, with `method.contract_fact_invalid`, naming the field. One load is one call into the pool of threads that loads run in, so a validation's own load of the bundles a request submits shares one budget, and a value judged twice in the same load is searched once.
+- **`max_run_input_pattern_search_seconds`** bounds the searches of one run's input values in each of the two steps that check them: the shaping of its structured inputs' fields has this budget, and the check of every slot's values at the entry pipe's input gate has it again, so a run spends at most twice it. A value searched once it is spent is refused as not checked, with `input.invalid` at the gate. The shaping and the gate run in a small pool of worker threads, off the event loop, so a run whose inputs take long to check never holds up the other requests a server is answering.
+
+A budget counts the time its searches take, never the time between them, so a load that fetches a package or a run that reads a stored value spends none of it doing so. The engine stops a search by the processor time of the whole process, so work in other threads can stop one before its limit has passed; such a search is made again for the time left, and a value is refused only once its search has had its full time. A pattern an author means is searched in microseconds, so the defaults leave room for hundreds of thousands of values; only a pattern that backtracks catastrophically spends them. A request cannot change either budget.
+
+## How Much a Run's Values May Repeat When Written Out
+
+A value a run builds may hold one part in several places. A `PipeCompose` field written `{ from = "x" }` holds the very value `x` names, so two fields reading one input share it: the run keeps that part once. Writing the value out, as the run's response, its stored results, a prompt or a step of its graph, writes the shared part again wherever it is reached. A chain of steps each copying the previous value into two fields therefore keeps a few objects per step while what is written doubles at every step.
+
+So this runtime counts what writing a value out would repeat beyond the distinct parts it holds, visiting each part once, and refuses past two limits under `[interpreter.method_limits]`:
+
+```toml
+[interpreter.method_limits]
+max_repeated_values = 1000000
+max_repeated_characters = 100000000
+```
+
+`max_repeated_values` counts the values written again (each object, list, field value or list item), and `max_repeated_characters` the characters of their text, a text copied into several fields counting again in each. An empty list or tuple counts as a plain value, never as a shared part. Each pipe's output is measured as the pipe ends, the run's values together when the run ends, before any webhook is told it completed, and again whenever they are written out, since two values may share one part. A value past either limit fails its run with [`pipelex.deployment.repeated_values_over_limit`](../../errors/pipelex/deployment/repeated_values_over_limit.md), naming the value and the limit. A value that shares nothing repeats nothing and is never refused, however large: the limits bound what sharing adds to what is written, not the size of a run's output. A process that writes values out without loading a configuration is held to the defaults above.
 
 ## Project Organization
 

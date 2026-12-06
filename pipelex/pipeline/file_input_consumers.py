@@ -46,7 +46,7 @@ then. Without a converter, a refusal a converter would have avoided says so.
 
 from collections.abc import Sequence
 from enum import StrEnum
-from typing import Final, NamedTuple
+from typing import Any, Final, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -58,6 +58,7 @@ from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.models.exceptions import ModelReferenceParseError
 from pipelex.cogt.models.model_reference import ModelReference, ModelReferenceKind
 from pipelex.cogt.models.model_reference_specs import resolve_model_specs
+from pipelex.config import get_config
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_optional_pipe
 from pipelex.kernel.document_conversion_ops import ConversionReason, conversion_reason_for_step
@@ -78,10 +79,11 @@ from pipelex.pipe_operators.judge.pipe_judge import PipeJudge
 from pipelex.pipe_operators.llm.pipe_llm import PipeLLM
 from pipelex.pipe_operators.structure.pipe_structure import PipeStructure
 from pipelex.pipe_run.pipe_run_params import BatchParams
-from pipelex.pipeline.exceptions import PipelineInputFormatUnsupportedError
+from pipelex.pipeline.exceptions import FileInputWalkBudgetError, PipelineInputFormatUnsupportedError
 from pipelex.pipeline.input_normalizer import IdentifiedFileInput
 from pipelex.runtime_hub import get_model_deck
 from pipelex.tools.misc.filetype_utils import PDF_FORMAT_KEY, UNKNOWN_FILE_TYPE, describe_file_format, describe_format_keys
+from pipelex.tools.misc.path_scoped_memo import PathScopedMemo
 from pipelex.tools.tabular.table_reader import table_format_named_by
 from pipelex.tools.tabular.table_records import TABLE_READER, TableFormat
 from pipelex.tools.uri.resolved_uri import UriKind
@@ -258,12 +260,37 @@ def collect_file_input_consumers(entry_pipe: PipeAbstract) -> dict[str, list[Fil
         The consumers, by entry input slot name, in the order the walk found them.
     """
     frame: _Frame = {input_name: (input_name,) for input_name in entry_pipe.inputs.root}
-    consumers: list[FileInputConsumer] = []
-    _visit(pipe=entry_pipe, frame=frame, is_conditional=False, visiting=frozenset(), consumers=consumers)
+    walk = _ConsumerWalk(entry_pipe=entry_pipe, max_visits=get_config().interpreter.method_limits.max_file_input_walk_visits)
+    _visit(pipe=entry_pipe, frame=frame, is_conditional=False, visiting=frozenset(), walk=walk)
     consumers_by_slot: dict[str, list[FileInputConsumer]] = {}
-    for consumer in consumers:
+    # Two paths can reach one step with the same consumption, through different variables naming the same input: it is
+    # one consumer, kept where the walk found it first. Distinct pipes can share a `pipe_ref`, a host's and a dependency's,
+    # so a consumer is the same one only when everything the checks read of it is, the PipeDocGen step by identity.
+    seen_consumers: set[tuple[Any, ...]] = set()
+    for consumer in walk.consumers:
+        identity: tuple[Any, ...] = (
+            consumer.slot_name,
+            consumer.consumed_path,
+            consumer.pipe_ref,
+            consumer.pipe_code,
+            consumer.kind,
+            consumer.model,
+            _sorted_formats(formats=consumer.readable_formats),
+            _sorted_formats(formats=consumer.formats_read_by_every_model),
+            consumer.reads_web_pages,
+            consumer.is_conditional,
+            consumer.asks_for_page_views,
+            id(consumer.doc_gen_step),
+        )
+        if identity in seen_consumers:
+            continue
+        seen_consumers.add(identity)
         consumers_by_slot.setdefault(consumer.slot_name, []).append(consumer)
     return consumers_by_slot
+
+
+def _sorted_formats(*, formats: frozenset[str] | None) -> tuple[str, ...] | None:
+    return None if formats is None else tuple(sorted(formats))
 
 
 class ForeseenConversion(NamedTuple):
@@ -285,7 +312,7 @@ class _ConsumerRefusal(NamedTuple):
 
 
 def check_file_inputs_against_consumers(
-    *, entry_pipe: PipeAbstract, file_inputs: list[IdentifiedFileInput], can_convert_documents: bool
+    *, consumers_by_slot: dict[str, list[FileInputConsumer]], file_inputs: list[IdentifiedFileInput], can_convert_documents: bool
 ) -> list[ForeseenConversion]:
     """Refuse a run whose file inputs are certain to reach a consumer that cannot take them.
 
@@ -298,7 +325,7 @@ def check_file_inputs_against_consumers(
     the check of the templates a run supplies, which judges the file from its bytes rather than its label.
 
     Args:
-        entry_pipe: The pipe the run starts from. Its library must be loaded.
+        consumers_by_slot: The consumers of the run's entry pipe, by entry input slot (`collect_file_input_consumers`).
         file_inputs: The run's file inputs with the formats run setup established
             (`collect_file_inputs`).
         can_convert_documents: Whether the runtime has a document converter, which turns an Office file into a PDF.
@@ -312,7 +339,6 @@ def check_file_inputs_against_consumers(
     foreseen_conversions: list[ForeseenConversion] = []
     if not file_inputs:
         return foreseen_conversions
-    consumers_by_slot = collect_file_input_consumers(entry_pipe)
     refusals: list[_ConsumerRefusal] = []
     # The code's parameters name one violation, the first, which the message lists among the others: its file is named
     # by the root input, as `input`, and the path down to it, as the location's `field`.
@@ -461,19 +487,66 @@ def _is_http_url(*, uri_kind: UriKind) -> bool:
             return False
 
 
-def _visit(*, pipe: PipeAbstract, frame: _Frame, is_conditional: bool, visiting: frozenset[str], consumers: list[FileInputConsumer]) -> None:
-    """Visit one pipe with the frame of tracked variables it sees, recording the consumers it holds."""
+class _VisitKey(NamedTuple):
+    """What a visit of a pipe depends on besides the path it was reached by, so one key is visited once."""
+
+    visit_key: str
+    frame: frozenset[tuple[str, tuple[str, ...]]]
+    is_conditional: bool
+
+
+class _ConsumerWalk:
+    """One walk of an entry pipe: the consumers it found, and what it remembers so that it visits each pipe once.
+
+    A pipe reached along several paths with the same frame finds the same consumers each time, so it is visited once
+    (`PathScopedMemo`), and what a step writes is computed once per pipe. The walk is bounded all the same, since frames
+    themselves can differ along every path: past `max_visits` visits, the method is refused.
+    """
+
+    def __init__(self, *, entry_pipe: PipeAbstract, max_visits: int) -> None:
+        self.consumers: list[FileInputConsumer] = []
+        self.visit_memo: PathScopedMemo[_VisitKey, None] = PathScopedMemo()
+        self.writes_memo: PathScopedMemo[str, _Writes] = PathScopedMemo()
+        self._entry_pipe = entry_pipe
+        self._max_visits = max_visits
+        self._nb_visits = 0
+
+    def count_visit(self) -> None:
+        """Count one pipe visited, refusing the method once the walk passes its budget."""
+        self._nb_visits += 1
+        if self._nb_visits > self._max_visits:
+            msg = (
+                f"Finding which steps of '{self._entry_pipe.pipe_ref}' read the run's file inputs would visit more than "
+                f"{self._max_visits} pipes, the most this runtime visits for one run."
+            )
+            raise FileInputWalkBudgetError(msg, pipe_ref=self._entry_pipe.pipe_ref, budget=self._max_visits)
+
+
+def _visit(*, pipe: PipeAbstract, frame: _Frame, is_conditional: bool, visiting: frozenset[str], walk: _ConsumerWalk) -> None:
+    """Visit one pipe with the frame of tracked variables it sees, recording the consumers it holds.
+
+    A pipe already visited with the same frame and conditionality, under a path that agrees with what that visit read, is
+    not visited again: it would record the same consumers.
+    """
+    walk.visit_memo.touch(node=pipe.visit_key)
     if pipe.visit_key in visiting or not frame:
         return
-    visiting |= {pipe.visit_key}
+    walk.visit_memo.recall_or_compute(
+        key=_VisitKey(visit_key=pipe.visit_key, frame=frozenset(frame.items()), is_conditional=is_conditional),
+        path=visiting,
+        compute=lambda: _visit_pipe(pipe=pipe, frame=frame, is_conditional=is_conditional, visiting=visiting | {pipe.visit_key}, walk=walk),
+    )
+
+
+def _visit_pipe(*, pipe: PipeAbstract, frame: _Frame, is_conditional: bool, visiting: frozenset[str], walk: _ConsumerWalk) -> None:
+    """The visit `_visit` makes once per pipe, frame and conditionality; `visiting` already holds the pipe."""
+    walk.count_visit()
     if isinstance(pipe, PipeSequence):
-        _visit_sequence(sequence=pipe, frame=frame, is_conditional=is_conditional, visiting=visiting, consumers=consumers)
+        _visit_sequence(sequence=pipe, frame=frame, is_conditional=is_conditional, visiting=visiting, walk=walk)
     elif isinstance(pipe, PipeParallel):
         liftable_refs = {liftable_step.pipe_ref for liftable_step in pipe.analyze_branch_taint().liftable_steps}
         for sub_pipe in pipe.parallel_sub_pipes:
-            _visit_sub_pipe(
-                sub_pipe=sub_pipe, frame=frame, is_conditional=is_conditional, liftable_refs=liftable_refs, visiting=visiting, consumers=consumers
-            )
+            _visit_sub_pipe(sub_pipe=sub_pipe, frame=frame, is_conditional=is_conditional, liftable_refs=liftable_refs, visiting=visiting, walk=walk)
     elif isinstance(pipe, PipeBatch):
         if branch_pipe := get_optional_pipe(pipe_code=pipe.branch_pipe_code):
             _visit(
@@ -481,27 +554,25 @@ def _visit(*, pipe: PipeAbstract, frame: _Frame, is_conditional: bool, visiting:
                 frame=_batch_frame(frame=frame, batch_params=pipe.batch_params),
                 is_conditional=is_conditional,
                 visiting=visiting,
-                consumers=consumers,
+                walk=walk,
             )
     elif isinstance(pipe, PipeCondition):
         for outcome_pipe_code in sorted(pipe.pipe_dependencies()):
             if outcome_pipe := get_optional_pipe(pipe_code=outcome_pipe_code):
-                _visit(pipe=outcome_pipe, frame=frame, is_conditional=True, visiting=visiting, consumers=consumers)
+                _visit(pipe=outcome_pipe, frame=frame, is_conditional=True, visiting=visiting, walk=walk)
     elif isinstance(pipe, PipeExtract):
-        _record_extract_consumer(pipe_extract=pipe, frame=frame, is_conditional=is_conditional, consumers=consumers)
+        _record_extract_consumer(pipe_extract=pipe, frame=frame, is_conditional=is_conditional, consumers=walk.consumers)
     elif isinstance(pipe, PipeLLM):
-        _record_llm_document_consumers(pipe_llm=pipe, frame=frame, is_conditional=is_conditional, consumers=consumers)
+        _record_llm_document_consumers(pipe_llm=pipe, frame=frame, is_conditional=is_conditional, consumers=walk.consumers)
     elif isinstance(pipe, PipeJudge):
-        _record_judgment_document_consumers(pipe_judge=pipe, frame=frame, is_conditional=is_conditional, consumers=consumers)
+        _record_judgment_document_consumers(pipe_judge=pipe, frame=frame, is_conditional=is_conditional, consumers=walk.consumers)
     elif isinstance(pipe, PipeStructure) and pipe.reads_document():
-        _record_table_read_consumer(pipe_structure=pipe, frame=frame, is_conditional=is_conditional, consumers=consumers)
+        _record_table_read_consumer(pipe_structure=pipe, frame=frame, is_conditional=is_conditional, consumers=walk.consumers)
     elif isinstance(pipe, PipeDocGen):
-        _record_doc_gen_template_consumer(pipe_doc_gen=pipe, frame=frame, is_conditional=is_conditional, consumers=consumers)
+        _record_doc_gen_template_consumer(pipe_doc_gen=pipe, frame=frame, is_conditional=is_conditional, consumers=walk.consumers)
 
 
-def _visit_sequence(
-    *, sequence: PipeSequence, frame: _Frame, is_conditional: bool, visiting: frozenset[str], consumers: list[FileInputConsumer]
-) -> None:
+def _visit_sequence(*, sequence: PipeSequence, frame: _Frame, is_conditional: bool, visiting: frozenset[str], walk: _ConsumerWalk) -> None:
     liftable_refs = {liftable_step.pipe_ref for liftable_step in sequence.analyze_taint().liftable_steps}
     typed_flow = sequence.build_typed_flow() if any(isinstance(step, BindingStep) for step in sequence.sequential_sub_pipes) else None
     step_frame = dict(frame)
@@ -525,11 +596,11 @@ def _visit_sequence(
                 step_frame[sub_pipe.output_name] = (*root_path, *provenance_path)
             continue
         step_pipe = _visit_sub_pipe(
-            sub_pipe=sub_pipe, frame=step_frame, is_conditional=is_conditional, liftable_refs=liftable_refs, visiting=visiting, consumers=consumers
+            sub_pipe=sub_pipe, frame=step_frame, is_conditional=is_conditional, liftable_refs=liftable_refs, visiting=visiting, walk=walk
         )
         # Whatever the step writes into the flow overwrites the slot of that name: later steps read
         # the step's result there, not the input, so it stops being followed.
-        step_writes = _sub_pipe_writes(sub_pipe=sub_pipe, step_pipe=step_pipe, visiting=frozenset())
+        step_writes = _sub_pipe_writes(sub_pipe=sub_pipe, step_pipe=step_pipe, visiting=frozenset(), walk=walk)
         if step_writes.may_write_any:
             return
         for written_name in step_writes.names:
@@ -548,7 +619,7 @@ _NO_WRITES: Final[_Writes] = _Writes(names=frozenset(), may_write_any=False)
 _ANY_WRITES: Final[_Writes] = _Writes(names=frozenset(), may_write_any=True)
 
 
-def _sub_pipe_writes(*, sub_pipe: SubPipe, step_pipe: PipeAbstract | None, visiting: frozenset[str]) -> _Writes:
+def _sub_pipe_writes(*, sub_pipe: SubPipe, step_pipe: PipeAbstract | None, visiting: frozenset[str], walk: _ConsumerWalk) -> _Writes:
     """What a controller's step writes into the memory it runs on: its result, and whatever its pipe writes there.
 
     A batched step runs every item on a copy of the memory, and only its result comes back.
@@ -558,27 +629,34 @@ def _sub_pipe_writes(*, sub_pipe: SubPipe, step_pipe: PipeAbstract | None, visit
         return _Writes(names=result_names, may_write_any=False)
     if step_pipe is None:
         return _ANY_WRITES
-    pipe_writes = _pipe_writes(pipe=step_pipe, visiting=visiting)
+    pipe_writes = _pipe_writes(pipe=step_pipe, visiting=visiting, walk=walk)
     return _Writes(names=result_names | pipe_writes.names, may_write_any=pipe_writes.may_write_any)
 
 
-def _pipe_writes(*, pipe: PipeAbstract, visiting: frozenset[str]) -> _Writes:
+def _pipe_writes(*, pipe: PipeAbstract, visiting: frozenset[str], walk: _ConsumerWalk) -> _Writes:
     """What a pipe writes into the memory it runs on, besides its own result, which its caller names.
 
     A sequence runs its steps on that memory and a condition runs its outcome on it, so what they
     write lands in the caller's memory too. A parallel runs its branches on copies and writes back
     only its branch results, when it adds each of them. A batch runs on copies. An operator writes
-    only its result.
+    only its result. Computed once per pipe for the walk, under a path that agrees with what it read.
     """
+    walk.writes_memo.touch(node=pipe.visit_key)
     if pipe.visit_key in visiting:
         return _NO_WRITES
-    visiting |= {pipe.visit_key}
+    return walk.writes_memo.recall_or_compute(
+        key=pipe.visit_key, path=visiting, compute=lambda: _compute_pipe_writes(pipe=pipe, visiting=visiting | {pipe.visit_key}, walk=walk)
+    )
+
+
+def _compute_pipe_writes(*, pipe: PipeAbstract, visiting: frozenset[str], walk: _ConsumerWalk) -> _Writes:
+    """The writes `_pipe_writes` remembers for a pipe; `visiting` already holds it."""
     if isinstance(pipe, PipeSequence):
         return _merge_writes(
             writes=[
                 _Writes(names=frozenset({sub_pipe.output_name}), may_write_any=False)
                 if isinstance(sub_pipe, BindingStep)
-                else _sub_pipe_writes(sub_pipe=sub_pipe, step_pipe=get_optional_pipe(pipe_code=sub_pipe.pipe_code), visiting=visiting)
+                else _sub_pipe_writes(sub_pipe=sub_pipe, step_pipe=get_optional_pipe(pipe_code=sub_pipe.pipe_code), visiting=visiting, walk=walk)
                 for sub_pipe in pipe.sequential_sub_pipes
             ]
         )
@@ -589,7 +667,7 @@ def _pipe_writes(*, pipe: PipeAbstract, visiting: frozenset[str]) -> _Writes:
         outcome_writes: list[_Writes] = []
         for outcome_pipe_code in pipe.pipe_dependencies():
             outcome_pipe = get_optional_pipe(pipe_code=outcome_pipe_code)
-            outcome_writes.append(_pipe_writes(pipe=outcome_pipe, visiting=visiting) if outcome_pipe else _ANY_WRITES)
+            outcome_writes.append(_pipe_writes(pipe=outcome_pipe, visiting=visiting, walk=walk) if outcome_pipe else _ANY_WRITES)
         return _merge_writes(writes=outcome_writes)
     if isinstance(pipe, PipeParallel) and pipe.add_each_output:
         return _Writes(names=frozenset(branch.output_name for branch in pipe.parallel_sub_pipes if branch.output_name), may_write_any=False)
@@ -610,7 +688,7 @@ def _visit_sub_pipe(
     is_conditional: bool,
     liftable_refs: set[str],
     visiting: frozenset[str],
-    consumers: list[FileInputConsumer],
+    walk: _ConsumerWalk,
 ) -> PipeAbstract | None:
     """Visit a controller's step or branch, returning the pipe it resolved to, `None` when unresolved."""
     step_pipe = get_optional_pipe(pipe_code=sub_pipe.pipe_code)
@@ -622,7 +700,7 @@ def _visit_sub_pipe(
         frame=step_frame,
         is_conditional=is_conditional or step_pipe.pipe_ref in liftable_refs,
         visiting=visiting,
-        consumers=consumers,
+        walk=walk,
     )
     return step_pipe
 

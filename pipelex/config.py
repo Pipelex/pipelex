@@ -1,9 +1,12 @@
 from pipelex import log
+from pipelex.cogt.doc_gen.doc_gen_limits_config import DocGenLimitsConfig
+from pipelex.core.stuffs.repeated_values import REPEATED_VALUES_FALLBACK, RepeatedValuesLimits
 from pipelex.plugins.pipe_func_executor_registry import DIRECT_PIPE_FUNC_EXECUTION_MODE
-from pipelex.runtime_hub import get_optional_config, get_required_config
+from pipelex.runtime_hub import get_optional_config, get_optional_integration_mode, get_required_config
 from pipelex.system.configuration.configs import PipelexConfig
 from pipelex.system.environment import get_optional_env
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
+from pipelex.tools.pdf.pdf_reading_config import PdfReadingConfig
 from pipelex.tools.tabular.table_reading_config import TableReadingConfig
 
 METHODS_FETCH_ON_MISS_ENV_VAR = "PIPELEX_METHODS_FETCH_ON_MISS"
@@ -94,6 +97,56 @@ def fetch_max_bytes() -> int:
     return optional_config.runtime.network.max_fetch_bytes
 
 
+RUN_URL_TEXT_BYTES_FALLBACK = 500_000_000
+"""The text one run loads from URLs when no config is loaded: the default ``pipelex/pipelex.toml`` ships, which a test pins.
+
+A safety floor, as :data:`FETCH_MAX_BYTES_FALLBACK` is.
+"""
+
+
+def run_url_text_max_bytes() -> int:
+    """The most bytes of text one run loads from the URLs its values carry, all together (non-raising).
+
+    The config's ``runtime.network.max_run_url_text_bytes``, falling back to :data:`RUN_URL_TEXT_BYTES_FALLBACK` when no
+    config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return RUN_URL_TEXT_BYTES_FALLBACK
+    return optional_config.runtime.network.max_run_url_text_bytes
+
+
+NAME_RESOLUTION_THREADS_FALLBACK = 32
+"""The resolver pool's size when no config is loaded: the default ``pipelex/pipelex.toml`` ships, which a test pins."""
+
+NAME_RESOLUTION_TIMEOUT_SECONDS_FALLBACK = 10.0
+"""The longest one name resolution takes when no config is loaded: the shipped default, which a test pins."""
+
+
+def name_resolution_threads() -> int:
+    """How many threads the pool that resolves outbound host names holds (non-raising).
+
+    The config's ``runtime.network.name_resolution_threads``, falling back to :data:`NAME_RESOLUTION_THREADS_FALLBACK`
+    when no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return NAME_RESOLUTION_THREADS_FALLBACK
+    return optional_config.runtime.network.name_resolution_threads
+
+
+def name_resolution_timeout_seconds() -> float:
+    """The longest one outbound host name resolution may take, a wait for a free resolver thread included (non-raising).
+
+    The config's ``runtime.network.name_resolution_timeout_seconds``, falling back to
+    :data:`NAME_RESOLUTION_TIMEOUT_SECONDS_FALLBACK` when no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return NAME_RESOLUTION_TIMEOUT_SECONDS_FALLBACK
+    return optional_config.runtime.network.name_resolution_timeout_seconds
+
+
 TABLE_READING_FALLBACK = TableReadingConfig(max_workbook_uncompressed_bytes=100_000_000, max_table_cells=2_000_000)
 """The limits a spreadsheet is read under when no config is loaded: the defaults ``pipelex/pipelex.toml`` ships, which a test pins.
 
@@ -113,6 +166,58 @@ def table_reading_limits() -> TableReadingConfig:
     return optional_config.runtime.table_reading
 
 
+PDF_READING_FALLBACK = PdfReadingConfig(
+    max_page_view_pixels=50_000_000,
+    max_page_views_pixels=2_000_000_000,
+    max_page_views_pages=5_000,
+    max_embedded_image_pixels=100_000_000,
+    max_embedded_images_pixels=2_000_000_000,
+)
+"""The limits a PDF is drawn and decoded under when no config is loaded: the defaults ``pipelex/pipelex.toml`` ships, which a test pins.
+
+A safety floor, as :data:`TABLE_READING_FALLBACK` is: a process that reads a PDF before, or without, loading the config
+must still bound the pixels a file's declared dimensions make it allocate.
+"""
+
+
+def pdf_reading_limits() -> PdfReadingConfig:
+    """The limits drawing a PDF's pages and decoding its embedded images are held to in this process (non-raising).
+
+    The config's ``runtime.pdf_reading``, falling back to :data:`PDF_READING_FALLBACK` when no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return PDF_READING_FALLBACK
+    return optional_config.runtime.pdf_reading
+
+
+DOC_GEN_LIMITS_FALLBACK = DocGenLimitsConfig(
+    max_layout_cells=50_000,
+    max_layout_text_bytes=10_000_000,
+    max_image_pixels=50_000_000,
+    max_document_image_pixels=200_000_000,
+    max_image_side_pixels=3000,
+    max_markdown_characters=1_000_000,
+    print_reads_timeout_seconds=300,
+)
+"""The limits a document is laid out and printed under when no config is loaded: the defaults ``pipelex/pipelex.toml`` ships, which a test pins.
+
+A safety floor, as :data:`TABLE_READING_FALLBACK` is: a process that lays out or prints a document before, or without,
+loading the config must still bound what a run's inputs make it build.
+"""
+
+
+def doc_gen_limits() -> DocGenLimitsConfig:
+    """The limits a `PipeDocGen` step's layout and print are held to in this process (non-raising).
+
+    The config's ``runtime.doc_gen_limits``, falling back to :data:`DOC_GEN_LIMITS_FALLBACK` when no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return DOC_GEN_LIMITS_FALLBACK
+    return optional_config.runtime.doc_gen_limits
+
+
 def crate_class_cache_max_classes() -> int:
     """The most structure classes this process keeps for the crates it loaded (`[interpreter.crate_class_cache]`); zero keeps none."""
     return get_config().interpreter.crate_class_cache.max_classes
@@ -127,3 +232,30 @@ def is_pipe_func_sandbox_hosted() -> bool:
     and the PipeFunc validators gate on this: ``True`` ⇒ capture source + skip callable inspection.
     """
     return get_pipe_func_execution_mode() != DIRECT_PIPE_FUNC_EXECUTION_MODE
+
+
+def is_fetched_python_refused() -> bool:
+    """Whether a method package this runtime fetched by address is refused when it ships Python (non-raising).
+
+    True in a process that runs the methods its callers send it, the API server (`IntegrationMode.runs_methods_for_callers`),
+    when PipeFunc runs in-process: there a fetched package's Python is refused as a request's own Python is, with
+    `pipelex.deployment.custom_code_requires_sandbox`, rather than imported into the process. A person's own tools, and
+    a process booted by none, run the packages their user named; a sandbox-hosted deployment imports no method's Python.
+    """
+    if is_pipe_func_sandbox_hosted():
+        return False
+    integration_mode = get_optional_integration_mode()
+    return integration_mode is not None and integration_mode.runs_methods_for_callers
+
+
+def repeated_values_limits_from_config() -> RepeatedValuesLimits:
+    """The limits a dump of a run's values is held to, `[interpreter.method_limits]` (non-raising).
+
+    The resolver `Pipelex` installs in `pipelex.core.stuffs.repeated_values`, read at each check so a config set later
+    applies; :data:`REPEATED_VALUES_FALLBACK` when no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return REPEATED_VALUES_FALLBACK
+    method_limits = optional_config.interpreter.method_limits
+    return RepeatedValuesLimits(max_values=method_limits.max_repeated_values, max_characters=method_limits.max_repeated_characters)

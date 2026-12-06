@@ -62,7 +62,7 @@ class TestLoginWithPaste:
         # Rich wraps long lines at spaces; joining the words back reads the message as written
         printed = " ".join(output.getvalue().split())
         assert "HTTP 403" in printed
-        # The person created the key in the app and still holds it: this login made no key that needs revoking.
+        # The person created the key in the Studio and still holds it: this login made no key that needs revoking.
         assert "revoke" not in printed.lower()
         assert "Check that the key is current" in printed
         assert f"{LOGIN_PASTE_COMMAND} again" in printed

@@ -564,3 +564,57 @@ payload = { type = "concept", concept_ref = "native.Anything", description = "Th
             holder_class = get_concept_library().get_structure_class(concept=holder_concept)
             holder = holder_class.model_validate({"payload": {"invented_key": [1, 2]}})
             assert holder.model_dump()["payload"] == {"invented_key": [1, 2]}
+
+    @pytest.mark.parametrize("closes_into_a_cycle", [False, True])
+    def test_deep_chain_of_shared_references_is_checked_once_per_concept(
+        self,
+        load_empty_library: Callable[[], str],
+        closes_into_a_cycle: bool,
+    ):
+        """A deep chain where each level holds two fields of the level below loads at once, and a cycle at its bottom is still found.
+
+        Every level is reached by 2^depth paths, so a check that walked each path would never finish: the check visits
+        each concept and each reference once.
+        """
+        depth = 40
+        levels: list[str] = []
+        for index_level in range(depth):
+            levels.append(
+                f"""
+[concept.Level{index_level}]
+description = "Level {index_level} of an invented outline"
+[concept.Level{index_level}.structure]
+first = {{ type = "concept", concept_ref = "invented_outline.Level{index_level + 1}", description = "First part" }}
+second = {{ type = "concept", concept_ref = "invented_outline.Level{index_level + 1}", description = "Second part" }}
+"""
+            )
+        bottom_field = (
+            'back = { type = "concept", concept_ref = "invented_outline.Level0", description = "Back to the top" }'
+            if closes_into_a_cycle
+            else 'title = { type = "text", description = "The title" }'
+        )
+        levels.append(
+            f"""
+[concept.Level{depth}]
+description = "The bottom of the invented outline"
+[concept.Level{depth}.structure]
+{bottom_field}
+"""
+        )
+        mthds_content = 'domain = "invented_outline"\ndescription = "An invented outline, two parts per level"\n' + "".join(levels)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            (Path(tmp_dir) / "outline.mthds").write_text(mthds_content, encoding="utf-8")
+
+            library_id = load_empty_library()
+            library_manager = get_library_manager()
+
+            if closes_into_a_cycle:
+                with pytest.raises(
+                    LibraryLoadingError, match=r"Cycle detected in concept references: invented_outline\.Level0 -> .* -> invented_outline\.Level0"
+                ):
+                    library_manager.load_libraries(library_id=library_id, library_dirs=[Path(tmp_dir)])
+            else:
+                library_manager.load_libraries(library_id=library_id, library_dirs=[Path(tmp_dir)])
+                top_concept = get_concept_library().get_required_concept("invented_outline.Level0")
+                assert get_concept_library().get_structure_class(concept=top_concept) is not None

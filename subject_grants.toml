@@ -1100,6 +1100,10 @@ rationale = "Consumes the object_assignment; single operand."
 param = "object_assignment"
 rationale = "Consumes the object_assignment; single operand."
 
+["pipelex/cogt/content_generation/dry_mock.py::_report_object_leaf"]
+param = "object_assignment"
+rationale = "Reports the job of the object_assignment; single operand."
+
 ["pipelex/cogt/content_generation/dry_mock.py::build_mock_object"]
 param = "model_class"
 rationale = "Factory from source: builds the result from the model_class; single operand."
@@ -1125,6 +1129,14 @@ param = "object_assignment"
 rationale = "Consumes the object_assignment; single operand."
 
 ["pipelex/cogt/content_generation/dry_mock.py::dry_llm_gen_object_list"]
+param = "object_assignment"
+rationale = "Consumes the object_assignment; single operand."
+
+["pipelex/cogt/content_generation/dry_mock.py::dry_llm_gen_object_list_off_loop"]
+param = "object_assignment"
+rationale = "Consumes the object_assignment; single operand."
+
+["pipelex/cogt/content_generation/dry_mock.py::dry_llm_gen_object_off_loop"]
 param = "object_assignment"
 rationale = "Consumes the object_assignment; single operand."
 
@@ -1371,10 +1383,6 @@ rationale = "Predicate over one input content."
 ["pipelex/cogt/doc_gen/layout_builder.py::_joined_scalars"]
 param = "items"
 rationale = "Joins one list of scalar items into text."
-
-["pipelex/cogt/doc_gen/layout_builder.py::_paragraphs"]
-param = "text"
-rationale = "Splits one text into paragraphs."
 
 ["pipelex/cogt/doc_gen/layout_builder.py::_scalar"]
 param = "value"
@@ -2852,6 +2860,10 @@ rationale = "Factory from source: builds from the needed inputs; single operand.
 param = "typed_named_stuff_spec"
 rationale = "Factory from source: builds from the typed-named spec; single operand."
 
+["pipelex/core/pipes/dry_run_mock_threads.py::run_dry_run_mock_build"]
+param = "func"
+rationale = "Verb-object: runs the given mock-building callable in the dry-run mock pool, forwarding its own arguments as asyncio.to_thread does; positional-only, so no keyword of the callable is shadowed."
+
 ["pipelex/core/pipes/inputs/input_stuff_specs.py::InputStuffSpecs.get_required_stuff_spec"]
 param = "variable_name"
 rationale = "Specs getter keyed by the variable name; single operand."
@@ -2887,6 +2899,10 @@ rationale = "Type-directed accessor: the target item type; single operand."
 ["pipelex/core/pipes/pipe_output.py::PipeOutput.main_stuff_as_list"]
 param = "item_type"
 rationale = "Type-directed accessor: the target item type; single operand."
+
+["pipelex/core/pipes/run_input_threads.py::run_input_work"]
+param = "func"
+rationale = "Verb-object: runs the given input-shaping or input-checking callable in the run-input pool, forwarding its own arguments as asyncio.to_thread does; positional-only, so no keyword of the callable is shadowed."
 
 ["pipelex/core/pipes/variable_multiplicity.py::format_concept_with_multiplicity"]
 param = "concept_code_or_string"
@@ -2935,10 +2951,6 @@ rationale = "Verb-object: splits the raw ref string; single operand."
 ["pipelex/core/stuffs/html_rendering.py::render_value_html"]
 param = "value"
 rationale = "Verb-object: renders the value; single operand."
-
-["pipelex/core/stuffs/image_field_search.py::check_generic_container_for_images"]
-param = "container_type"
-rationale = "Verb-object: inspects the container type; context stays keyword."
 
 ["pipelex/core/stuffs/image_field_search.py::search_for_nested_image_fields"]
 param = "content_class"
@@ -3780,10 +3792,6 @@ rationale = "Verb-object: checks visibility across the blueprints; single operan
 param = "concepts"
 rationale = "Verb-object: detects cycles among the concepts; single operand."
 
-["pipelex/libraries/library_manager.py::LibraryManager._detect_concept_cycles.check_for_cycle"]
-param = "concept_ref"
-rationale = "Nested DFS visitor on the concept ref; single operand."
-
 ["pipelex/libraries/library_manager.py::LibraryManager._detect_concept_cycles.get_referenced_concepts"]
 param = "concept"
 rationale = "Nested helper: reads the concept's references; single operand."
@@ -3875,6 +3883,10 @@ rationale = "Verb-object: scans the given dirs; single operand."
 ["pipelex/libraries/library_utils.py::get_pipelex_mthds_files_from_package._find_mthds_in_traversable"]
 param = "traversable"
 rationale = "Nested helper: scans the traversable; single operand."
+
+["pipelex/libraries/method_derivation_threads.py::run_method_derivation"]
+param = "func"
+rationale = "Runs the given callable, its single operand, in the method-derivation pool, mirroring run_method_load."
 
 ["pipelex/libraries/method_load_threads.py::run_method_load"]
 param = "func"
@@ -4607,6 +4619,10 @@ rationale = "Reads the file inputs out of the working memory, its single operand
 ["pipelex/pipeline/input_normalizer.py::format_file_input_path"]
 param = "path"
 rationale = "Renders the file input path, its single operand."
+
+["pipelex/pipeline/input_normalizer.py::holds_file_inputs"]
+param = "working_memory"
+rationale = "Asks whether the working memory, its single operand, holds a file input."
 
 ["pipelex/pipeline/input_normalizer.py::prepare_file_inputs"]
 param = "working_memory"
@@ -5604,6 +5620,14 @@ rationale = "Positional-Callable walk callback: the walk passes each container p
 param = "value"
 rationale = "Positional-Callable walk callback: the walk passes each element positionally."
 
+["pipelex/tools/jinja2/jinja2_render_budget.py::_data_container_units"]
+param = "value"
+rationale = "Positional-Callable walk callback: the walk passes each container positionally."
+
+["pipelex/tools/jinja2/jinja2_render_budget.py::_data_leaf_units"]
+param = "value"
+rationale = "Positional-Callable walk callback: the walk passes each element positionally."
+
 ["pipelex/tools/jinja2/jinja2_render_budget.py::_repr_container_size"]
 param = "value"
 rationale = "Positional-Callable walk callback: the walk passes each container positionally."
@@ -5615,6 +5639,10 @@ rationale = "Positional-Callable walk callback: the walk passes each element pos
 ["pipelex/tools/jinja2/jinja2_render_budget.py::compare_weight"]
 param = "value"
 rationale = "Estimates what comparing the value costs; the limit stays keyword."
+
+["pipelex/tools/jinja2/jinja2_render_budget.py::data_text_bound"]
+param = "value"
+rationale = "Estimates the rendered length of the run's data value; the limit stays keyword."
 
 ["pipelex/tools/jinja2/jinja2_render_budget.py::escaped_length"]
 param = "text"
@@ -5647,6 +5675,10 @@ rationale = "Reads the budget off the render context it is given."
 ["pipelex/tools/jinja2/jinja2_render_costs.py::escaped_text_size"]
 param = "value"
 rationale = "Estimates the escaped length of the value, also passed as a positional measure; the limit stays keyword."
+
+["pipelex/tools/jinja2/jinja2_render_rewrite.py::_RenderBudgetRewriter._rewrite_callable_body"]
+param = "node"
+rationale = "Jinja NodeVisitor dispatch: visit() calls the visitor get_visitor returns with the node positionally."
 
 ["pipelex/tools/jinja2/jinja2_render_rewrite.py::_RenderBudgetRewriter._rewrite_comparison"]
 param = "node"
@@ -6432,10 +6464,6 @@ rationale = "Predicate on the host; single operand."
 param = "host"
 rationale = "Parses/reads the host; single operand."
 
-["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer._extract_embedded_images_from_page_sync"]
-param = "pdf_input"
-rationale = "Extracts/derives from the pdf_input; single operand."
-
 ["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer._extract_embedded_images_from_pdf_sync"]
 param = "pdf_input"
 rationale = "Extracts/derives from the pdf_input; single operand."
@@ -6444,21 +6472,13 @@ rationale = "Extracts/derives from the pdf_input; single operand."
 param = "pdf_input"
 rationale = "Extracts/derives from the pdf_input; single operand."
 
-["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer._render_pdf_pages_sync"]
-param = "pdf_input"
-rationale = "Jinja op on the pdf_input; single operand (context keyword-only)."
-
-["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.extract_embedded_images_from_page"]
-param = "pdf_input"
-rationale = "Extracts/derives from the pdf_input; single operand."
+["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer._plan_page_views_sync"]
+param = "pdf_doc"
+rationale = "Sizes the page views of the pdf_doc; single operand."
 
 ["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.extract_embedded_images_from_pdf"]
 param = "pdf_input"
 rationale = "Extracts/derives from the pdf_input; single operand."
-
-["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.extract_embedded_images_from_pdf_uri"]
-param = "pdf_uri"
-rationale = "Extracts/derives from the pdf_uri; single operand."
 
 ["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.extract_text_from_pdf_pages"]
 param = "pdf_input"
@@ -6468,13 +6488,13 @@ rationale = "Extracts/derives from the pdf_input; single operand."
 param = "pdf_uri"
 rationale = "Extracts/derives from the pdf_uri; single operand."
 
-["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.render_pdf_pages"]
+["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.render_page_views"]
 param = "pdf_input"
-rationale = "Jinja op on the pdf_input; single operand (context keyword-only)."
+rationale = "Draws the page views of the pdf_input; single operand."
 
-["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.render_pdf_pages_from_uri"]
+["pipelex/tools/pdf/pypdfium2_renderer.py::PyPdfium2Renderer.render_page_views_from_uri"]
 param = "pdf_uri"
-rationale = "Jinja op on the pdf_uri; single operand (context keyword-only)."
+rationale = "Draws the page views of the PDF at pdf_uri; single operand."
 
 ["pipelex/tools/pdf/pypdfium2_renderer.py::_extract_image_from_pdf_object"]
 param = "image_obj"

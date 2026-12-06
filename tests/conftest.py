@@ -11,6 +11,7 @@ from typing_extensions import override
 from pipelex import log
 from pipelex.graph.graph_tracer import INVOCATION_PATH_FAULT_MESSAGE
 from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager, set_current_library
+from pipelex.methods.fetch_on_miss import forget_failed_fetches
 from pipelex.pipelex import Pipelex
 from pipelex.system.environment import PIPELEX_HOME_ENV_KEY
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
@@ -99,6 +100,12 @@ class _InvocationPathFaultCollector(logging.Handler):
         # A configured caller prefix may precede the message, so the message is matched at the end of the line.
         if record.getMessage().endswith(INVOCATION_PATH_FAULT_MESSAGE):
             self.records.append(record)
+
+
+@pytest.fixture(autouse=True)
+def forget_failed_fetches_between_tests() -> None:
+    """Start every test with no failed fetch remembered, so a test fetching a reference another test failed to fetch fetches it."""
+    forget_failed_fetches()
 
 
 @pytest.fixture(autouse=True)

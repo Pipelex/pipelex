@@ -614,6 +614,78 @@
         "ge": 1
       }
     },
+    "interpreter.method_limits.max_dry_run_mock_text_characters": {
+      "value_type": "int",
+      "required": true,
+      "default": 20000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "interpreter.method_limits.max_expected_shape_fields": {
+      "value_type": "int",
+      "required": true,
+      "default": 1000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "interpreter.method_limits.max_file_input_walk_visits": {
+      "value_type": "int",
+      "required": true,
+      "default": 10000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "interpreter.method_limits.max_method_load_pattern_search_seconds": {
+      "value_type": "float",
+      "required": true,
+      "default": 5.0,
+      "open_node": false,
+      "constraints": {
+        "gt": 0
+      }
+    },
+    "interpreter.method_limits.max_nested_image_paths": {
+      "value_type": "int",
+      "required": true,
+      "default": 1000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "interpreter.method_limits.max_repeated_characters": {
+      "value_type": "int",
+      "required": true,
+      "default": 100000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 0
+      }
+    },
+    "interpreter.method_limits.max_repeated_values": {
+      "value_type": "int",
+      "required": true,
+      "default": 1000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 0
+      }
+    },
+    "interpreter.method_limits.max_run_input_pattern_search_seconds": {
+      "value_type": "float",
+      "required": true,
+      "default": 5.0,
+      "open_node": false,
+      "constraints": {
+        "gt": 0
+      }
+    },
     "interpreter.method_tree_limits": {
       "value_type": "table",
       "required": true,
@@ -757,6 +829,15 @@
       "value_type": "table",
       "required": true,
       "open_node": false
+    },
+    "interpreter.pipe_run.max_pipe_runs": {
+      "value_type": "int",
+      "required": true,
+      "default": 100000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
     },
     "interpreter.pipe_run.pipe_stack_limit": {
       "value_type": "int",
@@ -1152,6 +1233,74 @@
       "default": "aws_access",
       "open_node": false
     },
+    "runtime.doc_gen_limits": {
+      "value_type": "table",
+      "required": true,
+      "open_node": false
+    },
+    "runtime.doc_gen_limits.max_document_image_pixels": {
+      "value_type": "int",
+      "required": true,
+      "default": 200000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.doc_gen_limits.max_image_pixels": {
+      "value_type": "int",
+      "required": true,
+      "default": 50000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.doc_gen_limits.max_image_side_pixels": {
+      "value_type": "int",
+      "required": true,
+      "default": 3000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.doc_gen_limits.max_layout_cells": {
+      "value_type": "int",
+      "required": true,
+      "default": 50000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.doc_gen_limits.max_layout_text_bytes": {
+      "value_type": "int",
+      "required": true,
+      "default": 10000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.doc_gen_limits.max_markdown_characters": {
+      "value_type": "int",
+      "required": true,
+      "default": 1000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.doc_gen_limits.print_reads_timeout_seconds": {
+      "value_type": "float",
+      "required": true,
+      "default": 300,
+      "open_node": false,
+      "constraints": {
+        "gt": 0
+      }
+    },
     "runtime.document_conversion": {
       "value_type": "table",
       "required": true,
@@ -1533,6 +1682,33 @@
         "ge": 1
       }
     },
+    "runtime.network.max_run_url_text_bytes": {
+      "value_type": "int",
+      "required": true,
+      "default": 500000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.network.name_resolution_threads": {
+      "value_type": "int",
+      "required": true,
+      "default": 32,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.network.name_resolution_timeout_seconds": {
+      "value_type": "float",
+      "required": true,
+      "default": 10.0,
+      "open_node": false,
+      "constraints": {
+        "gt": 0
+      }
+    },
     "runtime.observer": {
       "value_type": "table",
       "required": true,
@@ -1543,6 +1719,56 @@
       "required": true,
       "default": "results/observer",
       "open_node": false
+    },
+    "runtime.pdf_reading": {
+      "value_type": "table",
+      "required": true,
+      "open_node": false
+    },
+    "runtime.pdf_reading.max_embedded_image_pixels": {
+      "value_type": "int",
+      "required": true,
+      "default": 100000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.pdf_reading.max_embedded_images_pixels": {
+      "value_type": "int",
+      "required": true,
+      "default": 2000000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.pdf_reading.max_page_view_pixels": {
+      "value_type": "int",
+      "required": true,
+      "default": 50000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.pdf_reading.max_page_views_pages": {
+      "value_type": "int",
+      "required": true,
+      "default": 5000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.pdf_reading.max_page_views_pixels": {
+      "value_type": "int",
+      "required": true,
+      "default": 2000000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
     },
     "runtime.plugins": {
       "value_type": "table",

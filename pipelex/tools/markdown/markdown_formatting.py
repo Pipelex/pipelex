@@ -40,7 +40,7 @@ from markdown_it.tree import SyntaxTreeNode
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import override
 
-from pipelex.tools.jinja2.jinja2_render_budget import RenderBudget
+from pipelex.tools.jinja2.jinja2_render_budget import BudgetKind, RenderBudget
 from pipelex.tools.markdown.markdown_parser import charged_parse, markdown_syntax_tree
 from pipelex.tools.markdown.markdown_rules import (
     CellAlignment,
@@ -253,7 +253,7 @@ def format_markdown_within_budget(*, markdown_text: str, budget: RenderBudget) -
     parsed = charged_parse(markdown_text=markdown_text, budget=budget, operation=_FORMATTING, output_bound=_formatted_size_bound)
     formatter = _MarkdownFormatter()
     formatter.blocks(nodes=markdown_syntax_tree(tokens=parsed.tokens).children, list_depth=0, quote_depth=0)
-    budget.charge(units=formatter.units, operation=_FORMATTING)
+    budget.charge(units=formatter.units, operation=_FORMATTING, kind=BudgetKind.OUTPUT)
     return FormattedMarkdown(blocks=formatter.formatted)
 
 

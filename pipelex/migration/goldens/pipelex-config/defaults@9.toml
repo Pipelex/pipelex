@@ -32,6 +32,9 @@ signed_urls_lifespan_seconds = 3600
 [runtime.network]
 is_fetch_ssrf_guard_enabled = true
 max_fetch_bytes = 100_000_000
+max_run_url_text_bytes = 500_000_000
+name_resolution_threads = 32
+name_resolution_timeout_seconds = 10.0
 
 [runtime.secrets]
 method = "env" # env (built-in); an external plugin may add e.g. vault
@@ -70,6 +73,37 @@ max_output_bytes = 500_000_000
 [runtime.table_reading]
 max_workbook_uncompressed_bytes = 100_000_000
 max_table_cells = 2_000_000
+
+# How many pages and pixels the runtime draws or decodes from a PDF, sized before anything is allocated. A page view
+# larger than max_page_view_pixels at the step's DPI is drawn at the largest scale within it, and when a document's page
+# views together would pass max_page_views_pixels, every page is drawn smaller by the same factor; a PDF with more pages
+# than max_page_views_pages, or than max_page_views_pixels gives one pixel each, gets no page views and is refused as
+# input.too_large. A PDF extraction leaves out an embedded image it would decode into more than
+# max_embedded_image_pixels, and an image that would take the pixels decoded from one document past
+# max_embedded_images_pixels; a later image that still fits is kept.
+[runtime.pdf_reading]
+max_page_view_pixels = 50_000_000
+max_page_views_pixels = 2_000_000_000
+max_page_views_pages = 5_000
+max_embedded_image_pixels = 100_000_000
+max_embedded_images_pixels = 2_000_000_000
+
+# How large a document a PipeDocGen step lays out and prints. The auto-layout of a step with no template is refused
+# once it holds more than max_layout_cells cells (two per field, one per table cell, paragraph, heading, Markdown text
+# or image, and one per cell of a Markdown table) or more than max_layout_text_bytes bytes of text, a value laid out
+# in several places counting each time. The built-in PDF engine refuses an image of more than max_image_pixels pixels,
+# and a document whose images hold more than max_document_image_pixels in all, before decoding them, and scales an
+# image whose longer side passes max_image_side_pixels down to it. It converts about max_markdown_characters characters
+# of Markdown for one document, each cell of a Markdown table counted as one. The reads of one print's images, such as
+# images fetched over https, must end within print_reads_timeout_seconds.
+[runtime.doc_gen_limits]
+max_layout_cells = 50_000
+max_layout_text_bytes = 10_000_000
+max_image_pixels = 50_000_000
+max_document_image_pixels = 200_000_000
+max_image_side_pixels = 3000
+max_markdown_characters = 1_000_000
+print_reads_timeout_seconds = 300
 
 ####################################################################################################
 # Log config
@@ -460,6 +494,11 @@ max_classes = 1000
 
 [interpreter.pipe_run]
 pipe_stack_limit = 20
+# The most pipe runs one run starts in all, the pipe the run starts with included, live or dry: a controller whose steps
+# or branches each run the level below again multiplies them with each level, which the stack limit above, a bound on
+# depth, does not bound. A pipe run past it is refused before it starts. A validation counts each pipe it dry-runs
+# against a budget of its own. A request cannot change it.
+max_pipe_runs = 100000
 
 ####################################################################################################
 # PipeFunc config
@@ -578,8 +617,47 @@ max_declared_item_count_ceiling = 1000
 # The most mock items one in-process dry run or one validation builds in all, whatever the slots: the per-slot maximum
 # leaves their sum and their products unbounded, such as many inputs each declaring the maximum, or a batch over a list
 # whose every branch builds another list. A dry run that would build more is refused. A distributed dry run counts each
-# worker activity against a budget of its own. A request cannot change it.
+# worker activity against a budget of its own. A mock text counts as one item, whatever its length, and a mock object
+# counts one item for itself and one for every object nested in it, at any depth. A request cannot change it.
 max_dry_run_mock_items = 100000
+# The most image fields one structure may hold at any depth, counting each place a nested structure is held, when a
+# template reads it: a template is analyzed for the images it reaches, and a structure whose every level holds the level
+# below more than once holds a number of them that doubles with each level. A pipe whose template reads a structure
+# holding more is refused when it is built. A request cannot change it.
+max_nested_image_paths = 1000
+# The most characters one in-process dry run or one validation builds of the mock texts filled to a field's constraints,
+# such as a min_length, a pattern or a format: the mock-item budget above counts a text once, whatever its length. A dry
+# run that would build more is refused. A distributed dry run counts each worker activity against a budget of its own. A
+# request cannot change it.
+max_dry_run_mock_text_characters = 20000000
+# The most time, in seconds, the searches of the patterns a method's contract facts state may take together in its
+# examples and defaults while one method load judges them, each search still stopped at 0.1 s: a pattern that backtracks
+# on many examples would otherwise hold the load's thread for as long as it has examples. A load past it refuses the
+# pattern it was searching as malformed. A request cannot change it.
+max_method_load_pattern_search_seconds = 5.0
+# The most time, in seconds, the searches of the patterns a method's contract facts state may take in one run's input
+# values in each of the two steps that check them, each search still stopped at 0.1 s and the values of one input at 1 s:
+# the shaping of its structured inputs' fields has this budget, and the check of every slot's values at its entry pipe's
+# input gate has it again. A value searched past it is refused as not checked. A request cannot change it.
+max_run_input_pattern_search_seconds = 5.0
+# How many fields an example of a concept's shape renders before it stops expanding nested concepts: the example a
+# refused input's message quotes, an inputs template, and an output's JSON or Python rendering. Past it, a nested
+# concept is named, ClassName(...), rather than expanded: a concept whose fields each hold the next concept describes an
+# example that multiplies at every level. An ordinary concept's example is far smaller, so it is written whole.
+max_expected_shape_fields = 1000
+# The most pipe visits made when walking the entry pipe to find which steps will read a run's file inputs, a pipe
+# reached with the same tracked inputs being visited once. A method whose walk would visit more is refused by its
+# validation, which walks each pipe it dry-runs, and by a run with file inputs before any input is stored. A method of
+# ordinary size visits far fewer.
+max_file_input_walk_visits = 10000
+# A value a run builds may hold one part in several places: a PipeCompose field written { from = "x" } holds the very
+# value x names. Written out, as a response, a stored result or a step of the run's graph, a shared part is repeated
+# wherever it is reached, so a chain of steps that each copy the last value into two fields doubles what is written at
+# every step. A value whose writing would repeat more than max_repeated_values values (each object, list, field value
+# or list item), or more than max_repeated_characters characters of text, beyond the distinct parts it holds, is
+# refused, and its run with it. A value that shares nothing is never refused, however large.
+max_repeated_values = 1000000
+max_repeated_characters = 100000000
 
 [interpreter.builder]
 fix_loop_max_attempts = 10

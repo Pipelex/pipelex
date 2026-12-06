@@ -48,6 +48,7 @@ from pipelex.system.configuration.config_root import ConfigRoot
 from pipelex.system.console_target import ConsoleTarget
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.registries.class_registry_access import get_class_registry as _get_active_class_registry
+from pipelex.system.runtime import IntegrationMode
 from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
 from pipelex.tools.audio_conversion.audio_converter_protocol import AudioConverterProtocol
 from pipelex.tools.document_conversion.document_converter_protocol import DocumentConverterProtocol
@@ -150,6 +151,9 @@ class RuntimeHub:
         # be a side channel. A boot-orchestrator plugin claims the process-global hub slots in its
         # ``register`` iff this equals its own name; ``None`` leaves execution in-process.
         self._boot_orchestrator: str | None = None
+        # How this process was integrated at boot (``Pipelex.make(integration_mode=...)``): a boot argument like the
+        # orchestrator, read back where a rule depends on whom the process runs methods for, such as the API server.
+        self._integration_mode: IntegrationMode | None = None
         # Ambient probe claimed by a boot-orchestrator plugin (ISOLATED_EXECUTION_PROBE): True when
         # the current call runs inside an isolated sub-execution (a Temporal activity) whose emissions
         # must bypass the parent run's registered buffer. Core default never isolated (see
@@ -240,6 +244,7 @@ class RuntimeHub:
         self._config = None
         self._is_dry_run_forced = False
         self._boot_orchestrator = None
+        self._integration_mode = None
         self._method_file_store = LOCAL_METHOD_FILES
         self._template_file_stage = None
         self._memory_transport = IN_PROCESS_MEMORY_TRANSPORT
@@ -352,6 +357,12 @@ class RuntimeHub:
 
     def get_boot_orchestrator(self) -> str | None:
         return self._boot_orchestrator
+
+    def set_integration_mode(self, *, integration_mode: IntegrationMode | None) -> None:
+        self._integration_mode = integration_mode
+
+    def get_integration_mode(self) -> IntegrationMode | None:
+        return self._integration_mode
 
     def set_isolated_execution_probe(self, probe: Callable[[], bool]) -> None:
         self._isolated_execution_probe = probe
@@ -708,6 +719,15 @@ def get_boot_orchestrator() -> str | None:
     reads it back here at run time when it needs to know whether it owns the process.
     """
     return get_runtime_hub().get_boot_orchestrator()
+
+
+def get_optional_integration_mode() -> IntegrationMode | None:
+    """How this process was integrated at boot, or ``None`` when no boot is active (non-raising).
+
+    The read side of a boot argument, as ``get_boot_orchestrator`` is: nothing in a ``pipelex.toml`` names it.
+    """
+    runtime_hub = RuntimeHub.get_optional_instance()
+    return runtime_hub.get_integration_mode() if runtime_hub is not None else None
 
 
 def resolve_run_mode_for_boot(*, requested: PipeRunMode) -> PipeRunMode:

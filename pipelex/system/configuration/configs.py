@@ -4,6 +4,7 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, field_validator, model_validator
 
 from pipelex.cogt.config_cogt import InferenceConfig
+from pipelex.cogt.doc_gen.doc_gen_limits_config import DocGenLimitsConfig
 from pipelex.core.pipes.declared_count_bounds import DECLARED_ITEM_COUNT_CEILING
 from pipelex.graph.graph_config import GraphConfig
 from pipelex.hosted.run_config import RunConfig
@@ -18,6 +19,7 @@ from pipelex.tools.aws.aws_config import AwsConfig
 from pipelex.tools.document_conversion.document_conversion_config import DocumentConversionConfig
 from pipelex.tools.log.log_config import LogConfig
 from pipelex.tools.network.network_config import NetworkConfig
+from pipelex.tools.pdf.pdf_reading_config import PdfReadingConfig
 from pipelex.tools.secrets.secrets_config import SecretsProviderConfig
 from pipelex.tools.storage.storage_config import StorageConfig
 from pipelex.tools.tabular.table_reading_config import TableReadingConfig
@@ -62,7 +64,15 @@ class KitConfig(ConfigModel):
 
 
 class PipeRunConfig(ConfigModel):
+    """`[interpreter.pipe_run]`: the bounds of one run's pipe runs.
+
+    `pipe_stack_limit` bounds how deeply pipe runs nest. `max_pipe_runs` bounds how many one run starts in all, live or
+    dry: a controller whose steps or branches each run the level below again multiplies them with each level, which a
+    bound on depth leaves open (`pipelex.pipe_run.pipe_run_budget`).
+    """
+
     pipe_stack_limit: int
+    max_pipe_runs: int = Field(ge=1)
 
 
 class ReportingConfig(ConfigModel):
@@ -139,12 +149,57 @@ class MethodLimitsConfig(ConfigModel):
     `max_dry_run_mock_items` is the most mock items one in-process validation or dry run builds in all, whatever the
     slots: the per-slot maximum leaves their sum and their products unbounded, such as many inputs each declaring the
     maximum, or a batch over a list whose every branch builds another list. A distributed dry run counts each of its
-    worker activities against a budget of its own. A request cannot change it.
+    worker activities against a budget of its own. A request cannot change it. A mock object counts as many items as it
+    holds objects, itself and every object nested in it at any depth.
+
+    `max_dry_run_mock_text_characters` is the most characters of mock text one in-process validation or dry run builds
+    in all, such as the texts a dry run fills to a field's `min_length`, which the mock-item budget counts once whatever
+    their length. A distributed dry run counts each of its worker activities against a budget of its own. A request
+    cannot change it.
+
+    `max_method_load_pattern_search_seconds` is the most time the searches of authored `pattern` facts in the examples
+    and defaults of one method load may take together, each search still stopped at its own time limit: a load past it
+    refuses the pattern it was searching as malformed. A request cannot change it.
+
+    `max_run_input_pattern_search_seconds` is the most time the searches of authored `pattern` facts in one run's input
+    values may take in each of the two steps that check them, each search still stopped at its own time limit and the
+    values of one input at their shared limit: the shaping of its structured inputs' fields has this budget, and the
+    check of every slot's values at its entry pipe's input gate has it again. A value searched past it is refused as not
+    checked. A request cannot change it.
+
+    `max_expected_shape_fields` is how many fields an example of a concept's shape renders before it stops expanding
+    nested concepts: the example a refused input's message quotes, an inputs template and an output's JSON or Python
+    rendering (`StuffSpec.render_stuff_spec`); a class it expands is written whole. Past it, a nested concept is named
+    rather than expanded (`ConceptRepresentationGenerator`), so a concept whose fields each hold the next concept cannot
+    make any of them render an example that multiplies at every level.
+
+    `max_file_input_walk_visits` is the most pipes run setup visits when it walks the entry pipe to find the steps that
+    will read a run's file inputs (`pipelex.pipeline.file_input_consumers`), a pipe reached with the same tracked inputs
+    being visited once. A method whose walk would visit more is refused as the method's own: by its validation, whose
+    dry run on mock inputs walks as a run with files would, and by a run's setup before any of its inputs is stored.
+
+    `max_nested_image_paths` is the most image fields one structure a template reads may hold at any depth, counting each
+    place a nested structure is held: a structure whose every level holds the level below more than once holds a number
+    of them that doubles with each level, and a pipe whose template reads one holding more is refused when it is built
+    (`pipelex.core.stuffs.image_field_search`). A request cannot change it.
+    `max_repeated_values` and `max_repeated_characters` bound how much writing a value out may repeat of the parts it
+    shares, beyond the distinct parts it holds: a `PipeCompose` field written `{ from = "x" }` holds the very value `x`
+    names, so a chain of steps each copying the last value into two fields doubles what is written at every step while
+    the run holds almost nothing. A pipe's output, and the run's values together when they are written out, are refused
+    past either limit (`pipelex.core.stuffs.repeated_values`). A value that shares nothing is never refused.
     """
 
     max_declared_item_count: int = Field(ge=1, le=DECLARED_ITEM_COUNT_CEILING)
     max_declared_item_count_ceiling: int = Field(ge=1, le=DECLARED_ITEM_COUNT_CEILING)
     max_dry_run_mock_items: int = Field(ge=1)
+    max_nested_image_paths: int = Field(ge=1)
+    max_dry_run_mock_text_characters: int = Field(ge=1)
+    max_method_load_pattern_search_seconds: float = Field(gt=0)
+    max_run_input_pattern_search_seconds: float = Field(gt=0)
+    max_expected_shape_fields: int = Field(ge=1)
+    max_file_input_walk_visits: int = Field(ge=1)
+    max_repeated_values: int = Field(ge=0)
+    max_repeated_characters: int = Field(ge=0)
 
     @model_validator(mode="after")
     def validate_max_declared_item_count_within_ceiling(self) -> Self:
@@ -244,7 +299,8 @@ class RuntimeConfig(ConfigModel):
 
     The machinery present at execution time whatever is loaded, per
     ``docs/contribute/hub-layering.md``: storage, secrets, logging, cloud credentials,
-    error tracking, reporting, tracing, observation, outbound network posture, document and audio conversion, spreadsheet reading limits,
+    error tracking, reporting, tracing, observation, outbound network posture, document and audio conversion, spreadsheet and PDF reading limits,
+    the limits a document is laid out and printed under,
     and the plugin system's own denylist.
     """
 
@@ -254,6 +310,8 @@ class RuntimeConfig(ConfigModel):
     document_conversion: DocumentConversionConfig
     audio_conversion: AudioConversionConfig
     table_reading: TableReadingConfig
+    pdf_reading: PdfReadingConfig
+    doc_gen_limits: DocGenLimitsConfig
     log: LogConfig
     error_tracking: ErrorTrackingConfig
     aws: AwsConfig

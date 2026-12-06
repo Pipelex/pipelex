@@ -78,6 +78,7 @@ DeliveryError | abstract
 DocGenChoiceKeyError | pipelex.config.invalid
 DocGenEngineMissingError | pipelex.docgen.engine_unavailable
 DocGenHandleNotFoundError | pipelex.config.invalid
+DocGenLayoutTooLargeError | input.too_large
 DocGenModelCapabilityError | model.capability_unsupported
 DocGenRenderError | one of runtime.unexpected, pipelex.docgen.content_unprintable, pipelex.docgen.print_timeout, pipelex.docgen.resource_refused, pipelex.docgen.template_invalid, pipelex.docgen.template_input_unfit, security.method_url_refused
 DocGenTemplateInputFormatError | input.file_type_unsupported
@@ -100,6 +101,7 @@ DryRunError | inherits cause, else runtime.unexpected
 DryRunGraphNotProducedError | runtime.unexpected
 DryRunMockBudgetError | pipelex.deployment.dry_run_mock_budget_exceeded
 DryRunMockBuildError | method.mock_unsatisfiable
+DryRunMockTextBudgetError | pipelex.deployment.dry_run_mock_text_budget_exceeded
 DryRunObjectFidelityError | method.mock_unsatisfiable
 DuplicateAudioConverterError | pipelex.plugin.conflict
 DuplicateBundleValidatorError | pipelex.plugin.conflict
@@ -135,6 +137,7 @@ ExtractInputError | one of runtime.unexpected, model.capability_unsupported
 ExtractInputFormatError | input.file_type_unsupported
 ExtractJobFailureError | inherits cause, else runtime.unexpected; or chosen: runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, provider.outcome_unknown, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted
 ExtractModelNotFoundError | model.unavailable
+FileInputWalkBudgetError | pipelex.deployment.file_input_walk_budget_exceeded
 FileTypeError | one of input.file_type_unsupported, provider.response_invalid
 FixTransactionError | runtime.unexpected
 FixWriteConflictError | method.changed_concurrently
@@ -232,6 +235,7 @@ MethodDependencyNotShippedError | method.dependency_missing
 MethodEntryError | one of request.pipe_unspecified, method.ref_ambiguous, request.pipe_ambiguous, request.pipe_not_found, method.pipe_unresolved, method.package_invalid, method.syntax, method.invalid
 MethodFetchDisabledError | method.dependency_missing
 MethodFetchError | one of method.fetch_failed, pipelex.config.dependency_missing, method.not_found, method.package_invalid
+MethodFetchedPythonRefusedError | pipelex.deployment.custom_code_requires_sandbox
 MethodFileUnavailableError | one of runtime.unexpected, method.resource_missing
 MethodInstallError | one of pipelex.config.invalid, method.package_invalid
 MethodLockInvalidError | method.package_invalid
@@ -278,6 +282,7 @@ MultiplicityCountMismatchError | input.wrong_multiplicity
 NativeConceptDefinitionError | runtime.unexpected
 NativeConceptRedeclarationError | method.name_conflict
 NeitherUrlNorDataError | provider.response_invalid
+NestedImagePathLimitError | pipelex.deployment.image_paths_over_limit
 NestedKeyConflictError | pipe.template_render_failed
 NoInputsRequiredError | request.unsupported
 NullInputError | input.invalid
@@ -286,6 +291,7 @@ OptionalValueAbsentError | pipe.forced_input_absent
 OutputShapeUnavailableError | request.unsupported
 OutputStructureSchemaError | method.concept_invalid
 PdfDocumentUnreadableError | input.file_unreadable
+PdfTooManyPagesError | input.too_large
 PipeBatchTooWideError | input.too_large
 PipeComposeError | inherits cause, else pipe.output_invalid
 PipeComposeFactoryError | one of method.template_invalid, method.schema_violation
@@ -320,6 +326,7 @@ PipeOperatorModelAvailabilityError | inherits cause, else model.unavailable
 PipeOperatorModelChoiceError | inherits cause, else model.unknown
 PipeParallelFactoryError | method.schema_violation
 PipeRouterError | inherits cause, else runtime.unexpected
+PipeRunBudgetError | pipelex.deployment.pipe_run_budget_exceeded
 PipeRunError | inherits cause, else runtime.unexpected; or chosen: model.output_schema_mismatch, pipe.condition_unmatched, pipe.condition_refused, pipe.input_unresolved, method.function_invalid, method.template_invalid, method.pipe_unresolved, method.schema_violation, method.wiring_invalid, method.name_conflict, method.optional_unhandled, method.output_multiplicity_mismatch
 PipeRunInputsError | one of pipe.input_unresolved, input.missing, input.invalid, input.reference_not_found, method.wiring_invalid
 PipeRunParamsError | method.schema_violation
@@ -366,6 +373,7 @@ RecordingFormatUnsupportedError | input.file_type_unsupported
 RecordingTooLongError | input.too_large
 RemoteFileFetchError | one of input.file_unreadable, input.url_unreachable, provider.response_invalid
 RemoteFileTooLargeError | one of input.too_large, provider.response_invalid
+RepeatedValuesOverLimitError | pipelex.deployment.repeated_values_over_limit
 ReservedAudioConverterMethodError | pipelex.plugin.broken
 ReservedServiceErrorCodeError | pipelex.plugin.broken
 RetiredPluginEntryPointGroupError | pipelex.plugin.broken
@@ -458,6 +466,7 @@ UnsupportedSchemaError | runtime.unexpected
 UriContentTooLargeError | input.too_large
 UriReadRefusedError | one of security.input_url_refused, security.method_url_refused
 UriTextNotUtf8Error | input.file_unreadable
+UriTextRunBudgetError | input.too_large
 UriTextTooLargeError | input.too_large
 UrlSyntaxError | input.invalid
 ValidateBundleError | one of method.invalid, request.invalid

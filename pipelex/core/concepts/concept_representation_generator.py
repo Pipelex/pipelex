@@ -40,6 +40,21 @@ class PythonClassCall:
     fields: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class PythonUnexpandedClass:
+    """A nested class the Python representation names without expanding, once the generator's field budget is spent.
+
+    It renders as `ClassName(...)`, which reads as a placeholder for a value of that class rather than as an empty one.
+    """
+
+    class_name: str
+
+
+def unexpanded_class_placeholder(*, class_name: str) -> str:
+    """What stands for a nested class the generator does not expand: `ClassName(...)`, in both formats."""
+    return f"{class_name}(...)"
+
+
 class ConceptRepresentationGenerator:
     """Generates representation values for concepts in different formats.
 
@@ -54,16 +69,25 @@ class ConceptRepresentationGenerator:
 
     Inside the Python format, a nested class is a `PythonClassCall` node until the whole instantiation is rendered,
     and every string value is rendered through `escape_py_string`.
+
+    A nested class is expanded every time a field reaches it, so a few classes that each hold several fields of the next
+    one describe an example whose size multiplies at every level. `max_fields` bounds it: once the generator has
+    rendered that many fields, a nested class it reaches next is not expanded but named, as `ClassName(...)`, a string
+    in the JSON format and a `PythonUnexpandedClass` node in the Python one. The classes already being expanded finish
+    their own fields, so the example stays well formed. Without `max_fields`, every nested class is expanded.
     """
 
-    def __init__(self, output_format: ConceptRepresentationFormat):
+    def __init__(self, output_format: ConceptRepresentationFormat, *, max_fields: int | None = None):
         """Initialize the generator.
 
         Args:
             output_format: The representation format to generate.
+            max_fields: The most fields to render before a nested class is named rather than expanded; `None` for no bound.
         """
         self.output_format = output_format
         self._imports_needed: set[str] = set()
+        self._max_fields = max_fields
+        self._fields_rendered = 0
 
     @property
     def imports_needed(self) -> set[str]:
@@ -90,6 +114,7 @@ class ConceptRepresentationGenerator:
             Dict with concept and content keys
         """
         self._imports_needed.clear()
+        self._fields_rendered = 0
 
         content = self.generate_class_representation(structure_class, include_optional=include_optional)
 
@@ -103,6 +128,8 @@ class ConceptRepresentationGenerator:
     ) -> dict[str, Any] | str:
         """Generate representation for a StuffContent class (recursive).
 
+        The class itself is always expanded; the field budget applies to the classes nested in it.
+
         For JSON format: returns a dict with all fields
         For Python format: returns a string like "ClassName(field1=..., field2=...)"
 
@@ -113,12 +140,38 @@ class ConceptRepresentationGenerator:
         Returns:
             Dict (JSON) or string (Python) representing the class
         """
-        class_value = self._generate_class_value(content_class=content_class, include_optional=include_optional)
+        class_value = self._expand_class_value(content_class=content_class, include_optional=include_optional)
         if isinstance(class_value, PythonClassCall):
             return self._format_python_value(class_value)
         return class_value
 
+    def _is_field_budget_spent(self) -> bool:
+        return self._max_fields is not None and self._fields_rendered >= self._max_fields
+
+    def _unexpanded_class_value(self, *, class_name: str) -> str | PythonUnexpandedClass:
+        """What stands for a nested class once the field budget is spent: its name, never its fields."""
+        self._imports_needed.add(class_name)
+        match self.output_format:
+            case ConceptRepresentationFormat.JSON:
+                return unexpanded_class_placeholder(class_name=class_name)
+            case ConceptRepresentationFormat.PYTHON:
+                return PythonUnexpandedClass(class_name=class_name)
+            case ConceptRepresentationFormat.SCHEMA:
+                msg = "Schema format is not supported by ConceptRepresentationGenerator. Use render_concept_representation on Concept instead."
+                raise ValueError(msg)
+
     def _generate_class_value(
+        self,
+        *,
+        content_class: type[StuffContent],
+        include_optional: bool = True,
+    ) -> dict[str, Any] | PythonClassCall | str | PythonUnexpandedClass:
+        """The representation of a nested StuffContent class, or its name once the field budget is spent."""
+        if self._is_field_budget_spent():
+            return self._unexpanded_class_value(class_name=content_class.__name__)
+        return self._expand_class_value(content_class=content_class, include_optional=include_optional)
+
+    def _expand_class_value(
         self,
         *,
         content_class: type[StuffContent],
@@ -169,6 +222,7 @@ class ConceptRepresentationGenerator:
                 continue
 
             field_type = field_info.annotation
+            self._fields_rendered += 1
             field_value = self.generate_field_value(field_type, field_name=field_name)
             fields_dict[field_name] = field_value
 
@@ -306,21 +360,24 @@ class ConceptRepresentationGenerator:
         enum_values = list(enum_type)
         return enum_values[0].value if enum_values else f"{field_name}_enum"
 
-    def _generate_basemodel_representation(self, model_class: type[BaseModel]) -> dict[str, Any] | PythonClassCall:
+    def _generate_basemodel_representation(self, model_class: type[BaseModel]) -> dict[str, Any] | PythonClassCall | str | PythonUnexpandedClass:
         """Generate representation for a BaseModel that is not StuffContent.
 
         Args:
             model_class: The BaseModel class
 
         Returns:
-            Dict (JSON) or `PythonClassCall` node (Python)
+            Dict (JSON) or `PythonClassCall` node (Python), or the class's name once the field budget is spent
         """
         class_name = model_class.__name__
+        if self._is_field_budget_spent():
+            return self._unexpanded_class_value(class_name=class_name)
         self._imports_needed.add(class_name)
 
         fields_dict: dict[str, Any] = {}
         for field_name, field_info in model_class.model_fields.items():
             field_type = field_info.annotation
+            self._fields_rendered += 1
             field_value = self.generate_field_value(field_type, field_name=field_name)
             fields_dict[field_name] = field_value
 
@@ -430,6 +487,8 @@ class ConceptRepresentationGenerator:
         """
         if isinstance(value, PythonClassCall):
             return self._format_as_python(class_name=value.class_name, fields=value.fields)
+        elif isinstance(value, PythonUnexpandedClass):
+            return unexpanded_class_placeholder(class_name=value.class_name)
         elif isinstance(value, str):
             # Every string is a value, whatever it holds: a choice or a placeholder is never emitted as code.
             return escape_py_string(value)

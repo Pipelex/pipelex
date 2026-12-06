@@ -33,6 +33,7 @@ from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
 from pipelex.core.concepts.concept_representation_generator import ConceptRepresentationFormat
 from pipelex.core.concepts.exceptions import ConceptLibraryConceptNotFoundError
+from pipelex.core.concepts.expected_shape_budget import expected_shape_field_budget
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.exceptions import (
     ExplicitConceptIncompatibleError,
@@ -55,6 +56,7 @@ from pipelex.core.stuffs.stuff import DictStuff, Stuff
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_content_factory import StuffContentFactory
 from pipelex.core.stuffs.stuff_factory import StuffFactory
+from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.tools.typing.pydantic_utils import describe_exception_without_input, validation_error_locations
 from pipelex.tools.uri.uri_resolver import resolve_local_path_reference
 
@@ -190,15 +192,18 @@ class InputShaper:
         working_memory = WorkingMemory(root={})
         for variable_name, value in pipeline_inputs.items():
             stuff_spec = input_specs.get_required_stuff_spec(variable_name=variable_name)
-            stuff = cls._shape_one(
-                value,
-                concept_provider=concept_provider,
-                stuff_spec=stuff_spec,
-                variable_name=variable_name,
-                search_scope=search_scope,
-                read_scope=read_scope,
-                inputs_base_dir=inputs_base_dir,
-            )
+            # The pattern searches of one input's structured items share one budget, as the values of a slot do at the
+            # input gate, besides the budget of the run's inputs the caller may have opened around the shaping.
+            with charging_pattern_searches_to(budget=PatternSearchBudget.for_input()):
+                stuff = cls._shape_one(
+                    value,
+                    concept_provider=concept_provider,
+                    stuff_spec=stuff_spec,
+                    variable_name=variable_name,
+                    search_scope=search_scope,
+                    read_scope=read_scope,
+                    inputs_base_dir=inputs_base_dir,
+                )
             working_memory.add_new_stuff(name=variable_name, stuff=stuff)
         return working_memory
 
@@ -1164,8 +1169,14 @@ class InputShaper:
 
     @classmethod
     def _render_expected_shape(cls, *, concept_provider: ConceptProviderAbstract, stuff_spec: StuffSpec) -> str:
-        """Render the expected input shape from the signature, reused verbatim in D4 error hints."""
-        rendered = stuff_spec.render_stuff_spec(concept_provider=concept_provider, output_format=ConceptRepresentationFormat.JSON)
+        """Render the expected input shape from the signature, reused verbatim in D4 error hints.
+
+        The example is bounded by `[interpreter.method_limits] max_expected_shape_fields`, as every example
+        `StuffSpec.render_stuff_spec` writes: past it, a nested concept is named, `ClassName(...)`, rather than expanded.
+        """
+        rendered = stuff_spec.render_stuff_spec(
+            concept_provider=concept_provider, output_format=ConceptRepresentationFormat.JSON, max_fields=expected_shape_field_budget()
+        )
         return json.dumps(rendered, ensure_ascii=False)
 
     @classmethod

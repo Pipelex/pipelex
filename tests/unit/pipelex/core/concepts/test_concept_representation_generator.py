@@ -1,11 +1,12 @@
 """Unit tests for ConceptRepresentationGenerator."""
 
 import datetime
+import json
 from enum import StrEnum
 from typing import Any
 
 import pytest
-from pydantic import Field
+from pydantic import Field, create_model
 
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_representation_generator import (
@@ -660,3 +661,51 @@ class TestDateContentRepresentation:
         content = result["content"]
         assert isinstance(content, str)
         assert "date_date" not in content, f"Should not contain string placeholder: {content}"
+
+
+# =============================================================================
+# Tests for the field budget (a nested class named rather than expanded)
+# =============================================================================
+
+
+def _make_branching_levels(*, width: int, depth: int) -> type[StructuredContent]:
+    """A chain of classes in which each level holds `width` fields of the next level, so its full example multiplies at every level."""
+    leaf_class: type[StructuredContent] = create_model("BranchingLeaf", __base__=StructuredContent, label=(str, ...))
+    level_classes: list[type[StructuredContent]] = [leaf_class]
+    for level_index in range(depth):
+        field_definitions: dict[str, Any] = {f"part_{field_index}": (level_classes[-1], ...) for field_index in range(width)}
+        level_classes.append(create_model(f"BranchingLevel{level_index}", __base__=StructuredContent, **field_definitions))
+    return level_classes[-1]
+
+
+class TestFieldBudget:
+    """A generator given `max_fields` names a nested class once it has rendered that many fields."""
+
+    def test_an_example_within_the_budget_is_rendered_whole(self) -> None:
+        bounded = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON, max_fields=1000).generate_class_representation(
+            ContentWithNestedList
+        )
+        unbounded = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON).generate_class_representation(ContentWithNestedList)
+        assert bounded == unbounded
+
+    def test_a_deep_branching_class_is_named_past_the_budget_in_json(self) -> None:
+        top_class = _make_branching_levels(width=4, depth=12)
+        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.JSON, max_fields=40)
+        result = generator.generate_representation("test.Branching", structure_class=top_class, include_optional=False)
+
+        rendered = json.dumps(result)
+        assert "BranchingLevel" in rendered
+        assert "(...)" in rendered
+        # The fields rendered stay within the budget, plus the fields of the classes still open when it ran out.
+        assert rendered.count('"part_') + rendered.count('"label"') <= 40 + 4 * 12
+
+    def test_a_deep_branching_class_is_named_past_the_budget_in_python(self) -> None:
+        top_class = _make_branching_levels(width=4, depth=12)
+        generator = ConceptRepresentationGenerator(ConceptRepresentationFormat.PYTHON, max_fields=40)
+        result = generator.generate_class_representation(top_class)
+
+        assert isinstance(result, str)
+        assert "BranchingLevel" in result
+        assert "(...)" in result
+        assert '"BranchingLevel' not in result, "a named class is rendered as code, not as a quoted string"
+        assert result.count("part_") <= 40 + 4 * 12

@@ -4,8 +4,8 @@ from pydantic import BaseModel, ConfigDict
 
 from pipelex.cogt.content_generation.assignment_models import LLMAssignment, ObjectAssignment
 from pipelex.cogt.content_generation.dry_mock import (
-    dry_llm_gen_object,
-    dry_llm_gen_object_list,
+    dry_llm_gen_object_list_off_loop,
+    dry_llm_gen_object_off_loop,
     dry_llm_gen_text,
 )
 from pipelex.cogt.content_generation.object_class_resolution import resolve_object_class
@@ -46,7 +46,7 @@ async def llm_gen_object(object_assignment: ObjectAssignment, *, object_class: t
     if object_assignment.cogt_run_params.run_mode.is_dry:
         # A worker's activity runs this leaf with no scope open: its run's limits come from its job's metadata.
         with dry_leaf_limits(run_max_declared_item_count=llm_assignment.job_metadata.run_metadata.max_declared_item_count):
-            return dry_llm_gen_object(object_assignment, object_class=object_class)
+            return await dry_llm_gen_object_off_loop(object_assignment, object_class=object_class)
     llm_worker = get_llm_worker(llm_handle=llm_assignment.llm_handle)
     llm_job = LLMJobFactory.make_llm_job(
         job_metadata=llm_assignment.job_metadata,
@@ -98,7 +98,7 @@ async def llm_gen_object_list(object_assignment: ObjectAssignment, *, object_cla
     if object_assignment.cogt_run_params.run_mode.is_dry:
         # A worker's activity runs this leaf with no scope open: its run's limits come from its job's metadata.
         with dry_leaf_limits(run_max_declared_item_count=llm_assignment.job_metadata.run_metadata.max_declared_item_count):
-            return dry_llm_gen_object_list(object_assignment, object_class=object_class)
+            return await dry_llm_gen_object_list_off_loop(object_assignment, object_class=object_class)
     llm_worker = get_llm_worker(llm_handle=llm_assignment.llm_handle)
     llm_job = LLMJobFactory.make_llm_job(
         job_metadata=llm_assignment.job_metadata,

@@ -29,6 +29,7 @@ from pipelex.system.usage_stats.usage_stats_contract import UsageStatsOutcome
 from pipelex.system.usage_stats.usage_stats_runs import RunInferenceTally, tallying_inference_calls
 from pipelex.tools.log.error_fields import ERROR_CODE_FIELD, ERROR_TYPE_FIELD, error_fields
 from pipelex.tools.network.exceptions import SsrfBlockedError
+from pipelex.tools.uri.url_text_budget import scoped_run_url_text_budget
 
 if TYPE_CHECKING:
     from pipelex.core.pipes.pipe_output import PipeOutput
@@ -97,7 +98,9 @@ class PipeRun(PipeRunProtocol):
     ) -> PipeOutput:
         # The run's identifiers ride the payload; here is where a direct-mode run binds them onto every
         # record it emits, the delivery's included. The binding is released when the run returns.
-        with pipe_job.job_metadata.log_context():
+        # The run's URL text counts on one tally from its first step to its delivery, which reads the run's output in this
+        # process: the router's own scope joins it (`pipelex.tools.uri.url_text_budget`).
+        with pipe_job.job_metadata.log_context(), scoped_run_url_text_budget():
             try:
                 return await self._run_bound(pipe_job=pipe_job, delivery_assignment=delivery_assignment)
             except PipelexError as exc:
@@ -176,6 +179,9 @@ class PipeRun(PipeRunProtocol):
                 # output stays in-process, so stamping at every `PipeOutput(...)` site
                 # would be noise on ~17 constructors to serve one of them.
                 pipe_output.set_job_metadata(job_metadata=pipe_job.job_metadata)
+                # The run's values are held to the repetition limits together before the run counts as completed, so
+                # no webhook is told it completed while writing its output out would be refused.
+                pipe_output.working_memory.ensure_contents_repeats_within_limits()
                 # The run's own output takes its result line, once, here where the run ends with a value.
                 pipe_output.result_line = await result_line_of_run(
                     result_line=pipe_job.pipe.result_line, pipe_output=pipe_output, pipe_code=pipe_job.pipe.code
@@ -304,11 +310,14 @@ class PipeRun(PipeRunProtocol):
             usage_tally: The run's inference calls, when its statistics are reported.
         """
         pipeline_run_id = pipe_job.job_metadata.run_metadata.pipeline_run_id
+        trace_context = pipe_job.job_metadata.trace_context
         closed_graph: GraphSpec | None = None
         tracer_manager = GraphTracerManager.get_instance()
         if tracer_manager is not None:
             try:
-                closed_graph = tracer_manager.close_tracer(pipeline_run_id)
+                # The tracer is registered under the trace context's lookup key: the execution key a direct run's setup
+                # minted, or the graph id of a tracer a host opened under no key of its own.
+                closed_graph = tracer_manager.close_tracer(trace_context.lookup_key if trace_context is not None else pipeline_run_id)
             except OSError as close_error:
                 if execution_error is None and not run_was_cancelled:
                     # The run's failure is now this one, raised after the pipe executed, which the run's boundary reports.
@@ -327,14 +336,19 @@ class PipeRun(PipeRunProtocol):
         # not set an empty GraphSpec, preserving the --no-graph contract), usage events feed the
         # tokens_usages the submitter renders the cost report from.
         # The run's statistics read the same events, its usage events, whether the run completed or not.
-        trace_context = pipe_job.job_metadata.trace_context
         assembles_output = (
             pipe_output is not None and trace_context is not None and (trace_context.emit_graph_events or trace_context.emit_usage_events)
         )
         counts_usage = usage_tally is not None and trace_context is not None and trace_context.emit_usage_events
         trace_events: RunTraceEvents | None = None
         if assembles_output or counts_usage:
-            trace_events = read_run_trace_events(pipeline_run_id=pipeline_run_id)
+            # A run whose setup built the configured store wrote its events there as a writer of its own
+            # (`TraceContext.store_writer_id`): reading that writer's events alone keeps out those an earlier execution of
+            # the same run id left in the store.
+            trace_events = read_run_trace_events(
+                pipeline_run_id=pipeline_run_id,
+                writer_id=trace_context.store_writer_id if trace_context is not None else None,
+            )
         if pipe_output is not None and trace_context is not None and assembles_output:
             assemble_tracing_on_output(
                 pipe_output=pipe_output,

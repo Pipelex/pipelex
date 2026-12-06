@@ -490,6 +490,11 @@ class ApiRunner(PipelexMTHDSProtocol):
         orchestrator fails loud with `MissingOrchestratorError` (carrying the install hint), also
         before any library load.
 
+        Once the orchestrator's `start` returned, dispatched or refused, the run's setup is released: its
+        tracer, its entry in this process's run registry and its library. The run goes on, if it does, where
+        the orchestrator put it, so this process keeps nothing of it, and a later run may take the same
+        `pipeline_run_id` as soon as the orchestrator no longer holds a run under it.
+
         `pipeline_run_id` is the client-supplied run identifier — this source-available runner
         honors it (protocol: implementations MAY decline it, but then MUST 422;
         we accept it, and `StartAck.pipeline_run_id` echoes it back as authoritative).
@@ -545,7 +550,7 @@ class ApiRunner(PipelexMTHDSProtocol):
         pipelex_inputs: PipelineInputs | WorkingMemory | None = cast("PipelineInputs | WorkingMemory | None", inputs)
 
         execution_config = self.execution_config or get_config().interpreter.pipeline_execution
-        # The caller's current library, which a run that is not dispatched gives back.
+        # The caller's current library, which the run gives back once it is dispatched or refused.
         prev_library_id = get_current_library_id_or_none()
         # Wire and runtime share the `pipeline_run_id` name (master D1 as
         # revised — the id rename was reversed).
@@ -593,7 +598,6 @@ class ApiRunner(PipelexMTHDSProtocol):
         # Its results stored (with NO `key_prefix`: the runtime owns the `results/` leaf), the deployment's completion
         # target notified, then the caller's webhooks sent their event. The completion URL is dropped from the caller's
         # again now that the run's id is resolved, since the deployment's URL may name it.
-        dispatched = False
         try:
             delivery_assignment = start_delivery_assignment(caller_urls=caller_urls, pipeline_run_id=resolved_pipeline_run_id)
 
@@ -604,12 +608,13 @@ class ApiRunner(PipelexMTHDSProtocol):
             # dynamic_output_concept_ref and skips run registration + telemetry). `start` genuinely
             # enqueues the job and returns a `PipelexPipeDispatchAck` (ids only) immediately.
             dispatch_ack = await orchestrator.start(pipe_job=pipe_job, delivery_assignment=delivery_assignment)
-            dispatched = True
         finally:
-            if not dispatched:
-                # The run never left this process: what its setup registered is released, its id first of all, so the
-                # caller can submit it again, and the failure propagates.
-                release_run_setup(pipe_job=pipe_job, library_id=run_library_id, prev_library_id=prev_library_id)
+            # Whether the orchestrator took the run or refused it, nothing of it runs from this process once its `start`
+            # returned: an orchestrator copies every tree the job names before it returns (`OrchestratorProtocol`), and a
+            # run still in flight elsewhere is the orchestrator's to refuse a second time. So what the setup registered,
+            # the run's tracer, its id in this process's registry and its library, is released on every exit, the
+            # caller can submit the id again once the run is no longer in flight, and a failure keeps propagating.
+            release_run_setup(pipe_job=pipe_job, library_id=run_library_id, prev_library_id=prev_library_id)
 
         return PipelexRunResultStart(
             pipeline_run_id=resolved_pipeline_run_id,
@@ -1010,7 +1015,12 @@ async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str) 
             submitted_files=submitted_files,
         )
         return
-    pipe_code = run_request.pipe_code or select_tree_entry(tree=request_method.tree, method_label=method_label).pipe_ref
+    pipe_code = run_request.pipe_code
+    if not pipe_code:
+        # Reading the entry pipe parses every bundle, so it runs as a method load: off the event loop, its pattern
+        # searches charged to one method load's budget.
+        entry = await run_method_load(select_tree_entry, tree=request_method.tree, method_label=method_label)
+        pipe_code = entry.pipe_ref
     async with written_method_async(request_method=request_method) as written:
         yield _ResolvedRunSource(
             mthds_contents=None,

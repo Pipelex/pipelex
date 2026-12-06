@@ -476,6 +476,15 @@ class StuffArtefact:
             raise Jinja2ContextError(msg)
         return content.render_with_images(registry=registry, text_format=text_format)
 
+    def _rendered_data(self) -> object:
+        """The data the artefact's text is rendered from, its content, which the render budget sizes before converting it.
+
+        Called on the class (`RENDERED_DATA_HOOK` in `jinja2_render_budget.py`), never through the instance, whose
+        attributes answer the content's fields; a private name the artefact does not declare, so no template reads it.
+        """
+        content: object = self._stuff.content  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        return content  # pyright: ignore[reportUnknownVariableType]
+
     @override
     def __str__(self) -> str:
         """Return plain text content for string conversion."""

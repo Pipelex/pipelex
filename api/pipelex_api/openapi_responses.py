@@ -229,6 +229,11 @@ PROBLEM_503_STORAGE_UNAVAILABLE: dict[str, Any] = _problem(
     "the read, which may succeed later: fetch the link again after a while, or resolve the reference again once it has expired.",
 )
 
+PROBLEM_503_MTHDS_TOOL_THREADS_BUSY: dict[str, Any] = _problem(
+    "`runtime.unavailable` — every MTHDS tool thread of this process is busy and as many calls as "
+    "`MAX_WAITING_MTHDS_TOOL_CALLS` already wait for one. Send the request again after a while.",
+)
+
 # Attached to the composite `/v1` router (`pipelex_api.routes`), so every auth-wrapped operation documents
 # the failures any of them can produce: the router-level auth check (401), the body-size middleware
 # (413), request-shape and input-domain rejections (422), and the server-fault floor (500). Declaring

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import itertools
 import json
+import threading
 import time
 from typing import TYPE_CHECKING, Any, cast
 
@@ -11,7 +13,9 @@ from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.base_exceptions import PipelexError
 from pipelex.core.concepts.choice_options import DubiousOptionReason
+from pipelex.core.memory.exceptions import InputShapingError
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
+from pipelex.core.pipes import pattern_search_budgets
 from pipelex.core.pipes.inputs.exceptions import PipeRunInputsError
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
@@ -25,6 +29,7 @@ from pipelex.interpreter_hub import (
     set_current_library,
 )
 from pipelex.language import contract_facts
+from pipelex.pipe_machinery import pipe_abstract
 from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.pipeline.choice_option_warnings import build_choice_option_warnings
 from pipelex.pipeline.input_form import build_input_form, qualify_current_library_crate
@@ -90,6 +95,61 @@ template = "$codes"
 
 [pipe.list_codes.inputs]
 codes = { concept = "Text[]", pattern = "^(?:(a|aa)+$|.*x)" }
+"""
+
+
+_SLOTS_BACKTRACKING_MTHDS = """
+domain = "facts_run_budget_test"
+description = "Several plural slots whose pattern backtracks before it matches"
+
+[pipe.list_all_codes]
+type = "PipeCompose"
+description = "List the codes"
+output = "Text"
+template = "$codes_a $codes_b $codes_c"
+
+[pipe.list_all_codes.inputs]
+codes_a = { concept = "Text[]", pattern = "^(?:(a|aa)+$|.*x)" }
+codes_b = { concept = "Text[]", pattern = "^(?:(a|aa)+$|.*x)" }
+codes_c = { concept = "Text[]", pattern = "^(?:(a|aa)+$|.*x)" }
+"""
+
+_STRUCTURED_BACKTRACKING_MTHDS = """
+domain = "facts_structured_budget_test"
+description = "A structured input whose field pattern backtracks before it matches"
+
+[concept.Ticket]
+description = "A ticket"
+
+[concept.Ticket.structure]
+code = { type = "text", description = "The ticket code", required = true, pattern = "^(?:(a|aa)+$|.*x)" }
+
+[pipe.list_tickets]
+type = "PipeCompose"
+description = "List the tickets"
+inputs = { tickets = "Ticket[]" }
+output = "Text"
+template = "$tickets"
+"""
+
+
+def _slow_codes(*, count: int, prefix: str = "") -> list[str]:
+    """Distinct codes the backtracking pattern matches, each after a search of a few milliseconds."""
+    return [f"{'a' * 24}b{prefix}{'c' * index_code}x" for index_code in range(count)]
+
+
+def _examples_backtracking_mthds(*, count: int) -> str:
+    """A structure field whose pattern backtracks before it matches, with many examples it matches."""
+    examples = ", ".join(f'"{code}"' for code in _slow_codes(count=count))
+    return f"""
+domain = "facts_load_budget_test"
+description = "A structure field whose examples are slow to search"
+
+[concept.Ticket]
+description = "A ticket"
+
+[concept.Ticket.structure]
+code = {{ type = "text", description = "The ticket code", required = true, pattern = "^(?:(a|aa)+$|.*x)", examples = [{examples}] }}
 """
 
 
@@ -335,7 +395,8 @@ class TestContractFactProjection:
         try:
             result = await validate_bundle(mthds_contents=[_BACKTRACKING_MTHDS])
             pipe = next(pipe for pipe in result.pipes if pipe.code == "list_codes")
-            codes = ["a" * 26 + "bx"] * 40
+            # Distinct values: a value repeated is searched once, its outcome kept by the budget.
+            codes = ["a" * 26 + "b" + "c" * index_code + "x" for index_code in range(40)]
             assert contract_facts.search_pattern(text=codes[0], pattern="^(?:(a|aa)+$|.*x)") is True
             working_memory = WorkingMemoryFactory.make_from_pipeline_inputs(
                 cast("PipelineInputs", {"codes": codes}), concept_provider=get_concept_library(), input_specs=pipe.inputs, read_scope=None
@@ -350,6 +411,93 @@ class TestContractFactProjection:
             assert elapsed < 0.3 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
         finally:
             _teardown_validation_library(outer_library_id)
+
+    async def test_the_slots_of_one_run_share_one_pattern_search_budget(
+        self, mocker: MockerFixture, load_empty_library: Callable[[], str], job_metadata: JobMetadata
+    ) -> None:
+        """Slots each within their own budget are refused once the run's inputs together pass the run's budget, and the
+        check runs off the event loop.
+
+        The searches' clock is a counter, so each search is charged exactly 0.01 s: one slot's four values stay within the
+        run's 0.1 s, and only the three slots together pass it, however fast the machine searches.
+        """
+        mocker.patch.object(pattern_search_budgets, "get_max_run_input_pattern_search_seconds", return_value=0.1)
+        clock_ticks = itertools.count()
+        mocker.patch.object(contract_facts, "monotonic", side_effect=lambda: next(clock_ticks) * 0.01)
+        checking_threads: set[str] = set()
+        real_contract_break = pipe_abstract.contract_break
+
+        def recording_contract_break(**kwargs: Any) -> str | None:
+            checking_threads.add(threading.current_thread().name)
+            return real_contract_break(**kwargs)
+
+        mocker.patch.object(pipe_abstract, "contract_break", side_effect=recording_contract_break)
+        outer_library_id = load_empty_library()
+        try:
+            result = await validate_bundle(mthds_contents=[_SLOTS_BACKTRACKING_MTHDS])
+            pipe = next(pipe for pipe in result.pipes if pipe.code == "list_all_codes")
+            inputs = {f"codes_{slot}": [f"{slot}{index_code}x" for index_code in range(4)] for slot in ("a", "b", "c")}
+            working_memory = WorkingMemoryFactory.make_from_pipeline_inputs(
+                cast("PipelineInputs", inputs), concept_provider=get_concept_library(), input_specs=pipe.inputs, read_scope=None
+            )
+            started = time.perf_counter()
+            with pytest.raises(PipeRunInputsError, match="one run's inputs share were spent") as exc_info:
+                await pipe.ensure_inputs_honour_their_contracts(
+                    working_memory=working_memory, pipe_run_params=PipeRunParamsFactory.make_run_params(), job_metadata=job_metadata
+                )
+            elapsed = time.perf_counter() - started
+            assert exc_info.value.resolve_error_code() == CoreCode.INPUT_INVALID
+            assert elapsed < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+            assert checking_threads
+            assert all(name.startswith("pipelex-run-input") for name in checking_threads)
+        finally:
+            _teardown_validation_library(outer_library_id)
+
+    async def test_the_items_of_one_structured_input_share_one_pattern_search_budget(
+        self, mocker: MockerFixture, load_empty_library: Callable[[], str]
+    ) -> None:
+        """A structured input's items whose field each matches only after a long backtrack are refused while they are
+        shaped, once the input's shared budget runs out.
+        """
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 0.1)
+        outer_library_id = load_empty_library()
+        try:
+            result = await validate_bundle(mthds_contents=[_STRUCTURED_BACKTRACKING_MTHDS])
+            pipe = next(pipe for pipe in result.pipes if pipe.code == "list_tickets")
+            tickets = [{"code": code} for code in _slow_codes(count=60)]
+            started = time.perf_counter()
+            with pytest.raises(InputShapingError, match="could not be built") as exc_info:
+                WorkingMemoryFactory.make_from_pipeline_inputs(
+                    cast("PipelineInputs", {"tickets": tickets}), concept_provider=get_concept_library(), input_specs=pipe.inputs, read_scope=None
+                )
+            elapsed = time.perf_counter() - started
+            # The caller's refusal names the field, never its value; the validator's own sentence is the cause.
+            assert "the values of one input share were spent" in str(exc_info.value.__cause__)
+            assert elapsed < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+        finally:
+            _teardown_validation_library(outer_library_id)
+
+    async def test_the_examples_of_one_method_load_share_one_pattern_search_budget(
+        self, mocker: MockerFixture, load_empty_library: Callable[[], str]
+    ) -> None:
+        """A field whose many examples are each slow to search refuses its pattern as malformed once the load's budget is
+        spent, rather than holding the load for as long as it has examples.
+        """
+        mocker.patch.object(pattern_search_budgets, "get_max_method_load_pattern_search_seconds", return_value=0.1)
+        outer_library_id = load_empty_library()
+        try:
+            started = time.perf_counter()
+            with pytest.raises(PipelexError) as exc_info:
+                await validate_bundle(mthds_contents=[_examples_backtracking_mthds(count=200)])
+            elapsed = time.perf_counter() - started
+        finally:
+            _teardown_validation_library(outer_library_id)
+        problem = exc_info.value.to_problem(view=ProblemView.CALLER)
+        items = problem.errors or []
+        assert [(item.code, item.params.as_wire() if item.params is not None else None) for item in items] == [
+            (CoreCode.METHOD_CONTRACT_FACT_INVALID, {"field_path": "concept.Ticket.structure.code", "fact": "pattern", "reason": "malformed"})
+        ]
+        assert elapsed < 0.1 + 10 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
 
     async def test_a_misplaced_fact_is_refused_as_contract_fact_invalid(self, load_empty_library: Callable[[], str]) -> None:
         """A fact its site's value class rules out is refused under the standard's code, with its fact, reason and site."""
