@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A run's graph records each value once, in the new `GraphSpec.stuff_data` (Breaking)**: with `stuff_json_content` on, a graph now keeps the serialized content of each stuff once, in `stuff_data`, keyed by the digest its io items carry, and a node's input and output items no longer carry `data` of their own, where every node reading or writing a stuff kept its own copy of it, so a run whose steps all read one large value kept it once per step. A reader of a graph's values looks a stuff up as `stuff_data[item.digest]`; `GraphSpec` refuses a node io item carrying `data`, and a graph JSON written by an earlier version is read again only once its items' data is moved into `stuff_data`. The trace events still carry each io item's data whole, and both graph builders move it into the table with `lift_io_data` (`pipelex.graph.graphspec`). The ReactFlow page places each value on the one io item its pinned viewer reads it from.
+
 ## [v0.131.0] - 2026-12-07
 
 ### Fixed

@@ -8,7 +8,7 @@ class Mermaidflow(BaseModel):
 
     Attributes:
         mermaid_code: The generated Mermaid flowchart syntax.
-        stuff_data: Optional mapping from stuff mermaid IDs to their full IOSpec.data content.
+        stuff_data: Optional mapping from stuff mermaid IDs to the value the graph records for them (GraphSpec.stuff_data).
             Only populated when GraphConfig.data_inclusion.stuff_json_content is True.
         stuff_metadata: Optional mapping from stuff mermaid IDs to their display metadata (name, concept).
             Always populated when any stuff data is present.

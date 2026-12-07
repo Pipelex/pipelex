@@ -16,7 +16,7 @@ from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from pipelex.graph.graphspec import EdgeKind, EdgeSpec, GraphSpec, IOSpec, NodeSpec
+from pipelex.graph.graphspec import EdgeKind, EdgeSpec, GraphSpec, IOData, IOSpec, NodeSpec
 
 
 class ConditionOutputTyping(BaseModel):
@@ -58,14 +58,16 @@ def apply_condition_output_merges(*, graph: GraphSpec, merges: Sequence[Conditio
     """Move every merged digest onto its condition's output digest, across every io item and edge.
 
     A merged digest is resolved transitively, so a condition run as another condition's outcome
-    lands on the outer condition's digest. Each io item keeps its own concept, multiplicity and
-    data, except the items a typed condition covers, which take its typing: on the stuff the
+    lands on the outer condition's digest. Each io item keeps its own concept and multiplicity,
+    except the items a typed condition covers, which take its typing: on the stuff the
     condition's output resolves to, its own item and every item on a node outside every condition
     merged onto that stuff (the controllers enclosing it, the steps reading it), and, inside
     another condition's outcomes, the items on the nodes enclosing it. An item several typed
     conditions cover takes the outermost one's typing, the earlier in node order at equal depth.
     Applied once the graph is built, the rewrite does not depend on the order the merges were
-    recorded in.
+    recorded in. The graph's values follow their digests: the shared digest keeps the value it
+    holds, which is the last outcome's, and a merged digest's value is kept under it only when it
+    holds none, so every item still refers to a value the graph records once.
     """
     if not merges:
         return graph
@@ -82,8 +84,24 @@ def apply_condition_output_merges(*, graph: GraphSpec, merges: Sequence[Conditio
         update={
             "nodes": [_rewrite_node(node=node, renames=renames, shared_typings=shared_typings) for node in graph.nodes],
             "edges": [_rewrite_edge(edge=edge, renames=renames) for edge in graph.edges],
+            "stuff_data": _rekey_stuff_data(stuff_data=graph.stuff_data, renames=renames),
         }
     )
+
+
+def _rekey_stuff_data(*, stuff_data: dict[str, IOData], renames: dict[str, str]) -> dict[str, IOData]:
+    """The graph's values under the digests their items carry once the merged digests are renamed.
+
+    A digest no merge renames keeps its value; a renamed one's value lands on the digest it resolves to only when that
+    digest holds none, so the condition's own output keeps the value it holds.
+    """
+    rekeyed = {digest: value for digest, value in stuff_data.items() if digest not in renames}
+    for digest, value in stuff_data.items():
+        if digest in renames:
+            resolved = _resolve_digest(digest=digest, renames=renames)
+            if resolved is not None and resolved not in rekeyed:
+                rekeyed[resolved] = value
+    return rekeyed
 
 
 class _TypingScope(BaseModel):

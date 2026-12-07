@@ -161,6 +161,18 @@ class TestDryRunConditionSharedOutput:
             assert branch_output.concept == "Anything"
             assert analysis.stuff_registry[branch_output.digest].concept == "Anything"
 
+        # The graph records the value the condition returns, the default outcome's Text, which the batch aggregates.
+        follow_ups_digest = output_named(node_by_code(graph_spec, "route_each"), "follow_ups").digest
+        assert follow_ups_digest is not None
+        aggregated = graph_spec.stuff_data[follow_ups_digest]
+        assert isinstance(aggregated, dict)
+        aggregated_items = aggregated["items"]
+        assert isinstance(aggregated_items, list)
+        branch_digests = sorted(
+            {only_output(route_node).digest or "" for route_node in route_nodes}, key=lambda digest: int(digest.rsplit("-", 1)[-1])
+        )
+        assert [graph_spec.stuff_data[digest] for digest in branch_digests] == aggregated_items
+
     async def test_a_parallel_outcome_writes_the_stuff_its_condition_owns(self) -> None:
         graph_spec, _ = await dry_run_pipeline(mthds_contents=[DryRunConditionCases.PARALLEL_OUTCOME_MTHDS])
 
