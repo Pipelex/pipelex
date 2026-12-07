@@ -5,7 +5,8 @@ each field's `pattern`, and the entry pipe's input gate searches the `pattern` o
 values. Both are pure Python work, bounded by the run's pattern-search budget (`pipelex.core.pipes.pattern_search_budgets`)
 but able to take seconds within it, so on the event loop they would hold up every other request or activity the loop
 serves. They run in this pool, through `run_input_work`: the shaping in `prepare_pipe_job` and the gate's contract check
-in `PipeAbstract.ensure_inputs_honour_their_contracts`.
+in the content generator's ``check_input_contracts`` leaf (`check_input_contracts_with_texts`), which the entry pipe's input
+gate calls.
 
 The call runs in a copy of the caller's context, so it charges the budgets the caller opened. The pool is bounded, like
 the method-load pool and for the same reason: a burst of runs never takes the threads asyncio's default executor lends
