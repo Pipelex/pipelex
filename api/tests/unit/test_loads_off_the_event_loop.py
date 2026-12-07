@@ -208,7 +208,11 @@ class TestLoadsOffTheEventLoop:
         assert len(listed) == len(set(listed)), listed
 
     def test_a_validation_fetches_an_unshipped_dependency_off_the_event_loop(self, mocker: MockerFixture, tmp_path: Path):
-        """A tree calling a package nothing shipped resolves as its run would, by a fetch on a miss, in a worker thread."""
+        """A tree calling a package nothing shipped resolves as its run would, by a fetch on a miss, in the fetch pool.
+
+        The fetch runs in a thread of its own pool, never in the method-load pool, whose thread the load gives back while
+        the package is fetched.
+        """
         client = _build_client(mocker, tmp_path=tmp_path)
         mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
         fetching_threads: list[str] = []
@@ -230,4 +234,5 @@ class TestLoadsOffTheEventLoop:
             (CoreCode.METHOD_DEPENDENCY_MISSING, VENDORED_PROBE_ADDRESS)
         ], verdict
         assert len(fetching_threads) == 1
-        assert _in_the_method_load_pool(fetching_threads[0]), fetching_threads
+        assert fetching_threads[0].startswith("pipelex-fetch-on-miss"), fetching_threads
+        assert not _in_the_method_load_pool(fetching_threads[0]), fetching_threads

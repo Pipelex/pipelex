@@ -44,6 +44,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     BudgetKind,
     DescribedOperation,
     RenderBudget,
+    charge_data_conversion,
     charged_if_lazy,
     charged_iterable,
     check_int_result,
@@ -522,6 +523,13 @@ def charged_test(*, name: str, function: Callable[..., Any]) -> Callable[..., An
             units += comparison_units(operator=cost.comparison, left=value, right=args[0], limit=budget.remaining)
         elif cost.scans_text and isinstance(value, str):
             units += len(value)
+        elif cost.scans_text and is_data_object(value=value):
+            # The test converts an object of the run's data to text first: estimated without converting it, and the
+            # time the conversion takes charged before it runs.
+            charge_data_conversion(value=value, budget=budget)
+            units += data_text_bound(value, limit=budget.remaining)
+        elif cost.scans_text:
+            units += text_size(value, limit=budget.remaining)
         budget.charge(units=units, operation=operation, kind=BudgetKind.LOOP)
         return function(*_first_argument(pass_arg=pass_arg, context=context), value, *args, **kwargs)
 
@@ -573,8 +581,10 @@ def make_charged_finalize(*, inner: Callable[..., Any] | None) -> Callable[..., 
         budget = render_budget_of(context)
         autoescape = context.eval_ctx.autoescape
         # An object of the run's data is estimated without converting it (`data_text_bound`), since its exact size
-        # would take the conversion printing it makes anyway, and charged once converted.
+        # would take the conversion printing it makes anyway, and charged once converted; the time the conversion
+        # takes is charged before it runs.
         if is_data_object(value=value):
+            charge_data_conversion(value=value, budget=budget)
             budget.afford(units=STEP_UNITS + data_text_bound(value, limit=budget.remaining), operation=_PRINTING, kind=BudgetKind.OUTPUT)
         elif autoescape:
             budget.afford(units=STEP_UNITS + escaped_text_size(value, limit=budget.remaining), operation=_PRINTING, kind=BudgetKind.OUTPUT)

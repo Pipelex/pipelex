@@ -71,6 +71,7 @@ class PipelexErrorCode(StrEnum):
     DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT = "pipelex.deployment.image_paths_over_limit"
     DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED = "pipelex.deployment.pipe_run_budget_exceeded"
     DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT = "pipelex.deployment.repeated_values_over_limit"
+    DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED = "pipelex.deployment.validation_deadline_exceeded"
     DEPLOYMENT_TOKEN_CLAIMS_INVALID = "pipelex.deployment.token_claims_invalid"
     DOCGEN_ENGINE_UNAVAILABLE = "pipelex.docgen.engine_unavailable"
     DOCGEN_TEMPLATE_INVALID = "pipelex.docgen.template_invalid"
@@ -948,6 +949,20 @@ class DeploymentRepeatedValuesOverLimitParams(PipelexErrorParams):
     limit: int
 
 
+class DeploymentValidationDeadlineExceededParams(PipelexErrorParams):
+    """The parameters of `pipelex.deployment.validation_deadline_exceeded`.
+
+    The dry runs of a validation of the method took longer than this runtime allows.
+
+    Attributes:
+        limit: The most time this runtime gives one validation's dry runs.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED
+
+    limit: float = Field(ge=0)
+
+
 class DeploymentTokenClaimsInvalidParams(PipelexErrorParams):
     """The parameters of `pipelex.deployment.token_claims_invalid`.
 
@@ -1287,6 +1302,7 @@ PIPELEX_ERROR_PARAMS: dict[PipelexErrorCode, type[PipelexErrorParams]] = {
     PipelexErrorCode.DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT: DeploymentImagePathsOverLimitParams,
     PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED: DeploymentPipeRunBudgetExceededParams,
     PipelexErrorCode.DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT: DeploymentRepeatedValuesOverLimitParams,
+    PipelexErrorCode.DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED: DeploymentValidationDeadlineExceededParams,
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: DeploymentTokenClaimsInvalidParams,
     PipelexErrorCode.DOCGEN_ENGINE_UNAVAILABLE: DocgenEngineUnavailableParams,
     PipelexErrorCode.DOCGEN_TEMPLATE_INVALID: DocgenTemplateInvalidParams,
@@ -2003,6 +2019,25 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         ),
         other_step="contact_owner",
         other_step_detail="Ask the method's owner to change the method so that {slot} copies a shared value into fewer places.",
+    ),
+    PipelexErrorCode.DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED: PipelexErrorEntry(
+        title="The dry runs of a validation of the method took longer than this runtime allows",
+        domain="method",
+        retry="no",
+        status=422,
+        detail=(
+            "The dry runs of the method's validation ran past {limit} seconds, the most this runtime gives one validation's dry runs, and were "
+            "stopped."
+        ),
+        actor_step="change_method",
+        actor_step_detail=(
+            "Make the method's dry runs lighter, such as with fewer steps or branches that each run the level below again, so that its "
+            "validation's dry runs end within {limit} seconds, then validate it again."
+        ),
+        other_step="contact_owner",
+        other_step_detail=(
+            "Ask the method's owner to make the method's dry runs lighter, so that its validation's dry runs end within {limit} seconds."
+        ),
     ),
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: PipelexErrorEntry(
         title="The token's claims cannot be used",

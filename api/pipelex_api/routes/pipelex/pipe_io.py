@@ -11,7 +11,14 @@ from pipelex.pipeline.validate_bundle import build_pending_signatures
 from pydantic import BaseModel, Field
 
 from pipelex_api.json_body import JsonBodyRoute
-from pipelex_api.openapi_responses import PROBLEM_403_READ_SCOPE, PROBLEM_404_METHOD_PACKAGE, PROBLEM_500_HELD_BLOBS, PROBLEM_501_RUN_POLICY
+from pipelex_api.openapi_responses import (
+    PROBLEM_403_READ_SCOPE,
+    PROBLEM_404_METHOD_PACKAGE,
+    PROBLEM_429_METHOD_FETCHES,
+    PROBLEM_500_HELD_BLOBS,
+    PROBLEM_501_RUN_POLICY,
+    PROBLEM_503_METHOD_FETCH,
+)
 from pipelex_api.problem_view import problem_view_of
 from pipelex_api.routes.pipelex.crate_ops import (
     CrateInvalidReport,
@@ -128,7 +135,14 @@ PipeIOResponse = Annotated[Union[PipeIOValidReport, CrateInvalidReport], Field(d
     # On top of the composite router's shared 401/413/422/500: the refusals of the method's tree it shares with
     # `/resolve` and `/codegen`, a `read_scope` outside the caller's own, the `method_ref` package-not-found 404, a
     # damaged blob a hash entry names, and the Python policy's 501.
-    responses={403: PROBLEM_403_READ_SCOPE, 404: PROBLEM_404_METHOD_PACKAGE, 500: PROBLEM_500_HELD_BLOBS, 501: PROBLEM_501_RUN_POLICY},
+    responses={
+        403: PROBLEM_403_READ_SCOPE,
+        404: PROBLEM_404_METHOD_PACKAGE,
+        429: PROBLEM_429_METHOD_FETCHES,
+        500: PROBLEM_500_HELD_BLOBS,
+        501: PROBLEM_501_RUN_POLICY,
+        503: PROBLEM_503_METHOD_FETCH,
+    },
     # NOT tagged `x-mthds-protocol`: it carries the standard's artifacts under their neutral names,
     # but the route is a Pipelex API extension, and the flag marks the standard's five operations alone.
 )

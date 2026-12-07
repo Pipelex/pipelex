@@ -17,7 +17,14 @@ from pydantic import BaseModel, Field, model_validator
 from pipelex_api.disconnect_exceptions import ClientLeftError
 from pipelex_api.exceptions import RequestFieldConflictError
 from pipelex_api.json_body import JsonBodyRoute
-from pipelex_api.openapi_responses import PROBLEM_403_READ_SCOPE, PROBLEM_404_METHOD_PACKAGE, PROBLEM_500_HELD_BLOBS, PROBLEM_501_RUN_POLICY
+from pipelex_api.openapi_responses import (
+    PROBLEM_403_READ_SCOPE,
+    PROBLEM_404_METHOD_PACKAGE,
+    PROBLEM_429_METHOD_FETCHES,
+    PROBLEM_500_HELD_BLOBS,
+    PROBLEM_501_RUN_POLICY,
+    PROBLEM_503_METHOD_FETCH,
+)
 from pipelex_api.problem_view import problem_view_of
 from pipelex_api.routes.pipelex.crate_ops import (
     CrateInvalidReport,
@@ -118,7 +125,14 @@ CodegenResponse = Annotated[Union[CodegenValidReport, CrateInvalidReport], Field
     # On top of the composite router's shared 401/413/422/500: the refusals of the method's tree shared with `/resolve`,
     # a `read_scope` outside the caller's own, the `method_ref` package-not-found 404, a damaged blob a hash entry
     # names, and the Python policy's 501.
-    responses={403: PROBLEM_403_READ_SCOPE, 404: PROBLEM_404_METHOD_PACKAGE, 500: PROBLEM_500_HELD_BLOBS, 501: PROBLEM_501_RUN_POLICY},
+    responses={
+        403: PROBLEM_403_READ_SCOPE,
+        404: PROBLEM_404_METHOD_PACKAGE,
+        429: PROBLEM_429_METHOD_FETCHES,
+        500: PROBLEM_500_HELD_BLOBS,
+        501: PROBLEM_501_RUN_POLICY,
+        503: PROBLEM_503_METHOD_FETCH,
+    },
     # NOT tagged `x-mthds-protocol` — a Pipelex API extension, like `/resolve`. The MTHDS standard
     # specifies the crate this reads (the Library Crate Format); it specifies no type projection, so
     # every `target` here — `ts-zod` and `python-pydantic` no less than `python-structures` — is ours.

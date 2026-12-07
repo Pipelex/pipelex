@@ -31,6 +31,7 @@ from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.plugins.orchestrator_registry import OrchestratorRegistry
 from pipelex.runtime_bridge.payloads import PipelexPipeDispatchAck, PipelexPipeRunOutput
 from pipelex.runtime_bridge.serialization import serialize_completed_output
+from pipelex.system.storage_scope import SINGLE_TENANT_USER_ID
 from pytest_mock import MockerFixture
 
 from pipelex_api.api_config import ApiConfig
@@ -185,11 +186,11 @@ class TestCallerWebhooks:
     def test_execute_refuses_a_run_id_still_in_flight(self, mocker: MockerFixture) -> None:
         """A caller's id already registered for a run in flight is a 409, as on `/start`."""
         _register(mocker)
-        get_pipeline_manager().add_new_pipeline(pipe_code=None, pipeline_run_id=_RUN_ID)
+        get_pipeline_manager().add_new_pipeline(pipe_code=None, user_id=SINGLE_TENANT_USER_ID, pipeline_run_id=_RUN_ID)
         try:
             response = _client().post("/v1/execute", json=_run_body(pipeline_run_id=_RUN_ID))
         finally:
-            get_pipeline_manager().remove_pipeline(pipeline_run_id=_RUN_ID)
+            get_pipeline_manager().remove_pipeline(user_id=SINGLE_TENANT_USER_ID, pipeline_run_id=_RUN_ID)
 
         assert_problem(response, status=409, code=PipelexErrorCode.RUN_ALREADY_EXISTS)
 
@@ -399,8 +400,8 @@ class TestCallerWebhooks:
         assert_problem(response, status=500, code=CoreCode.RUNTIME_UNEXPECTED)
         release_spy.assert_called_once()
         # The id is free again: registering it does not collide with a run left behind.
-        get_pipeline_manager().add_new_pipeline(pipe_code=None, pipeline_run_id=_RUN_ID)
-        get_pipeline_manager().remove_pipeline(pipeline_run_id=_RUN_ID)
+        get_pipeline_manager().add_new_pipeline(pipe_code=None, user_id=SINGLE_TENANT_USER_ID, pipeline_run_id=_RUN_ID)
+        get_pipeline_manager().remove_pipeline(user_id=SINGLE_TENANT_USER_ID, pipeline_run_id=_RUN_ID)
 
     def test_a_started_run_leaves_nothing_behind_in_the_runner(self, mocker: MockerFixture) -> None:
         """Once the orchestrator took the run, the runner keeps neither its id, its library nor its tracer, and the id can be started again."""
@@ -419,7 +420,7 @@ class TestCallerWebhooks:
 
         assert first.status_code == 202, first.text
         assert first.json()["pipeline_run_id"] == _RUN_ID
-        assert get_pipeline_manager().get_optional_pipeline(pipeline_run_id=_RUN_ID) is None
+        assert get_pipeline_manager().get_optional_pipeline(user_id=SINGLE_TENANT_USER_ID, pipeline_run_id=_RUN_ID) is None
         run_library_id = libraries_at_dispatch[0]
         assert run_library_id is not None
         with pytest.raises(LibraryError):
@@ -433,4 +434,4 @@ class TestCallerWebhooks:
         assert second.status_code == 202, second.text
         assert second.json()["pipeline_run_id"] == _RUN_ID
         assert len(orchestrator.jobs) == 2
-        assert get_pipeline_manager().get_optional_pipeline(pipeline_run_id=_RUN_ID) is None
+        assert get_pipeline_manager().get_optional_pipeline(user_id=SINGLE_TENANT_USER_ID, pipeline_run_id=_RUN_ID) is None

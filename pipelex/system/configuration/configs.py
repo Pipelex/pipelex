@@ -178,6 +178,13 @@ class MethodLimitsConfig(ConfigModel):
     being visited once. A method whose walk would visit more is refused as the method's own: by its validation, whose
     dry run on mock inputs walks as a run with files would, and by a run's setup before any of its inputs is stored.
 
+    `max_shape_description_nodes` is the most nodes one description of shapes describes, counting a concept or a class at
+    every place it is held: the input and output form descriptors of a method's pipes (`pipelex.pipeline.input_form`),
+    each derived once for all of them, and the shape of one input of a PipeDocGen step
+    (`pipelex.cogt.doc_gen.input_shape`). Past it, every further concept or class reached is described as unknown, so a
+    concept whose fields each hold several fields of the next one cannot make a description multiply at every level.
+    Nothing is refused.
+
     `max_nested_image_paths` is the most image fields one structure a template reads may hold at any depth, counting each
     place a nested structure is held: a structure whose every level holds the level below more than once holds a number
     of them that doubles with each level, and a pipe whose template reads one holding more is refused when it is built
@@ -187,6 +194,11 @@ class MethodLimitsConfig(ConfigModel):
     names, so a chain of steps each copying the last value into two fields doubles what is written at every step while
     the run holds almost nothing. A pipe's output, and the run's values together when they are written out, are refused
     past either limit (`pipelex.core.stuffs.repeated_values`). A value that shares nothing is never refused.
+
+    `max_validation_dry_run_seconds` is the most time the dry runs of one in-process validation may take together, its
+    sweep of every pipe and the dry run that draws its graph, the method's loads not counted: past it they are stopped and the validation is refused
+    (`pipelex.pipeline.validation_deadline`). A dry run calls no model, so an ordinary method validates well within it. A
+    run has no such deadline. A request cannot change it.
     """
 
     max_declared_item_count: int = Field(ge=1, le=DECLARED_ITEM_COUNT_CEILING)
@@ -198,8 +210,10 @@ class MethodLimitsConfig(ConfigModel):
     max_run_input_pattern_search_seconds: float = Field(gt=0)
     max_expected_shape_fields: int = Field(ge=1)
     max_file_input_walk_visits: int = Field(ge=1)
+    max_shape_description_nodes: int = Field(ge=1)
     max_repeated_values: int = Field(ge=0)
     max_repeated_characters: int = Field(ge=0)
+    max_validation_dry_run_seconds: float = Field(gt=0)
 
     @model_validator(mode="after")
     def validate_max_declared_item_count_within_ceiling(self) -> Self:

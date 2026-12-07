@@ -52,6 +52,7 @@ from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.libraries.method_tree_listing import MethodTreeListing
 from pipelex.libraries.method_trees import ensure_bundle_text_as_listed
 from pipelex.libraries.pipe.pipe_suggestions import declared_pipe_refs
+from pipelex.methods.fetch_on_miss import fetching_off_the_load
 from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_run.pipe_job import PipeJob
@@ -201,21 +202,29 @@ async def acquire_library_async(
     there, while the library is still open and current, as :func:`acquire_library` translates them. On a failure, a
     cancellation included, the caller's outer current library is restored and the library torn down, once the worker
     thread has ended.
+
+    A package the bundles call by address that this host must fetch is fetched off the method-load thread
+    (`fetching_off_the_load`): the load stops before fetching, its library is torn down, the packages are fetched in the
+    fetch pool, and the library is acquired again, finding them installed.
     """
     _ensure_submitted_files_accompany_contents(mthds_contents=mthds_contents, submitted_files=submitted_files)
-    with _acquiring_library(library_id=library_id) as acquired_id:
-        qualified_main_pipe = await run_method_load(
-            _load_acquired_library,
-            library_id=acquired_id,
-            library_dirs=library_dirs,
-            mthds_contents=mthds_contents,
-            bundle_uris=bundle_uris,
-            library_dirs_are_callers=library_dirs_are_callers,
-            methods_dirs=methods_dirs,
-            submitted_files=submitted_files,
-            tree_listing=tree_listing,
-        )
-    return acquired_id, qualified_main_pipe
+
+    async def acquire_once() -> tuple[str, str | None]:
+        with _acquiring_library(library_id=library_id) as acquired_id:
+            qualified_main_pipe = await run_method_load(
+                _load_acquired_library,
+                library_id=acquired_id,
+                library_dirs=library_dirs,
+                mthds_contents=mthds_contents,
+                bundle_uris=bundle_uris,
+                library_dirs_are_callers=library_dirs_are_callers,
+                methods_dirs=methods_dirs,
+                submitted_files=submitted_files,
+                tree_listing=tree_listing,
+            )
+        return acquired_id, qualified_main_pipe
+
+    return await fetching_off_the_load(load=acquire_once)
 
 
 def _ensure_submitted_files_accompany_contents(*, mthds_contents: list[str] | None, submitted_files: Mapping[str, bytes] | None) -> None:

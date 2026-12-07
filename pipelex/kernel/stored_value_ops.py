@@ -21,11 +21,13 @@ from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.pipes.inputs.input_contract_check import InputContractBreak, make_input_contract_check
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.stuffs.exceptions import StoredValueUnreadableError
+from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.stored_value_walker import StoredValueAtPath, find_unloaded_stored_values
 from pipelex.runtime_hub import get_content_generator
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 from pipelex.tools.uri.uri_read_scope import UriReference
+from pipelex.tools.uri.uri_text import count_parsed_url_text
 
 
 async def load_stored_values_through_leaf(
@@ -47,6 +49,8 @@ async def load_stored_values_through_leaf(
 
     Raises:
         UriReadRefusedError: A stored value's URL is outside the run's read scope.
+        UriTextRunBudgetError: A `JSON` value's parsed tree, counted as its text's bytes, would take the run's URL text
+            past `[runtime.network] max_run_url_text_bytes`.
         StoredValueUnreadableError: A stored text is not a value of its content's kind.
     """
     with job_metadata.log_context():
@@ -58,7 +62,7 @@ async def load_stored_values_through_leaf(
             cogt_run_params=cogt_run_params,
             uri_references=_uri_references_of(stored_values=stored_values),
         )
-        _keep_loaded_texts(stored_values=stored_values, loaded_texts=loaded_texts)
+        await _keep_loaded_texts(stored_values=stored_values, loaded_texts=loaded_texts)
         return len(loaded_texts)
 
 
@@ -84,6 +88,8 @@ async def check_input_contracts_through_leaf(
 
     Raises:
         UriReadRefusedError: A stored value's URL is outside the run's read scope.
+        UriTextRunBudgetError: A `JSON` value's parsed tree, counted as its text's bytes, would take the run's URL text
+            past `[runtime.network] max_run_url_text_bytes`.
         StoredValueUnreadableError: A stored text is not a value of its content's kind.
     """
     with job_metadata.log_context():
@@ -94,7 +100,7 @@ async def check_input_contracts_through_leaf(
         verdict = await get_content_generator().check_input_contracts(
             job_metadata=job_metadata, cogt_run_params=cogt_run_params, input_contract_check=input_contract_check
         )
-        _keep_loaded_texts(stored_values=stored_values, loaded_texts=verdict.texts)
+        await _keep_loaded_texts(stored_values=stored_values, loaded_texts=verdict.texts)
         return verdict.contract_break
 
 
@@ -111,9 +117,17 @@ def _uri_references_of(*, stored_values: list[StoredValueAtPath]) -> list[UriRef
     ]
 
 
-def _keep_loaded_texts(*, stored_values: list[StoredValueAtPath], loaded_texts: list[str]) -> None:
-    """Keep each text the leaf read on its content, whose fields are left unchanged, so a dump of it is still its reference."""
+async def _keep_loaded_texts(*, stored_values: list[StoredValueAtPath], loaded_texts: list[str]) -> None:
+    """Keep each text the leaf read on its content, whose fields are left unchanged, so a dump of it is still its reference.
+
+    Raises:
+        UriTextRunBudgetError: A `JSON` value's parsed text would take the run past its URL text total.
+        StoredValueUnreadableError: A stored text is not a value of its content's kind.
+    """
     for stored_value, loaded_text in zip(stored_values, loaded_texts, strict=True):
+        if isinstance(stored_value.content, JSONContent):
+            # The leaf counted each URL's text once; each JSON value parsing it keeps a tree of its own, counted again.
+            await count_parsed_url_text(text=loaded_text, position=stored_value.position, input_name=stored_value.input_name)
         try:
             stored_value.content.accept_loaded_text(text=loaded_text)
         except StoredValueUnreadableError as exc:

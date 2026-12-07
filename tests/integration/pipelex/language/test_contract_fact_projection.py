@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import threading
@@ -10,9 +11,18 @@ import jsonschema
 import pytest
 from mthds.protocol.input_form import Aggregate, ChoiceOption, DocumentField, EnumField, ListField, NumberField, ObjectField, ProseField, ProseItem
 from mthds.protocol.problem.registry import CoreCode
+from pydantic import BaseModel, ValidationError, create_model
 
 from pipelex.base_exceptions import PipelexError
+from pipelex.cogt.content_generation import content_generator as content_generator_module
+from pipelex.cogt.content_generation import llm_generate as llm_generate_module
+from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.content_generation.content_generator import ContentGenerator
+from pipelex.cogt.content_generation.object_revalidation import revalidate_object_list_generation
+from pipelex.cogt.llm.llm_generation import LLMObjectListGeneration
+from pipelex.cogt.llm.llm_prompt_trace import LLMPromptTrace
+from pipelex.cogt.llm.llm_setting import LLMSetting
+from pipelex.cogt.llm.unrendered_llm_prompt import UnrenderedLLMPrompt
 from pipelex.core.concepts.choice_options import DubiousOptionReason
 from pipelex.core.memory.exceptions import InputShapingError
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
@@ -21,6 +31,7 @@ from pipelex.core.pipes.inputs import input_contract_check
 from pipelex.core.pipes.inputs.exceptions import PipeRunInputsError
 from pipelex.core.pipes.inputs.input_contract_check import InputContractBreak, InputContractVerdict
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import ProblemView
@@ -31,14 +42,18 @@ from pipelex.interpreter_hub import (
     get_library_manager,
     set_current_library,
 )
+from pipelex.kernel.templating_style_ops import resolve_templating_style
 from pipelex.language import contract_facts
 from pipelex.pipe_machinery import pipe_abstract, pipe_reading_stored_inputs
 from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.pipeline.choice_option_warnings import build_choice_option_warnings
 from pipelex.pipeline.input_form import build_input_form, qualify_current_library_crate
 from pipelex.pipeline.pipe_io_contracts import build_pipe_io_contracts
+from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.pipeline.validate_bundle import validate_bundle
 from pipelex.pipeline.validation_errors import warning_problem_items
+from pipelex.runtime_hub import get_class_registry
+from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.validation_error_types import PipeValidationErrorType
 
 if TYPE_CHECKING:
@@ -47,6 +62,7 @@ if TYPE_CHECKING:
     from mthds.protocol.pipeline_inputs import PipelineInputs
     from pytest_mock import MockerFixture
 
+    from pipelex.cogt.content_generation.content_generator_protocol import ContentGeneratorProtocol
     from pipelex.system.job_metadata import JobMetadata
 
 _FACTS_MTHDS = """
@@ -134,6 +150,44 @@ inputs = { tickets = "Ticket[]" }
 output = "Text"
 template = "$tickets"
 """
+
+
+_COMPOSED_BACKTRACKING_MTHDS = """
+domain = "facts_compose_budget_test"
+description = "A construct whose list of structures carries a field pattern that backtracks before it matches"
+
+[concept.RawTicket]
+description = "A ticket as written down"
+
+[concept.RawTicket.structure]
+code = { type = "text", description = "The ticket code", required = true }
+
+[concept.Ticket]
+description = "A ticket"
+
+[concept.Ticket.structure]
+code = { type = "text", description = "The ticket code", required = true, pattern = "^(?:(a|aa)+$|.*x)" }
+
+[concept.TicketBatch]
+description = "A batch of tickets"
+
+[concept.TicketBatch.structure]
+tickets = { type = "list", item_type = "concept", item_concept_ref = "facts_compose_budget_test.Ticket", description = "The tickets" }
+
+[pipe.batch_tickets]
+type = "PipeCompose"
+description = "Batch the tickets"
+inputs = { raws = "RawTicket[]" }
+output = "TicketBatch"
+
+[pipe.batch_tickets.construct]
+tickets = { from = "raws" }
+"""
+
+
+def _charging_nothing(*, budget: contract_facts.PatternSearchBudget) -> contextlib.nullcontext[contract_facts.PatternSearchBudget]:
+    """A block that charges its searches to no budget, standing in for the one a generator opens around a generation."""
+    return contextlib.nullcontext(budget)
 
 
 def _slow_codes(*, count: int, prefix: str = "") -> list[str]:
@@ -522,6 +576,146 @@ class TestContractFactProjection:
             elapsed = time.perf_counter() - started
             # The caller's refusal names the field, never its value; the validator's own sentence is the cause.
             assert "the values of one input share were spent" in str(exc_info.value.__cause__)
+            assert elapsed < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+        finally:
+            _teardown_validation_library(outer_library_id)
+
+    @pytest.mark.parametrize("is_validated_by_the_leaf", [True, False])
+    async def test_the_objects_of_one_generated_list_share_one_pattern_search_budget(
+        self,
+        mocker: MockerFixture,
+        load_empty_library: Callable[[], str],
+        job_metadata: JobMetadata,
+        content_generator: ContentGeneratorProtocol,
+        is_validated_by_the_leaf: bool,
+    ) -> None:
+        """The objects a model writes for one list, each with a field that matches only after a long backtrack, are
+        refused once the output's shared budget runs out, whether the leaf validated them into the caller's class or
+        handed back objects the generator validates.
+        """
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 0.1)
+        outer_library_id = load_empty_library()
+        try:
+            result = await validate_bundle(mthds_contents=[_STRUCTURED_BACKTRACKING_MTHDS])
+            pipe = next(pipe for pipe in result.pipes if pipe.code == "list_tickets")
+            ticket_concept = pipe.inputs.get_required_stuff_spec(variable_name="tickets").concept
+            ticket_class = get_class_registry().get_required_subclass(name=ticket_concept.structure_class_name, base_class=StuffContent)
+            rebuilt_ticket_class = create_model(ticket_class.__name__, code=(str, ...))
+            rows = [{"code": code} for code in _slow_codes(count=60)]
+
+            def leaf_writing_tickets(**_: Any) -> list[BaseModel]:
+                if is_validated_by_the_leaf:
+                    return [ticket_class.model_validate(row) for row in rows]
+                return [rebuilt_ticket_class.model_validate(row) for row in rows]
+
+            mocker.patch.object(content_generator_module, "llm_gen_object_list", new=mocker.AsyncMock(side_effect=leaf_writing_tickets))
+            started = time.perf_counter()
+            with pytest.raises(ValidationError, match="the values of one output share were spent"):
+                await content_generator.make_object_list(
+                    job_metadata=job_metadata,
+                    cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
+                    object_class=ticket_class,
+                    unrendered_prompt=UnrenderedLLMPrompt.make_from_texts(
+                        user_text="write the tickets", templating_style=resolve_templating_style(authored=None)
+                    ),
+                    llm_setting_for_object_list=LLMSetting(model="test-model", temperature=0.5),
+                )
+            assert time.perf_counter() - started < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+        finally:
+            _teardown_validation_library(outer_library_id)
+
+    async def test_the_objects_of_one_list_a_model_writes_share_one_pattern_search_budget_where_they_are_generated(
+        self,
+        mocker: MockerFixture,
+        load_empty_library: Callable[[], str],
+        job_metadata: JobMetadata,
+        content_generator: ContentGeneratorProtocol,
+    ) -> None:
+        """The objects of one list a model writes, each with a field that matches only after a long backtrack, are refused
+        once the output's shared budget runs out where the model's answer is validated, as on a worker that generates
+        them for another runtime, with no budget opened around the generation.
+        """
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 0.1)
+        outer_library_id = load_empty_library()
+        try:
+            result = await validate_bundle(mthds_contents=[_STRUCTURED_BACKTRACKING_MTHDS])
+            pipe = next(pipe for pipe in result.pipes if pipe.code == "list_tickets")
+            ticket_concept = pipe.inputs.get_required_stuff_spec(variable_name="tickets").concept
+            ticket_class = get_class_registry().get_required_subclass(name=ticket_concept.structure_class_name, base_class=StuffContent)
+            rows = [{"code": code} for code in _slow_codes(count=60)]
+
+            def answer_validated_by_the_worker(*, llm_job: Any, schema: type[BaseModel]) -> BaseModel:  # ruff: ignore[unused-function-argument]
+                return schema.model_validate({"items": rows})
+
+            worker = mocker.Mock()
+            worker.gen_object = mocker.AsyncMock(side_effect=answer_validated_by_the_worker)
+            mocker.patch.object(llm_generate_module, "get_llm_worker", return_value=worker)
+            mocker.patch.object(content_generator_module, "charging_pattern_searches_to", side_effect=_charging_nothing)
+            started = time.perf_counter()
+            with pytest.raises(ValidationError, match="the values of one output share were spent"):
+                await content_generator.make_object_list(
+                    job_metadata=job_metadata,
+                    cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
+                    object_class=ticket_class,
+                    unrendered_prompt=UnrenderedLLMPrompt.make_from_texts(
+                        user_text="write the tickets", templating_style=resolve_templating_style(authored=None)
+                    ),
+                    llm_setting_for_object_list=LLMSetting(model="test-model", temperature=0.5),
+                )
+            assert time.perf_counter() - started < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+        finally:
+            _teardown_validation_library(outer_library_id)
+
+    async def test_the_objects_of_one_list_another_runtime_returns_share_one_pattern_search_budget(
+        self, load_empty_library: Callable[[], str], mocker: MockerFixture
+    ) -> None:
+        """The objects of one list generated elsewhere and returned as data, each with a field that matches only after a
+        long backtrack, are refused once the output's shared budget runs out while the caller validates them.
+        """
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 0.1)
+        outer_library_id = load_empty_library()
+        try:
+            result = await validate_bundle(mthds_contents=[_STRUCTURED_BACKTRACKING_MTHDS])
+            pipe = next(pipe for pipe in result.pipes if pipe.code == "list_tickets")
+            ticket_concept = pipe.inputs.get_required_stuff_spec(variable_name="tickets").concept
+            ticket_class = get_class_registry().get_required_subclass(name=ticket_concept.structure_class_name, base_class=StuffContent)
+            rebuilt_ticket_class = create_model(ticket_class.__name__, code=(str, ...))
+            generation = LLMObjectListGeneration[Any](
+                generated_objects=[rebuilt_ticket_class.model_validate({"code": code}) for code in _slow_codes(count=60)],
+                rendered_prompt=LLMPromptTrace(user_text="write the tickets"),
+            )
+            started = time.perf_counter()
+            with pytest.raises(ValidationError, match="the values of one output share were spent"):
+                revalidate_object_list_generation(generation=generation, object_class=ticket_class, is_mock_built=False, dump_mode="json")
+            assert time.perf_counter() - started < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+        finally:
+            _teardown_validation_library(outer_library_id)
+
+    async def test_the_structures_one_construct_composes_share_one_pattern_search_budget(
+        self, mocker: MockerFixture, load_empty_library: Callable[[], str]
+    ) -> None:
+        """The structures one construct composes, each with a field that matches only after a long backtrack, are refused
+        once the output's shared budget runs out, rather than each spending the per-value limit.
+        """
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 0.1)
+        outer_library_id = load_empty_library()
+        inputs = {
+            "raws": {"concept": "facts_compose_budget_test.RawTicket", "content": [{"code": code} for code in _slow_codes(count=60)]},
+        }
+        try:
+            started = time.perf_counter()
+            with pytest.raises(PipelexError) as exc_info:
+                await PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE).execute(
+                    mthds_contents=[_COMPOSED_BACKTRACKING_MTHDS], pipe_code="batch_tickets", inputs=cast("PipelineInputs", inputs)
+                )
+            elapsed = time.perf_counter() - started
+            # The run's refusal names the field, never its value; the validator's own sentence is down its causes.
+            causes: list[BaseException] = []
+            cause: BaseException | None = exc_info.value
+            while cause is not None:
+                causes.append(cause)
+                cause = cause.__cause__ or cause.__context__
+            assert any("the values of one output share were spent" in str(cause) for cause in causes)
             assert elapsed < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
         finally:
             _teardown_validation_library(outer_library_id)

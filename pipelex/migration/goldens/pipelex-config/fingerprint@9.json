@@ -686,6 +686,24 @@
         "gt": 0
       }
     },
+    "interpreter.method_limits.max_shape_description_nodes": {
+      "value_type": "int",
+      "required": true,
+      "default": 100000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "interpreter.method_limits.max_validation_dry_run_seconds": {
+      "value_type": "float",
+      "required": true,
+      "default": 180.0,
+      "open_node": false,
+      "constraints": {
+        "gt": 0
+      }
+    },
     "interpreter.method_tree_limits": {
       "value_type": "table",
       "required": true,
@@ -1677,6 +1695,15 @@
       "value_type": "int",
       "required": true,
       "default": 100000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
+    "runtime.network.max_prompt_media_bytes": {
+      "value_type": "int",
+      "required": true,
+      "default": 500000000,
       "open_node": false,
       "constraints": {
         "ge": 1

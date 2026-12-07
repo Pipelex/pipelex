@@ -3404,10 +3404,6 @@ rationale = "Hub getter keyed by the pipe code; single operand."
 param = "pipe_code"
 rationale = "Hub getter keyed by the pipe code; single operand."
 
-["pipelex/interpreter_hub.py::get_pipeline"]
-param = "pipeline_run_id"
-rationale = "Hub getter keyed by the pipeline run id; single operand."
-
 ["pipelex/interpreter_hub.py::get_required_concept"]
 param = "concept_ref"
 rationale = "Hub getter keyed by the concept ref; single operand."
@@ -4640,18 +4636,6 @@ rationale = "Single-operand derivation over the taint analyses."
 param = "pipes"
 rationale = "Verb-object: builds contracts from the pipes; single operand."
 
-["pipelex/pipeline/pipeline_manager_abstract.py::PipelineManagerAbstract.get_optional_pipeline"]
-param = "pipeline_run_id"
-rationale = "Manager getter keyed by the run id; single operand."
-
-["pipelex/pipeline/pipeline_manager_abstract.py::PipelineManagerAbstract.get_pipeline"]
-param = "pipeline_run_id"
-rationale = "Manager getter keyed by the run id; single operand."
-
-["pipelex/pipeline/pipeline_manager_abstract.py::PipelineManagerAbstract.remove_pipeline"]
-param = "pipeline_run_id"
-rationale = "Verb-object: forgets the run named by the id; single operand."
-
 ["pipelex/pipeline/pipeline_response.py::PipelexRunResultExecute.from_pipe_output"]
 param = "pipe_output"
 rationale = "Factory from source: builds the result from the pipe output; single operand."
@@ -5620,11 +5604,19 @@ rationale = "Positional-Callable walk callback: the walk passes each container p
 param = "value"
 rationale = "Positional-Callable walk callback: the walk passes each element positionally."
 
+["pipelex/tools/jinja2/jinja2_render_budget.py::_conversion_container_units"]
+param = "value"
+rationale = "Positional-Callable walk callback: the walk passes each container positionally."
+
 ["pipelex/tools/jinja2/jinja2_render_budget.py::_data_container_units"]
 param = "value"
 rationale = "Positional-Callable walk callback: the walk passes each container positionally."
 
 ["pipelex/tools/jinja2/jinja2_render_budget.py::_data_leaf_units"]
+param = "value"
+rationale = "Positional-Callable walk callback: the walk passes each element positionally."
+
+["pipelex/tools/jinja2/jinja2_render_budget.py::_no_units"]
 param = "value"
 rationale = "Positional-Callable walk callback: the walk passes each element positionally."
 
@@ -5639,6 +5631,10 @@ rationale = "Positional-Callable walk callback: the walk passes each element pos
 ["pipelex/tools/jinja2/jinja2_render_budget.py::compare_weight"]
 param = "value"
 rationale = "Estimates what comparing the value costs; the limit stays keyword."
+
+["pipelex/tools/jinja2/jinja2_render_budget.py::data_conversion_units"]
+param = "value"
+rationale = "Estimates the time converting the run's data value takes; the limit stays keyword."
 
 ["pipelex/tools/jinja2/jinja2_render_budget.py::data_text_bound"]
 param = "value"

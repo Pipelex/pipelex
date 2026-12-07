@@ -320,11 +320,12 @@ def install_method_package(
     full_address: str | None = None,
     provenance: MethodProvenance | None = None,
     methods_dir: Path | None = None,
+    dir_name: str | None = None,
 ) -> InstalledMethod:
     """Install a method package directory into the installed-methods store.
 
-    Copies *package_dir* into ``<methods_dir>/<name>/`` (the global
-    ``~/.mthds/methods/`` by default) using a per-attempt unique staging directory
+    Copies *package_dir* into ``<methods_dir>/<dir_name>/`` (the global
+    ``~/.mthds/methods/`` by default, *name* by default) using a per-attempt unique staging directory
     and an atomic rename, stripping any ``.git/`` and writing the fetch provenance
     sidecar when one is given — so a partially-written install is never discovered
     and concurrent installers never share staging state.
@@ -337,11 +338,13 @@ def install_method_package(
 
     Args:
         package_dir: The package directory to copy from (e.g. inside a fresh clone).
-        name: The method name — becomes the install directory's name.
+        name: The method name — becomes the install directory's name unless *dir_name* names another.
         full_address: The package's full address, used to verify an occupant's identity
             and to name the package in collision errors.
         provenance: The fetch provenance to record beside the manifest, if any.
         methods_dir: Override for the installed-methods root (tests, project-local installs).
+        dir_name: The install directory's name, when it is not *name*: a store keyed by more than
+            the name, such as a runtime's own store of fetched packages, keyed by address and commit.
 
     Returns:
         The installed method, discovered from its final location — freshly written, or a
@@ -354,14 +357,15 @@ def install_method_package(
     target_root = (methods_dir or GLOBAL_METHODS_DIR).resolve()
     target_root.mkdir(parents=True, exist_ok=True)
 
-    final_dir = (target_root / name).resolve()
-    if final_dir == target_root or final_dir.parent != target_root or name.startswith("."):
+    install_dir_name = dir_name or name
+    final_dir = (target_root / install_dir_name).resolve()
+    if final_dir == target_root or final_dir.parent != target_root or install_dir_name.startswith("."):
         msg = f"Cannot install method '{name}': the name escapes the methods directory '{target_root}' or is not a valid method directory name."
         raise MethodInstallError(msg).with_error_code(CoreCode.METHOD_PACKAGE_INVALID).with_params(reason=MethodPackageReason.PACKAGE_NAME_INVALID)
     if final_dir.exists():
-        return _resolve_occupied_install_target(final_dir=final_dir, name=name, full_address=full_address)
+        return _resolve_occupied_install_target(final_dir=final_dir, name=install_dir_name, full_address=full_address)
 
-    staging_dir = Path(tempfile.mkdtemp(dir=target_root, prefix=f".{name}{_STAGING_SUFFIX}-"))
+    staging_dir = Path(tempfile.mkdtemp(dir=target_root, prefix=f".{install_dir_name}{_STAGING_SUFFIX}-"))
     try:
         shutil.copytree(package_dir, staging_dir, dirs_exist_ok=True)
         git_dir = staging_dir / ".git"
@@ -375,7 +379,7 @@ def install_method_package(
         if final_dir.exists():
             # The rename lost a race: someone installed into the target between our existence
             # check and our rename. Resolve the occupant by identity, exactly as above.
-            return _resolve_occupied_install_target(final_dir=final_dir, name=name, full_address=full_address)
+            return _resolve_occupied_install_target(final_dir=final_dir, name=install_dir_name, full_address=full_address)
         msg = f"Failed to install method '{name}' into '{target_root}': {exc}"
         raise MethodInstallError(msg) from exc
 

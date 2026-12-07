@@ -170,6 +170,37 @@ class UriTextRunBudgetError(UriTextTooLargeError):
     )
 
 
+class PromptMediaBudgetError(ToolError):
+    """Raised when the images and documents one inference call loads would pass `[runtime.network] max_prompt_media_bytes`.
+
+    A prompt's files that its model does not read by URL are loaded and sent inline, each read under
+    `[runtime.network] max_fetch_bytes`, and one call's files together under this total
+    (`pipelex.tools.uri.prompt_media_budget`). The files are the caller's or a method's, so it is ``input.too_large``, its
+    ``limit`` the total and its ``size`` what the call had loaded with the file that passed it, naming the input whose
+    value that file is when known.
+    """
+
+    error_code = CoreCode.INPUT_TOO_LARGE
+    user_action = UserAction(
+        kind=UserActionKind.CHANGE_INPUT,
+        detail="Give a step fewer or smaller images and documents, or raise [runtime.network] max_prompt_media_bytes on a runtime you run.",
+    )
+
+    def __init__(self, message: str, *, limit: int, size: int, input_name: str | None = None):
+        super().__init__(message)
+        self.limit = limit
+        self.size = size
+        self.input_name = input_name
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"input": self.input_name, "limit": self.limit, "size": self.size, "unit": InputTooLargeUnit.BYTES}
+
+    @override
+    def problem_location(self) -> ProblemLocation | None:
+        return make_location(input_name=self.input_name, field=None)
+
+
 class UriContentTooLargeError(ToolError):
     """Raised when the file behind a stored, local or data URL is past the cap its reader set, refused by its size unread.
 

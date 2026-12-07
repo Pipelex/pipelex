@@ -3,6 +3,7 @@ import base64
 import importlib
 import importlib.util
 from collections.abc import Coroutine
+from functools import partial
 from typing import Any, ClassVar, NamedTuple
 
 import httpx
@@ -24,6 +25,8 @@ from pipelex.cogt.model_backends.backend import InferenceBackend
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict, TokenCategory
 from pipelex.config import get_config
 from pipelex.tools.log.error_fields import error_fields
+from pipelex.tools.misc.async_utils import gather_bounded
+from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
 
 # The Gemini API version the client calls: the beta one, which serves every model the backend declares
 GEMINI_API_VERSION = "v1beta"
@@ -152,16 +155,16 @@ class GoogleFactory:
 
         # Add image parts if present
         if llm_prompt.user_images:
-            # Prepare all images in parallel
-            image_tasks = [cls.prepare_image_part(image) for image in llm_prompt.user_images]
-            image_parts = await asyncio.gather(*image_tasks)
+            # Prepare the images a few at a time, so a call past max_prompt_media_bytes stops reading the rest
+            image_factories = [partial(cls.prepare_image_part, image) for image in llm_prompt.user_images]
+            image_parts = await gather_bounded(image_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
             parts.extend(image_parts)
 
         # Add document parts if present
         if llm_prompt.user_documents:
-            # Prepare all documents in parallel
-            document_tasks = [cls.prepare_document_part(document) for document in llm_prompt.user_documents]
-            document_parts = await asyncio.gather(*document_tasks)
+            # Prepare the documents a few at a time, so a call past max_prompt_media_bytes stops reading the rest
+            document_factories = [partial(cls.prepare_document_part, document) for document in llm_prompt.user_documents]
+            document_parts = await gather_bounded(document_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
             parts.extend(document_parts)
 
         return genai_types.Content(parts=parts, role="user")

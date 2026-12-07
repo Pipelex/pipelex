@@ -1,9 +1,10 @@
 """Fetch a method package by reference: clone, resolve the commit, locate, bound, refuse.
 
-The clone rides the `mthds` fetch machinery as released (`clone_default_branch` for a bare
-address, `clone_at_version` for `@<tag>`, both depth-1 with a bounded timeout). The commit
-SHA of what was cloned is always resolved and recorded — tags can move, so the SHA is the
-honest cache key and what keeps runs explainable.
+The clone is depth-1 with a bounded timeout (`clone_default_branch` for a bare address, `clone_at_version` for
+`@<tag>`). Every git command here runs isolated from the git configuration and credentials of the user it runs as
+(`pipelex.methods.fetch_git`), reaching a private repository only with a token the operator names for its GitHub
+owner. The commit SHA of what was cloned is always resolved and recorded — tags can move, so the SHA is the honest
+cache key and what keeps runs explainable.
 """
 
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
@@ -11,12 +12,12 @@ from pathlib import Path
 
 from mthds.package.exceptions import VCSFetchError
 from mthds.package.manifest.schema import MethodsManifest
-from mthds.package.vcs_resolver import clone_at_version, clone_default_branch
 from mthds.protocol.problem.registry import CoreCode
 from pydantic import BaseModel, ConfigDict, Field
 
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.methods.exceptions import MethodFetchError, MethodPackageSymlinkError, MethodPackageTooLargeError
+from pipelex.methods.fetch_git import isolated_git_environment
 from pipelex.methods.fetch_limits import MAX_FETCHED_PACKAGE_FILES, MAX_FETCHED_PACKAGE_TOTAL_BYTES
 from pipelex.methods.method_ref import MethodRef
 from pipelex.methods.package_locator import locate_package_in_clone
@@ -24,6 +25,7 @@ from pipelex.methods.package_reason import MethodPackageReason
 from pipelex.methods.structures_check import ensure_no_structured_content_python
 
 GIT_REV_PARSE_TIMEOUT_SECONDS = 30
+GIT_CLONE_TIMEOUT_SECONDS = 120
 
 _SKIPPED_DIR_NAMES = {".git"}
 
@@ -96,6 +98,50 @@ def _without_host_directory(*, text: str, directory: Path) -> str:
     return "\n".join(line.rstrip() for line in text.splitlines()).strip()
 
 
+def _run_clone(*, args: list[str], clone_url: str, failure: str) -> None:
+    """Run `git clone --depth 1` with `args` before the URL and the destination, isolated from the user's git setup.
+
+    Raises:
+        VCSFetchError: git is not installed, the clone fails or it times out; `failure` names the clone in the message.
+    """
+    try:
+        subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+            ["git", "clone", "--depth", "1", *args],  # ruff: ignore[start-process-with-partial-path]
+            env=isolated_git_environment(clone_url=clone_url),
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=GIT_CLONE_TIMEOUT_SECONDS,
+        )
+    except FileNotFoundError as exc:
+        msg = "git is not installed or not found on PATH"
+        raise VCSFetchError(msg) from exc
+    except subprocess.CalledProcessError as exc:
+        msg = f"Failed to clone {failure}: {exc.stderr.strip()}"
+        raise VCSFetchError(msg) from exc
+    except subprocess.TimeoutExpired as exc:
+        msg = f"Timed out cloning {failure}"
+        raise VCSFetchError(msg) from exc
+
+
+def clone_default_branch(*, clone_url: str, destination: Path) -> None:
+    """Clone a repository's default branch with depth 1 into `destination`.
+
+    Raises:
+        VCSFetchError: The clone failed.
+    """
+    _run_clone(args=[clone_url, str(destination)], clone_url=clone_url, failure=f"'{clone_url}'")
+
+
+def clone_at_version(*, clone_url: str, version_tag: str, destination: Path) -> None:
+    """Clone a repository at `version_tag` with depth 1 into `destination`.
+
+    Raises:
+        VCSFetchError: The clone failed.
+    """
+    _run_clone(args=["--branch", version_tag, clone_url, str(destination)], clone_url=clone_url, failure=f"'{clone_url}' at tag '{version_tag}'")
+
+
 def resolve_head_commit_sha(*, clone_dir: Path) -> str:
     """Resolve the commit SHA a clone's HEAD points at.
 
@@ -111,6 +157,7 @@ def resolve_head_commit_sha(*, clone_dir: Path) -> str:
     try:
         result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
             ["git", "-C", str(clone_dir), "rev-parse", "HEAD"],  # ruff: ignore[start-process-with-partial-path]
+            env=isolated_git_environment(clone_url=None),
             capture_output=True,
             text=True,
             check=True,
@@ -145,6 +192,7 @@ def ensure_cloned_at_tag(*, clone_dir: Path, ref: MethodRef) -> None:
     try:
         result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
             ["git", "-C", str(clone_dir), "rev-parse", "--verify", "--quiet", f"refs/tags/{ref.tag}"],  # ruff: ignore[start-process-with-partial-path]
+            env=isolated_git_environment(clone_url=None),
             capture_output=True,
             text=True,
             check=False,

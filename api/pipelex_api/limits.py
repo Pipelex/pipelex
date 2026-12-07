@@ -46,6 +46,11 @@ MAX_SIGNED_LINK_TTL_SECONDS = 7 * 24 * 3600
 DEFAULT_MAX_METHOD_CACHE_CLONES = 64  # cached method-package clones (one per resolved commit SHA)
 DEFAULT_MAX_METHOD_CACHE_TOTAL_KIB = 512 * 1024  # 512 MiB across all cached clones
 DEFAULT_MAX_METHOD_CACHE_AGE_HOURS = 24  # a cached clone unused for this long is evicted
+# The `method_ref` fetches one caller may have running or waiting for a fetch thread at once, past which a new one is
+# answered 429, and how long a request waits for its whole fetch, its wait for a thread included, before it is answered
+# 503 `runtime.unavailable`. A fetch takes seconds, so one caller's ordinary requests reach neither.
+DEFAULT_MAX_METHOD_FETCHES_PER_CALLER = 64
+DEFAULT_METHOD_FETCH_DEADLINE_SECONDS = 300
 
 
 MAX_REQUEST_BODY_MIB = get_positive_int_env(env_var="MAX_REQUEST_BODY_MIB", default=DEFAULT_MAX_REQUEST_BODY_MIB)
@@ -120,6 +125,9 @@ STORAGE_LINK_TTL_SECONDS = signed_link_ttl_seconds(env_var="STORAGE_LINK_TTL_SEC
 MAX_METHOD_CACHE_CLONES = get_positive_int_env(env_var="MAX_METHOD_CACHE_CLONES", default=DEFAULT_MAX_METHOD_CACHE_CLONES)
 MAX_METHOD_CACHE_TOTAL_BYTES = get_positive_int_env(env_var="MAX_METHOD_CACHE_TOTAL_KIB", default=DEFAULT_MAX_METHOD_CACHE_TOTAL_KIB) * 1024
 MAX_METHOD_CACHE_AGE_SECONDS = get_positive_int_env(env_var="MAX_METHOD_CACHE_AGE_HOURS", default=DEFAULT_MAX_METHOD_CACHE_AGE_HOURS) * 3600
+
+MAX_METHOD_FETCHES_PER_CALLER = get_positive_int_env(env_var="MAX_METHOD_FETCHES_PER_CALLER", default=DEFAULT_MAX_METHOD_FETCHES_PER_CALLER)
+METHOD_FETCH_DEADLINE_SECONDS = get_positive_int_env(env_var="METHOD_FETCH_DEADLINE_SECONDS", default=DEFAULT_METHOD_FETCH_DEADLINE_SECONDS)
 
 # Standard base64 writes three bytes as four characters, padding the last group with `=`.
 _BASE64_GROUP_CHARS = 4
