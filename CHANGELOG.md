@@ -6,6 +6,10 @@
 
 - **One model call's images and documents are held to `[runtime.network] max_prompt_media_bytes`**: the images and documents an inference call loads to send its model inline, from storage, a local file or an http(s) URL, now count together against this new setting (500 MB by default), each still read under `max_fetch_bytes`, and a call whose files pass it fails with `input.too_large`, naming the input, the limit and the bytes loaded, without reading the files still to come. Files held inline as base64 or bytes, and files a model is sent by link, do not count.
 
+### Changed
+
+- **A `PipeExtract` step's `page_views_dpi` is at least 1**: a method setting it to `0` or below is now refused when it loads, as an invalid pipe, where it used to fail only when the step drew its page views. There is no upper bound: the page view pixel limits of `[runtime.pdf_reading]` still bound a large one.
+
 ### Fixed
 
 - **A `JSON` value read by URL counts its parsed object against `[runtime.network] max_run_url_text_bytes`**: each `JSON` value that parses a URL's text, which the run reads once and shares, now counts the text's bytes again for the object it keeps, before it parses, so several `JSON` values naming one large URL are held to the run's total like the text itself; one that would pass it fails with `input.too_large`, naming its input.
