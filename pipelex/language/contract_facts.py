@@ -26,6 +26,7 @@ import importlib
 import ipaddress
 import math
 import re
+import string
 import sys
 import threading
 from collections import OrderedDict
@@ -550,8 +551,40 @@ def _class_end(*, pattern: str, start: int) -> int:
     if index < len(pattern) and pattern[index] == "]":
         index += 1
     while index < len(pattern) and pattern[index] != "]":
-        index += 2 if pattern[index] == "\\" else 1
+        if pattern[index] == "\\":
+            index += 2
+        else:
+            index = _posix_class_end(pattern=pattern, start=index) or index + 1
     return index + 1
+
+
+_POSIX_CLASS_NAME_CHARACTERS = frozenset(string.ascii_letters + string.digits + " &_-.")
+"""What the `regex` engine reads as the name of a POSIX class `[:name:]` inside a character class."""
+
+_POSIX_CLASS_VALUE_CHARACTERS = _POSIX_CLASS_NAME_CHARACTERS | frozenset("/")
+"""What the `regex` engine reads as the value of a qualified POSIX class name, `[:property=value:]`."""
+
+
+def _posix_class_end(*, pattern: str, start: int) -> int | None:
+    """The index just past the POSIX class `[:…:]` opening at `start` inside a character class, read as the `regex` engine
+    reads one, whose `]` does not end the enclosing class, or `None` when no POSIX class opens there.
+    """
+    if not pattern.startswith("[:", start):
+        return None
+    index = start + 2
+    if index < len(pattern) and pattern[index] == "^":
+        index += 1
+    while index < len(pattern) and pattern[index] in _POSIX_CLASS_NAME_CHARACTERS:
+        index += 1
+    if index < len(pattern) and pattern[index] in ":=":
+        value_end = index + 1
+        while value_end < len(pattern) and pattern[value_end] in _POSIX_CLASS_VALUE_CHARACTERS:
+            value_end += 1
+        if pattern[index + 1 : value_end].strip():
+            index = value_end
+    if not pattern.startswith(":]", index):
+        return None
+    return index + 2
 
 
 def _group_body_start(*, pattern: str, start: int) -> int:

@@ -182,6 +182,11 @@ class TestContractFacts:
             ("a(?#x)(?#y){3}", 3),
             ("a(?#x\\)y){2}", 2),
             ("(?x)a (?#c) {3}", 3),
+            ("[[:alpha:]]{3}", 33),
+            ("[x[:digit:]y]", 13),
+            ("[^[:alpha:]](b){3}", 15),
+            ("[[:alpha:]a{3}]", 15),
+            ("[[:alpha]a{3}:]]", 15),
             ("(?x)" + ("a{" + " " * 20) * 170 + "}", 341),
         ],
     )
@@ -208,6 +213,8 @@ class TestContractFacts:
             "[a-z]{2001}",
             "^(ab)(?#c){100000}$",
             "[a-z](?#){100000}",
+            "[[:alpha:](?#](a{20000})",
+            "(?x)[[:alpha:]#](a{20000})",
         ],
     )
     def test_a_pattern_writing_out_past_the_bound_is_malformed(self, pattern: str) -> None:
