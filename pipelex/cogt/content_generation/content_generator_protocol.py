@@ -21,6 +21,7 @@ from pipelex.cogt.judgment.judgment_models import JudgmentOutcome
 from pipelex.cogt.llm.llm_generation import LLMObjectGeneration, LLMObjectListGeneration, LLMTextGeneration
 from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.cogt.llm.unrendered_llm_prompt import UnrenderedLLMPrompt
+from pipelex.core.pipes.inputs.input_contract_check import InputContractCheck, InputContractVerdict
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
@@ -171,6 +172,26 @@ class ContentGeneratorProtocol(Protocol):
 
         Returns:
             The texts, decoded as UTF-8, in the order of the references.
+        """
+        ...
+
+    def check_input_contracts(
+        self,
+        *,
+        job_metadata: JobMetadata,
+        cogt_run_params: CogtRunParams,
+        input_contract_check: InputContractCheck,
+    ) -> Coroutine[Any, Any, InputContractVerdict]:
+        """Read the stored texts the entry pipe's input check needs, then check every value against its slot's contract.
+
+        A leaf operation, since the check's pattern searches share budgets measured in wall time, which workflow code
+        must not depend on: the entry pipe's input gate hands its constrained values here and raises the refusal the
+        verdict names. The texts are read as ``load_stored_texts`` reads them, under the run's read scope, and come back
+        with the verdict, so the gate keeps them on its contents, as ``load_stored_texts`` leaves them. The
+        pattern searches of every slot share the run's inputs' budget, ``max_run_input_pattern_search_seconds``.
+
+        Returns:
+            The texts, in the order of the check's ``uri_references``, and the first value breaking its slot's contract.
         """
         ...
 
