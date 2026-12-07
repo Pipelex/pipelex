@@ -7,6 +7,12 @@
 - **A method's form descriptors, and a PipeDocGen input's shape, describe at most `max_shape_description_nodes` nodes**: the input and output form descriptors a validation returns, which write a concept out again under every field holding it, and the shape of a PipeDocGen step's input that its template is checked against, now count their nodes, and past the new `[interpreter.method_limits] max_shape_description_nodes` (100,000 by default) every further concept or class they reach is described as `unknown`, an input shape's `any`, where a concept whose fields each hold several fields of the next one was written out in full at every level. Nothing is refused, and a description within the budget is unchanged. `InputFormDeriver`, `shape_of_class` and `shape_of_input` take the budget as a required `node_budget`.
 - **A template's render budget charges converting a value of the run's data for the time it takes**: printing, formatting, tagging or rendering a structured value with its images, a filter or a test reading its text, a format string or `%` placing it, and a list or a dict holding it printed, now charge the render 2,048 units for every object converted and 128 for each of its fields, wherever the value holds them, before the conversion runs and at every occurrence of the value, where only the characters written were charged, so a template that converts a deeply nested value many times stops at its budget. A value held in a list or a dict is no longer converted to measure the list's text. The text a template renders within its budget is unchanged, and a long text is still charged its characters once.
 
+## [v0.127.2] - 2026-12-07
+
+### Fixed
+
+- **A run's entry inputs can be checked before it is dispatched**: `PipeJob.check_entry_inputs_ahead()` checks the entry pipe's input contracts and options in the process that dispatches the run, refusing a value with the input gate's own `input.invalid`, and marks the job's params with the new `PipeRunParams.are_entry_inputs_checked`, so the entry pipe does not check them again in the process that runs it, such as a workflow engine's. A value given by URL is loaded in the dispatching process and handed to the run inline, so the run reads the value that was checked. A run nobody checked ahead checks its inputs at its entry pipe as before.
+
 ## [v0.127.1] - 2026-12-06
 
 ### Fixed
