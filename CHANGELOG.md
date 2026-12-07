@@ -12,6 +12,12 @@
 - **The API server keeps the packages it fetches on a miss in a store of its own**: a runtime that runs the methods its callers send installs a package fetched by address into `pipelex/fetched-methods/` in its user's cache directory (`~/.cache`, or `$XDG_CACHE_HOME`), created open to that user alone, one directory per package keyed by its full address and the commit fetched, so two packages that share a name under different addresses both install and load, where the second used to fail with `MethodInstallError`. It still reads `~/.mthds/methods/`, which it no longer writes, and the command line and a program embedding Pipelex install there as before. `install_method_package` takes an optional `dir_name` for the install directory.
 - **A load waiting for a package fetched on a miss holds no method-load thread**: when a run's library is acquired or a bundle is validated from asynchronous code, as on the API server, a load that misses packages it would fetch stops before fetching any, giving back its method-load thread; the packages are fetched in a pool of their own, under the same bounds as before, and the load runs again in a fresh library. A fetch that failed is answered with its error when the load runs again, and is not made twice. `fetching_off_the_load` in `pipelex.methods.fetch_on_miss` runs a load this way.
 
+## [v0.128.0] - 2026-12-07
+
+### Fixed
+
+- **The entry pipe's input check runs in the content generator's `check_input_contracts` leaf, plugin API version 16 (Breaking)**: the input gate hands the values of every slot declaring contract facts or options to the new leaf, which reads their stored texts as `load_stored_texts` does, checks each value under the run's pattern-search budget, and answers the texts with the verdict (`InputContractCheck` and `InputContractVerdict` in `pipelex.core.pipes.inputs.input_contract_check`); the gate keeps the texts on its contents and raises the refusal the verdict names as `input.invalid`. A runtime running pipes as replayable workflow code dispatches the leaf where wall time is allowed and records its verdict, so the check's budget is no longer spent in workflow code. `PipeJob.check_entry_inputs_ahead()`, `PipeAbstract.check_entry_inputs_ahead()` and `PipeRunParams.are_entry_inputs_checked` are removed, and `PLUGIN_API_VERSION` moves to 16, so a plugin declaring `targets_api = 15` is refused at discovery with `PluginApiVersionMismatchError`.
+
 ## [v0.127.2] - 2026-12-07
 
 ### Fixed
