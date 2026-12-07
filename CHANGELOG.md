@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **One model call's images and documents are held to `[runtime.network] max_prompt_media_bytes`**: the images and documents an inference call loads to send its model inline, from storage, a local file or an http(s) URL, now count together against this new setting (500 MB by default), each still read under `max_fetch_bytes`, and a call whose files pass it fails with `input.too_large`, naming the input, the limit and the bytes loaded, without reading the files still to come. Files held inline as base64 or bytes, and files a model is sent by link, do not count.
+
 ### Fixed
 
 - **The built-in PDF engine scales a large image down in bounded memory**: an image whose longer side passes `[runtime.doc_gen_limits] max_image_side_pixels` is now scaled a strip of rows at a time, each strip converted on its own to the colour mode it is scaled in, so the memory it takes beside the decoded image is bounded by `max_image_side_pixels` whatever its colour mode, where a palette or transparent image used to be copied whole into its scaling mode first, several times its decoded size. The image prints as before, at the same size and resolution.

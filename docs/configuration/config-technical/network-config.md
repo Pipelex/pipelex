@@ -15,6 +15,7 @@ A method's values can carry `http://` and `https://` URLs: an image input, a PDF
 is_fetch_ssrf_guard_enabled = true
 max_fetch_bytes = 100_000_000
 max_run_url_text_bytes = 500_000_000
+max_prompt_media_bytes = 500_000_000
 name_resolution_threads = 32
 name_resolution_timeout_seconds = 10.0
 ```
@@ -83,6 +84,19 @@ Raise it on a self-hosted deployment whose methods read many large texts by URL,
 ```toml
 [runtime.network]
 max_run_url_text_bytes = 2_000_000_000
+```
+
+## How much one model call loads of its images and documents
+
+A model that does not read a prompt's image or document by its link, and every model for a file held in storage or on the local disk, is sent the file inline: Pipelex loads it, under `max_fetch_bytes`, and encodes it for the request. The files one inference call loads this way, its images and its documents together, are held to `max_prompt_media_bytes`, 500 MB by default, so that a prompt naming many large files cannot make a single call hold more than the deployment allows. It must be at least 1.
+
+The files are read a few at a time, and each one's bytes are counted once it is read. As soon as the call's files pass the total, the call fails with `input.too_large`, naming the input of the file that passed it, whose `limit` is `max_prompt_media_bytes` and whose `size` is what the call had loaded with that file, in bytes; its advice names this setting, and the files still to read are never read. A file the prompt already holds as base64 or bytes, or one a model is sent by its link, is not loaded by the call and does not count. The total bounds one call: each step's calls, and each call a run makes, count on a total of their own, and a call's files are dropped once its request is sent.
+
+Raise it on a self-hosted deployment whose prompts carry many large files, leaving the process room for several calls that size at once:
+
+```toml
+[runtime.network]
+max_prompt_media_bytes = 2_000_000_000
 ```
 
 ## How host names are resolved

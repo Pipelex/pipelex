@@ -33,6 +33,7 @@ signed_urls_lifespan_seconds = 3600
 is_fetch_ssrf_guard_enabled = true
 max_fetch_bytes = 100_000_000
 max_run_url_text_bytes = 500_000_000
+max_prompt_media_bytes = 500_000_000
 name_resolution_threads = 32
 name_resolution_timeout_seconds = 10.0
 

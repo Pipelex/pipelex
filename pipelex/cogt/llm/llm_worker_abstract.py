@@ -39,6 +39,7 @@ from pipelex.system.telemetry.otel_constants import (
 )
 from pipelex.system.telemetry.otel_factory import OtelFactory
 from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
+from pipelex.tools.uri.prompt_media_budget import scoped_prompt_media_budget
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -597,7 +598,9 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
                 try:
                     self.check_request(inference_model=self.inference_model, job_params=self._sent_job_params(llm_job=llm_job), is_structured=False)
                     try:
-                        text_result = await self._gen_text(llm_job=llm_job)
+                        # The prompt's images and documents the call loads share one budget
+                        with scoped_prompt_media_budget():
+                            text_result = await self._gen_text(llm_job=llm_job)
                     except (LLMCompletionTruncatedError, LLMCompletionRefusedError):
                         # The stop check refused a text the provider answered and billed: its usage is reported all the same
                         self._report_billed_failed_job(span=span, llm_job=llm_job)
@@ -650,7 +653,9 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
                     self.check_request(inference_model=self.inference_model, job_params=self._sent_job_params(llm_job=llm_job), is_structured=True)
                     is_answered = False
                     try:
-                        object_result = await self._gen_object(llm_job=llm_job, schema=schema)
+                        # The prompt's images and documents the call loads share one budget
+                        with scoped_prompt_media_budget():
+                            object_result = await self._gen_object(llm_job=llm_job, schema=schema)
                         is_answered = True
                     finally:
                         if not is_answered:

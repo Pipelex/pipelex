@@ -1682,6 +1682,15 @@
         "ge": 1
       }
     },
+    "runtime.network.max_prompt_media_bytes": {
+      "value_type": "int",
+      "required": true,
+      "default": 500000000,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
     "runtime.network.max_run_url_text_bytes": {
       "value_type": "int",
       "required": true,

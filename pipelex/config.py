@@ -116,6 +116,25 @@ def run_url_text_max_bytes() -> int:
     return optional_config.runtime.network.max_run_url_text_bytes
 
 
+PROMPT_MEDIA_BYTES_FALLBACK = 500_000_000
+"""The images and documents one inference call loads when no config is loaded: the default ``pipelex/pipelex.toml`` ships, which a test pins.
+
+A safety floor, as :data:`FETCH_MAX_BYTES_FALLBACK` is.
+"""
+
+
+def prompt_media_max_bytes() -> int:
+    """The most bytes of the images and documents one inference call loads to send its model inline, all together (non-raising).
+
+    The config's ``runtime.network.max_prompt_media_bytes``, falling back to :data:`PROMPT_MEDIA_BYTES_FALLBACK` when
+    no config is set.
+    """
+    optional_config = get_optional_config()
+    if not isinstance(optional_config, PipelexConfig):
+        return PROMPT_MEDIA_BYTES_FALLBACK
+    return optional_config.runtime.network.max_prompt_media_bytes
+
+
 NAME_RESOLUTION_THREADS_FALLBACK = 32
 """The resolver pool's size when no config is loaded: the default ``pipelex/pipelex.toml`` ships, which a test pins."""
 

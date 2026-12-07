@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:5da68123bff55c1b9cbf092316d2c620c854ab76e58d6f432c50a1ff3ae5f99e"
+digest = "sha256:544c484aab474e42d718285dfe2fff987248847c5a84872c3e7b54ef349dc7ce"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-06T13:32:23Z"
-rationale = "clean-pass: merge of dev into this branch; the two [interpreter.method_limits] pattern-search budgets stay documented in library-config.md, beside dev's reworded expected-shape limit"
+reviewed_at = "2026-12-07T08:42:02Z"
+rationale = "real-catch: [runtime.network] gains max_prompt_media_bytes; network-config.md documents it in the defaults block and a section of its own, and an added key with a shipped default needs no migration ledger step"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "clean-pass: merge of dev into this branch; the two [interpreter.met
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:863cddeb10059c332a89117c7fb5a0df116d42dd"
+"pipelex/pipelex.toml" = "blob:f5e91a9002921d3c771b0b671bbaceeb8e387fc0"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"
@@ -24,6 +24,6 @@ rationale = "clean-pass: merge of dev into this branch; the two [interpreter.met
 "pipelex/tools/document_conversion/document_conversion_config.py" = "blob:e60253aa7073529674eb3ec3b9561b7b87d565cc"
 "pipelex/tools/log/log_config.py" = "blob:0a893b9e62737b7954a924eaed577ba5c8ef9eaf"
 "pipelex/tools/log/log_levels.py" = "blob:12b94e4d4793a70156ac547ee20c9d483910ecae"
-"pipelex/tools/network/network_config.py" = "blob:e77d8b0fb0eac8eeca94ff602e3042413cbe91d2"
+"pipelex/tools/network/network_config.py" = "blob:dc50819f70b10a834a7579559afe5462bd022f40"
 "pipelex/tools/secrets/secrets_config.py" = "blob:cf30aaec1c76c9cabc0531a5b9fe681e153d7024"
 "pipelex/tools/storage/storage_config.py" = "blob:1e8ef6a864134d075fd9a4391812862816617d9b"
