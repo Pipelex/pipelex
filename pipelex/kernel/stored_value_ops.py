@@ -19,11 +19,13 @@ from typing import Any
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.exceptions import StoredValueUnreadableError
+from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.stored_value_walker import find_unloaded_stored_values
 from pipelex.runtime_hub import get_content_generator
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 from pipelex.tools.uri.uri_read_scope import UriReference
+from pipelex.tools.uri.uri_text import count_parsed_url_text
 
 
 async def load_stored_values_through_leaf(
@@ -45,6 +47,8 @@ async def load_stored_values_through_leaf(
 
     Raises:
         UriReadRefusedError: A stored value's URL is outside the run's read scope.
+        UriTextRunBudgetError: A `JSON` value's parsed tree, counted as its text's bytes, would take the run's URL text
+            past `[runtime.network] max_run_url_text_bytes`.
         StoredValueUnreadableError: A stored text is not a value of its content's kind.
     """
     with job_metadata.log_context():
@@ -62,6 +66,9 @@ async def load_stored_values_through_leaf(
             uri_references=uri_references,
         )
         for stored_value, loaded_text in zip(stored_values, loaded_texts, strict=True):
+            if isinstance(stored_value.content, JSONContent):
+                # The leaf counted each URL's text once; each JSON value parsing it keeps a tree of its own, counted again.
+                await count_parsed_url_text(text=loaded_text, position=stored_value.position, input_name=stored_value.input_name)
             try:
                 stored_value.content.accept_loaded_text(text=loaded_text)
             except StoredValueUnreadableError as exc:
