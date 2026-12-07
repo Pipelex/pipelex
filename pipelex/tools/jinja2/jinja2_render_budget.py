@@ -715,7 +715,9 @@ def _held_leaf_size(*, leaf: Any, limit: int, held_models: list[object]) -> int:
     """
     if isinstance(leaf, BaseModel):
         held_models.append(leaf)
-        return data_text_bound(leaf, limit=limit)
+        # Walked by its fields, as its `repr` reads them, never by the text it renders, which a value kept in storage
+        # holds only once loaded.
+        return _walk(root=leaf, leaf_units=_data_leaf_units, container_units=_data_container_units, limit=limit, children=_compare_children)
     return _repr_leaf_size(leaf)
 
 
@@ -726,11 +728,18 @@ def _charge_held_data_models(*, value: object, limit: int) -> None:
         return
     units = _walk(
         root=value,
-        leaf_units=lambda leaf: data_conversion_units(leaf, limit=limit) if isinstance(leaf, BaseModel) else 0,
+        leaf_units=lambda leaf: _repr_conversion_units(leaf=leaf, limit=limit),
         container_units=_no_units,
         limit=limit,
     )
     budget.charge(units=units, operation=_CONVERTING, kind=BudgetKind.OUTPUT)
+
+
+def _repr_conversion_units(*, leaf: Any, limit: int) -> int:
+    """The time taking the `repr` of a container's element takes: a model's, walked by its fields as `repr` reads them."""
+    if not isinstance(leaf, BaseModel):
+        return 0
+    return _walk(root=leaf, leaf_units=_no_units, container_units=_conversion_container_units, limit=limit, children=_compare_children)
 
 
 def _compare_children(*, value: object) -> Iterator[object] | None:

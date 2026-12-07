@@ -84,6 +84,12 @@ class _PlainRecord(BaseModel):
     part: Any
 
 
+class _PlainText(StructuredContent):
+    """A structure of the run's data holding one text."""
+
+    text: str
+
+
 # The templates that convert a value of the run's data to text: printing it, formatting, tagging or rendering it with its
 # images, and filters reading its text.
 _CONVERTING_TEMPLATES: list[str] = ["{{ v }}", "{{ v | format }}", "{{ v | tag }}", "{{ v | with_images }}", "{{ v | upper }}", "{{ [v] | join }}"]
@@ -216,6 +222,20 @@ class TestTemplateReadsAndSizes:
     def test_a_long_text_is_charged_its_characters_once(self) -> None:
         text = "x" * 1_000_000
         assert _spent("{{ v }}", v=TextContent(text=text)) < 1.1 * len(text)
+
+    def test_a_list_holding_a_text_kept_in_storage_prints_without_loading_it(self) -> None:
+        stored = TextContent(url="pipelex-storage://bucket/notes.txt", size=10, mime_type="text/plain", preview="hello")
+        printed = (
+            PipelexTemplateEnvironment()
+            .from_string("{{ items }}")
+            .render(items=[stored], **{RENDER_BUDGET_KEY: RenderBudget(total=DEFAULT_RENDER_BUDGET_UNITS)})
+        )
+        assert printed == str([stored])
+
+    def test_a_text_test_converts_a_value_once(self, mocker: MockerFixture) -> None:
+        conversion = mocker.spy(_PlainText, "rendered_plain")
+        _render_async(template_source="{% if v is lower %}lower{% endif %}", value=_PlainText(text="quiet"))
+        assert conversion.call_count == 1
 
     def test_a_value_the_format_filter_passes_through_is_not_charged_a_conversion(self) -> None:
         budget = RenderBudget(total=DEFAULT_RENDER_BUDGET_UNITS)

@@ -521,9 +521,15 @@ def charged_test(*, name: str, function: Callable[..., Any]) -> Callable[..., An
         units = _inputs_units(values=args, keywords=kwargs)
         if cost.comparison is not None and args:
             units += comparison_units(operator=cost.comparison, left=value, right=args[0], limit=budget.remaining)
+        elif cost.scans_text and isinstance(value, str):
+            units += len(value)
+        elif cost.scans_text and is_data_object(value=value):
+            # The test converts an object of the run's data to text first: estimated without converting it, and the
+            # time the conversion takes charged before it runs.
+            charge_data_conversion(value=value, budget=budget)
+            units += data_text_bound(value, limit=budget.remaining)
         elif cost.scans_text:
-            # A test scanning text converts any other value to text first, an object of the run's data included.
-            units += len(value) if isinstance(value, str) else text_size(value, limit=budget.remaining)
+            units += text_size(value, limit=budget.remaining)
         budget.charge(units=units, operation=operation, kind=BudgetKind.LOOP)
         return function(*_first_argument(pass_arg=pass_arg, context=context), value, *args, **kwargs)
 

@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:16179f037c5bf9eb70d666c23b96336701addfcdf2655512a987f03d2133639d"
+digest = "sha256:65b760cde5cbb069cabe1c3ea026fd7c7b03a96ff8a3366d1ceafe7fb075d227"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-07T00:03:08Z"
-rationale = "clean-pass: the new [interpreter.method_limits] max_shape_description_nodes is documented in library-config.md beside its neighbours; a key with a shipped default needs no migration ledger entry"
+reviewed_at = "2026-12-07T00:48:07Z"
+rationale = "clean-pass: configs.py docstring now says the node budget bounds the nodes a description describes; library-config.md already says every concept past it is unknown"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -17,7 +17,7 @@ rationale = "clean-pass: the new [interpreter.method_limits] max_shape_descripti
 "pipelex/system/configuration/config_model.py" = "blob:b7d141d559c0302f0d8c56859ae0a8edeb9bfdf0"
 "pipelex/system/configuration/config_root.py" = "blob:c7d43851270912d17413cfc6a511247d3c7cc160"
 "pipelex/system/configuration/config_surface.py" = "blob:364ebcbad990f0404aa08e390e9b6935bfb597d2"
-"pipelex/system/configuration/configs.py" = "blob:d19612c61ed1f0938baffeea8675463339c513bf"
+"pipelex/system/configuration/configs.py" = "blob:d4aa087f511a8a89209a9d6e41b98fd2a9dc2be6"
 "pipelex/system/configuration/pipe_func_config.py" = "blob:a1911617e74df158891760fbbf47171065a0934f"
 "pipelex/system/telemetry/telemetry_config.py" = "blob:428497b7c7a7f6f783bc10cdd55921936a074a9c"
 "pipelex/tools/aws/aws_config.py" = "blob:0a7c9dbf276e61355b1fa79b9db8caf252450a39"
