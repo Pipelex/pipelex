@@ -26,7 +26,7 @@ A render's budget is also its **active** budget while the render runs (`active_r
 work a template sets off in code that no hook reaches and that costs far more than the bytes it
 produces: converting a Markdown value to HTML, which markupsafe does through `__html__` wherever a
 value is escaped, is charged where it happens (`markdown_parser.py`), and converting an object of the run's data
-to text, which an estimate makes to measure it, is charged before it runs (`charge_data_conversion`).
+to text is charged for its time before it runs, wherever a template sets it off (`charge_data_conversion`).
 """
 
 from __future__ import annotations
@@ -590,21 +590,16 @@ def _data_leaf_units(value: Any) -> int:
 
 
 def _data_container_units(value: Any) -> int:
-    # An object's conversion and its fields' names and separators, a list's bullet, a table's cell: what a rendering
-    # does and writes around each part.
+    # A field's name and its separators, a list's bullet, a table's cell: what a rendering writes around each part.
     if isinstance(value, BaseModel) and getattr(type(value), RENDERED_DATA_HOOK, None) is None:
-        return DATA_OBJECT_UNITS + DATA_FIELD_UNITS * len(vars(value))
+        return ELEMENT_UNITS * len(vars(value))
     if isinstance(value, (list, tuple, dict, set, frozenset, *_DICT_VIEW_TYPES)):
         return ELEMENT_UNITS * len(cast("Sized", value))
     return ELEMENT_UNITS
 
 
 def data_text_bound(value: object, *, limit: int) -> int:
-    """Estimate the units converting an object of the run's data to text costs, without converting it, stopping past `limit`.
-
-    The estimate is at least the length of the text, and counts the time the conversion takes besides
-    (`DATA_OBJECT_UNITS`, `DATA_FIELD_UNITS`), so that a render charged it before converting is charged for that
-    time, not only for the characters it writes.
+    """Estimate the length of the text an object of the run's data renders to, without converting it, stopping past `limit`.
 
     A content renders every part it holds wherever it holds it, so a part held under several fields, as a construct
     step's output holds its source content under each field that reads it, is rendered once per field, and a chain of
@@ -615,36 +610,68 @@ def data_text_bound(value: object, *, limit: int) -> int:
     return _walk(root=value, leaf_units=_data_leaf_units, container_units=_data_container_units, limit=limit, children=_data_children)
 
 
+def _no_units(value: object) -> int:  # ruff: ignore[unused-function-argument]
+    return 0
+
+
+def _conversion_container_units(value: Any) -> int:
+    # Converting an object dumps it and walks its fields; a list or a dict, its elements.
+    if isinstance(value, BaseModel) and getattr(type(value), RENDERED_DATA_HOOK, None) is None:
+        return DATA_OBJECT_UNITS + DATA_FIELD_UNITS * len(vars(value))
+    if isinstance(value, (list, tuple, dict, set, frozenset, *_DICT_VIEW_TYPES)):
+        return ELEMENT_UNITS * len(cast("Sized", value))
+    return ELEMENT_UNITS
+
+
+def data_conversion_units(value: object, *, limit: int) -> int:
+    """Estimate the time converting an object of the run's data to text takes, in units, without converting it, stopping
+    past `limit`.
+
+    The conversion takes microseconds an object and under a microsecond a field (`DATA_OBJECT_UNITS`,
+    `DATA_FIELD_UNITS`), many times what the characters it writes count, which the text it produces is charged for
+    separately. Like `data_text_bound`, each part is totalled once and counted at every reference to it.
+    """
+    return _walk(root=value, leaf_units=_no_units, container_units=_conversion_container_units, limit=limit, children=_data_children)
+
+
 _CONVERTING: Final = "converting a value of the run's data to text"
 
 
-def charge_data_conversion(*, units: int) -> None:
-    """Charge converting an object of the run's data, estimated at `units` (`data_text_bound`), to the render running now.
+def charge_data_conversion(*, value: object, budget: RenderBudget | None = None) -> None:
+    """Charge the time converting `value`, an object of the run's data, takes (`data_conversion_units`), before it runs.
 
-    Charged before the conversion runs, by the estimates that convert a value to measure or read its text, which no
-    hook of the rewrite reaches; outside any render nothing is charged.
+    Charged to `budget`, or to the render running now, by every operation that converts such a value: printing it, a
+    filter rendering it in a format of its own, and an estimate converting it to measure or read its text. A
+    conversion that would take longer than what is left is refused before it starts; outside any render nothing is
+    charged.
     """
-    budget = active_render_budget()
-    if budget is not None:
-        budget.charge(units=units, operation=_CONVERTING, kind=BudgetKind.OUTPUT)
+    charged_budget = budget if budget is not None else active_render_budget()
+    if charged_budget is None:
+        return
+    units = data_conversion_units(value, limit=charged_budget.remaining)
+    charged_budget.charge(units=units, operation=_CONVERTING, kind=BudgetKind.OUTPUT)
 
 
 def _data_text_size(*, value: object, limit: int, memo: dict[int, int] | None) -> int:
     # An object of the run's data is first estimated without converting it (`data_text_bound`), so that one rendering
-    # to far more text than what is left is refused before it is converted; within the budget the conversion is charged,
-    # then made to count its text exactly, which is the conversion the operation being estimated makes. The memo
-    # converts an object repeated a thousand times once.
+    # to far more text than what is left is refused before it is converted; within the budget it is converted to count
+    # its text exactly, which is the conversion the operation being estimated makes. The memo converts an object
+    # repeated a thousand times once, but the operation converts it at every occurrence, so the conversion's time is
+    # charged at every occurrence.
     known = memo.get(id(value)) if memo is not None else None
-    if known is not None:
+    if known is None:
+        bound = data_text_bound(value, limit=limit)
+        if bound > limit:
+            if memo is not None:
+                memo[id(value)] = bound
+            return bound
+    elif known > limit:
         return known
-    bound = data_text_bound(value, limit=limit)
-    if bound > limit:
-        known = bound
-    else:
-        charge_data_conversion(units=bound)
+    charge_data_conversion(value=value)
+    if known is None:
         known = len(str(value))
-    if memo is not None:
-        memo[id(value)] = known
+        if memo is not None:
+            memo[id(value)] = known
     return known
 
 
@@ -654,7 +681,9 @@ def text_size(value: Any, *, limit: int, memo: dict[int, int] | None = None) -> 
     A string's length is exact. A container prints the `repr` of its elements, so it is walked (see
     `_walk`), and an element that is neither a string, a number nor a container counts the length of
     its own `repr`, taken once. An object of the run's data at the top level is estimated first, then converted
-    when the estimate fits under `limit`, once per `memo` (see `_data_text_size`).
+    when the estimate fits under `limit`, once per `memo` (see `_data_text_size`); one inside a container is never
+    converted to be measured, since its `repr` can be as long as its text: it is estimated like its text
+    (`data_text_bound`), and the time its `repr` takes is charged at every place the container holds it.
     """
     if isinstance(value, str):
         return len(value)
@@ -668,7 +697,40 @@ def text_size(value: Any, *, limit: int, memo: dict[int, int] | None = None) -> 
         return 24
     if not isinstance(value, _CONTAINER_TYPES):
         return _data_text_size(value=cast("object", value), limit=limit, memo=memo)
-    return _walk(root=cast("object", value), leaf_units=_repr_leaf_size, container_units=_repr_container_size, limit=limit)
+    held_models: list[object] = []
+    size = _walk(
+        root=cast("object", value),
+        leaf_units=lambda leaf: _held_leaf_size(leaf=leaf, limit=limit, held_models=held_models),
+        container_units=_repr_container_size,
+        limit=limit,
+    )
+    if held_models and size <= limit:
+        _charge_held_data_models(value=cast("object", value), limit=limit)
+    return size
+
+
+def _held_leaf_size(*, leaf: Any, limit: int, held_models: list[object]) -> int:
+    """The length of a container's element as the container prints it, an object of the run's data estimated like its text
+    (`data_text_bound`), never converted to be measured, and noted in `held_models`.
+    """
+    if isinstance(leaf, BaseModel):
+        held_models.append(leaf)
+        return data_text_bound(leaf, limit=limit)
+    return _repr_leaf_size(leaf)
+
+
+def _charge_held_data_models(*, value: object, limit: int) -> None:
+    """Charge the time converting the models of the run's data a container holds takes, at every place it holds them."""
+    budget = active_render_budget()
+    if budget is None:
+        return
+    units = _walk(
+        root=value,
+        leaf_units=lambda leaf: data_conversion_units(leaf, limit=limit) if isinstance(leaf, BaseModel) else 0,
+        container_units=_no_units,
+        limit=limit,
+    )
+    budget.charge(units=units, operation=_CONVERTING, kind=BudgetKind.OUTPUT)
 
 
 def _compare_children(*, value: object) -> Iterator[object] | None:

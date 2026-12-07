@@ -44,6 +44,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     BudgetKind,
     DescribedOperation,
     RenderBudget,
+    charge_data_conversion,
     charged_if_lazy,
     charged_iterable,
     check_int_result,
@@ -520,8 +521,9 @@ def charged_test(*, name: str, function: Callable[..., Any]) -> Callable[..., An
         units = _inputs_units(values=args, keywords=kwargs)
         if cost.comparison is not None and args:
             units += comparison_units(operator=cost.comparison, left=value, right=args[0], limit=budget.remaining)
-        elif cost.scans_text and isinstance(value, str):
-            units += len(value)
+        elif cost.scans_text:
+            # A test scanning text converts any other value to text first, an object of the run's data included.
+            units += len(value) if isinstance(value, str) else text_size(value, limit=budget.remaining)
         budget.charge(units=units, operation=operation, kind=BudgetKind.LOOP)
         return function(*_first_argument(pass_arg=pass_arg, context=context), value, *args, **kwargs)
 
@@ -573,10 +575,11 @@ def make_charged_finalize(*, inner: Callable[..., Any] | None) -> Callable[..., 
         budget = render_budget_of(context)
         autoescape = context.eval_ctx.autoescape
         # An object of the run's data is estimated without converting it (`data_text_bound`), since its exact size
-        # would take the conversion printing it makes anyway. The estimate counts the conversion's time as well as its
-        # text, so it is charged before the conversion runs, and the text charged once converted.
+        # would take the conversion printing it makes anyway, and charged once converted; the time the conversion
+        # takes is charged before it runs.
         if is_data_object(value=value):
-            budget.charge(units=STEP_UNITS + data_text_bound(value, limit=budget.remaining), operation=_PRINTING, kind=BudgetKind.OUTPUT)
+            charge_data_conversion(value=value, budget=budget)
+            budget.afford(units=STEP_UNITS + data_text_bound(value, limit=budget.remaining), operation=_PRINTING, kind=BudgetKind.OUTPUT)
         elif autoescape:
             budget.afford(units=STEP_UNITS + escaped_text_size(value, limit=budget.remaining), operation=_PRINTING, kind=BudgetKind.OUTPUT)
         elif type(value) is not str:
