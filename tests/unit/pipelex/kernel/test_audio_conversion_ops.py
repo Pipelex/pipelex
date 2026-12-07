@@ -20,15 +20,17 @@ from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.transcript_content import TranscriptContent, TranscriptSegmentContent
-from pipelex.errors.problem import ProblemView
-from pipelex.kernel.audio_conversion_ops import recording_conversion_target, speech_generation_format
+from pipelex.errors.problem import ProblemView, make_problem
+from pipelex.kernel.audio_conversion_ops import delivered_speech, recording_conversion_target, speech_generation_format
 from pipelex.kernel.exceptions import AudioModelCapabilityError, RecordingFormatUnsupportedError, RecordingTooLongError
 from pipelex.kernel.speech_gen_ops import run_speech_gen
 from pipelex.kernel.transcription_ops import run_transcription
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
-from pipelex.tools.audio_conversion.exceptions import SpeechUnconvertibleError
+from pipelex.tools.audio_conversion.exceptions import AudioConverterUnavailableError, SpeechUnconvertibleError
 from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose, AudioOrigin, ReadableAudio
+from pipelex.tools.document_conversion.exceptions import DocumentConverterUnavailableError
+from tests.helpers.recovered_problem import RecoveredProblemError
 
 if TYPE_CHECKING:
     from pipelex.cogt.content_generation.assignment_models import AudioConversionAssignment, SpeechGenAssignment, TranscriptionAssignment
@@ -37,6 +39,8 @@ _OPS_MODULE = "pipelex.kernel.audio_conversion_ops"
 M4A_MEMO = AudioContent(url="pipelex-storage://run/assets/memo.m4a", mime_type="audio/mp4", filename="memo.m4a")
 WAV_MEMO = AudioContent(url="pipelex-storage://run/assets/memo.wav", mime_type="audio/wav")
 CONVERTED_MEMO = AudioContent(url="pipelex-storage://run/assets/memo--m4a--ogg-1ch-16000hz-16k.ogg", mime_type="audio/ogg", duration_seconds=7.5)
+SPOKEN_MP3 = AudioContent(url="pipelex-storage://run/generated/speech.mp3", mime_type="audio/mpeg", source_text="Boarding now.")
+MEASURED_MP3 = SPOKEN_MP3.model_copy(update={"duration_seconds": 3.25})
 
 
 def _model(*, model_type: ModelType, inputs: list[str], outputs: list[str], valued_constraints: dict[ValuedConstraint, Any]) -> InferenceModelSpec:
@@ -101,7 +105,9 @@ async def _transcribe(*, mocker: MockerFixture, audio: AudioContent, model: Infe
     )
 
 
-async def _speak(*, mocker: MockerFixture, model: InferenceModelSpec, output_format: SpeechOutputFormat):
+async def _speak(
+    *, mocker: MockerFixture, model: InferenceModelSpec, output_format: SpeechOutputFormat | None, run_mode: PipeRunMode = PipeRunMode.LIVE
+):
     mocker.patch("pipelex.kernel.speech_gen_ops.served_speech_gen_model", return_value=model)
     speech_gen_setting = SpeechGenSetting(model="stub-audio-model", voice="alloy")
     return await run_speech_gen(
@@ -112,9 +118,37 @@ async def _speak(*, mocker: MockerFixture, model: InferenceModelSpec, output_for
         concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.AUDIO),
         output_class=AudioContent,
         job_metadata=_job_metadata(),
-        cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
+        cogt_run_params=CogtRunParams(run_mode=run_mode),
         result_name="announcement",
     )
+
+
+async def _deliver(*, speech: AudioContent, asked_format: SpeechOutputFormat | None, run_mode: PipeRunMode = PipeRunMode.LIVE) -> AudioContent:
+    return await delivered_speech(
+        speech=speech,
+        asked_format=asked_format,
+        speech_provider="stub_backend",
+        job_metadata=_job_metadata(),
+        cogt_run_params=CogtRunParams(run_mode=run_mode),
+    )
+
+
+def _converter_unavailable_carried_across_a_host_boundary() -> RecoveredProblemError:
+    """The converter's unavailability as a host runtime raises it in the step: a carrier of the problem its leaf packed."""
+    problem = AudioConverterUnavailableError("the converter service is busy").to_problem(view=ProblemView.OPERATOR)
+    return RecoveredProblemError("a leaf reported the converter unavailable", problem=problem)
+
+
+def _other_unavailability_carried_across_a_host_boundary() -> RecoveredProblemError:
+    """Another dependency's unavailability, carried the same way."""
+    problem = DocumentConverterUnavailableError("the document converter is busy").to_problem(view=ProblemView.OPERATOR)
+    return RecoveredProblemError("a leaf reported a dependency unavailable", problem=problem)
+
+
+def _unexpected_failure_carried_across_a_host_boundary() -> RecoveredProblemError:
+    """A leaf's unexpected failure, carried the same way."""
+    problem = make_problem(code=CoreCode.RUNTIME_UNEXPECTED, view=ProblemView.OPERATOR, params={})
+    return RecoveredProblemError("a leaf failed", problem=problem)
 
 
 def _readable(*, audio: AudioContent, origin: AudioOrigin, target_label: str | None) -> ReadableAudio:
@@ -263,17 +297,144 @@ class TestAudioConversionOps:
         assert problem.params.as_wire() == {"provider": "stub_backend", "defect": "malformed"}
 
     @pytest.mark.asyncio(loop_scope="class")
-    async def test_speech_its_model_writes_is_delivered_as_it_is(self, mocker: MockerFixture):
-        spoken = AudioContent(url="pipelex-storage://run/generated/speech.mp3", mime_type="audio/mpeg", source_text="Boarding now.")
-        content_generator = _wire(mocker=mocker, has_converter=True, speech=spoken)
+    @pytest.mark.parametrize(
+        "output_format",
+        [SpeechOutputFormat.MP3, None],
+        ids=["format-asked-and-written", "no-format-asked"],
+    )
+    async def test_speech_delivered_as_its_model_wrote_it_is_measured(self, mocker: MockerFixture, output_format: SpeechOutputFormat | None):
+        content_generator = _wire(
+            mocker=mocker,
+            has_converter=True,
+            speech=SPOKEN_MP3,
+            readable_audio=_readable(audio=MEASURED_MP3, origin=AudioOrigin.MEASURED, target_label=None),
+        )
 
-        result = await _speak(mocker=mocker, model=_speech_model(outputs=["mp3"]), output_format=SpeechOutputFormat.MP3)
+        result = await _speak(mocker=mocker, model=_speech_model(outputs=["mp3"]), output_format=output_format)
+
+        assert content_generator.make_readable_audio.call_count == 1
+        measurement: AudioConversionAssignment = content_generator.make_readable_audio.call_args.args[0]
+        assert (measurement.audio, measurement.source_format, measurement.target) == (SPOKEN_MP3, "mp3", None)
+        assert (measurement.purpose, measurement.input_name) == (AudioConversionPurpose.SPEECH_OUTPUT, None)
+        assert result.content == MEASURED_MP3
+        speech_gen: SpeechGenAssignment = content_generator.make_speech_audio.call_args.args[0]
+        assert speech_gen.delivered_format == output_format
+        assert is_speech_delivered_as_written(mime_type=SPOKEN_MP3.mime_type, delivered_format=speech_gen.delivered_format) is True
+
+    @pytest.mark.asyncio(loop_scope="class")
+    async def test_converted_speech_is_not_measured_again(self, mocker: MockerFixture):
+        spoken = AudioContent(url="pipelex-storage://run/generated/speech.wav", mime_type="audio/wav", source_text="Boarding now.")
+        delivered = SPOKEN_MP3.model_copy(update={"duration_seconds": 3.0})
+        content_generator = _wire(
+            mocker=mocker,
+            has_converter=True,
+            readable_audio=_readable(audio=delivered, origin=AudioOrigin.MADE, target_label="mp3-1ch-24000hz-64k"),
+        )
+
+        result = await _deliver(speech=spoken, asked_format=SpeechOutputFormat.MP3)
+
+        assert content_generator.make_readable_audio.call_count == 1
+        conversion: AudioConversionAssignment = content_generator.make_readable_audio.call_args.args[0]
+        assert conversion.target is not None
+        assert conversion.target.label == "mp3-1ch-24000hz-64k"
+        assert result == delivered
+
+    @pytest.mark.asyncio(loop_scope="class")
+    @pytest.mark.parametrize(
+        ("speech", "asked_format", "has_converter", "run_mode"),
+        [
+            (SPOKEN_MP3.model_copy(update={"duration_seconds": 12.0}), None, True, PipeRunMode.LIVE),
+            (SPOKEN_MP3.model_copy(update={"duration_seconds": 12.0}), SpeechOutputFormat.MP3, True, PipeRunMode.LIVE),
+            (SPOKEN_MP3, None, False, PipeRunMode.LIVE),
+            (SPOKEN_MP3, SpeechOutputFormat.MP3, False, PipeRunMode.LIVE),
+            (SPOKEN_MP3, None, True, PipeRunMode.DRY),
+            (SPOKEN_MP3, SpeechOutputFormat.WAV, True, PipeRunMode.DRY),
+            (AudioContent(url="pipelex-storage://run/generated/speech.bin", mime_type="application/octet-stream"), None, True, PipeRunMode.LIVE),
+            (AudioContent(url="pipelex-storage://run/generated/speech.bin", mime_type=None), SpeechOutputFormat.MP3, True, PipeRunMode.LIVE),
+        ],
+        ids=[
+            "states-its-length",
+            "states-its-length-format-asked",
+            "no-converter",
+            "no-converter-format-asked",
+            "dry-run",
+            "dry-run-format-to-convert",
+            "unknown-format",
+            "unknown-format-format-asked",
+        ],
+    )
+    async def test_speech_is_delivered_as_it_is_with_no_leaf_call(
+        self,
+        mocker: MockerFixture,
+        speech: AudioContent,
+        asked_format: SpeechOutputFormat | None,
+        has_converter: bool,
+        run_mode: PipeRunMode,
+    ):
+        content_generator = _wire(mocker=mocker, has_converter=has_converter)
+
+        result = await _deliver(speech=speech, asked_format=asked_format, run_mode=run_mode)
 
         content_generator.make_readable_audio.assert_not_called()
-        assert result.content == spoken
-        speech_gen: SpeechGenAssignment = content_generator.make_speech_audio.call_args.args[0]
-        assert speech_gen.delivered_format == SpeechOutputFormat.MP3
-        assert is_speech_delivered_as_written(mime_type=spoken.mime_type, delivered_format=speech_gen.delivered_format) is True
+        assert result == speech
+
+    @pytest.mark.asyncio(loop_scope="class")
+    async def test_speech_of_a_format_no_converter_reads_is_not_measured(self, mocker: MockerFixture):
+        content_generator = _wire(mocker=mocker, has_converter=True)
+        mocker.patch(f"{_OPS_MODULE}.is_convertible_audio_format_key", return_value=False)
+
+        result = await _deliver(speech=SPOKEN_MP3, asked_format=None)
+
+        content_generator.make_readable_audio.assert_not_called()
+        assert result == SPOKEN_MP3
+
+    @pytest.mark.asyncio(loop_scope="class")
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            AudioConverterUnavailableError("the converter is busy"),
+            _converter_unavailable_carried_across_a_host_boundary(),
+            _other_unavailability_carried_across_a_host_boundary(),
+            _unexpected_failure_carried_across_a_host_boundary(),
+        ],
+        ids=["converter-unavailable-in-process", "converter-unavailable-carried", "another-dependency-unavailable", "unexpected-failure-carried"],
+    )
+    async def test_speech_whose_measurement_fails_is_delivered_without_a_length(self, mocker: MockerFixture, failure: Exception):
+        """The length guards nothing and the model is paid, so no failure of the measurement fails the step, a host runtime's
+        operation running out of time, carried as `runtime.unexpected`, included.
+        """
+        content_generator = _wire(mocker=mocker, has_converter=True)
+        content_generator.make_readable_audio = mocker.AsyncMock(side_effect=failure)
+        log_warning = mocker.patch(f"{_OPS_MODULE}.log.warning")
+
+        result = await _deliver(speech=SPOKEN_MP3, asked_format=None)
+
+        assert content_generator.make_readable_audio.call_count == 1
+        assert (result, result.duration_seconds) == (SPOKEN_MP3, None)
+        log_warning.assert_called_once()
+        assert log_warning.call_args.args[0] == "Speech is delivered of unknown length since its measurement failed"
+        assert log_warning.call_args.kwargs["fields"]["mime_type"] == "audio/mpeg"
+
+    @pytest.mark.asyncio(loop_scope="class")
+    async def test_speech_the_converter_is_unavailable_to_convert_still_fails_the_step(self, mocker: MockerFixture):
+        spoken = AudioContent(url="pipelex-storage://run/generated/speech.wav", mime_type="audio/wav", source_text="Boarding now.")
+        content_generator = _wire(mocker=mocker, has_converter=True)
+        content_generator.make_readable_audio = mocker.AsyncMock(side_effect=AudioConverterUnavailableError("the converter is busy"))
+
+        with pytest.raises(AudioConverterUnavailableError):
+            await _deliver(speech=spoken, asked_format=SpeechOutputFormat.MP3)
+
+    @pytest.mark.asyncio(loop_scope="class")
+    async def test_speech_the_measurement_cannot_take_is_delivered_without_a_length(self, mocker: MockerFixture):
+        """An undecodable speech comes back from the leaf as it was, of unknown length, and the step delivers it."""
+        content_generator = _wire(
+            mocker=mocker, has_converter=True, readable_audio=_readable(audio=SPOKEN_MP3, origin=AudioOrigin.MEASURED, target_label=None)
+        )
+
+        result = await _deliver(speech=SPOKEN_MP3, asked_format=None)
+
+        assert content_generator.make_readable_audio.call_count == 1
+        assert (result, result.duration_seconds) == (SPOKEN_MP3, None)
 
     @pytest.mark.parametrize(
         ("audio_format", "model", "expected_label"),
