@@ -177,6 +177,19 @@ The `pipelex_gateway` backend that releases up to v0.72 shipped is gone. A confi
 
 Judgment models are served by their own backend alone, so the default routing profile sends them to their own backend through an optional route (`"jev-*" = "typesafe"`), which applies only while that backend is enabled. With a `TYPESAFE_API_KEY` set, `@default-judgment` works under the default profile with no routing edit.
 
+#### Reaching Mistral through a gateway
+
+A `mistral` backend calls `https://api.mistral.ai` unless it declares an `endpoint`, in which case its LLM and OCR calls go there instead. The endpoint is the server root the Mistral SDK appends its routes to (`/v1/chat/completions`, `/v1/ocr`, `/v1/files`), so a gateway that serves the Mistral protocol under a prefix of its own is named by that prefix, without `/v1`:
+
+```toml
+[mistral]
+enabled = true
+endpoint = "https://gateway.example.com/mistral"
+api_key = "${MISTRAL_API_KEY}"
+```
+
+The key is still sent as the SDK sends it, as `Authorization: Bearer <api_key>`. A plugin that builds the Mistral workers for a gateway of its own can also hand them a `BackendExtrasFactory`, whose headers join every call a job makes; see [Inference Backend Plugins](../../under-the-hood/inference-backend-plugins.md#the-inference-spi).
+
 ### Model Specifications
 
 Each backend has its own model specification file in `.pipelex/inference/backends/`:

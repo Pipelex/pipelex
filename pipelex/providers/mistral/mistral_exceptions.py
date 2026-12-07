@@ -20,7 +20,10 @@ class MistralModelListingError(MistralPluginError):
 
 
 class MistralWorkerConfigurationError(MistralPluginError):
-    """A model spec missing a setting Mistral requires, such as its ``max_tokens``."""
+    """A model spec missing a setting Mistral requires, such as its ``max_tokens``.
+
+    Also raised for a backend extras factory asking for body additions, which the Mistral SDK cannot send.
+    """
 
     error_code = PipelexErrorCode.CONFIG_INVALID
 

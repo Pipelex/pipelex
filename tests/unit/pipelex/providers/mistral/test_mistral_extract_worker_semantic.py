@@ -24,6 +24,7 @@ def _make_mistral_error(status_code: int, message: str) -> MistralError:
 
 def _make_worker(mocker: MockerFixture) -> MistralExtractWorker:
     worker = object.__new__(MistralExtractWorker)
+    worker.extras_factory = None
     mock_model = mocker.MagicMock()
     mock_model.desc = "test-mistral-ocr"
     mock_model.model_id = "mistral-ocr"
@@ -85,7 +86,11 @@ class TestMistralExtractWorkerSemantic:
         )
 
         with pytest.raises(ExtractJobFailureError) as exc_info:
-            await worker._extract_page_from_image(image_uri="https://example.com/test.png", extract_job_params=_make_job_params(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+            await worker._extract_page_from_image(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+                image_uri="https://example.com/test.png",
+                extract_job_params=_make_job_params(mocker),
+                http_headers=None,
+            )
 
         assert exc_info.value.error_category is expected_category
         assert exc_info.value.user_action is not None
@@ -126,7 +131,11 @@ class TestMistralExtractWorkerSemantic:
         )
 
         with pytest.raises(ExtractJobFailureError) as exc_info:
-            await worker._extract_page_from_image(image_uri="https://example.com/test.png", extract_job_params=_make_job_params(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+            await worker._extract_page_from_image(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+                image_uri="https://example.com/test.png",
+                extract_job_params=_make_job_params(mocker),
+                http_headers=None,
+            )
 
         assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
         assert exc_info.value.user_action is not None
@@ -165,6 +174,7 @@ class TestMistralExtractWorkerSemantic:
             await worker._extract_pages_from_document(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
                 document_uri="https://example.com/doc.pdf",
                 extract_job_params=extract_job_params,
+                http_headers=None,
             )
 
         assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
@@ -189,7 +199,11 @@ class TestMistralExtractWorkerSemantic:
         )
 
         with pytest.raises(ExtractModelNotFoundError) as exc_info:
-            await worker._extract_page_from_image(image_uri="https://example.com/test.png", extract_job_params=_make_job_params(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+            await worker._extract_page_from_image(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+                image_uri="https://example.com/test.png",
+                extract_job_params=_make_job_params(mocker),
+                http_headers=None,
+            )
 
         assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
         assert exc_info.value.user_action is not None
@@ -211,6 +225,7 @@ class TestMistralExtractWorkerSemantic:
         extract_output = await worker._extract_page_from_image(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
             image_uri="https://example.com/test.png",
             extract_job_params=_make_job_params(mocker, max_nb_images=3, image_min_size=64),
+            http_headers=None,
         )
 
         assert extract_output is mocker.sentinel.extract_output

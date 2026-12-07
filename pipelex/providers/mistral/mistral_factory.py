@@ -25,6 +25,10 @@ if TYPE_CHECKING:
     # Deferred import: avoid pulling heavy SDK at module-load time
     from openai.types.chat import ChatCompletionMessageParam
 
+    from pipelex.cogt.inference.inference_job_abstract import InferenceJobAbstract
+    from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
+    from pipelex.plugins.backend_extras_factory import BackendExtrasFactory
+
 from pipelex import log
 from pipelex.cogt.document.prompt_document import PromptDocument
 from pipelex.cogt.document.prompt_document_utils import prep_prompt_documents
@@ -38,7 +42,7 @@ from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.model_backends.backend import InferenceBackend
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict, TokenCategory
 from pipelex.config import get_config
-from pipelex.providers.mistral.mistral_exceptions import MistralExtractResponseError
+from pipelex.providers.mistral.mistral_exceptions import MistralExtractResponseError, MistralWorkerConfigurationError
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.uri.prepared_file import PreparedFileBase64, PreparedFileHttpUrl, PreparedFileLocalPath, PreparedFileStorageUri
 
@@ -66,7 +70,42 @@ class MistralFactory:
                 backoff=BackoffStrategy(initial_interval=500, max_interval=60000, exponent=1.5, max_elapsed_time=30000),
                 retry_connection_errors=True,
             )
-        return Mistral(api_key=backend.api_key, retry_config=retry_config)
+        # The backend's endpoint, when it declares one, replaces the SDK's own server (`https://api.mistral.ai`):
+        # it is the root the SDK appends each route to (`/v1/chat/completions`, `/v1/ocr`, `/v1/files`), so a
+        # gateway speaking the Mistral protocol under a prefix of its own is reached by naming that prefix.
+        return Mistral(api_key=backend.api_key, server_url=backend.endpoint, retry_config=retry_config)
+
+    @classmethod
+    def make_request_headers(
+        cls,
+        *,
+        extras_factory: "BackendExtrasFactory | None",
+        inference_model: "InferenceModelSpec",
+        inference_job: "InferenceJobAbstract",
+        output_desc: str,
+    ) -> dict[str, str] | None:
+        """The headers one call to the Mistral API adds, asked of the backend's extras factory, or None without one.
+
+        Every direct Mistral backend builds its workers without a factory and sends nothing of the kind. A plugin that
+        reaches a gateway speaking the Mistral protocol builds them with a `BackendExtrasFactory`, the seam the
+        Anthropic and OpenAI-substrate workers take, and its factory decides per request what joins the call: a header
+        naming the job, for instance. The headers ride on each SDK call as its `http_headers`, every call a job makes
+        included, a file upload for OCR as much as the OCR request itself.
+
+        The Mistral SDK sends no arbitrary body additions, so a factory asking for some is refused rather than
+        silently dropped. Its `is_storage_uri_enabled` flag is not read: the Mistral workers always send a stored
+        prompt file's bytes.
+        """
+        if extras_factory is None:
+            return None
+        extra_headers, extra_body = extras_factory.make_extras(inference_model, inference_job=inference_job, output_desc=output_desc)
+        if extra_body:
+            msg = (
+                f"The extras factory of model '{inference_model.desc}' asks for body additions "
+                f"({', '.join(sorted(extra_body))}), which the Mistral SDK cannot send: a Mistral backend takes headers only"
+            )
+            raise MistralWorkerConfigurationError(msg)
+        return extra_headers or None
 
     #########################################################
     # Message
@@ -358,6 +397,7 @@ class MistralFactory:
         *,
         mistral_client: Mistral,
         uri: str,
+        http_headers: dict[str, str] | None = None,
     ) -> DocumentURLChunkTypedDict:
         """Create a Mistral document_url document from a URI.
 
@@ -368,6 +408,7 @@ class MistralFactory:
         Args:
             mistral_client: Mistral client (required for local file uploads)
             uri: The URI string to resolve (HTTP URL, local path, etc.)
+            http_headers: The headers the backend's extras factory adds to each request, sent with the upload and the signed-URL calls
 
         Returns:
             A DocumentURLChunkTypedDict suitable for Mistral OCR API
@@ -390,8 +431,9 @@ class MistralFactory:
                 uploaded_file_id = await cls.upload_file_to_mistral_for_ocr(
                     mistral_client=mistral_client,
                     file_path=Path(prepared.path),
+                    http_headers=http_headers,
                 )
-                signed_url_response = await mistral_client.files.get_signed_url_async(file_id=uploaded_file_id)
+                signed_url_response = await mistral_client.files.get_signed_url_async(file_id=uploaded_file_id, http_headers=http_headers)
                 document_url = signed_url_response.url
             case PreparedFileStorageUri():
                 # This shouldn't happen: a storage URI is always loaded here
@@ -420,12 +462,14 @@ class MistralFactory:
         *,
         mistral_client: Mistral,
         file_path: Path,
+        http_headers: dict[str, str] | None = None,
     ) -> str:
         """Upload a local file to Mistral.
 
         Args:
             file_path: Path to the local file to upload
             mistral_client: Mistral client
+            http_headers: The headers the backend's extras factory adds to each request
 
         Returns:
             ID of the uploaded file
@@ -437,5 +481,6 @@ class MistralFactory:
         uploaded_file = await mistral_client.files.upload_async(
             file={"file_name": file_path.name, "content": file_content},
             purpose="ocr",
+            http_headers=http_headers,
         )
         return uploaded_file.id
