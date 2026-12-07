@@ -30,7 +30,13 @@ from pipelex.pipe_controllers.absence_taint import (
 )
 from pipelex.pipe_controllers.condition.pipe_condition_blueprint import ConditionExpressionField, describe_expression_parse_failure
 from pipelex.pipe_controllers.condition.special_outcome import SpecialOutcome
-from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, is_independent_of_walk
+from pipelex.pipe_controllers.controller_walk_memo import (
+    ControllerWalkMemo,
+    WalkQuantity,
+    copy_of_needed_inputs,
+    current_library_state,
+    derive_in_walk,
+)
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_machinery.memory_writes import AlternativeWrites, MemoryWrite, SlotTaint, merge_alternative_writes, write_after_lift
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
@@ -159,14 +165,19 @@ class PipeCondition(PipeController):
         sequence assumes an unresolved pipe delivers. The alias the condition may add is left out too: the working memory
         refuses an alias over a name it already holds, so it never replaces a value the flow types.
         """
-        if visited_pipes is None:
-            visited_pipes = set()
-        if self.visit_key in visited_pipes:
-            return {}
-        memo = self._current_walk_memo()
-        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
-        if is_kept and memo.memory_writes is not None:
-            return dict(memo.memory_writes)
+        walk_visited_pipes = visited_pipes or set()
+        return derive_in_walk(
+            pipe=self,
+            memo=self._current_walk_memo(),
+            quantity=WalkQuantity.MEMORY_WRITES,
+            visited_pipes=walk_visited_pipes,
+            derive=lambda: self._derive_memory_writes(visited_pipes=walk_visited_pipes),
+            cut_value=dict,
+            copy=dict,
+        )
+
+    def _derive_memory_writes(self, *, visited_pipes: set[str]) -> dict[str, MemoryWrite]:
+        """What the outcomes store, merged as alternatives, derived by walking them (`memory_writes`)."""
         visited_pipes_with_current = visited_pipes | {self.visit_key}
         input_taints = optional_input_taints(pipe=self)
         outcome_writes: list[AlternativeWrites] = []
@@ -181,10 +192,7 @@ class PipeCondition(PipeController):
             outcome_writes.append(AlternativeWrites(label=f"outcome '{outcome_pipe.code}' of pipe '{self.code}'", writes=writes))
         if self._continue_reachable:
             outcome_writes.append(AlternativeWrites(label=f"the `continue` outcome of pipe '{self.code}'", writes={}))
-        written = merge_alternative_writes(alternatives=outcome_writes)
-        if is_kept:
-            memo.memory_writes = written
-        return dict(written)
+        return merge_alternative_writes(alternatives=outcome_writes)
 
     @classmethod
     def _writes_after_outcome_lift(
@@ -259,20 +267,21 @@ class PipeCondition(PipeController):
 
     @override
     def needed_inputs(self, *, visited_pipes: set[str] | None = None) -> InputStuffSpecs:
-        if visited_pipes is None:
-            visited_pipes = set()
-
-        # If we've already visited this pipe, stop recursion
-        if self.visit_key in visited_pipes:
-            return InputStuffSpecsFactory.make_empty()
-
         # Built once per state of the current libraries, so an outcome pipe that several controllers reach is walked once
         # rather than once per path leading to it.
-        memo = self._current_walk_memo()
-        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
-        if is_kept and memo.needed_inputs is not None:
-            return copy_of_needed_inputs(needed_inputs=memo.needed_inputs)
+        walk_visited_pipes = visited_pipes or set()
+        return derive_in_walk(
+            pipe=self,
+            memo=self._current_walk_memo(),
+            quantity=WalkQuantity.NEEDED_INPUTS,
+            visited_pipes=walk_visited_pipes,
+            derive=lambda: self._derive_needed_inputs(visited_pipes=walk_visited_pipes),
+            cut_value=InputStuffSpecsFactory.make_empty,
+            copy=lambda needed_inputs: copy_of_needed_inputs(needed_inputs=needed_inputs),
+        )
 
+    def _derive_needed_inputs(self, *, visited_pipes: set[str]) -> InputStuffSpecs:
+        """What the expression and every outcome need, derived by walking the outcomes (`needed_inputs`)."""
         # Add this pipe to visited set for recursive calls
         visited_pipes_with_current = visited_pipes | {self.visit_key}
 
@@ -302,8 +311,6 @@ class PipeCondition(PipeController):
                     variable_name=input_name, concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity, presence=stuff_spec.presence
                 )
 
-        if is_kept:
-            memo.needed_inputs = copy_of_needed_inputs(needed_inputs=needed_inputs)
         return needed_inputs
 
     @override

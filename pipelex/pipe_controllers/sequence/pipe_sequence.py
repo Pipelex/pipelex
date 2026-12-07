@@ -36,7 +36,7 @@ from pipelex.pipe_controllers.absence_taint import (
 from pipelex.pipe_controllers.binding.binding_derivation import BindingDerivation
 from pipelex.pipe_controllers.binding.binding_step import BindingOutcome, BindingStep
 from pipelex.pipe_controllers.binding.exceptions import BindingStepRunError
-from pipelex.pipe_controllers.controller_walk_memo import copy_of_needed_inputs, current_library_state, is_independent_of_walk
+from pipelex.pipe_controllers.controller_walk_memo import WalkQuantity, copy_of_needed_inputs, current_library_state, derive_in_walk
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.sequence.exceptions import PipeSequenceValueError
 from pipelex.pipe_controllers.sequence.sequence_typed_flow import (
@@ -122,21 +122,21 @@ class PipeSequence(PipeController):
         return self._build_typed_flow(visited_pipes=set())
 
     def _build_typed_flow(self, *, visited_pipes: set[str]) -> SequenceTypedFlow:
-        """The typed flow, from the memo when a walk that visited none of the pipes the sequence reaches already built it."""
-        memo = self._current_flow_memo()
-        is_kept = self._is_independent_of_walk(memo=memo, visited_pipes=visited_pipes)
-        if is_kept and memo.typed_flow is not None:
-            return memo.typed_flow
-        typed_flow = build_sequence_typed_flow(
-            steps=self.sequential_sub_pipes,
-            declared_inputs=self.inputs,
-            sequence_code=self.code,
-            domain_code=self.domain_code,
-            visited_pipes=visited_pipes | {self.visit_key},
+        """The typed flow, built once per state of the libraries the steps resolve in (`derive_in_walk`)."""
+        return derive_in_walk(
+            pipe=self,
+            memo=self._current_flow_memo(),
+            quantity=WalkQuantity.TYPED_FLOW,
+            visited_pipes=visited_pipes,
+            derive=lambda: build_sequence_typed_flow(
+                steps=self.sequential_sub_pipes,
+                declared_inputs=self.inputs,
+                sequence_code=self.code,
+                domain_code=self.domain_code,
+                visited_pipes=visited_pipes | {self.visit_key},
+            ),
+            cut_value=None,
         )
-        if is_kept:
-            memo.typed_flow = typed_flow
-        return typed_flow
 
     def _current_flow_memo(self) -> SequenceFlowMemo:
         """The memo of what this sequence derived from the current pipe and concept libraries, a fresh one once either changed."""
@@ -146,10 +146,6 @@ class PipeSequence(PipeController):
             memo = SequenceFlowMemo(owner=self, library_state=library_state)
             self._flow_memo = memo
         return memo
-
-    def _is_independent_of_walk(self, *, memo: SequenceFlowMemo, visited_pipes: set[str]) -> bool:
-        """Whether what the sequence derives inside a walk that visited `visited_pipes` is what it derives in any walk."""
-        return is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
 
     @override
     def memory_writes(self, *, visited_pipes: set[str] | None = None) -> dict[str, MemoryWrite]:
@@ -162,17 +158,22 @@ class PipeSequence(PipeController):
             PipeValidationError: ``BINDING_PATH_UNRESOLVED`` when a binding's path cannot be walked, as validating the
                 sequence itself reports.
         """
-        if visited_pipes is None:
-            visited_pipes = set()
-        if self.visit_key in visited_pipes:
-            return {}
-        memo = self._current_flow_memo()
-        is_kept = self._is_independent_of_walk(memo=memo, visited_pipes=visited_pipes)
-        if is_kept and memo.memory_writes is not None:
-            return dict(memo.memory_writes)
+        walk_visited_pipes = visited_pipes or set()
+        return derive_in_walk(
+            pipe=self,
+            memo=self._current_flow_memo(),
+            quantity=WalkQuantity.MEMORY_WRITES,
+            visited_pipes=walk_visited_pipes,
+            derive=lambda: self._derive_memory_writes(visited_pipes=walk_visited_pipes),
+            cut_value=dict,
+            copy=dict,
+        )
+
+    def _derive_memory_writes(self, *, visited_pipes: set[str]) -> dict[str, MemoryWrite]:
+        """What the steps store, derived by walking them (`memory_writes`)."""
         typed_flow = self._build_typed_flow(visited_pipes=visited_pipes)
         taint_analysis = self._analyze_taint(visited_pipes=visited_pipes | {self.visit_key}, typed_flow=typed_flow)
-        written = {
+        return {
             name: MemoryWrite(
                 stuff_spec=slot.stuff_spec,
                 disagreement=slot.disagreement,
@@ -181,9 +182,6 @@ class PipeSequence(PipeController):
             )
             for name, slot in typed_flow.written_slots.items()
         }
-        if is_kept:
-            memo.memory_writes = written
-        return dict(written)
 
     def _walk_needed_inputs(self, *, visited_pipes: set[str]) -> tuple[InputStuffSpecs, set[str]]:
         """The inputs the steps need from the sequence's caller, and, among them, the roots of binding steps.
@@ -330,10 +328,17 @@ class PipeSequence(PipeController):
             PipeValidationError: ``BINDING_PATH_UNRESOLVED`` when a binding's path cannot be walked, as validating the sequence
                 itself reports.
         """
-        memo = self._current_flow_memo()
-        is_kept = self._is_independent_of_walk(memo=memo, visited_pipes=visited_pipes)
-        if is_kept and memo.accepted_declared_names is not None:
-            return memo.accepted_declared_names
+        return derive_in_walk(
+            pipe=self,
+            memo=self._current_flow_memo(),
+            quantity=WalkQuantity.ACCEPTED_DECLARED_NAMES,
+            visited_pipes=visited_pipes,
+            derive=lambda: self._derive_accepted_declared_names(visited_pipes=visited_pipes),
+            cut_value=None,
+        )
+
+    def _derive_accepted_declared_names(self, *, visited_pipes: set[str]) -> frozenset[str]:
+        """The declared inputs every pipe step reading them accepts, derived from the typed flow (`_accepted_declared_names`)."""
         typed_flow = self._build_typed_flow(visited_pipes=visited_pipes)
         refused_names: set[str] = set()
         for step_index, step in enumerate(self.sequential_sub_pipes):
@@ -345,10 +350,7 @@ class PipeSequence(PipeController):
                     continue
                 if self._step_input_refusal(step_index=step_index, step=step, slots={variable_name: slot}) is not None:
                     refused_names.add(variable_name)
-        accepted_names = frozenset(name for name in self.inputs.root if name not in refused_names)
-        if is_kept:
-            memo.accepted_declared_names = accepted_names
-        return accepted_names
+        return frozenset(name for name in self.inputs.root if name not in refused_names)
 
     def _step_input_refusal(self, *, step_index: int, step: SubPipe, slots: dict[str, FlowSlot]) -> PipeValidationError | None:
         """The refusal of a pipe step whose pipe declares an input, among the slots given, as a spec the slot does not hold,
@@ -996,20 +998,21 @@ class PipeSequence(PipeController):
         generic check of the inputs then reports with the fix it offers. The presence stays the steps', as every reader of it
         takes the declared marker first.
         """
-        if visited_pipes is None:
-            visited_pipes = set()
-
-        # If we've already visited this pipe, stop recursion
-        if self.visit_key in visited_pipes:
-            return InputStuffSpecsFactory.make_empty()
-
         # Built once per state of the current libraries, as the typed flow is, so a step pipe that several sequences reach
         # is walked once rather than once per path leading to it.
-        memo = self._current_flow_memo()
-        is_kept = self._is_independent_of_walk(memo=memo, visited_pipes=visited_pipes)
-        if is_kept and memo.needed_inputs is not None:
-            return copy_of_needed_inputs(needed_inputs=memo.needed_inputs)
+        walk_visited_pipes = visited_pipes or set()
+        return derive_in_walk(
+            pipe=self,
+            memo=self._current_flow_memo(),
+            quantity=WalkQuantity.NEEDED_INPUTS,
+            visited_pipes=walk_visited_pipes,
+            derive=lambda: self._derive_needed_inputs(visited_pipes=walk_visited_pipes),
+            cut_value=InputStuffSpecsFactory.make_empty,
+            copy=lambda needed_inputs: copy_of_needed_inputs(needed_inputs=needed_inputs),
+        )
 
+    def _derive_needed_inputs(self, *, visited_pipes: set[str]) -> InputStuffSpecs:
+        """What the sequence needs from its caller, derived by walking the steps (`needed_inputs`)."""
         walked_needs, _ = self._walk_needed_inputs(visited_pipes=visited_pipes)
         differing_names = [
             input_name
@@ -1028,8 +1031,6 @@ class PipeSequence(PipeController):
                     multiplicity=declared_spec.multiplicity,
                     presence=walked_needs.root[input_name].presence,
                 )
-        if is_kept:
-            memo.needed_inputs = copy_of_needed_inputs(needed_inputs=walked_needs)
         return walked_needs
 
     @override

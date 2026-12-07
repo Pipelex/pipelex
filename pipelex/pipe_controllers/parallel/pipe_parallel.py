@@ -43,7 +43,13 @@ from pipelex.pipe_controllers.absence_taint import (
     optional_input_taints,
     scan_taint_triggers,
 )
-from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, is_independent_of_walk
+from pipelex.pipe_controllers.controller_walk_memo import (
+    ControllerWalkMemo,
+    WalkQuantity,
+    copy_of_needed_inputs,
+    current_library_state,
+    derive_in_walk,
+)
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.sub_pipe import SubPipe
 from pipelex.pipe_machinery.memory_writes import MemoryWrite, SlotTaint
@@ -110,14 +116,19 @@ class PipeParallel(PipeController):
         """
         if not self.add_each_output:
             return {}
-        if visited_pipes is None:
-            visited_pipes = set()
-        if self.visit_key in visited_pipes:
-            return {}
-        memo = self._current_walk_memo()
-        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
-        if is_kept and memo.memory_writes is not None:
-            return dict(memo.memory_writes)
+        walk_visited_pipes = visited_pipes or set()
+        return derive_in_walk(
+            pipe=self,
+            memo=self._current_walk_memo(),
+            quantity=WalkQuantity.MEMORY_WRITES,
+            visited_pipes=walk_visited_pipes,
+            derive=lambda: self._derive_memory_writes(visited_pipes=walk_visited_pipes),
+            cut_value=dict,
+            copy=dict,
+        )
+
+    def _derive_memory_writes(self, *, visited_pipes: set[str]) -> dict[str, MemoryWrite]:
+        """Each branch's result, derived by walking the branches (`memory_writes`)."""
         branch_taints = self.analyze_branch_taint(visited_pipes=visited_pipes | {self.visit_key}).branch_taints
         branch_writes: dict[str, MemoryWrite] = {}
         for branch in self.parallel_sub_pipes:
@@ -128,26 +139,25 @@ class PipeParallel(PipeController):
                 stuff_spec=branch.result_spec(step_pipe=branch_pipe) if branch_pipe is not None else None,
                 absence=branch_taints.get(branch.output_name),
             )
-        if is_kept:
-            memo.memory_writes = branch_writes
-        return dict(branch_writes)
+        return branch_writes
 
     @override
     def needed_inputs(self, *, visited_pipes: set[str] | None = None) -> InputStuffSpecs:
-        if visited_pipes is None:
-            visited_pipes = set()
-
-        # If we've already visited this pipe, stop recursion
-        if self.visit_key in visited_pipes:
-            return InputStuffSpecsFactory.make_empty()
-
         # Built once per state of the current libraries, so a branch pipe that several controllers reach is walked once
         # rather than once per path leading to it.
-        memo = self._current_walk_memo()
-        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
-        if is_kept and memo.needed_inputs is not None:
-            return copy_of_needed_inputs(needed_inputs=memo.needed_inputs)
+        walk_visited_pipes = visited_pipes or set()
+        return derive_in_walk(
+            pipe=self,
+            memo=self._current_walk_memo(),
+            quantity=WalkQuantity.NEEDED_INPUTS,
+            visited_pipes=walk_visited_pipes,
+            derive=lambda: self._derive_needed_inputs(visited_pipes=walk_visited_pipes),
+            cut_value=InputStuffSpecsFactory.make_empty,
+            copy=lambda needed_inputs: copy_of_needed_inputs(needed_inputs=needed_inputs),
+        )
 
+    def _derive_needed_inputs(self, *, visited_pipes: set[str]) -> InputStuffSpecs:
+        """What every branch needs, derived by walking the branches (`needed_inputs`)."""
         # Add this pipe to visited set for recursive calls
         visited_pipes_with_current = visited_pipes | {self.visit_key}
 
@@ -182,8 +192,6 @@ class PipeParallel(PipeController):
                     needed_inputs.add_stuff_spec(
                         variable_name=input_name, concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity, presence=stuff_spec.presence
                     )
-        if is_kept:
-            memo.needed_inputs = copy_of_needed_inputs(needed_inputs=needed_inputs)
         return needed_inputs
 
     @override
