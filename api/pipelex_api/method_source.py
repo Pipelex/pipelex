@@ -31,7 +31,9 @@ slow fetch holds up no other request of the process, `/health` included. The poo
 default executor or the method-load pool, and bounded: at most `METHOD_FETCH_MAX_THREADS` fetches run at once in a process,
 so at most that many clones are staged at once, and a fetch asked for while every thread is busy waits for one to free, its
 caller awaiting on the event loop; slow fetches never take the threads that method loads and the process's other blocking
-calls run in.
+calls run in. Each caller's fetches running or waiting are counted, and the request of each waits a bounded time
+(`MethodFetches`): past `MAX_METHOD_FETCHES_PER_CALLER` a caller's new fetch is answered 429, and past
+`METHOD_FETCH_DEADLINE_SECONDS` a request is answered 503, both `runtime.unavailable`.
 
 The security gate (packaging invariant 7 — execution locus decides) is the request tree's
 (`pipelex_api.method_tree_request.ensure_python_allowed`): on a deployment that is not sandbox-hosted, a package
@@ -44,12 +46,14 @@ while the clone is pinned against eviction (`MethodCloneCache.pinned_package`), 
 a running pipeline.
 """
 
+import asyncio
 import os
 import shutil
 import subprocess
 import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
+from http import HTTPStatus
 from pathlib import Path
 from typing import NamedTuple
 
@@ -63,6 +67,8 @@ from pipelex.methods.method_ref import parse_method_ref
 from pipelex.methods.package_reason import MethodPackageReason
 from pipelex.tools.misc.async_utils import WorkerThreads
 
+from pipelex_api.exceptions import RunnerRequestError
+from pipelex_api.limits import MAX_METHOD_FETCHES_PER_CALLER, METHOD_FETCH_DEADLINE_SECONDS
 from pipelex_api.method_cache import get_method_clone_cache
 from pipelex_api.method_tree_request import (
     RequestMethod,
@@ -86,6 +92,9 @@ _VENDORED_METHODS_DIR = Path(".mthds") / "methods"
 METHOD_FETCH_MAX_THREADS = 4
 
 METHOD_FETCH_THREADS = WorkerThreads(name="pipelex-api-method-fetch", max_workers=METHOD_FETCH_MAX_THREADS)
+
+#: The dependency a refused or timed-out `method_ref` fetch names, which the operator reads on its record.
+METHOD_FETCHES_DEPENDENCY = "method_fetches"
 
 
 class FetchedMethod(NamedTuple):
@@ -312,13 +321,88 @@ def fetched_method(method_ref: str) -> FetchedMethod:
     return FetchedMethod(request_method=request_method, package=package, provenance=provenance)
 
 
-async def fetched_method_async(*, method_ref: str) -> FetchedMethod:
-    """Fetch a `method_ref`'s package and read it as a method tree in the method-fetch pool, off the event loop.
+class MethodFetches:
+    """The `method_ref` fetches of this process, run in its method-fetch pool, each caller's counted and each one timed.
 
-    The fetch runs in a copy of the caller's context, and a cancellation of the caller goes through at once when no
-    thread has taken the fetch yet, or once the fetch has ended (`WorkerThreads.run`), so a fetch never outlives the bound.
+    A caller may have at most `max_per_caller` fetches running or waiting for a thread at once: past that, a new one is
+    answered 429 `runtime.unavailable`, naming `METHOD_FETCHES_DEPENDENCY`, so that one caller's fetches never fill the
+    pool's queue ahead of everyone else's. A request waits at most `deadline_seconds` for its whole fetch, its wait for a
+    thread included: past that it is answered 503 `runtime.unavailable`, naming the same dependency, and a fetch still
+    waiting for a thread is withdrawn. A fetch a thread already runs goes on to its end, within the timeouts of its own
+    git commands, and stays counted against its caller until then, as it still holds its thread. The counts are this
+    process's, as the pool is, and kept on the event loop, which admits fetches one at a time.
+    """
+
+    def __init__(self, *, threads: WorkerThreads, max_per_caller: int, deadline_seconds: float) -> None:
+        self.threads = threads
+        self.max_per_caller = max_per_caller
+        self.deadline_seconds = deadline_seconds
+        # caller id -> that caller's fetches running or waiting for a thread
+        self._in_flight: dict[str, int] = {}
+        # Every fetch not yet ended, the ones whose request was answered included, so none is collected while it runs.
+        self._fetches: set[asyncio.Task[FetchedMethod]] = set()
+
+    def in_flight(self, *, caller_id: str) -> int:
+        """How many fetches of `caller_id` run or wait for a thread."""
+        return self._in_flight.get(caller_id, 0)
+
+    async def fetch(self, *, method_ref: str, caller_id: str) -> FetchedMethod:
+        """Fetch a `method_ref`'s package for `caller_id` in the method-fetch pool, and read it as a method tree.
+
+        The fetch runs in a copy of the caller's context. A cancellation of the caller withdraws a fetch still waiting
+        for a thread, and lets a running one end in its thread.
+
+        Raises:
+            RunnerRequestError: A 429 `runtime.unavailable` when `caller_id` already has `max_per_caller` fetches running
+                or waiting, or a 503 `runtime.unavailable` when the fetch did not end within `deadline_seconds`.
+            The failures of `fetched_method`.
+        """
+        if self.in_flight(caller_id=caller_id) >= self.max_per_caller:
+            msg = f"This caller already has {self.max_per_caller} method_ref fetches running or waiting for a fetch thread"
+            raise (
+                RunnerRequestError(msg, answered_status=HTTPStatus.TOO_MANY_REQUESTS)
+                .with_error_code(CoreCode.RUNTIME_UNAVAILABLE)
+                .with_params(dependency=METHOD_FETCHES_DEPENDENCY)
+            )
+        self._in_flight[caller_id] = self.in_flight(caller_id=caller_id) + 1
+        fetch = asyncio.create_task(self.threads.run(fetched_method, method_ref))
+        self._fetches.add(fetch)
+        fetch.add_done_callback(lambda ended: self._fetch_ended(fetch=ended, caller_id=caller_id))
+        try:
+            done, _pending = await asyncio.wait({fetch}, timeout=self.deadline_seconds)
+        except asyncio.CancelledError:
+            fetch.cancel()
+            raise
+        if not done:
+            fetch.cancel()
+            msg = f"The fetch of method '{method_ref}' did not end within {self.deadline_seconds} seconds"
+            raise RunnerRequestError(msg).with_error_code(CoreCode.RUNTIME_UNAVAILABLE).with_params(dependency=METHOD_FETCHES_DEPENDENCY)
+        return fetch.result()
+
+    def _fetch_ended(self, *, fetch: "asyncio.Task[FetchedMethod]", caller_id: str) -> None:
+        """Uncount an ended fetch, and take its outcome, which no one reads when its request was already answered."""
+        self._fetches.discard(fetch)
+        remaining = self.in_flight(caller_id=caller_id) - 1
+        if remaining > 0:
+            self._in_flight[caller_id] = remaining
+        else:
+            self._in_flight.pop(caller_id, None)
+        if not fetch.cancelled():
+            fetch.exception()
+
+
+METHOD_FETCHES = MethodFetches(
+    threads=METHOD_FETCH_THREADS, max_per_caller=MAX_METHOD_FETCHES_PER_CALLER, deadline_seconds=METHOD_FETCH_DEADLINE_SECONDS
+)
+
+
+async def fetched_method_async(*, method_ref: str, caller_id: str) -> FetchedMethod:
+    """Fetch a `method_ref`'s package for `caller_id` and read it as a method tree in the method-fetch pool, off the event loop.
+
+    The caller is the one the request's authentication binds (`get_request_user_id`): under a deployment that binds no
+    identity, every request is the one caller `single-tenant`.
 
     Raises:
-        The failures of `fetched_method`.
+        The refusals of `MethodFetches.fetch`, and the failures of `fetched_method`.
     """
-    return await METHOD_FETCH_THREADS.run(fetched_method, method_ref)
+    return await METHOD_FETCHES.fetch(method_ref=method_ref, caller_id=caller_id)

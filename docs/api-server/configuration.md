@@ -120,6 +120,17 @@ PIPELEX_ENV=dev
 #                                     # a repository larger than this once cloned is refused
 # MAX_METHOD_CACHE_AGE_HOURS=24       # a clone unused this long is evicted
 #
+# The fetches themselves, which run a few at a time in each process:
+# MAX_METHOD_FETCHES_PER_CALLER=64    # fetches one caller may have running or waiting at once
+#                                     # in a process; past them a new one is answered 429
+#                                     # runtime.unavailable. The caller is the one the auth
+#                                     # mode binds; with no identity bound (AUTH_MODE=none
+#                                     # without trusted forwarded identity, or api_key),
+#                                     # every request is the one caller.
+# METHOD_FETCH_DEADLINE_SECONDS=300   # how long a request waits for its whole fetch, its wait
+#                                     # for a fetch thread included, before a 503
+#                                     # runtime.unavailable
+#
 # Fetched-package ceilings (enforced by the pipelex runtime on every fetch):
 # PIPELEX_MAX_FETCHED_PACKAGE_FILES=256       # files in the selected package
 # PIPELEX_MAX_FETCHED_PACKAGE_TOTAL_KIB=8192  # bytes across the selected package (default 8 MiB)

@@ -666,7 +666,9 @@ paths:
                 $ref: '#/components/schemas/ProblemDocument'
         '429':
           description: An upstream inference provider rate-limited the run. Passed through from the provider; `Retry-After`
-            is set when the provider supplied a hint.
+            is set when the provider supplied a hint. Or `runtime.unavailable` — the caller already has as many `method_ref`
+            fetches running or waiting for a fetch thread as `MAX_METHOD_FETCHES_PER_CALLER`. Send the request again once
+            one of them has been answered.
           headers:
             Retry-After:
               description: Seconds to wait before retrying, when the upstream provider supplied a hint.
@@ -681,6 +683,13 @@ paths:
             package, as `params.origin` says) ships custom Python and this deployment is not sandbox-hosted. The refusal of
             a method whose Python declares structure classes, `pipelex.deployment.python_structures_refused`, is a 422 instead,
             since the method''s author changes it.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
+        '503':
+          description: '`runtime.unavailable` — the `method_ref` fetch did not end within `METHOD_FETCH_DEADLINE_SECONDS`,
+            its wait for a fetch thread included. Send the request again after a while.'
           content:
             application/problem+json:
               schema:
@@ -1170,10 +1179,24 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDocument'
+        '429':
+          description: '`runtime.unavailable` — the caller already has as many `method_ref` fetches running or waiting for
+            a fetch thread as `MAX_METHOD_FETCHES_PER_CALLER`. Send the request again once one of them has been answered.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
         '501':
           description: '`runtime.unsupported` — this deployment cannot honor fire-and-forget delivery: its orchestrator is
             blocking-only, or its async execution is not enabled. Permanent under the current deployment; use `POST /execute`
             instead. Or `pipelex.deployment.custom_code_requires_sandbox`, as on `POST /execute`.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
+        '503':
+          description: '`runtime.unavailable` — the `method_ref` fetch did not end within `METHOD_FETCH_DEADLINE_SECONDS`,
+            its wait for a fetch thread included. Send the request again after a while.'
           content:
             application/problem+json:
               schema:
@@ -1298,11 +1321,25 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDocument'
+        '429':
+          description: '`runtime.unavailable` — the caller already has as many `method_ref` fetches running or waiting for
+            a fetch thread as `MAX_METHOD_FETCHES_PER_CALLER`. Send the request again once one of them has been answered.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
         '501':
           description: '`pipelex.deployment.custom_code_requires_sandbox` — the method (a bundle, or a fetched `method_ref`
             package, as `params.origin` says) ships custom Python and this deployment is not sandbox-hosted. The refusal of
             a method whose Python declares structure classes, `pipelex.deployment.python_structures_refused`, is a 422 instead,
             since the method''s author changes it.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
+        '503':
+          description: '`runtime.unavailable` — the `method_ref` fetch did not end within `METHOD_FETCH_DEADLINE_SECONDS`,
+            its wait for a fetch thread included. Send the request again after a while.'
           content:
             application/problem+json:
               schema:
@@ -1406,11 +1443,25 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDocument'
+        '429':
+          description: '`runtime.unavailable` — the caller already has as many `method_ref` fetches running or waiting for
+            a fetch thread as `MAX_METHOD_FETCHES_PER_CALLER`. Send the request again once one of them has been answered.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
         '501':
           description: '`pipelex.deployment.custom_code_requires_sandbox` — the method (a bundle, or a fetched `method_ref`
             package, as `params.origin` says) ships custom Python and this deployment is not sandbox-hosted. The refusal of
             a method whose Python declares structure classes, `pipelex.deployment.python_structures_refused`, is a 422 instead,
             since the method''s author changes it.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
+        '503':
+          description: '`runtime.unavailable` — the `method_ref` fetch did not end within `METHOD_FETCH_DEADLINE_SECONDS`,
+            its wait for a fetch thread included. Send the request again after a while.'
           content:
             application/problem+json:
               schema:
@@ -1516,11 +1567,25 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDocument'
+        '429':
+          description: '`runtime.unavailable` — the caller already has as many `method_ref` fetches running or waiting for
+            a fetch thread as `MAX_METHOD_FETCHES_PER_CALLER`. Send the request again once one of them has been answered.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
         '501':
           description: '`pipelex.deployment.custom_code_requires_sandbox` — the method (a bundle, or a fetched `method_ref`
             package, as `params.origin` says) ships custom Python and this deployment is not sandbox-hosted. The refusal of
             a method whose Python declares structure classes, `pipelex.deployment.python_structures_refused`, is a 422 instead,
             since the method''s author changes it.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
+        '503':
+          description: '`runtime.unavailable` — the `method_ref` fetch did not end within `METHOD_FETCH_DEADLINE_SECONDS`,
+            its wait for a fetch thread included. Send the request again after a while.'
           content:
             application/problem+json:
               schema:
@@ -1620,11 +1685,25 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDocument'
+        '429':
+          description: '`runtime.unavailable` — the caller already has as many `method_ref` fetches running or waiting for
+            a fetch thread as `MAX_METHOD_FETCHES_PER_CALLER`. Send the request again once one of them has been answered.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
         '501':
           description: '`pipelex.deployment.custom_code_requires_sandbox` — the method (a bundle, or a fetched `method_ref`
             package, as `params.origin` says) ships custom Python and this deployment is not sandbox-hosted. The refusal of
             a method whose Python declares structure classes, `pipelex.deployment.python_structures_refused`, is a 422 instead,
             since the method''s author changes it.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
+        '503':
+          description: '`runtime.unavailable` — the `method_ref` fetch did not end within `METHOD_FETCH_DEADLINE_SECONDS`,
+            its wait for a fetch thread included. Send the request again after a while.'
           content:
             application/problem+json:
               schema:

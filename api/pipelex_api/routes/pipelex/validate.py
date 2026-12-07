@@ -24,7 +24,14 @@ from pipelex_api.exceptions import RequestFieldConflictError
 from pipelex_api.json_body import JsonBodyRoute
 from pipelex_api.method_tree_request import RequestMethod, ensure_submitted_python_allowed, select_tree_entry, written_method_async
 from pipelex_api.middleware import request_id_of
-from pipelex_api.openapi_responses import PROBLEM_403_READ_SCOPE, PROBLEM_404_METHOD_PACKAGE, PROBLEM_500_HELD_BLOBS, PROBLEM_501_RUN_POLICY
+from pipelex_api.openapi_responses import (
+    PROBLEM_403_READ_SCOPE,
+    PROBLEM_404_METHOD_PACKAGE,
+    PROBLEM_429_METHOD_FETCHES,
+    PROBLEM_500_HELD_BLOBS,
+    PROBLEM_501_RUN_POLICY,
+    PROBLEM_503_METHOD_FETCH,
+)
 from pipelex_api.problem_view import problem_view_of
 from pipelex_api.routes.pipelex.method_selection import select_request_method
 from pipelex_api.routes.pipelex.pipeline import ApiRunner, bound_read_scope, get_request_user_id
@@ -336,7 +343,14 @@ ValidationResponse = Annotated[Union[ValidReport, InvalidReport], Field(discrimi
     # bundle* is a produced verdict on a 200, never a 4xx — and a selector-resolution failure is a
     # non-2xx problem+json, never an `is_valid: false` verdict. Its 500 names, beside the shared one's codes, a damaged
     # blob a `files` map names by hash.
-    responses={403: PROBLEM_403_READ_SCOPE, 404: PROBLEM_404_METHOD_PACKAGE, 500: PROBLEM_500_HELD_BLOBS, 501: PROBLEM_501_RUN_POLICY},
+    responses={
+        403: PROBLEM_403_READ_SCOPE,
+        404: PROBLEM_404_METHOD_PACKAGE,
+        429: PROBLEM_429_METHOD_FETCHES,
+        500: PROBLEM_500_HELD_BLOBS,
+        501: PROBLEM_501_RUN_POLICY,
+        503: PROBLEM_503_METHOD_FETCH,
+    },
     openapi_extra={"x-mthds-protocol": True},
 )
 async def validate_mthds(request: Request, request_data: ValidateRequest) -> JSONResponse:

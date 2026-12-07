@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`method_ref` fetches per caller and their deadline, `MAX_METHOD_FETCHES_PER_CALLER` and `METHOD_FETCH_DEADLINE_SECONDS` (Breaking)**: the API server answers a request with `429` `runtime.unavailable` when its caller already has `MAX_METHOD_FETCHES_PER_CALLER` fetches (64 by default) running or waiting for a fetch thread in the process, and with `503` `runtime.unavailable` when its whole fetch, its wait for a thread included, does not end within `METHOD_FETCH_DEADLINE_SECONDS` (300 by default), withdrawing a fetch still waiting. The caller is the one the authentication mode binds; a deployment that binds no identity counts every request as one caller. Every route taking a `method_ref` documents both answers in the OpenAPI artifact.
+
 ### Fixed
 
 - **The API server keeps the packages it fetches on a miss in a store of its own**: a runtime that runs the methods its callers send installs a package fetched by address into `fetched-methods/` in the pipelex home directory, one directory per package keyed by its full address and the commit fetched, so two packages that share a name under different addresses both install and load, where the second used to fail with `MethodInstallError`. It still reads `~/.mthds/methods/`, which it no longer writes, and the command line and a program embedding Pipelex install there as before. `install_method_package` takes an optional `dir_name` for the install directory.

@@ -163,14 +163,28 @@ PROBLEM_422: dict[str, Any] = _problem(
     "422 — see each route's response contract.",
 )
 
+_PROBLEM_429_METHOD_FETCHES_DESCRIPTION = (
+    "`runtime.unavailable` — the caller already has as many `method_ref` fetches running or waiting for a fetch thread "
+    "as `MAX_METHOD_FETCHES_PER_CALLER`. Send the request again once one of them has been answered."
+)
+
 PROBLEM_429: dict[str, Any] = _problem(
-    "An upstream inference provider rate-limited the run. Passed through from the provider; `Retry-After` is set when the provider supplied a hint.",
+    "An upstream inference provider rate-limited the run. Passed through from the provider; `Retry-After` is set when "
+    f"the provider supplied a hint. Or {_PROBLEM_429_METHOD_FETCHES_DESCRIPTION}",
     headers={
         "Retry-After": {
             "description": "Seconds to wait before retrying, when the upstream provider supplied a hint.",
             "schema": {"type": "integer"},
         }
     },
+)
+
+# The 429 of a route taking a `method_ref` that runs no inference, so no provider's rate limit passes through it.
+PROBLEM_429_METHOD_FETCHES: dict[str, Any] = _problem(_PROBLEM_429_METHOD_FETCHES_DESCRIPTION)
+
+PROBLEM_503_METHOD_FETCH: dict[str, Any] = _problem(
+    "`runtime.unavailable` — the `method_ref` fetch did not end within `METHOD_FETCH_DEADLINE_SECONDS`, its wait for a "
+    "fetch thread included. Send the request again after a while.",
 )
 
 _PROBLEM_500_DESCRIPTION = (
