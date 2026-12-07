@@ -1,4 +1,4 @@
-"""Tests for MistralFactory message construction: simple messages, chunk conversion, OpenAI-typed messages, and token usage mapping."""
+"""Tests for MistralFactory message construction: simple messages, chunk conversion, the messages of a structured request, and token usage mapping."""
 
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ class TestMistralFactoryMessages:
         assert text_chunk.text == "Describe the picture"
 
     async def test_make_simple_messages_system_first_then_user(self, mocker: MockerFixture) -> None:
-        """The SystemMessage comes FIRST, followed by the UserMessage, matching the docstring and the OpenAI-typed sibling."""
+        """The SystemMessage comes FIRST, followed by the UserMessage, matching the docstring and the structured sibling."""
         factory = MistralFactory()
         messages = await factory.make_simple_messages(llm_job=_make_llm_job(mocker, user_text="user words", system_text="system words"))
 
@@ -241,7 +241,7 @@ class TestMistralFactoryMessages:
         with pytest.raises(TypeError, match="PreparedFileLocalPath is not supported for documents"):
             await factory.make_mistral_document_url(prompt_document=mocker.MagicMock(name="prompt_document"))
 
-    # ---- make_simple_messages_openai_typed ----
+    # ---- make_simple_messages_for_instructor ----
 
     @pytest.mark.parametrize(
         ("image_detail", "expected_detail"),
@@ -251,13 +251,13 @@ class TestMistralFactoryMessages:
             (PromptImageDetail.LOW, "low"),
         ],
     )
-    async def test_make_simple_messages_openai_typed(
+    async def test_make_simple_messages_for_instructor(
         self,
         mocker: MockerFixture,
         image_detail: PromptImageDetail | None,
         expected_detail: str,
     ) -> None:
-        """OpenAI-typed messages put the system message FIRST, then a user message with text and image parts; a missing image_detail maps to AUTO."""
+        """A structured request puts the system message FIRST, then a user message with text and image parts; no image_detail maps to AUTO."""
         prep_mock = mocker.patch(
             "pipelex.providers.mistral.mistral_factory.prep_prompt_images",
             return_value=[
@@ -275,7 +275,7 @@ class TestMistralFactoryMessages:
         )
 
         factory = MistralFactory()
-        messages = await factory.make_simple_messages_openai_typed(llm_job=llm_job)
+        messages = await factory.make_simple_messages_for_instructor(llm_job=llm_job)
 
         assert len(messages) == 2
         assert messages[0] == {"role": "system", "content": "system words"}
@@ -294,8 +294,8 @@ class TestMistralFactoryMessages:
         }
         prep_mock.assert_awaited_once_with(prompt_images=user_images, is_http_url_enabled=True)
 
-    async def test_make_simple_messages_openai_typed_local_path_raises(self, mocker: MockerFixture) -> None:
-        """A PreparedFileLocalPath image is rejected with a TypeError on the OpenAI-typed path."""
+    async def test_make_simple_messages_for_instructor_local_path_raises(self, mocker: MockerFixture) -> None:
+        """A PreparedFileLocalPath image is rejected with a TypeError on the structured path."""
         mocker.patch(
             "pipelex.providers.mistral.mistral_factory.prep_prompt_images",
             return_value=[PreparedFileLocalPath(path="/fake/dir/pic.png")],
@@ -304,7 +304,57 @@ class TestMistralFactoryMessages:
 
         factory = MistralFactory()
         with pytest.raises(TypeError, match="PreparedFileLocalPath is not supported for images"):
-            await factory.make_simple_messages_openai_typed(llm_job=llm_job)
+            await factory.make_simple_messages_for_instructor(llm_job=llm_job)
+
+    async def test_make_simple_messages_for_instructor_carries_documents(self, mocker: MockerFixture) -> None:
+        """Every prompt document follows the image as a `document_url` part, resolved as the text path resolves it."""
+        mocker.patch(
+            "pipelex.providers.mistral.mistral_factory.prep_prompt_images",
+            return_value=[PreparedFileHttpUrl(url="https://example.com/pic.png")],
+        )
+        prep_documents_mock = mocker.patch(
+            "pipelex.providers.mistral.mistral_factory.prep_prompt_documents",
+            side_effect=[
+                [PreparedFileBase64(base64_data="UERG", file_type=PDF_FILE_TYPE)],
+                [PreparedFileHttpUrl(url="https://example.com/two.pdf")],
+            ],
+        )
+        document_one = mocker.MagicMock(name="document_one")
+        document_two = mocker.MagicMock(name="document_two")
+        llm_job = _make_llm_job(
+            mocker,
+            user_text="user words",
+            user_images=[mocker.MagicMock(name="image_one")],
+            user_documents=[document_one, document_two],
+        )
+
+        factory = MistralFactory()
+        messages = await factory.make_simple_messages_for_instructor(llm_job=llm_job)
+
+        assert len(messages) == 1
+        user_message = cast("dict[str, Any]", messages[0])
+        assert user_message["content"] == [
+            {"type": "text", "text": "user words"},
+            {"type": "image_url", "image_url": {"url": "https://example.com/pic.png", "detail": "auto"}},
+            {"type": "document_url", "document_url": "data:application/pdf;base64,UERG"},
+            {"type": "document_url", "document_url": "https://example.com/two.pdf"},
+        ]
+        assert prep_documents_mock.await_args_list == [
+            mocker.call(prompt_documents=[document_one], is_http_url_enabled=True),
+            mocker.call(prompt_documents=[document_two], is_http_url_enabled=True),
+        ]
+
+    async def test_make_simple_messages_for_instructor_local_path_document_raises(self, mocker: MockerFixture) -> None:
+        """A PreparedFileLocalPath document is rejected with a TypeError on the structured path, as on the text path."""
+        mocker.patch(
+            "pipelex.providers.mistral.mistral_factory.prep_prompt_documents",
+            return_value=[PreparedFileLocalPath(path="/fake/dir/file.pdf")],
+        )
+        llm_job = _make_llm_job(mocker, user_documents=[mocker.MagicMock(name="document_one")])
+
+        factory = MistralFactory()
+        with pytest.raises(TypeError, match="PreparedFileLocalPath is not supported for documents"):
+            await factory.make_simple_messages_for_instructor(llm_job=llm_job)
 
     # ---- make_nb_tokens_by_category ----
 

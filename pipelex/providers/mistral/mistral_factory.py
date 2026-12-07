@@ -1,33 +1,44 @@
 import base64
+from enum import StrEnum
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import aiofiles
+import httpx
 from mistralai.client import Mistral
 from mistralai.client.models import (
     ChatCompletionRequestMessage,
+    ChatCompletionRequestMessageTypedDict,
     ContentChunk,
+    ContentChunkTypedDict,
     DocumentURLChunk,
     DocumentURLChunkTypedDict,
     ImageURLChunk,
     ImageURLChunkTypedDict,
+    ImageURLTypedDict,
     OCRImageObject,
     OCRResponse,
     SystemMessage,
+    SystemMessageTypedDict,
     TextChunk,
+    TextChunkTypedDict,
     UsageInfo,
     UserMessage,
+    UserMessageTypedDict,
 )
-from mistralai.client.utils import BackoffStrategy, RetryConfig
+from mistralai.client.utils import BackoffStrategy, Logger, RetryConfig, get_default_logger
+from typing_extensions import override
 
 if TYPE_CHECKING:
-    # Deferred import: avoid pulling heavy SDK at module-load time
-    from openai.types.chat import ChatCompletionMessageParam
+    from pipelex.cogt.inference.inference_job_abstract import InferenceJobAbstract
+    from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
+    from pipelex.plugins.backend_extras_factory import BackendExtrasFactory
 
 from pipelex import log
 from pipelex.cogt.document.prompt_document import PromptDocument
 from pipelex.cogt.document.prompt_document_utils import prep_prompt_documents
+from pipelex.cogt.exceptions import SdkTypeError
 from pipelex.cogt.extract.bounding_box import BoundingBox
 from pipelex.cogt.extract.extract_output import ExtractedImageFromPage, ExtractOutput, Page
 from pipelex.cogt.file.file_preparation_utils import prepare_file_from_uri
@@ -38,11 +49,51 @@ from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.model_backends.backend import InferenceBackend
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict, TokenCategory
 from pipelex.config import get_config
-from pipelex.providers.mistral.mistral_exceptions import MistralExtractResponseError
+from pipelex.providers.mistral.mistral_exceptions import MistralExtractResponseError, MistralWorkerConfigurationError
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.uri.prepared_file import PreparedFileBase64, PreparedFileHttpUrl, PreparedFileLocalPath, PreparedFileStorageUri
 from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
+
+
+class MistralExtraField(StrEnum):
+    AUTH_HEADER = "auth_header"
+
+
+# How httpx itself prints the value of a header it knows to be secret
+_MASKED_HEADER_VALUE = "[secure]"
+
+
+class _HeaderMaskingLogger(Logger):
+    """The SDK's debug logger, with the value of one header masked wherever a request's or a response's headers are logged.
+
+    With MISTRAL_DEBUG set, the SDK logs every request's headers, and httpx masks only `Authorization` and
+    `Proxy-Authorization` when it prints them: a backend's own auth header would be logged with the key in it.
+    """
+
+    def __init__(self, *, inner: Logger, masked_header: str):
+        self.inner = inner
+        self.masked_header = masked_header
+
+    @override
+    def debug(self, msg: str, *args: Any, **kwargs: Any) -> None:
+        self.inner.debug(msg, *(self._masked(arg=arg) for arg in args), **kwargs)
+
+    def _masked(self, *, arg: Any) -> Any:
+        if isinstance(arg, httpx.Headers) and self.masked_header in arg:
+            masked_headers = arg.copy()
+            masked_headers[self.masked_header] = _MASKED_HEADER_VALUE
+            return masked_headers
+        return arg
+
+
+# The Mistral SDK always sends its api_key as `Authorization: Bearer <api_key>`. A backend that authenticates on a
+# header of its own still gives the SDK something for that slot, a fixed placeholder that is never a credential, so
+# the real key travels only in the named header. Same wording as the Anthropic and OpenAI-substrate factories.
+_PLACEHOLDER_API_KEY = "unused-auth-via-backend-header"
+
+# The header the SDK writes its api_key into: a backend naming it as its auth header would see the placeholder win.
+_SDK_AUTH_HEADER = "authorization"
 
 
 class MistralFactory:
@@ -68,7 +119,96 @@ class MistralFactory:
                 backoff=BackoffStrategy(initial_interval=500, max_interval=60000, exponent=1.5, max_elapsed_time=30000),
                 retry_connection_errors=True,
             )
-        return Mistral(api_key=backend.api_key, retry_config=retry_config)
+        # The backend's endpoint, when it declares one, replaces the SDK's own server (`https://api.mistral.ai`):
+        # it is the root the SDK appends each route to (`/v1/chat/completions`, `/v1/ocr`, `/v1/files`), so a
+        # gateway speaking the Mistral protocol under a prefix of its own is reached by naming that prefix.
+        has_endpoint = bool(backend.endpoint and backend.endpoint.strip())
+        # Given no key, the SDK sends the environment's MISTRAL_API_KEY as its Bearer token: right for Mistral itself,
+        # but a backend that names an endpoint of its own would hand the Mistral key to that server.
+        if has_endpoint and not backend.api_key:
+            msg = (
+                f"Backend '{backend.name}' declares an endpoint but carries no api_key: the Mistral SDK would send "
+                "the environment's MISTRAL_API_KEY to that endpoint, so a backend with an endpoint carries its own key"
+            )
+            raise MistralWorkerConfigurationError(msg)
+        auth_header_config = backend.get_extra_config(MistralExtraField.AUTH_HEADER)
+        if auth_header_config is None:
+            return Mistral(api_key=backend.api_key, server_url=backend.endpoint, retry_config=retry_config)
+
+        # The backend speaks the Mistral protocol but authenticates on a header of its own rather than on
+        # `Authorization: Bearer`: a gateway that never reads `Authorization` would receive a key left in the SDK's
+        # own slot as an anonymous request, and would pass it on to whatever it forwards to. The SDK's slot gets a
+        # placeholder, and the key rides in the named header as a default header of the SDK's sync and async HTTP
+        # clients, so every call carries it: chat, structured output through instructor, OCR, file upload, signed
+        # URL and the synchronous model listing alike.
+        if not backend.api_key:
+            msg = f"Backend '{backend.name}' sets '{MistralExtraField.AUTH_HEADER}' but carries no api_key"
+            raise MistralWorkerConfigurationError(msg)
+        # Without an endpoint the SDK calls `https://api.mistral.ai`, which would receive the gateway's key in that header
+        if not has_endpoint:
+            msg = (
+                f"Backend '{backend.name}' sets '{MistralExtraField.AUTH_HEADER}' but declares no endpoint: "
+                "the gateway key would go to Mistral's own API"
+            )
+            raise MistralWorkerConfigurationError(msg)
+        auth_header = str(auth_header_config)
+        if auth_header.lower() == _SDK_AUTH_HEADER:
+            msg = (
+                f"Backend '{backend.name}' sets '{MistralExtraField.AUTH_HEADER}' to '{auth_header}', the header the Mistral SDK "
+                "fills with its own key: leave the extra out to send the key there as a Bearer token"
+            )
+            raise MistralWorkerConfigurationError(msg)
+        # The SDK builds its own HTTP clients, so it still owns them and closes them when the client is collected:
+        # clients handed to it would be marked as supplied and left open, a connection pool per HTTP client left open.
+        # The SDK's debug logger, which prints each request's headers when MISTRAL_DEBUG is set, masks the auth header.
+        sdk_client = Mistral(
+            api_key=_PLACEHOLDER_API_KEY,
+            server_url=backend.endpoint,
+            retry_config=retry_config,
+            debug_logger=_HeaderMaskingLogger(inner=get_default_logger(), masked_header=auth_header),
+        )
+        sdk_configuration = sdk_client.sdk_configuration
+        for http_client in (sdk_configuration.client, sdk_configuration.async_client):
+            if not isinstance(http_client, (httpx.Client, httpx.AsyncClient)):
+                msg = f"The Mistral SDK built a '{type(http_client)}' HTTP client for backend '{backend.name}', not an httpx client"
+                raise SdkTypeError(msg)
+            http_client.headers[auth_header] = backend.api_key
+            # The SDK's clients follow redirects, and httpx drops only `Authorization` when one leaves the origin:
+            # a redirect from the gateway would replay the key in its own header to wherever it points.
+            http_client.follow_redirects = False
+        return sdk_client
+
+    @classmethod
+    def make_request_headers(
+        cls,
+        *,
+        extras_factory: "BackendExtrasFactory | None",
+        inference_model: "InferenceModelSpec",
+        inference_job: "InferenceJobAbstract",
+        output_desc: str,
+    ) -> dict[str, str] | None:
+        """The headers one call to the Mistral API adds, asked of the backend's extras factory, or None without one.
+
+        Every direct Mistral backend builds its workers without a factory and sends nothing of the kind. A plugin that
+        reaches a gateway speaking the Mistral protocol builds them with a `BackendExtrasFactory`, the seam the
+        Anthropic and OpenAI-substrate workers take, and its factory decides per request what joins the call: a header
+        naming the job, for instance. The headers ride on each SDK call as its `http_headers`, every call a job makes
+        included, a file upload for OCR as much as the OCR request itself.
+
+        The Mistral SDK sends no arbitrary body additions, so a factory asking for some is refused rather than
+        silently dropped. Its `is_storage_uri_enabled` flag is not read: the Mistral workers always send a stored
+        prompt file's bytes.
+        """
+        if extras_factory is None:
+            return None
+        extra_headers, extra_body = extras_factory.make_extras(inference_model, inference_job=inference_job, output_desc=output_desc)
+        if extra_body:
+            msg = (
+                f"The extras factory of model '{inference_model.desc}' asks for body additions "
+                f"({', '.join(sorted(extra_body))}), which the Mistral SDK cannot send: a Mistral backend takes headers only"
+            )
+            raise MistralWorkerConfigurationError(msg)
+        return extra_headers or None
 
     #########################################################
     # Message
@@ -118,10 +258,15 @@ class MistralFactory:
         return ImageURLChunk(image_url=image_url)
 
     async def make_mistral_document_url(self, prompt_document: PromptDocument) -> DocumentURLChunk:
-        """Convert a PromptDocument to a Mistral DocumentURLChunk.
+        """Convert a PromptDocument to a Mistral DocumentURLChunk."""
+        return DocumentURLChunk(document_url=await self._resolve_document_url(prompt_document=prompt_document))
+
+    async def _resolve_document_url(self, *, prompt_document: PromptDocument) -> str:
+        """The URL Mistral reads a prompt document from: its HTTP URL as is, anything else as a base64 data URL.
 
         Uses the unified prep_prompt_documents() which supports all URI types
-        including pipelex-storage://.
+        including pipelex-storage://. Both message builders resolve documents here, so the text and the
+        structured requests carry the same document part.
         """
         # Mistral accepts HTTP URLs directly, so we enable them
         prepped_documents = await prep_prompt_documents(prompt_documents=[prompt_document], is_http_url_enabled=True)
@@ -137,38 +282,31 @@ class MistralFactory:
                 msg = f"{type(prepped).__name__} is not supported for documents - should be converted to base64"
                 raise TypeError(msg)
 
-        return DocumentURLChunk(document_url=document_url)
+        return document_url
 
-    async def make_simple_messages_openai_typed(
+    async def make_simple_messages_for_instructor(
         self,
         llm_job: LLMJob,
-    ) -> 'list["ChatCompletionMessageParam"]':
-        """Makes a list of messages with a system message (if provided) and followed by a user message.
+    ) -> list[ChatCompletionRequestMessageTypedDict]:
+        """Makes the messages of a structured request: a system message (if provided), then a user message.
 
-        Uses the unified prep_prompt_images() which supports all URI types
+        instructor's Mistral modes read and extend the messages as plain dicts, so they cannot take the SDK models
+        `make_simple_messages` builds; it hands these dicts to `chat.complete_async` unchanged, where the SDK
+        validates them into the same chunks. The user message carries the text, every image as an `image_url` part
+        and every document as a `document_url` part, as the text path does.
+
+        Uses the unified prep_prompt_images() and prep_prompt_documents() which support all URI types
         including pipelex-storage://.
         """
-        # Deferred imports: avoid pulling heavy SDK at module-load time
-        from openai.types.chat import (  # ruff: ignore[import-outside-top-level]
-            ChatCompletionContentPartImageParam,
-            ChatCompletionContentPartParam,
-            ChatCompletionContentPartTextParam,
-            ChatCompletionMessageParam,
-            ChatCompletionSystemMessageParam,
-            ChatCompletionUserMessageParam,
-        )
-        from openai.types.chat.chat_completion_content_part_image_param import ImageURL as OpenAIImageURL  # ruff: ignore[import-outside-top-level]
-
         llm_prompt = llm_job.llm_prompt
-        messages: list[ChatCompletionMessageParam] = []
-        user_contents: list[ChatCompletionContentPartParam] = []
+        messages: list[ChatCompletionRequestMessageTypedDict] = []
+        user_contents: list[ContentChunkTypedDict] = []
         if system_content := llm_prompt.system_text:
-            messages.append(ChatCompletionSystemMessageParam(role="system", content=system_content))
+            messages.append(SystemMessageTypedDict(role="system", content=system_content))
         # TODO: confirm that we can prompt without user_contents, for instance if we have only images,
         # otherwise consider using a default user_content
         if user_prompt_text := llm_prompt.user_text:
-            user_part_text = ChatCompletionContentPartTextParam(text=user_prompt_text, type="text")
-            user_contents.append(user_part_text)
+            user_contents.append(TextChunkTypedDict(type="text", text=user_prompt_text))
 
         if user_images := llm_prompt.user_images:
             detail = llm_job.job_params.image_detail or PromptImageDetail.AUTO
@@ -185,11 +323,15 @@ class MistralFactory:
                         msg = f"{type(prepared).__name__} is not supported for images - should be converted to base64"
                         raise TypeError(msg)
 
-                image_url_obj = OpenAIImageURL(url=url, detail=detail.as_openai_detail)
-                image_param = ChatCompletionContentPartImageParam(image_url=image_url_obj, type="image_url")
-                user_contents.append(image_param)
+                user_contents.append(ImageURLChunkTypedDict(type="image_url", image_url=ImageURLTypedDict(url=url, detail=detail.as_openai_detail)))
 
-        messages.append(ChatCompletionUserMessageParam(role="user", content=user_contents))
+        if user_documents := llm_prompt.user_documents:
+            document_factories = [partial(self._resolve_document_url, prompt_document=doc) for doc in user_documents]
+            document_urls = await gather_bounded(document_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
+            for document_url in document_urls:
+                user_contents.append(DocumentURLChunkTypedDict(type="document_url", document_url=document_url))
+
+        messages.append(UserMessageTypedDict(role="user", content=user_contents))
         return messages
 
     def make_nb_tokens_by_category(self, usage: UsageInfo) -> NbTokensByCategoryDict:
@@ -362,6 +504,7 @@ class MistralFactory:
         *,
         mistral_client: Mistral,
         uri: str,
+        http_headers: dict[str, str] | None = None,
     ) -> DocumentURLChunkTypedDict:
         """Create a Mistral document_url document from a URI.
 
@@ -372,6 +515,7 @@ class MistralFactory:
         Args:
             mistral_client: Mistral client (required for local file uploads)
             uri: The URI string to resolve (HTTP URL, local path, etc.)
+            http_headers: The headers the backend's extras factory adds to each request, sent with the upload and the signed-URL calls
 
         Returns:
             A DocumentURLChunkTypedDict suitable for Mistral OCR API
@@ -394,8 +538,9 @@ class MistralFactory:
                 uploaded_file_id = await cls.upload_file_to_mistral_for_ocr(
                     mistral_client=mistral_client,
                     file_path=Path(prepared.path),
+                    http_headers=http_headers,
                 )
-                signed_url_response = await mistral_client.files.get_signed_url_async(file_id=uploaded_file_id)
+                signed_url_response = await mistral_client.files.get_signed_url_async(file_id=uploaded_file_id, http_headers=http_headers)
                 document_url = signed_url_response.url
             case PreparedFileStorageUri():
                 # This shouldn't happen: a storage URI is always loaded here
@@ -424,12 +569,14 @@ class MistralFactory:
         *,
         mistral_client: Mistral,
         file_path: Path,
+        http_headers: dict[str, str] | None = None,
     ) -> str:
         """Upload a local file to Mistral.
 
         Args:
             file_path: Path to the local file to upload
             mistral_client: Mistral client
+            http_headers: The headers the backend's extras factory adds to each request
 
         Returns:
             ID of the uploaded file
@@ -441,5 +588,6 @@ class MistralFactory:
         uploaded_file = await mistral_client.files.upload_async(
             file={"file_name": file_path.name, "content": file_content},
             purpose="ocr",
+            http_headers=http_headers,
         )
         return uploaded_file.id

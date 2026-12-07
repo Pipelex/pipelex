@@ -80,13 +80,13 @@ async def _list_mistral_models(  # ruff: ignore[unused-async]
     *,
     sdk: str,
     backend_name: str,
-    backend: InferenceBackend,  # ruff: ignore[unused-function-argument] — uniform lister signature; Mistral lists without a backend client
+    backend: InferenceBackend,
     flat: bool,
     any_listed: bool,
 ) -> None:
     from pipelex.providers.mistral.mistral_list import list_mistral_models  # ruff: ignore[import-outside-top-level]
 
-    list_mistral_models(sdk=sdk, backend_name=backend_name, flat=flat, any_listed=any_listed)
+    list_mistral_models(sdk=sdk, backend_name=backend_name, backend=backend, flat=flat, any_listed=any_listed)
 
 
 class MistralPlugin:

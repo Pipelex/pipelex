@@ -210,11 +210,12 @@ def _anthropic_worker(mocker: MockerFixture) -> LLMWorkerAbstract:
 
 def _mistral_worker(mocker: MockerFixture) -> LLMWorkerAbstract:
     worker = object.__new__(MistralLLMWorker)
+    worker.extras_factory = None
     worker.reporting_delegate = None
     worker.inference_model = _model(sdk="mistral", model_id="mistral-test-2026")
     worker.default_max_tokens = 4096
     factory = mocker.MagicMock()
-    factory.make_simple_messages_openai_typed = mocker.AsyncMock(return_value=[])
+    factory.make_simple_messages_for_instructor = mocker.AsyncMock(return_value=[])
     factory.make_nb_tokens_by_category = object.__new__(MistralFactory).make_nb_tokens_by_category
     worker.mistral_factory = factory
     instructor_client = mocker.MagicMock()

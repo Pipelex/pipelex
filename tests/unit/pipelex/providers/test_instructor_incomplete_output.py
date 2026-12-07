@@ -204,10 +204,11 @@ def _anthropic_worker(mocker: MockerFixture, *, http_client: httpx.AsyncClient) 
 
 def _mistral_worker(mocker: MockerFixture, *, http_client: httpx.AsyncClient) -> MistralLLMWorker:
     worker = object.__new__(MistralLLMWorker)
+    worker.extras_factory = None
     worker.inference_model = _inference_model(mocker, name="mistral-large", model_id="mistral-large-latest")
     worker.default_max_tokens = 4096
     mistral_factory = mocker.MagicMock()
-    mistral_factory.make_simple_messages_openai_typed = mocker.AsyncMock(return_value=[{"role": "user", "content": "Summarize the contract."}])
+    mistral_factory.make_simple_messages_for_instructor = mocker.AsyncMock(return_value=[{"role": "user", "content": "Summarize the contract."}])
     worker.mistral_factory = mistral_factory
     client = Mistral(api_key="unused-in-this-test", server_url=_ORIGIN, async_client=http_client)
     worker.instructor_for_objects = from_mistral(client=client, mode=Mode.TOOLS, use_async=True)

@@ -177,6 +177,29 @@ The `pipelex_gateway` backend that releases up to v0.72 shipped is gone. A confi
 
 Judgment models are served by their own backend alone, so the default routing profile sends them to their own backend through an optional route (`"jev-*" = "typesafe"`), which applies only while that backend is enabled. With a `TYPESAFE_API_KEY` set, `@default-judgment` works under the default profile with no routing edit.
 
+#### Reaching Mistral through a gateway
+
+A `mistral` backend calls `https://api.mistral.ai` unless it declares an `endpoint`, in which case its LLM and OCR calls go there instead. The endpoint is the server root the Mistral SDK appends its routes to (`/v1/chat/completions`, `/v1/ocr`, `/v1/files`), so a gateway that serves the Mistral protocol under a prefix of its own is named by that prefix, without `/v1`. A backend that declares an `endpoint` must carry its own `api_key`: given none, the Mistral SDK would send the environment's `MISTRAL_API_KEY` to that endpoint, so such a backend is refused with `MistralWorkerConfigurationError` when its client is built:
+
+```toml
+[mistral]
+enabled = true
+endpoint = "https://gateway.example.com/mistral"
+api_key = "${MISTRAL_API_KEY}"
+```
+
+The key is sent as the SDK sends it, as `Authorization: Bearer <api_key>`, unless the backend names another header for it with the `auth_header` extra. A gateway that authenticates on a header of its own is reached this way:
+
+```toml
+[mistral]
+enabled = true
+endpoint = "https://gateway.example.com/mistral"
+api_key = "${GATEWAY_API_KEY}"
+auth_header = "x-gateway-api-key"
+```
+
+The key then travels only in that header, on every call the backend makes: chat, structured output, OCR, the file upload and signed URL of a local document, and the model listing. The SDK's own `Authorization` header carries a fixed placeholder, `Bearer unused-auth-via-backend-header`, never the key. A backend that sets `auth_header` without an `api_key` or without an `endpoint`, whose key would then go to `https://api.mistral.ai`, or names `Authorization` itself as its `auth_header`, is refused with `MistralWorkerConfigurationError` when its client is built. Such a backend follows no redirect: httpx drops only `Authorization` when a redirect leaves the origin, so following one would hand the key in its own header to wherever the redirect points, and a redirect answered by the gateway fails the call instead. With `MISTRAL_DEBUG` set, the SDK logs every request's headers, and the value of the `auth_header` is masked there as `[secure]`, as httpx masks `Authorization`. `pipelex show models` lists each `mistral`-SDK backend from its own endpoint with its own key, so a gateway backend, whatever its name, lists the models the gateway serves. A plugin that builds the Mistral workers for a gateway of its own can also hand them a `BackendExtrasFactory`, whose headers join every call a job makes; see [Inference Backend Plugins](../../under-the-hood/inference-backend-plugins.md#the-inference-spi).
+
 ### Model Specifications
 
 Each backend has its own model specification file in `.pipelex/inference/backends/`:

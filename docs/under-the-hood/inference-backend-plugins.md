@@ -254,7 +254,7 @@ A code is given as its constant or as its string. Each one is parsed at boot, an
 
 ## The Inference SPI
 
-What an out-of-tree backend plugin imports *is* the contract. The published surface is listed below, one module per row, grouped by what a plugin does with it. The plugin contract and the worker contracts are what every backend plugin needs; the rest is what a plugin reaching an OpenAI- or Anthropic-compatible service, or a gateway with error codes of its own, builds on.
+What an out-of-tree backend plugin imports *is* the contract. The published surface is listed below, one module per row, grouped by what a plugin does with it. The plugin contract and the worker contracts are what every backend plugin needs; the rest is what a plugin reaching an OpenAI-, Anthropic- or Mistral-compatible service, or a gateway with error codes of its own, builds on.
 
 **The plugin contract**
 
@@ -326,7 +326,7 @@ What an out-of-tree backend plugin imports *is* the contract. The published surf
 
 A worker implements the provider half of a call, `_gen_text` or `_extract_pages` for instance, and records the usage the provider answered with on its job's report. The base around it logs the event every call ends with, `Inference call ends`, with that usage, its cost, its duration and its outcome, so a worker logs nothing for the call itself (see [Summary events](../tools/logging.md#summary-events)). A provider that bills by the request or by the page rather than by the token is recorded with `record_unit_priced_usage(tokens_usage=…, pricing_unit=PricingUnit.REQUEST, nb_units=1)`; the transcription and speech generation bases record their own usage this way, by the second and by the character, from the count their worker returns, which writes each unit as a million tokens in and out so the per-million rates price one unit, and marks the usage so the event keeps the call's cost and writes no token counts; a worker never writes those counts itself.
 
-**Building on an OpenAI- or Anthropic-compatible service**
+**Building on an OpenAI-, Anthropic- or Mistral-compatible service**
 
 | Symbol | Module | Role |
 |--------|--------|------|
@@ -339,6 +339,9 @@ A worker implements the provider half of a call, `_gen_text` or `_extract_pages`
 | `OpenAICompletionsImgGenWorker` | `pipelex.providers.openai.openai_completions_img_gen_worker` | the image worker over Chat Completions, built with a factory and, for a service with one, its fixed output format |
 | `AnthropicLLMWorker` | `pipelex.providers.anthropic.anthropic_llm_worker` | the Anthropic-protocol LLM worker, built with an optional extras factory |
 | `AnthropicFactory`, `AnthropicSdkVariant` | `pipelex.providers.anthropic.anthropic_factory` | the Anthropic-protocol client, for a variant named apart from the sdk token |
+| `MistralLLMWorker` | `pipelex.providers.mistral.mistral_llm_worker` | the Mistral-protocol LLM worker, built with an optional extras factory whose headers ride on each call; the Mistral SDK takes no body additions, so a factory asking for some is refused |
+| `MistralExtractWorker` | `pipelex.providers.mistral.mistral_extract_worker` | the Mistral OCR worker, built with an optional extras factory whose headers ride on the OCR call and on the upload and signed URL of a local document |
+| `MistralFactory` | `pipelex.providers.mistral.mistral_factory` | the Mistral client, built against the backend's `endpoint` when it declares one, with the key in the header the backend's `auth_header` extra names, rather than as a Bearer token, when it names one, and the messages the LLM worker sends |
 | `request_with_transport_retry` | `pipelex.cogt.inference.transport_retry` | the transport retry a plain-HTTP client wraps its calls in |
 | `ImgGenArgsFactory`, `ImageFileTuple` | `pipelex.cogt.img_gen.img_gen_args_factory` | the portable image-generation arguments, mapped to an Images API |
 | `ImgGenGeminiMapping` | `pipelex.cogt.img_gen.img_gen_gemini_mapping` | the portable aspect ratio and size, mapped to Gemini's image config |

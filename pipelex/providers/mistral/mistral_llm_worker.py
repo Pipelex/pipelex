@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 from mistralai.client import Mistral
@@ -18,6 +18,7 @@ from pipelex.cogt.inference.error_classification import (
 )
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily, classify_inference_error
 from pipelex.cogt.inference.error_render import render_inference_error
+from pipelex.cogt.inference.inference_constants import InferenceOutputType
 from pipelex.cogt.llm.instructor_attempts import InstructorAttempts
 from pipelex.cogt.llm.instructor_retry import make_instructor_schema_retrying
 from pipelex.cogt.llm.llm_job import LLMJob
@@ -27,6 +28,7 @@ from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict
 from pipelex.config import get_config
+from pipelex.plugins.backend_extras_factory import BackendExtrasFactory
 from pipelex.providers.mistral.mistral_exceptions import MistralWorkerConfigurationError
 from pipelex.providers.mistral.mistral_factory import MistralFactory
 from pipelex.reporting.reporting_protocol import ReportingProtocol
@@ -36,6 +38,7 @@ if TYPE_CHECKING:
     from instructor import Mode as InstructorMode
     from mistralai.client.models import ChatCompletionResponse
     from mistralai.client.types import OptionalNullable
+    from openai.types.chat import ChatCompletionMessageParam
 
 
 # The Mistral SDK's own errors, a call the API refused or that failed in transport: caught as they are,
@@ -50,12 +53,14 @@ class MistralLLMWorker(LLMWorkerAbstract):
         sdk_instance: Any,
         inference_model: InferenceModelSpec,
         reporting_delegate: ReportingProtocol | None = None,
+        extras_factory: BackendExtrasFactory | None = None,
     ):
         LLMWorkerAbstract.__init__(
             self,
             inference_model=inference_model,
             reporting_delegate=reporting_delegate,
         )
+        self.extras_factory = extras_factory
 
         if not isinstance(sdk_instance, Mistral):
             msg = f"Provided LLM sdk_instance for {self.__class__.__name__} is not of type Mistral: it's a '{type(sdk_instance)}'"
@@ -145,6 +150,12 @@ class MistralLLMWorker(LLMWorkerAbstract):
 
         return UNSET
 
+    def _request_headers(self, *, llm_job: LLMJob, output_desc: str) -> dict[str, str] | None:
+        """The headers this call adds, asked of the extras factory the worker was built with: None without one."""
+        return MistralFactory.make_request_headers(
+            extras_factory=self.extras_factory, inference_model=self.inference_model, inference_job=llm_job, output_desc=output_desc
+        )
+
     @override
     async def _gen_text(
         self,
@@ -162,6 +173,7 @@ class MistralLLMWorker(LLMWorkerAbstract):
                 temperature=job_params.temperature if self.inference_model.accepts_temperature else UNSET,
                 max_tokens=max_tokens,
                 reasoning_effort=reasoning_effort,
+                http_headers=self._request_headers(llm_job=llm_job, output_desc=InferenceOutputType.TEXT),
             )
         except _SDK_ERRORS as sdk_exc:
             metadata = extract_mistral_metadata(sdk_exc)
@@ -275,18 +287,22 @@ class MistralLLMWorker(LLMWorkerAbstract):
         # Deferred import: avoid pulling heavy SDK at module-load time
         from instructor.core import IncompleteOutputException, InstructorRetryException  # ruff: ignore[import-outside-top-level]
 
-        messages = await self.mistral_factory.make_simple_messages_openai_typed(llm_job=llm_job)
+        messages = await self.mistral_factory.make_simple_messages_for_instructor(llm_job=llm_job)
         max_tokens = job_params.max_tokens or self.default_max_tokens
 
         attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens)
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
                 response_model=schema,
-                messages=messages,
+                # instructor declares OpenAI's message type but hands Mistral's dicts to `chat.complete_async` unchanged,
+                # which a `document_url` part needs: OpenAI's type has no such part
+                messages=cast("list[ChatCompletionMessageParam]", messages),
                 model=self.inference_model.model_id,
                 temperature=job_params.temperature if self.inference_model.accepts_temperature else UNSET,
                 max_tokens=max_tokens,
                 reasoning_effort=reasoning_effort,
+                # Passed through by instructor to `chat.complete_async`, on every re-ask
+                http_headers=self._request_headers(llm_job=llm_job, output_desc=schema.__name__),
                 # instructor's retry is confined to schema re-ask: this validation-only AsyncRetrying
                 # re-asks on a malformed/invalid output but never retries a transport error, which ends the
                 # loop and comes out wrapped, for the except clause below to unwrap — transport retry is the
