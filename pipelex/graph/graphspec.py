@@ -211,6 +211,9 @@ class TimingSpec(BaseModel):
         return data
 
 
+# The serialized content of one stuff, as an io item carries it on a trace event and as GraphSpec.stuff_data keeps it.
+IOData = str | dict[str, Any] | list[str] | list[dict[str, Any]]
+
 # How many values a stuff holds on a GraphSpec io item: `True` for a variable-length list, a
 # positive integer for a fixed count, `False` for a single value (as is `None` where it is optional).
 IOMultiplicity = bool | Annotated[int, Field(gt=0)]
@@ -222,8 +225,11 @@ class IOSpec(BaseModel):
     Previews are automatically truncated to MAX_PREVIEW_LENGTH to prevent
     accidental storage of large payloads or sensitive data.
 
-    The optional `data` field can hold the full serialized content when
-    full data capture is enabled (via --graph-full-data CLI option).
+    The optional `data` field holds the stuff's full serialized content when full data capture is
+    enabled (`stuff_json_content`, the `--graph-full-data` CLI option), on the io items a trace
+    event carries. A GraphSpec records each distinct value once, in `GraphSpec.stuff_data` under
+    the item's `digest`, and its nodes' items never carry `data`: both graph builders move it there
+    with `lift_io_data`.
 
     `concept` is always the bare concept code; whether the stuff is a list is `multiplicity`,
     in the encoding the pipe registry uses for a stuff spec's multiplicity: `True` for a
@@ -239,7 +245,7 @@ class IOSpec(BaseModel):
     preview: str | None = None
     size: int | None = None
     digest: str | None = None
-    data: str | dict[str, Any] | list[str] | list[dict[str, Any]] | None = None
+    data: IOData | None = None
     multiplicity: IOMultiplicity | None = None
     extra: dict[str, Any] = Field(default_factory=dict)
 
@@ -281,6 +287,34 @@ def output_digest_is_optional(*, output_specs: Sequence[IOSpec], digest: str) ->
         if output_spec.digest == digest:
             return bool(output_spec.extra.get("optional"))
     return False
+
+
+def lift_io_data(*, io_spec: IOSpec, stuff_data: dict[str, IOData]) -> IOSpec:
+    """The io item as a graph node keeps it: its data recorded once in ``stuff_data``, under its digest.
+
+    A run reads and writes one stuff on many nodes, a value consumed by every step of a sequence
+    included, and each of those io items arrives with its own dump of the same content. The graph
+    keeps the first one it sees for a digest and none of the others, so a value is recorded once
+    per run however many nodes refer to it, and every node's item reaches it through its
+    ``digest``. One stuff keeps one digest and one content, so which copy is kept does not matter.
+    An item with data but no digest names no entry to keep it under, which no recording site
+    writes; its data is dropped.
+
+    One helper for both graph builders (the in-process GraphTracer and the event-replay assembler),
+    so what a graph keeps of a value cannot drift between them.
+
+    Args:
+        io_spec: The io item as the run recorded it, its data included.
+        stuff_data: The graph's values by digest, which this adds the item's data to when it is new.
+
+    Returns:
+        The item without its data, or the item itself when it carries none.
+    """
+    if io_spec.data is None:
+        return io_spec
+    if io_spec.digest is not None and io_spec.digest not in stuff_data:
+        stuff_data[io_spec.digest] = io_spec.data
+    return io_spec.model_copy(update={"data": None})
 
 
 class NodeIOSpec(BaseModel):
@@ -508,6 +542,24 @@ class GraphSpec(BaseModel):
     meta: dict[str, Any] = Field(default_factory=dict)
     pipe_registry: dict[str, dict[str, Any]] = Field(default_factory=dict)
     concept_registry: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    # Each distinct value the run recorded, once, keyed by the digest of the stuff holding it: a node's io item refers to
+    # its value through its own `digest`, and carries no `data` of its own. Empty when the graph's data inclusion leaves
+    # the values out (`stuff_json_content`).
+    stuff_data: dict[str, IOData] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def ensure_values_recorded_once(self) -> Self:
+        """Refuse a node io item carrying its own data: the graph keeps every value once, in `stuff_data`."""
+        for node in self.nodes:
+            for direction, items in (("inputs", node.node_io.inputs), ("outputs", node.node_io.outputs)):
+                for item in items:
+                    if item.data is not None:
+                        msg = (
+                            f"GraphSpec node '{node.node_id}' carries data on its {direction} item '{item.name}': "
+                            "a graph records each value once, in 'stuff_data' under the item's digest"
+                        )
+                        raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def ensure_meta_contract(self) -> Self:

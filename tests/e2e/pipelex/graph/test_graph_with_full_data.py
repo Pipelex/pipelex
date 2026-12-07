@@ -96,7 +96,7 @@ class TestGraphWithFullData:
         This test:
 
         1. Runs a pipeline with generate_graph=True and force_include_full_data=True
-        2. Verifies the graph_spec is populated with data in IOSpec fields
+        2. Verifies the graph_spec records the value of every io item, by its digest, in stuff_data
         3. Saves all outputs (graph.json, mermaid, HTML) to a numbered folder
         4. Verifies interactive rendering works with the captured data
         """
@@ -149,7 +149,7 @@ class TestGraphWithFullData:
 
             for input_spec in node.node_io.inputs:
                 total_inputs += 1
-                if input_spec.data is not None:
+                if input_spec.digest in graph_spec.stuff_data:
                     inputs_with_data += 1
                     node_inputs_with_data += 1
                     log.verbose(f"Node {node.pipe_code}: input '{input_spec.name}' has data")
@@ -158,7 +158,7 @@ class TestGraphWithFullData:
 
             for output_spec in node.node_io.outputs:
                 total_outputs += 1
-                if output_spec.data is not None:
+                if output_spec.digest in graph_spec.stuff_data:
                     outputs_with_data += 1
                     node_outputs_with_data += 1
                     log.verbose(f"Node {node.pipe_code}: output '{output_spec.name}' has data")

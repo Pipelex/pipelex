@@ -118,6 +118,8 @@ def _assert_graphs_equivalent(direct_spec: GraphSpec, assembled_spec: GraphSpec)
         f"Edge mismatch.\nDirect only: {direct_edges - assembled_edges}\nAssembled only: {assembled_edges - direct_edges}"
     )
 
+    assert direct_spec.stuff_data == assembled_spec.stuff_data
+
 
 # ---------------------------------------------------------------------------
 # Scenario runners: execute the same scenario through both paths
@@ -746,6 +748,44 @@ def _scenario_dry_condition_merge(tracer: GraphTracer, context: TraceContext) ->
     )
 
 
+_SHARED_VALUE = {"title": "A report", "sections": ["one", "two", "three"]}
+_STEP_COUNT = 4
+
+
+def _scenario_one_value_many_readers(tracer: GraphTracer, context: TraceContext) -> None:
+    """A sequence whose steps each read the run's one input and write a value of their own, every item carrying its data."""
+    started_at = _T0
+    parent_id, child_ctx = tracer.on_pipe_start(
+        pipe_ref="tests.sequence",
+        trace_context=context,
+        pipe_code="sequence",
+        pipe_type="PipeSequence",
+        node_kind=NodeKind.CONTROLLER,
+        started_at=started_at,
+        input_specs=[IOSpec(name="report", concept="Report", digest="digest_report", data=_SHARED_VALUE)],
+    )
+    for index_step in range(_STEP_COUNT):
+        step_id, _ = tracer.on_pipe_start(
+            pipe_ref=f"tests.step_{index_step}",
+            trace_context=child_ctx.with_child_segment(segment=f"step_{index_step + 1}"),
+            pipe_code=f"step_{index_step}",
+            pipe_type="PipeCompose",
+            node_kind=NodeKind.OPERATOR,
+            started_at=started_at + timedelta(seconds=index_step + 1),
+            input_specs=[IOSpec(name="report", concept="Report", digest="digest_report", data=_SHARED_VALUE)],
+        )
+        tracer.on_pipe_end_success(
+            node_id=step_id,
+            ended_at=started_at + timedelta(seconds=index_step + 2),
+            output_spec=IOSpec(name=f"note_{index_step}", concept="Text", digest=f"digest_note_{index_step}", data=f"note {index_step}"),
+        )
+    tracer.on_pipe_end_success(
+        node_id=parent_id,
+        ended_at=started_at + timedelta(seconds=_STEP_COUNT + 2),
+        output_spec=IOSpec(name=f"note_{_STEP_COUNT - 1}", concept="Text", digest=f"digest_note_{_STEP_COUNT - 1}", data=f"note {_STEP_COUNT - 1}"),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -768,6 +808,7 @@ class TestAssemblerEquivalence:
             pytest.param(_scenario_condition_selected_outcome, id="condition_selected_outcome"),
             pytest.param(_scenario_dry_condition_merge, id="dry_condition_merge"),
             pytest.param(_scenario_decisions_at_decision_time, id="decisions_at_decision_time"),
+            pytest.param(_scenario_one_value_many_readers, id="one_value_many_readers"),
         ],
     )
     def test_equivalence(self, scenario_fn: ScenarioFn) -> None:
@@ -892,6 +933,19 @@ class TestAssemblerEquivalence:
             assert multiplicity_by_digest["digest_output_list"] is True
             assert multiplicity_by_digest["digest_item_0"] is None
             assert multiplicity_by_digest["digest_result_0"] is None
+
+    def test_each_value_is_recorded_once_on_both_builders(self) -> None:
+        """A value every step reads is recorded once in the graph's values, and every io item refers to it by its digest."""
+        direct_spec, assembled_spec = _run_both_paths(_scenario_one_value_many_readers)
+        for spec in (direct_spec, assembled_spec):
+            assert spec.stuff_data == {
+                "digest_report": _SHARED_VALUE,
+                **{f"digest_note_{index_step}": f"note {index_step}" for index_step in range(_STEP_COUNT)},
+            }
+            items = [io_spec for node in spec.nodes for io_spec in [*node.node_io.inputs, *node.node_io.outputs]]
+            assert all(io_spec.data is None for io_spec in items)
+            assert len([io_spec for io_spec in items if io_spec.digest == "digest_report"]) == _STEP_COUNT + 1
+            assert spec.to_json().count('"sections"') == 1
 
     def test_condition_merge_survives_both_builders(self) -> None:
         """Agreement alone would pass if both builders dropped the merge, so pin the merged shape too."""

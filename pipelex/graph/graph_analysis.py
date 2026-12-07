@@ -9,11 +9,10 @@ canonical GraphSpec.
 """
 
 from collections import defaultdict
-from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from pipelex.graph.graphspec import EdgeKind, GraphSpec, IOMultiplicity, NodeSpec, make_io_concept_label
+from pipelex.graph.graphspec import EdgeKind, GraphSpec, IOData, IOMultiplicity, NodeSpec, make_io_concept_label
 from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 
 
@@ -29,7 +28,7 @@ class StuffInfo(BaseModel):
     name: str
     concept: str | None = None
     multiplicity: IOMultiplicity | None = None
-    data: str | dict[str, Any] | list[str] | list[dict[str, Any]] | None = None
+    data: IOData | None = None
 
     @property
     def concept_label(self) -> str | None:
@@ -154,7 +153,7 @@ class GraphAnalysis(BaseModel):
                         name=output_spec.name,
                         concept=output_spec.concept,
                         multiplicity=output_spec.multiplicity,
-                        data=output_spec.data,
+                        data=graph.stuff_data.get(output_spec.digest),
                     )
                     if node.node_id not in stuff_producers[output_spec.digest]:
                         stuff_producers[output_spec.digest].append(node.node_id)
@@ -168,7 +167,7 @@ class GraphAnalysis(BaseModel):
                             name=input_spec.name,
                             concept=input_spec.concept,
                             multiplicity=input_spec.multiplicity,
-                            data=input_spec.data,
+                            data=graph.stuff_data.get(input_spec.digest),
                         )
                     stuff_consumers[input_spec.digest].append(node.node_id)
 
@@ -202,7 +201,7 @@ class GraphAnalysis(BaseModel):
                         name=output_spec.name,
                         concept=output_spec.concept,
                         multiplicity=output_spec.multiplicity,
-                        data=output_spec.data,
+                        data=graph.stuff_data.get(digest),
                     )
                     break
 

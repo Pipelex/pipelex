@@ -25,6 +25,7 @@ from pipelex.graph.graphspec import (
     GraphSpec,
     GraphSpecMode,
     GraphUsageSpec,
+    IOData,
     IOSpec,
     NodeIOSpec,
     NodeKind,
@@ -33,6 +34,7 @@ from pipelex.graph.graphspec import (
     NodeUsageSpec,
     PipelineRef,
     TimingSpec,
+    lift_io_data,
     make_graphspec_meta,
     output_digest_is_optional,
 )
@@ -296,6 +298,8 @@ class _AssemblerState:
         # Registries (accumulated from events, deduplicated)
         self._pipe_registry: dict[str, dict[str, Any]] = {}
         self._concept_registry: dict[str, dict[str, Any]] = {}
+        # Each distinct value the events' io items carried, once, by stuff digest (`lift_io_data`)
+        self._stuff_data: dict[str, IOData] = {}
 
         # Edge ID counter for assembler-generated edges
         self._edge_sequence: int = 0
@@ -387,6 +391,7 @@ class _AssemblerState:
             meta=make_graphspec_meta(mode=self._mode),
             pipe_registry=dict(self._pipe_registry),
             concept_registry=dict(self._concept_registry),
+            stuff_data=dict(self._stuff_data),
         )
         # Mirrors GraphTracer.teardown(): the merges apply to the finished graph, through the same rewrite.
         return apply_condition_output_merges(graph=graph, merges=self._condition_output_merges)
@@ -408,7 +413,7 @@ class _AssemblerState:
             node_kind=event.node_kind,
             started_at=event.timestamp,
             parent_node_id=event.parent_node_id,
-            input_specs=list(event.input_specs),
+            input_specs=[lift_io_data(io_spec=input_spec, stuff_data=self._stuff_data) for input_spec in event.input_specs],
             description=event.description,
             activity=event.activity,
             domain_code=event.domain_code,
@@ -452,7 +457,7 @@ class _AssemblerState:
                 # Pass-through: don't register as output or producer
                 pass
             else:
-                node_data.output_specs.append(event.output_spec)
+                node_data.output_specs.append(lift_io_data(io_spec=event.output_spec, stuff_data=self._stuff_data))
                 if event.output_spec.digest:
                     self._stuff_producer_map[event.output_spec.digest] = event.node_id
 
@@ -492,7 +497,7 @@ class _AssemblerState:
         if event.output_spec is not None:
             input_digests = {spec.digest for spec in node_data.input_specs if spec.digest is not None}
             if event.output_spec.digest not in input_digests:
-                node_data.output_specs.append(event.output_spec)
+                node_data.output_specs.append(lift_io_data(io_spec=event.output_spec, stuff_data=self._stuff_data))
                 if event.output_spec.digest:
                     self._stuff_producer_map[event.output_spec.digest] = event.node_id
 
@@ -524,7 +529,7 @@ class _AssemblerState:
             )
             return
 
-        node_data.output_specs.append(event.output_spec)
+        node_data.output_specs.append(lift_io_data(io_spec=event.output_spec, stuff_data=self._stuff_data))
         if event.output_spec.digest:
             self._stuff_producer_map[event.output_spec.digest] = event.node_id
 
