@@ -9,8 +9,12 @@ the same; the in-process generator runs it in process. Either way the gate keeps
 refusal the verdict names.
 
 Only a `Text` or a `Number` carries a value a slot's facts constrain (`carried_value`), so the request carries those
-values alone, each as it is: inline, or a reference whose text the leaf reads. A stored value of another kind is still
-read, so the gate holds it loaded as before, but has nothing to check.
+values alone, each as a plain `TextContent` or `NumberContent` holding only what the check reads (`_checked_value_of`):
+a value of a concept refining `Text` or `Number` is an instance of a class the method's bundle generated, which a
+process that never loaded the bundle cannot decode, and a stored text already loaded here holds its text in a private
+attribute that no dump carries. So a value travels inline when this process holds it, a text it has loaded included,
+and as a reference whose text the leaf reads otherwise. A stored value of another kind is still read, so the gate holds
+it loaded as before, but has nothing to check.
 """
 
 from collections.abc import Mapping
@@ -23,6 +27,7 @@ from pipelex.core.pipes.run_input_threads import run_input_work
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.number_content import NumberContent
+from pipelex.core.stuffs.stored_value_content import STORED_VALUE_REFERENCE_FIELDS
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.tools.uri.uri_read_scope import UriReference
@@ -112,9 +117,22 @@ def make_input_contract_check(
         slots[input_name] = InputContractSlot(
             contract_facts=stuff_spec.contract_facts,
             choice_values=stuff_spec.choice_values,
-            values=[content for content in contents if isinstance(content, TextContent | NumberContent)],
+            values=[_checked_value_of(content=content) for content in contents if isinstance(content, TextContent | NumberContent)],
         )
     return InputContractCheck(uri_references=uri_references, slots=slots)
+
+
+def _checked_value_of(*, content: TextContent | NumberContent) -> TextContent | NumberContent:
+    """The value as the check carries it: a plain `TextContent` or `NumberContent`, inline when this process holds its value.
+
+    A content of a class the method's bundle generated would not decode in another process, and a stored text loaded
+    here would arrive there as a reference with no text, so neither is carried as it is.
+    """
+    if isinstance(content, NumberContent):
+        return NumberContent(number=content.number)
+    if content.is_loaded:
+        return TextContent(text=content.require_text())
+    return TextContent.model_validate({field_name: getattr(content, field_name) for field_name in STORED_VALUE_REFERENCE_FIELDS})
 
 
 def find_input_contract_break(*, check: InputContractCheck, texts: list[str]) -> InputContractBreak | None:

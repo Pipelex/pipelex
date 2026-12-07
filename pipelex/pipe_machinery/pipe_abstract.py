@@ -710,8 +710,9 @@ class PipeAbstract(ABC, BaseModel):
         stored values of the slots declaring facts, authorizing each read against the run's read scope, then checks every
         value under the run's pattern-search budget, measured in wall time. A runtime running this gate as replayable
         workflow code runs the leaf where wall time is allowed, and records its verdict. The texts the leaf read are kept
-        on the contents, so the run reads the values that were checked. A value that still cannot be read is refused
-        rather than let through unchecked.
+        on the contents, so code in this process reads them without reading them again; a leaf handed a content in
+        another process still gets its reference. A value that still cannot be read is refused rather than let through
+        unchecked.
         """
         constrained_specs = {
             variable_name: stuff_spec

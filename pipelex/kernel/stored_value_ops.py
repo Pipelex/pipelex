@@ -68,8 +68,9 @@ async def check_input_contracts_through_leaf(
     """Check the entry pipe's constrained input contents through the content generator's ``check_input_contracts`` leaf.
 
     The leaf reads every stored value under the roots, then checks each value against its slot's contract, and answers the
-    texts with the verdict. Each text is kept on its content, as ``load_stored_values_through_leaf`` keeps it, so the run
-    reads the value that was checked; the leaf runs even when every value is inline, since the check's pattern searches
+    texts with the verdict. Each text is kept on its content, as ``load_stored_values_through_leaf`` keeps it, so code in
+    this process reads it without reading it again, while a leaf the content is handed to in another process still gets
+    the reference and reads it there; the leaf runs even when every value is inline, since the check's pattern searches
     spend a budget measured in wall time.
 
     Args:

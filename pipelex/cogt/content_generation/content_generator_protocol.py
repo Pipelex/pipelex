@@ -187,7 +187,7 @@ class ContentGeneratorProtocol(Protocol):
         A leaf operation, since the check's pattern searches share budgets measured in wall time, which workflow code
         must not depend on: the entry pipe's input gate hands its constrained values here and raises the refusal the
         verdict names. The texts are read as ``load_stored_texts`` reads them, under the run's read scope, and come back
-        with the verdict, so the gate keeps them on its contents and the run reads the values that were checked. The
+        with the verdict, so the gate keeps them on its contents, as ``load_stored_texts`` leaves them. The
         pattern searches of every slot share the run's inputs' budget, ``max_run_input_pattern_search_seconds``.
 
         Returns:
