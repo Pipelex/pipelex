@@ -11,7 +11,12 @@ the checks that refuse before it runs, so a recording a check accepts is one the
 transcription model's length limit applies to it; and a recording the model reads as it is, whose length it does not
 state, is measured when the model limits the length, so the limit applies to every recording the seam sees. A recording
 the measurement cannot take, past the conversion's size or one the converter cannot decode, goes to the model as it is,
-of unknown length, as it would with no converter.
+of unknown length, as it would with no converter. Speech a step delivers as its model wrote it, whether or not the step
+asks for a format, is measured the same way when it states no length, so the step's output carries its length whatever
+the provider says; speech the converter wrote is not measured again. The length of speech is information about the
+output, not part of it, and its model has already been paid: speech the measurement cannot take is delivered of unknown
+length, and so is speech measured while the converter is unavailable, which never fails the step, unlike a recording a
+transcription model reads, whose length guards the model's limit.
 
 **Speech the converter refuses.** The speech a model wrote is no caller's input: speech the converter cannot read is the
 provider's answer the runtime cannot use, `provider.response_invalid`, naming the speech model's provider, and speech
@@ -23,14 +28,19 @@ content generator (`ContentGeneratorProtocol.make_readable_audio`): inline in a 
 operation by a host runtime. Only the recording's URI comes back, in its `Audio`.
 
 **What it records.** An `audio_converted` trace event per recording a step reads or delivers converted, on the step's
-node, written as soon as the step has it, so a step that then fails still records the conversion it paid for.
+node, written as soon as the step has it, so a step that then fails still records the conversion it paid for. A
+measurement, of a recording or of speech, converts nothing, so it writes no event and is only logged; the length
+measured on a step's speech lands on the step's output, which the graph already records.
 
 **What it leaves alone.** A run with no converter behaves exactly as if conversion did not exist: the recording goes to
 the model as it is, and the format refusals stand. A dry run converts and measures nothing, and the working memory is
 never touched: the run's inputs and every later step still see the recording they were given.
 """
 
+from mthds.protocol.problem.registry import CoreCode
+
 from pipelex import log
+from pipelex.base_exceptions import PipelexError
 from pipelex.cogt.content_generation.assignment_models import AudioConversionAssignment
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
@@ -41,8 +51,9 @@ from pipelex.runtime_hub import get_content_generator, get_optional_audio_conver
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.system.trace_context import TraceContext
 from pipelex.tools.audio_conversion.audio_converter_protocol import AudioTarget, is_convertible_audio_format_key
-from pipelex.tools.audio_conversion.exceptions import SpeechUnconvertibleError
+from pipelex.tools.audio_conversion.exceptions import AUDIO_CONVERTER_DEPENDENCY, AudioConverterUnavailableError, SpeechUnconvertibleError
 from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose, ReadableAudio
+from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.audio_file_types import audio_format_key
 
 # The order a speech model's own formats are tried in when it does not write the one a step asks for: compressed first,
@@ -148,10 +159,18 @@ async def delivered_speech(
     job_metadata: JobMetadata,
     cogt_run_params: CogtRunParams,
 ) -> AudioContent:
-    """The speech a step delivers: its model's, converted into the format the step asks for when the model wrote another.
+    """The speech a step delivers: its model's, converted into the format the step asks for when the model wrote another,
+    and otherwise its model's own, measured when it states no length.
 
-    The model's own when the step asks for no format, the model wrote the one asked, the runtime has no converter, the
-    run is dry, or the format the model wrote is unknown, which a converter cannot read.
+    Two separate decisions. The speech is converted when the step asks for a format its model did not write and the
+    runtime can tell the format the model wrote; the conversion carries its own length, so it is not measured again.
+    Speech delivered as its model wrote it, whether or not the step asks for a format, is measured when it states no
+    length and the converter reads its format, so the step's output carries its length. Nothing is converted or
+    measured when the runtime has no converter or the run is dry, whose mock speech carries its own length.
+
+    A measurement never fails the step: speech it cannot take comes back of unknown length from the leaf, with its
+    warning, and speech measured while the converter is unavailable is delivered of unknown length here, with a
+    warning naming the step.
 
     Args:
         speech: The speech the model wrote.
@@ -163,25 +182,51 @@ async def delivered_speech(
     Raises:
         SpeechUnconvertibleError: The converter could not read the speech, `provider.response_invalid`, or it is past the
             converter's size or ran out of time, `runtime.unexpected`.
+        AudioConverterUnavailableError: The converter is busy or unreachable while converting the speech; never while
+            only measuring it.
+    """
+    with job_metadata.log_context():
+        if not can_convert_audio() or cogt_run_params.run_mode.is_dry:
+            return speech
+        written_format = audio_format_key(mime_type=speech.mime_type)
+        if asked_format is not None and not is_speech_delivered_as_written(mime_type=speech.mime_type, delivered_format=asked_format):
+            return await _converted_speech(
+                speech=speech,
+                written_format=written_format,
+                asked_format=asked_format,
+                speech_provider=speech_provider,
+                job_metadata=job_metadata,
+                cogt_run_params=cogt_run_params,
+            )
+        if asked_format is not None and written_format is None:
+            log.warning(
+                "Speech of an unknown format is delivered as its model wrote it",
+                fields={"pipe_code": job_metadata.pipe_code, "mime_type": speech.mime_type, "asked_format": asked_format},
+            )
+        return await _measured_speech(speech=speech, written_format=written_format, job_metadata=job_metadata, cogt_run_params=cogt_run_params)
+
+
+async def _converted_speech(
+    *,
+    speech: AudioContent,
+    written_format: str | None,
+    asked_format: SpeechOutputFormat,
+    speech_provider: str,
+    job_metadata: JobMetadata,
+    cogt_run_params: CogtRunParams,
+) -> AudioContent:
+    """The speech converted into the format the step asks for, with the length the converter measured.
+
+    Raises:
+        SpeechUnconvertibleError: The converter could not read or convert the speech, naming its model's provider.
         AudioConverterUnavailableError: The converter is busy or unreachable.
     """
     with job_metadata.log_context():
-        if asked_format is None or not can_convert_audio() or cogt_run_params.run_mode.is_dry:
-            return speech
-        written_format = audio_format_key(mime_type=speech.mime_type)
-        if is_speech_delivered_as_written(mime_type=speech.mime_type, delivered_format=asked_format):
-            if written_format is None:
-                log.warning(
-                    "Speech of an unknown format is delivered as its model wrote it",
-                    fields={"pipe_code": job_metadata.pipe_code, "mime_type": speech.mime_type, "asked_format": asked_format},
-                )
-            return speech
-        target_format = asked_format.audio_target_format
         try:
             readable_audio = await read_audio(
                 audio=speech,
                 source_format=written_format,
-                target=AudioTarget.for_speech(target_format=target_format),
+                target=AudioTarget.for_speech(target_format=asked_format.audio_target_format),
                 purpose=AudioConversionPurpose.SPEECH_OUTPUT,
                 input_name=None,
                 job_metadata=job_metadata,
@@ -191,6 +236,57 @@ async def delivered_speech(
             exc.with_provider(provider=speech_provider)
             raise
         return readable_audio.audio
+
+
+async def _measured_speech(
+    *, speech: AudioContent, written_format: str | None, job_metadata: JobMetadata, cogt_run_params: CogtRunParams
+) -> AudioContent:
+    """The speech delivered as its model wrote it, with its length measured when it states none and the converter reads it.
+
+    As it is when it states its length, when its format is unknown or one the converter does not read, when the
+    measurement cannot take it, and when the converter is unavailable, which is logged and never fails the step.
+    """
+    with job_metadata.log_context():
+        if speech.duration_seconds is not None or written_format is None or not is_convertible_audio_format_key(format_key=written_format):
+            return speech
+        try:
+            readable_audio = await read_audio(
+                audio=speech,
+                source_format=written_format,
+                target=None,
+                purpose=AudioConversionPurpose.SPEECH_OUTPUT,
+                input_name=None,
+                job_metadata=job_metadata,
+                cogt_run_params=cogt_run_params,
+            )
+        except PipelexError as exc:
+            if not _is_audio_converter_unavailable(error=exc):
+                raise
+            log.warning(
+                "Speech is delivered of unknown length since the audio converter is unavailable",
+                fields={"pipe_code": job_metadata.pipe_code, "mime_type": speech.mime_type, **error_fields(exc=exc)},
+            )
+            return speech
+        return readable_audio.audio
+
+
+def _is_audio_converter_unavailable(*, error: PipelexError) -> bool:
+    """Whether a failure is the audio converter being busy or unreachable, raised in this process or carried across a host runtime's boundary.
+
+    A direct run raises the leaf's own `AudioConverterUnavailableError`. A host runtime dispatches the leaf as an
+    operation of its own and raises its failure in the step as a carrier of the problem the leaf packed
+    (`PipelexError.recovered_problem`), so there the failure is read off that problem: `runtime.unavailable`, whose
+    operator diagnostics name the audio converter as the dependency.
+    """
+    if isinstance(error, AudioConverterUnavailableError):
+        return True
+    recovered = error.recovered_problem()
+    if recovered is None or recovered.code != CoreCode.RUNTIME_UNAVAILABLE:
+        return False
+    diagnostics = recovered.diagnostics
+    if diagnostics is None or diagnostics.params is None:
+        return False
+    return diagnostics.params.get("dependency") == AUDIO_CONVERTER_DEPENDENCY
 
 
 async def read_audio(
