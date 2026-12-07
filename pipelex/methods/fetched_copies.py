@@ -1,6 +1,7 @@
 """The copies fetch-on-miss keeps in the installed-methods store, held within a bound.
 
-Fetch-on-miss installs each package it fetches into the installed-methods store (``~/.mthds/methods/``), the copy
+Fetch-on-miss installs each package it fetches into the installed-methods store (``~/.mthds/methods/``, or the runtime's
+own store in a runtime that serves callers, ``pipelex.methods.fetch_on_miss.runtime_methods_store``), the copy
 carrying the provenance sidecar its install writes. Those copies are kept within ``MAX_KEPT_FETCHED_PACKAGES`` copies and
 ``MAX_KEPT_FETCHED_TOTAL_BYTES`` bytes together (``pipelex.methods.fetch_limits``): after each install, the least
 recently used ones are removed until the store is back within both. A use is a load answered by the copy, which marks it

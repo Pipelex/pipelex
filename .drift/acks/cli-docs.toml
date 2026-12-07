@@ -1,8 +1,8 @@
 contract = "cli-docs"
-digest = "sha256:f132b87c4a535d8e5faea59d35c68dbf1fd9c5a768fec8fee658135f427f5477"
+digest = "sha256:f57c8185bef389dffd94d1ea084b6adfa0d828f0bfab734dbcfaccfcf3a99d68"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-05T08:40:13Z"
-rationale = "clean-pass: pipelex login now names the Pipelex Studio in its help and messages, and docs/tools/cli/login.md and init.md were renamed in the same change; pipelex/cli/agent_cli/CLAUDE.md does not describe login"
+reviewed_at = "2026-12-07T00:48:34Z"
+rationale = "clean-pass: install_method_package gained a keyword for the install directory's name, used only by the API server's store; no CLI command or flag changed"
 
 [trigger_files]
 "pipelex/cli/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
@@ -132,7 +132,7 @@ rationale = "clean-pass: pipelex login now names the Pipelex Studio in its help 
 "pipelex/cli/deck_notice.py" = "blob:542877125e89e35b02bc969cfee952155b0d7c2c"
 "pipelex/cli/error_handlers.py" = "blob:649461025ca7a84b2e73bfe63cd2649d472f4088"
 "pipelex/cli/exceptions.py" = "blob:5c66f20b0a06c8ae8c20b94f92e2c30b78f5b6c5"
-"pipelex/cli/installed_methods.py" = "blob:208cb640a3685e5850d9de3f889b4b4cbd895a56"
+"pipelex/cli/installed_methods.py" = "blob:2e55005458b0ae9b8122dbcfb3f709c81a64a55a"
 "pipelex/cli/judged_target.py" = "blob:626ccf65bc3b15e06422d9f16c0b1a8083041b59"
 "pipelex/cli/method_resolver.py" = "blob:54fe2e6036b637c2e298f18bbfd10cfc616ef4a8"
 "pipelex/cli/readiness.py" = "blob:6d185324ed0784663e1dc78d1194a28312c54798"

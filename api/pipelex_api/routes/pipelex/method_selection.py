@@ -31,7 +31,7 @@ from pipelex_api.method_tree_request import (
     tree_documents_of,
     with_resources,
 )
-from pipelex_api.routes.pipelex.pipeline import resolve_blob_scope
+from pipelex_api.routes.pipelex.pipeline import get_request_user_id, resolve_blob_scope
 
 # How the refusals of a sent method name it, as the run routes name it.
 _SENT_METHOD_LABEL = "This method"
@@ -68,7 +68,7 @@ async def select_request_method(
     is a static scan's call, so the policy refuses every `.py` there, exactly as a run and `/v1/validate` do.
     """
     if method_ref is not None:
-        fetched = await fetched_method_async(method_ref=method_ref)
+        fetched = await fetched_method_async(method_ref=method_ref, caller_id=get_request_user_id(request))
         package_label = f"Method package {fetched.label}"
         ensure_method_holds_a_bundle(request_method=fetched.request_method, label=package_label)
         ensure_python_allowed(request_method=fetched.request_method, label=package_label, origin=CustomCodeOrigin.PACKAGE)
