@@ -1,0 +1,60 @@
+# Methods Configuration
+
+The `MethodsConfig` class controls the behavior of installed and fetched method packages.
+
+## Configuration Options
+
+```python
+class MethodsConfig(ConfigModel):
+    fetch_on_miss: bool
+```
+
+### Fields
+
+- `fetch_on_miss`: When a bundle references another method by address (`github.com/...->domain.pipe`) and no installed method matches, fetch the package by address and install it into `~/.mthds/methods/` so the load can proceed. When disabled, such a miss refuses the bundle with an `unresolved_package_dependency` item naming the address and how to ship the package with the bundle or install it, and the network is never touched at load time.
+
+## Example Configuration
+
+```toml
+[interpreter.methods]
+fetch_on_miss = true
+```
+
+## Environment Variable Override
+
+The `PIPELEX_METHODS_FETCH_ON_MISS` environment variable overrides the config when set: `1`/`true`/`yes`/`on` enables fetching, `0`/`false`/`no`/`off` disables it. An unrecognized value is warned about and ignored in favor of the config.
+
+```bash
+# Force-disable network fetches at load time for this shell
+export PIPELEX_METHODS_FETCH_ON_MISS=0
+```
+
+## Bounds on Fetching
+
+What fetching on a miss costs is bounded, by environment variables read once when the process starts:
+
+| Variable | Default | What it bounds |
+| --- | --- | --- |
+| `PIPELEX_MAX_FETCHES_PER_LOAD` | 32 | The packages one load fetches. A load that would fetch more is refused before it fetches any, with an `unresolved_package_dependency` item for each package it would have fetched. |
+| `PIPELEX_LOAD_FETCH_SECONDS` | 300 | The time from one load's first fetch past which it starts no other: a package the load reaches after that is refused with its item, while a fetch under way runs to its own time limits. |
+| `PIPELEX_MAX_CONCURRENT_FETCHES` | 2 | The fetches running at once in the process, whichever loads asked for them. A fetch waits for its turn within its load's time. |
+| `PIPELEX_FAILED_FETCH_RETRY_SECONDS` | 60 | How long a reference whose fetch failed, or whose fetched package was refused or could not be installed, is answered with that failure before it is fetched again. A tag counts as written, so another case of it is another reference. |
+| `PIPELEX_MAX_KEPT_FETCHED_PACKAGES` | 256 | The copies fetched on a miss that `~/.mthds/methods/` keeps. |
+| `PIPELEX_MAX_KEPT_FETCHED_TOTAL_MIB` | 1024 | Their bytes together. |
+
+After each fetch, the copies fetched on a miss are kept within the last two bounds: the least recently used leave first, and are fetched again on their next miss. Only copies this runtime fetched are counted, recognized by the `.provenance.json` their install writes, so a package installed another way, such as with `mthds install`, is never removed. A copy a library still holds for a run, or that a load used in the last minute, stays even when that leaves the store over the bound for a while.
+
+## Python in a Fetched Package
+
+On the API server, where PipeFunc runs in the server's own process (the `direct` execution mode), a package fetched on a miss, or for an earlier request, that holds any `.py` file is refused when the method loads, before any of its bundles is read, with a `501` `pipelex.deployment.custom_code_requires_sandbox` whose `origin` is `package`, as a method sending Python is. A sandbox-hosted server loads it and runs its Python in the sandbox. The command line, an MCP server you run, and a program embedding Pipelex load the packages their user named, Python included.
+
+## When to Disable It
+
+- Offline or air-gapped environments, where a fetch could only hang or fail.
+- Deployments that must never pull code from the network at load time.
+- Reproducibility-sensitive runs where every dependency must be pre-installed and reviewed.
+
+## Related Documentation
+
+- [Packages](../../building-methods/packages.md) — Cross-package references and include by address
+- [Run a Method by Address](../../tools/cli/run-by-address.md) — The reference grammar, bounds, and provenance
