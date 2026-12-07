@@ -353,8 +353,9 @@ _PIPELINE_RUN_ID_RULE = (
     "any other value is refused with a 422 `request.invalid` naming the field, before the run is registered."
 )
 _START_PIPELINE_RUN_ID_DESCRIPTION = (
-    "The run's id, chosen by the caller: the start ack echoes it, the run and its webhooks' events carry it, and a run "
-    "still in flight under the same id refuses this one with a 409 `pipelex.run.already_exists`. Omit it and the "
+    "The run's id, chosen by the caller: the start ack echoes it, the run and its webhooks' events carry it as sent, "
+    "and a run of the same caller still in flight under the same id refuses this one with a 409 "
+    "`pipelex.run.already_exists`; another caller's run under the same id is no conflict. Omit it and the "
     f"runner generates one. {_PIPELINE_RUN_ID_RULE}"
 )
 
@@ -391,8 +392,9 @@ _CALLBACK_URLS_DESCRIPTION = (
 
 _EXECUTE_PIPELINE_RUN_ID_DESCRIPTION = (
     "PIPELEX-API EXTENSION (not part of the MTHDS Protocol on `/execute`) — the run's id, chosen by the caller, as "
-    "`/start` takes it: the run and its webhooks' events carry it, and a run still in flight under the same id "
-    f"refuses this one with a 409 `pipelex.run.already_exists`. Omit it and the runner generates one. {_PIPELINE_RUN_ID_RULE}"
+    "`/start` takes it: the run and its webhooks' events carry it as sent, and a run of the same caller still in flight "
+    "under the same id refuses this one with a 409 `pipelex.run.already_exists`; another caller's run under the same id "
+    f"is no conflict. Omit it and the runner generates one. {_PIPELINE_RUN_ID_RULE}"
 )
 
 _STORAGE_SCOPE_DESCRIPTION = (

@@ -517,5 +517,5 @@ def get_pipeline_manager() -> PipelineManagerAbstract:
     return get_interpreter_hub().get_required_pipeline_manager()
 
 
-def get_pipeline(pipeline_run_id: str) -> Pipeline:
-    return get_pipeline_manager().get_pipeline(pipeline_run_id=pipeline_run_id)
+def get_pipeline(*, user_id: str, pipeline_run_id: str) -> Pipeline:
+    return get_pipeline_manager().get_pipeline(user_id=user_id, pipeline_run_id=pipeline_run_id)

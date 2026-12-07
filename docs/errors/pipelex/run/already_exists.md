@@ -18,7 +18,7 @@ description: "A run with this id already exists: what the Pipelex error code pip
 
 ## What it means
 
-The caller chose the run's id, which Pipelex allows as an extension of the protocol, whose run id is always the runner's, and a run already holds that id.
+The caller chose the run's id, which Pipelex allows as an extension of the protocol, whose run id is always the runner's, and a run of the same caller already holds that id. A run id is unique among one caller's runs, not across callers.
 
 ## What to do
 

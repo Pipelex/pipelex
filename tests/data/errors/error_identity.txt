@@ -470,6 +470,7 @@ UriTextRunBudgetError | input.too_large
 UriTextTooLargeError | input.too_large
 UrlSyntaxError | input.invalid
 ValidateBundleError | one of method.invalid, request.invalid
+ValidationDeadlineError | pipelex.deployment.validation_deadline_exceeded
 VarFallbackPatternError | pipelex.config.variable_missing
 VarNotFoundError | pipelex.config.variable_missing
 VertexAIConfigError | pipelex.config.invalid

@@ -194,6 +194,11 @@ class MethodLimitsConfig(ConfigModel):
     names, so a chain of steps each copying the last value into two fields doubles what is written at every step while
     the run holds almost nothing. A pipe's output, and the run's values together when they are written out, are refused
     past either limit (`pipelex.core.stuffs.repeated_values`). A value that shares nothing is never refused.
+
+    `max_validation_dry_run_seconds` is the most time the dry runs of one in-process validation may take together, its
+    sweep of every pipe and the dry run that draws its graph, the method's loads not counted: past it they are stopped and the validation is refused
+    (`pipelex.pipeline.validation_deadline`). A dry run calls no model, so an ordinary method validates well within it. A
+    run has no such deadline. A request cannot change it.
     """
 
     max_declared_item_count: int = Field(ge=1, le=DECLARED_ITEM_COUNT_CEILING)
@@ -208,6 +213,7 @@ class MethodLimitsConfig(ConfigModel):
     max_shape_description_nodes: int = Field(ge=1)
     max_repeated_values: int = Field(ge=0)
     max_repeated_characters: int = Field(ge=0)
+    max_validation_dry_run_seconds: float = Field(gt=0)
 
     @model_validator(mode="after")
     def validate_max_declared_item_count_within_ceiling(self) -> Self:
