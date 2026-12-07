@@ -1,15 +1,19 @@
 import re
 import time
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
 import regex
+from pydantic import create_model
 
+from pipelex.core.concepts.contract_fact_projection import ContractFacts
+from pipelex.core.concepts.exceptions import ContractFactInvalidError
 from pipelex.language.contract_facts import (
     _CACHE_MISS,  # pyright: ignore[reportPrivateUsage]
     _COMPILE_VERDICTS,  # pyright: ignore[reportPrivateUsage]
     _COMPILED_PATTERNS,  # pyright: ignore[reportPrivateUsage]
     MAX_PATTERN_EXPANDED_POSITIONS,
+    MAX_PATTERN_SOURCE_CHARACTERS,
     PATTERN_SEARCH_TIMEOUT_SECONDS,
     ContractFactKey,
     ContractFactReason,
@@ -17,6 +21,7 @@ from pipelex.language.contract_facts import (
     PatternSearchBudget,
     ValueClass,
     ValueFormat,
+    _estimated_compiled_bytes,  # pyright: ignore[reportPrivateUsage]
     _SizedCache,  # pyright: ignore[reportPrivateUsage]
     applicability_findings,
     constraint_break_message,
@@ -149,8 +154,9 @@ class TestContractFacts:
     @pytest.mark.parametrize(
         ("pattern", "positions"),
         [
-            ("^PO-[0-9]{6}$", 11),
-            ("[A-Za-z0-9+/]{4000}", 4000),
+            ("^PO-[0-9]{6}$", 35),
+            ("[a-z]", 5),
+            ("[A-Za-z0-9+/]{700}", 9100),
             ("(?:ab){50}", 100),
             ("((a{10}){10}){10}", 1000),
             ("x{0,1000000}", 1),
@@ -164,8 +170,27 @@ class TestContractFacts:
             ("(?x:(ab){ 50})", 100),
             ("(?ix)(ab){ 50}", 100),
             ("(?x)(?-x:a {3})", 4),
-            ("(?x)[ ]{3}", 3),
+            ("(?x)[ ]{3}", 9),
             ("(ab){ 100}", 8),
+            ("(?x)(ab){#ten\n100}", 200),
+            ("(?x)(ab){100#ten\n}", 200),
+            ("(?x)(ab){1#ten\n00}", 200),
+            ("(?x)(ab){#a } inside a comment\n100}", 200),
+            ("(?x)(ab){#no line end", 3),
+            ("(?x)a{ b 50}", 6),
+            ("^(ab)(?#c){3}$", 8),
+            ("a(?#x)(?#y){3}", 3),
+            ("a(?#x\\)y){2}", 2),
+            ("(?x)a (?#c) {3}", 3),
+            ("[[:alpha:]]{3}", 33),
+            ("[x[:digit:]y]", 13),
+            ("[^[:alpha:]](b){3}", 15),
+            ("[[:alpha:]a{3}]", 15),
+            ("[[:alpha]a{3}:]]", 15),
+            ("(x)(?(1)ab){3}", 7),
+            ("(x)(?(1)a{3})", 4),
+            ("(?P<n>x)(?(n)ab|c){2}", 9),
+            ("(?x)" + ("a{" + " " * 20) * 170 + "}", 341),
         ],
     )
     def test_expanded_positions(self, pattern: str, positions: int) -> None:
@@ -184,6 +209,16 @@ class TestContractFacts:
             "(?ix)(ab){ 100000}",
             "(?x)(a{100})\n{1000}",
             "(?x)(a{100}# a comment )\n){1000}",
+            "(?x)(ab){#c\n100000}",
+            "(?x)(ab){100000#c\n}",
+            "(?x)(ab){ 100000 , #c\n}",
+            "[A-Za-z0-9+/]{4000}",
+            "[a-z]{2001}",
+            "^(ab)(?#c){100000}$",
+            "[a-z](?#){100000}",
+            "[[:alpha:](?#](a{20000})",
+            "(?x)[[:alpha:]#](a{20000})",
+            "(x)(?(1)(?:a{1000})){5000}",
         ],
     )
     def test_a_pattern_writing_out_past_the_bound_is_malformed(self, pattern: str) -> None:
@@ -196,19 +231,49 @@ class TestContractFacts:
         assert message is not None
         assert str(MAX_PATTERN_EXPANDED_POSITIONS) in message
 
-    def test_a_verbose_pattern_of_many_literal_braces_is_judged_quickly(self) -> None:
-        """In verbose mode a `{` holding no count is a literal brace, read no further than its first character a count
-        cannot hold, so a long pattern of them is judged in one pass.
+    def test_a_pattern_at_the_source_bound_is_judged_as_usual(self) -> None:
+        """A pattern written with exactly the most characters a pattern may hold compiles like any other."""
+        pattern = "^" + "a" * (MAX_PATTERN_SOURCE_CHARACTERS - 2) + "$"
+        assert len(pattern) == MAX_PATTERN_SOURCE_CHARACTERS
+        assert malformed_fact_message(key=ContractFactKey.PATTERN, value=pattern) is None
+
+    def test_a_pattern_past_the_source_bound_is_malformed_and_never_compiled(self) -> None:
+        """A pattern one character longer than the bound is refused, naming the bound, before either engine reads it, and
+        neither the kept verdicts nor the kept compiled patterns hold it afterwards.
         """
-        pattern = "(?x)" + ("a{" + " " * 20) * 3000 + "}"
-        started = time.perf_counter()
-        assert pattern_compile_error(pattern=pattern) is None
-        assert time.perf_counter() - started < 1.0
+        _COMPILE_VERDICTS.clear()  # pyright: ignore[reportPrivateUsage]
+        _COMPILED_PATTERNS.clear()  # pyright: ignore[reportPrivateUsage]
+        regex_module_cache: dict[Any, Any] = getattr(regex, "_cache", None) or getattr(getattr(regex, "_main", None), "_cache", {})
+        regex_cache_size = len(regex_module_cache)
+        pattern = "[" + "a" * (MAX_PATTERN_SOURCE_CHARACTERS - 1) + "]"
+        assert len(pattern) == MAX_PATTERN_SOURCE_CHARACTERS + 1
+        message = malformed_fact_message(key=ContractFactKey.PATTERN, value=pattern)
+        assert message is not None
+        assert str(MAX_PATTERN_SOURCE_CHARACTERS) in message
+        assert len(_COMPILE_VERDICTS) == 0  # pyright: ignore[reportPrivateUsage]
+        assert len(_COMPILED_PATTERNS) == 0  # pyright: ignore[reportPrivateUsage]
+        assert len(regex_module_cache) == regex_cache_size
+
+    @pytest.mark.parametrize("pattern", ["^[a-z]{2001}$", "^" + "a" * 4097 + "$"], ids=["counted_positions", "source_length"])
+    def test_a_class_built_with_a_malformed_pattern_is_refused(self, pattern: str) -> None:
+        """A field whose pattern the language refuses as malformed refuses its class when it is built, as its method's
+        load would, rather than leaving the field unchecked.
+        """
+        with pytest.raises(ContractFactInvalidError) as exc_info:
+            create_model("Probe", code=(Annotated[str, ContractFacts({"pattern": pattern})], ...))
+        assert exc_info.value.fact == ContractFactKey.PATTERN
+        assert exc_info.value.reason == ContractFactReason.MALFORMED
+
+    def test_a_verbose_count_holding_a_comment_is_estimated_at_its_count(self) -> None:
+        """The size a kept compiled pattern is charged reads a verbose count holding a comment as the engine reads it."""
+        plain = _estimated_compiled_bytes(pattern="(?x)(ab){100}")
+        assert _estimated_compiled_bytes(pattern="(?x)(ab){#c\n100}") == plain
+        assert _estimated_compiled_bytes(pattern="(?x)(ab){100#c\n}") == plain
 
     def test_a_kept_pattern_counts_its_source_text_against_the_cache_bound(self) -> None:
         """A pattern kept for the next search counts its own text, a long comment included, not only its compiled form."""
         _COMPILED_PATTERNS.clear()  # pyright: ignore[reportPrivateUsage]
-        pattern = "(?x)a#" + "c" * 10_000
+        pattern = "(?x)a#" + "c" * 4000
         assert search_pattern(text="a", pattern=pattern) is True
         assert _COMPILED_PATTERNS.size > len(pattern)  # pyright: ignore[reportPrivateUsage]
 

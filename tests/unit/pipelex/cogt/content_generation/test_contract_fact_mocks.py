@@ -1,11 +1,19 @@
+import random
+import re
 import time
 from typing import Any
 
 import pytest
+from polyfactory.value_generators.regex import RegexFactory
 from pydantic import create_model
 from pytest_mock import MockerFixture
 
-from pipelex.cogt.content_generation.contract_fact_mocks import MAX_MOCK_TEXT_LENGTH, MAX_PATTERN_DRAW_LENGTH, mock_text
+from pipelex.cogt.content_generation.contract_fact_mocks import (
+    MAX_MOCK_TEXT_LENGTH,
+    MAX_PATTERN_DRAW_LENGTH,
+    _ClassDrawingRegexFactory,  # pyright: ignore[reportPrivateUsage]
+    mock_text,
+)
 from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
 from pipelex.config import get_config
 from pipelex.core.concepts.contract_fact_projection import constrained_annotation
@@ -14,7 +22,7 @@ from pipelex.core.pipes.exceptions import DryRunMockTextBudgetError
 from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.text_content import TextContent
-from pipelex.language.contract_facts import constraint_break_message
+from pipelex.language.contract_facts import constraint_break_message, pattern_compile_error
 
 _BUILDS = 40
 
@@ -116,7 +124,7 @@ class TestContractFactMocks:
     @pytest.mark.parametrize(
         "facts",
         [
-            pytest.param({"pattern": "^[A-Z]{3}-[0-9]{4000}(x+)$"}, id="long-counted-repetition"),
+            pytest.param({"pattern": "^[A-Z]{3}-[0-9]{1900}(x+)$"}, id="long-counted-repetition"),
             pytest.param({"pattern": r"^(a{5000})\1\1$"}, id="group-read-back-twice"),
             pytest.param({"pattern": "^b{2,3}c{2,3}$", "min_length": 5, "max_length": 5}, id="exact-length-between-repeat-counts"),
         ],
@@ -124,6 +132,53 @@ class TestContractFactMocks:
     def test_a_pattern_requiring_a_long_or_exact_text_is_still_drawn(self, facts: dict[str, Any]) -> None:
         """A pattern whose texts must be long, or of a length only some repeat counts reach, is still drawn from."""
         assert constraint_break_message(value=mock_text(facts=facts), facts=facts) is None
+
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            "^[a-z0-9_]{6}$",
+            "^[A-Fa-f\\d.-]{4}[^a-c]{3}$",
+            "^[\\w\\s]{5}$",
+            "^[^\\d]{4}$",
+            "^[\\u00e0-\\u00ff\\U0001f600-\\U0001f64f]{4}$",
+            "^[qwerty\\d.-xyz_A-C]{6}$",
+            "^[^qwerty\\d.-xyz_A-C]{6}$",
+            "^(?:[a-f]{2}[^g-z]){3}$",
+        ],
+    )
+    def test_a_class_is_drawn_from_as_the_generator_draws_from_it(self, pattern: str) -> None:
+        """A class's character is drawn by its place among the class's members, with the same random call over the same
+        members as polyfactory's own generator, so the same seed draws the same texts.
+        """
+        drawn = [_ClassDrawingRegexFactory(generator_random=random.Random(seed), limit=10)(pattern) for seed in range(20)]  # pyright: ignore[reportPrivateUsage]
+        expected = [RegexFactory(random=random.Random(seed), limit=10)(pattern) for seed in range(20)]
+        assert drawn == expected
+
+    def test_a_wide_class_repeated_is_drawn_from_quickly(self) -> None:
+        """A class spanning every code point, repeated as often as the expansion bound allows, is drawn from without
+        listing its members on each visit: its mock honours the pattern and comes back at once.
+        """
+        facts = {"pattern": "^[\\x00-\\U0010ffff]{500}$"}
+        assert pattern_compile_error(pattern=facts["pattern"]) is None
+        started = time.perf_counter()
+        text = mock_text(facts=facts)
+        assert time.perf_counter() - started < 1.0
+        assert constraint_break_message(value=text, facts=facts) is None
+
+    @pytest.mark.parametrize("negation", ["", "^"])
+    def test_a_class_written_with_many_characters_is_drawn_from_quickly(self, negation: str) -> None:
+        """A class written with thousands of characters, plain or negated, open-repeated, is drawn from at about the
+        generator's own pace, each draw reading the class once for all its visits and keeping nothing once it ends.
+        """
+        written = "".join(chr(0x4E00 + index_character) for index_character in range(4000))
+        pattern = f"^[{negation}{written}]+$"
+        assert pattern_compile_error(pattern=pattern) is None
+        generator = _ClassDrawingRegexFactory(generator_random=random.Random(0), limit=10)  # pyright: ignore[reportPrivateUsage]
+        started = time.perf_counter()
+        texts = [generator(pattern) for _ in range(20)]
+        assert time.perf_counter() - started < 1.0
+        assert all(re.fullmatch(pattern, text) for text in texts)
+        assert not generator._read_classes  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
 
     def test_every_mock_text_adds_its_length_to_the_dry_runs_text_budget(self) -> None:
         """Mock texts add their lengths to the tally of the budget scope they are built in."""

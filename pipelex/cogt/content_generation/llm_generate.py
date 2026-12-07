@@ -14,6 +14,7 @@ from pipelex.cogt.llm.llm_job_factory import LLMJobFactory
 from pipelex.cogt.llm.llm_utils import dump_prompt, dump_response_from_text_gen
 from pipelex.core.pipes.declared_item_count import dry_leaf_limits
 from pipelex.core.stuffs.stored_value_content import generation_schema
+from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.runtime_hub import get_llm_worker
 
 
@@ -55,8 +56,9 @@ async def llm_gen_object(object_assignment: ObjectAssignment, *, object_class: t
     )
     content_class = resolve_object_class(object_assignment=object_assignment, object_class=object_class)
     dump_prompt(llm_prompt=llm_job.llm_prompt)
-    # The provider writes the schema it shows the model from the class: a stored-value content's value alone.
-    with generation_schema():
+    # The provider writes the schema it shows the model from the class: a stored-value content's value alone. The
+    # pattern searches of the object's fields, its list items included, share one budget, as an input's do.
+    with generation_schema(), charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
         generated_object: BaseModel = await llm_worker.gen_object(
             llm_job=llm_job,
             schema=content_class,
@@ -110,7 +112,8 @@ async def llm_gen_object_list(object_assignment: ObjectAssignment, *, object_cla
     list_schema = make_object_list_schema(item_class=item_class, item_class_name=item_class_name)
 
     dump_prompt(llm_prompt=llm_job.llm_prompt)
-    with generation_schema():
+    # The pattern searches of every object of the list share one budget, as the values of an input do.
+    with generation_schema(), charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
         wrapped_list = await llm_worker.gen_object(
             llm_job=llm_job,
             schema=list_schema,
