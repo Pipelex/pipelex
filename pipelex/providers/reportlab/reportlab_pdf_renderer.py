@@ -117,6 +117,11 @@ _SCALED_PNG_COMPRESS_LEVEL = 1
 _SCALED_JPEG_QUALITY = 90
 # The modes an image is scaled in as it is; any other is converted first, to RGBA when it may be transparent.
 _SCALABLE_MODES = frozenset({"L", "LA", "RGB", "RGBA"})
+# A transparent image is scaled in its premultiplied mode, as Pillow's own resize does, so its clear pixels do not tint the others.
+_PREMULTIPLIED_MODES = {"LA": "La", "RGBA": "RGBa"}
+# An image is scaled with the filter Pillow's thumbnail uses, a strip of rows of about this many pixels at a time.
+_SCALING_FILTER = PilImage.Resampling.BICUBIC
+_SCALING_STRIP_PIXELS = 1_000_000
 _MARKDOWN_CONVERSION = "converting a Markdown text to print it"
 
 _BUILD_LOCK = threading.Lock()
@@ -288,25 +293,57 @@ def _embedded_image_bytes(*, pil_image: PilImage.Image, data: bytes, max_side: i
         # A JPEG decodes at a fraction of its size when that is still at least the size it is scaled to.
         pil_image.draft("RGB", (max_side, max_side))
     pil_image.load()
-    scalable: PilImage.Image = pil_image
-    if scalable.mode not in _SCALABLE_MODES:
-        is_transparent = "A" in scalable.mode or "transparency" in scalable.info
-        target_mode: str
-        if is_transparent:
-            target_mode = "RGBA"
-        elif scalable.mode == "1":
-            # A bilevel image is scaled as grey, which keeps its look at a third of the size of colour.
-            target_mode = "L"
-        else:
-            target_mode = "RGB"
-        scalable = scalable.convert(target_mode)
-    scalable.thumbnail((max_side, max_side))
+    scaled = _scaled_within(pil_image=pil_image, mode=_scaling_mode(pil_image=pil_image), max_side=max_side)
     buffer = io.BytesIO()
-    if is_jpeg and scalable.mode in {"L", "RGB"}:
-        scalable.save(buffer, format="JPEG", quality=_SCALED_JPEG_QUALITY)
+    if is_jpeg and scaled.mode in {"L", "RGB"}:
+        scaled.save(buffer, format="JPEG", quality=_SCALED_JPEG_QUALITY)
     else:
-        scalable.save(buffer, format="PNG", compress_level=_SCALED_PNG_COMPRESS_LEVEL)
+        scaled.save(buffer, format="PNG", compress_level=_SCALED_PNG_COMPRESS_LEVEL)
     return buffer.getvalue()
+
+
+def _scaling_mode(*, pil_image: PilImage.Image) -> str:
+    """The mode an image is scaled in: its own when Pillow scales it as it is, otherwise RGBA when it may be transparent."""
+    if pil_image.mode in _SCALABLE_MODES:
+        return pil_image.mode
+    if "A" in pil_image.mode or "transparency" in pil_image.info:
+        return "RGBA"
+    if pil_image.mode == "1":
+        # A bilevel image is scaled as grey, which keeps its look at a third of the size of colour.
+        return "L"
+    return "RGB"
+
+
+def _scaled_within(*, pil_image: PilImage.Image, mode: str, max_side: int) -> PilImage.Image:
+    """A decoded image in `mode`, scaled down so its longer side is `max_side`, a strip of rows at a time.
+
+    Converting the whole image to the mode it is scaled in, and a transparent one again to its premultiplied mode, as
+    Pillow's own resize does, would hold a full-size copy for each at up to four bytes a pixel beside the decoded image,
+    several times its own size for a palette image. So the image is scaled in Pillow's two passes, along its rows then
+    along its columns, and the first pass takes a strip of rows at a time, each strip converted on its own: the pixels
+    are the ones a single resize gives, within rounding, and the memory held beside the decoded image is the
+    rows scaled so far, at most `max_side` pixels wide, and one strip.
+    """
+    width_px, height_px = pil_image.size
+    if max(width_px, height_px) <= max_side:
+        return pil_image if pil_image.mode == mode else pil_image.convert(mode)
+    scale = max_side / max(width_px, height_px)
+    scaled_width = max(1, round(width_px * scale))
+    scaled_height = max(1, round(height_px * scale))
+    pass_mode = _PREMULTIPLIED_MODES.get(mode, mode)
+    rows_scaled = PilImage.new(pass_mode, (scaled_width, height_px))
+    strip_rows = max(1, _SCALING_STRIP_PIXELS // width_px)
+    for strip_top in range(0, height_px, strip_rows):
+        strip = pil_image.crop((0, strip_top, width_px, min(strip_top + strip_rows, height_px)))
+        if strip.mode != mode:
+            strip = strip.convert(mode)
+        if pass_mode != mode:
+            strip = strip.convert(pass_mode)
+        rows_scaled.paste(strip.resize((scaled_width, strip.height), _SCALING_FILTER), (0, strip_top))
+    scaled = rows_scaled.resize((scaled_width, scaled_height), _SCALING_FILTER)
+    if pass_mode != mode:
+        scaled = scaled.convert(mode)
+    return scaled
 
 
 class _ParsedMarkdown:

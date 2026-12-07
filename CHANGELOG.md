@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **The built-in PDF engine scales a large image down in bounded memory**: an image whose longer side passes `[runtime.doc_gen_limits] max_image_side_pixels` is now scaled a strip of rows at a time, each strip converted on its own to the colour mode it is scaled in, so the memory it takes beside the decoded image is bounded by `max_image_side_pixels` whatever its colour mode, where a palette or transparent image used to be copied whole into its scaling mode first, several times its decoded size. The image prints as before, at the same size and resolution.
+
 ## [v0.127.2] - 2026-12-07
 
 ### Fixed
