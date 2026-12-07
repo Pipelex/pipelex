@@ -2086,7 +2086,7 @@ class LibraryManager(LibraryManagerAbstract):
 
         # One load fetches a bounded number of packages: a load that would fetch more is refused before any fetch,
         # with an item for each package it would have fetched.
-        load_fetches = LoadFetches()
+        load_fetches = LoadFetches(batch=frozenset(first_references))
         match address_dependency_sources:
             case AddressDependencySources.SHIPPED:
                 pass

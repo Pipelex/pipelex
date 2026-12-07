@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import stat
 from typing import TYPE_CHECKING
 
 import pytest
@@ -16,7 +18,7 @@ from pipelex.methods.exceptions import (
     MethodInstallError,
     MethodStructuresRefusedError,
 )
-from pipelex.methods.fetch_on_miss import resolve_address_based_method
+from pipelex.methods.fetch_on_miss import resolve_address_based_method, runtime_methods_store
 from pipelex.methods.fetching import FetchedMethodPackage, MethodProvenance
 from pipelex.methods.method_ref import parse_method_ref
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
@@ -296,13 +298,13 @@ def _make_other_fetched(tmp_path: Path, *, owner_repo: str, commit_sha: str = CO
 
 @pytest.fixture(name="runtime_store")
 def runtime_store_fixture(isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture) -> Path:
-    """A runtime that serves callers, its pipelex home directory in tmp; returns where its own store goes."""
+    """A runtime that serves callers, its cache directory in tmp; returns where its own store goes."""
     _ = isolated_methods_dirs
     mocker.patch("pipelex.methods.fetch_on_miss.runs_methods_for_callers", return_value=True)
-    pipelex_home = tmp_path / "pipelex-home"
-    mocker.patch("pipelex.methods.fetch_on_miss.get_pipelex_home_dir", return_value=pipelex_home)
+    cache_home = tmp_path / "cache-home"
+    mocker.patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache_home)})
     mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
-    return pipelex_home / "fetched-methods"
+    return cache_home / "pipelex" / "fetched-methods"
 
 
 class TestRuntimeStore:
@@ -328,6 +330,24 @@ class TestRuntimeStore:
         assert resolve_address_based_method(full_address=first.full_address).path == resolved_first.path
         assert resolve_address_based_method(full_address=second.full_address).path == resolved_second.path
         assert fetch_mock.call_count == 2
+
+    def test_the_store_is_kept_in_the_users_cache_directory(self, runtime_store: Path, tmp_path: Path, mocker: MockerFixture) -> None:
+        """The store lives under `$XDG_CACHE_HOME`, apart from the configuration directory, and only its user can enter it."""
+        mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=_make_fetched(_make_package_dir(tmp_path)))
+
+        resolved = resolve_address_based_method(full_address=FULL_ADDRESS)
+
+        assert runtime_methods_store() == runtime_store
+        assert resolved.path.parent == runtime_store.resolve()
+        assert stat.S_IMODE(runtime_store.stat().st_mode) == 0o700
+
+    @pytest.mark.usefixtures("runtime_store")
+    def test_the_store_falls_back_to_the_cache_in_the_home_directory(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """With no absolute `$XDG_CACHE_HOME`, the store is under `~/.cache`."""
+        mocker.patch.dict(os.environ, {"XDG_CACHE_HOME": "relative/cache"})
+        mocker.patch("pipelex.methods.fetch_on_miss.Path.home", return_value=tmp_path / "home")
+
+        assert runtime_methods_store() == tmp_path / "home" / ".cache" / "pipelex" / "fetched-methods"
 
     @pytest.mark.usefixtures("runtime_store")
     def test_a_package_in_the_persons_store_is_still_found(self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture) -> None:

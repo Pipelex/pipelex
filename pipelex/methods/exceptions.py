@@ -164,10 +164,19 @@ class MethodFetchesDeferred(Exception):  # ruff: ignore[error-suffix-on-exceptio
         full_addresses: The references to fetch, as the bundles write them.
         extra_search_dirs: The ``.mthds/methods/`` directories the load's installed lookup scans.
         relied_on_copies: The installed copies the load already resolves packages to, which the fetches never remove.
+        batch: The address-based aliases of the load's batch of bundles, whose bounds on fetching the fetches are held to.
     """
 
-    def __init__(self, *, full_addresses: list[str], extra_search_dirs: list[Path] | None, relied_on_copies: frozenset[Path]) -> None:
+    def __init__(
+        self,
+        *,
+        full_addresses: list[str],
+        extra_search_dirs: list[Path] | None,
+        relied_on_copies: frozenset[Path],
+        batch: frozenset[str],
+    ) -> None:
         super().__init__(f"The load waits for {len(full_addresses)} packages to be fetched")
         self.full_addresses = full_addresses
         self.extra_search_dirs = extra_search_dirs
         self.relied_on_copies = relied_on_copies
+        self.batch = batch

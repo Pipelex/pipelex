@@ -121,6 +121,8 @@ PIPELEX_ENV=dev
 # reaches public repositories alone, unless you name a token for the
 # repository's GitHub owner (a user or an organization), sent to that owner's
 # repositories and to nothing else; owners are matched without regard to case.
+# Every caller of the server can then run methods from that owner's repositories
+# the token can read, so name only owners whose methods all its callers may run.
 # The server refuses to start when the setting is malformed, and never reads a
 # token from a request:
 # PIPELEX_METHOD_FETCH_TOKENS={"acme": "github_pat_..."}
@@ -147,8 +149,8 @@ PIPELEX_ENV=dev
 # PIPELEX_MAX_MANIFEST_FILE_KIB=256           # per METHODS.toml read during package location
 #
 # Fetching the packages a method calls by address, on a miss (enforced by the pipelex runtime).
-# The server installs what it fetches into a store of its own, fetched-methods/ in the pipelex home
-# directory (~/.pipelex, or PIPELEX_HOME), one directory per package address and commit; it still reads
+# The server installs what it fetches into a store of its own, pipelex/fetched-methods/ in its user's
+# cache directory (~/.cache, or XDG_CACHE_HOME), one directory per package address and commit; it still reads
 # ~/.mthds/methods/, where `mthds install` puts packages, but never writes there:
 # PIPELEX_MAX_FETCHES_PER_LOAD=32             # packages one load fetches; a load needing more fetches none
 # PIPELEX_LOAD_FETCH_SECONDS=300              # time after a load's first fetch past which it starts no other

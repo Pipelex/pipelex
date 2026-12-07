@@ -123,6 +123,8 @@ def isolated_git_environment(*, clone_url: str | None) -> dict[str, str]:
             "GIT_ASKPASS": "",
             # curl, which git fetches over HTTP with, reads `.netrc` in the home directory: there is none here.
             "HOME": os.devnull,
+            # A git older than `GIT_CONFIG_GLOBAL` reads its global configuration in here as well as in the home directory.
+            "XDG_CONFIG_HOME": os.devnull,
             "GIT_CONFIG_COUNT": str(len(config)),
         }
     )

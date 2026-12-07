@@ -327,12 +327,13 @@ class MethodFetches:
     """The `method_ref` fetches of this process, run in its method-fetch pool, each caller's counted and each one timed.
 
     A caller may have at most `max_per_caller` fetches running or waiting for a thread at once: past that, a new one is
-    answered 429 `runtime.unavailable`, naming `METHOD_FETCHES_DEPENDENCY`, so that one caller's fetches never fill the
-    pool's queue ahead of everyone else's. A request waits at most `deadline_seconds` for its whole fetch, its wait for a
-    thread included: past that it is answered 503 `runtime.unavailable`, naming the same dependency, and a fetch still
-    waiting for a thread is withdrawn. A fetch a thread already runs goes on to its end, within the timeouts of its own
-    git commands, and stays counted against its caller until then, as it still holds its thread. The counts are this
-    process's, as the pool is, and kept on the event loop, which admits fetches one at a time.
+    answered 429 `runtime.unavailable`, naming `METHOD_FETCHES_DEPENDENCY`, so that one caller holds at most that many
+    places in the pool's queue, which serves the fetches in the order they came. A request waits at most
+    `deadline_seconds` for its whole fetch, its wait for a thread included: past that it is answered 503
+    `runtime.unavailable`, naming the same dependency, and a fetch still waiting for a thread is withdrawn. A fetch a
+    thread already runs goes on to its end, within the timeouts of its own git commands, and stays counted against its
+    caller until then, as it still holds its thread. The counts are this process's, as the pool is, and kept on the
+    event loop, which admits fetches one at a time.
     """
 
     def __init__(self, *, threads: WorkerThreads, max_per_caller: int, deadline_seconds: float) -> None:

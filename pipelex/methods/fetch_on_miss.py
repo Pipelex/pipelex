@@ -7,7 +7,7 @@ fetch), installs it into the installed-methods store (``~/.mthds/methods/``) wit
 provenance recorded, and hands it back so library loading can proceed.
 
 A runtime that serves callers (the API server, `runs_methods_for_callers`) installs what it fetches into a store of its
-own instead (:func:`runtime_methods_store`), ``<pipelex home>/fetched-methods/``, one directory per package keyed by
+own instead (:func:`runtime_methods_store`), ``pipelex/fetched-methods/`` in the user's cache directory, one directory per package keyed by
 the package's address and the commit fetched, so two packages sharing a name never share a directory. The person's
 ``~/.mthds/methods/``, laid out as the ``mthds`` CLI installer lays it out, is still read there but never written. A miss that cannot be
 bridged — fetch disabled, an unfetchable address, a failed fetch — raises a diagnostic that
@@ -29,6 +29,7 @@ before it is fetched again; and the copies fetched on a miss are kept within a b
 
 import asyncio
 import hashlib
+import os
 import shutil
 import tempfile
 import threading
@@ -37,7 +38,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from time import monotonic
-from typing import NamedTuple, TypeVar
+from typing import Any, NamedTuple, TypeVar
 
 from pipelex import log
 from pipelex.cli.installed_methods import InstalledMethod, discover_installed_methods, find_method_by_full_address, install_method_package
@@ -56,10 +57,9 @@ from pipelex.methods.fetched_copies import bound_fetched_copies, mark_fetched_co
 from pipelex.methods.fetching import FetchedMethodPackage, fetch_method_package
 from pipelex.methods.method_ref import MethodRef, looks_like_method_ref, parse_method_ref
 from pipelex.methods.structures_check import describe_structured_content_violations, scan_structured_content_classes
-from pipelex.system.environment import get_pipelex_home_dir
 from pipelex.system.telemetry.otel_constants import OTelLogAttr
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
-from pipelex.tools.misc.async_utils import WorkerThreads
+from pipelex.tools.misc.async_utils import WorkerThreads, loop_takes_callbacks_from_other_threads
 
 _T = TypeVar("_T")
 
@@ -73,8 +73,10 @@ VENDORING_HINT = "ship the package with the bundle under `.mthds/methods/<name>/
 _SHIP_OR_INSTALL_HINT = f"Ship the packages with the bundle under `.mthds/methods/<name>/`, or {MANUAL_INSTALL_HINT}."
 
 
-# The directory, in the pipelex home directory, of the store a runtime that serves callers installs fetched packages into.
+# The directory, in this user's cache directory, of the store a runtime that serves callers installs fetched packages into.
 RUNTIME_METHODS_STORE_DIR_NAME = "fetched-methods"
+_CACHE_DIR_NAME = "pipelex"
+_XDG_CACHE_HOME_ENV_VAR = "XDG_CACHE_HOME"
 
 # How many hexadecimal characters of the digest of a package's address name its directories in the runtime's store.
 _ADDRESS_DIGEST_CHARS = 16
@@ -83,14 +85,17 @@ _ADDRESS_DIGEST_CHARS = 16
 def runtime_methods_store() -> Path | None:
     """The store this runtime installs the packages it fetches into, when it is not the person's ``~/.mthds/methods/``.
 
-    A runtime that serves callers (`runs_methods_for_callers`) keeps a store of its own, ``fetched-methods/`` in the
-    pipelex home directory, so what one caller's fetch installs can never take the place of another package, and the
-    person's store, which the ``mthds`` CLI installer also writes, is left as that installer lays it out. None for a
-    person's own tools, which install into ``~/.mthds/methods/``.
+    A runtime that serves callers (`runs_methods_for_callers`) keeps a store of its own, ``pipelex/fetched-methods/`` in
+    the user's cache directory (``$XDG_CACHE_HOME`` when it names an absolute path, else ``~/.cache``), so what one
+    caller's fetch installs can never take the place of another package, and the person's store, which the ``mthds`` CLI
+    installer also writes, is left as that installer lays it out. It is a cache, which a deployment never mounts read-only
+    as it may mount the configuration directory. None for a person's own tools, which install into ``~/.mthds/methods/``.
     """
     if not runs_methods_for_callers():
         return None
-    return get_pipelex_home_dir() / RUNTIME_METHODS_STORE_DIR_NAME
+    cache_home = os.environ.get(_XDG_CACHE_HOME_ENV_VAR)
+    cache_root = Path(cache_home) if cache_home and Path(cache_home).is_absolute() else Path.home() / ".cache"
+    return cache_root / _CACHE_DIR_NAME / RUNTIME_METHODS_STORE_DIR_NAME
 
 
 def runtime_store_dir_name(*, name: str, full_address: str, commit_sha: str) -> str:
@@ -175,9 +180,15 @@ def _raise_recent_failure(*, ref: MethodRef) -> None:
 
 
 class LoadFetches:
-    """The fetches one library load made on a miss, held to the load's bounds: a count, and a time from its first fetch."""
+    """The fetches one library load made on a miss, held to the load's bounds: a count, and a time from its first fetch.
 
-    def __init__(self) -> None:
+    Attributes:
+        batch: The address-based aliases of the load's batch of bundles, which name its bounds when the load runs again
+            under `fetching_off_the_load`; empty for a load standing alone.
+    """
+
+    def __init__(self, *, batch: frozenset[str] | None = None) -> None:
+        self.batch: frozenset[str] = batch or frozenset()
         self._fetch_count = 0
         self._deadline: float | None = None
         self._relied_on_copies: set[Path] = set()
@@ -414,6 +425,8 @@ def _fetch_and_install(*, ref: MethodRef, methods_dir: Path | None) -> tuple[Fet
             install_root = runtime_methods_store()
             if install_root is not None:
                 dir_name = runtime_store_dir_name(name=name, full_address=fetched.full_address, commit_sha=fetched.commit_sha)
+                # The store holds what callers' fetches installed, which no other user of the host reads or writes.
+                install_root.mkdir(mode=0o700, parents=True, exist_ok=True)
         # An occupied install target is resolved by identity inside install_method_package: a
         # concurrent install of the same package (by full address) is returned and used, while a
         # different occupant — two packages sharing the bare name — is a loud collision error.
@@ -528,9 +541,19 @@ def resolve_address_based_method(
         # Under `fetching_off_the_load`, a package is fetched off this load's thread: a fetch the load handed out
         # already is answered by what it did, and any other is handed out now, before this thread waits for it.
         fetch_rounds.raise_failure(ref=ref)
-        if not fetch_rounds.was_fetched(ref=ref):
-            relied_on_copies = load_fetches.relied_on_copies if load_fetches is not None else frozenset[Path]()
-            raise MethodFetchesDeferred(full_addresses=[full_address], extra_search_dirs=extra_search_dirs, relied_on_copies=relied_on_copies)
+        fetched_copy = fetch_rounds.fetched_copy(ref=ref)
+        if fetched_copy is not None:
+            # The copy the fetch installed, which the lookup above can miss: a package at the root of its repository,
+            # referenced by the repository's address alone, is installed under the address its manifest declares.
+            if load_fetches is not None:
+                load_fetches.rely_on(method_dir=fetched_copy.path)
+            return fetched_copy
+        raise MethodFetchesDeferred(
+            full_addresses=[full_address],
+            extra_search_dirs=extra_search_dirs,
+            relied_on_copies=load_fetches.relied_on_copies if load_fetches is not None else frozenset[Path](),
+            batch=load_fetches.batch if load_fetches is not None and load_fetches.batch else frozenset([full_address]),
+        )
 
     _raise_recent_failure(ref=ref)
     seconds_left = (load_fetches or LoadFetches()).claim(ref=ref)
@@ -579,14 +602,81 @@ def _fetch_missing(
 _FETCH_THREADS = WorkerThreads(name="pipelex-fetch-on-miss", max_workers=MAX_CONCURRENT_FETCHES)
 
 
+class _FetchStart:
+    """Whether a fetch handed to the fetch pool started in time, or was withdrawn first: never both."""
+
+    def __init__(self, *, loop: asyncio.AbstractEventLoop) -> None:
+        self._lock = threading.Lock()
+        self._started = False
+        self._withdrawn = False
+        self._loop = loop
+        # Done once the fetch started, for the event loop to stop waiting for its turn.
+        self.started: asyncio.Future[None] = loop.create_future()
+
+    def start(self) -> bool:
+        """Start the fetch, from its thread, unless it was withdrawn."""
+        with self._lock:
+            if self._withdrawn:
+                return False
+            self._started = True
+        try:
+            self._loop.call_soon_threadsafe(_mark_done, self.started)
+        except RuntimeError:
+            # The loop closed, its caller gone: the fetch still runs, and installs for the next load to find.
+            pass
+        return True
+
+    def withdraw(self) -> bool:
+        """Withdraw the fetch, from the event loop, unless it started: a fetch under way runs to its own time limits."""
+        with self._lock:
+            if self._started:
+                return False
+            self._withdrawn = True
+            return True
+
+
+def _mark_done(  # kw-only: ignore — a callback of the event loop
+    future: asyncio.Future[None],
+) -> None:
+    if not future.done():
+        future.set_result(None)
+
+
+def _fetch_once_started(
+    *,
+    fetch_start: _FetchStart,
+    deadline: float,
+    ref: MethodRef,
+    search_dirs: list[Path] | None,
+    load_fetches: LoadFetches,
+) -> InstalledMethod:
+    """Run in the fetch pool: fetch the package `ref` names unless the fetch was withdrawn, with what is left until `deadline`.
+
+    Raises:
+        MethodDependencyFetchError: The fetch was withdrawn, its load's time being spent, or `_fetch_missing` raised it.
+        MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
+        MethodInstallError: Installing the package failed.
+    """
+    if not fetch_start.start():
+        raise MethodDependencyFetchError(_out_of_fetch_time_message(ref=ref))
+    return _fetch_missing(
+        ref=ref,
+        search_dirs=search_dirs,
+        methods_dir=None,
+        load_fetches=load_fetches,
+        seconds_left=max(deadline - monotonic(), 0.0),
+    )
+
+
 class _FetchRounds:
     """The fetches the loads under one `fetching_off_the_load` handed out, each with what it did: installed, or an error."""
 
     def __init__(self) -> None:
-        # failure key -> None for a fetch that installed the package, else the error it raised
-        self._outcomes: dict[str, MethodRefError | None] = {}
-        # One set of bounds for every round: the loads run again, but they fetch, together, what one load would fetch.
-        self._load_fetches = LoadFetches()
+        # failure key -> the copy the fetch installed, else the error it raised
+        self._outcomes: dict[str, InstalledMethod | MethodRefError] = {}
+        # The bounds of each batch of a load, by its aliases: each batch runs again, and fetches, over its rounds, what it
+        # would have fetched on its own thread, within the bounds it had there.
+        self._batch_fetches: dict[frozenset[str], LoadFetches] = {}
 
     def was_fetched(self, *, ref: MethodRef) -> bool:
         """Whether a load already handed out the fetch of `ref`, which is then never handed out again."""
@@ -594,9 +684,14 @@ class _FetchRounds:
 
     def raise_failure(self, *, ref: MethodRef) -> None:
         """Raise again the error the handed-out fetch of `ref` raised, when it raised one."""
-        error = self._outcomes.get(_failure_key(ref=ref))
-        if error is not None:
-            raise error.with_traceback(None)
+        outcome = self._outcomes.get(_failure_key(ref=ref))
+        if isinstance(outcome, MethodRefError):
+            raise outcome.with_traceback(None)
+
+    def fetched_copy(self, *, ref: MethodRef) -> InstalledMethod | None:
+        """The copy the handed-out fetch of `ref` installed, when it installed one."""
+        outcome = self._outcomes.get(_failure_key(ref=ref))
+        return outcome if isinstance(outcome, InstalledMethod) else None
 
     def not_fetched(self, *, full_addresses: Iterable[str]) -> list[str]:
         """The references among `full_addresses` whose fetch no load handed out yet."""
@@ -609,39 +704,72 @@ class _FetchRounds:
 
     async def fetch(self, *, deferred: MethodFetchesDeferred) -> None:
         """Fetch the packages a load handed out, one after the other as the load would have, in the fetch pool."""
-        installed_paths: list[Path] = []
+        load_fetches = self._batch_fetches.setdefault(deferred.batch, LoadFetches(batch=deferred.batch))
         search_dirs = _installed_search_dirs(extra_search_dirs=deferred.extra_search_dirs)
         for relied_on_copy in deferred.relied_on_copies:
-            self._load_fetches.rely_on(method_dir=relied_on_copy)
+            load_fetches.rely_on(method_dir=relied_on_copy)
+        installed_paths: list[Path] = []
         for full_address in deferred.full_addresses:
             ref = _lookup_address(full_address=full_address).ref
             if ref is None:
                 continue
-            outcome: MethodRefError | None = None
+            outcome: InstalledMethod | MethodRefError
             try:
                 _raise_recent_failure(ref=ref)
-                seconds_left = self._load_fetches.claim(ref=ref)
-                installed = await asyncio.wait_for(
-                    _FETCH_THREADS.run(
-                        _fetch_missing,
-                        ref=ref,
-                        search_dirs=search_dirs,
-                        methods_dir=None,
-                        load_fetches=self._load_fetches,
-                        seconds_left=seconds_left,
-                    ),
-                    timeout=seconds_left,
-                )
-                installed_paths.append(installed.path)
+                seconds_left = load_fetches.claim(ref=ref)
+                outcome = await self._fetch_in_the_pool(ref=ref, search_dirs=search_dirs, load_fetches=load_fetches, seconds_left=seconds_left)
+                installed_paths.append(outcome.path)
             except MethodRefError as exc:
                 outcome = exc
-            except TimeoutError:
-                # The fetch waited for its turn past the load's time: it never ran.
-                outcome = MethodDependencyFetchError(_out_of_fetch_time_message(ref=ref))
             self._outcomes[_failure_key(ref=ref)] = outcome
         # The load runs again at once and finds these copies installed: they count as used now, so no bound removes them first.
         for installed_path in installed_paths:
             mark_fetched_copy_used(method_dir=installed_path)
+
+    @staticmethod
+    async def _fetch_in_the_pool(
+        *,
+        ref: MethodRef,
+        search_dirs: list[Path] | None,
+        load_fetches: LoadFetches,
+        seconds_left: float,
+    ) -> InstalledMethod:
+        """Fetch one package in the fetch pool, withdrawn when it has not started within `seconds_left`, as a load's own fetch
+        waits for its slot no longer; once started, it runs to its own time limits and answers with what it did.
+
+        Raises:
+            MethodDependencyFetchError: The fetch did not start in time, or failed.
+            MethodStructuresRefusedError: On a sandbox-hosted deployment, the package declares Python structure classes.
+            MethodInstallError: Installing the package failed.
+        """
+        fetch_start = _FetchStart(loop=asyncio.get_running_loop())
+        fetch_task = asyncio.ensure_future(
+            _FETCH_THREADS.run(
+                _fetch_once_started,
+                fetch_start=fetch_start,
+                deadline=monotonic() + seconds_left,
+                ref=ref,
+                search_dirs=search_dirs,
+                load_fetches=load_fetches,
+            )
+        )
+        try:
+            turn_or_end: set[asyncio.Future[Any]] = {fetch_task, fetch_start.started}
+            await asyncio.wait(turn_or_end, timeout=seconds_left, return_when=asyncio.FIRST_COMPLETED)
+            if not fetch_task.done() and fetch_start.withdraw():
+                # Still waiting for its turn when the load's time ran out: withdrawn from the pool's queue, or, picked up
+                # meanwhile, refused by its thread at once.
+                fetch_task.cancel()
+                await asyncio.wait({fetch_task})
+                if not fetch_task.cancelled():
+                    # The thread's refusal, superseded by the one raised here.
+                    fetch_task.exception()
+                raise MethodDependencyFetchError(_out_of_fetch_time_message(ref=ref))
+            return await fetch_task
+        finally:
+            if not fetch_task.done():
+                # This caller was cancelled: the fetch is withdrawn when still queued, and otherwise runs to its end.
+                fetch_task.cancel()
 
 
 _FETCH_ROUNDS: ContextVar[_FetchRounds | None] = ContextVar("pipelex_fetch_rounds", default=None)
@@ -663,7 +791,12 @@ def defer_fetches(*, full_addresses: list[str], extra_search_dirs: list[Path] | 
         return
     not_fetched = fetch_rounds.not_fetched(full_addresses=full_addresses)
     if not_fetched:
-        raise MethodFetchesDeferred(full_addresses=not_fetched, extra_search_dirs=extra_search_dirs, relied_on_copies=load_fetches.relied_on_copies)
+        raise MethodFetchesDeferred(
+            full_addresses=not_fetched,
+            extra_search_dirs=extra_search_dirs,
+            relied_on_copies=load_fetches.relied_on_copies,
+            batch=load_fetches.batch,
+        )
 
 
 async def fetching_off_the_load(*, load: Callable[[], Awaitable[_T]]) -> _T:
@@ -679,9 +812,14 @@ async def fetching_off_the_load(*, load: Callable[[], Awaitable[_T]]) -> _T:
     Args:
         load: Starts one attempt of the load.
 
+    On an event loop that takes no callbacks from other threads, such as a Temporal workflow's, the fetch pool's calls run
+    inline anyway, so the load runs once and fetches on its own, as it always did there.
+
     Returns:
         What the load's last attempt returned.
     """
+    if not loop_takes_callbacks_from_other_threads(loop=asyncio.get_running_loop()):
+        return await load()
     fetch_rounds = _FetchRounds()
     token = _FETCH_ROUNDS.set(fetch_rounds)
     try:

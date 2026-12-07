@@ -30,7 +30,13 @@ class TestFetchGit:
     def test_the_environment_reads_none_of_the_user_git_setup(self, mocker: MockerFixture):
         mocker.patch.dict(
             os.environ,
-            {"GIT_CONFIG_GLOBAL": "/home/runner/.gitconfig", "GIT_ASKPASS": "/usr/bin/helper", "SSH_ASKPASS": "/usr/bin/helper", "LANG": "C.UTF-8"},
+            {
+                "GIT_CONFIG_GLOBAL": "/home/runner/.gitconfig",
+                "GIT_ASKPASS": "/usr/bin/helper",
+                "SSH_ASKPASS": "/usr/bin/helper",
+                "XDG_CONFIG_HOME": "/home/runner/.config",
+                "LANG": "C.UTF-8",
+            },
         )
         os.environ.pop(METHOD_FETCH_TOKENS_ENV_VAR, None)
 
@@ -41,6 +47,7 @@ class TestFetchGit:
         assert environment["GIT_TERMINAL_PROMPT"] == "0"
         assert environment["GIT_ASKPASS"] == ""
         assert environment["HOME"] == os.devnull
+        assert environment["XDG_CONFIG_HOME"] == os.devnull
         assert "SSH_ASKPASS" not in environment
         assert environment["LANG"] == "C.UTF-8"
         assert environment["GIT_CONFIG_COUNT"] == "1"

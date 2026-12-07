@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
+import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -14,14 +16,25 @@ from pipelex.libraries.method_load_threads import METHOD_LOAD_THREADS, run_metho
 from pipelex.methods.exceptions import MethodDependencyFetchError, MethodFetchError, MethodInstallError, MethodStructuresRefusedError
 from pipelex.methods.fetch_on_miss import LoadFetches, addresses_to_fetch, defer_fetches, fetching_off_the_load, resolve_address_based_method
 from pipelex.methods.fetching import FetchedMethodPackage
-from pipelex.methods.method_ref import parse_method_ref
+from pipelex.methods.method_ref import MethodRef, parse_method_ref
+from pipelex.tools.misc.async_utils import WorkerThreads
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from pytest_mock import MockerFixture
 
-FULL_ADDRESS = "github.com/pipelex-tests/fom-methods/scoring"
+REPOSITORY_ADDRESS = "github.com/pipelex-tests/fom-methods"
+FULL_ADDRESS = f"{REPOSITORY_ADDRESS}/scoring"
+OTHER_ADDRESS = f"{REPOSITORY_ADDRESS}/ranking"
+
+OTHER_MANIFEST = """\
+[package]
+name = "ranking"
+address = "github.com/pipelex-tests/fom-methods"
+version = "0.1.0"
+description = "A second test package for the fetch bounds"
+"""
 
 MANIFEST = """\
 [package]
@@ -48,6 +61,21 @@ def _make_fetched(package_dir: Path) -> FetchedMethodPackage:
         clone_dir=package_dir.parent,
         package_dir=package_dir,
         manifest=parse_methods_toml(MANIFEST),
+    )
+
+
+def _make_other_fetched(base: Path) -> FetchedMethodPackage:
+    package_dir = base / "other-fetched-pkg"
+    package_dir.mkdir(parents=True)
+    (package_dir / MANIFEST_FILENAME).write_text(OTHER_MANIFEST, encoding="utf-8")
+    (package_dir / "ranking.mthds").write_text("# placeholder", encoding="utf-8")
+    return FetchedMethodPackage(
+        ref=parse_method_ref(OTHER_ADDRESS),
+        full_address=OTHER_ADDRESS,
+        commit_sha="d" * 40,
+        clone_dir=base,
+        package_dir=package_dir,
+        manifest=parse_methods_toml(OTHER_MANIFEST),
     )
 
 
@@ -280,3 +308,127 @@ class TestFetchesOffTheLoad:
         resolved = resolve_address_based_method(full_address=FULL_ADDRESS)
 
         assert (resolved.path / "scoring.mthds").is_file()
+
+    @pytest.mark.asyncio
+    async def test_a_fetch_that_started_in_time_answers_with_what_it_did(self, mocker: MockerFixture) -> None:
+        """A fetch that starts within the load's time runs to its end, past that time too, and the load gets its own error."""
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+        mocker.patch("pipelex.methods.fetch_on_miss.LOAD_FETCH_SECONDS", 0.1)
+
+        def slow_failing_fetch(**_kwargs: object) -> FetchedMethodPackage:
+            time.sleep(0.3)
+            msg = "The repository is not there."
+            raise MethodFetchError(msg)
+
+        mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", side_effect=slow_failing_fetch)
+
+        def load() -> Path:
+            return resolve_address_based_method(full_address=FULL_ADDRESS).path
+
+        with pytest.raises(MethodDependencyFetchError) as exc_info:
+            await fetching_off_the_load(load=lambda: run_method_load(load))
+
+        assert "The repository is not there." in str(exc_info.value)
+        assert "seconds of fetching" not in str(exc_info.value)
+
+    @pytest.mark.asyncio
+    async def test_a_fetch_still_waiting_for_its_turn_when_the_time_runs_out_is_withdrawn(self, mocker: MockerFixture) -> None:
+        """A fetch the pool has not started within the load's time never runs, and the load is told its time ran out."""
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+        mocker.patch("pipelex.methods.fetch_on_miss.LOAD_FETCH_SECONDS", 0.1)
+        one_thread_pool = WorkerThreads(name="pipelex-test-fetch-pool", max_workers=1)
+        mocker.patch("pipelex.methods.fetch_on_miss._FETCH_THREADS", one_thread_pool)
+        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package")
+        pool_released = threading.Event()
+        holding_the_pool = asyncio.ensure_future(one_thread_pool.run(pool_released.wait, 5))
+
+        def load() -> Path:
+            return resolve_address_based_method(full_address=FULL_ADDRESS).path
+
+        try:
+            with pytest.raises(MethodDependencyFetchError, match="seconds of fetching"):
+                await fetching_off_the_load(load=lambda: run_method_load(load))
+        finally:
+            pool_released.set()
+            await holding_the_pool
+
+        fetch_mock.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_package_at_the_root_of_its_repository_is_fetched_once(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """A package referenced by its repository's address alone is answered, when the load runs again, by the copy its fetch installed."""
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+        package_dir = _make_package_dir(tmp_path)
+        root_fetched = FetchedMethodPackage(
+            ref=parse_method_ref(REPOSITORY_ADDRESS),
+            full_address=REPOSITORY_ADDRESS,
+            commit_sha="c" * 40,
+            clone_dir=package_dir.parent,
+            package_dir=package_dir,
+            manifest=parse_methods_toml(MANIFEST),
+        )
+        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=root_fetched)
+        load_threads: list[str] = []
+
+        def load() -> Path:
+            load_threads.append(threading.current_thread().name)
+            return resolve_address_based_method(full_address=REPOSITORY_ADDRESS).path
+
+        resolved_path = await fetching_off_the_load(load=lambda: run_method_load(load))
+
+        assert (resolved_path / "scoring.mthds").is_file()
+        assert fetch_mock.call_count == 1
+        assert len(load_threads) == 2
+
+    @pytest.mark.asyncio
+    async def test_each_batch_of_a_load_keeps_its_own_count_of_fetches(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """Two batches of one load each fetch up to the count one load fetches, as each did on its own thread."""
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+        mocker.patch("pipelex.methods.fetch_on_miss.MAX_FETCHES_PER_LOAD", 1)
+        fetched_by_address = {
+            FULL_ADDRESS: _make_fetched(_make_package_dir(tmp_path)),
+            OTHER_ADDRESS: _make_other_fetched(tmp_path),
+        }
+
+        def fetch_by_address(*, ref: MethodRef, **_kwargs: object) -> FetchedMethodPackage:
+            return fetched_by_address[ref.address]
+
+        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", side_effect=fetch_by_address)
+
+        def load() -> list[Path]:
+            paths: list[Path] = []
+            for full_address in (FULL_ADDRESS, OTHER_ADDRESS):
+                load_fetches = LoadFetches(batch=frozenset([full_address]))
+                to_fetch = addresses_to_fetch(full_addresses=[full_address], load_fetches=load_fetches)
+                defer_fetches(full_addresses=to_fetch, extra_search_dirs=None, load_fetches=load_fetches)
+                paths.append(resolve_address_based_method(full_address=full_address, load_fetches=load_fetches).path)
+            return paths
+
+        resolved_paths = await fetching_off_the_load(load=lambda: run_method_load(load))
+
+        assert [(path / f"{path.name}.mthds").is_file() for path in resolved_paths] == [True, True]
+        assert fetch_mock.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_a_load_on_a_loop_that_takes_no_thread_callbacks_fetches_itself(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """On a loop such as a Temporal workflow's, the load runs once and fetches on its own thread, as it always did there."""
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+        mocker.patch("pipelex.methods.fetch_on_miss.loop_takes_callbacks_from_other_threads", return_value=False)
+        fetch_threads: list[str] = []
+
+        def fetch_noting_the_thread(**_kwargs: object) -> FetchedMethodPackage:
+            fetch_threads.append(threading.current_thread().name)
+            return _make_fetched(_make_package_dir(tmp_path))
+
+        mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", side_effect=fetch_noting_the_thread)
+        load_threads: list[str] = []
+
+        def load() -> Path:
+            load_threads.append(threading.current_thread().name)
+            defer_fetches(full_addresses=[FULL_ADDRESS], extra_search_dirs=None, load_fetches=LoadFetches())
+            return resolve_address_based_method(full_address=FULL_ADDRESS).path
+
+        await fetching_off_the_load(load=lambda: run_method_load(load))
+
+        assert len(load_threads) == 1
+        assert fetch_threads == load_threads
