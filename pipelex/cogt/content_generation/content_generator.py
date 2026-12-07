@@ -50,6 +50,8 @@ from pipelex.cogt.llm.llm_prompt_trace import LLMPromptTrace
 from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.cogt.llm.unrendered_llm_prompt import UnrenderedLLMPrompt
 from pipelex.config import get_config
+from pipelex.core.pipes.inputs.input_contract_check import InputContractCheck, InputContractVerdict, check_input_contracts_with_texts
+from pipelex.core.pipes.pattern_search_budgets import run_input_pattern_search_budget
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
@@ -275,6 +277,22 @@ class ContentGenerator(ContentGeneratorProtocol):
             read_scope=job_metadata.run_metadata.read_scope,
             storage_provider=self._generated_content_factory.storage_provider,
         )
+
+    @override
+    @update_job_metadata
+    async def check_input_contracts(
+        self,
+        *,
+        job_metadata: JobMetadata,
+        cogt_run_params: CogtRunParams,
+        input_contract_check: InputContractCheck,
+    ) -> InputContractVerdict:
+        texts: list[str] = []
+        if input_contract_check.uri_references:
+            texts = await self.load_stored_texts(
+                job_metadata=job_metadata, cogt_run_params=cogt_run_params, uri_references=input_contract_check.uri_references
+            )
+        return await check_input_contracts_with_texts(check=input_contract_check, texts=texts, run_budget=run_input_pattern_search_budget())
 
     @override
     @update_job_metadata

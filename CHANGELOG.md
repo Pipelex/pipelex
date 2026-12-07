@@ -13,6 +13,12 @@
 - **A verbose `pattern`'s count is read through a comment inside its braces**: in verbose mode, `(?x)`, a counted repetition whose braces hold a `#` comment line before or after its digits is now counted as the `regex` engine reads it, toward the 10,000 positions a pattern may write out and in the size its compiled form is charged in the kept-pattern cache, where the braces were read as literal characters. In any mode, an inline comment `(?#…)` is likewise no part of the pattern, so a count written after it repeats what comes before it, as the engine reads it, where the comment was read as an empty group that the count repeated.
 - **A dry run draws a mock text from a wide character class at once**: a mock drawn from a `pattern` now picks a character class's character by its place among the class's members, with the same random draw as before, and reads each class once per draw, where it listed every character of the class's ranges on each visit, so a wide class costs a draw no more than a narrow one.
 
+## [v0.128.0] - 2026-12-07
+
+### Fixed
+
+- **The entry pipe's input check runs in the content generator's `check_input_contracts` leaf, plugin API version 16 (Breaking)**: the input gate hands the values of every slot declaring contract facts or options to the new leaf, which reads their stored texts as `load_stored_texts` does, checks each value under the run's pattern-search budget, and answers the texts with the verdict (`InputContractCheck` and `InputContractVerdict` in `pipelex.core.pipes.inputs.input_contract_check`); the gate keeps the texts on its contents and raises the refusal the verdict names as `input.invalid`. A runtime running pipes as replayable workflow code dispatches the leaf where wall time is allowed and records its verdict, so the check's budget is no longer spent in workflow code. `PipeJob.check_entry_inputs_ahead()`, `PipeAbstract.check_entry_inputs_ahead()` and `PipeRunParams.are_entry_inputs_checked` are removed, and `PLUGIN_API_VERSION` moves to 16, so a plugin declaring `targets_api = 15` is refused at discovery with `PluginApiVersionMismatchError`.
+
 ## [v0.127.2] - 2026-12-07
 
 ### Fixed

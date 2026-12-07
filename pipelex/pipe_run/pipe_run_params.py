@@ -187,13 +187,6 @@ class PipeRunParams(BaseModel):
     # recorded history. Carried in the payload, the fan-out shape is a pure function of the run.
     batch_max_concurrency: int | None = Field(frozen=True)
 
-    # Whether the entry pipe's input contracts were already checked for this run, by the process that dispatched it,
-    # before the run started (`PipeJob.check_entry_inputs_ahead`). The entry pipe's input gate then does not check them
-    # again (`PipeAbstract.validate_before_run`). Off by default, so a run checks its inputs at its entry pipe unless
-    # runtime code checked them first; no factory argument and no request field sets it. Frozen and payload-borne, so a
-    # run carried to another process, and every replay of it there, decides the same way.
-    are_entry_inputs_checked: bool = Field(default=False, frozen=True)
-
     final_stuff_code: str | None = None
     output_multiplicity: VariableMultiplicity | None = None
     dynamic_output_concept_ref: str | None = None
