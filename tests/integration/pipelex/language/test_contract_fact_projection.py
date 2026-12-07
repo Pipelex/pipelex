@@ -17,12 +17,12 @@ from pipelex.base_exceptions import PipelexError
 from pipelex.cogt.content_generation import content_generator as content_generator_module
 from pipelex.cogt.content_generation import llm_generate as llm_generate_module
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
+from pipelex.cogt.content_generation.content_generator import ContentGenerator
 from pipelex.cogt.content_generation.object_revalidation import revalidate_object_list_generation
 from pipelex.cogt.llm.llm_generation import LLMObjectListGeneration
 from pipelex.cogt.llm.llm_prompt_trace import LLMPromptTrace
 from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.cogt.llm.unrendered_llm_prompt import UnrenderedLLMPrompt
-from pipelex.cogt.content_generation.content_generator import ContentGenerator
 from pipelex.core.concepts.choice_options import DubiousOptionReason
 from pipelex.core.memory.exceptions import InputShapingError
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
