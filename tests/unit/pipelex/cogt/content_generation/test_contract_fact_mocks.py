@@ -1,4 +1,5 @@
 import random
+import re
 import time
 from typing import Any
 
@@ -140,14 +141,17 @@ class TestContractFactMocks:
             "^[\\w\\s]{5}$",
             "^[^\\d]{4}$",
             "^[\\u00e0-\\u00ff\\U0001f600-\\U0001f64f]{4}$",
+            "^[qwerty\\d.-xyz_A-C]{6}$",
+            "^[^qwerty\\d.-xyz_A-C]{6}$",
+            "^(?:[a-f]{2}[^g-z]){3}$",
         ],
     )
     def test_a_class_is_drawn_from_as_the_generator_draws_from_it(self, pattern: str) -> None:
         """A class's character is drawn by its place among the class's members, with the same random call over the same
         members as polyfactory's own generator, so the same seed draws the same texts.
         """
-        drawn = [_ClassDrawingRegexFactory(random=random.Random(seed))(pattern) for seed in range(20)]  # pyright: ignore[reportPrivateUsage]
-        expected = [RegexFactory(random=random.Random(seed))(pattern) for seed in range(20)]
+        drawn = [_ClassDrawingRegexFactory(generator_random=random.Random(seed), limit=10)(pattern) for seed in range(20)]  # pyright: ignore[reportPrivateUsage]
+        expected = [RegexFactory(random=random.Random(seed), limit=10)(pattern) for seed in range(20)]
         assert drawn == expected
 
     def test_a_wide_class_repeated_is_drawn_from_quickly(self) -> None:
@@ -160,6 +164,20 @@ class TestContractFactMocks:
         text = mock_text(facts=facts)
         assert time.perf_counter() - started < 1.0
         assert constraint_break_message(value=text, facts=facts) is None
+
+    @pytest.mark.parametrize("negation", ["", "^"])
+    def test_a_class_written_with_many_characters_is_drawn_from_quickly(self, negation: str) -> None:
+        """A class written with thousands of characters, plain or negated, open-repeated, is drawn from at about the
+        generator's own pace, each draw reading the class once for all its visits.
+        """
+        written = "".join(chr(0x4E00 + index_character) for index_character in range(4000))
+        pattern = f"^[{negation}{written}]+$"
+        assert pattern_compile_error(pattern=pattern) is None
+        generator = _ClassDrawingRegexFactory(generator_random=random.Random(0), limit=10)  # pyright: ignore[reportPrivateUsage]
+        started = time.perf_counter()
+        texts = [generator(pattern) for _ in range(20)]
+        assert time.perf_counter() - started < 1.0
+        assert all(re.fullmatch(pattern, text) for text in texts)
 
     def test_every_mock_text_adds_its_length_to_the_dry_runs_text_budget(self) -> None:
         """Mock texts add their lengths to the tally of the budget scope they are built in."""

@@ -399,11 +399,14 @@ class PatternSearchBudget:
     Attributes:
         seconds: The time the searches may take together.
         holder: What shares the budget, as a refusal names it, such as "the values of one input".
+        is_renewed_per_answer: Whether each answer a model is asked for again gets the whole time anew
+            (`renew_answer_pattern_search_budgets`), as the budget of one generated output does.
     """
 
-    def __init__(self, *, seconds: float, holder: str) -> None:
+    def __init__(self, *, seconds: float, holder: str, is_renewed_per_answer: bool = False) -> None:
         self.seconds = seconds
         self.holder = holder
+        self.is_renewed_per_answer = is_renewed_per_answer
         self._spent = 0.0
         self._decided: dict[tuple[str, str], bool] = {}
         self._lock = threading.Lock()
@@ -417,8 +420,11 @@ class PatternSearchBudget:
     def for_output(cls) -> "PatternSearchBudget":
         """The budget the values of one generated output share, such as the objects a model writes for one step or the
         structure one construct composes, `PATTERN_INPUT_SEARCH_BUDGET_SECONDS` as for an input.
+
+        A model asked again for an answer its first one did not honour gives a new output, so each answer gets the whole
+        time anew (`renew_answer_pattern_search_budgets`).
         """
-        return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one output")
+        return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one output", is_renewed_per_answer=True)
 
     @property
     def remaining(self) -> float:
@@ -435,6 +441,11 @@ class PatternSearchBudget:
         """Count `seconds` of searching against the budget."""
         with self._lock:
             self._spent += seconds
+
+    def renew(self) -> None:
+        """Give the budget its whole time again, keeping the searches it decided."""
+        with self._lock:
+            self._spent = 0.0
 
     def decided(self, *, pattern: str, text: str) -> bool | None:
         """Whether a search of `text` for `pattern` this budget already decided matched, or `None` when it decided none."""
@@ -464,6 +475,15 @@ def charging_pattern_searches_to(*, budget: PatternSearchBudget) -> Generator[Pa
         yield budget
     finally:
         _scoped_pattern_search_budgets.reset(token)
+
+
+def renew_answer_pattern_search_budgets() -> None:
+    """Give their whole time again to the budgets of the blocks around that are renewed per answer, before a model's answer
+    is checked: an answer asked for again is a new output, whose values a first answer's searches must not leave unchecked.
+    """
+    for budget in _scoped_pattern_search_budgets.get():
+        if budget.is_renewed_per_answer:
+            budget.renew()
 
 
 def _budgets_in_effect(*, budget: PatternSearchBudget | None) -> tuple[PatternSearchBudget, ...]:

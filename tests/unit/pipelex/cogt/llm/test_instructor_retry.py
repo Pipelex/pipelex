@@ -9,6 +9,7 @@ re-run on top of the SDK client's own transport retry).
 from __future__ import annotations
 
 import json
+import math
 from typing import TYPE_CHECKING
 
 import httpx
@@ -18,6 +19,7 @@ from pydantic import BaseModel, ValidationError
 from tenacity import RetryError, retry_if_exception_type
 
 from pipelex.cogt.llm.instructor_retry import make_instructor_schema_retrying
+from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -39,6 +41,28 @@ def _make_validation_error() -> ValidationError:
 @pytest.mark.asyncio(loop_scope="class")
 class TestInstructorSchemaRetrying:
     """``make_instructor_schema_retrying`` retries validation failures and only those."""
+
+    async def test_each_answer_gets_the_whole_pattern_search_budget_of_its_output(self, mocker: MockerFixture) -> None:
+        """Each attempt is a new answer: the output's pattern-search budget is renewed before it, while a budget the
+        output shares with more than its answers, such as an input's, keeps what was spent.
+        """
+        validation_error = _make_validation_error()
+        input_budget = PatternSearchBudget.for_input()
+        output_budget = PatternSearchBudget.for_output()
+        seen_spent: list[bool] = []
+
+        def answer() -> str:
+            seen_spent.append(output_budget.is_spent)
+            output_budget.charge(seconds=output_budget.seconds)
+            input_budget.charge(seconds=input_budget.seconds / 4)
+            if len(seen_spent) < 3:
+                raise validation_error
+            return "valid"
+
+        with charging_pattern_searches_to(budget=input_budget), charging_pattern_searches_to(budget=output_budget):
+            assert await make_instructor_schema_retrying(max_attempts=3)(mocker.AsyncMock(side_effect=answer)) == "valid"
+        assert seen_spent == [False, False, False]
+        assert math.isclose(input_budget.remaining, input_budget.seconds / 4)
 
     async def test_validation_error_is_retried_up_to_stop(self, mocker: MockerFixture) -> None:
         validation_error = _make_validation_error()

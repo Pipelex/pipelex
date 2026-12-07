@@ -1,10 +1,13 @@
 import re
 import time
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
 import regex
+from pydantic import create_model
 
+from pipelex.core.concepts.contract_fact_projection import ContractFacts
+from pipelex.core.concepts.exceptions import ContractFactInvalidError
 from pipelex.language.contract_facts import (
     _CACHE_MISS,  # pyright: ignore[reportPrivateUsage]
     _COMPILE_VERDICTS,  # pyright: ignore[reportPrivateUsage]
@@ -174,6 +177,8 @@ class TestContractFacts:
             ("(?x)(ab){1#ten\n00}", 200),
             ("(?x)(ab){#a } inside a comment\n100}", 200),
             ("(?x)(ab){#no line end", 3),
+            ("(?x)a{ b 50}", 6),
+            ("(?x)" + ("a{" + " " * 20) * 170 + "}", 341),
         ],
     )
     def test_expanded_positions(self, pattern: str, positions: int) -> None:
@@ -232,14 +237,15 @@ class TestContractFacts:
         assert len(_COMPILED_PATTERNS) == 0  # pyright: ignore[reportPrivateUsage]
         assert len(regex_module_cache) == regex_cache_size
 
-    def test_a_verbose_pattern_of_many_literal_braces_is_judged_quickly(self) -> None:
-        """In verbose mode a `{` holding no count is a literal brace, read no further than its first character a count
-        cannot hold, so a long pattern of them is judged in one pass.
+    @pytest.mark.parametrize("pattern", ["^[a-z]{2001}$", "^" + "a" * 4097 + "$"], ids=["counted_positions", "source_length"])
+    def test_a_class_built_with_a_malformed_pattern_is_refused(self, pattern: str) -> None:
+        """A field whose pattern the language refuses as malformed refuses its class when it is built, as its method's
+        load would, rather than leaving the field unchecked.
         """
-        pattern = "(?x)" + ("a{" + " " * 20) * 170 + "}"
-        started = time.perf_counter()
-        assert pattern_compile_error(pattern=pattern) is None
-        assert time.perf_counter() - started < 1.0
+        with pytest.raises(ContractFactInvalidError) as exc_info:
+            create_model("Probe", code=(Annotated[str, ContractFacts({"pattern": pattern})], ...))
+        assert exc_info.value.fact == ContractFactKey.PATTERN
+        assert exc_info.value.reason == ContractFactReason.MALFORMED
 
     def test_a_verbose_count_holding_a_comment_is_estimated_at_its_count(self) -> None:
         """The size a kept compiled pattern is charged reads a verbose count holding a comment as the engine reads it."""

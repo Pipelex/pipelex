@@ -35,7 +35,7 @@ import random
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from string import printable
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 from polyfactory.value_generators.regex import RegexFactory
 from typing_extensions import override
@@ -93,39 +93,52 @@ _GENERATOR_TOKENS = re.compile(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|\(\?>|\{\d*,?\d*
 _ATOMIC_GROUP_OPENING = "(?>"
 
 
+class _CharacterClass(NamedTuple):
+    """A character class as `_ClassDrawingRegexFactory` draws from it, read once per class.
+
+    Attributes:
+        members: The class's members in their written order, a range as a range of code points and the characters of
+            consecutive other items as one list.
+        nb_characters: How many characters the members hold together.
+        negated_choices: For a negated class, the printable characters none of its members is, else `None`.
+    """
+
+    members: tuple[Sequence[Any], ...]
+    nb_characters: int
+    negated_choices: list[str] | None
+
+
 class _ClassDrawingRegexFactory(RegexFactory):
     r"""Polyfactory's pattern generator, drawing a character class's character by its place among the class's members
     rather than from a list of them all.
 
-    The generator lists every character of each range of a class on every visit, so a class as wide as
-    `[\x00-\U0010ffff]` costs a million steps each time it is drawn from. Here a range stays a range of code points: a
-    class costs one step for each member it is written with, and its character is drawn with the same random call, over
-    the same members in the same order, as the generator's own draw.
+    The generator lists every character of each range of a class on every visit, so a class costs as many steps as the
+    characters its ranges span each time it is drawn from. Here a range stays a range of code points, and each class is
+    read once per generator and kept, so a visit costs one step for each range it is written with, and its character is
+    drawn with the same random call, over the same characters in the same order, as the generator's own draw.
     """
+
+    def __init__(self, *, generator_random: random.Random, limit: int) -> None:
+        super().__init__(random=generator_random, limit=limit)
+        # Keyed by the identity of the parsed class, which the entry holds so the identity is never reused.
+        self._read_classes: dict[int, tuple[Any, _CharacterClass]] = {}
 
     @override
     def _handle_in(self, value: tuple[Any, ...]) -> Any:
-        members: list[Sequence[Any]] = []
-        is_negated = False
-        for index_item, item in enumerate(value):
-            opcode, argument = item
-            if str(opcode).lower() == "range":
-                members.append(range(argument[0], argument[1] + 1))
-            elif index_item == 0 and str(opcode).lower() == "negate":
-                is_negated = True
-            else:
-                members.append(self._handle_state(item))  # pyright: ignore[reportUnknownMemberType]
-        if is_negated:
+        kept = self._read_classes.get(id(value))
+        if kept is None:
+            kept = (value, self._read_class(value=value))
+            self._read_classes[id(value)] = kept
+        character_class = kept[1]
+        if character_class.negated_choices is not None:
             # As the generator does: a printable character none of the class's members is.
-            excluded = [character for character in printable if any(_holds(members=member, character=character) for member in members)]
-            return self._random.choice(list(set(printable).difference(excluded)))
-        nb_members = sum(len(member) for member in members)
-        if not nb_members:
+            return self._random.choice(character_class.negated_choices)
+        if not character_class.nb_characters:
             # As the generator's own draw from a class with no member: `_pattern_draw` reads it as no draw.
             msg = "Cannot choose from an empty sequence"
             raise IndexError(msg)
-        place = self._random.randrange(nb_members)
-        for member in members:
+        place = self._random.randrange(character_class.nb_characters)
+        for member in character_class.members:
             if place < len(member):
                 drawn = member[place]
                 return chr(drawn) if isinstance(member, range) else drawn
@@ -133,12 +146,31 @@ class _ClassDrawingRegexFactory(RegexFactory):
         msg = "A drawn place lies past the class's members"
         raise IndexError(msg)
 
-
-def _holds(*, members: Sequence[Any], character: str) -> bool:
-    """Whether a member of a character class, a range of code points or the characters of an item, holds `character`."""
-    if isinstance(members, range):
-        return ord(character) in members
-    return character in members
+    def _read_class(self, *, value: tuple[Any, ...]) -> _CharacterClass:
+        members: list[Sequence[Any]] = []
+        characters: list[str] = []
+        is_negated = False
+        for index_item, item in enumerate(value):
+            opcode, argument = item
+            opcode_name = str(opcode).lower()
+            if opcode_name == "range":
+                if characters:
+                    members.append(characters)
+                    characters = []
+                members.append(range(argument[0], argument[1] + 1))
+            elif index_item == 0 and opcode_name == "negate":
+                is_negated = True
+            else:
+                characters.extend(self._handle_state(item))  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
+        if characters:
+            members.append(characters)
+        negated_choices: list[str] | None = None
+        if is_negated:
+            # A list, as the generator's, so the difference keeps the order the generator's own draw reads.
+            excluded = [character for member in members if not isinstance(member, range) for character in member]
+            excluded.extend(character for character in printable for member in members if isinstance(member, range) and ord(character) in member)
+            negated_choices = list(set(printable).difference(excluded))
+        return _CharacterClass(members=tuple(members), nb_characters=sum(len(member) for member in members), negated_choices=negated_choices)
 
 
 def _honours(*, value: Any, facts: Mapping[str, Any]) -> bool:
@@ -372,7 +404,7 @@ def _text_candidates(*, facts: Mapping[str, Any]) -> Iterator[str]:
     if isinstance(pattern, str):
         for repeat_limit, nb_draws in _pattern_draw_plans(pattern=pattern, longest=longest):
             # A generator per site: it keeps a draw's groups while it draws, so one shared between threads would mix them.
-            generator = _ClassDrawingRegexFactory(random=_RANDOM, limit=repeat_limit)
+            generator = _ClassDrawingRegexFactory(generator_random=_RANDOM, limit=repeat_limit)
             for _ in range(nb_draws):
                 drawn = _pattern_draw(pattern=pattern, generator=generator)
                 if drawn is None:

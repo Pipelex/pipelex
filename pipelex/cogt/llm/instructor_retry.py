@@ -1,7 +1,9 @@
 import json
 
 from pydantic import ValidationError
-from tenacity import AsyncRetrying, retry_if_exception_type, stop_after_attempt
+from tenacity import AsyncRetrying, RetryCallState, retry_if_exception_type, stop_after_attempt
+
+from pipelex.language.contract_facts import renew_answer_pattern_search_budgets
 
 
 def make_instructor_schema_retrying(*, max_attempts: int) -> AsyncRetrying:
@@ -12,6 +14,9 @@ def make_instructor_schema_retrying(*, max_attempts: int) -> AsyncRetrying:
     or API error, whose retry belongs to the SDK client alone (Tier 1): such an error ends the loop
     at once, ``instructor`` raises an ``InstructorRetryException`` from it, and the worker unwraps
     it with ``extract_underlying_sdk_exception`` to classify the SDK exception.
+
+    Each attempt is a new answer, so before it the pattern-search budget of the output it gives is renewed: a first
+    answer whose searches spent it never leaves the next answer's values unchecked.
 
     A bare ``int`` would leave that scope to ``instructor``'s own default predicate. Building the
     loop here keeps it a decision of this codebase, pinned by a unit test that compares the retried
@@ -33,4 +38,11 @@ def make_instructor_schema_retrying(*, max_attempts: int) -> AsyncRetrying:
     return AsyncRetrying(
         retry=retry_if_exception_type((ValidationError, json.JSONDecodeError, AsyncValidationError, ResponseParsingError)),
         stop=stop_after_attempt(max_attempts),
+        before=_renew_answer_budgets,
     )
+
+
+def _renew_answer_budgets(  # kw-only: ignore (tenacity calls its before hook positionally)
+    retry_state: RetryCallState,  # ruff: ignore[unused-function-argument]
+) -> None:
+    renew_answer_pattern_search_budgets()

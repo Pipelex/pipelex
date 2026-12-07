@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import threading
@@ -14,7 +15,11 @@ from pydantic import BaseModel, ValidationError, create_model
 
 from pipelex.base_exceptions import PipelexError
 from pipelex.cogt.content_generation import content_generator as content_generator_module
+from pipelex.cogt.content_generation import llm_generate as llm_generate_module
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
+from pipelex.cogt.content_generation.object_revalidation import revalidate_object_list_generation
+from pipelex.cogt.llm.llm_generation import LLMObjectListGeneration
+from pipelex.cogt.llm.llm_prompt_trace import LLMPromptTrace
 from pipelex.cogt.llm.llm_setting import LLMSetting
 from pipelex.cogt.llm.unrendered_llm_prompt import UnrenderedLLMPrompt
 from pipelex.core.concepts.choice_options import DubiousOptionReason
@@ -175,6 +180,11 @@ output = "TicketBatch"
 [pipe.batch_tickets.construct]
 tickets = { from = "raws" }
 """
+
+
+def _charging_nothing(*, budget: contract_facts.PatternSearchBudget) -> contextlib.nullcontext[contract_facts.PatternSearchBudget]:
+    """A block that charges its searches to no budget, standing in for the one a generator opens around a generation."""
+    return contextlib.nullcontext(budget)
 
 
 def _slow_codes(*, count: int, prefix: str = "") -> list[str]:
@@ -561,6 +571,73 @@ class TestContractFactProjection:
                     ),
                     llm_setting_for_object_list=LLMSetting(model="test-model", temperature=0.5),
                 )
+            assert time.perf_counter() - started < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+        finally:
+            _teardown_validation_library(outer_library_id)
+
+    async def test_the_objects_of_one_list_a_model_writes_share_one_pattern_search_budget_where_they_are_generated(
+        self,
+        mocker: MockerFixture,
+        load_empty_library: Callable[[], str],
+        job_metadata: JobMetadata,
+        content_generator: ContentGeneratorProtocol,
+    ) -> None:
+        """The objects of one list a model writes, each with a field that matches only after a long backtrack, are refused
+        once the output's shared budget runs out where the model's answer is validated, as on a worker that generates
+        them for another runtime, with no budget opened around the generation.
+        """
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 0.1)
+        outer_library_id = load_empty_library()
+        try:
+            result = await validate_bundle(mthds_contents=[_STRUCTURED_BACKTRACKING_MTHDS])
+            pipe = next(pipe for pipe in result.pipes if pipe.code == "list_tickets")
+            ticket_concept = pipe.inputs.get_required_stuff_spec(variable_name="tickets").concept
+            ticket_class = get_class_registry().get_required_subclass(name=ticket_concept.structure_class_name, base_class=StuffContent)
+            rows = [{"code": code} for code in _slow_codes(count=60)]
+
+            def answer_validated_by_the_worker(*, llm_job: Any, schema: type[BaseModel]) -> BaseModel:  # ruff: ignore[unused-function-argument]
+                return schema.model_validate({"items": rows})
+
+            worker = mocker.Mock()
+            worker.gen_object = mocker.AsyncMock(side_effect=answer_validated_by_the_worker)
+            mocker.patch.object(llm_generate_module, "get_llm_worker", return_value=worker)
+            mocker.patch.object(content_generator_module, "charging_pattern_searches_to", side_effect=_charging_nothing)
+            started = time.perf_counter()
+            with pytest.raises(ValidationError, match="the values of one output share were spent"):
+                await content_generator.make_object_list(
+                    job_metadata=job_metadata,
+                    cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
+                    object_class=ticket_class,
+                    unrendered_prompt=UnrenderedLLMPrompt.make_from_texts(
+                        user_text="write the tickets", templating_style=resolve_templating_style(authored=None)
+                    ),
+                    llm_setting_for_object_list=LLMSetting(model="test-model", temperature=0.5),
+                )
+            assert time.perf_counter() - started < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+        finally:
+            _teardown_validation_library(outer_library_id)
+
+    async def test_the_objects_of_one_list_another_runtime_returns_share_one_pattern_search_budget(
+        self, load_empty_library: Callable[[], str], mocker: MockerFixture
+    ) -> None:
+        """The objects of one list generated elsewhere and returned as data, each with a field that matches only after a
+        long backtrack, are refused once the output's shared budget runs out while the caller validates them.
+        """
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 0.1)
+        outer_library_id = load_empty_library()
+        try:
+            result = await validate_bundle(mthds_contents=[_STRUCTURED_BACKTRACKING_MTHDS])
+            pipe = next(pipe for pipe in result.pipes if pipe.code == "list_tickets")
+            ticket_concept = pipe.inputs.get_required_stuff_spec(variable_name="tickets").concept
+            ticket_class = get_class_registry().get_required_subclass(name=ticket_concept.structure_class_name, base_class=StuffContent)
+            rebuilt_ticket_class = create_model(ticket_class.__name__, code=(str, ...))
+            generation = LLMObjectListGeneration[Any](
+                generated_objects=[rebuilt_ticket_class.model_validate({"code": code}) for code in _slow_codes(count=60)],
+                rendered_prompt=LLMPromptTrace(user_text="write the tickets"),
+            )
+            started = time.perf_counter()
+            with pytest.raises(ValidationError, match="the values of one output share were spent"):
+                revalidate_object_list_generation(generation=generation, object_class=ticket_class, is_mock_built=False, dump_mode="json")
             assert time.perf_counter() - started < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
         finally:
             _teardown_validation_library(outer_library_id)
