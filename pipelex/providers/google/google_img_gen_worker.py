@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Mapping
+from functools import partial
 from types import MappingProxyType
 from typing import Any
 
@@ -23,7 +24,10 @@ from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.providers.google.google_factory import GOOGLE_SDK_ERRORS, GoogleFactory
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.tools.log.error_fields import error_fields
+from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.misc.image_utils import read_image_dimensions
+from pipelex.tools.uri.prompt_media_budget import scoped_prompt_media_budget
+from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
 
 # What a reason Gemini gives for refusing an image says, in the words its error gives: the finish reasons that
 # `classify_image_finish_reason` reads as a refusal, and the prompt feedback's block reasons, which share their words
@@ -139,8 +143,10 @@ class GoogleImgGenWorker(ImgGenWorkerAbstract):
         # Build contents: the text prompt, plus input images for image-to-image editing
         contents: genai_types.ContentListUnion
         if input_images := img_gen_job.img_gen_prompt.input_images:
-            image_tasks = [GoogleFactory.prepare_image_part(prompt_image) for prompt_image in input_images]
-            image_parts = await asyncio.gather(*image_tasks)
+            image_factories = [partial(GoogleFactory.prepare_image_part, prompt_image) for prompt_image in input_images]
+            # The input images of this one request share one budget, opened afresh for each request of a list
+            with scoped_prompt_media_budget():
+                image_parts = await gather_bounded(image_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
             parts = [genai_types.Part.from_text(text=prompt_text), *image_parts]
             contents = genai_types.Content(parts=parts, role="user")
         else:

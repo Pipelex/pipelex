@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from pipelex.cogt.document import prompt_document_utils
 from pipelex.cogt.document.prompt_document import PromptDocument, PromptDocumentUri
 from pipelex.cogt.document.prompt_document_utils import prep_prompt_documents
 from pipelex.cogt.image.prompt_image import PromptImage, PromptImageUri
@@ -15,6 +16,8 @@ from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
 from tests.helpers.storage_uri_prompt_files import PDF_BYTES, PNG_BYTES, STORED_IMAGE, STORED_PDF, mock_storage_load
 
 if TYPE_CHECKING:
+    from unittest.mock import AsyncMock
+
     from pytest_mock import MockerFixture
 
 
@@ -64,3 +67,22 @@ class TestPromptMediaBudget:
             with pytest.raises(PromptMediaBudgetError, match="a document of 'brief'") as exc_info:
                 await prep_prompt_documents(prompt_documents=prompt_documents, is_http_url_enabled=False)
         assert exc_info.value.input_name == "brief"
+
+    async def test_a_stored_file_is_read_under_what_the_budget_has_left(self, mocker: MockerFixture) -> None:
+        """A stored file is read capped at what the call's budget has left, so one past it is refused by its size."""
+        mock_storage_load(mocker)
+        budget = len(PNG_BYTES) + len(PDF_BYTES) - 1
+        _use_budget(mocker, budget=budget)
+        prompt_images: list[PromptImage] = [PromptImageUri(uri=STORED_IMAGE)]
+        prompt_documents: list[PromptDocument] = [PromptDocumentUri(uri=STORED_PDF, input_name="brief")]
+
+        with scoped_prompt_media_budget():
+            await prep_prompt_images(prompt_images=prompt_images, is_http_url_enabled=False)
+            with pytest.raises(PromptMediaBudgetError, match="a document of 'brief'") as exc_info:
+                await prep_prompt_documents(prompt_documents=prompt_documents, is_http_url_enabled=False)
+
+        capped_read = cast("AsyncMock", prompt_document_utils.get_storage_provider().load_with_metadata_capped)
+        read_caps = [read_call.kwargs["max_bytes"] for read_call in capped_read.await_args_list]
+        assert read_caps == [budget, budget - len(PNG_BYTES)]
+        assert exc_info.value.limit == budget
+        assert exc_info.value.size == len(PNG_BYTES) + len(PDF_BYTES)

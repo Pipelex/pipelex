@@ -142,9 +142,9 @@ class ImgGenWorkerAbstract(InferenceWorkerAbstract):
             # Execute job, under the call's generation span, which the summary event names as it ends
             with self._inference_span_scope(img_gen_job=img_gen_job, call_summary=call_summary):
                 try:
-                    # The input images the call loads share one budget
-                    with scoped_prompt_media_budget():
-                        result = await self._gen_image_list(img_gen_job=img_gen_job, nb_images=nb_images)
+                    # No budget scope here: a backend that sends one request per image reloads the input images
+                    # for each, so each request's loads open their own budget
+                    result = await self._gen_image_list(img_gen_job=img_gen_job, nb_images=nb_images)
                 except CogtError as exc:
                     exc.fill_model_and_provider(model_handle=self.inference_model.name, backend_name=self.inference_model.backend_name)
                     raise

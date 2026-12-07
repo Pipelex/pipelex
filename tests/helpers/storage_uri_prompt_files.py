@@ -15,7 +15,7 @@ from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.llm.llm_job_components import LLMJobConfig, LLMJobParams
 from pipelex.cogt.llm.llm_prompt import LLMPrompt
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
-from pipelex.tools.storage.storage_provider_abstract import StoredData
+from pipelex.tools.storage.storage_provider_abstract import CappedStoredData, StoredData
 
 if TYPE_CHECKING:
     from unittest.mock import AsyncMock
@@ -32,8 +32,8 @@ PDF_BYTES = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<>>\nendobj\n"
 def mock_storage_load(mocker: MockerFixture) -> AsyncMock:
     """Serve every storage read of prompt preparation from a mock, for images and documents alike, and return its `load`.
 
-    A read through `load_with_metadata`, as the shared URI loader reads, is served by the same `load`, so the mock
-    returned counts every read whichever of the two a reader calls.
+    A read through `load_with_metadata` or `load_with_metadata_capped`, as the shared URI loader reads, is served by
+    the same `load`, so the mock returned counts every read whichever a reader calls.
     """
 
     def _load(*, uri: str) -> bytes:
@@ -46,6 +46,12 @@ def mock_storage_load(mocker: MockerFixture) -> AsyncMock:
         return StoredData(data=await storage.load(uri=uri), mime_type=None)
 
     storage.load_with_metadata = mocker.AsyncMock(side_effect=_load_with_metadata)
+
+    async def _load_with_metadata_capped(*, uri: str, max_bytes: int) -> CappedStoredData:
+        stored = await _load_with_metadata(uri=uri)
+        return CappedStoredData(stored=stored if len(stored.data) <= max_bytes else None, size=len(stored.data))
+
+    storage.load_with_metadata_capped = mocker.AsyncMock(side_effect=_load_with_metadata_capped)
     mocker.patch("pipelex.cogt.image.prompt_image_utils.get_storage_provider", return_value=storage)
     mocker.patch("pipelex.cogt.document.prompt_document_utils.get_storage_provider", return_value=storage)
     return cast("AsyncMock", storage.load)

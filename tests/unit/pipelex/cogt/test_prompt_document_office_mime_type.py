@@ -18,6 +18,7 @@ from pipelex.cogt.document import prompt_document_utils
 from pipelex.cogt.document.prompt_document import PromptDocumentBase64, PromptDocumentBinary, PromptDocumentUri
 from pipelex.cogt.document.prompt_document_utils import prepare_prompt_document, prepare_prompt_document_as_base64
 from pipelex.tools.misc.filetype_utils import detect_file_type_from_bytes
+from pipelex.tools.storage.storage_provider_abstract import CappedStoredData, StoredData
 from pipelex.tools.uri.prepared_file import PreparedFile, PreparedFileBase64
 from tests.cases.documents import DocumentTestCases
 
@@ -103,8 +104,11 @@ class TestPromptDocumentOfficeMimeType:
     )
     @pytest.mark.asyncio(loop_scope="class")
     async def test_a_storage_key_named_docx_is_prepared_as_docx(self, mocker: MockerFixture, storage_uri: str):
+        docx_bytes = _late_entry_docx_bytes()
         storage = mocker.MagicMock()
-        storage.load = mocker.AsyncMock(return_value=_late_entry_docx_bytes())
+        storage.load_with_metadata_capped = mocker.AsyncMock(
+            return_value=CappedStoredData(stored=StoredData(data=docx_bytes, mime_type=None), size=len(docx_bytes))
+        )
         mocker.patch.object(prompt_document_utils, "get_storage_provider", return_value=storage)
         document = PromptDocumentUri(uri=storage_uri)
         for prepared in (

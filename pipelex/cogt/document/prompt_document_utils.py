@@ -19,8 +19,6 @@ from pipelex.cogt.document.prompt_document import (
 from pipelex.config import prompt_media_max_bytes
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.tools.misc.async_utils import gather_bounded
-from pipelex.tools.misc.file_fetch_utils import fetch_file_from_url_httpx, fetching_for_input
-from pipelex.tools.misc.file_utils import load_binary_async
 from pipelex.tools.misc.filetype_utils import (
     FILE_HEAD_NB_BYTES,
     FileType,
@@ -30,7 +28,8 @@ from pipelex.tools.misc.filetype_utils import (
     mime_type_to_extension,
 )
 from pipelex.tools.uri.prepared_file import PreparedFile, PreparedFileBase64, PreparedFileHttpUrl, PreparedFileStorageUri
-from pipelex.tools.uri.prompt_media_budget import charge_prompt_file, scoped_prompt_media_budget
+from pipelex.tools.uri.prompt_media_budget import scoped_prompt_media_budget
+from pipelex.tools.uri.prompt_media_load import load_counted_prompt_file
 from pipelex.tools.uri.resolved_uri import (
     ResolvedBase64DataUrl,
     ResolvedHttpUrl,
@@ -81,15 +80,21 @@ def _storage_file_name(*, storage_uri: str) -> str | None:
     return PurePosixPath(storage_uri).name or None
 
 
-def _charge_loaded_document(*, raw_bytes: bytes, prompt_document: PromptDocumentUri) -> None:
-    """Count a document loaded to send it inline against the inference call's `max_prompt_media_bytes`.
+async def _load_counted_document(*, prompt_document: PromptDocumentUri) -> bytes:
+    """Load a document held as a URI to send it inline, counted against the inference call's `max_prompt_media_bytes`.
 
     Raises:
         PromptMediaBudgetError: The call's images and documents, this one included, pass the budget.
     """
     input_name = prompt_document.input_name
-    position = f"a document of '{input_name}'" if input_name else "a document"
-    charge_prompt_file(nb_bytes=len(raw_bytes), budget=prompt_media_max_bytes(), position=position, input_name=input_name)
+    storage_provider = get_storage_provider() if isinstance(prompt_document.resolved, ResolvedPipelexStorage) else None
+    return await load_counted_prompt_file(
+        uri=prompt_document.uri,
+        storage_provider=storage_provider,
+        budget=prompt_media_max_bytes(),
+        position=f"a document of '{input_name}'" if input_name else "a document",
+        input_name=input_name,
+    )
 
 
 async def prepare_prompt_document(
@@ -130,9 +135,7 @@ async def prepare_prompt_document(
                     if is_http_url_enabled:
                         prepared = PreparedFileHttpUrl(url=resolved_uri.url)
                     else:
-                        with fetching_for_input(input_name=prompt_document.input_name):
-                            raw_bytes = await fetch_file_from_url_httpx(url=resolved_uri.url)
-                        _charge_loaded_document(raw_bytes=raw_bytes, prompt_document=prompt_document)
+                        raw_bytes = await _load_counted_document(prompt_document=prompt_document)
                         prepared = PreparedFileBase64(
                             base64_data=base64.b64encode(raw_bytes).decode("ascii"),
                             file_type=_loaded_file_type(
@@ -141,8 +144,7 @@ async def prepare_prompt_document(
                         )
 
                 case ResolvedLocalPath() as resolved_uri:
-                    raw_bytes = await load_binary_async(Path(resolved_uri.path))
-                    _charge_loaded_document(raw_bytes=raw_bytes, prompt_document=prompt_document)
+                    raw_bytes = await _load_counted_document(prompt_document=prompt_document)
                     prepared = PreparedFileBase64(
                         base64_data=base64.b64encode(raw_bytes).decode("ascii"),
                         file_type=_loaded_file_type(
@@ -154,9 +156,7 @@ async def prepare_prompt_document(
                     if is_storage_uri_enabled:
                         prepared = PreparedFileStorageUri(storage_uri=resolved_uri.storage_uri)
                     else:
-                        storage = get_storage_provider()
-                        raw_bytes = await storage.load(uri=resolved_uri.storage_uri)
-                        _charge_loaded_document(raw_bytes=raw_bytes, prompt_document=prompt_document)
+                        raw_bytes = await _load_counted_document(prompt_document=prompt_document)
                         prepared = PreparedFileBase64(
                             base64_data=base64.b64encode(raw_bytes).decode("ascii"),
                             file_type=_loaded_file_type(
@@ -236,9 +236,7 @@ async def prepare_prompt_document_as_base64(prompt_document: PromptDocument) -> 
         case PromptDocumentUri():
             match prompt_document.resolved:
                 case ResolvedHttpUrl() as resolved_uri:
-                    with fetching_for_input(input_name=prompt_document.input_name):
-                        raw_bytes = await fetch_file_from_url_httpx(url=resolved_uri.url)
-                    _charge_loaded_document(raw_bytes=raw_bytes, prompt_document=prompt_document)
+                    raw_bytes = await _load_counted_document(prompt_document=prompt_document)
                     return PreparedFileBase64(
                         base64_data=base64.b64encode(raw_bytes).decode("ascii"),
                         file_type=_loaded_file_type(
@@ -247,8 +245,7 @@ async def prepare_prompt_document_as_base64(prompt_document: PromptDocument) -> 
                     )
 
                 case ResolvedLocalPath() as resolved_uri:
-                    raw_bytes = await load_binary_async(Path(resolved_uri.path))
-                    _charge_loaded_document(raw_bytes=raw_bytes, prompt_document=prompt_document)
+                    raw_bytes = await _load_counted_document(prompt_document=prompt_document)
                     return PreparedFileBase64(
                         base64_data=base64.b64encode(raw_bytes).decode("ascii"),
                         file_type=_loaded_file_type(
@@ -257,9 +254,7 @@ async def prepare_prompt_document_as_base64(prompt_document: PromptDocument) -> 
                     )
 
                 case ResolvedPipelexStorage() as resolved_uri:
-                    storage = get_storage_provider()
-                    raw_bytes = await storage.load(uri=resolved_uri.storage_uri)
-                    _charge_loaded_document(raw_bytes=raw_bytes, prompt_document=prompt_document)
+                    raw_bytes = await _load_counted_document(prompt_document=prompt_document)
                     return PreparedFileBase64(
                         base64_data=base64.b64encode(raw_bytes).decode("ascii"),
                         file_type=_loaded_file_type(

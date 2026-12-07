@@ -19,7 +19,8 @@ from pipelex.runtime_hub import get_storage_provider
 from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.misc.filetype_utils import detect_file_type_from_base64, detect_file_type_from_bytes
 from pipelex.tools.uri.prepared_file import PreparedFile, PreparedFileBase64, PreparedFileHttpUrl, PreparedFileStorageUri
-from pipelex.tools.uri.prompt_media_budget import charge_prompt_file, scoped_prompt_media_budget
+from pipelex.tools.uri.prompt_media_budget import scoped_prompt_media_budget
+from pipelex.tools.uri.prompt_media_load import load_counted_prompt_file
 from pipelex.tools.uri.resolved_uri import (
     ResolvedBase64DataUrl,
     ResolvedHttpUrl,
@@ -156,11 +157,15 @@ async def _load_counted_image_bytes(*, prompt_image: PromptImageUri) -> bytes:
     Raises:
         PromptMediaBudgetError: The call's images and documents, this one included, pass the budget.
     """
-    raw_bytes = await load_prompt_image_bytes(prompt_image=prompt_image)
     input_name = prompt_image.input_name
-    position = f"an image of '{input_name}'" if input_name else "an image"
-    charge_prompt_file(nb_bytes=len(raw_bytes), budget=prompt_media_max_bytes(), position=position, input_name=input_name)
-    return raw_bytes
+    storage_provider = get_storage_provider() if isinstance(prompt_image.resolved, ResolvedPipelexStorage) else None
+    return await load_counted_prompt_file(
+        uri=prompt_image.uri,
+        storage_provider=storage_provider,
+        budget=prompt_media_max_bytes(),
+        position=f"an image of '{input_name}'" if input_name else "an image",
+        input_name=input_name,
+    )
 
 
 def _base64_of(*, raw_bytes: bytes) -> PreparedFileBase64:
