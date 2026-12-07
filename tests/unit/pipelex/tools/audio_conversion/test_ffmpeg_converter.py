@@ -117,6 +117,29 @@ class TestFfmpegConverter:
         assert not isinstance(raised.value, AudioUnreadableByConverterError)
 
     @pytest.mark.skipif(sys.platform == "win32", reason="The fake FFmpeg is a POSIX shell script")
+    @pytest.mark.parametrize("failing_call", ["tempfile.mkdtemp", "pathlib.Path.write_bytes"], ids=["work-dir", "source-write"])
+    @pytest.mark.parametrize("operation", ["convert", "measure"])
+    async def test_a_full_temporary_filesystem_blames_no_recording(
+        self, mocker: MockerFixture, tmp_path: Path, failing_call: str, operation: str
+    ) -> None:
+        """The machine failing to write FFmpeg's files is the converter's fault, typed, never a raw `OSError`."""
+        binary = _fake_ffmpeg(tmp_path=tmp_path, script='printf "out_time_us=1000000\\nprogress=end\\n"; exit 0')
+        converter = FfmpegConverter(binary_path=binary, timeout_seconds=5, max_source_bytes=1_000, max_output_bytes=100_000_000)
+        await converter.get_converter_version()
+        mocker.patch(failing_call, side_effect=OSError(28, "No space left on device"))
+
+        work = (
+            converter.convert_audio(data=b"a valid recording", source_format="m4a", target=OGG_TARGET)
+            if operation == "convert"
+            else converter.measure_audio(data=b"a valid recording", source_format="wav")
+        )
+
+        with pytest.raises(AudioConverterAnswerError) as raised:
+            await work
+
+        assert isinstance(raised.value.__cause__, OSError)
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="The fake FFmpeg is a POSIX shell script")
     async def test_a_recording_holding_no_sound_is_refused_as_unreadable(self, tmp_path: Path) -> None:
         """FFmpeg decodes a WAV that is only its header without error, and reaches no time: the recording holds no sound."""
         binary = _fake_ffmpeg(tmp_path=tmp_path, script='printf "out_time_us=N/A\\nprogress=end\\n"; exit 0')

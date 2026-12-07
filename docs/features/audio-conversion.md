@@ -92,7 +92,7 @@ Each conversion or measurement also logs `A step converts or measures a recordin
 
 ## Errors
 
-A conversion adds no error code: each outcome takes the code the error model already has for it. Every failure of a recording names the input it came from, and the step retries none of them; what is worth retrying, the backend retries before it fails. Speech a model wrote is no input, so a failure to convert it names none.
+A conversion adds no error code: each outcome takes the code the error model already has for it. Every failure of a recording names the input it came from, and the step retries none of them; what is worth retrying, the backend retries before it fails. Speech a model wrote is no input, so a failure to convert it names none. The table lists what fails a step; a measurement of speech fails none, so speech the measurement cannot take, or whose measurement fails for any of these reasons, is delivered without a length instead (see [The length of a recording](#the-length-of-a-recording)).
 
 | What happened | Code |
 |---|---|
@@ -102,9 +102,9 @@ A conversion adds no error code: each outcome takes the code the error model alr
 | The conversion ran out of time: FFmpeg was killed at its timeout, or the converter service gave up | `input.too_large`, with neither `limit`, `size` nor `unit`, since the seconds spent converting are no length of the recording |
 | The recording, converted or measured, is longer than the transcription model takes | `input.too_large`, with `limit` and `size` in the `unit` `seconds` |
 | The converter is busy or unreachable after the backend's own retries | `runtime.unavailable`, naming the dependency `audio_converter`; an orchestrator retries the step as it retries that code |
-| The converter could not read the speech a model wrote | `provider.response_invalid`, naming the speech model's provider, its `defect` being `malformed` |
-| The speech a model wrote is larger than `max_source_bytes`, or its conversion ran out of time or passed `max_output_bytes` | `runtime.unexpected` |
-| The converter answered something that is not the file it was asked for, such as a conversion into another target, the `ffmpeg` backend could not write its output because the disk is full, or the key a run keeps a conversion under holds another target's object or one the converter cannot decode | `runtime.unexpected` |
+| The converter could not read the speech a model wrote, to convert it | `provider.response_invalid`, naming the speech model's provider, its `defect` being `malformed` |
+| The speech a model wrote, to be converted, is larger than `max_source_bytes`, or its conversion ran out of time or passed `max_output_bytes` | `runtime.unexpected` |
+| The converter answered something that is not the file it was asked for, such as a conversion into another target, the `ffmpeg` backend could not write its output or its temporary files because the disk is full or unwritable, or the key a run keeps a conversion under holds another target's object or one the converter cannot decode | `runtime.unexpected` |
 | A step needs a conversion in a process that has no converter, or on a host whose content generator does not convert | `runtime.misconfigured`, naming the component `runtime.audio_conversion` |
 | The configured backend cannot be used at startup | `runtime.misconfigured`, at startup |
 | The `ffmpeg` build lacks the encoder a conversion needs, such as `libopus` | `runtime.misconfigured`, naming the component `runtime.audio_conversion` |
