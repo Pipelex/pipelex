@@ -29,6 +29,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     ELEMENT_UNITS,
     ESCAPE_FACTOR,
     STEP_UNITS,
+    charge_data_conversion,
     compare_weight,
     data_text_bound,
     escaped_length,
@@ -297,10 +298,13 @@ def _value_text(*, value: Any, limit: int) -> str | None:
     if isinstance(value, str):
         return value
     # An object of the run's data is estimated without converting it, so that one rendering to far more text than
-    # `limit` is refused before it is converted.
-    estimate = data_text_bound(value, limit=limit) if is_data_object(value=value) else text_size(value, limit=limit)
+    # `limit` is refused before it is converted, and the conversion is charged before it runs.
+    if not is_data_object(value=value):
+        return None if text_size(value, limit=limit) > limit else str(value)
+    estimate = data_text_bound(value, limit=limit)
     if estimate > limit:
         return None
+    charge_data_conversion(units=estimate)
     return str(value)
 
 
@@ -949,22 +953,23 @@ def _deduplicating_work(*, inputs: CostInputs) -> int:
     )
 
 
-def _rendered_text(*, inputs: CostInputs) -> int:
-    """The text a filter renders its value to in a format of its own: an object of the run's data estimated without
-    converting it (`data_text_bound`), since the filter converts it anyway; any other value as `str` would print it.
-    """
-    if is_data_object(value=inputs.value):
-        return data_text_bound(inputs.value, limit=inputs.limit)
-    return text_size(inputs.value, limit=inputs.limit)
-
-
-def _formatted_text(*, inputs: CostInputs) -> int:
-    """What the `format` filter renders: an object of the run's data, estimated before it is converted; any other
-    value it returns as it is, or as the text of an enum member, so its result is charged once it is printed.
+def _data_conversion(*, inputs: CostInputs) -> int:
+    """What a filter that renders its value in a format of its own spends converting an object of the run's data,
+    estimated without converting it (`data_text_bound`) and charged before the filter runs: its text and the time
+    the conversion takes. Any other value is charged by its text (`_rendered_text`).
     """
     if is_data_object(value=inputs.value):
         return data_text_bound(inputs.value, limit=inputs.limit)
     return 0
+
+
+def _rendered_text(*, inputs: CostInputs) -> int:
+    """The text a filter renders its value to in a format of its own, as `str` would print it; an object of the run's
+    data is charged before the filter runs instead (`_data_conversion`).
+    """
+    if is_data_object(value=inputs.value):
+        return 0
+    return text_size(inputs.value, limit=inputs.limit)
 
 
 def _rendered_with_images(*, inputs: CostInputs) -> int:
@@ -1044,14 +1049,16 @@ FILTER_COSTS: Final[dict[Callable[..., Any], OperationCost]] = {
     _FILTERS["wordwrap"]: OperationCost(estimate=_wrapped, work=_wrapping_work),
     _FILTERS["xmlattr"]: OperationCost(estimate=_escaped_text),
     # Each renders its value in a format of its own, a run's data object estimated before it is converted.
-    text_format: OperationCost(estimate=_formatted_text),
-    tag: OperationCost(estimate=_rendered_text),
+    # The `format` filter returns any other value as it is, or as the text of an enum member, so its result is charged
+    # once it is printed.
+    text_format: OperationCost(work=_data_conversion),
+    tag: OperationCost(estimate=_rendered_text, work=_data_conversion),
     # Each conversion charges itself, by its source and its output (`markdown_parser.py` for HTML,
     # `markdown_formatting.py` for a document engine), once the value is converted to the text it reads.
     markdown_to_html: _CONVERTS_TO_TEXT,
     markdown_to_formatted: _CONVERTS_TO_TEXT,
     escape_script_tag: OperationCost(estimate=_script_tag_escaped),
-    with_images: OperationCost(estimate=_rendered_with_images),
+    with_images: OperationCost(estimate=_rendered_with_images, work=_data_conversion),
 }
 
 # The filters whose result is template arithmetic, capped like an operator's.

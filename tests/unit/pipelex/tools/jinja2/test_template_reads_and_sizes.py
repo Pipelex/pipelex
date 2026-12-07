@@ -3,7 +3,8 @@
 - Every attribute or item a template reads is charged, and every turn of a loop is charged for the nodes of its body,
   so a long loop body costs in proportion to its length.
 - A value of the run's data is sized before it is converted to text, so one that renders to far more text than what
-  is left is refused before any conversion starts.
+  is left, or takes longer to convert than what is left allows, is refused before any conversion starts, and every
+  conversion is charged for its time as well as its text.
 - A refusal says which kind of operation passed the budget and the bound it passed.
 - A template holding more nodes than the deployment compiles is refused when it is parsed.
 - The read paths kept per template stay within a byte budget.
@@ -27,6 +28,8 @@ from pipelex.tools.jinja2.jinja2_environment import make_jinja2_env_without_load
 from pipelex.tools.jinja2.jinja2_models import Jinja2ContextKey
 from pipelex.tools.jinja2.jinja2_parsing import check_jinja2_parsing, parse_jinja2_template
 from pipelex.tools.jinja2.jinja2_render_budget import (
+    DATA_FIELD_UNITS,
+    DATA_OBJECT_UNITS,
     DEFAULT_RENDER_BUDGET_UNITS,
     NODE_UNITS,
     RenderBudget,
@@ -147,10 +150,56 @@ class TestTemplateReadsAndSizes:
         # Each level doubles the text while adding one object: the estimate doubles too.
         assert data_text_bound(_shared_parts(levels=11), limit=10**12) > 1.9 * data_text_bound(_shared_parts(levels=10), limit=10**12)
 
-    def test_the_estimate_is_of_the_order_of_the_text(self) -> None:
-        value = _shared_parts(levels=6)
+    def test_the_estimate_counts_the_text_and_every_object_converted(self) -> None:
+        levels = 6
+        value = _shared_parts(levels=levels)
         text_length = len(str(value))
-        assert text_length <= data_text_bound(value, limit=10**12) < 50 * text_length
+        # Every reference to a part converts it: the pairs and the leaves of a full binary tree.
+        objects_converted = 2 ** (levels + 1) - 1
+        bound = data_text_bound(value, limit=10**12)
+        assert bound >= text_length + DATA_OBJECT_UNITS * objects_converted
+        assert bound < 2 * (text_length + (DATA_OBJECT_UNITS + 2 * DATA_FIELD_UNITS) * objects_converted)
+
+    @pytest.mark.parametrize("template_source", ["{{ v }}", "{{ v | format }}", "{{ v | tag }}", "{{ v | upper }}", "{{ [v] | join }}"])
+    def test_a_value_slower_to_convert_than_the_budget_allows_is_refused_before_it_is_converted(
+        self, template_source: str, mocker: MockerFixture
+    ) -> None:
+        # Its text is a few megabytes, well within the default budget, but converting it takes over a second.
+        value = _shared_parts(levels=16)
+        conversions = [
+            mocker.patch.object(StructuredContent, "rendered_plain", side_effect=AssertionError("converted")),
+            mocker.patch.object(StructuredContent, "rendered_markdown", side_effect=AssertionError("converted")),
+        ]
+        template = make_jinja2_env_without_loader(template_category=TemplateCategory.LLM_PROMPT, enable_async=True).from_string(template_source)
+        context: dict[str, Any] = {
+            "v": value,
+            Jinja2ContextKey.TEXT_FORMAT: TextFormat.MARKDOWN,
+            Jinja2ContextKey.TAG_STYLE: TagStyle.XML,
+            RENDER_BUDGET_KEY: RenderBudget(total=DEFAULT_RENDER_BUDGET_UNITS),
+        }
+        with pytest.raises(RenderBudgetExceededError):
+            asyncio.run(template.render_async(**context))
+        for conversion in conversions:
+            conversion.assert_not_called()
+
+    @pytest.mark.parametrize("printed", ["{{ v }}", "{{ v | format }}", "{{ v | tag }}", "{{ v | upper }}", "{{ [v] | join }}"])
+    def test_every_conversion_of_a_value_is_charged(self, printed: str) -> None:
+        # One conversion fits the budget, but a hundred of them take far longer than a render may.
+        value = _shared_parts(levels=10)
+        template_source = "{% for i in range(100) %}" + printed + "{% endfor %}"
+        template = make_jinja2_env_without_loader(template_category=TemplateCategory.LLM_PROMPT, enable_async=True).from_string(template_source)
+        context: dict[str, Any] = {
+            "v": value,
+            Jinja2ContextKey.TEXT_FORMAT: TextFormat.MARKDOWN,
+            Jinja2ContextKey.TAG_STYLE: TagStyle.XML,
+            RENDER_BUDGET_KEY: RenderBudget(total=DEFAULT_RENDER_BUDGET_UNITS),
+        }
+        with pytest.raises(RenderBudgetExceededError):
+            asyncio.run(template.render_async(**context))
+
+    def test_printing_a_value_is_charged_its_conversion(self) -> None:
+        value = _shared_parts(levels=4)
+        assert _spent("{{ v }}", v=value) >= data_text_bound(value, limit=10**12) + len(str(value))
 
     def test_format_passes_a_list_through_without_sizing_its_text(self) -> None:
         template = make_jinja2_env_without_loader(template_category=TemplateCategory.LLM_PROMPT, enable_async=True).from_string(

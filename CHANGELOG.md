@@ -5,6 +5,7 @@
 ### Fixed
 
 - **A method's form descriptors, and a PipeDocGen input's shape, hold at most `max_shape_description_nodes` nodes**: the input and output form descriptors a validation returns, which write a concept out again under every field holding it, and the shape of a PipeDocGen step's input that its template is checked against, now count their nodes, and past the new `[interpreter.method_limits] max_shape_description_nodes` (100,000 by default) every further concept or class they reach is described as `unknown`, an input shape's `any`, where a concept whose fields each hold several fields of the next one was written out in full at every level. Nothing is refused, and a description within the budget is unchanged. `InputFormDeriver`, `shape_of_class` and `shape_of_input` take the budget as a required `node_budget`.
+- **A template's render budget charges converting a value of the run's data for the time it takes**: printing, formatting or tagging a structured value, or reading its text through a filter, now charges the render 2,048 units for every object converted and 128 for each of its fields, wherever the value holds it, on top of its text, and charges it at every conversion, where only the characters written were charged, so a template that converts a deeply nested value many times stops at its budget. The text a template renders within its budget is unchanged.
 
 ## [v0.127.1] - 2026-12-06
 

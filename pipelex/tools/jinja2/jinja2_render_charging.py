@@ -573,9 +573,10 @@ def make_charged_finalize(*, inner: Callable[..., Any] | None) -> Callable[..., 
         budget = render_budget_of(context)
         autoescape = context.eval_ctx.autoescape
         # An object of the run's data is estimated without converting it (`data_text_bound`), since its exact size
-        # would take the conversion printing it makes anyway, and charged once converted.
+        # would take the conversion printing it makes anyway. The estimate counts the conversion's time as well as its
+        # text, so it is charged before the conversion runs, and the text charged once converted.
         if is_data_object(value=value):
-            budget.afford(units=STEP_UNITS + data_text_bound(value, limit=budget.remaining), operation=_PRINTING, kind=BudgetKind.OUTPUT)
+            budget.charge(units=STEP_UNITS + data_text_bound(value, limit=budget.remaining), operation=_PRINTING, kind=BudgetKind.OUTPUT)
         elif autoescape:
             budget.afford(units=STEP_UNITS + escaped_text_size(value, limit=budget.remaining), operation=_PRINTING, kind=BudgetKind.OUTPUT)
         elif type(value) is not str:
