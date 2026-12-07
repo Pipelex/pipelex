@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:768b700ead2fc1e25926a2044edf196b05e27e742b4e2ba03fb6092e649adffe"
+digest = "sha256:5153bd7560f6c1b999b4946a176ee9f2d68946e79c07585b421eb6b53799cf8f"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-07T12:07:43Z"
-rationale = "clean-pass: merge of dev; network-config.md documents max_prompt_media_bytes, and library-config.md documents dev's method_limits keys"
+reviewed_at = "2026-12-07T12:12:37Z"
+rationale = "clean-pass: merge of dev; network-config.md documents max_prompt_media_bytes, and library-config.md and methods-config.md already cover dev's changes"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "clean-pass: merge of dev; network-config.md documents max_prompt_me
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:c7df89f3870a2814564d419d40db377790b24203"
+"pipelex/pipelex.toml" = "blob:4d8c7bb641352f1381299063308d035ac0c44f9d"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"

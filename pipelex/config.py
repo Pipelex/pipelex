@@ -263,6 +263,14 @@ def is_fetched_python_refused() -> bool:
     """
     if is_pipe_func_sandbox_hosted():
         return False
+    return runs_methods_for_callers()
+
+
+def runs_methods_for_callers() -> bool:
+    """Whether this process runs the methods its callers send it, the API server (`IntegrationMode.runs_methods_for_callers`).
+
+    Non-raising: a process booted by none runs its user's own methods.
+    """
     integration_mode = get_optional_integration_mode()
     return integration_mode is not None and integration_mode.runs_methods_for_callers
 

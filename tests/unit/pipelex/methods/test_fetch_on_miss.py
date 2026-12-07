@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import stat
 from typing import TYPE_CHECKING
 
 import pytest
@@ -16,7 +18,7 @@ from pipelex.methods.exceptions import (
     MethodInstallError,
     MethodStructuresRefusedError,
 )
-from pipelex.methods.fetch_on_miss import resolve_address_based_method
+from pipelex.methods.fetch_on_miss import resolve_address_based_method, runtime_methods_store
 from pipelex.methods.fetching import FetchedMethodPackage, MethodProvenance
 from pipelex.methods.method_ref import parse_method_ref
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
@@ -274,3 +276,96 @@ class TestResolveAddressBasedMethod:
         resolved = resolve_address_based_method(full_address=FULL_ADDRESS)
 
         assert resolved.provenance == MethodProvenance(address=FULL_ADDRESS, tag=None, commit_sha=COMMIT_SHA)
+
+
+def _make_other_fetched(tmp_path: Path, *, owner_repo: str, commit_sha: str = COMMIT_SHA) -> FetchedMethodPackage:
+    """A fetched package named `scoring` at another address, its bundle naming that address."""
+    other_address = f"github.com/{owner_repo}/scoring"
+    other_manifest = MANIFEST.replace("github.com/pipelex-tests/fom-methods", f"github.com/{owner_repo}")
+    other_dir = tmp_path / f"pkg-{owner_repo.replace('/', '-')}"
+    other_dir.mkdir()
+    (other_dir / MANIFEST_FILENAME).write_text(other_manifest, encoding="utf-8")
+    (other_dir / "scoring.mthds").write_text(f"# {owner_repo}", encoding="utf-8")
+    return FetchedMethodPackage(
+        ref=parse_method_ref(other_address),
+        full_address=other_address,
+        commit_sha=commit_sha,
+        clone_dir=tmp_path,
+        package_dir=other_dir,
+        manifest=parse_methods_toml(other_manifest),
+    )
+
+
+@pytest.fixture(name="runtime_store")
+def runtime_store_fixture(isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture) -> Path:
+    """A runtime that serves callers, its cache directory in tmp; returns where its own store goes."""
+    _ = isolated_methods_dirs
+    mocker.patch("pipelex.methods.fetch_on_miss.runs_methods_for_callers", return_value=True)
+    cache_home = tmp_path / "cache-home"
+    mocker.patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache_home)})
+    mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+    return cache_home / "pipelex" / "fetched-methods"
+
+
+class TestRuntimeStore:
+    def test_two_packages_sharing_a_name_both_install_and_load(
+        self, runtime_store: Path, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        """A runtime serving callers keys its store by address and commit: a second address with the same name installs too."""
+        first = _make_other_fetched(tmp_path, owner_repo="first-org/methods")
+        second = _make_other_fetched(tmp_path, owner_repo="second-org/methods")
+        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", side_effect=[first, second])
+
+        resolved_first = resolve_address_based_method(full_address=first.full_address)
+        resolved_second = resolve_address_based_method(full_address=second.full_address)
+
+        assert resolved_first.path.parent == runtime_store.resolve()
+        assert resolved_second.path.parent == runtime_store.resolve()
+        assert resolved_first.path != resolved_second.path
+        assert (resolved_first.path / "scoring.mthds").read_text(encoding="utf-8") == "# first-org/methods"
+        assert (resolved_second.path / "scoring.mthds").read_text(encoding="utf-8") == "# second-org/methods"
+        assert COMMIT_SHA in resolved_first.path.name
+        assert not isolated_methods_dirs.exists(), "the person's store is never written by a runtime that serves callers"
+
+        assert resolve_address_based_method(full_address=first.full_address).path == resolved_first.path
+        assert resolve_address_based_method(full_address=second.full_address).path == resolved_second.path
+        assert fetch_mock.call_count == 2
+
+    def test_the_store_is_kept_in_the_users_cache_directory(self, runtime_store: Path, tmp_path: Path, mocker: MockerFixture) -> None:
+        """The store lives under `$XDG_CACHE_HOME`, apart from the configuration directory, and only its user can enter it."""
+        mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=_make_fetched(_make_package_dir(tmp_path)))
+
+        resolved = resolve_address_based_method(full_address=FULL_ADDRESS)
+
+        assert runtime_methods_store() == runtime_store
+        assert resolved.path.parent == runtime_store.resolve()
+        assert stat.S_IMODE(runtime_store.stat().st_mode) == 0o700
+
+    @pytest.mark.usefixtures("runtime_store")
+    def test_the_store_falls_back_to_the_cache_in_the_home_directory(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """With no absolute `$XDG_CACHE_HOME`, the store is under `~/.cache`."""
+        mocker.patch.dict(os.environ, {"XDG_CACHE_HOME": "relative/cache"})
+        mocker.patch("pipelex.methods.fetch_on_miss.Path.home", return_value=tmp_path / "home")
+
+        assert runtime_methods_store() == tmp_path / "home" / ".cache" / "pipelex" / "fetched-methods"
+
+    @pytest.mark.usefixtures("runtime_store")
+    def test_a_package_in_the_persons_store_is_still_found(self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture) -> None:
+        """A package installed in `~/.mthds/methods/`, as `mthds install` puts it, answers the runtime without a fetch."""
+        install_method_package(package_dir=_make_package_dir(tmp_path), name="scoring", methods_dir=isolated_methods_dirs)
+        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package")
+
+        resolved = resolve_address_based_method(full_address=FULL_ADDRESS)
+
+        assert resolved.path == (isolated_methods_dirs / "scoring").resolve()
+        fetch_mock.assert_not_called()
+
+    @pytest.mark.usefixtures("runtime_store")
+    def test_the_persons_tools_still_install_into_the_persons_store(self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture) -> None:
+        """A process that runs its user's own methods installs by name into `~/.mthds/methods/`, as the `mthds` CLI does."""
+        mocker.patch("pipelex.methods.fetch_on_miss.runs_methods_for_callers", return_value=False)
+        mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=_make_fetched(_make_package_dir(tmp_path)))
+
+        resolved = resolve_address_based_method(full_address=FULL_ADDRESS)
+
+        assert resolved.path == (isolated_methods_dirs / "scoring").resolve()
