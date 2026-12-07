@@ -18,7 +18,9 @@ _CONCEPTS: dict[str, ConceptBlueprint | str] = {
 class TestMarkdownInputFormAndHints:
     def test_native_markdown_is_prose(self):
         """A Markdown input is typed as its source, like a Text one: a `prose` node."""
-        node = InputFormDeriver(concepts={}, position=FormPosition.INPUT).derive_concept(name="report", concept_ref="native.Markdown")
+        node = InputFormDeriver(concepts={}, position=FormPosition.INPUT, node_budget=100000).derive_concept(
+            name="report", concept_ref="native.Markdown"
+        )
         assert node.kind is FieldKind.PROSE
         assert node.concept_ref == "native.Markdown"
 
@@ -31,7 +33,9 @@ class TestMarkdownInputFormAndHints:
     )
     def test_markdown_chains_are_text_valued_sites(self, concept_ref: str, expected_kind: FieldKind):
         """An intent word applies to a Markdown-backed concept, in the descriptor and in the lint alike."""
-        node = InputFormDeriver(concepts=dict(_CONCEPTS), position=FormPosition.INPUT).derive_concept(name="field", concept_ref=concept_ref)
+        node = InputFormDeriver(concepts=dict(_CONCEPTS), position=FormPosition.INPUT, node_budget=100000).derive_concept(
+            name="field", concept_ref=concept_ref
+        )
         assert node.kind is expected_kind
 
         crate = LibraryCrate(

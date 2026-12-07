@@ -31,7 +31,9 @@ class TestDerivedListItemsAreNameless:
                 },
             ),
         }
-        post = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT).derive_concept(name="post", concept_ref="demo.Post")
+        post = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=100000).derive_concept(
+            name="post", concept_ref="demo.Post"
+        )
 
         item = as_list(as_object(post).fields[0]).item
         assert isinstance(item, TextItem), f"Expected the nameless text model, got '{type(item).__name__}'"
@@ -53,7 +55,7 @@ class TestDerivedListItemsAreNameless:
                 },
             ),
         }
-        box = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT).derive_concept(name="box", concept_ref="demo.Box")
+        box = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=100000).derive_concept(name="box", concept_ref="demo.Box")
 
         item = as_list(as_object(box).fields[0]).item
         assert isinstance(item, ObjectItem), f"Expected the nameless object model, got '{type(item).__name__}'"
