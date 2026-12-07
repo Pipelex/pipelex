@@ -11,7 +11,8 @@ written to storage here and only its URI goes back, so no recording's bytes cros
   original goes back with its `duration_seconds` set, so a transcription model's length limit applies to it. A
   recording the measurement cannot take, past `max_source_bytes` or one the converter cannot decode, goes back as it
   is, of unknown length, with a warning: the model reads it as it would with no converter, and its provider answers
-  for it.
+  for it. A speech step's measurement (`purpose` `speech_output`, no target) is the same: the speech its model wrote
+  goes back with its length, or of unknown length, and the step delivers it either way.
 - **A target, for a model: a conversion kept.** The recording is read first, since a kept conversion is this
   recording's only when its metadata names the SHA-256 of the recording's bytes: a source in storage can be replaced
   at the same key, and its kept conversion would then speak for the recording it replaced. An object at the
@@ -191,7 +192,8 @@ class _ConversionJob:
         """The original recording with its length measured; as it is, of unknown length, when the measurement cannot take it.
 
         A recording past `max_source_bytes`, or one the converter cannot decode, is what the model would read with no
-        converter: it goes to the model as it is, whose provider answers for it, rather than failing the step here.
+        converter: it goes to the model as it is, whose provider answers for it, rather than failing the step here. Speech
+        a step delivers as its model wrote it is measured the same way, and delivered of unknown length when it cannot be.
         """
         started_at = time.monotonic()
         try:
@@ -199,8 +201,13 @@ class _ConversionJob:
             measured = await self._measure(data=source_bytes, data_format=self._source_format)
         except (AudioTooLargeToConvertError, AudioUnreadableByConverterError) as exc:
             log.warning(
-                "A recording could not be measured, so the model reads it of unknown length",
-                fields={"input_path": self._input_name, "source_format": self._source_format, **error_fields(exc=exc)},
+                "A recording could not be measured, so its length stays unknown",
+                fields={
+                    "input_path": self._input_name,
+                    "purpose": self._assignment.purpose,
+                    "source_format": self._source_format,
+                    **error_fields(exc=exc),
+                },
             )
             return ReadableAudio(
                 audio=self._source,

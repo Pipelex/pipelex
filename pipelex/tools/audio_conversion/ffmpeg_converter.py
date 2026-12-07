@@ -188,7 +188,7 @@ class FfmpegConverter(AudioConverterProtocol):
         async with _temporary_work_dir() as work_dir:
             source_path = work_dir / f"{_SOURCE_STEM}.{source_format}"
             output_path = work_dir / f"{_OUTPUT_STEM}.{target.target_format}"
-            await asyncio.to_thread(source_path.write_bytes, data)
+            await _write_source(path=source_path, data=data)
             started = monotonic()
             outcome = await self._run(
                 arguments=[
@@ -246,7 +246,7 @@ class FfmpegConverter(AudioConverterProtocol):
         converter_version = await self.get_converter_version()
         async with _temporary_work_dir() as work_dir:
             source_path = work_dir / f"{_SOURCE_STEM}.{source_format}"
-            await asyncio.to_thread(source_path.write_bytes, data)
+            await _write_source(path=source_path, data=data)
             started = monotonic()
             outcome = await self._run(
                 arguments=[*self._input_arguments(demuxer=demuxer, source_path=source_path), "-map", "0:a:0", "-f", "null", "-"],
@@ -368,8 +368,16 @@ class FfmpegConverter(AudioConverterProtocol):
 
 @contextlib.asynccontextmanager
 async def _temporary_work_dir() -> AsyncGenerator[Path, None]:
-    """A temporary directory of one run, made and removed in a worker thread, removed however the work ends."""
-    work_dir = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="pipelex-ffmpeg-"))
+    """A temporary directory of one run, made and removed in a worker thread, removed however the work ends.
+
+    Raises:
+        AudioConverterAnswerError: The machine could not make the directory, such as a full or unwritable temporary filesystem.
+    """
+    try:
+        work_dir = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="pipelex-ffmpeg-"))
+    except OSError as exc:
+        msg = f"ffmpeg's temporary directory could not be made: {exc}"
+        raise AudioConverterAnswerError(msg) from exc
     try:
         yield work_dir
     finally:
@@ -377,18 +385,47 @@ async def _temporary_work_dir() -> AsyncGenerator[Path, None]:
         await asyncio.shield(asyncio.to_thread(shutil.rmtree, work_dir, ignore_errors=True))
 
 
+async def _write_source(*, path: Path, data: bytes) -> None:
+    """Write the recording FFmpeg reads into the run's temporary directory, in a worker thread.
+
+    Raises:
+        AudioConverterAnswerError: The machine could not write it, such as a full or unwritable temporary filesystem.
+    """
+    try:
+        await asyncio.to_thread(path.write_bytes, data)
+    except OSError as exc:
+        msg = f"The recording ffmpeg reads could not be written to its temporary directory: {exc}"
+        raise AudioConverterAnswerError(msg) from exc
+
+
 def _size_if_written(*, path: Path) -> int | None:
-    """The size of the file FFmpeg wrote, or None when it wrote none."""
-    if not path.is_file():
-        return None
-    return path.stat().st_size
+    """The size of the file FFmpeg wrote, or None when it wrote none.
+
+    Raises:
+        AudioConverterAnswerError: The machine could not read the file's size.
+    """
+    try:
+        if not path.is_file():
+            return None
+        return path.stat().st_size
+    except OSError as exc:
+        msg = f"The size of the file ffmpeg wrote could not be read: {exc}"
+        raise AudioConverterAnswerError(msg) from exc
 
 
 def _read_if_written(*, path: Path) -> bytes | None:
-    """The file FFmpeg wrote, or None when it wrote none."""
-    if not path.is_file():
-        return None
-    return path.read_bytes()
+    """The file FFmpeg wrote, or None when it wrote none.
+
+    Raises:
+        AudioConverterAnswerError: The machine could not read the file.
+    """
+    try:
+        if not path.is_file():
+            return None
+        return path.read_bytes()
+    except OSError as exc:
+        msg = f"The file ffmpeg wrote could not be read: {exc}"
+        raise AudioConverterAnswerError(msg) from exc
 
 
 def _kill_process_group(*, process: asyncio.subprocess.Process) -> None:

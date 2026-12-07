@@ -1,5 +1,15 @@
 # Changelog
 
+## [v0.132.1] - 2026-12-07
+
+### Added
+
+- **A `PipeSpeechGen` step's `Audio` carries its length**: with an audio converter configured (`[runtime.audio_conversion]`), speech a step delivers as its model wrote it, whether or not the step sets `output_format`, is now measured by decoding it when its provider states no length, so the output's `duration_seconds` is set, where only speech converted into another format carried it before. A measurement never fails the step: speech the converter cannot decode, speech larger than `max_source_bytes` and speech whose measurement fails in any other way, an unavailable converter or a measurement out of time included, are delivered without a length, with a warning, and a run with no converter delivers speech as before.
+
+### Fixed
+
+- **The `ffmpeg` audio converter's own file errors are typed**: a full or unwritable temporary filesystem while it makes its work directory, writes the recording or reads what it wrote now fails as `runtime.unexpected` (`AudioConverterAnswerError`) rather than as a raw `OSError`, so a speech measurement delivers its speech without a length and a conversion fails with a code.
+
 ## [v0.132.0] - 2026-12-07
 
 ### Fixed

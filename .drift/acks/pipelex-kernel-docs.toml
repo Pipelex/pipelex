@@ -1,12 +1,12 @@
 contract = "pipelex-kernel-docs"
-digest = "sha256:80d49f59cbe61157268e7e14950daa0fc169c65d1ce3fa48a6966708ad154a80"
+digest = "sha256:edf15b6ce779b10bdb1abfc316bdb85eccc94b1be1170772389b9662a09eaf46"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-07T09:45:35Z"
-rationale = "real-catch: after merging dev, the shared _keep_loaded_texts counts each JSON value's parsed text against the run's URL text total for both load_stored_values_through_leaf and check_input_contracts_through_leaf; pipelex-kernel.md says so beside both"
+reviewed_at = "2026-12-07T20:39:50Z"
+rationale = "real-catch: the Recordings paragraph now says every PipelexError of a speech measurement delivers the speech without a length"
 
 [trigger_files]
 "pipelex/kernel/__init__.py" = "blob:c4f1b0fe2ccc17db9110733f71b612f4ac1ba4ce"
-"pipelex/kernel/audio_conversion_ops.py" = "blob:358fe65d4fd09d512ece4125082c57763123245c"
+"pipelex/kernel/audio_conversion_ops.py" = "blob:d71b440edcde9e7d04481d965985efbbd3de65e5"
 "pipelex/kernel/compose_ops.py" = "blob:ccd8ba141246380eb5e9d55e693fa6fedf38233a"
 "pipelex/kernel/compose_results.py" = "blob:a837ae9680c7d4d0eb4dee37d4657c410e5b5cea"
 "pipelex/kernel/document_conversion_ops.py" = "blob:6dc03bd3001d7f0acf9521a8ca69c83b8ebe804b"

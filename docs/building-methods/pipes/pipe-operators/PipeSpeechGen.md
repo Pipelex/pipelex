@@ -25,6 +25,8 @@ output_filename = "{{ ferry_name }} departure notice"
 
 **One text in, one recording out.** The output is an `Audio` or a concept refining it, and is not a list. To speak every text of a list, map the `PipeSpeechGen` over it with a [`PipeBatch`](../pipe-controllers/PipeBatch.md). The produced `Audio` carries the text it speaks as its `source_text`.
 
+**The length of the speech.** The produced `Audio` carries its length in seconds as its `duration_seconds` when the runtime has an audio converter (`[runtime.audio_conversion]`, off by default): speech the converter wrote in the format the step asks for carries the length of the converted sound, and speech delivered as the model wrote it is measured by decoding it, whether or not the step sets `output_format`. A provider that states the length is believed, and nothing is measured. Without a converter, the length is absent unless the provider states it. A measurement never fails the step: speech the converter cannot decode or that is larger than `max_source_bytes`, and speech whose measurement fails in any other way, the converter being unavailable or the measurement running out of time included, are delivered without a length, with a warning in the logs (see [Audio Conversion](../../../features/audio-conversion.md#the-length-of-a-recording)). A dry run measures nothing, and its mock speech carries a length of its own.
+
 **How it is spoken.** Optional fields say how:
 
 | Field | What it sets |

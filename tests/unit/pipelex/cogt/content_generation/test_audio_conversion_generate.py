@@ -339,6 +339,32 @@ class TestAudioConversionGenerate:
         assert (readable_audio.audio.url, readable_audio.audio.duration_seconds) == (SOURCE_URI, 42.25)
         assert readable_audio.target_label is None
 
+    @pytest.mark.parametrize(
+        ("measure_error", "expected_duration"),
+        [(None, 3.5), (AudioUnreadableByConverterError("not audio", format_key="mp3"), None)],
+        ids=["measured", "undecodable"],
+    )
+    async def test_speech_delivered_as_written_is_measured_in_place_and_never_converted(
+        self, mocker: MockerFixture, measure_error: Exception | None, expected_duration: float | None
+    ):
+        """A speech step's measurement reads the speech where its leaf stored it, and stores nothing of its own."""
+        converter = _StubConverter(duration_seconds=3.5, measure_error=measure_error)
+        storage = _wire(mocker=mocker, converter=converter)
+        speech_key = f"{STORAGE_SCOPE}/generated/abc.mp3"
+        await storage.store(data=b"ID3 speech", key=speech_key)
+        speech = AudioContent(url=f"pipelex-storage://{speech_key}", mime_type="audio/mpeg", source_text="Boarding now.")
+
+        readable_audio = await _convert(
+            assignment=_assignment(audio=speech, source_format="mp3", target=None, purpose=AudioConversionPurpose.SPEECH_OUTPUT, input_name=None),
+            storage=storage,
+        )
+
+        assert converter.conversions == []
+        assert converter.measurements == ["mp3"]
+        assert (readable_audio.origin, readable_audio.target_label) == (AudioOrigin.MEASURED, None)
+        assert readable_audio.audio == speech.model_copy(update={"duration_seconds": expected_duration})
+        assert sorted(storage.root) == [speech_key]
+
     async def test_speech_is_converted_into_the_asked_format_and_stored_as_the_step_s_output(self, mocker: MockerFixture):
         converter = _StubConverter(duration_seconds=3.0)
         storage = _wire(mocker=mocker, converter=converter)

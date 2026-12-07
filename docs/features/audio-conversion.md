@@ -7,7 +7,7 @@ description: "How Pipelex converts a recording a transcription model cannot read
 
 Recordings come in many formats: a phone records M4A or 3GP, a browser WebM, a dictaphone WAV. Each transcription model reads only some of them, and each speech model writes only some. When the runtime has an audio converter, a `PipeTranscribe` step whose model cannot read a recording reads it converted into a format the model reads, and a `PipeSpeechGen` step asking for a format its model does not write has the model speak in a format it writes, then delivers the speech converted into the one asked. Without a converter, which is the default, nothing is converted and such a step is refused as it always was.
 
-Every recording that passes through the converter also has its length measured, by decoding it, so the transcription model's length limit applies to it even when the recording did not state its length.
+Every recording that passes through the converter also has its length measured, by decoding it, so the transcription model's length limit applies to it even when the recording did not state its length, and the speech a `PipeSpeechGen` step delivers carries its length as its output's `duration_seconds`.
 
 The converter, its configuration and its trace record belong to the Pipelex runtime. The MTHDS standard only says which formats a model reads or writes; how a runtime gets a model to read or write another is the runtime's business.
 
@@ -51,6 +51,8 @@ A `PipeTranscribe` step reads its recording converted when the runtime has a con
 
 A transcription model may limit the length of a recording with `max_audio_duration_seconds`, and the step refuses a longer recording with `input.too_large`, in seconds, before the model is called. That check needs the recording's length. A converted recording always carries it. A recording the model reads as it is, whose `Audio` states no `duration_seconds`, is measured by the converter when the model limits the length, so the limit applies to every recording the converter sees. A recording the measurement cannot take, larger than `max_source_bytes` or one the converter cannot decode, is not refused for it: the model reads it as it is, of unknown length, as it would without a converter, and the runtime logs a warning. Without a converter, the length is checked only when the `Audio` states it, and the model's provider answers for the rest.
 
+The speech a `PipeSpeechGen` step delivers is measured too. Speech the converter wrote in the format the step asks for carries the length of the converted sound and is not measured again. Speech the step delivers as its model wrote it, whether the step asks for the format the model wrote or asks for none, is measured by the converter when its `Audio` states no `duration_seconds` and its format is one the runtime hands a converter, so the step's output carries the length of the very file it delivers, whatever the provider. A provider that states the length is believed, and nothing is measured. The length is information about the speech, not part of it, and the model has already been paid, so a measurement never fails the step: speech larger than `max_source_bytes` or that the converter cannot decode is delivered without a length, with the measurement's warning, and so is speech whose measurement fails in any other way, the converter being unavailable, its answer unusable or, on a host runtime, the measurement running out of time, with a warning naming the step. This differs from a recording a transcription model reads, where an unavailable converter fails the step, because there the length guards the model's limit and here it guards nothing. On a host runtime, the measurement retries an unavailable converter as long as the leaf's retry policy allows before the speech is delivered without a length. Without a converter, speech has no length unless its provider states one, and a player then reads the length off the file itself.
+
 ### Speech in a format its model does not write
 
 A `PipeSpeechGen` step whose `output_format` the model's spec does not list among the formats it writes is refused with `model.capability_unsupported` without a converter. With one, the step passes when the method loads and before the call, the model is asked for a format it writes, Ogg Opus first, then MP3, then WAV, so long speech stays within the `max_source_bytes` the converter reads after the model has been paid, and the speech is converted into the asked format before the step delivers it: one channel at 24 kHz, at 32 kbit/s for Ogg Opus and 64 kbit/s for MP3. The delivered `Audio` keeps the text it speaks as its `source_text` and is stored as any generated file is, under the run's `generated/` prefix. A step asking for a format its model writes gets the model's speech as it is, and so does speech whose format the runtime cannot tell from its media type, since a converter cannot read a recording of unknown format: the runtime logs a warning and delivers it unconverted.
@@ -65,7 +67,7 @@ The step and its checks apply one rule, so a recording a check accepts is the on
 
 The run setup's file check, which refuses a file input certain to reach a step that cannot read it, does not walk recordings: a recording is checked at its `PipeTranscribe` step.
 
-**Dry runs convert nothing.** A dry run calls no converter, measures nothing, and its speech mock keeps the step's own format.
+**Dry runs convert nothing.** A dry run calls no converter, measures nothing, and its speech mock keeps the step's own format and a length of its own.
 
 ## Where a conversion is kept
 
@@ -84,13 +86,13 @@ The run's read scope applies to the source as to every file a step reads: a sour
 
 ## What the trace records
 
-Each recording a step reads or delivers converted is recorded on the step's node as an `audio_converted` trace event, written as soon as the step has the conversion and before its model is called, so a step that fails afterwards still records the conversion it paid for. The event carries the step's node, the recording's input, why it was converted (`model_input` or `speech_output`), the original's format, the target label, whether the conversion was `kept` or `made`, the converter's name and version, the converted sound's length and, for a conversion this step made, how long it took. A measurement alone writes no event. [Execution Graph Tracing](../under-the-hood/execution-graph-tracing.md#recordings-converted) lists its fields. The execution graph does not draw it.
+Each recording a step reads or delivers converted is recorded on the step's node as an `audio_converted` trace event, written as soon as the step has the conversion and before its model is called, so a step that fails afterwards still records the conversion it paid for. The event carries the step's node, the recording's input, why it was converted (`model_input` or `speech_output`), the original's format, the target label, whether the conversion was `kept` or `made`, the converter's name and version, the converted sound's length and, for a conversion this step made, how long it took. A measurement alone, of a recording or of a step's speech, writes no event, since nothing was converted; the length measured on a step's speech lands on the step's output, which the graph already records. [Execution Graph Tracing](../under-the-hood/execution-graph-tracing.md#recordings-converted) lists its fields. The execution graph does not draw it.
 
 Each conversion or measurement also logs `A step converts or measures a recording`, with the step, the input, the purpose, the formats, whether the result was measured, kept or made, the converter's version and the length.
 
 ## Errors
 
-A conversion adds no error code: each outcome takes the code the error model already has for it. Every failure of a recording names the input it came from, and the step retries none of them; what is worth retrying, the backend retries before it fails. Speech a model wrote is no input, so a failure to convert it names none.
+A conversion adds no error code: each outcome takes the code the error model already has for it. Every failure of a recording names the input it came from, and the step retries none of them; what is worth retrying, the backend retries before it fails. Speech a model wrote is no input, so a failure to convert it names none. The table lists what fails a step; a measurement of speech fails none, so speech the measurement cannot take, or whose measurement fails for any of these reasons, is delivered without a length instead (see [The length of a recording](#the-length-of-a-recording)).
 
 | What happened | Code |
 |---|---|
@@ -100,9 +102,9 @@ A conversion adds no error code: each outcome takes the code the error model alr
 | The conversion ran out of time: FFmpeg was killed at its timeout, or the converter service gave up | `input.too_large`, with neither `limit`, `size` nor `unit`, since the seconds spent converting are no length of the recording |
 | The recording, converted or measured, is longer than the transcription model takes | `input.too_large`, with `limit` and `size` in the `unit` `seconds` |
 | The converter is busy or unreachable after the backend's own retries | `runtime.unavailable`, naming the dependency `audio_converter`; an orchestrator retries the step as it retries that code |
-| The converter could not read the speech a model wrote | `provider.response_invalid`, naming the speech model's provider, its `defect` being `malformed` |
-| The speech a model wrote is larger than `max_source_bytes`, or its conversion ran out of time or passed `max_output_bytes` | `runtime.unexpected` |
-| The converter answered something that is not the file it was asked for, such as a conversion into another target, the `ffmpeg` backend could not write its output because the disk is full, or the key a run keeps a conversion under holds another target's object or one the converter cannot decode | `runtime.unexpected` |
+| The converter could not read the speech a model wrote, to convert it | `provider.response_invalid`, naming the speech model's provider, its `defect` being `malformed` |
+| The speech a model wrote, to be converted, is larger than `max_source_bytes`, or its conversion ran out of time or passed `max_output_bytes` | `runtime.unexpected` |
+| The converter answered something that is not the file it was asked for, such as a conversion into another target, the `ffmpeg` backend could not write its output or its temporary files because the disk is full or unwritable, or the key a run keeps a conversion under holds another target's object or one the converter cannot decode | `runtime.unexpected` |
 | A step needs a conversion in a process that has no converter, or on a host whose content generator does not convert | `runtime.misconfigured`, naming the component `runtime.audio_conversion` |
 | The configured backend cannot be used at startup | `runtime.misconfigured`, at startup |
 | The `ffmpeg` build lacks the encoder a conversion needs, such as `libopus` | `runtime.misconfigured`, naming the component `runtime.audio_conversion` |
