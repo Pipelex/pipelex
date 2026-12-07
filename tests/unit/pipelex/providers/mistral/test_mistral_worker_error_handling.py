@@ -43,6 +43,7 @@ def _make_mistral_error(status_code: int, message: str) -> MistralError:
 def _make_mistral_llm_worker(mocker: MockerFixture) -> MistralLLMWorker:
     """Create a minimal MistralLLMWorker with mocked internals."""
     worker = object.__new__(MistralLLMWorker)
+    worker.extras_factory = None
     mock_model = mocker.MagicMock()
     mock_model.desc = "test-model-desc"
     mock_model.model_id = "mistral-large"
@@ -66,6 +67,7 @@ def _make_mistral_llm_worker(mocker: MockerFixture) -> MistralLLMWorker:
 def _make_mistral_extract_worker(mocker: MockerFixture) -> MistralExtractWorker:
     """Create a minimal MistralExtractWorker with mocked internals."""
     worker = object.__new__(MistralExtractWorker)
+    worker.extras_factory = None
     mock_model = mocker.MagicMock()
     mock_model.desc = "test-model-desc"
     mock_model.model_id = "mistral-ocr"
@@ -221,6 +223,7 @@ class TestMistralWorkerErrorHandling:
             await worker._extract_page_from_image(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
                 image_uri="https://example.com/test.png",
                 extract_job_params=mocker.MagicMock(max_nb_images=None, image_min_size=None),
+                http_headers=None,
             )
 
         assert exc_info.value.error_category is expected_category
@@ -244,6 +247,7 @@ class TestMistralWorkerErrorHandling:
             await worker._extract_page_from_image(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
                 image_uri="https://example.com/test.png",
                 extract_job_params=mocker.MagicMock(max_nb_images=None, image_min_size=None),
+                http_headers=None,
             )
 
         assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
@@ -306,6 +310,7 @@ class TestMistralWorkerErrorHandling:
             await worker._extract_page_from_image(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
                 image_uri="https://example.com/test.png",
                 extract_job_params=mocker.MagicMock(max_nb_images=None, image_min_size=None),
+                http_headers=None,
             )
 
         error = exc_info.value

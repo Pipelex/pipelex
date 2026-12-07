@@ -1,21 +1,25 @@
 from __future__ import annotations
 
 import importlib.util
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pipelex.runtime_hub import get_console
 from pipelex.system.exceptions import MissingDependencyError
 from pipelex.tools.misc.rich_extra import RICH_TABLE_MISSING_MESSAGE, require_rich
+
+if TYPE_CHECKING:
+    from pipelex.cogt.model_backends.backend import InferenceBackend
 
 
 def list_mistral_models(
     *,
     sdk: str,
     backend_name: str,
+    backend: InferenceBackend,
     flat: bool,
     any_listed: bool,
 ) -> None:
-    """List Mistral models."""
+    """List the Mistral models the backend serves."""
     if importlib.util.find_spec("mistralai") is None:
         lib_name = "mistralai"
         lib_extra_name = "mistral"
@@ -32,7 +36,7 @@ def list_mistral_models(
 
     from pipelex.providers.mistral.mistral_llms import mistral_list_available_models  # ruff: ignore[import-outside-top-level]
 
-    mistral_models = mistral_list_available_models()
+    mistral_models = mistral_list_available_models(backend=backend)
 
     if flat:
         _display_mistral_models_flat(

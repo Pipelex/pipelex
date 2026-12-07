@@ -210,6 +210,7 @@ def _anthropic_worker(mocker: MockerFixture) -> LLMWorkerAbstract:
 
 def _mistral_worker(mocker: MockerFixture) -> LLMWorkerAbstract:
     worker = object.__new__(MistralLLMWorker)
+    worker.extras_factory = None
     worker.reporting_delegate = None
     worker.inference_model = _model(sdk="mistral", model_id="mistral-test-2026")
     worker.default_max_tokens = 4096

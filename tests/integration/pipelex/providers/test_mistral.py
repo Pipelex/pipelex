@@ -4,7 +4,7 @@ from rich.table import Table
 
 from pipelex import pretty_print
 from pipelex.providers.mistral.mistral_llms import mistral_list_available_models
-from pipelex.runtime_hub import get_console
+from pipelex.runtime_hub import get_console, get_models_manager
 from pipelex.system.environment import all_env_vars_are_set, any_env_var_is_placeholder
 from tests.integration.pipelex.providers.conftest import is_backend_available
 
@@ -24,7 +24,7 @@ class TestMistral:
             pytest.skip(f"Some key(s) missing amongst {REQUIRED_ENV_VARS}")
         if any_env_var_is_placeholder(REQUIRED_ENV_VARS):
             pytest.skip(f"Some key(s) among {REQUIRED_ENV_VARS} are a placeholder, can't be used to test listing models")
-        mistral_models_list = mistral_list_available_models()
+        mistral_models_list = mistral_list_available_models(backend=get_models_manager().get_required_inference_backend("mistral"))
         if pytestconfig.get_verbosity() >= 2:
             # Create and configure the table
             console = get_console()
@@ -58,7 +58,7 @@ class TestMistral:
             pytest.skip(f"Some key(s) missing amongst {REQUIRED_ENV_VARS}")
         if any_env_var_is_placeholder(REQUIRED_ENV_VARS):
             pytest.skip(f"Some key(s) among {REQUIRED_ENV_VARS} are a placeholder, can't be used to test listing models")
-        mistral_models_list = mistral_list_available_models()
+        mistral_models_list = mistral_list_available_models(backend=get_models_manager().get_required_inference_backend("mistral"))
         mistral_model_ids = [{"id": model.id, "aliases": model.aliases} for model in mistral_models_list]
         if pytestconfig.get_verbosity() >= 2:
             pretty_print(mistral_model_ids)

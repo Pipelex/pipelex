@@ -82,6 +82,7 @@ def make_worker(
     mocker.patch.object(sdk_client.chat, "complete_async", new=complete_async)
 
     worker = object.__new__(MistralLLMWorker)
+    worker.extras_factory = None
     model = mocker.MagicMock()
     model.desc = "test-model-desc"
     model.model_id = "magistral-test"

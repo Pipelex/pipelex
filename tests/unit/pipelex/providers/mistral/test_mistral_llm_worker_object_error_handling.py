@@ -41,6 +41,7 @@ def _make_mistral_error(
 
 def _make_worker(mocker: MockerFixture) -> MistralLLMWorker:
     worker = object.__new__(MistralLLMWorker)
+    worker.extras_factory = None
     mock_model = mocker.MagicMock()
     mock_model.desc = "test-model-desc"
     mock_model.model_id = "mistral-large"

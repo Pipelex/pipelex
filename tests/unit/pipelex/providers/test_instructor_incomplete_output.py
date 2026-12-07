@@ -204,6 +204,7 @@ def _anthropic_worker(mocker: MockerFixture, *, http_client: httpx.AsyncClient) 
 
 def _mistral_worker(mocker: MockerFixture, *, http_client: httpx.AsyncClient) -> MistralLLMWorker:
     worker = object.__new__(MistralLLMWorker)
+    worker.extras_factory = None
     worker.inference_model = _inference_model(mocker, name="mistral-large", model_id="mistral-large-latest")
     worker.default_max_tokens = 4096
     mistral_factory = mocker.MagicMock()

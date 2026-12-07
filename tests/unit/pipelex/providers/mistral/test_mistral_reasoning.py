@@ -20,6 +20,7 @@ _MISTRAL_LEVEL_MAP: dict[str, str] = {
 def _make_worker(mocker: MockerFixture, thinking_mode: ThinkingMode) -> MistralLLMWorker:
     """Create a minimal MistralLLMWorker with a mocked inference_model."""
     worker = object.__new__(MistralLLMWorker)
+    worker.extras_factory = None
     mock_model = mocker.MagicMock()
     mock_model.thinking_mode = thinking_mode
     mock_model.desc = "test-model"
