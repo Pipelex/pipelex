@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **The API server keeps the packages it fetches on a miss in a store of its own**: a runtime that runs the methods its callers send installs a package fetched by address into `fetched-methods/` in the pipelex home directory, one directory per package keyed by its full address and the commit fetched, so two packages that share a name under different addresses both install and load, where the second used to fail with `MethodInstallError`. It still reads `~/.mthds/methods/`, which it no longer writes, and the command line and a program embedding Pipelex install there as before. `install_method_package` takes an optional `dir_name` for the install directory.
+
 ## [v0.127.2] - 2026-12-07
 
 ### Fixed

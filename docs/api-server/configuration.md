@@ -126,12 +126,15 @@ PIPELEX_ENV=dev
 # PIPELEX_MAX_SCANNED_MANIFESTS=100           # METHODS.toml files considered per repository
 # PIPELEX_MAX_MANIFEST_FILE_KIB=256           # per METHODS.toml read during package location
 #
-# Fetching the packages a method calls by address, on a miss (enforced by the pipelex runtime):
+# Fetching the packages a method calls by address, on a miss (enforced by the pipelex runtime).
+# The server installs what it fetches into a store of its own, fetched-methods/ in the pipelex home
+# directory (~/.pipelex, or PIPELEX_HOME), one directory per package address and commit; it still reads
+# ~/.mthds/methods/, where `mthds install` puts packages, but never writes there:
 # PIPELEX_MAX_FETCHES_PER_LOAD=32             # packages one load fetches; a load needing more fetches none
 # PIPELEX_LOAD_FETCH_SECONDS=300              # time after a load's first fetch past which it starts no other
 # PIPELEX_MAX_CONCURRENT_FETCHES=2            # fetches running at once in the process
 # PIPELEX_FAILED_FETCH_RETRY_SECONDS=60       # a failed fetch is answered with its failure this long
-# PIPELEX_MAX_KEPT_FETCHED_PACKAGES=256       # fetched copies kept in ~/.mthds/methods/, least recently used leave first
+# PIPELEX_MAX_KEPT_FETCHED_PACKAGES=256       # fetched copies kept in the server's store, least recently used leave first
 # PIPELEX_MAX_KEPT_FETCHED_TOTAL_MIB=1024     # their bytes together (default 1 GiB)
 ```
 

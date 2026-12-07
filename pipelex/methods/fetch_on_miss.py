@@ -4,7 +4,12 @@ When a bundle references another method by address (``github.com/...->domain.pip
 installed method matches, this module bridges the miss: it fetches the package by reference
 (honoring ``@<tag>``, through the same grammar, bounds, and tag-only rules as a direct CLI
 fetch), installs it into the installed-methods store (``~/.mthds/methods/``) with its fetch
-provenance recorded, and hands it back so library loading can proceed. A miss that cannot be
+provenance recorded, and hands it back so library loading can proceed.
+
+A runtime that serves callers (the API server, `runs_methods_for_callers`) installs what it fetches into a store of its
+own instead (:func:`runtime_methods_store`), ``<pipelex home>/fetched-methods/``, one directory per package keyed by
+the package's address and the commit fetched, so two packages sharing a name never share a directory. The person's
+``~/.mthds/methods/``, laid out as the ``mthds`` CLI installer lays it out, is still read there but never written. A miss that cannot be
 bridged — fetch disabled, an unfetchable address, a failed fetch — raises a diagnostic that
 names the address and the remedy; it is never a silent pass.
 
@@ -22,6 +27,7 @@ before it is fetched again; and the copies fetched on a miss are kept within a b
 (`pipelex.methods.fetched_copies`).
 """
 
+import hashlib
 import shutil
 import tempfile
 import threading
@@ -33,7 +39,7 @@ from typing import NamedTuple
 
 from pipelex import log
 from pipelex.cli.installed_methods import InstalledMethod, discover_installed_methods, find_method_by_full_address, install_method_package
-from pipelex.config import METHODS_FETCH_ON_MISS_ENV_VAR, is_method_fetch_on_miss_enabled, is_pipe_func_sandbox_hosted
+from pipelex.config import METHODS_FETCH_ON_MISS_ENV_VAR, is_method_fetch_on_miss_enabled, is_pipe_func_sandbox_hosted, runs_methods_for_callers
 from pipelex.methods.exceptions import (
     MethodDependencyFetchError,
     MethodFetchDisabledError,
@@ -47,6 +53,7 @@ from pipelex.methods.fetched_copies import bound_fetched_copies, mark_fetched_co
 from pipelex.methods.fetching import FetchedMethodPackage, fetch_method_package
 from pipelex.methods.method_ref import MethodRef, looks_like_method_ref, parse_method_ref
 from pipelex.methods.structures_check import describe_structured_content_violations, scan_structured_content_classes
+from pipelex.system.environment import get_pipelex_home_dir
 from pipelex.system.telemetry.otel_constants import OTelLogAttr
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
 
@@ -58,6 +65,46 @@ MANUAL_INSTALL_HINT = "install the package where this runtime runs (for example 
 VENDORING_HINT = "ship the package with the bundle under `.mthds/methods/<name>/`"
 
 _SHIP_OR_INSTALL_HINT = f"Ship the packages with the bundle under `.mthds/methods/<name>/`, or {MANUAL_INSTALL_HINT}."
+
+
+# The directory, in the pipelex home directory, of the store a runtime that serves callers installs fetched packages into.
+RUNTIME_METHODS_STORE_DIR_NAME = "fetched-methods"
+
+# How many hexadecimal characters of the digest of a package's address name its directories in the runtime's store.
+_ADDRESS_DIGEST_CHARS = 16
+
+
+def runtime_methods_store() -> Path | None:
+    """The store this runtime installs the packages it fetches into, when it is not the person's ``~/.mthds/methods/``.
+
+    A runtime that serves callers (`runs_methods_for_callers`) keeps a store of its own, ``fetched-methods/`` in the
+    pipelex home directory, so what one caller's fetch installs can never take the place of another package, and the
+    person's store, which the ``mthds`` CLI installer also writes, is left as that installer lays it out. None for a
+    person's own tools, which install into ``~/.mthds/methods/``.
+    """
+    if not runs_methods_for_callers():
+        return None
+    return get_pipelex_home_dir() / RUNTIME_METHODS_STORE_DIR_NAME
+
+
+def runtime_store_dir_name(*, name: str, full_address: str, commit_sha: str) -> str:
+    """The directory of a fetched package in the runtime's store, keyed by its full address and the commit fetched.
+
+    The package's name leads for whoever reads the store; the digest of its case-folded full address and the commit
+    make the key, so two packages sharing a name, or two commits of one package, never share a directory.
+    """
+    address_digest = hashlib.sha256(full_address.casefold().encode("utf-8")).hexdigest()[:_ADDRESS_DIGEST_CHARS]
+    return f"{name}-{address_digest}-{commit_sha}"
+
+
+def _installed_search_dirs(*, extra_search_dirs: list[Path] | None) -> list[Path] | None:
+    """The directories an installed lookup scans besides the project's and the person's: ``extra_search_dirs`` first,
+    then the runtime's own store when it keeps one.
+    """
+    store = runtime_methods_store()
+    if store is None:
+        return extra_search_dirs
+    return [*(extra_search_dirs or []), store]
 
 
 # The fetches running at once in the process, across every load: a fetch waits for a slot within its load's time.
@@ -277,7 +324,7 @@ def addresses_to_fetch(
     if not is_method_fetch_on_miss_enabled():
         return []
     vendored_methods = discover_installed_methods(include_global=False, include_project=False, extra_search_dirs=methods_dirs) if methods_dirs else []
-    installed_methods = discover_installed_methods(extra_search_dirs=extra_search_dirs)
+    installed_methods = discover_installed_methods(extra_search_dirs=_installed_search_dirs(extra_search_dirs=extra_search_dirs))
     to_fetch: list[str] = []
     seen_addresses: set[str] = set()
     for full_address in full_addresses:
@@ -353,6 +400,14 @@ def _fetch_and_install(*, ref: MethodRef, methods_dir: Path | None) -> tuple[Fet
             )
 
         name = fetched.manifest.name or fetched.package_dir.name
+        # A runtime that serves callers installs into its own store, keyed by address and commit, unless the caller
+        # named the store; anyone else installs into the person's store, keyed by name as the `mthds` CLI keys it.
+        install_root = methods_dir
+        dir_name: str | None = None
+        if methods_dir is None:
+            install_root = runtime_methods_store()
+            if install_root is not None:
+                dir_name = runtime_store_dir_name(name=name, full_address=fetched.full_address, commit_sha=fetched.commit_sha)
         # An occupied install target is resolved by identity inside install_method_package: a
         # concurrent install of the same package (by full address) is returned and used, while a
         # different occupant — two packages sharing the bare name — is a loud collision error.
@@ -362,7 +417,8 @@ def _fetch_and_install(*, ref: MethodRef, methods_dir: Path | None) -> tuple[Fet
                 name=name,
                 full_address=fetched.full_address,
                 provenance=fetched.provenance,
-                methods_dir=methods_dir,
+                methods_dir=install_root,
+                dir_name=dir_name,
             )
         except MethodInstallError as exc:
             _FAILED_FETCHES.record(ref=ref, error=exc)
@@ -409,7 +465,8 @@ def resolve_address_based_method(
             ``github.com/Pipelex/methods/documents`` or ``...documents@v0.1.0``.
         extra_search_dirs: Additional ``.mthds/methods/`` directories to scan for the lookup.
         methods_dir: Override for the installed-methods root the fetch installs into
-            (defaults to the global ``~/.mthds/methods/``).
+            (defaults to the global ``~/.mthds/methods/``, or to the runtime's own store
+            (:func:`runtime_methods_store`) in a runtime that serves callers).
         load_fetches: The fetches of the load this resolution is part of, held to the load's bounds;
             None for a resolution standing alone.
 
@@ -431,7 +488,8 @@ def resolve_address_based_method(
     ref = lookup.ref
     parse_error = lookup.parse_error
 
-    installed = find_method_by_full_address(lookup.address, extra_search_dirs=extra_search_dirs)
+    search_dirs = _installed_search_dirs(extra_search_dirs=extra_search_dirs)
+    installed = find_method_by_full_address(lookup.address, extra_search_dirs=search_dirs)
     if installed is not None:
         _warn_on_tag_mismatch(installed=installed, ref=ref)
         mark_fetched_copy_used(method_dir=installed.path)
@@ -466,7 +524,7 @@ def resolve_address_based_method(
         # While this load waited for its slot, another may have fetched the package, or failed to: the store and the
         # failures are read again, so the package is not fetched twice.
         _raise_recent_failure(ref=ref)
-        installed = find_method_by_full_address(lookup.address, extra_search_dirs=extra_search_dirs)
+        installed = find_method_by_full_address(lookup.address, extra_search_dirs=search_dirs)
         if installed is not None:
             mark_fetched_copy_used(method_dir=installed.path)
         else:

@@ -95,6 +95,8 @@ def global_methods_dir_fixture(tmp_path: Path, mocker: MockerFixture) -> Path:
     global_dir = tmp_path / "global-methods"
     mocker.patch("pipelex.cli.installed_methods.GLOBAL_METHODS_DIR", global_dir)
     mocker.patch("pipelex.cli.installed_methods.PROJECT_METHODS_DIR", tmp_path / "project-methods")
+    # A test serving callers installs into the runtime's own store, under a pipelex home of its own.
+    mocker.patch("pipelex.methods.fetch_on_miss.get_pipelex_home_dir", return_value=tmp_path / "pipelex-home")
     return global_dir
 
 

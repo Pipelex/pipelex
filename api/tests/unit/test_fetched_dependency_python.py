@@ -66,6 +66,7 @@ def _client_fetching_the_probe(mocker: MockerFixture, *, tmp_path: Path, with_py
     mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=fetched)
     mocker.patch("pipelex.cli.installed_methods.GLOBAL_METHODS_DIR", tmp_path / "global-methods")
     mocker.patch("pipelex.cli.installed_methods.PROJECT_METHODS_DIR", tmp_path / "project-methods")
+    mocker.patch("pipelex.methods.fetch_on_miss.get_pipelex_home_dir", return_value=tmp_path / "pipelex-home")
     mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
     mocker.patch(
         f"{_PIPELINE_NS}.get_api_config", return_value=ApiConfig(orchestration_mode="direct", allow_request_orchestration_mode_override=False)
