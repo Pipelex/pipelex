@@ -119,8 +119,10 @@ _SCALED_JPEG_QUALITY = 90
 _SCALABLE_MODES = frozenset({"L", "LA", "RGB", "RGBA"})
 # A transparent image is scaled in its premultiplied mode, as Pillow's own resize does, so its clear pixels do not tint the others.
 _PREMULTIPLIED_MODES = {"LA": "La", "RGBA": "RGBa"}
-# An image is scaled with the filter Pillow's thumbnail uses, a strip of rows of about this many pixels at a time.
+# An image is scaled with the filter and the box pre-reduction Pillow's thumbnail uses, a strip of about this many
+# pixels at a time, or of one line where a line holds more.
 _SCALING_FILTER = PilImage.Resampling.BICUBIC
+_SCALING_REDUCING_GAP = 2.0
 _SCALING_STRIP_PIXELS = 1_000_000
 _MARKDOWN_CONVERSION = "converting a Markdown text to print it"
 
@@ -315,14 +317,15 @@ def _scaling_mode(*, pil_image: PilImage.Image) -> str:
 
 
 def _scaled_within(*, pil_image: PilImage.Image, mode: str, max_side: int) -> PilImage.Image:
-    """A decoded image in `mode`, scaled down so its longer side is `max_side`, a strip of rows at a time.
+    """A decoded image in `mode`, scaled down so its longer side is `max_side`, a strip at a time.
 
     Converting the whole image to the mode it is scaled in, and a transparent one again to its premultiplied mode, as
     Pillow's own resize does, would hold a full-size copy for each at up to four bytes a pixel beside the decoded image,
-    several times its own size for a palette image. So the image is scaled in Pillow's two passes, along its rows then
-    along its columns, and the first pass takes a strip of rows at a time, each strip converted on its own: the pixels
-    are the ones a single resize gives, within rounding, and the memory held beside the decoded image is the
-    rows scaled so far, at most `max_side` pixels wide, and one strip.
+    several times its own size for a palette image. So the image is scaled in two passes, its longer side first, and
+    the first pass takes a strip of lines across that side at a time, each strip converted on its own; each pass
+    first reduces by whole factors, as Pillow's thumbnail does, so a very long side costs no more than the strip. The
+    pixels are the ones a single resize gives, within rounding, and the memory held beside the decoded image is the
+    image scaled along its longer side, its shorter side by `max_side` pixels, and one strip.
     """
     width_px, height_px = pil_image.size
     if max(width_px, height_px) <= max_side:
@@ -331,16 +334,26 @@ def _scaled_within(*, pil_image: PilImage.Image, mode: str, max_side: int) -> Pi
     scaled_width = max(1, round(width_px * scale))
     scaled_height = max(1, round(height_px * scale))
     pass_mode = _PREMULTIPLIED_MODES.get(mode, mode)
-    rows_scaled = PilImage.new(pass_mode, (scaled_width, height_px))
-    strip_rows = max(1, _SCALING_STRIP_PIXELS // width_px)
-    for strip_top in range(0, height_px, strip_rows):
-        strip = pil_image.crop((0, strip_top, width_px, min(strip_top + strip_rows, height_px)))
+    is_wide = width_px >= height_px
+    first_pass_size = (scaled_width, height_px) if is_wide else (width_px, scaled_height)
+    first_pass = PilImage.new(pass_mode, first_pass_size)
+    line_length = width_px if is_wide else height_px
+    nb_lines = height_px if is_wide else width_px
+    strip_lines = max(1, _SCALING_STRIP_PIXELS // line_length)
+    for strip_start in range(0, nb_lines, strip_lines):
+        strip_end = min(strip_start + strip_lines, nb_lines)
+        box = (0, strip_start, width_px, strip_end) if is_wide else (strip_start, 0, strip_end, height_px)
+        # A strip that is the whole image is the image itself, not a copy of it.
+        strip = pil_image if box == (0, 0, width_px, height_px) else pil_image.crop(box)
         if strip.mode != mode:
             strip = strip.convert(mode)
         if pass_mode != mode:
             strip = strip.convert(pass_mode)
-        rows_scaled.paste(strip.resize((scaled_width, strip.height), _SCALING_FILTER), (0, strip_top))
-    scaled = rows_scaled.resize((scaled_width, scaled_height), _SCALING_FILTER)
+        strip_size = (scaled_width, strip.height) if is_wide else (strip.width, scaled_height)
+        first_pass.paste(strip.resize(strip_size, _SCALING_FILTER, reducing_gap=_SCALING_REDUCING_GAP), box[:2])
+        # Released before the next strip is cut, so two strips are never held at once.
+        del strip
+    scaled = first_pass.resize((scaled_width, scaled_height), _SCALING_FILTER, reducing_gap=_SCALING_REDUCING_GAP)
     if pass_mode != mode:
         scaled = scaled.convert(mode)
     return scaled
