@@ -230,7 +230,15 @@ class TestPluginDiscovery:
         with pytest.raises(PluginApiVersionMismatchError) as exc_info:
             _build_registrar_with(mocker=mocker, plugins=[v14_plugin])
         assert "written_against_v14" in str(exc_info.value)
-        assert PLUGIN_API_VERSION == 15
+        assert PLUGIN_API_VERSION > 14
+
+    def test_a_plugin_written_before_the_input_contract_check_leaf_is_refused(self, mocker: MockerFixture) -> None:
+        """Plugin API v15 content generators lack `check_input_contracts`, which the entry pipe's input gate now calls."""
+        v15_plugin = _InferencePlugin(name="written_against_v15", sdk="v15_sdk", targets_api=15)
+        with pytest.raises(PluginApiVersionMismatchError) as exc_info:
+            _build_registrar_with(mocker=mocker, plugins=[v15_plugin])
+        assert "written_against_v15" in str(exc_info.value)
+        assert PLUGIN_API_VERSION == 16
 
     def test_duplicate_inference_backend_names_both(self, mocker: MockerFixture) -> None:
         with pytest.raises(DuplicateInferenceBackendError) as exc_info:

@@ -11,6 +11,12 @@
 - **A validation's dry runs end within its deadline**: a method whose levels each run the level below many times used to keep the dry runs of its validation going on the event loop of the process validating it for as long as they took; they now stop at the deadline above.
 - **A caller-chosen `pipeline_run_id` is unique among one caller's runs (Breaking)**: the runs in flight in a process are registered under the caller's `user_id` and the run id, so a run of one caller no longer refuses another caller's run under the same id, while the same caller is still refused an id it has a run in flight under with the `409` `pipelex.run.already_exists`. The API server's caller is the `user_id` its authentication binds, and a server that identifies no caller treats every request as one caller, as before; the run id stays exactly as sent in responses, webhooks and their signatures. Every method of `PipelineManagerAbstract`, and `get_pipeline` in `pipelex.interpreter_hub`, now takes a keyword-only `user_id` beside `pipeline_run_id`, so a host implementing its own manager adds it.
 
+## [v0.128.0] - 2026-12-07
+
+### Fixed
+
+- **The entry pipe's input check runs in the content generator's `check_input_contracts` leaf, plugin API version 16 (Breaking)**: the input gate hands the values of every slot declaring contract facts or options to the new leaf, which reads their stored texts as `load_stored_texts` does, checks each value under the run's pattern-search budget, and answers the texts with the verdict (`InputContractCheck` and `InputContractVerdict` in `pipelex.core.pipes.inputs.input_contract_check`); the gate keeps the texts on its contents and raises the refusal the verdict names as `input.invalid`. A runtime running pipes as replayable workflow code dispatches the leaf where wall time is allowed and records its verdict, so the check's budget is no longer spent in workflow code. `PipeJob.check_entry_inputs_ahead()`, `PipeAbstract.check_entry_inputs_ahead()` and `PipeRunParams.are_entry_inputs_checked` are removed, and `PLUGIN_API_VERSION` moves to 16, so a plugin declaring `targets_api = 15` is refused at discovery with `PluginApiVersionMismatchError`.
+
 ## [v0.127.2] - 2026-12-07
 
 ### Fixed
