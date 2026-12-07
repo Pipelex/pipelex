@@ -1,10 +1,10 @@
 contract = "hub-layering-convention"
-digest = "sha256:5345f30dc9444e7ddf827fa8b0e049d40911ae5f592c65e0e6a9c8e81c2bd342"
+digest = "sha256:7f05f3bb2894ec0cf631eb4577fc45d02f386a4af7bf4cdf54f298b36124965e"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-06T10:40:12Z"
-rationale = "real-catch: runtime_hub gains the boot-scoped integration mode (set_integration_mode, get_optional_integration_mode); hub-layering.md lists the accessor beside get_boot_orchestrator"
+reviewed_at = "2026-12-07T01:09:38Z"
+rationale = "clean-pass: interpreter_hub.get_pipeline takes the caller's user_id beside the run id; the doc names no accessor signature, so nothing is stale"
 
 [trigger_files]
 "pipelex/cli/dev_cli/commands/hub_layering_guard.py" = "blob:fda2237457fe0b6830ff2ae8f720698735bec4c3"
-"pipelex/interpreter_hub.py" = "blob:8572e31eafdfa9eb5ecde01326ef51a971f86b2e"
+"pipelex/interpreter_hub.py" = "blob:a00b82b6f8dd3bff446636c33a5acf7f83f3bb6a"
 "pipelex/runtime_hub.py" = "blob:5f55b998cc4dc1642e2b6811f2ee99f3325a363b"

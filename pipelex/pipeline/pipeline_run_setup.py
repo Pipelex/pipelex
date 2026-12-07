@@ -356,7 +356,9 @@ async def pipeline_run_setup(
     # carrying the dry sub-flag; the factory below sees DRY and coerces nothing again.
     pipe_run_mode = resolve_effective_run_mode(requested=pipe_run_mode, is_mock_usage=is_mock_usage)
 
-    pipeline = get_pipeline_manager().add_new_pipeline(pipe_code=pipe_code, pipeline_run_id=pipeline_run_id)
+    # The run registers under its caller's id and its run id: a caller-chosen run id names a run only among that caller's
+    # runs, so it refuses only a run this caller already has in flight under it.
+    pipeline = get_pipeline_manager().add_new_pipeline(pipe_code=pipe_code, user_id=user_id, pipeline_run_id=pipeline_run_id)
     pipeline_run_id = pipeline.pipeline_run_id
 
     # A local run's scope IS its run id, and this is the only place it can be
@@ -604,7 +606,7 @@ async def pipeline_run_setup(
                 # Free the per-run registry entry so the same pipeline_run_id can be resubmitted after
                 # this failure. Placed before the library block so a teardown raise cannot strand the
                 # entry (remove_pipeline itself is a pop-with-default and cannot raise).
-                get_pipeline_manager().remove_pipeline(pipeline_run_id=pipeline_run_id)
+                get_pipeline_manager().remove_pipeline(user_id=user_id, pipeline_run_id=pipeline_run_id)
                 if library_acquired:
                     # Restore the caller's outer current-library FIRST so the guarantee survives a teardown raise,
                     # then tear the library down — mirroring validate_bundle. set_current_library cannot take None,
@@ -633,7 +635,7 @@ def release_run_setup(*, pipe_job: PipeJob, library_id: str, prev_library_id: st
         library_id: The library `pipeline_run_setup` returned.
         prev_library_id: The caller's current library before `pipeline_run_setup` ran, None when it had none.
     """
-    pipeline_run_id = pipe_job.job_metadata.run_metadata.pipeline_run_id
+    run_metadata = pipe_job.job_metadata.run_metadata
     trace_context = pipe_job.job_metadata.trace_context
     try:
         if trace_context is not None:
@@ -648,7 +650,7 @@ def release_run_setup(*, pipe_job: PipeJob, library_id: str, prev_library_id: st
         if trace_context is not None:
             get_report_delegate().clear_event_log(context_key=trace_context.lookup_key)
         # After the tracer, for the reason the setup's own teardown gives: the entry shields the tracer's key until then.
-        get_pipeline_manager().remove_pipeline(pipeline_run_id=pipeline_run_id)
+        get_pipeline_manager().remove_pipeline(user_id=run_metadata.user_id, pipeline_run_id=run_metadata.pipeline_run_id)
         if prev_library_id is not None and prev_library_id != library_id:
             set_current_library(library_id=prev_library_id)
         else:

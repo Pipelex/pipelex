@@ -381,8 +381,8 @@ class PipelexMTHDSProtocol(MTHDSProtocol["PipeOutput"]):
             ``None`` lists the trees for this run.
         pipeline_run_id:
             The run's id, when the host chose it, as ``start`` takes it: the run
-            is registered under it, and a run still in flight under the same id
-            refuses this one with ``pipelex.run.already_exists``. ``None`` lets
+            is registered under it with the runner's ``user_id``, and a run of the
+            same ``user_id`` still in flight under the same id refuses this one with ``pipelex.run.already_exists``. ``None`` lets
             the runtime generate one. An in-process host hook, like
             ``delivery_assignment``. It must be one to 128 ASCII letters,
             digits, ``_`` or ``-``, and neither ``untitled`` nor
@@ -526,7 +526,7 @@ class PipelexMTHDSProtocol(MTHDSProtocol["PipeOutput"]):
             # pipeline_run_setup failed it already removed its own registration (and
             # the resolved id is None here anyway, so a refused collision never frees the live run's entry).
             if resolved_pipeline_run_id is not None:
-                get_pipeline_manager().remove_pipeline(pipeline_run_id=resolved_pipeline_run_id)
+                get_pipeline_manager().remove_pipeline(user_id=self.user_id, pipeline_run_id=resolved_pipeline_run_id)
 
             # Only teardown library if it was successfully created
             if library_id_resolved is not None:

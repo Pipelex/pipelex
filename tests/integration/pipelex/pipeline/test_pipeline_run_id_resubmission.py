@@ -35,6 +35,7 @@ from pipelex.pipeline.pipeline_factory import PipelineFactory
 from pipelex.pipeline.pipeline_run_setup import pipeline_run_setup
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.system.storage_scope import LOCAL_USER_ID
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -99,7 +100,7 @@ class TestPipelineRunIdResubmission:
             pipe_code="echo_topic",
             mthds_contents=[_RESUBMISSION_MTHDS],
         )
-        assert get_pipeline_manager().get_optional_pipeline(pipeline_run_id=response.pipeline_run_id) is None
+        assert get_pipeline_manager().get_optional_pipeline(user_id=LOCAL_USER_ID, pipeline_run_id=response.pipeline_run_id) is None
 
     async def test_failure_clears_registry_entry(self, mocker: MockerFixture) -> None:
         # Spy on the factory to capture the run id minted during the failing run — the
@@ -119,7 +120,7 @@ class TestPipelineRunIdResubmission:
             )
         minted_run_id = mint_spy.spy_return.pipeline_run_id
         # The runner's finally removed the failing run's entry — same id can resubmit.
-        assert manager.get_optional_pipeline(pipeline_run_id=minted_run_id) is None
+        assert manager.get_optional_pipeline(user_id=LOCAL_USER_ID, pipeline_run_id=minted_run_id) is None
 
     async def test_setup_failure_self_cleans_and_same_id_resubmits(self) -> None:
         explicit_run_id = "resubmission-test-run-id"
@@ -137,7 +138,7 @@ class TestPipelineRunIdResubmission:
                 pipe_run_mode=PipeRunMode.DRY,
                 pipeline_run_id=explicit_run_id,
             )
-        assert get_pipeline_manager().get_optional_pipeline(pipeline_run_id=explicit_run_id) is None
+        assert get_pipeline_manager().get_optional_pipeline(user_id="test-user", pipeline_run_id=explicit_run_id) is None
 
         # Resubmission of the SAME explicit id now succeeds (before the fix: process-permanent
         # PipelineManagerAlreadyExistsError).
@@ -154,11 +155,11 @@ class TestPipelineRunIdResubmission:
         try:
             assert pipeline_run_id == explicit_run_id
             assert pipe_job.pipe.code == "echo_topic"
-            assert get_pipeline_manager().get_optional_pipeline(pipeline_run_id=explicit_run_id) is not None
+            assert get_pipeline_manager().get_optional_pipeline(user_id="test-user", pipeline_run_id=explicit_run_id) is not None
         finally:
             # Caller-side teardown (pipeline_run_setup leaves the library open and the run
             # registered on success — execute's finally owns this in production).
-            get_pipeline_manager().remove_pipeline(pipeline_run_id=explicit_run_id)
+            get_pipeline_manager().remove_pipeline(user_id="test-user", pipeline_run_id=explicit_run_id)
             get_library_manager().teardown(library_id=library_id)
             clear_current_library()
 
@@ -212,7 +213,7 @@ class TestPipelineRunIdResubmission:
         # injected flush failure did fire) — otherwise the RuntimeError assert above is vacuous.
         teardown_mock.assert_called_once()
         # The teardown raise must not strand the entry nor clobber the caller's current-library.
-        assert get_pipeline_manager().get_optional_pipeline(pipeline_run_id=explicit_run_id) is None
+        assert get_pipeline_manager().get_optional_pipeline(user_id="test-user", pipeline_run_id=explicit_run_id) is None
         assert get_current_library_id_or_none() == outer_library_id
 
         # Resubmission of the SAME explicit id succeeds once the fault is gone.
@@ -232,6 +233,6 @@ class TestPipelineRunIdResubmission:
             assert pipeline_run_id == explicit_run_id
             assert pipe_job.pipe.code == "echo_topic"
         finally:
-            get_pipeline_manager().remove_pipeline(pipeline_run_id=explicit_run_id)
+            get_pipeline_manager().remove_pipeline(user_id="test-user", pipeline_run_id=explicit_run_id)
             get_library_manager().teardown(library_id=library_id)
             clear_current_library()
