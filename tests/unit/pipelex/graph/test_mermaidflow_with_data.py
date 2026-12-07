@@ -4,12 +4,14 @@ from typing import Any, ClassVar
 from pipelex.graph.graphspec import (
     EdgeSpec,
     GraphSpec,
+    IOData,
     IOSpec,
     NodeIOSpec,
     NodeKind,
     NodeSpec,
     NodeStatus,
     PipelineRef,
+    lift_io_data,
 )
 from pipelex.graph.mermaidflow.mermaidflow_factory import (
     Mermaidflow,
@@ -30,10 +32,16 @@ class TestMermaidflowWithData:
         nodes: list[dict[str, Any]],
         edges: list[dict[str, Any]] | None = None,
     ) -> GraphSpec:
-        """Helper to create a GraphSpec with nodes and edges."""
+        """Helper to create a GraphSpec with nodes and edges, recording the data on their io items once, as the builders do."""
+        stuff_data: dict[str, IOData] = {}
         node_specs: list[NodeSpec] = []
         for node_dict in nodes:
-            node_specs.append(NodeSpec(**node_dict))
+            node_io: NodeIOSpec = node_dict["node_io"]
+            lifted_io = NodeIOSpec(
+                inputs=[lift_io_data(io_spec=item, stuff_data=stuff_data) for item in node_io.inputs],
+                outputs=[lift_io_data(io_spec=item, stuff_data=stuff_data) for item in node_io.outputs],
+            )
+            node_specs.append(NodeSpec(**node_dict).model_copy(update={"node_io": lifted_io}))
 
         edge_specs: list[EdgeSpec] = []
         if edges:
@@ -46,6 +54,7 @@ class TestMermaidflowWithData:
             pipeline_ref=PipelineRef(),
             nodes=node_specs,
             edges=edge_specs,
+            stuff_data=stuff_data,
         )
 
     def test_returns_mermaid_and_stuff(self) -> None:

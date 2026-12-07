@@ -31,12 +31,12 @@ Pipe Execution → GraphTracer → GraphSpec → Renderers → HTML/Mermaid
 | Scenario | CLI | API | Result |
 |----------|-----|-----|--------|
 | Generate execution graph | `pipelex run pipe my_pipe --graph` | `PipelexMTHDSProtocol(execution_config=...).execute(...)` | GraphSpec JSON + HTML viewers |
-| Force include full data | `--graph --graph-full-data` | `data_inclusion.stuff_json_content=True` | Data embedded in IOSpec |
+| Force include full data | `--graph --graph-full-data` | `data_inclusion.stuff_json_content=True` | Each value recorded once in `GraphSpec.stuff_data` |
 | Force exclude data | `--graph --graph-no-data` | The stuff and error `data_inclusion` flags → `False` (`pipe_and_concept_registry` unaffected) | Previews only |
 | Dry run with graph | `--dry-run --graph` | `PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.DRY, execution_config=...)` | Graph of mock execution |
 
 !!! info "JSON Data Included by Default"
-    The default configuration includes the serialized data in graphs: `stuff_json_content`, `error_stack_traces` and `pipe_and_concept_registry` are `true`. A traced input or output carries that JSON content and nothing else — the text and HTML renderings a run used to build for every one of them are gone, because they cost a render on the execution path, growing with text volume times nesting depth, and only the Mermaid viewer read them. `--graph-full-data` turns the data flags on and `--graph-no-data` turns them off, overriding project-specific settings; `pipe_and_concept_registry` is set only via config.
+    The default configuration includes the serialized data in graphs: `stuff_json_content`, `error_stack_traces` and `pipe_and_concept_registry` are `true`. The graph records that JSON content of each traced input or output, once per value, in its `stuff_data`, and nothing else — the text and HTML renderings a run used to build for every one of them are gone, because they cost a render on the execution path, growing with text volume times nesting depth, and only the Mermaid viewer read them. `--graph-full-data` turns the data flags on and `--graph-no-data` turns them off, overriding project-specific settings; `pipe_and_concept_registry` is set only via config.
 
 ---
 
@@ -174,6 +174,9 @@ class GraphSpec(BaseModel):
     edges: list[EdgeSpec]
     usage: GraphUsageSpec | None
     meta: dict[str, Any]
+    pipe_registry: dict[str, dict[str, Any]]
+    concept_registry: dict[str, dict[str, Any]]
+    stuff_data: dict[str, IOData]  # Each distinct value of the run, once, by stuff digest
 
     def to_json(self) -> str:
         return self.model_dump_json(by_alias=True, indent=2)
@@ -183,9 +186,11 @@ class GraphSpec(BaseModel):
 
 `meta.format` is always `"mthds"` on newly emitted Pipelex graphs. `meta.mode` records provenance for renderers and shared tooling: Pipelex execution graphs emit `"dry"` for dry-run/mock execution and `"live"` for real execution. The shared renderer also accepts `"static"` for graphs produced by a static MTHDS graph builder.
 
+`stuff_data` holds each distinct value the run recorded, once, keyed by the digest of the stuff holding it. A node's io items carry no `data` of their own: an item refers to its value through its `digest`, so a value that every step of a sequence reads is recorded once however many steps read it, and a reader looks a stuff's value up as `stuff_data[item.digest]`. `GraphSpec` refuses a node io item that carries `data`. The table is empty when `stuff_json_content` is off. See [IOSpec Data Capture](#iospec-data-capture) for how the builders fill it.
+
 A value too large for the DynamoDB events table is left out of the graph, marked with its size, and never drops its node (see [Event-Log Transport and the Scoped Override](#event-log-transport-and-the-scoped-override)). The size is that of the JSON the value serialized to, in bytes, and a consumer shows it as too large to record rather than showing nothing:
 
-- An io item whose data was left out has `data` set to `null` and `extra["data_omitted_bytes"]` set to the size; its `name`, `concept`, `content_type`, `preview`, `size`, `digest` and `multiplicity` are kept, so the node's data edges are intact.
+- An io item whose data was left out keeps `extra["data_omitted_bytes"]`, set to the size, and its value is missing from `stuff_data` unless another event carried the same stuff whole; its `name`, `concept`, `content_type`, `preview`, `size`, `digest` and `multiplicity` are kept, so the node's data edges are intact.
 - A node's `execution_data` loses the key of each value left out, such as `rendered_user_prompt`, and gains `execution_data["omitted_bytes"]`, which maps each removed key to its size; its small values, such as `resolved_model`, are kept.
 
 Each builder takes the mode from the run itself, never from a default. The in-process tracer takes the `run_mode` its opener states. The assembler takes the `mode` its events state: it is given no mode of its own, and it refuses, with `TraceEventModeError`, a set of events that states more than one mode, which holds more than one run, and an empty set, which states none. `assemble_tracing` records that refusal as the run's `graph_assembly_error` and keeps the run's usage.
@@ -490,7 +495,7 @@ The condition runs every outcome but the last on a copy of the working memory an
 
 Once every outcome has run, the condition registers a `ConditionOutputMerge` (`pipelex/graph/condition_output_merge.py`) through the tracer's `register_condition_output_merge`, which the event log carries as a `ConditionOutputMergeEvent`. It names the condition's node, its output digest and the digests the other outcomes minted for the slot. Only a stuff minted inside the condition is merged: an outcome that hands back a stuff it was given keeps its digest, and nothing is merged when the last outcome resolves its slot absent. Both graph builders apply every merge to the finished graph through `apply_condition_output_merges`, which moves each merged digest onto the condition's, transitively for a condition run as another condition's outcome, across every io item and every edge's stuff digests. The last step of an outcome sequence and the output list of an outcome batch therefore move with their outcome.
 
-Each outcome's io item keeps its own concept and multiplicity, so its node still says what that outcome writes. When the merged outcomes write different concepts or multiplicities, or declare different ones, the merge also carries the condition's declared output concept, a list when the declaration or the invocation's `nb_output` or `multiple_output` makes it one. The declarations count because an outcome's stuff can stand for several: an outcome that is itself a condition hands back only its last outcome's stuff, while its declaration covers every one of them. A list is recorded as `True`, never as an item count, as on every other io item. A condition run as a `PipeBatch`'s branch is given the branch's stuff code, which every outcome mints under, so there is no digest to merge; when its outcomes still write or declare different outputs, the condition records a merge with no merged digest and the typing alone.
+Each outcome's io item keeps its own concept and multiplicity, so its node still says what that outcome writes. The graph's values follow the rename: the condition's output digest keeps the value it holds, the last outcome's, and a merged digest's value is kept under it only when it holds none. When the merged outcomes write different concepts or multiplicities, or declare different ones, the merge also carries the condition's declared output concept, a list when the declaration or the invocation's `nb_output` or `multiple_output` makes it one. The declarations count because an outcome's stuff can stand for several: an outcome that is itself a condition hands back only its last outcome's stuff, while its declaration covers every one of them. A list is recorded as `True`, never as an item count, as on every other io item. A condition run as a `PipeBatch`'s branch is given the branch's stuff code, which every outcome mints under, so there is no digest to merge; when its outcomes still write or declare different outputs, the condition records a merge with no merged digest and the typing alone.
 
 The rewrite gives that typing to every io item on the shared stuff whose node is not inside the condition's outcomes, read off the finished graph's `CONTAINS` edges: the condition's own item, every controller whose output is the condition's, such as a sequence ending on the condition or a batch branch's sequence, and every step reading the stuff. A consumer typing a stuff from the first item naming its digest, which is an enclosing controller's, therefore reads the declaration rather than the concept of whichever outcome ran last. When several typed conditions are merged onto one stuff, an item takes the typing of the outermost one whose outcomes it is not inside, and a node inside another condition's outcomes takes a typing only when it is that typed condition or encloses it: an outer outcome sequence ending on an inner condition carries the inner typing, while the inner condition's sibling outcome keeps its own concept.
 
@@ -581,7 +586,7 @@ In the standalone viewer (`mermaidflow.html`), clicking a stuff node opens its J
 
 ### ReactFlow HTML
 
-ReactFlow HTML is generated directly from GraphSpec — no intermediate ViewSpec layer. The HTML generator embeds GraphSpec as JSON and the client-side JavaScript handles dataflow analysis, layout, and rendering.
+ReactFlow HTML is generated directly from GraphSpec — no intermediate ViewSpec layer. The HTML generator embeds GraphSpec as JSON and the client-side JavaScript handles dataflow analysis, layout, and rendering. The viewer version pinned in `standalone_assets.py` reads a stuff's value off an io item, the first output item in node order carrying its digest or else the first input item, so the generator puts each value of `stuff_data` on that one item and leaves the table out of the page.
 
 ---
 
@@ -613,7 +618,7 @@ See [Event-Log Transport and the Scoped Override](#event-log-transport-and-the-s
 [interpreter.pipeline_execution.graph]
 
 [interpreter.pipeline_execution.graph.data_inclusion]
-stuff_json_content = true       # Include full serialized data
+stuff_json_content = true       # Record each value's full serialized data, once, in GraphSpec.stuff_data
 error_stack_traces = true       # Include full stack traces
 pipe_and_concept_registry = true  # Include pipe and concept registries in the GraphSpec
 
@@ -655,7 +660,7 @@ reactflow_html = true           # Generate ReactFlow HTML
 
 ## IOSpec Data Capture
 
-IOSpec captures input/output data for nodes:
+IOSpec describes a stuff a node reads or writes:
 
 ```python
 class IOSpec(BaseModel):
@@ -665,12 +670,14 @@ class IOSpec(BaseModel):
     preview: str | None  # Truncated preview (max 200 chars)
     size: int | None  # Content size
     digest: str | None  # Unique identifier for data flow
-    data: str | dict[str, Any] | list[str] | list[dict[str, Any]] | None  # Full serialized content
+    data: IOData | None  # Full serialized content, on a trace event's item only
     multiplicity: bool | int | None  # True for a list, None for a single value
     extra: dict[str, Any]  # Extra markers, e.g. `optional` on a declared-optional (`?`) output, `data_omitted_bytes` on data left out for size
 ```
 
 Every site that records a stuff on a node builds its IOSpec with `make_stuff_io_spec` (`pipelex/graph/stuff_io_spec.py`): a pipe's declared inputs at its start, its main output at its end, a lifted pipe's plural companion slots, and a `PipeParallel`'s branch outputs. `concept` is always the bare concept code, and `multiplicity` says whether the stuff is a list, in the encoding the pipe registry uses for a stuff spec: `true` for a variable-length list, a positive integer for a fixed count, `null` for a single value. A run reads it off the value it holds, so a list is `true` whatever its length, an empty list from a lifted plural output included, and a batch's item is single while its aggregate is a list. It never writes the item count, which would make a one-item list read as single and an empty one write `0`. Because the trace events carry the IOSpec whole, both graph builders show the same marker, and a stuff reads the same on its producer's io item and on its consumers'. The Mermaid renderer labels such a stuff `Record[]`.
+
+With `stuff_json_content` on, each recording site puts the stuff's full serialized content in the item's `data`, and the trace event carries the item whole, since a reader of one event has nothing else to read the value from. Both graph builders then record the value once: as they keep a node's item, `lift_io_data` (`pipelex/graph/graphspec.py`) moves its `data` into the graph's `stuff_data` under the item's digest, and the node keeps the item without it. A run whose steps all read one large value records it once rather than once per step. The value kept for a digest is the last one written: in a live run every copy of a stuff is the same, but a dry run writes a condition's one stuff from each of its outcomes in turn, and the condition ends after them with the value it returns, so the graph records that value.
 
 !!! warning "Preview Truncation"
     Previews are automatically truncated to 200 characters. Stack traces are truncated to 2000 characters. Use `--graph-full-data` to capture complete content.

@@ -1,6 +1,6 @@
 """Stuff data collection utilities for graph visualization.
 
-This module provides functions to collect IOSpec data from GraphSpec nodes
+This module provides functions to collect what GraphSpec nodes record about each stuff
 for use in various graph renderers (Mermaid, ReactFlow, etc.).
 
 All functions produce stuff IDs in the format 's_xxx' which is the standard
@@ -61,16 +61,16 @@ def _collect_stuff_field(
 
 
 def collect_stuff_data(graph: GraphSpec) -> dict[str, Any]:
-    """Collect IOSpec.data from all stuff nodes in the graph.
+    """Collect the value of every stuff the graph's nodes refer to, from the graph's `stuff_data`.
 
     Args:
         graph: The GraphSpec to extract data from.
 
     Returns:
-        Dict mapping stuff IDs (s_xxx format) to their IOSpec.data content.
-        Only includes entries where data is not None.
+        Dict mapping stuff IDs (s_xxx format) to the value the graph records under their digest.
+        Only includes the stuffs whose value the graph records.
     """
-    return _collect_stuff_field(graph, extractor=lambda io_spec: io_spec.data)
+    return _collect_stuff_field(graph, extractor=lambda io_spec: graph.stuff_data.get(io_spec.digest) if io_spec.digest else None)
 
 
 def collect_stuff_content_type(graph: GraphSpec) -> dict[str, str]:

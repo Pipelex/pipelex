@@ -26,9 +26,7 @@
             "preview": null,
             "size": null,
             "digest": "2Xx9X",
-            "data": {
-              "url": "data/CVx5/CV-01.pdf"
-            },
+            "data": null,
             "extra": {}
           },
           {
@@ -38,9 +36,7 @@
             "preview": null,
             "size": null,
             "digest": "m4mLi",
-            "data": {
-              "url": "https://pipelex-web.s3.amazonaws.com/demo/Job-Offer.pdf"
-            },
+            "data": null,
             "extra": {}
           }
         ],
@@ -52,36 +48,7 @@
             "preview": null,
             "size": null,
             "digest": "fY7HW",
-            "data": {
-              "overall_match_score": 10.0,
-              "matching_skills": "Customer Service, Organizational Skills, Leadership",
-              "missing_skills": "Experience selling SaaS solutions to Fortune 500 enterprises, Strong executive presence with ability to engage C-suite buyers, Experience in CRM, cloud infrastructure, or enterprise software markets, Track record of building sales teams from early stage through scale, Expertise in account-based selling and strategic account management, Strong analytical skills with proficiency in ACME, sales analytics tools, History of developing talent - multiple direct reports promoted to leadership roles, Experience with channel/partner sales models, Passion for coaching and developing high-performing teams",
-              "experience_alignment": "Candidate has 8.25 years of experience, which is below the required 12+ years.",
-              "areas_of_concern": "The candidate lacks the required experience in enterprise sales and SaaS solutions, which are critical for the role.",
-              "areas_to_explore": "Discuss the candidate's understanding of enterprise sales processes, their experience with team leadership, and how they plan to bridge the gap in their SaaS knowledge.",
-              "questions": [
-                {
-                  "question_text": "Can you describe your experience with enterprise sales processes, particularly in relation to SaaS solutions?",
-                  "purpose": "To verify the candidate's understanding of enterprise sales processes and identify any gaps in their experience with SaaS solutions."
-                },
-                {
-                  "question_text": "What strategies have you used in your previous roles to lead and develop high-performing sales teams?",
-                  "purpose": "To assess the candidate's leadership skills and experience in building and managing sales teams."
-                },
-                {
-                  "question_text": "How do you engage with C-suite executives, and can you provide an example of a successful interaction?",
-                  "purpose": "To evaluate the candidate's executive presence and ability to connect with high-level stakeholders."
-                },
-                {
-                  "question_text": "Given your background in customer service and sales, how do you plan to bridge the gap in your knowledge of SaaS and enterprise software markets?",
-                  "purpose": "To explore the candidate's willingness to learn and adapt to new markets and technologies."
-                },
-                {
-                  "question_text": "Can you share an example of how you've coached or mentored team members to achieve their goals?",
-                  "purpose": "To assess the candidate's passion for developing talent and their experience in fostering high-performing teams."
-                }
-              ]
-            },
+            "data": null,
             "extra": {}
           }
         ]
@@ -109,9 +76,7 @@
             "preview": null,
             "size": null,
             "digest": "2Xx9X",
-            "data": {
-              "url": "data/CVx5/CV-01.pdf"
-            },
+            "data": null,
             "extra": {}
           },
           {
@@ -121,9 +86,7 @@
             "preview": null,
             "size": null,
             "digest": "m4mLi",
-            "data": {
-              "url": "https://pipelex-web.s3.amazonaws.com/demo/Job-Offer.pdf"
-            },
+            "data": null,
             "extra": {}
           }
         ],
@@ -152,9 +115,7 @@
             "preview": null,
             "size": null,
             "digest": "2Xx9X",
-            "data": {
-              "url": "data/CVx5/CV-01.pdf"
-            },
+            "data": null,
             "extra": {}
           }
         ],
@@ -166,19 +127,7 @@
             "preview": null,
             "size": null,
             "digest": "DeDJQ",
-            "data": {
-              "items": [
-                {
-                  "text_and_images": {
-                    "text": {
-                      "text": "# JOHN DOE\n\n\n## Full Address . City, State, ZIP . Phone Number . E-mail\n\nOBJECTIVE: Design apparel print for an innovative retail company\n\nEDUCATION:\n\nUNIVERSITY OF MINNESOTA\nCollege of Design\n\" Bachelor of Science in Graphic Design\n\n\" Cumulative GPA 3.93, Dean's List\n\n\" Twin cities Iron Range Scholarship\n\nCity, State\nMay 2011\n\nWORK EXPERIENCE:\n\nAMERICAN EAGLE\nSales Associate\n\nCity, State\nJuly 2009 - present\n\n· Collaborated with the store merchandiser creating displays to attract clientele\n\n\" Use my trend awareness to assist customers in their shopping experience\n\n\" Thoroughly scan every piece of merchandise for inventory control\n\n\" Process shipment to increase my product knowledge\n\nPLANET BEACH\nSpa Consultant\nCity, State\nAug. 2008 - present\n\n\" Sell retail and memberships to meet company sales goals\n\n\" Build organizational skills by single handedly running all operating procedures\n\n\" Communicate with clients to fulfill their wants and needs\n\n\" Attend promotional events to market our services\n\n\" Handle cash and deposits during opening and closing\n\n\" Received employee of the month award twice\n\nHEARTBREAKER\nSales Associate\nCity, State\nMay 2008 - Aug. 2008\n\n· Stocked sales floor with fast fashion inventory\n\n· Marked down items allowing me to see unsuccessful merchandise in a retail market\n\n\" Offered advice and assistance to each guest\n\nVICTORIA'S SECRET\nFashion Representative\nCity, State\nJan. 2006 - Feb. 2009\n\n\" Applied my leadership skills by assisting in the training of coworkers\n\n\" Set up mannequins and displays in order to entice future customers\n\n· Provided superior customer service by helping with consumer decisions\n\n\" Took seasonal inventory\n\nVOLUNTEER EXPERIENCE:\n\nTARGET CORPORATION\nBrand Ambassador\n\nCity, State\nAugust 2009\n\n\" Represented Periscope Marketing and Target Inc. at a college event\n\n\" Engaged University of Minnesota freshman in the Target brand experience\n"
-                    },
-                    "images": []
-                  },
-                  "page_view": null
-                }
-              ]
-            },
+            "data": null,
             "extra": {}
           }
         ]
@@ -206,9 +155,7 @@
             "preview": null,
             "size": null,
             "digest": "m4mLi",
-            "data": {
-              "url": "https://pipelex-web.s3.amazonaws.com/demo/Job-Offer.pdf"
-            },
+            "data": null,
             "extra": {}
           }
         ],
@@ -220,28 +167,7 @@
             "preview": null,
             "size": null,
             "digest": "Btqdw",
-            "data": {
-              "items": [
-                {
-                  "text_and_images": {
-                    "text": {
-                      "text": "# Vice President, Enterprise Sales\n\nACME · San Francisco, CA (Hybrid)\nFull-time . Executive Level\n\n\n## About ACME\n\nACME is the global leader in CRM, empowering companies to connect with their customers in entirely new ways.\nBuilt on our core values of Trust, Customer Success, Innovation, and Equality, we're transforming how businesses\nengage with their customers across sales, service, marketing, and more.\n\n\n## The Opportunity\n\nWe're seeking an exceptional Vice President of Enterprise Sales to lead our North American Enterprise\nsegment and drive the next phase of our growth. This is a high-impact role where you'll build and scale a world-\nclass sales organization, own significant revenue accountability, and work directly with C-suite executives at\nFortune 500 companies.\n\nAs VP of Enterprise Sales, you'll lead 60+ enterprise account executives, own $180M+ in ARR quota, and play a\ncritical role in shaping our go-to-market strategy. This is an opportunity to make your mark at one of the world's\nmost innovative technology companies.\n\n\n## What You'll Do\n\n· Lead & Scale: Build and develop a high-performing team of 60+ enterprise sales professionals across multiple\nregions\n\n· Drive Revenue: Own and deliver $180M+ ARR with full P&L accountability and strategic planning\nresponsibility\n\n· Strategic Execution: Develop and implement sales strategies that accelerate pipeline growth and increase\nwin rates\n\n· Customer Relationships: Build and maintain executive relationships with C-level stakeholders at our largest\naccounts\n\n· Sales Excellence: Drive operational rigor through accurate forecasting, process optimization, and data-driven\ndecision making\n\n· Talent Development: Coach, mentor, and develop the next generation of sales leaders\n\n· Cross-functional Leadership: Partner with Product, Marketing, Customer Success, and Channel teams to\ndeliver integrated solutions\n\n· Innovation: Champion new sales methodologies, tools, and approaches that improve team productivity\n\n\n## What You Bring\n\n\n### Required Qualifications\n\n· 12+ years of progressive B2B sales experience with at least 5 years in VP-level or equivalent leadership roles\n\n· Proven track record of building and scaling enterprise sales teams of 50+ people\n\n· Demonstrated success managing $100M+ ARR quotas and consistently exceeding targets\n\n· Deep expertise in complex, consultative sales with 6-12 month sales cycles\n\n<!-- PageBreak -->\n\n"
-                    },
-                    "images": []
-                  },
-                  "page_view": null
-                },
-                {
-                  "text_and_images": {
-                    "text": {
-                      "text": "· Experience selling SaaS solutions to Fortune 500 enterprises\n\n· Strong executive presence with ability to engage C-suite buyers\n\n· Bachelor's degree required; MBA preferred\n\n\n### What Sets You Apart\n\n· Experience in CRM, cloud infrastructure, or enterprise software markets\n\n· Track record of building sales teams from early stage through scale\n\n· Expertise in account-based selling and strategic account management\n\n· Strong analytical skills with proficiency in ACME, sales analytics tools\n\n· History of developing talent - multiple direct reports promoted to leadership roles\n\n· Experience with channel/partner sales models\n\n· Passion for coaching and developing high-performing teams\n\n\n### Leadership Competencies\n\n· Strategic thinking and business acumen\n\n· Exceptional communication and executive presence\n\n· Data-driven decision making\n\n· Change management and organizational development\n\n· Cross-functional collaboration\n\n· Diversity, equity, and inclusion advocacy\n\n\n### Compensation & Benefits\n\n\n#### Total Target Compensation: $975,000\n\n· Base Salary: $325,000\n\n· Variable Compensation: $650,000 (at 100% quota attainment)\n\n· Equity: RSU grant valued at $500,000 (4-year vesting)\n\n· Sign-on Bonus: $100,000\n\n\n#### Comprehensive Benefits Package\n\n\n<table>\n<tr>\n<td>· Premium medical, dental, and vision coverage</td>\n<td>· 401(k) with 6% company match</td>\n</tr>\n<tr>\n<td>· Flexible PTO policy</td>\n<td>· $5,000 annual professional development budget</td>\n</tr>\n<tr>\n<td>· Executive coaching program</td>\n<td>· Wellness reimbursement ($1,200/year)</td>\n</tr>\n<tr>\n<td>· 8 paid volunteer days (VTO)</td>\n<td>· Paid parental leave (26 weeks primary caregiver)</td>\n</tr>\n<tr>\n<td>· Employee stock purchase plan (15% discount)</td>\n<td>· Relocation assistance available</td>\n</tr>\n</table>\n"
-                    },
-                    "images": []
-                  },
-                  "page_view": null
-                }
-              ]
-            },
+            "data": null,
             "extra": {}
           }
         ]
@@ -269,19 +195,7 @@
             "preview": null,
             "size": null,
             "digest": "DeDJQ",
-            "data": {
-              "items": [
-                {
-                  "text_and_images": {
-                    "text": {
-                      "text": "# JOHN DOE\n\n\n## Full Address . City, State, ZIP . Phone Number . E-mail\n\nOBJECTIVE: Design apparel print for an innovative retail company\n\nEDUCATION:\n\nUNIVERSITY OF MINNESOTA\nCollege of Design\n\" Bachelor of Science in Graphic Design\n\n\" Cumulative GPA 3.93, Dean's List\n\n\" Twin cities Iron Range Scholarship\n\nCity, State\nMay 2011\n\nWORK EXPERIENCE:\n\nAMERICAN EAGLE\nSales Associate\n\nCity, State\nJuly 2009 - present\n\n· Collaborated with the store merchandiser creating displays to attract clientele\n\n\" Use my trend awareness to assist customers in their shopping experience\n\n\" Thoroughly scan every piece of merchandise for inventory control\n\n\" Process shipment to increase my product knowledge\n\nPLANET BEACH\nSpa Consultant\nCity, State\nAug. 2008 - present\n\n\" Sell retail and memberships to meet company sales goals\n\n\" Build organizational skills by single handedly running all operating procedures\n\n\" Communicate with clients to fulfill their wants and needs\n\n\" Attend promotional events to market our services\n\n\" Handle cash and deposits during opening and closing\n\n\" Received employee of the month award twice\n\nHEARTBREAKER\nSales Associate\nCity, State\nMay 2008 - Aug. 2008\n\n· Stocked sales floor with fast fashion inventory\n\n· Marked down items allowing me to see unsuccessful merchandise in a retail market\n\n\" Offered advice and assistance to each guest\n\nVICTORIA'S SECRET\nFashion Representative\nCity, State\nJan. 2006 - Feb. 2009\n\n\" Applied my leadership skills by assisting in the training of coworkers\n\n\" Set up mannequins and displays in order to entice future customers\n\n· Provided superior customer service by helping with consumer decisions\n\n\" Took seasonal inventory\n\nVOLUNTEER EXPERIENCE:\n\nTARGET CORPORATION\nBrand Ambassador\n\nCity, State\nAugust 2009\n\n\" Represented Periscope Marketing and Target Inc. at a college event\n\n\" Engaged University of Minnesota freshman in the Target brand experience\n"
-                    },
-                    "images": []
-                  },
-                  "page_view": null
-                }
-              ]
-            },
+            "data": null,
             "extra": {}
           },
           {
@@ -291,28 +205,7 @@
             "preview": null,
             "size": null,
             "digest": "Btqdw",
-            "data": {
-              "items": [
-                {
-                  "text_and_images": {
-                    "text": {
-                      "text": "# Vice President, Enterprise Sales\n\nACME · San Francisco, CA (Hybrid)\nFull-time . Executive Level\n\n\n## About ACME\n\nACME is the global leader in CRM, empowering companies to connect with their customers in entirely new ways.\nBuilt on our core values of Trust, Customer Success, Innovation, and Equality, we're transforming how businesses\nengage with their customers across sales, service, marketing, and more.\n\n\n## The Opportunity\n\nWe're seeking an exceptional Vice President of Enterprise Sales to lead our North American Enterprise\nsegment and drive the next phase of our growth. This is a high-impact role where you'll build and scale a world-\nclass sales organization, own significant revenue accountability, and work directly with C-suite executives at\nFortune 500 companies.\n\nAs VP of Enterprise Sales, you'll lead 60+ enterprise account executives, own $180M+ in ARR quota, and play a\ncritical role in shaping our go-to-market strategy. This is an opportunity to make your mark at one of the world's\nmost innovative technology companies.\n\n\n## What You'll Do\n\n· Lead & Scale: Build and develop a high-performing team of 60+ enterprise sales professionals across multiple\nregions\n\n· Drive Revenue: Own and deliver $180M+ ARR with full P&L accountability and strategic planning\nresponsibility\n\n· Strategic Execution: Develop and implement sales strategies that accelerate pipeline growth and increase\nwin rates\n\n· Customer Relationships: Build and maintain executive relationships with C-level stakeholders at our largest\naccounts\n\n· Sales Excellence: Drive operational rigor through accurate forecasting, process optimization, and data-driven\ndecision making\n\n· Talent Development: Coach, mentor, and develop the next generation of sales leaders\n\n· Cross-functional Leadership: Partner with Product, Marketing, Customer Success, and Channel teams to\ndeliver integrated solutions\n\n· Innovation: Champion new sales methodologies, tools, and approaches that improve team productivity\n\n\n## What You Bring\n\n\n### Required Qualifications\n\n· 12+ years of progressive B2B sales experience with at least 5 years in VP-level or equivalent leadership roles\n\n· Proven track record of building and scaling enterprise sales teams of 50+ people\n\n· Demonstrated success managing $100M+ ARR quotas and consistently exceeding targets\n\n· Deep expertise in complex, consultative sales with 6-12 month sales cycles\n\n<!-- PageBreak -->\n\n"
-                    },
-                    "images": []
-                  },
-                  "page_view": null
-                },
-                {
-                  "text_and_images": {
-                    "text": {
-                      "text": "· Experience selling SaaS solutions to Fortune 500 enterprises\n\n· Strong executive presence with ability to engage C-suite buyers\n\n· Bachelor's degree required; MBA preferred\n\n\n### What Sets You Apart\n\n· Experience in CRM, cloud infrastructure, or enterprise software markets\n\n· Track record of building sales teams from early stage through scale\n\n· Expertise in account-based selling and strategic account management\n\n· Strong analytical skills with proficiency in ACME, sales analytics tools\n\n· History of developing talent - multiple direct reports promoted to leadership roles\n\n· Experience with channel/partner sales models\n\n· Passion for coaching and developing high-performing teams\n\n\n### Leadership Competencies\n\n· Strategic thinking and business acumen\n\n· Exceptional communication and executive presence\n\n· Data-driven decision making\n\n· Change management and organizational development\n\n· Cross-functional collaboration\n\n· Diversity, equity, and inclusion advocacy\n\n\n### Compensation & Benefits\n\n\n#### Total Target Compensation: $975,000\n\n· Base Salary: $325,000\n\n· Variable Compensation: $650,000 (at 100% quota attainment)\n\n· Equity: RSU grant valued at $500,000 (4-year vesting)\n\n· Sign-on Bonus: $100,000\n\n\n#### Comprehensive Benefits Package\n\n\n<table>\n<tr>\n<td>· Premium medical, dental, and vision coverage</td>\n<td>· 401(k) with 6% company match</td>\n</tr>\n<tr>\n<td>· Flexible PTO policy</td>\n<td>· $5,000 annual professional development budget</td>\n</tr>\n<tr>\n<td>· Executive coaching program</td>\n<td>· Wellness reimbursement ($1,200/year)</td>\n</tr>\n<tr>\n<td>· 8 paid volunteer days (VTO)</td>\n<td>· Paid parental leave (26 weeks primary caregiver)</td>\n</tr>\n<tr>\n<td>· Employee stock purchase plan (15% discount)</td>\n<td>· Relocation assistance available</td>\n</tr>\n</table>\n"
-                    },
-                    "images": []
-                  },
-                  "page_view": null
-                }
-              ]
-            },
+            "data": null,
             "extra": {}
           }
         ],
@@ -341,19 +234,7 @@
             "preview": null,
             "size": null,
             "digest": "DeDJQ",
-            "data": {
-              "items": [
-                {
-                  "text_and_images": {
-                    "text": {
-                      "text": "# JOHN DOE\n\n\n## Full Address . City, State, ZIP . Phone Number . E-mail\n\nOBJECTIVE: Design apparel print for an innovative retail company\n\nEDUCATION:\n\nUNIVERSITY OF MINNESOTA\nCollege of Design\n\" Bachelor of Science in Graphic Design\n\n\" Cumulative GPA 3.93, Dean's List\n\n\" Twin cities Iron Range Scholarship\n\nCity, State\nMay 2011\n\nWORK EXPERIENCE:\n\nAMERICAN EAGLE\nSales Associate\n\nCity, State\nJuly 2009 - present\n\n· Collaborated with the store merchandiser creating displays to attract clientele\n\n\" Use my trend awareness to assist customers in their shopping experience\n\n\" Thoroughly scan every piece of merchandise for inventory control\n\n\" Process shipment to increase my product knowledge\n\nPLANET BEACH\nSpa Consultant\nCity, State\nAug. 2008 - present\n\n\" Sell retail and memberships to meet company sales goals\n\n\" Build organizational skills by single handedly running all operating procedures\n\n\" Communicate with clients to fulfill their wants and needs\n\n\" Attend promotional events to market our services\n\n\" Handle cash and deposits during opening and closing\n\n\" Received employee of the month award twice\n\nHEARTBREAKER\nSales Associate\nCity, State\nMay 2008 - Aug. 2008\n\n· Stocked sales floor with fast fashion inventory\n\n· Marked down items allowing me to see unsuccessful merchandise in a retail market\n\n\" Offered advice and assistance to each guest\n\nVICTORIA'S SECRET\nFashion Representative\nCity, State\nJan. 2006 - Feb. 2009\n\n\" Applied my leadership skills by assisting in the training of coworkers\n\n\" Set up mannequins and displays in order to entice future customers\n\n· Provided superior customer service by helping with consumer decisions\n\n\" Took seasonal inventory\n\nVOLUNTEER EXPERIENCE:\n\nTARGET CORPORATION\nBrand Ambassador\n\nCity, State\nAugust 2009\n\n\" Represented Periscope Marketing and Target Inc. at a college event\n\n\" Engaged University of Minnesota freshman in the Target brand experience\n"
-                    },
-                    "images": []
-                  },
-                  "page_view": null
-                }
-              ]
-            },
+            "data": null,
             "extra": {}
           }
         ],
@@ -365,13 +246,7 @@
             "preview": null,
             "size": null,
             "digest": "7BdAZ",
-            "data": {
-              "skills": "Graphic Design, Trend Awareness, Customer Service, Organizational Skills, Leadership, Inventory Control, Sales",
-              "years_of_experience": 8.25,
-              "education": "Bachelor of Science in Graphic Design, University of Minnesota, College of Design, May 2011",
-              "previous_roles": "Sales Associate at American Eagle, Spa Consultant at Planet Beach, Sales Associate at Heartbreaker, Fashion Representative at Victoria's Secret",
-              "key_achievements": "Received employee of the month award twice at Planet Beach."
-            },
+            "data": null,
             "extra": {}
           }
         ]
@@ -399,28 +274,7 @@
             "preview": null,
             "size": null,
             "digest": "Btqdw",
-            "data": {
-              "items": [
-                {
-                  "text_and_images": {
-                    "text": {
-                      "text": "# Vice President, Enterprise Sales\n\nACME · San Francisco, CA (Hybrid)\nFull-time . Executive Level\n\n\n## About ACME\n\nACME is the global leader in CRM, empowering companies to connect with their customers in entirely new ways.\nBuilt on our core values of Trust, Customer Success, Innovation, and Equality, we're transforming how businesses\nengage with their customers across sales, service, marketing, and more.\n\n\n## The Opportunity\n\nWe're seeking an exceptional Vice President of Enterprise Sales to lead our North American Enterprise\nsegment and drive the next phase of our growth. This is a high-impact role where you'll build and scale a world-\nclass sales organization, own significant revenue accountability, and work directly with C-suite executives at\nFortune 500 companies.\n\nAs VP of Enterprise Sales, you'll lead 60+ enterprise account executives, own $180M+ in ARR quota, and play a\ncritical role in shaping our go-to-market strategy. This is an opportunity to make your mark at one of the world's\nmost innovative technology companies.\n\n\n## What You'll Do\n\n· Lead & Scale: Build and develop a high-performing team of 60+ enterprise sales professionals across multiple\nregions\n\n· Drive Revenue: Own and deliver $180M+ ARR with full P&L accountability and strategic planning\nresponsibility\n\n· Strategic Execution: Develop and implement sales strategies that accelerate pipeline growth and increase\nwin rates\n\n· Customer Relationships: Build and maintain executive relationships with C-level stakeholders at our largest\naccounts\n\n· Sales Excellence: Drive operational rigor through accurate forecasting, process optimization, and data-driven\ndecision making\n\n· Talent Development: Coach, mentor, and develop the next generation of sales leaders\n\n· Cross-functional Leadership: Partner with Product, Marketing, Customer Success, and Channel teams to\ndeliver integrated solutions\n\n· Innovation: Champion new sales methodologies, tools, and approaches that improve team productivity\n\n\n## What You Bring\n\n\n### Required Qualifications\n\n· 12+ years of progressive B2B sales experience with at least 5 years in VP-level or equivalent leadership roles\n\n· Proven track record of building and scaling enterprise sales teams of 50+ people\n\n· Demonstrated success managing $100M+ ARR quotas and consistently exceeding targets\n\n· Deep expertise in complex, consultative sales with 6-12 month sales cycles\n\n<!-- PageBreak -->\n\n"
-                    },
-                    "images": []
-                  },
-                  "page_view": null
-                },
-                {
-                  "text_and_images": {
-                    "text": {
-                      "text": "· Experience selling SaaS solutions to Fortune 500 enterprises\n\n· Strong executive presence with ability to engage C-suite buyers\n\n· Bachelor's degree required; MBA preferred\n\n\n### What Sets You Apart\n\n· Experience in CRM, cloud infrastructure, or enterprise software markets\n\n· Track record of building sales teams from early stage through scale\n\n· Expertise in account-based selling and strategic account management\n\n· Strong analytical skills with proficiency in ACME, sales analytics tools\n\n· History of developing talent - multiple direct reports promoted to leadership roles\n\n· Experience with channel/partner sales models\n\n· Passion for coaching and developing high-performing teams\n\n\n### Leadership Competencies\n\n· Strategic thinking and business acumen\n\n· Exceptional communication and executive presence\n\n· Data-driven decision making\n\n· Change management and organizational development\n\n· Cross-functional collaboration\n\n· Diversity, equity, and inclusion advocacy\n\n\n### Compensation & Benefits\n\n\n#### Total Target Compensation: $975,000\n\n· Base Salary: $325,000\n\n· Variable Compensation: $650,000 (at 100% quota attainment)\n\n· Equity: RSU grant valued at $500,000 (4-year vesting)\n\n· Sign-on Bonus: $100,000\n\n\n#### Comprehensive Benefits Package\n\n\n<table>\n<tr>\n<td>· Premium medical, dental, and vision coverage</td>\n<td>· 401(k) with 6% company match</td>\n</tr>\n<tr>\n<td>· Flexible PTO policy</td>\n<td>· $5,000 annual professional development budget</td>\n</tr>\n<tr>\n<td>· Executive coaching program</td>\n<td>· Wellness reimbursement ($1,200/year)</td>\n</tr>\n<tr>\n<td>· 8 paid volunteer days (VTO)</td>\n<td>· Paid parental leave (26 weeks primary caregiver)</td>\n</tr>\n<tr>\n<td>· Employee stock purchase plan (15% discount)</td>\n<td>· Relocation assistance available</td>\n</tr>\n</table>\n"
-                    },
-                    "images": []
-                  },
-                  "page_view": null
-                }
-              ]
-            },
+            "data": null,
             "extra": {}
           }
         ],
@@ -432,13 +286,7 @@
             "preview": null,
             "size": null,
             "digest": "gebXq",
-            "data": {
-              "required_skills": "Experience selling SaaS solutions to Fortune 500 enterprises, Strong executive presence with ability to engage C-suite buyers",
-              "preferred_skills": "Experience in CRM, cloud infrastructure, or enterprise software markets, Track record of building sales teams from early stage through scale, Expertise in account-based selling and strategic account management, Strong analytical skills with proficiency in ACME, sales analytics tools, History of developing talent - multiple direct reports promoted to leadership roles, Experience with channel/partner sales models, Passion for coaching and developing high-performing teams",
-              "responsibilities": "Lead and develop a high-performing team of 60+ enterprise sales professionals, Own and deliver $180M+ ARR with full P&L accountability, Develop and implement sales strategies that accelerate pipeline growth and increase win rates, Build and maintain executive relationships with C-level stakeholders, Drive operational rigor through accurate forecasting and process optimization, Coach, mentor, and develop the next generation of sales leaders, Partner with Product, Marketing, Customer Success, and Channel teams to deliver integrated solutions, Champion new sales methodologies and tools to improve team productivity",
-              "qualifications": "Bachelor's degree required; MBA preferred",
-              "experience_level": "12+ years"
-            },
+            "data": null,
             "extra": {}
           }
         ]
@@ -466,13 +314,7 @@
             "preview": null,
             "size": null,
             "digest": "7BdAZ",
-            "data": {
-              "skills": "Graphic Design, Trend Awareness, Customer Service, Organizational Skills, Leadership, Inventory Control, Sales",
-              "years_of_experience": 8.25,
-              "education": "Bachelor of Science in Graphic Design, University of Minnesota, College of Design, May 2011",
-              "previous_roles": "Sales Associate at American Eagle, Spa Consultant at Planet Beach, Sales Associate at Heartbreaker, Fashion Representative at Victoria's Secret",
-              "key_achievements": "Received employee of the month award twice at Planet Beach."
-            },
+            "data": null,
             "extra": {}
           },
           {
@@ -482,13 +324,7 @@
             "preview": null,
             "size": null,
             "digest": "gebXq",
-            "data": {
-              "required_skills": "Experience selling SaaS solutions to Fortune 500 enterprises, Strong executive presence with ability to engage C-suite buyers",
-              "preferred_skills": "Experience in CRM, cloud infrastructure, or enterprise software markets, Track record of building sales teams from early stage through scale, Expertise in account-based selling and strategic account management, Strong analytical skills with proficiency in ACME, sales analytics tools, History of developing talent - multiple direct reports promoted to leadership roles, Experience with channel/partner sales models, Passion for coaching and developing high-performing teams",
-              "responsibilities": "Lead and develop a high-performing team of 60+ enterprise sales professionals, Own and deliver $180M+ ARR with full P&L accountability, Develop and implement sales strategies that accelerate pipeline growth and increase win rates, Build and maintain executive relationships with C-level stakeholders, Drive operational rigor through accurate forecasting and process optimization, Coach, mentor, and develop the next generation of sales leaders, Partner with Product, Marketing, Customer Success, and Channel teams to deliver integrated solutions, Champion new sales methodologies and tools to improve team productivity",
-              "qualifications": "Bachelor's degree required; MBA preferred",
-              "experience_level": "12+ years"
-            },
+            "data": null,
             "extra": {}
           }
         ],
@@ -500,14 +336,7 @@
             "preview": null,
             "size": null,
             "digest": "NqhQ2",
-            "data": {
-              "overall_match_score": 10.0,
-              "matching_skills": "Customer Service, Organizational Skills, Leadership",
-              "missing_skills": "Experience selling SaaS solutions to Fortune 500 enterprises, Strong executive presence with ability to engage C-suite buyers, Experience in CRM, cloud infrastructure, or enterprise software markets, Track record of building sales teams from early stage through scale, Expertise in account-based selling and strategic account management, Strong analytical skills with proficiency in ACME, sales analytics tools, History of developing talent - multiple direct reports promoted to leadership roles, Experience with channel/partner sales models, Passion for coaching and developing high-performing teams",
-              "experience_alignment": "Candidate has 8.25 years of experience, which is below the required 12+ years.",
-              "areas_of_concern": "The candidate lacks the required experience in enterprise sales and SaaS solutions, which are critical for the role.",
-              "areas_to_explore": "Discuss the candidate's understanding of enterprise sales processes, their experience with team leadership, and how they plan to bridge the gap in their SaaS knowledge."
-            },
+            "data": null,
             "extra": {}
           }
         ]
@@ -535,13 +364,7 @@
             "preview": null,
             "size": null,
             "digest": "7BdAZ",
-            "data": {
-              "skills": "Graphic Design, Trend Awareness, Customer Service, Organizational Skills, Leadership, Inventory Control, Sales",
-              "years_of_experience": 8.25,
-              "education": "Bachelor of Science in Graphic Design, University of Minnesota, College of Design, May 2011",
-              "previous_roles": "Sales Associate at American Eagle, Spa Consultant at Planet Beach, Sales Associate at Heartbreaker, Fashion Representative at Victoria's Secret",
-              "key_achievements": "Received employee of the month award twice at Planet Beach."
-            },
+            "data": null,
             "extra": {}
           },
           {
@@ -551,13 +374,7 @@
             "preview": null,
             "size": null,
             "digest": "gebXq",
-            "data": {
-              "required_skills": "Experience selling SaaS solutions to Fortune 500 enterprises, Strong executive presence with ability to engage C-suite buyers",
-              "preferred_skills": "Experience in CRM, cloud infrastructure, or enterprise software markets, Track record of building sales teams from early stage through scale, Expertise in account-based selling and strategic account management, Strong analytical skills with proficiency in ACME, sales analytics tools, History of developing talent - multiple direct reports promoted to leadership roles, Experience with channel/partner sales models, Passion for coaching and developing high-performing teams",
-              "responsibilities": "Lead and develop a high-performing team of 60+ enterprise sales professionals, Own and deliver $180M+ ARR with full P&L accountability, Develop and implement sales strategies that accelerate pipeline growth and increase win rates, Build and maintain executive relationships with C-level stakeholders, Drive operational rigor through accurate forecasting and process optimization, Coach, mentor, and develop the next generation of sales leaders, Partner with Product, Marketing, Customer Success, and Channel teams to deliver integrated solutions, Champion new sales methodologies and tools to improve team productivity",
-              "qualifications": "Bachelor's degree required; MBA preferred",
-              "experience_level": "12+ years"
-            },
+            "data": null,
             "extra": {}
           },
           {
@@ -567,14 +384,7 @@
             "preview": null,
             "size": null,
             "digest": "NqhQ2",
-            "data": {
-              "overall_match_score": 10.0,
-              "matching_skills": "Customer Service, Organizational Skills, Leadership",
-              "missing_skills": "Experience selling SaaS solutions to Fortune 500 enterprises, Strong executive presence with ability to engage C-suite buyers, Experience in CRM, cloud infrastructure, or enterprise software markets, Track record of building sales teams from early stage through scale, Expertise in account-based selling and strategic account management, Strong analytical skills with proficiency in ACME, sales analytics tools, History of developing talent - multiple direct reports promoted to leadership roles, Experience with channel/partner sales models, Passion for coaching and developing high-performing teams",
-              "experience_alignment": "Candidate has 8.25 years of experience, which is below the required 12+ years.",
-              "areas_of_concern": "The candidate lacks the required experience in enterprise sales and SaaS solutions, which are critical for the role.",
-              "areas_to_explore": "Discuss the candidate's understanding of enterprise sales processes, their experience with team leadership, and how they plan to bridge the gap in their SaaS knowledge."
-            },
+            "data": null,
             "extra": {}
           }
         ],
@@ -586,30 +396,7 @@
             "preview": null,
             "size": null,
             "digest": "hN4HZ",
-            "data": {
-              "items": [
-                {
-                  "question_text": "Can you describe your experience with enterprise sales processes, particularly in relation to SaaS solutions?",
-                  "purpose": "To verify the candidate's understanding of enterprise sales processes and identify any gaps in their experience with SaaS solutions."
-                },
-                {
-                  "question_text": "What strategies have you used in your previous roles to lead and develop high-performing sales teams?",
-                  "purpose": "To assess the candidate's leadership skills and experience in building and managing sales teams."
-                },
-                {
-                  "question_text": "How do you engage with C-suite executives, and can you provide an example of a successful interaction?",
-                  "purpose": "To evaluate the candidate's executive presence and ability to connect with high-level stakeholders."
-                },
-                {
-                  "question_text": "Given your background in customer service and sales, how do you plan to bridge the gap in your knowledge of SaaS and enterprise software markets?",
-                  "purpose": "To explore the candidate's willingness to learn and adapt to new markets and technologies."
-                },
-                {
-                  "question_text": "Can you share an example of how you've coached or mentored team members to achieve their goals?",
-                  "purpose": "To assess the candidate's passion for developing talent and their experience in fostering high-performing teams."
-                }
-              ]
-            },
+            "data": null,
             "extra": {}
           }
         ]
@@ -637,14 +424,7 @@
             "preview": null,
             "size": null,
             "digest": "NqhQ2",
-            "data": {
-              "overall_match_score": 10.0,
-              "matching_skills": "Customer Service, Organizational Skills, Leadership",
-              "missing_skills": "Experience selling SaaS solutions to Fortune 500 enterprises, Strong executive presence with ability to engage C-suite buyers, Experience in CRM, cloud infrastructure, or enterprise software markets, Track record of building sales teams from early stage through scale, Expertise in account-based selling and strategic account management, Strong analytical skills with proficiency in ACME, sales analytics tools, History of developing talent - multiple direct reports promoted to leadership roles, Experience with channel/partner sales models, Passion for coaching and developing high-performing teams",
-              "experience_alignment": "Candidate has 8.25 years of experience, which is below the required 12+ years.",
-              "areas_of_concern": "The candidate lacks the required experience in enterprise sales and SaaS solutions, which are critical for the role.",
-              "areas_to_explore": "Discuss the candidate's understanding of enterprise sales processes, their experience with team leadership, and how they plan to bridge the gap in their SaaS knowledge."
-            },
+            "data": null,
             "extra": {}
           },
           {
@@ -654,30 +434,7 @@
             "preview": null,
             "size": null,
             "digest": "hN4HZ",
-            "data": {
-              "items": [
-                {
-                  "question_text": "Can you describe your experience with enterprise sales processes, particularly in relation to SaaS solutions?",
-                  "purpose": "To verify the candidate's understanding of enterprise sales processes and identify any gaps in their experience with SaaS solutions."
-                },
-                {
-                  "question_text": "What strategies have you used in your previous roles to lead and develop high-performing sales teams?",
-                  "purpose": "To assess the candidate's leadership skills and experience in building and managing sales teams."
-                },
-                {
-                  "question_text": "How do you engage with C-suite executives, and can you provide an example of a successful interaction?",
-                  "purpose": "To evaluate the candidate's executive presence and ability to connect with high-level stakeholders."
-                },
-                {
-                  "question_text": "Given your background in customer service and sales, how do you plan to bridge the gap in your knowledge of SaaS and enterprise software markets?",
-                  "purpose": "To explore the candidate's willingness to learn and adapt to new markets and technologies."
-                },
-                {
-                  "question_text": "Can you share an example of how you've coached or mentored team members to achieve their goals?",
-                  "purpose": "To assess the candidate's passion for developing talent and their experience in fostering high-performing teams."
-                }
-              ]
-            },
+            "data": null,
             "extra": {}
           }
         ],
@@ -689,36 +446,7 @@
             "preview": null,
             "size": null,
             "digest": "fY7HW",
-            "data": {
-              "overall_match_score": 10.0,
-              "matching_skills": "Customer Service, Organizational Skills, Leadership",
-              "missing_skills": "Experience selling SaaS solutions to Fortune 500 enterprises, Strong executive presence with ability to engage C-suite buyers, Experience in CRM, cloud infrastructure, or enterprise software markets, Track record of building sales teams from early stage through scale, Expertise in account-based selling and strategic account management, Strong analytical skills with proficiency in ACME, sales analytics tools, History of developing talent - multiple direct reports promoted to leadership roles, Experience with channel/partner sales models, Passion for coaching and developing high-performing teams",
-              "experience_alignment": "Candidate has 8.25 years of experience, which is below the required 12+ years.",
-              "areas_of_concern": "The candidate lacks the required experience in enterprise sales and SaaS solutions, which are critical for the role.",
-              "areas_to_explore": "Discuss the candidate's understanding of enterprise sales processes, their experience with team leadership, and how they plan to bridge the gap in their SaaS knowledge.",
-              "questions": [
-                {
-                  "question_text": "Can you describe your experience with enterprise sales processes, particularly in relation to SaaS solutions?",
-                  "purpose": "To verify the candidate's understanding of enterprise sales processes and identify any gaps in their experience with SaaS solutions."
-                },
-                {
-                  "question_text": "What strategies have you used in your previous roles to lead and develop high-performing sales teams?",
-                  "purpose": "To assess the candidate's leadership skills and experience in building and managing sales teams."
-                },
-                {
-                  "question_text": "How do you engage with C-suite executives, and can you provide an example of a successful interaction?",
-                  "purpose": "To evaluate the candidate's executive presence and ability to connect with high-level stakeholders."
-                },
-                {
-                  "question_text": "Given your background in customer service and sales, how do you plan to bridge the gap in your knowledge of SaaS and enterprise software markets?",
-                  "purpose": "To explore the candidate's willingness to learn and adapt to new markets and technologies."
-                },
-                {
-                  "question_text": "Can you share an example of how you've coached or mentored team members to achieve their goals?",
-                  "purpose": "To assess the candidate's passion for developing talent and their experience in fostering high-performing teams."
-                }
-              ]
-            },
+            "data": null,
             "extra": {}
           }
         ]
@@ -893,5 +621,124 @@
   "meta": {
     "format": "mthds",
     "mode": "live"
+  },
+  "stuff_data": {
+    "2Xx9X": {
+      "url": "data/CVx5/CV-01.pdf"
+    },
+    "m4mLi": {
+      "url": "https://pipelex-web.s3.amazonaws.com/demo/Job-Offer.pdf"
+    },
+    "fY7HW": {
+      "overall_match_score": 10.0,
+      "matching_skills": "Customer Service, Organizational Skills, Leadership",
+      "missing_skills": "Experience selling SaaS solutions to Fortune 500 enterprises, Strong executive presence with ability to engage C-suite buyers, Experience in CRM, cloud infrastructure, or enterprise software markets, Track record of building sales teams from early stage through scale, Expertise in account-based selling and strategic account management, Strong analytical skills with proficiency in ACME, sales analytics tools, History of developing talent - multiple direct reports promoted to leadership roles, Experience with channel/partner sales models, Passion for coaching and developing high-performing teams",
+      "experience_alignment": "Candidate has 8.25 years of experience, which is below the required 12+ years.",
+      "areas_of_concern": "The candidate lacks the required experience in enterprise sales and SaaS solutions, which are critical for the role.",
+      "areas_to_explore": "Discuss the candidate's understanding of enterprise sales processes, their experience with team leadership, and how they plan to bridge the gap in their SaaS knowledge.",
+      "questions": [
+        {
+          "question_text": "Can you describe your experience with enterprise sales processes, particularly in relation to SaaS solutions?",
+          "purpose": "To verify the candidate's understanding of enterprise sales processes and identify any gaps in their experience with SaaS solutions."
+        },
+        {
+          "question_text": "What strategies have you used in your previous roles to lead and develop high-performing sales teams?",
+          "purpose": "To assess the candidate's leadership skills and experience in building and managing sales teams."
+        },
+        {
+          "question_text": "How do you engage with C-suite executives, and can you provide an example of a successful interaction?",
+          "purpose": "To evaluate the candidate's executive presence and ability to connect with high-level stakeholders."
+        },
+        {
+          "question_text": "Given your background in customer service and sales, how do you plan to bridge the gap in your knowledge of SaaS and enterprise software markets?",
+          "purpose": "To explore the candidate's willingness to learn and adapt to new markets and technologies."
+        },
+        {
+          "question_text": "Can you share an example of how you've coached or mentored team members to achieve their goals?",
+          "purpose": "To assess the candidate's passion for developing talent and their experience in fostering high-performing teams."
+        }
+      ]
+    },
+    "DeDJQ": {
+      "items": [
+        {
+          "text_and_images": {
+            "text": {
+              "text": "# JOHN DOE\n\n\n## Full Address . City, State, ZIP . Phone Number . E-mail\n\nOBJECTIVE: Design apparel print for an innovative retail company\n\nEDUCATION:\n\nUNIVERSITY OF MINNESOTA\nCollege of Design\n\" Bachelor of Science in Graphic Design\n\n\" Cumulative GPA 3.93, Dean's List\n\n\" Twin cities Iron Range Scholarship\n\nCity, State\nMay 2011\n\nWORK EXPERIENCE:\n\nAMERICAN EAGLE\nSales Associate\n\nCity, State\nJuly 2009 - present\n\n· Collaborated with the store merchandiser creating displays to attract clientele\n\n\" Use my trend awareness to assist customers in their shopping experience\n\n\" Thoroughly scan every piece of merchandise for inventory control\n\n\" Process shipment to increase my product knowledge\n\nPLANET BEACH\nSpa Consultant\nCity, State\nAug. 2008 - present\n\n\" Sell retail and memberships to meet company sales goals\n\n\" Build organizational skills by single handedly running all operating procedures\n\n\" Communicate with clients to fulfill their wants and needs\n\n\" Attend promotional events to market our services\n\n\" Handle cash and deposits during opening and closing\n\n\" Received employee of the month award twice\n\nHEARTBREAKER\nSales Associate\nCity, State\nMay 2008 - Aug. 2008\n\n· Stocked sales floor with fast fashion inventory\n\n· Marked down items allowing me to see unsuccessful merchandise in a retail market\n\n\" Offered advice and assistance to each guest\n\nVICTORIA'S SECRET\nFashion Representative\nCity, State\nJan. 2006 - Feb. 2009\n\n\" Applied my leadership skills by assisting in the training of coworkers\n\n\" Set up mannequins and displays in order to entice future customers\n\n· Provided superior customer service by helping with consumer decisions\n\n\" Took seasonal inventory\n\nVOLUNTEER EXPERIENCE:\n\nTARGET CORPORATION\nBrand Ambassador\n\nCity, State\nAugust 2009\n\n\" Represented Periscope Marketing and Target Inc. at a college event\n\n\" Engaged University of Minnesota freshman in the Target brand experience\n"
+            },
+            "images": []
+          },
+          "page_view": null
+        }
+      ]
+    },
+    "Btqdw": {
+      "items": [
+        {
+          "text_and_images": {
+            "text": {
+              "text": "# Vice President, Enterprise Sales\n\nACME · San Francisco, CA (Hybrid)\nFull-time . Executive Level\n\n\n## About ACME\n\nACME is the global leader in CRM, empowering companies to connect with their customers in entirely new ways.\nBuilt on our core values of Trust, Customer Success, Innovation, and Equality, we're transforming how businesses\nengage with their customers across sales, service, marketing, and more.\n\n\n## The Opportunity\n\nWe're seeking an exceptional Vice President of Enterprise Sales to lead our North American Enterprise\nsegment and drive the next phase of our growth. This is a high-impact role where you'll build and scale a world-\nclass sales organization, own significant revenue accountability, and work directly with C-suite executives at\nFortune 500 companies.\n\nAs VP of Enterprise Sales, you'll lead 60+ enterprise account executives, own $180M+ in ARR quota, and play a\ncritical role in shaping our go-to-market strategy. This is an opportunity to make your mark at one of the world's\nmost innovative technology companies.\n\n\n## What You'll Do\n\n· Lead & Scale: Build and develop a high-performing team of 60+ enterprise sales professionals across multiple\nregions\n\n· Drive Revenue: Own and deliver $180M+ ARR with full P&L accountability and strategic planning\nresponsibility\n\n· Strategic Execution: Develop and implement sales strategies that accelerate pipeline growth and increase\nwin rates\n\n· Customer Relationships: Build and maintain executive relationships with C-level stakeholders at our largest\naccounts\n\n· Sales Excellence: Drive operational rigor through accurate forecasting, process optimization, and data-driven\ndecision making\n\n· Talent Development: Coach, mentor, and develop the next generation of sales leaders\n\n· Cross-functional Leadership: Partner with Product, Marketing, Customer Success, and Channel teams to\ndeliver integrated solutions\n\n· Innovation: Champion new sales methodologies, tools, and approaches that improve team productivity\n\n\n## What You Bring\n\n\n### Required Qualifications\n\n· 12+ years of progressive B2B sales experience with at least 5 years in VP-level or equivalent leadership roles\n\n· Proven track record of building and scaling enterprise sales teams of 50+ people\n\n· Demonstrated success managing $100M+ ARR quotas and consistently exceeding targets\n\n· Deep expertise in complex, consultative sales with 6-12 month sales cycles\n\n<!-- PageBreak -->\n\n"
+            },
+            "images": []
+          },
+          "page_view": null
+        },
+        {
+          "text_and_images": {
+            "text": {
+              "text": "· Experience selling SaaS solutions to Fortune 500 enterprises\n\n· Strong executive presence with ability to engage C-suite buyers\n\n· Bachelor's degree required; MBA preferred\n\n\n### What Sets You Apart\n\n· Experience in CRM, cloud infrastructure, or enterprise software markets\n\n· Track record of building sales teams from early stage through scale\n\n· Expertise in account-based selling and strategic account management\n\n· Strong analytical skills with proficiency in ACME, sales analytics tools\n\n· History of developing talent - multiple direct reports promoted to leadership roles\n\n· Experience with channel/partner sales models\n\n· Passion for coaching and developing high-performing teams\n\n\n### Leadership Competencies\n\n· Strategic thinking and business acumen\n\n· Exceptional communication and executive presence\n\n· Data-driven decision making\n\n· Change management and organizational development\n\n· Cross-functional collaboration\n\n· Diversity, equity, and inclusion advocacy\n\n\n### Compensation & Benefits\n\n\n#### Total Target Compensation: $975,000\n\n· Base Salary: $325,000\n\n· Variable Compensation: $650,000 (at 100% quota attainment)\n\n· Equity: RSU grant valued at $500,000 (4-year vesting)\n\n· Sign-on Bonus: $100,000\n\n\n#### Comprehensive Benefits Package\n\n\n<table>\n<tr>\n<td>· Premium medical, dental, and vision coverage</td>\n<td>· 401(k) with 6% company match</td>\n</tr>\n<tr>\n<td>· Flexible PTO policy</td>\n<td>· $5,000 annual professional development budget</td>\n</tr>\n<tr>\n<td>· Executive coaching program</td>\n<td>· Wellness reimbursement ($1,200/year)</td>\n</tr>\n<tr>\n<td>· 8 paid volunteer days (VTO)</td>\n<td>· Paid parental leave (26 weeks primary caregiver)</td>\n</tr>\n<tr>\n<td>· Employee stock purchase plan (15% discount)</td>\n<td>· Relocation assistance available</td>\n</tr>\n</table>\n"
+            },
+            "images": []
+          },
+          "page_view": null
+        }
+      ]
+    },
+    "7BdAZ": {
+      "skills": "Graphic Design, Trend Awareness, Customer Service, Organizational Skills, Leadership, Inventory Control, Sales",
+      "years_of_experience": 8.25,
+      "education": "Bachelor of Science in Graphic Design, University of Minnesota, College of Design, May 2011",
+      "previous_roles": "Sales Associate at American Eagle, Spa Consultant at Planet Beach, Sales Associate at Heartbreaker, Fashion Representative at Victoria's Secret",
+      "key_achievements": "Received employee of the month award twice at Planet Beach."
+    },
+    "gebXq": {
+      "required_skills": "Experience selling SaaS solutions to Fortune 500 enterprises, Strong executive presence with ability to engage C-suite buyers",
+      "preferred_skills": "Experience in CRM, cloud infrastructure, or enterprise software markets, Track record of building sales teams from early stage through scale, Expertise in account-based selling and strategic account management, Strong analytical skills with proficiency in ACME, sales analytics tools, History of developing talent - multiple direct reports promoted to leadership roles, Experience with channel/partner sales models, Passion for coaching and developing high-performing teams",
+      "responsibilities": "Lead and develop a high-performing team of 60+ enterprise sales professionals, Own and deliver $180M+ ARR with full P&L accountability, Develop and implement sales strategies that accelerate pipeline growth and increase win rates, Build and maintain executive relationships with C-level stakeholders, Drive operational rigor through accurate forecasting and process optimization, Coach, mentor, and develop the next generation of sales leaders, Partner with Product, Marketing, Customer Success, and Channel teams to deliver integrated solutions, Champion new sales methodologies and tools to improve team productivity",
+      "qualifications": "Bachelor's degree required; MBA preferred",
+      "experience_level": "12+ years"
+    },
+    "NqhQ2": {
+      "overall_match_score": 10.0,
+      "matching_skills": "Customer Service, Organizational Skills, Leadership",
+      "missing_skills": "Experience selling SaaS solutions to Fortune 500 enterprises, Strong executive presence with ability to engage C-suite buyers, Experience in CRM, cloud infrastructure, or enterprise software markets, Track record of building sales teams from early stage through scale, Expertise in account-based selling and strategic account management, Strong analytical skills with proficiency in ACME, sales analytics tools, History of developing talent - multiple direct reports promoted to leadership roles, Experience with channel/partner sales models, Passion for coaching and developing high-performing teams",
+      "experience_alignment": "Candidate has 8.25 years of experience, which is below the required 12+ years.",
+      "areas_of_concern": "The candidate lacks the required experience in enterprise sales and SaaS solutions, which are critical for the role.",
+      "areas_to_explore": "Discuss the candidate's understanding of enterprise sales processes, their experience with team leadership, and how they plan to bridge the gap in their SaaS knowledge."
+    },
+    "hN4HZ": {
+      "items": [
+        {
+          "question_text": "Can you describe your experience with enterprise sales processes, particularly in relation to SaaS solutions?",
+          "purpose": "To verify the candidate's understanding of enterprise sales processes and identify any gaps in their experience with SaaS solutions."
+        },
+        {
+          "question_text": "What strategies have you used in your previous roles to lead and develop high-performing sales teams?",
+          "purpose": "To assess the candidate's leadership skills and experience in building and managing sales teams."
+        },
+        {
+          "question_text": "How do you engage with C-suite executives, and can you provide an example of a successful interaction?",
+          "purpose": "To evaluate the candidate's executive presence and ability to connect with high-level stakeholders."
+        },
+        {
+          "question_text": "Given your background in customer service and sales, how do you plan to bridge the gap in your knowledge of SaaS and enterprise software markets?",
+          "purpose": "To explore the candidate's willingness to learn and adapt to new markets and technologies."
+        },
+        {
+          "question_text": "Can you share an example of how you've coached or mentored team members to achieve their goals?",
+          "purpose": "To assess the candidate's passion for developing talent and their experience in fostering high-performing teams."
+        }
+      ]
+    }
   }
 }

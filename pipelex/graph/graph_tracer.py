@@ -13,6 +13,7 @@ from pipelex.graph.graphspec import (
     EdgeKind,
     EdgeSpec,
     GraphSpec,
+    IOData,
     IOSpec,
     NodeIOSpec,
     NodeKind,
@@ -20,6 +21,7 @@ from pipelex.graph.graphspec import (
     NodeStatus,
     PipelineRef,
     TimingSpec,
+    lift_io_data,
     make_graphspec_meta,
     output_digest_is_optional,
 )
@@ -212,6 +214,9 @@ class GraphTracer(GraphTracerProtocol):
         # Registries for pipe and concept data (keyed by pipe_ref and concept_ref)
         self._pipe_registry: dict[str, dict[str, Any]] = {}
         self._concept_registry: dict[str, dict[str, Any]] = {}
+        # Each distinct value the run's io items carried, once, by stuff digest: the nodes keep their items without it
+        # (`lift_io_data`), while the events still carry each item whole, since a reader of one event has no other
+        self._stuff_data: dict[str, IOData] = {}
         self._run_mode: PipeRunMode = PipeRunMode.LIVE
         # The live conditions that have chosen their outcome, by condition node id, each with the outcome-map key it
         # matched (None for the default outcome): teardown derives the SELECTED_OUTCOME edges from them
@@ -403,6 +408,7 @@ class GraphTracer(GraphTracerProtocol):
                 meta=make_graphspec_meta(mode=self._run_mode.graphspec_mode),
                 pipe_registry=dict(self._pipe_registry),
                 concept_registry=dict(self._concept_registry),
+                stuff_data=dict(self._stuff_data),
             )
             graph = apply_condition_output_merges(graph=graph, merges=self._condition_output_merges)
 
@@ -430,6 +436,7 @@ class GraphTracer(GraphTracerProtocol):
         self._event_sequence = 0
         self._pipe_registry = {}
         self._concept_registry = {}
+        self._stuff_data = {}
         self._run_mode = PipeRunMode.LIVE
         self._condition_resolutions = {}
 
@@ -901,7 +908,7 @@ class GraphTracer(GraphTracerProtocol):
             node_kind=node_kind,
             started_at=started_at,
             parent_node_id=trace_context.parent_node_id,
-            input_specs=input_specs,
+            input_specs=[lift_io_data(io_spec=input_spec, stuff_data=self._stuff_data) for input_spec in input_specs or []],
             description=description,
             activity=activity,
             domain_code=domain_code,
@@ -1127,7 +1134,7 @@ class GraphTracer(GraphTracerProtocol):
                 # Pass-through: don't register as output or producer
                 pass
             else:
-                node_data.output_specs.append(output_spec)
+                node_data.output_specs.append(lift_io_data(io_spec=output_spec, stuff_data=self._stuff_data))
                 # Register this node as the producer of this stuff_code (digest)
                 if output_spec.digest:
                     self._stuff_producer_map[output_spec.digest] = node_id
@@ -1180,7 +1187,7 @@ class GraphTracer(GraphTracerProtocol):
         if node_data is None:
             return
 
-        node_data.output_specs.append(output_spec)
+        node_data.output_specs.append(lift_io_data(io_spec=output_spec, stuff_data=self._stuff_data))
         if output_spec.digest:
             self._stuff_producer_map[output_spec.digest] = node_id
 
@@ -1285,7 +1292,7 @@ class GraphTracer(GraphTracerProtocol):
         if output_spec is not None:
             input_digests = {spec.digest for spec in node_data.input_specs if spec.digest is not None}
             if output_spec.digest not in input_digests:
-                node_data.output_specs.append(output_spec)
+                node_data.output_specs.append(lift_io_data(io_spec=output_spec, stuff_data=self._stuff_data))
                 if output_spec.digest:
                     self._stuff_producer_map[output_spec.digest] = node_id
 

@@ -8,6 +8,7 @@ from pipelex.graph.graphspec import (
     EdgeKind,
     EdgeSpec,
     GraphSpec,
+    IOData,
     IOSpec,
     NodeIOSpec,
     NodeKind,
@@ -27,6 +28,7 @@ class TestGraphAnalysis:
         self,
         nodes: list[dict[str, Any]],
         edges: list[dict[str, Any]] | None = None,
+        stuff_data: dict[str, IOData] | None = None,
     ) -> GraphSpec:
         """Helper to create a GraphSpec with nodes and edges."""
         node_specs: list[NodeSpec] = []
@@ -44,6 +46,7 @@ class TestGraphAnalysis:
             pipeline_ref=PipelineRef(),
             nodes=node_specs,
             edges=edge_specs,
+            stuff_data=stuff_data or {},
         )
 
     def test_nodes_by_id_lookup(self) -> None:
@@ -212,10 +215,10 @@ class TestGraphAnalysis:
             "status": NodeStatus.SUCCEEDED,
             "node_io": NodeIOSpec(
                 inputs=[],
-                outputs=[IOSpec(name="output_data", concept="Text", digest="digest_001", data="output content")],
+                outputs=[IOSpec(name="output_data", concept="Text", digest="digest_001")],
             ),
         }
-        graph = self._make_graph(nodes=[producer_node])
+        graph = self._make_graph(nodes=[producer_node], stuff_data={"digest_001": "output content"})
         analysis = GraphAnalysis.from_graphspec(graph)
 
         assert "digest_001" in analysis.stuff_registry
@@ -232,11 +235,11 @@ class TestGraphAnalysis:
             "pipe_code": "consumer",
             "status": NodeStatus.SUCCEEDED,
             "node_io": NodeIOSpec(
-                inputs=[IOSpec(name="pipeline_input", concept="Text", digest="input_digest", data="input content")],
+                inputs=[IOSpec(name="pipeline_input", concept="Text", digest="input_digest")],
                 outputs=[],
             ),
         }
-        graph = self._make_graph(nodes=[consumer_node])
+        graph = self._make_graph(nodes=[consumer_node], stuff_data={"input_digest": "input content"})
         analysis = GraphAnalysis.from_graphspec(graph)
 
         assert "input_digest" in analysis.stuff_registry
@@ -456,10 +459,10 @@ class TestGraphAnalysis:
             "status": NodeStatus.SUCCEEDED,
             "node_io": NodeIOSpec(
                 inputs=[],
-                outputs=[IOSpec(name="output", concept="Text", digest="digest_001", data="content")],
+                outputs=[IOSpec(name="output", concept="Text", digest="digest_001")],
             ),
         }
-        graph = self._make_graph(nodes=[producer_node])
+        graph = self._make_graph(nodes=[producer_node], stuff_data={"digest_001": "content"})
         analysis = GraphAnalysis.from_graphspec(graph)
 
         stuff_info = analysis.get_stuff_info("digest_001")

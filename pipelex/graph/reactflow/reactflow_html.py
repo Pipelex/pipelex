@@ -6,6 +6,7 @@ injection, consistent with mermaid rendering.
 """
 
 import json
+from typing import Any
 
 from pipelex.graph.graphspec import GraphSpec
 from pipelex.graph.reactflow.reactflow_config import ReactFlowRenderingConfig
@@ -31,6 +32,26 @@ def _build_viewer_config(config: ReactFlowRenderingConfig) -> dict[str, object]:
     }
 
 
+def _graphspec_for_pinned_viewer(*, graphspec: GraphSpec) -> dict[str, Any]:
+    """The graph's JSON as the pinned viewer reads it: each recorded value on the one io item it looks it up on.
+
+    A GraphSpec records each value once, in `stuff_data`, and its io items refer to it by digest. The viewer pinned in
+    `standalone_assets` predates that table and reads a stuff's value off an io item: the first output item in node
+    order carrying the digest, or the first input item when no node outputs it. This puts each value on that item and
+    on no other, so the page still holds each value once, and drops the table the viewer does not read.
+    """
+    graph_json: dict[str, Any] = graphspec.model_dump(mode="json", by_alias=True)
+    stuff_data: dict[str, Any] = graph_json.pop("stuff_data", {})
+    pending = dict(stuff_data)
+    for direction in ("outputs", "inputs"):
+        for node in graph_json["nodes"]:
+            for item in node["io"][direction]:
+                digest = item.get("digest")
+                if digest in pending:
+                    item["data"] = pending.pop(digest)
+    return graph_json
+
+
 def _build_templating_context(
     graphspec: GraphSpec,
     *,
@@ -39,7 +60,7 @@ def _build_templating_context(
 ) -> dict[str, object]:
     return {
         "title": title or config.default_title,
-        "graphspec_json": json.dumps(graphspec.model_dump(mode="json", by_alias=True), indent=2),
+        "graphspec_json": json.dumps(_graphspec_for_pinned_viewer(graphspec=graphspec), indent=2),
         "config_json": json.dumps(_build_viewer_config(config)),
         "theme": config.style.theme,
         "mthds_ui_js": MTHDS_UI_JS,
