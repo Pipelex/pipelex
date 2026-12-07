@@ -15538,6 +15538,29 @@ The `pipelex_gateway` backend that releases up to v0.72 shipped is gone. A confi
 
 Judgment models are served by their own backend alone, so the default routing profile sends them to their own backend through an optional route (`"jev-*" = "typesafe"`), which applies only while that backend is enabled. With a `TYPESAFE_API_KEY` set, `@default-judgment` works under the default profile with no routing edit.
 
+#### Reaching Mistral through a gateway
+
+A `mistral` backend calls `https://api.mistral.ai` unless it declares an `endpoint`, in which case its LLM and OCR calls go there instead. The endpoint is the server root the Mistral SDK appends its routes to (`/v1/chat/completions`, `/v1/ocr`, `/v1/files`), so a gateway that serves the Mistral protocol under a prefix of its own is named by that prefix, without `/v1`. A backend that declares an `endpoint` must carry its own `api_key`: given none, the Mistral SDK would send the environment's `MISTRAL_API_KEY` to that endpoint, so such a backend is refused with `MistralWorkerConfigurationError` when its client is built:
+
+```toml
+[mistral]
+enabled = true
+endpoint = "https://gateway.example.com/mistral"
+api_key = "${MISTRAL_API_KEY}"
+```
+
+The key is sent as the SDK sends it, as `Authorization: Bearer <api_key>`, unless the backend names another header for it with the `auth_header` extra. A gateway that authenticates on a header of its own is reached this way:
+
+```toml
+[mistral]
+enabled = true
+endpoint = "https://gateway.example.com/mistral"
+api_key = "${GATEWAY_API_KEY}"
+auth_header = "x-gateway-api-key"
+```
+
+The key then travels only in that header, on every call the backend makes: chat, structured output, OCR, the file upload and signed URL of a local document, and the model listing. The SDK's own `Authorization` header carries a fixed placeholder, `Bearer unused-auth-via-backend-header`, never the key. A backend that sets `auth_header` without an `api_key` or without an `endpoint`, whose key would then go to `https://api.mistral.ai`, or names `Authorization` itself as its `auth_header`, is refused with `MistralWorkerConfigurationError` when its client is built. Such a backend follows no redirect: httpx drops only `Authorization` when a redirect leaves the origin, so following one would hand the key in its own header to wherever the redirect points, and a redirect answered by the gateway fails the call instead. With `MISTRAL_DEBUG` set, the SDK logs every request's headers, and the value of the `auth_header` is masked there as `[secure]`, as httpx masks `Authorization`. `pipelex show models` lists each `mistral`-SDK backend from its own endpoint with its own key, so a gateway backend, whatever its name, lists the models the gateway serves. A plugin that builds the Mistral workers for a gateway of its own can also hand them a `BackendExtrasFactory`, whose headers join every call a job makes; see [Inference Backend Plugins](../../under-the-hood/inference-backend-plugins.md#the-inference-spi).
+
 ### Model Specifications
 
 Each backend has its own model specification file in `.pipelex/inference/backends/`:
@@ -23882,7 +23905,7 @@ A code is given as its constant or as its string. Each one is parsed at boot, an
 
 ## The Inference SPI
 
-What an out-of-tree backend plugin imports *is* the contract. The published surface is listed below, one module per row, grouped by what a plugin does with it. The plugin contract and the worker contracts are what every backend plugin needs; the rest is what a plugin reaching an OpenAI- or Anthropic-compatible service, or a gateway with error codes of its own, builds on.
+What an out-of-tree backend plugin imports *is* the contract. The published surface is listed below, one module per row, grouped by what a plugin does with it. The plugin contract and the worker contracts are what every backend plugin needs; the rest is what a plugin reaching an OpenAI-, Anthropic- or Mistral-compatible service, or a gateway with error codes of its own, builds on.
 
 **The plugin contract**
 
@@ -23954,7 +23977,7 @@ What an out-of-tree backend plugin imports *is* the contract. The published surf
 
 A worker implements the provider half of a call, `_gen_text` or `_extract_pages` for instance, and records the usage the provider answered with on its job's report. The base around it logs the event every call ends with, `Inference call ends`, with that usage, its cost, its duration and its outcome, so a worker logs nothing for the call itself (see [Summary events](../tools/logging.md#summary-events)). A provider that bills by the request or by the page rather than by the token is recorded with `record_unit_priced_usage(tokens_usage=…, pricing_unit=PricingUnit.REQUEST, nb_units=1)`; the transcription and speech generation bases record their own usage this way, by the second and by the character, from the count their worker returns, which writes each unit as a million tokens in and out so the per-million rates price one unit, and marks the usage so the event keeps the call's cost and writes no token counts; a worker never writes those counts itself.
 
-**Building on an OpenAI- or Anthropic-compatible service**
+**Building on an OpenAI-, Anthropic- or Mistral-compatible service**
 
 | Symbol | Module | Role |
 |--------|--------|------|
@@ -23967,6 +23990,9 @@ A worker implements the provider half of a call, `_gen_text` or `_extract_pages`
 | `OpenAICompletionsImgGenWorker` | `pipelex.providers.openai.openai_completions_img_gen_worker` | the image worker over Chat Completions, built with a factory and, for a service with one, its fixed output format |
 | `AnthropicLLMWorker` | `pipelex.providers.anthropic.anthropic_llm_worker` | the Anthropic-protocol LLM worker, built with an optional extras factory |
 | `AnthropicFactory`, `AnthropicSdkVariant` | `pipelex.providers.anthropic.anthropic_factory` | the Anthropic-protocol client, for a variant named apart from the sdk token |
+| `MistralLLMWorker` | `pipelex.providers.mistral.mistral_llm_worker` | the Mistral-protocol LLM worker, built with an optional extras factory whose headers ride on each call; the Mistral SDK takes no body additions, so a factory asking for some is refused |
+| `MistralExtractWorker` | `pipelex.providers.mistral.mistral_extract_worker` | the Mistral OCR worker, built with an optional extras factory whose headers ride on the OCR call and on the upload and signed URL of a local document |
+| `MistralFactory` | `pipelex.providers.mistral.mistral_factory` | the Mistral client, built against the backend's `endpoint` when it declares one, with the key in the header the backend's `auth_header` extra names, rather than as a Bearer token, when it names one, and the messages the LLM worker sends |
 | `request_with_transport_retry` | `pipelex.cogt.inference.transport_retry` | the transport retry a plain-HTTP client wraps its calls in |
 | `ImgGenArgsFactory`, `ImageFileTuple` | `pipelex.cogt.img_gen.img_gen_args_factory` | the portable image-generation arguments, mapped to an Images API |
 | `ImgGenGeminiMapping` | `pipelex.cogt.img_gen.img_gen_gemini_mapping` | the portable aspect ratio and size, mapped to Gemini's image config |
@@ -26626,7 +26652,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.129.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.130.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
