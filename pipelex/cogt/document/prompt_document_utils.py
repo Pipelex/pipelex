@@ -16,7 +16,7 @@ from pipelex.cogt.document.prompt_document import (
     PromptDocumentBinary,
     PromptDocumentUri,
 )
-from pipelex.config import prompt_media_max_bytes
+from pipelex.config import fetch_max_bytes, prompt_media_max_bytes
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.misc.filetype_utils import (
@@ -92,6 +92,7 @@ async def _load_counted_document(*, prompt_document: PromptDocumentUri) -> bytes
         uri=prompt_document.uri,
         storage_provider=storage_provider,
         budget=prompt_media_max_bytes(),
+        file_max_bytes=fetch_max_bytes(),
         position=f"a document of '{input_name}'" if input_name else "a document",
         input_name=input_name,
     )

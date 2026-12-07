@@ -58,6 +58,12 @@ def s3_mock(mocker: MockerFixture) -> dict[str, Any]:
             raise mock_exceptions.NoSuchKey(msg)
         return {"Body": create_mock_stream(Key)}
 
+    def mock_head_object(Bucket: str, Key: str) -> dict[str, Any]:  # ruff: ignore[unused-function-argument, invalid-argument-name]
+        if Key not in mock_data_storage:
+            msg = f"Key {Key} not found"
+            raise mock_exceptions.NoSuchKey(msg)
+        return {"ContentLength": len(mock_data_storage[Key])}
+
     def mock_put_object(Bucket: str, Key: str, Body: bytes, **kwargs: Any) -> dict[str, Any]:  # ruff: ignore[unused-function-argument, invalid-argument-name]
         mock_data_storage[Key] = Body
         return {}
@@ -73,6 +79,7 @@ def s3_mock(mocker: MockerFixture) -> dict[str, Any]:
     # Create mock client with sync functions wrapped in AsyncMock
     mock_client = mocker.AsyncMock()
     mock_client.get_object = mocker.AsyncMock(side_effect=mock_get_object)
+    mock_client.head_object = mocker.AsyncMock(side_effect=mock_head_object)
     mock_client.put_object = mocker.AsyncMock(side_effect=mock_put_object)
     mock_client.generate_presigned_url = mocker.AsyncMock(side_effect=mock_generate_presigned_url)
     mock_client.exceptions = mock_exceptions
@@ -124,6 +131,17 @@ def gcp_mock(tmp_path: Path, mocker: MockerFixture) -> dict[str, Any]:
     # Create mock bucket
     mock_bucket = mocker.MagicMock()
     mock_bucket.blob.side_effect = create_mock_blob
+
+    def get_mock_blob(key: str) -> MockType | None:
+        """A blob with its size, as `get_blob` fetches its metadata, or None when there is no such object."""
+        if key not in mock_data_storage:
+            return None
+        blob = create_mock_blob(key)
+        blob.size = len(mock_data_storage[key])
+        blob.metadata = {}
+        return blob
+
+    mock_bucket.get_blob.side_effect = get_mock_blob
 
     # Create mock client
     mock_client = mocker.MagicMock()

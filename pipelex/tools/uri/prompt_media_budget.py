@@ -3,10 +3,10 @@
 A model that does not read a prompt's image or document by URL is sent it inline, so the call loads each such file
 from storage, a local file or an http(s) URL (`pipelex.cogt.image.prompt_image_utils`,
 `pipelex.cogt.document.prompt_document_utils`), through :func:`pipelex.tools.uri.prompt_media_load.load_counted_prompt_file`. The files of one call
-together are held to this budget, as the Typesafe judgment worker bounds the images of its own requests: a stored
-object or a local file is read under what the budget has left, so one past it is refused by its size rather than read
-whole, an http(s) file under `[runtime.network] max_fetch_bytes`, and the bytes of each file are counted once it is
-read, the call refused once they pass the budget. Where the files are read a bounded number at a time, as
+together are held to this budget, as the Typesafe judgment worker bounds the images of its own requests: each read
+reserves, before it starts, the smaller of `[runtime.network] max_fetch_bytes` and what the budget has left, reads under
+it, so a file past it is refused by its size rather than read whole, and is counted once read, so the reads running at
+once never hold more than the budget between them. Where the files are read a bounded number at a time, as
 :func:`pipelex.cogt.image.prompt_image_utils.prep_prompt_images` and its document twin read them, the files still to
 read once the budget is passed are never read.
 
@@ -16,6 +16,7 @@ opens a tally of its own for its own files. Files already held inline, as base64
 and are not counted. The budget bounds one call: a run of many calls holds each call's files only for that call.
 """
 
+import asyncio
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -24,14 +25,41 @@ from pipelex.tools.uri.exceptions import PromptMediaBudgetError
 
 
 class PromptMediaTally:
-    """The bytes of the images and documents one inference call has loaded so far."""
+    """The bytes of the images and documents one inference call has loaded so far, and what its reads in flight may load."""
 
     def __init__(self) -> None:
         self._loaded = 0
+        self._reserved = 0
+        self._settled = asyncio.Event()
 
     @property
     def loaded(self) -> int:
         return self._loaded
+
+    async def reserve(self, *, cap: int, budget: int) -> int:
+        """Reserve what one read may load and return its limit: the smaller of ``cap`` and what ``budget`` has left.
+
+        While the reads in flight hold part of what this read could get, it waits for one of them to settle, as the run's
+        URL text tally does (`pipelex.tools.uri.url_text_budget`), so the reads running at once never hold more than the
+        budget between them. A limit of zero means the budget is spent.
+
+        Returns:
+            The most bytes the read may load, which the caller settles once the read ends.
+        """
+        while True:
+            limit = max(0, min(cap, budget - self._loaded))
+            if self._loaded + self._reserved + limit <= budget:
+                self._reserved += limit
+                return limit
+            # Reads in flight hold what this one could get: wait for one of them to settle, then look again.
+            await self._settled.wait()
+
+    def settle(self, *, reserved: int) -> None:
+        """Release a read's reservation, counted or not, and wake the reads waiting for room."""
+        self._reserved -= reserved
+        settled = self._settled
+        self._settled = asyncio.Event()
+        settled.set()
 
     def charge(self, *, nb_bytes: int, budget: int, position: str, input_name: str | None) -> None:
         """Count a file the call loaded, refusing the call once its files pass ``budget``.
@@ -68,13 +96,3 @@ def scoped_prompt_media_budget() -> Generator[PromptMediaTally, None, None]:
         yield tally
     finally:
         _scoped_prompt_media_tally.reset(token)
-
-
-def charge_prompt_file(*, nb_bytes: int, budget: int, position: str, input_name: str | None) -> None:
-    """Count a prompt file an inference call loaded against the call's tally, or on its own outside every call's scope.
-
-    Raises:
-        PromptMediaBudgetError: The call's files, this one included, hold more than ``budget`` bytes.
-    """
-    with scoped_prompt_media_budget() as tally:
-        tally.charge(nb_bytes=nb_bytes, budget=budget, position=position, input_name=input_name)

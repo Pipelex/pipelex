@@ -14,7 +14,7 @@ from pipelex.cogt.image.prompt_image import (
     PromptImageBinary,
     PromptImageUri,
 )
-from pipelex.config import prompt_media_max_bytes
+from pipelex.config import fetch_max_bytes, prompt_media_max_bytes
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.misc.filetype_utils import detect_file_type_from_base64, detect_file_type_from_bytes
@@ -163,6 +163,7 @@ async def _load_counted_image_bytes(*, prompt_image: PromptImageUri) -> bytes:
         uri=prompt_image.uri,
         storage_provider=storage_provider,
         budget=prompt_media_max_bytes(),
+        file_max_bytes=fetch_max_bytes(),
         position=f"an image of '{input_name}'" if input_name else "an image",
         input_name=input_name,
     )

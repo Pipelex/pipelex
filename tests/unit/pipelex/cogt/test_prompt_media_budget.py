@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -9,6 +10,7 @@ from pipelex.cogt.document.prompt_document import PromptDocument, PromptDocument
 from pipelex.cogt.document.prompt_document_utils import prep_prompt_documents
 from pipelex.cogt.image.prompt_image import PromptImage, PromptImageUri
 from pipelex.cogt.image.prompt_image_utils import prep_prompt_images
+from pipelex.tools.storage.storage_provider_abstract import CappedStoredData, StoredData
 from pipelex.tools.uri.exceptions import PromptMediaBudgetError
 from pipelex.tools.uri.prepared_file import PreparedFileBase64
 from pipelex.tools.uri.prompt_media_budget import scoped_prompt_media_budget
@@ -86,3 +88,32 @@ class TestPromptMediaBudget:
         assert read_caps == [budget, budget - len(PNG_BYTES)]
         assert exc_info.value.limit == budget
         assert exc_info.value.size == len(PNG_BYTES) + len(PDF_BYTES)
+
+    @pytest.mark.parametrize(("file_max_bytes_factor", "expected_max_in_flight"), [(4, 1), (1, 4)])
+    async def test_the_reads_in_flight_never_hold_more_than_the_budget(
+        self, mocker: MockerFixture, file_max_bytes_factor: int, expected_max_in_flight: int
+    ) -> None:
+        """Each read reserves the smaller of the file cap and what the budget has left, and waits while others hold it."""
+        budget = 4 * len(PNG_BYTES)
+        _use_budget(mocker, budget=budget)
+        mocker.patch("pipelex.cogt.image.prompt_image_utils.fetch_max_bytes", return_value=file_max_bytes_factor * len(PNG_BYTES))
+        in_flight = 0
+        max_in_flight = 0
+
+        async def _capped_read(*, uri: str, max_bytes: int) -> CappedStoredData:  # ruff: ignore[unused-function-argument]
+            nonlocal in_flight, max_in_flight
+            in_flight += 1
+            max_in_flight = max(max_in_flight, in_flight)
+            await asyncio.sleep(0.01)
+            in_flight -= 1
+            return CappedStoredData(stored=StoredData(data=PNG_BYTES, mime_type=None), size=len(PNG_BYTES))
+
+        storage = mocker.MagicMock()
+        storage.load_with_metadata_capped = mocker.AsyncMock(side_effect=_capped_read)
+        mocker.patch("pipelex.cogt.image.prompt_image_utils.get_storage_provider", return_value=storage)
+        prompt_images: list[PromptImage] = [PromptImageUri(uri=STORED_IMAGE) for _ in range(4)]
+
+        prepared = await prep_prompt_images(prompt_images=prompt_images, is_http_url_enabled=False)
+
+        assert len(prepared) == 4
+        assert max_in_flight == expected_max_in_flight

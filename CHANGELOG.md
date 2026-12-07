@@ -4,7 +4,7 @@
 
 ### Added
 
-- **One model call's images and documents are held to `[runtime.network] max_prompt_media_bytes`**: the images and documents an inference call loads to send its model inline, from storage, a local file or an http(s) URL, now count together against this new setting (500 MB by default), a stored or local file read under what the total has left and an http(s) one under `max_fetch_bytes`, a few at a time on every backend, Gemini and Mistral included, and a call whose files pass it fails with `input.too_large`, naming the input, the limit and the bytes loaded, without reading the files still to come. Files held inline as base64 or bytes, and files a model is sent by link, do not count.
+- **One model call's images and documents are held to `[runtime.network] max_prompt_media_bytes`**: the images and documents an inference call loads to send its model inline, from storage, a local file or an http(s) URL, now count together against this new setting (500 MB by default), each file read under the smaller of `max_fetch_bytes` and what the total has left, reserved before the read so the reads in flight never hold more than the total, a few at a time on every backend, Gemini and Mistral included, a stored or local file past `max_fetch_bytes` now refused as an http(s) one is, and a call whose files pass it fails with `input.too_large`, naming the input, the limit and the bytes loaded, without reading the files still to come. Files held inline as base64 or bytes, and files a model is sent by link, do not count.
 
 ### Changed
 

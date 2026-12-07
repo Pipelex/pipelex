@@ -105,37 +105,28 @@ class TestReportlabPdfLimits:
         pdf_data = render_layout(blocks=[ImageBlock(url=_bilevel_png_data_url(width=1000, height=500), caption="Scan")])
         assert _embedded_image_sizes(pdf_data=pdf_data) == [(100, 50)]
 
-    def test_a_transparent_palette_image_is_converted_a_strip_of_rows_at_a_time(self, mocker: MockerFixture) -> None:
-        """Scaling down an image in a mode it is converted from never converts the whole image at once."""
+    @pytest.mark.parametrize(
+        ("image_size", "strip_size", "embedded_size"),
+        [((1000, 500), (1000, 50), (100, 50)), ((500, 1000), (50, 1000), (50, 100))],
+        ids=["wide_rows", "tall_columns"],
+    )
+    def test_a_transparent_palette_image_is_converted_a_strip_at_a_time(
+        self, mocker: MockerFixture, image_size: tuple[int, int], strip_size: tuple[int, int], embedded_size: tuple[int, int]
+    ) -> None:
+        """Scaling down an image converted from its mode takes its longer side first, a strip of lines across it at a time."""
         _use_limits(mocker, max_image_side_pixels=100)
         mocker.patch.object(reportlab_pdf_renderer, "_SCALING_STRIP_PIXELS", 50_000)
         buffer = io.BytesIO()
-        PilImage.new("P", (1000, 500), 0).save(buffer, "PNG", transparency=0)
+        PilImage.new("P", image_size, 0).save(buffer, "PNG", transparency=0)
         url = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
         convert_spy = mocker.spy(PilImage.Image, "convert")
 
         pdf_data = render_layout(blocks=[ImageBlock(url=url, caption="Logo")])
 
         converted_sizes = {call.args[0].size for call in convert_spy.call_args_list}
-        assert (1000, 500) not in converted_sizes
-        assert (1000, 50) in converted_sizes
-        assert _embedded_image_sizes(pdf_data=pdf_data) == [(100, 50)]
-
-    def test_a_tall_transparent_image_is_converted_a_strip_of_columns_at_a_time(self, mocker: MockerFixture) -> None:
-        """A tall image is scaled down its height first, so what the first pass holds is as narrow as the image."""
-        _use_limits(mocker, max_image_side_pixels=100)
-        mocker.patch.object(reportlab_pdf_renderer, "_SCALING_STRIP_PIXELS", 50_000)
-        buffer = io.BytesIO()
-        PilImage.new("P", (500, 1000), 0).save(buffer, "PNG", transparency=0)
-        url = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
-        convert_spy = mocker.spy(PilImage.Image, "convert")
-
-        pdf_data = render_layout(blocks=[ImageBlock(url=url, caption="Banner")])
-
-        converted_sizes = {call.args[0].size for call in convert_spy.call_args_list}
-        assert (500, 1000) not in converted_sizes
-        assert (50, 1000) in converted_sizes
-        assert _embedded_image_sizes(pdf_data=pdf_data) == [(50, 100)]
+        assert image_size not in converted_sizes
+        assert strip_size in converted_sizes
+        assert _embedded_image_sizes(pdf_data=pdf_data) == [embedded_size]
 
     def test_a_markdown_text_is_parsed_once_for_both_build_passes(self, mocker: MockerFixture) -> None:
         parse_spy = mocker.spy(reportlab_pdf_renderer, "charged_parse")
