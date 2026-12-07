@@ -294,25 +294,26 @@ def lift_io_data(*, io_spec: IOSpec, stuff_data: dict[str, IOData]) -> IOSpec:
 
     A run reads and writes one stuff on many nodes, a value consumed by every step of a sequence
     included, and each of those io items arrives with its own dump of the same content. The graph
-    keeps the first one it sees for a digest and none of the others, so a value is recorded once
-    per run however many nodes refer to it, and every node's item reaches it through its
-    ``digest``. One stuff keeps one digest and one content, so which copy is kept does not matter.
-    An item with data but no digest names no entry to keep it under, which no recording site
-    writes; its data is dropped.
+    keeps one value per digest, so a value is recorded once per run however many nodes refer to
+    it, and every node's item reaches it through its ``digest``. The value kept is the last one
+    written: a live run's stuff keeps one content, so every copy is the same, but a dry run
+    writes a condition's one stuff from each of its outcomes in turn, and the condition, which
+    ends after them, writes the value it returns last. An item with data but no digest names no
+    entry to keep it under, which no recording site writes; its data is dropped.
 
     One helper for both graph builders (the in-process GraphTracer and the event-replay assembler),
     so what a graph keeps of a value cannot drift between them.
 
     Args:
         io_spec: The io item as the run recorded it, its data included.
-        stuff_data: The graph's values by digest, which this adds the item's data to when it is new.
+        stuff_data: The graph's values by digest, which this sets the item's digest in.
 
     Returns:
         The item without its data, or the item itself when it carries none.
     """
     if io_spec.data is None:
         return io_spec
-    if io_spec.digest is not None and io_spec.digest not in stuff_data:
+    if io_spec.digest is not None:
         stuff_data[io_spec.digest] = io_spec.data
     return io_spec.model_copy(update={"data": None})
 

@@ -47,12 +47,13 @@ class TestGraphValues:
         assert lifted.digest == "d_report"
         assert stuff_data == {"d_report": _REPORT}
 
-    def test_keeps_the_first_value_of_a_digest(self) -> None:
+    def test_keeps_the_last_value_written_to_a_digest(self) -> None:
+        """A dry-run condition's outcomes write its one stuff in turn, and the condition's own output comes last."""
         stuff_data: dict[str, IOData] = {"d_report": _REPORT}
-        lifted = lift_io_data(io_spec=IOSpec(name="report", digest="d_report", data={"title": "another dump"}), stuff_data=stuff_data)
+        lifted = lift_io_data(io_spec=IOSpec(name="report", digest="d_report", data={"title": "the returned value"}), stuff_data=stuff_data)
 
         assert lifted.data is None
-        assert stuff_data == {"d_report": _REPORT}
+        assert stuff_data == {"d_report": {"title": "the returned value"}}
 
     def test_returns_an_item_without_data_unchanged(self) -> None:
         stuff_data: dict[str, IOData] = {}
