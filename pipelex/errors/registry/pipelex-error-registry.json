@@ -628,7 +628,7 @@
           "description": "The run id the caller chose."
         }
       },
-      "meaning": "The caller chose the run's id, which Pipelex allows as an extension of the protocol, whose run id is always the runner's, and a run already holds that id.",
+      "meaning": "The caller chose the run's id, which Pipelex allows as an extension of the protocol, whose run id is always the runner's, and a run of the same caller already holds that id. A run id is unique among one caller's runs, not across callers.",
       "what_to_do": "Start the run with a new id, or with none so that the runner assigns it. To see the run that holds the id, read it by that id."
     },
     {
