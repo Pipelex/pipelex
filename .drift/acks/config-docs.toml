@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:81d4acfaff24c0e0015c9e6358203cdb41c43b8ebf1583644e286f05dbddb62f"
+digest = "sha256:c1aa997003374b965cf66c07cbdb1d4708449ded4a7f79e24b6b26b0fa311658"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-07T00:48:32Z"
-rationale = "clean-pass: only a comment in pipelex.toml changed, naming where the API server installs fetched packages; methods-config.md documents the store, no config key moved"
+reviewed_at = "2026-12-07T01:51:16Z"
+rationale = "clean-pass: only the pipelex.toml comment naming the API server's store of fetched packages changed, to its user's cache directory; methods-config.md says the same, no config key moved"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "clean-pass: only a comment in pipelex.toml changed, naming where th
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:de8fec95c4863f9dad702d937830e345e2831f84"
+"pipelex/pipelex.toml" = "blob:70550cd0f76fd40a197e1cf8c2f25ba6516dbfb8"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"
