@@ -7226,6 +7226,7 @@ components:
         page_views_dpi:
           anyOf:
           - type: integer
+            minimum: 1.0
           - type: 'null'
           title: Page Views Dpi
         render_js:

@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:da203424e428372ea47dd6c64942a75a73574e6da9e6b12ea0192cb5b7665510"
+digest = "sha256:5153bd7560f6c1b999b4946a176ee9f2d68946e79c07585b421eb6b53799cf8f"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-07T12:01:58Z"
-rationale = "clean-pass: merge of dev; the branch changes only the pipelex.toml comment on the API server's store of fetched packages, and dev's method_limits keys are already documented"
+reviewed_at = "2026-12-07T12:12:37Z"
+rationale = "clean-pass: merge of dev; network-config.md documents max_prompt_media_bytes, and library-config.md and methods-config.md already cover dev's changes"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "clean-pass: merge of dev; the branch changes only the pipelex.toml 
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:8bf07fb914c8ca2666c77e87dd8352a7f0162d57"
+"pipelex/pipelex.toml" = "blob:4d8c7bb641352f1381299063308d035ac0c44f9d"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"
@@ -24,6 +24,6 @@ rationale = "clean-pass: merge of dev; the branch changes only the pipelex.toml 
 "pipelex/tools/document_conversion/document_conversion_config.py" = "blob:e60253aa7073529674eb3ec3b9561b7b87d565cc"
 "pipelex/tools/log/log_config.py" = "blob:0a893b9e62737b7954a924eaed577ba5c8ef9eaf"
 "pipelex/tools/log/log_levels.py" = "blob:12b94e4d4793a70156ac547ee20c9d483910ecae"
-"pipelex/tools/network/network_config.py" = "blob:e77d8b0fb0eac8eeca94ff602e3042413cbe91d2"
+"pipelex/tools/network/network_config.py" = "blob:dc50819f70b10a834a7579559afe5462bd022f40"
 "pipelex/tools/secrets/secrets_config.py" = "blob:cf30aaec1c76c9cabc0531a5b9fe681e153d7024"
 "pipelex/tools/storage/storage_config.py" = "blob:1e8ef6a864134d075fd9a4391812862816617d9b"
