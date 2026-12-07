@@ -9,11 +9,14 @@ import pytest
 from mistralai.client.errors import MistralError
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from pytest_mock import MockerFixture
 
 from pipelex.cogt.exceptions import ExtractCapabilityError, ExtractJobFailureError, ExtractModelNotFoundError, InferenceErrorCategory
 from pipelex.cogt.inference.error_classification import UserActionKind
 from pipelex.providers.mistral.mistral_extract_worker import MistralExtractWorker
+from pipelex.tools.uri.prepared_file import PreparedFileLocalPath
 
 
 def _make_mistral_error(status_code: int, message: str) -> MistralError:
@@ -185,6 +188,63 @@ class TestMistralExtractWorkerSemantic:
         assert exc_info.value.provider_metadata.status_code is None
         assert exc_info.value.provider_metadata.sdk_exception_type == "TransportError"
         assert exc_info.value.__cause__ is sdk_exc
+
+    @pytest.mark.parametrize(
+        ("sdk_exc", "expected_category", "expected_kind"),
+        [
+            pytest.param(
+                _make_mistral_error(401, "Invalid API key"),
+                InferenceErrorCategory.CONFIGURATION,
+                UserActionKind.CHECK_CREDENTIALS,
+                id="unauthorized",
+            ),
+            pytest.param(
+                _make_mistral_error(429, "Rate limit exceeded"),
+                InferenceErrorCategory.TRANSIENT,
+                UserActionKind.WAIT_AND_RETRY,
+                id="rate_limited",
+            ),
+            pytest.param(
+                httpx.ConnectTimeout("connect timed out", request=httpx.Request("POST", "https://api.mistral.ai/v1/files")),
+                InferenceErrorCategory.TRANSIENT,
+                UserActionKind.WAIT_AND_RETRY,
+                id="transport_error",
+            ),
+        ],
+    )
+    async def test_a_failed_upload_of_a_local_document_is_classified(
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        sdk_exc: MistralError | httpx.TransportError,
+        expected_category: InferenceErrorCategory,
+        expected_kind: UserActionKind,
+    ) -> None:
+        """A local document is uploaded before OCR: a failed upload is classified as a failed OCR request is, and OCR is never asked."""
+        local_file = tmp_path / "scan.pdf"
+        local_file.write_bytes(b"%PDF-1.7 bytes")
+        mocker.patch(
+            "pipelex.providers.mistral.mistral_factory.prepare_file_from_uri",
+            return_value=PreparedFileLocalPath(path=str(local_file)),
+        )
+        worker = _make_worker(mocker)
+        cast_client: Any = worker.mistral_client
+        cast_client.files.upload_async = mocker.AsyncMock(side_effect=sdk_exc)
+
+        with pytest.raises(ExtractJobFailureError) as exc_info:
+            await worker._extract_pages_from_document(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+                document_uri=str(local_file),
+                extract_job_params=_make_job_params(mocker),
+                http_headers=None,
+            )
+
+        assert exc_info.value.error_category is expected_category
+        assert exc_info.value.user_action is not None
+        assert exc_info.value.user_action.kind is expected_kind
+        assert exc_info.value.provider_metadata is not None
+        assert exc_info.value.provider_metadata.provider == "mistral"
+        assert exc_info.value.__cause__ is sdk_exc
+        cast_client.ocr.process_async.assert_not_called()
 
     async def test_mistral_404_raises_extract_model_not_found_error(self, mocker: MockerFixture) -> None:
         """A 404 MistralError specializes to ExtractModelNotFoundError on the Extract path."""

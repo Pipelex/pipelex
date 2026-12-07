@@ -5,7 +5,12 @@
 ### Added
 
 - **The Mistral workers reach the Mistral API through a gateway**: a `mistral` backend that declares an `endpoint` in `backends.toml` builds its client against it, as the root the SDK appends `/v1/chat/completions`, `/v1/ocr` and `/v1/files` to, while a backend without one keeps `https://api.mistral.ai`. `MistralLLMWorker` and `MistralExtractWorker` take an optional `extras_factory`, a `BackendExtrasFactory` whose headers ride on every Mistral SDK call a job makes (text, structured output through instructor, OCR, and the file upload and signed URL an OCR of a local document needs); the Mistral SDK sends no body additions, so a factory asking for some is refused with `MistralWorkerConfigurationError` before any request.
-- **The `auth_header` extra of a `mistral` backend**: a `mistral` backend that authenticates on a header of its own names it with `auth_header`, as an `anthropic` backend does, and its key then rides in that header on every call, the model listing included, while the SDK's `Authorization: Bearer` carries a fixed placeholder instead of the key. A backend that sets `auth_header` with no `api_key`, or names `Authorization` as its `auth_header`, is refused with `MistralWorkerConfigurationError`.
+- **The `auth_header` extra of a `mistral` backend**: a `mistral` backend that authenticates on a header of its own names it with `auth_header`, as an `anthropic` backend does, and its key then rides in that header on every call, the model listing included, while the SDK's `Authorization: Bearer` carries a fixed placeholder instead of the key. A backend that sets `auth_header` with no `api_key`, or names `Authorization` as its `auth_header`, is refused with `MistralWorkerConfigurationError`. Such a backend's HTTP clients follow no redirect, so a redirect from the gateway never carries the key to another origin, they stay the SDK's own and are closed with its client, and the SDK's debug log (`MISTRAL_DEBUG`) masks the header's value.
+
+### Fixed
+
+- **`pipelex show models` lists a `mistral`-SDK backend from that backend**: the Mistral model lister used to list the backend named `mistral` whatever backend it was asked about, so a second `mistral`-SDK backend listed Mistral's models, or failed when no backend was named `mistral`. `mistral_list_available_models` now takes the `backend` to list as a required keyword argument (Breaking).
+- **A failed upload of a local document for Mistral OCR is classified**: the file upload and signed URL a local document needs before OCR now fail as the OCR request does, as an `ExtractJobFailureError` with its category and user action, where a 401, a 429 or a transport error used to escape as the raw SDK or httpx exception.
 
 ## [v0.128.0] - 2026-12-07
 

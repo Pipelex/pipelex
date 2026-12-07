@@ -6,7 +6,7 @@ from mistralai.client.errors import MistralError
 from mistralai.client.models import DocumentURLChunkTypedDict, ImageURLChunkTypedDict
 from typing_extensions import override
 
-from pipelex.cogt.exceptions import ExtractCapabilityError, SdkTypeError
+from pipelex.cogt.exceptions import CogtError, ExtractCapabilityError, SdkTypeError
 from pipelex.cogt.extract.exceptions import ExtractInputError
 from pipelex.cogt.extract.extract_job import ExtractJob
 from pipelex.cogt.extract.extract_job_components import ExtractJobParams
@@ -97,11 +97,15 @@ class MistralExtractWorker(ExtractWorkerAbstract):
         extract_job_params: ExtractJobParams,
         http_headers: dict[str, str] | None,
     ) -> ExtractOutput:
-        document = await MistralFactory.make_mistral_document_url_chunk_from_uri(
-            mistral_client=self.mistral_client,
-            uri=document_uri,
-            http_headers=http_headers,
-        )
+        # A local document is uploaded and signed before OCR, two calls to the API that fail as the OCR request does
+        try:
+            document = await MistralFactory.make_mistral_document_url_chunk_from_uri(
+                mistral_client=self.mistral_client,
+                uri=document_uri,
+                http_headers=http_headers,
+            )
+        except (MistralError, httpx.TransportError) as sdk_exc:
+            raise self._classified_error(sdk_exc=sdk_exc) from sdk_exc
         return await self._ocr(document=document, extract_job_params=extract_job_params, http_headers=http_headers)
 
     async def _ocr(
@@ -132,16 +136,20 @@ class MistralExtractWorker(ExtractWorkerAbstract):
                 http_headers=http_headers,
             )
         except (MistralError, httpx.TransportError) as sdk_exc:
-            metadata = extract_mistral_metadata(sdk_exc)
-            classification = classify_inference_error(metadata, family=InferenceErrorFamily.EXTRACT)
-            raise render_inference_error(
-                metadata=metadata,
-                classification=classification,
-                family=InferenceErrorFamily.EXTRACT,
-                model_desc=self.inference_model.desc,
-                model_handle=self.inference_model.name,
-            ) from sdk_exc
+            raise self._classified_error(sdk_exc=sdk_exc) from sdk_exc
 
         return await MistralFactory.make_extract_output_from_mistral_response(
             mistral_extract_response=extract_response,
+        )
+
+    def _classified_error(self, *, sdk_exc: MistralError | httpx.TransportError) -> CogtError:
+        """The pipelex error a failed call to the Mistral API raises, classified as an extract failure."""
+        metadata = extract_mistral_metadata(sdk_exc)
+        classification = classify_inference_error(metadata, family=InferenceErrorFamily.EXTRACT)
+        return render_inference_error(
+            metadata=metadata,
+            classification=classification,
+            family=InferenceErrorFamily.EXTRACT,
+            model_desc=self.inference_model.desc,
+            model_handle=self.inference_model.name,
         )
