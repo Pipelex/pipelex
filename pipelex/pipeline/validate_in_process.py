@@ -190,9 +190,9 @@ async def validate_bundles_in_process(
             characters of mock text filled to a field's constraints, past which it is
             ``pipelex.deployment.dry_run_mock_text_budget_exceeded``.
 
-    The dry runs of the whole pass, the sweep's and the graph arm's, end within
-    ``[interpreter.method_limits] max_validation_dry_run_seconds`` of its start, past which the dry run under way is
-    stopped and the pass is the invalid verdict ``pipelex.deployment.validation_deadline_exceeded``
+    The dry runs of the whole pass, the sweep's and the graph arm's, take at most
+    ``[interpreter.method_limits] max_validation_dry_run_seconds`` together, its loads not counted, past which the dry
+    run under way is stopped and the pass is the invalid verdict ``pipelex.deployment.validation_deadline_exceeded``
     (``pipelex.pipeline.validation_deadline``). A run has no such deadline.
 
     Returns:
@@ -217,7 +217,7 @@ async def validate_bundles_in_process(
         scoped_dry_run_mock_budget(),
         # Each template is parsed once for the whole validation, its load, its dry runs and the graph arm alike.
         sharing_template_parses(),
-        # One deadline for the whole validation's dry runs: the sweep's and the graph arm's together.
+        # One budget of time for the whole validation's dry runs: the sweep's and the graph arm's together.
         scoped_validation_deadline(),
         MethodValidationReport() as validation_report,
     ):

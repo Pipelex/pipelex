@@ -224,7 +224,7 @@ The validator is handed the request's `read_scope`, the scope a run of the same 
 
 The graph is best-effort: a bundle that validates but whose graph dry-run fails still returns 200 on the valid arm, with no `graph_spec`.
 
-The dry runs of one validation, the sweep of its pipes and the graph's dry run together, end within the deadline the deployment sets in `[interpreter.method_limits] max_validation_dry_run_seconds`, three minutes by default, counted from the start of the validation wherever it runs. A dry run calls no model, so an ordinary method validates well within it. Past it, the dry run under way is stopped and the request answers `200` on the invalid arm, whose one item is [`pipelex.deployment.validation_deadline_exceeded`](../errors/pipelex/deployment/validation_deadline_exceeded.md), naming the deadline in seconds as its `limit`. A request cannot change the deadline, and a run of the method has none.
+The dry runs of one validation, the sweep of its pipes and the graph's dry run together, end within the deadline the deployment sets in `[interpreter.method_limits] max_validation_dry_run_seconds`, three minutes by default, which counts only the time the dry runs take, never the time the method takes to load. A dry run calls no model, so an ordinary method validates well within it. Past it, the dry run under way is stopped and the request answers `200` on the invalid arm, whose one item is [`pipelex.deployment.validation_deadline_exceeded`](../errors/pipelex/deployment/validation_deadline_exceeded.md), naming the deadline in seconds as its `limit`. A request cannot change the deadline, and a run of the method has none.
 
 ## Who the validation is done for
 

@@ -43,3 +43,24 @@ class TestValidationDeadlineScope:
                     await asyncio.sleep(5)
 
         assert exc_info.value.limit_seconds == 0.01
+
+    async def test_time_between_the_dry_runs_is_not_counted(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(get_config().interpreter.method_limits, "max_validation_dry_run_seconds", 0.2)
+
+        with scoped_validation_deadline():
+            # A slow load before the dry runs, longer than the whole budget, spends none of it.
+            await asyncio.sleep(0.3)
+            async with within_validation_deadline():
+                await asyncio.sleep(0.01)
+
+    async def test_the_dry_runs_of_one_validation_share_one_budget(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(get_config().interpreter.method_limits, "max_validation_dry_run_seconds", 0.2)
+
+        with scoped_validation_deadline():
+            async with within_validation_deadline():
+                await asyncio.sleep(0.15)
+            with pytest.raises(ValidationDeadlineError) as exc_info:
+                async with within_validation_deadline():
+                    await asyncio.sleep(0.15)
+
+        assert exc_info.value.limit_seconds == 0.2

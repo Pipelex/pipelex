@@ -658,6 +658,10 @@ max_file_input_walk_visits = 10000
 # refused, and its run with it. A value that shares nothing is never refused, however large.
 max_repeated_values = 1000000
 max_repeated_characters = 100000000
+# The most time, in seconds, the dry runs of one in-process validation may take together: its dry run of every pipe of
+# the method and the dry run that draws its graph, the method's loads not counted. Past it they are stopped and the validation is refused. A dry run
+# calls no model, so an ordinary method validates well within it. A run has no such deadline. A request cannot change it.
+max_validation_dry_run_seconds = 180.0
 
 [interpreter.builder]
 fix_loop_max_attempts = 10

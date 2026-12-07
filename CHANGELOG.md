@@ -4,7 +4,7 @@
 
 ### Added
 
-- **`max_validation_dry_run_seconds` under `[interpreter.method_limits]`**, three minutes by default: the time the dry runs of one in-process validation may take, the sweep of its pipes and the dry run that draws its graph together. Past it, the validation is refused with the new `pipelex.deployment.validation_deadline_exceeded`, naming the deadline as its `limit`, which `POST /v1/validate` answers as its invalid verdict. A run has no such deadline.
+- **`max_validation_dry_run_seconds` under `[interpreter.method_limits]`**, three minutes by default: the time the dry runs of one in-process validation may take, the sweep of its pipes and the dry run that draws its graph together, the method's loads not counted. Past it, the validation is refused with the new `pipelex.deployment.validation_deadline_exceeded`, naming the deadline as its `limit`, which `POST /v1/validate` answers as its invalid verdict. A run has no such deadline.
 
 ### Fixed
 

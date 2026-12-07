@@ -189,7 +189,7 @@ class MethodLimitsConfig(ConfigModel):
     past either limit (`pipelex.core.stuffs.repeated_values`). A value that shares nothing is never refused.
 
     `max_validation_dry_run_seconds` is the most time the dry runs of one in-process validation may take together, its
-    sweep of every pipe and the dry run that draws its graph: past it they are stopped and the validation is refused
+    sweep of every pipe and the dry run that draws its graph, the method's loads not counted: past it they are stopped and the validation is refused
     (`pipelex.pipeline.validation_deadline`). A dry run calls no model, so an ordinary method validates well within it. A
     run has no such deadline. A request cannot change it.
     """
