@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from mthds.protocol.protocol import PROTOCOL_VERSION
 from pipelex.interpreter_plugins.builtins import BUILTIN_PLUGINS, CORE_UNCONDITIONAL_PLUGIN_NAMES, ENTRY_POINT_GROUPS
+from pipelex.methods.fetch_git import method_fetch_tokens
 from pipelex.pipelex import Pipelex
 from pipelex.plugins.discovery import build_registrar
 from pipelex.plugins.registrar import HttpErrorMapperFn
@@ -27,7 +28,6 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from pipelex_api.api_config import get_api_config, resolve_boot_orchestrator
 from pipelex_api.exception_handlers import AnsweredErrorBarrier, register_exception_handlers
-from pipelex_api.method_cache import disable_git_terminal_prompts
 from pipelex_api.middleware import RequestIdMiddleware, request_body_size_middleware
 from pipelex_api.openapi_schema import PipelexFastAPI
 from pipelex_api.routes import router as api_router
@@ -63,8 +63,9 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     # `/start` once the server is up. The caller-webhook secret is not checked here: a runner without one serves every
     # request but those with callback_urls.
     ensure_completion_target_configured()
-    # The git a method fetch runs has no terminal to ask for credentials on: it fails at once rather than prompting.
-    disable_git_terminal_prompts()
+    # The tokens a method fetch sends for the GitHub owners the operator names: a malformed setting stops the boot rather
+    # than failing every fetch once the server is up.
+    method_fetch_tokens()
     Pipelex.make(integration_mode=IntegrationMode.FASTAPI, boot_orchestrator=boot_orchestrator)
     # A scoped run reads a blob its libraries do not hold, such as a template its host binds to a role, from its scope's blobs.
     install_runner_method_file_store()

@@ -62,6 +62,7 @@ from pipelex import log
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.libraries.method_trees import list_package_method_tree
 from pipelex.methods.exceptions import MethodFetchError
+from pipelex.methods.fetch_git import isolated_git_environment
 from pipelex.methods.fetching import FetchedMethodPackage, MethodProvenance
 from pipelex.methods.method_ref import parse_method_ref
 from pipelex.methods.package_reason import MethodPackageReason
@@ -125,6 +126,7 @@ def _run_git(*, clone_dir: Path, args: list[str], stdin: bytes | None, package_a
     try:
         result = subprocess.run(  # noqa: S603 — fixed argv, no shell; every argument is ours or an object id git printed
             ["git", "-C", str(clone_dir), *args],  # noqa: S607
+            env=isolated_git_environment(clone_url=None),
             input=stdin,
             capture_output=True,
             check=True,

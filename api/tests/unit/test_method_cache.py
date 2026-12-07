@@ -24,7 +24,7 @@ from pipelex.methods.method_ref import MethodRef, parse_method_ref
 from pytest_mock import MockerFixture
 
 from pipelex_api.exceptions import RunnerMisconfiguredError
-from pipelex_api.method_cache import MethodCloneCache, disable_git_terminal_prompts, get_method_clone_cache, resolve_remote_commit_sha
+from pipelex_api.method_cache import MethodCloneCache, get_method_clone_cache, resolve_remote_commit_sha
 from tests.unit._constants import STUB_METHOD_MANIFEST, VALID_MTHDS
 
 _REF = parse_method_ref("github.com/pipelex/methods/documents@v0.1.0")
@@ -429,21 +429,21 @@ class TestMethodCloneCache:
         assert not (tmp_path / "elsewhere" / ".lock").exists(), "nothing is written through a default root another user could write"
         assert not default_root.is_dir() or not (default_root / ".lock").exists()
 
-    def test_git_never_waits_on_a_terminal_prompt(self, origin: tuple[str, Path], mocker: MockerFixture):
-        """The server's git runs with terminal prompts off, unless the operator set otherwise."""
+    def test_the_git_configuration_of_the_server_user_does_not_reach_the_fetch(self, origin: tuple[str, Path], tmp_path: Path, mocker: MockerFixture):
+        """A global git configuration rewriting the repository's URL elsewhere, and prompts turned on, leave the fetch as it is."""
         clone_url, _ = origin
-        environment = {key: value for key, value in os.environ.items() if key != "GIT_TERMINAL_PROMPT"}
-        mocker.patch.dict(os.environ, environment, clear=True)
+        user_config = tmp_path / "user.gitconfig"
+        user_config.write_text(f'[url "file://{tmp_path}/elsewhere/"]\n\tinsteadOf = {clone_url}\n', encoding="utf-8")
+        mocker.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(user_config), "GIT_TERMINAL_PROMPT": "1"})
         run_spy = mocker.spy(subprocess, "run")
 
-        resolve_remote_commit_sha(ref=_REF, clone_url=clone_url)
-        disable_git_terminal_prompts()
+        commit_sha = resolve_remote_commit_sha(ref=_REF, clone_url=clone_url)
 
-        assert run_spy.call_args.kwargs["env"]["GIT_TERMINAL_PROMPT"] == "0"
-        assert os.environ["GIT_TERMINAL_PROMPT"] == "0"
-        os.environ["GIT_TERMINAL_PROMPT"] = "1"
-        disable_git_terminal_prompts()
-        assert os.environ["GIT_TERMINAL_PROMPT"] == "1", "a value the operator set is kept"
+        assert len(commit_sha) == 40
+        environment = run_spy.call_args.kwargs["env"]
+        assert environment["GIT_CONFIG_GLOBAL"] == os.devnull
+        assert environment["GIT_CONFIG_NOSYSTEM"] == "1"
+        assert environment["GIT_TERMINAL_PROMPT"] == "0"
 
     def test_nonexistent_repository_is_a_fetch_error(self, tmp_path: Path):
         with pytest.raises(MethodFetchError, match="could not reach the repository") as exc_info:

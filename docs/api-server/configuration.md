@@ -113,8 +113,17 @@ PIPELEX_ENV=dev
 #   METHOD_CACHE_DIR) when it is a link, belongs to another user, or others can
 #   write it; one others can only read, as an earlier release left it, is closed
 #   to them. A directory you name here is yours to keep private to that user.
-#   The git the server runs for a fetch never prompts on a terminal: the server
-#   sets GIT_TERMINAL_PROMPT=0 at startup unless you set it yourself.
+#
+# Every git command a fetch runs, the method_ref fetch and the fetch on a miss
+# alike, is isolated from the git setup of the server's user: no system or
+# global git configuration, no GIT_* variable of the process, no credential
+# helper, no askpass program, no ~/.netrc and no terminal prompt. A fetch so
+# reaches public repositories alone, unless you name a token for the
+# repository's GitHub owner (a user or an organization), sent to that owner's
+# repositories and to nothing else; owners are matched without regard to case.
+# The server refuses to start when the setting is malformed, and never reads a
+# token from a request:
+# PIPELEX_METHOD_FETCH_TOKENS={"acme": "github_pat_..."}
 # MAX_METHOD_CACHE_CLONES=64          # cached clones kept before oldest-first eviction
 # MAX_METHOD_CACHE_TOTAL_KIB=524288   # total bytes across cached clones (default 512 MiB);
 #                                     # a repository larger than this once cloned is refused
