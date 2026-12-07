@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`max_validation_dry_run_seconds` under `[interpreter.method_limits]`**, three minutes by default: the time the dry runs of one in-process validation may take, the sweep of its pipes and the dry run that draws its graph together. Past it, the validation is refused with the new `pipelex.deployment.validation_deadline_exceeded`, naming the deadline as its `limit`, which `POST /v1/validate` answers as its invalid verdict. A run has no such deadline.
+
 ### Fixed
 
+- **A validation's dry runs end within its deadline**: a method whose levels each run the level below many times used to keep the dry runs of its validation going on the event loop of the process validating it for as long as they took; they now stop at the deadline above.
 - **A caller-chosen `pipeline_run_id` is unique among one caller's runs (Breaking)**: the runs in flight in a process are registered under the caller's `user_id` and the run id, so a run of one caller no longer refuses another caller's run under the same id, while the same caller is still refused an id it has a run in flight under with the `409` `pipelex.run.already_exists`. The API server's caller is the `user_id` its authentication binds, and a server that identifies no caller treats every request as one caller, as before; the run id stays exactly as sent in responses, webhooks and their signatures. Every method of `PipelineManagerAbstract`, and `get_pipeline` in `pipelex.interpreter_hub`, now takes a keyword-only `user_id` beside `pipeline_run_id`, so a host implementing its own manager adds it.
 
 ## [v0.127.2] - 2026-12-07

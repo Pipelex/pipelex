@@ -352,6 +352,17 @@ max_repeated_characters = 100000000
 
 `max_repeated_values` counts the values written again (each object, list, field value or list item), and `max_repeated_characters` the characters of their text, a text copied into several fields counting again in each. An empty list or tuple counts as a plain value, never as a shared part. Each pipe's output is measured as the pipe ends, the run's values together when the run ends, before any webhook is told it completed, and again whenever they are written out, since two values may share one part. A value past either limit fails its run with [`pipelex.deployment.repeated_values_over_limit`](../../errors/pipelex/deployment/repeated_values_over_limit.md), naming the value and the limit. A value that shares nothing repeats nothing and is never refused, however large: the limits bound what sharing adds to what is written, not the size of a run's output. A process that writes values out without loading a configuration is held to the defaults above.
 
+## How Long a Validation's Dry Runs May Take
+
+A validation dry-runs every pipe of the method on mock inputs, and once more to draw the method's graph. A dry run calls no model, so a method of ordinary size validates in seconds, but a method whose every level runs the level below several times makes its dry runs start many pipe runs, up to `max_pipe_runs` for each pipe it dry-runs (see [Pipe Run Configuration](../config-practical/pipe-run-config.md#pipe-run-budget)), on the event loop of the process that validates it. So the dry runs of one in-process validation, such as `pipelex validate` over the protocol's `validate`, the API server's `POST /v1/validate`, or a worker validating for it, end within a deadline set under `[interpreter.method_limits]`:
+
+```toml
+[interpreter.method_limits]
+max_validation_dry_run_seconds = 180.0
+```
+
+The deadline counts from the start of the validation, its loads included, and covers the sweep of its pipes and the dry run that draws its graph together. Past it, the dry run under way is stopped at its next pipe run and the validation is refused with [`pipelex.deployment.validation_deadline_exceeded`](../../errors/pipelex/deployment/validation_deadline_exceeded.md), the invalid verdict, naming the deadline in seconds. A request cannot change it, and a run of the method has no such deadline.
+
 ## Project Organization
 
 **Golden rule:** Put `.mthds` files where they make sense in YOUR project. Pipelex finds them automatically.

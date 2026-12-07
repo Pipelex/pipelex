@@ -142,6 +142,7 @@ The policies of a runner deployment.
 | [`pipelex.deployment.image_paths_over_limit`](pipelex/deployment/image_paths_over_limit.md) | A structure a template reads holds more image fields than this runtime analyzes | `method` | `no` | `422` |
 | [`pipelex.deployment.pipe_run_budget_exceeded`](pipelex/deployment/pipe_run_budget_exceeded.md) | A run of the method would start more pipe runs than this runtime allows | `method` | `no` | `422` |
 | [`pipelex.deployment.repeated_values_over_limit`](pipelex/deployment/repeated_values_over_limit.md) | A value of the run repeats its shared parts more than this runtime writes out | `method` | `no` | `422` |
+| [`pipelex.deployment.validation_deadline_exceeded`](pipelex/deployment/validation_deadline_exceeded.md) | The dry runs of a validation of the method took longer than this runtime allows | `method` | `no` | `422` |
 | [`pipelex.deployment.token_claims_invalid`](pipelex/deployment/token_claims_invalid.md) | The token's claims cannot be used | `operator` | `no` | `500` |
 
 ## pipelex.docgen { #pipelex-docgen }

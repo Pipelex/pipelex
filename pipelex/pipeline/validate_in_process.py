@@ -39,13 +39,15 @@ from pipelex.pipeline.advisory_warnings import build_advisory_warnings
 from pipelex.pipeline.blueprint_selection import collect_entry_pipe_refs, select_primary_blueprint
 from pipelex.pipeline.build_pipe_io_artifacts import build_pipe_io_artifacts
 from pipelex.pipeline.controller_taint import collect_controller_taint_analyses
-from pipelex.pipeline.exceptions import MethodEntryError
+from pipelex.pipeline.exceptions import MethodEntryError, ValidationDeadlineError
 from pipelex.pipeline.input_form import qualify_current_library_crate
 from pipelex.pipeline.liftable_pipes import LiftablePipeEntry, build_liftable_pipes
 from pipelex.pipeline.method_entry import select_method_entry
 from pipelex.pipeline.tree_files_read import TreeFilesRead, build_tree_files_read
 from pipelex.pipeline.usage_stats_reporting import MethodValidationReport
 from pipelex.pipeline.validate_bundle import ValidateBundleResult, validate_bundle
+from pipelex.pipeline.validate_bundle_translation import translate_to_validate_bundle_error
+from pipelex.pipeline.validation_deadline import scoped_validation_deadline, within_validation_deadline
 from pipelex.pipeline.validation_report import PipelexValidationReport, build_validation_report
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.system.job_metadata import validate_request_id
@@ -188,6 +190,11 @@ async def validate_bundles_in_process(
             characters of mock text filled to a field's constraints, past which it is
             ``pipelex.deployment.dry_run_mock_text_budget_exceeded``.
 
+    The dry runs of the whole pass, the sweep's and the graph arm's, end within
+    ``[interpreter.method_limits] max_validation_dry_run_seconds`` of its start, past which the dry run under way is
+    stopped and the pass is the invalid verdict ``pipelex.deployment.validation_deadline_exceeded``
+    (``pipelex.pipeline.validation_deadline``). A run has no such deadline.
+
     Returns:
         PipelexValidationReport with the structural artifacts of a valid bundle.
 
@@ -210,6 +217,8 @@ async def validate_bundles_in_process(
         scoped_dry_run_mock_budget(),
         # Each template is parsed once for the whole validation, its load, its dry runs and the graph arm alike.
         sharing_template_parses(),
+        # One deadline for the whole validation's dry runs: the sweep's and the graph arm's together.
+        scoped_validation_deadline(),
         MethodValidationReport() as validation_report,
     ):
         return await _validate_bundles_in_scope(
@@ -292,13 +301,21 @@ async def _validate_bundles_in_scope(
             _graph_target_ref, graph_pipe_code=graph_pipe_code, method_dir=method_dir, blueprints=result.blueprints, tree_listing=tree_listing
         )
         # The graph arm dry-runs its target once more, and finds again what the sweep found, which `warnings`
-        # already carries: it is collected and dropped here rather than logged as if nothing reported it.
-        with collecting_dry_run_warnings():
-            graph_spec: GraphSpec | None = await best_effort_graph_spec(
-                pipe_ref=graph_target_ref,
-                library_id=validation_library_id,
-                log_context=log_context,
-            )
+        # already carries: it is collected and dropped here rather than logged as if nothing reported it. It runs under
+        # the validation's deadline, as the sweep does, and passing it refuses the validation as the sweep's would: the
+        # same invalid verdict, which the sweep's gets from `validate_bundle`'s translation.
+        graph_spec: GraphSpec | None
+        try:
+            with collecting_dry_run_warnings():
+                async with within_validation_deadline():
+                    graph_spec = await best_effort_graph_spec(
+                        pipe_ref=graph_target_ref,
+                        library_id=validation_library_id,
+                        log_context=log_context,
+                    )
+        except ValidationDeadlineError:
+            with translate_to_validate_bundle_error():
+                raise
         body_succeeded = True
     finally:
         if validation_library_id is not None and validation_library_id != prev_library_id:
