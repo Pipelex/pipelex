@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.128.0] - 2026-12-07
+
+### Fixed
+
+- **The entry pipe's input check runs in the content generator's `check_input_contracts` leaf, plugin API version 16 (Breaking)**: the input gate hands the values of every slot declaring contract facts or options to the new leaf, which reads their stored texts as `load_stored_texts` does, checks each value under the run's pattern-search budget, and answers the texts with the verdict (`InputContractCheck` and `InputContractVerdict` in `pipelex.core.pipes.inputs.input_contract_check`); the gate keeps the texts on its contents and raises the refusal the verdict names as `input.invalid`. A runtime running pipes as replayable workflow code dispatches the leaf where wall time is allowed and records its verdict, so the check's budget is no longer spent in workflow code. `PipeJob.check_entry_inputs_ahead()`, `PipeAbstract.check_entry_inputs_ahead()` and `PipeRunParams.are_entry_inputs_checked` are removed, and `PLUGIN_API_VERSION` moves to 16, so a plugin declaring `targets_api = 15` is refused at discovery with `PluginApiVersionMismatchError`.
+
 ## [v0.127.2] - 2026-12-07
 
 ### Fixed

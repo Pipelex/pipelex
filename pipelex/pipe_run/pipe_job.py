@@ -33,22 +33,6 @@ class PipeJob(BaseModel):
         """Carry the budget of mock items the run's setup opened to the run, so the setup and the run spend one budget."""
         self._dry_run_mock_tally = tally
 
-    async def check_entry_inputs_ahead(self) -> None:
-        """Check the entry pipe's input contracts now, before dispatch, and mark the job so its run does not check them again.
-
-        For a dispatcher that runs the job in another process, such as a workflow engine's, where the check's
-        pattern-search budget, measured in wall time, should not be spent. An input that breaks its contract is refused
-        here, with the error the run's input gate raises. When the run would not reach its gate (a dry run, an input
-        missing), nothing is checked and the job is left unmarked, so the run refuses or lifts the pipe as it always has.
-        The mark rides in the job's params (`PipeRunParams.are_entry_inputs_checked`), so the process that runs the job,
-        and every replay of it, skips the gate alike.
-        """
-        is_checked = await self.pipe.check_entry_inputs_ahead(
-            working_memory=self.get_working_memory(), pipe_run_params=self.pipe_run_params, job_metadata=self.job_metadata
-        )
-        if is_checked:
-            self.pipe_run_params = self.pipe_run_params.model_copy(update={"are_entry_inputs_checked": True})
-
     @property
     def pipe_type(self) -> str:
         return self.pipe.__class__.__name__
