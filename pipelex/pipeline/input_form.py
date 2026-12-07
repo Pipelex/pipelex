@@ -329,8 +329,8 @@ class InputFormDeriver:
     The descriptor is a tree, though, which holds a reused node again at every place that reaches it, so the deriver
     counts the nodes it places, a reused node with every node below it, against `node_budget`. A concept or a reflected
     class that would take the count past it is placed as `unknown` (`_fits_budget`), and so is every concept or class
-    reached after that, whatever the slot or the pipe: the descriptor stays within the budget, and a derivation that
-    stays within it is unchanged.
+    reached after that, whatever the slot or the pipe (`_may_start`): the nodes it describes stay within the budget, each
+    further one standing as one `unknown` node, and a derivation that stays within it is unchanged.
     """
 
     def __init__(self, *, concepts: dict[str, ConceptBlueprint | str], position: FormPosition, node_budget: int) -> None:
@@ -339,6 +339,7 @@ class InputFormDeriver:
         self._memo: PathScopedMemo[_ConceptNodeKey | _ClassFieldsKey, InputFormField | list[InputFormField]] = PathScopedMemo()
         self._node_budget = node_budget
         self._placed_nodes = 0
+        self._budget_spent = False
         # By `id`, the number of nodes each counted node holds, itself and every node below it, beside the node, which
         # keeps its `id` from being reused while the deriver lives.
         self._node_counts: dict[int, tuple[int, InputFormItemBase]] = {}
@@ -367,9 +368,21 @@ class InputFormDeriver:
         """
         if placed_before + node_count > self._node_budget:
             self._placed_nodes = placed_before + 1
+            self._budget_spent = True
             return False
         self._placed_nodes = placed_before + node_count
         return True
+
+    def _may_start(self, *, placed_before: int) -> bool:
+        """Whether a node reached now may be described: never once nodes were turned away (`_fits_budget`), so that
+        every node reached after that is the `unknown` node standing for it, and otherwise when its own node fits.
+
+        Nodes already being described when the budget turned one away are still described around it, within the budget.
+        """
+        if self._budget_spent:
+            self._placed_nodes = placed_before + 1
+            return False
+        return self._fits_budget(placed_before=placed_before, node_count=1)
 
     # ---- Pipe slots -------------------------------------------------------------------------------
 
@@ -428,7 +441,7 @@ class InputFormDeriver:
         if concept_ref in seen:
             return _unknown_node(name=name, concept_ref=concept_ref)
         placed_before = self._placed_nodes
-        if not self._fits_budget(placed_before=placed_before, node_count=1):
+        if not self._may_start(placed_before=placed_before):
             return _unknown_node(name=name, concept_ref=concept_ref)
         node = self._memo.recall_or_compute(
             key=_ConceptNodeKey(concept_ref=concept_ref),
@@ -656,7 +669,7 @@ class InputFormDeriver:
         path: frozenset[Any] = seen | classes_seen
         # The fields are counted with the `object` node holding them, which the caller places.
         placed_before = self._placed_nodes
-        if not self._fits_budget(placed_before=placed_before, node_count=1):
+        if not self._may_start(placed_before=placed_before):
             return None
         fields = self._memo.recall_or_compute(
             key=key,

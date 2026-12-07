@@ -293,6 +293,20 @@ class TestInputFormDeriverNodeBudget:
         assert second.kind == FieldKind.UNKNOWN
         assert second.concept_ref == "demo.Level4"
 
+    def test_a_concept_reached_once_the_budget_turned_one_away_is_unknown(self) -> None:
+        """A small concept reached after a large one did not fit is `unknown` too, although its own nodes would fit."""
+        concepts = _branching_concepts(width=4, depth=4)
+        deriver = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=500)
+
+        deriver.derive_concept(name="first", concept_ref="demo.Level4")
+        small = deriver.derive_concept(name="small", concept_ref="demo.Level0")
+
+        assert small.kind == FieldKind.UNKNOWN
+        alone = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=500).derive_concept(
+            name="small", concept_ref="demo.Level0"
+        )
+        assert alone.kind == FieldKind.OBJECT
+
     def test_a_description_within_the_budget_is_unchanged(self) -> None:
         """A budget the descriptor does not reach changes nothing in it."""
         concepts = _branching_concepts(width=3, depth=3)

@@ -177,6 +177,17 @@ def test_classes_reached_past_the_node_budget_have_no_declared_shape() -> None:
     assert shape.fields["part_0"].kind == InputShapeKind.STRUCTURE
 
 
+def test_a_class_reached_once_the_budget_turned_one_away_has_no_declared_shape() -> None:
+    small_class: type[BaseModel] = create_model("ShapeSmall", label=(str, ...))
+    holder: type[BaseModel] = create_model("ShapeHolder", large=(_branching_classes(width=4, depth=4), ...), small=(small_class, ...))
+
+    shape = shape_of_class(holder, node_budget=100)
+
+    assert shape.fields["large"].kind == InputShapeKind.STRUCTURE
+    assert shape.fields["small"].kind == InputShapeKind.ANY
+    assert shape_of_class(small_class, node_budget=100).kind == InputShapeKind.STRUCTURE
+
+
 def test_a_shape_within_the_budget_is_unchanged() -> None:
     branching_class = _branching_classes(width=3, depth=3)
     unbounded = shape_of_class(branching_class, node_budget=_UNREACHED_NODE_BUDGET)

@@ -123,12 +123,15 @@ class _StructureBody(NamedTuple):
 
 
 class _ShapeWalk:
-    """One description of a class's shape, which describes each nested class once and holds at most `node_budget` nodes."""
+    """One description of a class's shape, which describes each nested class once and at most `node_budget` nodes, each
+    further class standing as one `ANY` leaf.
+    """
 
     def __init__(self, *, node_budget: int) -> None:
         self._memo: PathScopedMemo[type[BaseModel], _StructureBody] = PathScopedMemo()
         self._node_budget = node_budget
         self._placed_nodes = 0
+        self._budget_spent = False
         # By `id`, the number of nodes each counted shape holds, itself and every shape below it, beside the shape, which
         # keeps its `id` from being reused while the walk lives.
         self._node_counts: dict[int, tuple[int, InputShape]] = {}
@@ -153,9 +156,21 @@ class _ShapeWalk:
         """
         if placed_before + node_count > self._node_budget:
             self._placed_nodes = placed_before + 1
+            self._budget_spent = True
             return False
         self._placed_nodes = placed_before + node_count
         return True
+
+    def _may_start(self, *, placed_before: int) -> bool:
+        """Whether a node reached now may be described: never once nodes were turned away (`_fits_budget`), so that
+        every node reached after that is the `ANY` leaf standing for it, and otherwise when its own node fits.
+
+        Nodes already being described when the budget turned one away are still described around it, within the budget.
+        """
+        if self._budget_spent:
+            self._placed_nodes = placed_before + 1
+            return False
+        return self._fits_budget(placed_before=placed_before, node_count=1)
 
     def shape_of_class(self, *, content_class: type[BaseModel], title: str | None, description: str | None, seen: frozenset[type]) -> InputShape:
         leaf_kind = _content_leaf_kind(content_class)
@@ -166,7 +181,7 @@ class _ShapeWalk:
             # A recursive structure: the level that repeats is not described again.
             return _leaf(InputShapeKind.ANY, title=title, description=description)
         placed_before = self._placed_nodes
-        if not self._fits_budget(placed_before=placed_before, node_count=1):
+        if not self._may_start(placed_before=placed_before):
             return _leaf(InputShapeKind.ANY, title=title, description=description)
         body = self._memo.recall_or_compute(
             key=content_class,

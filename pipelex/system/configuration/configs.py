@@ -178,7 +178,7 @@ class MethodLimitsConfig(ConfigModel):
     being visited once. A method whose walk would visit more is refused as the method's own: by its validation, whose
     dry run on mock inputs walks as a run with files would, and by a run's setup before any of its inputs is stored.
 
-    `max_shape_description_nodes` is the most nodes one description of shapes holds, counting a concept or a class at
+    `max_shape_description_nodes` is the most nodes one description of shapes describes, counting a concept or a class at
     every place it is held: the input and output form descriptors of a method's pipes (`pipelex.pipeline.input_form`),
     each derived once for all of them, and the shape of one input of a PipeDocGen step
     (`pipelex.cogt.doc_gen.input_shape`). Past it, every further concept or class reached is described as unknown, so a
