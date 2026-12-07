@@ -627,9 +627,10 @@ def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_posi
     One character or one escape weighs `position_weight`, and one character class `class_position_weight` plus
     `class_character_weight` for each character it is written with, its brackets included; a group weighs its contents;
     a count `{n}`, `{n,}` or `{n,m}` repeats the position or group before it `n` times. Read lexically, of a pattern that
-    compiles, with a special group's prefix, such as `?:`, skipped, and read as the `regex` engine reads it in verbose
-    mode (the `x` flag), where whitespace and `#` comments are no part of the pattern and a count may hold whitespace and
-    comments. The few shapes a lexical reading takes for more, such as a backreference's digits, only ever overestimate.
+    compiles, with a special group's prefix, such as `?:`, skipped, an inline comment `(?#…)` read as no part of it, and
+    read as the `regex` engine reads it in verbose mode (the `x` flag), where whitespace and `#` comments are no part of
+    the pattern and a count may hold whitespace and comments. The few shapes a lexical reading takes for more, such as a
+    backreference's digits, only ever overestimate.
     """
     over_limit = limit + 1
     group_totals: list[int] = [0]
@@ -646,6 +647,10 @@ def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_posi
                 return over_limit
             group_totals[-1] += last_atom * max(int(digits) - 1, 0)
             last_atom = 0
+        elif pattern.startswith("(?#", index):
+            # An inline comment is no part of the pattern: a count after it repeats the atom before it.
+            index = _inline_comment_end(pattern=pattern, start=index)
+            continue
         elif character == "(":
             is_verbose_inside, is_set_for_the_pattern = _verbose_inside_group(pattern=pattern, start=index, is_verbose=is_verbose)
             if is_set_for_the_pattern:
@@ -684,6 +689,22 @@ def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_posi
         if group_totals[-1] > limit:
             return over_limit
     return min(sum(group_totals), over_limit)
+
+
+def _inline_comment_end(*, pattern: str, start: int) -> int:
+    """The index just past the inline comment `(?#…)` opening at `start`, whose `)` ends it unless escaped, as the engines
+    read it, or the pattern's length when nothing ends it.
+    """
+    index = start + 3
+    while index < len(pattern):
+        character = pattern[index]
+        if character == "\\":
+            index += 2
+        elif character == ")":
+            return index + 1
+        else:
+            index += 1
+    return len(pattern)
 
 
 def pattern_expanded_positions(*, pattern: str) -> int:

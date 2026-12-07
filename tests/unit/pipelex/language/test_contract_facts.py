@@ -178,6 +178,10 @@ class TestContractFacts:
             ("(?x)(ab){#a } inside a comment\n100}", 200),
             ("(?x)(ab){#no line end", 3),
             ("(?x)a{ b 50}", 6),
+            ("^(ab)(?#c){3}$", 8),
+            ("a(?#x)(?#y){3}", 3),
+            ("a(?#x\\)y){2}", 2),
+            ("(?x)a (?#c) {3}", 3),
             ("(?x)" + ("a{" + " " * 20) * 170 + "}", 341),
         ],
     )
@@ -202,6 +206,8 @@ class TestContractFacts:
             "(?x)(ab){ 100000 , #c\n}",
             "[A-Za-z0-9+/]{4000}",
             "[a-z]{2001}",
+            "^(ab)(?#c){100000}$",
+            "[a-z](?#){100000}",
         ],
     )
     def test_a_pattern_writing_out_past_the_bound_is_malformed(self, pattern: str) -> None:
