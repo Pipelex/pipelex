@@ -26,6 +26,7 @@ import importlib
 import ipaddress
 import math
 import re
+import string
 import sys
 import threading
 from collections import OrderedDict
@@ -374,9 +375,9 @@ backtracks catastrophically reaches it, and the value it was searched in is then
 """
 
 PATTERN_INPUT_SEARCH_BUDGET_SECONDS = 1.0
-"""The longest the searches of all the values of one input may take together, each search still stopped at
-`PATTERN_SEARCH_TIMEOUT_SECONDS`: a list of values that each fall just under the per-value limit would otherwise spend it
-once per item. A value searched once the budget is spent counts as not checked, and is refused.
+"""The longest the searches of all the values of one input, or of one generated output, may take together, each search
+still stopped at `PATTERN_SEARCH_TIMEOUT_SECONDS`: a list of values that each fall just under the per-value limit would
+otherwise spend it once per item. A value searched once the budget is spent counts as not checked, and is refused.
 """
 
 _DECIDED_SEARCHES_KEPT = 10_000
@@ -399,11 +400,14 @@ class PatternSearchBudget:
     Attributes:
         seconds: The time the searches may take together.
         holder: What shares the budget, as a refusal names it, such as "the values of one input".
+        is_renewed_per_answer: Whether each answer a model is asked for again gets the whole time anew
+            (`renew_answer_pattern_search_budgets`), as the budget of one generated output does.
     """
 
-    def __init__(self, *, seconds: float, holder: str) -> None:
+    def __init__(self, *, seconds: float, holder: str, is_renewed_per_answer: bool = False) -> None:
         self.seconds = seconds
         self.holder = holder
+        self.is_renewed_per_answer = is_renewed_per_answer
         self._spent = 0.0
         self._decided: dict[tuple[str, str], bool] = {}
         self._lock = threading.Lock()
@@ -412,6 +416,16 @@ class PatternSearchBudget:
     def for_input(cls) -> "PatternSearchBudget":
         """The budget the values of one input share, `PATTERN_INPUT_SEARCH_BUDGET_SECONDS`."""
         return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one input")
+
+    @classmethod
+    def for_output(cls) -> "PatternSearchBudget":
+        """The budget the values of one generated output share, such as the objects a model writes for one step or the
+        structure one construct composes, `PATTERN_INPUT_SEARCH_BUDGET_SECONDS` as for an input.
+
+        A model asked again for an answer its first one did not honour gives a new output, so each answer gets the whole
+        time anew (`renew_answer_pattern_search_budgets`).
+        """
+        return cls(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="the values of one output", is_renewed_per_answer=True)
 
     @property
     def remaining(self) -> float:
@@ -428,6 +442,11 @@ class PatternSearchBudget:
         """Count `seconds` of searching against the budget."""
         with self._lock:
             self._spent += seconds
+
+    def renew(self) -> None:
+        """Give the budget its whole time again, keeping the searches it decided."""
+        with self._lock:
+            self._spent = 0.0
 
     def decided(self, *, pattern: str, text: str) -> bool | None:
         """Whether a search of `text` for `pattern` this budget already decided matched, or `None` when it decided none."""
@@ -459,6 +478,15 @@ def charging_pattern_searches_to(*, budget: PatternSearchBudget) -> Generator[Pa
         _scoped_pattern_search_budgets.reset(token)
 
 
+def renew_answer_pattern_search_budgets() -> None:
+    """Give their whole time again to the budgets of the blocks around that are renewed per answer, before a model's answer
+    is checked: an answer asked for again is a new output, whose values a first answer's searches must not leave unchecked.
+    """
+    for budget in _scoped_pattern_search_budgets.get():
+        if budget.is_renewed_per_answer:
+            budget.renew()
+
+
 def _budgets_in_effect(*, budget: PatternSearchBudget | None) -> tuple[PatternSearchBudget, ...]:
     scoped = _scoped_pattern_search_budgets.get()
     return (*scoped, budget) if budget is not None else scoped
@@ -488,20 +516,25 @@ def shown_value(*, value: Any) -> str:
     return shown
 
 
+MAX_PATTERN_SOURCE_CHARACTERS = 4096
+"""The most characters a `pattern` may be written with.
+
+The engines that judge and search a pattern hold memory and take time in proportion to its source, and a compiled pattern
+is kept for the next search. No pattern a form or a record means comes near this bound.
+"""
+
 MAX_PATTERN_EXPANDED_POSITIONS = 10_000
-"""The most positions a `pattern` may hold once its counted repetitions are written out at their lower counts.
+"""The most positions a `pattern` may hold once its counted repetitions are written out at their lower counts, a
+character class counting the characters it is written with.
 
 The `regex` engine that searches a pattern writes out a counted repetition when it compiles it, so `(ab){1000000}` holds
-half a gigabyte for a second before any value is read. No pattern a form or a record means comes near this bound, which
-also keeps a pattern within the counts RE2-based validators accept.
+half a gigabyte for a second before any value is read, and each copy of a character class holds its members. No pattern a
+form or a record means comes near this bound, which also keeps a pattern within the counts RE2-based validators accept.
 """
 
 _QUANTIFIER_COUNT = re.compile(r"\{(\d+)(?:,\d*)?\}")
 _VERBOSE_QUANTIFIER_COUNT = re.compile(r"(\d+)(?:,\d*)?")
-# The braces of a counted repetition in verbose mode, read no further than the first character a count cannot hold, so a
-# `#` (which makes the braces literal) or any other character ends the reading where it stands.
-_VERBOSE_QUANTIFIER_BRACES = re.compile(r"\{([\s\d,]*)\}")
-_WHITESPACE = re.compile(r"\s+")
+_COUNT_CHARACTERS = frozenset("0123456789,")
 _MAX_COUNT_DIGITS = 7
 
 # A group's inline flags: those it turns on, those it turns off, and whether they hold for its contents (`:`) or for the
@@ -518,17 +551,54 @@ def _class_end(*, pattern: str, start: int) -> int:
     if index < len(pattern) and pattern[index] == "]":
         index += 1
     while index < len(pattern) and pattern[index] != "]":
-        index += 2 if pattern[index] == "\\" else 1
+        if pattern[index] == "\\":
+            index += 2
+        else:
+            index = _posix_class_end(pattern=pattern, start=index) or index + 1
     return index + 1
+
+
+_POSIX_CLASS_NAME_CHARACTERS = frozenset(string.ascii_letters + string.digits + " &_-.")
+"""What the `regex` engine reads as the name of a POSIX class `[:name:]` inside a character class."""
+
+_POSIX_CLASS_VALUE_CHARACTERS = _POSIX_CLASS_NAME_CHARACTERS | frozenset("/")
+"""What the `regex` engine reads as the value of a qualified POSIX class name, `[:property=value:]`."""
+
+
+def _posix_class_end(*, pattern: str, start: int) -> int | None:
+    """The index just past the POSIX class `[:…:]` opening at `start` inside a character class, read as the `regex` engine
+    reads one, whose `]` does not end the enclosing class, or `None` when no POSIX class opens there.
+    """
+    if not pattern.startswith("[:", start):
+        return None
+    index = start + 2
+    if index < len(pattern) and pattern[index] == "^":
+        index += 1
+    while index < len(pattern) and pattern[index] in _POSIX_CLASS_NAME_CHARACTERS:
+        index += 1
+    if index < len(pattern) and pattern[index] in ":=":
+        value_end = index + 1
+        while value_end < len(pattern) and pattern[value_end] in _POSIX_CLASS_VALUE_CHARACTERS:
+            value_end += 1
+        if pattern[index + 1 : value_end].strip():
+            index = value_end
+    if not pattern.startswith(":]", index):
+        return None
+    return index + 2
 
 
 def _group_body_start(*, pattern: str, start: int) -> int:
     """The index of the first character of the contents of the group opening at `start`, past a special group's prefix:
-    `?:`, `?=`, `?!`, `?<=`, `?<!`, a name (`?P<name>`, `?<name>`) or inline flags (`?i:`, while `?i)` stops at its `)`).
+    `?:`, `?=`, `?!`, `?<=`, `?<!`, a name (`?P<name>`, `?<name>`), inline flags (`?i:`, while `?i)` stops at its `)`) or
+    a conditional's condition (`?(1)`, `?(name)`), whose `)` does not close the group.
     """
     index = start + 1
     if index >= len(pattern) or pattern[index] != "?":
         return index
+    if pattern.startswith("(?(", start):
+        # As the engine reads it, the condition is a group number or name, which holds no `)`.
+        condition_end = pattern.find(")", start + 3)
+        return len(pattern) if condition_end < 0 else condition_end + 1
     index += 1
     while index < len(pattern) and pattern[index] not in ":=!>)":
         index += 1
@@ -541,17 +611,34 @@ def _count_at(*, pattern: str, start: int, is_verbose: bool) -> tuple[str, int] 
     """The digits of the lower count of the counted repetition whose `{` is at `start`, and the index just past its `}`,
     or `None` when the braces hold no count.
 
-    In verbose mode the `regex` engine ignores whitespace inside the braces, so `{ 1 000 }` counts a thousand there, while a
-    comment inside them makes the braces literal.
+    In verbose mode the `regex` engine ignores whitespace and `#` comments inside the braces, so `{ 1 000 }` counts a
+    thousand there, and so do the same braces with a comment line before or after the digits. The braces are read no
+    further than the first character a count cannot hold, a comment skipped to the end of its line, so each part of a
+    pattern is read once.
     """
     if not is_verbose:
         count_match = _QUANTIFIER_COUNT.match(pattern, start)
         return None if count_match is None else (count_match.group(1), count_match.end())
-    braces_match = _VERBOSE_QUANTIFIER_BRACES.match(pattern, start)
-    if braces_match is None:
-        return None
-    count_match = _VERBOSE_QUANTIFIER_COUNT.fullmatch(_WHITESPACE.sub("", braces_match.group(1)))
-    return None if count_match is None else (count_match.group(1), braces_match.end())
+    count_characters: list[str] = []
+    index = start + 1
+    while index < len(pattern):
+        character = pattern[index]
+        if character == "}":
+            count_match = _VERBOSE_QUANTIFIER_COUNT.fullmatch("".join(count_characters))
+            return None if count_match is None else (count_match.group(1), index + 1)
+        if character == "#":
+            line_end = pattern.find("\n", index)
+            if line_end < 0:
+                return None
+            index = line_end + 1
+        elif character.isspace():
+            index += 1
+        elif character in _COUNT_CHARACTERS:
+            count_characters.append(character)
+            index += 1
+        else:
+            return None
+    return None
 
 
 def _verbose_inside_group(*, pattern: str, start: int, is_verbose: bool) -> tuple[bool, bool]:
@@ -571,15 +658,16 @@ def _verbose_inside_group(*, pattern: str, start: int, is_verbose: bool) -> tupl
     return (is_verbose or _VERBOSE_FLAG in turned_on) and _VERBOSE_FLAG not in turned_off, False
 
 
-def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_character_weight: int) -> int:
+def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_position_weight: int, class_character_weight: int) -> int:
     """The size a pattern holds once each counted repetition is written out at its lower count, or `limit + 1` as soon as it
     passes `limit`.
 
-    One character or one escape weighs `position_weight`, and one character class that plus `class_character_weight` for each
-    character it is written with; a group weighs its contents; a count `{n}`, `{n,}` or `{n,m}` repeats the position or
-    group before it `n` times. Read lexically, of a pattern that compiles, with a special group's prefix, such as `?:`,
-    skipped, and read as the `regex` engine reads it in verbose mode (the `x` flag), where whitespace and `#` comments are
-    no part of the pattern and a count may hold whitespace. The few shapes a lexical reading takes for more, such as a
+    One character or one escape weighs `position_weight`, and one character class `class_position_weight` plus
+    `class_character_weight` for each character it is written with, its brackets included; a group weighs its contents;
+    a count `{n}`, `{n,}` or `{n,m}` repeats the position or group before it `n` times. Read lexically, of a pattern that
+    compiles, with a special group's prefix, such as `?:`, skipped, an inline comment `(?#…)` read as no part of it, and
+    read as the `regex` engine reads it in verbose mode (the `x` flag), where whitespace and `#` comments are no part of
+    the pattern and a count may hold whitespace and comments. The few shapes a lexical reading takes for more, such as a
     backreference's digits, only ever overestimate.
     """
     over_limit = limit + 1
@@ -597,6 +685,10 @@ def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_char
                 return over_limit
             group_totals[-1] += last_atom * max(int(digits) - 1, 0)
             last_atom = 0
+        elif pattern.startswith("(?#", index):
+            # An inline comment is no part of the pattern: a count after it repeats the atom before it.
+            index = _inline_comment_end(pattern=pattern, start=index)
+            continue
         elif character == "(":
             is_verbose_inside, is_set_for_the_pattern = _verbose_inside_group(pattern=pattern, start=index, is_verbose=is_verbose)
             if is_set_for_the_pattern:
@@ -626,7 +718,7 @@ def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_char
                 index += 2
             elif character == "[":
                 class_end = _class_end(pattern=pattern, start=index)
-                atom += class_character_weight * (class_end - index)
+                atom = class_position_weight + class_character_weight * (class_end - index)
                 index = class_end
             else:
                 index += 1
@@ -637,18 +729,35 @@ def _expanded_size(*, pattern: str, limit: int, position_weight: int, class_char
     return min(sum(group_totals), over_limit)
 
 
+def _inline_comment_end(*, pattern: str, start: int) -> int:
+    """The index just past the inline comment `(?#…)` opening at `start`, whose `)` ends it unless escaped, as the engines
+    read it, or the pattern's length when nothing ends it.
+    """
+    index = start + 3
+    while index < len(pattern):
+        character = pattern[index]
+        if character == "\\":
+            index += 2
+        elif character == ")":
+            return index + 1
+        else:
+            index += 1
+    return len(pattern)
+
+
 def pattern_expanded_positions(*, pattern: str) -> int:
     """The positions a pattern holds once each counted repetition is written out at its lower count, or one past
     `MAX_PATTERN_EXPANDED_POSITIONS` as soon as it passes it.
 
-    A position is one character, one escape or one character class; a group holds the positions of its contents; a count
+    A position is one character or one escape, and a character class holds as many positions as the characters it is
+    written with, its brackets included, so `[a-z]` holds five; a group holds the positions of its contents; a count
     `{n}`, `{n,}` or `{n,m}` repeats the position or group before it `n` times. Read lexically, of a pattern that compiles,
     with a special group's prefix, such as `?:`, skipped, and in verbose mode (the `x` flag) as the `regex` engine reads
-    it: whitespace and comments hold no position, and whitespace inside a count's braces is ignored, so `(?x)(ab){ 100}`
-    holds two hundred. The few shapes a lexical reading takes for more positions, such as a backreference's digits, only
-    ever overestimate.
+    it: whitespace and comments hold no position, and whitespace or a comment inside a count's braces is ignored, so
+    `(?x)(ab){ 100}` holds two hundred. The few shapes a lexical reading takes for more positions, such as a
+    backreference's digits, only ever overestimate.
     """
-    return _expanded_size(pattern=pattern, limit=MAX_PATTERN_EXPANDED_POSITIONS, position_weight=1, class_character_weight=0)
+    return _expanded_size(pattern=pattern, limit=MAX_PATTERN_EXPANDED_POSITIONS, position_weight=1, class_position_weight=0, class_character_weight=1)
 
 
 # ---- Compile caches -----------------------------------------------------------------------------------------------------
@@ -753,6 +862,7 @@ def _estimated_compiled_bytes(*, pattern: str) -> int:
         pattern=pattern,
         limit=_COMPILED_PATTERN_CACHE_BYTES,
         position_weight=_ESTIMATED_BYTES_PER_POSITION,
+        class_position_weight=_ESTIMATED_BYTES_PER_POSITION,
         class_character_weight=_ESTIMATED_BYTES_PER_CLASS_CHARACTER,
     )
 
@@ -765,8 +875,8 @@ def _compile_error(*, pattern: str) -> str | None:
         return str(exc)
     if pattern_expanded_positions(pattern=pattern) > MAX_PATTERN_EXPANDED_POSITIONS:
         return (
-            f"its counted repetitions write out past {MAX_PATTERN_EXPANDED_POSITIONS} positions, "
-            "which no pattern a value is checked against needs: lower the counts"
+            f"its counted repetitions write out past {MAX_PATTERN_EXPANDED_POSITIONS} positions, each character class counting "
+            "the characters it is written with, which no pattern a value is checked against needs: lower the counts"
         )
     try:
         regex.compile(pattern, cache_pattern=False)
@@ -780,10 +890,13 @@ def pattern_compile_error(*, pattern: str) -> str | None:
 
     The pattern is compiled with Python's `re`, which reads the interoperable subset of ECMA-262 the standard has authors
     keep to alike, then with the `regex` engine that searches it (`search_pattern`), and a pattern either refuses is
-    refused. A pattern whose counted repetitions write out past `MAX_PATTERN_EXPANDED_POSITIONS` is refused before the
-    `regex` engine compiles it. The verdict is kept for the next site stating the same pattern, within a bound on the
-    characters the kept patterns hold.
+    refused. A pattern written with more than `MAX_PATTERN_SOURCE_CHARACTERS` characters is refused before either engine
+    reads it, and is not kept, and one whose counted repetitions write out past `MAX_PATTERN_EXPANDED_POSITIONS` is refused
+    before the `regex` engine compiles it. The verdict is kept for the next site stating the same pattern, within a bound
+    on the characters the kept patterns hold.
     """
+    if len(pattern) > MAX_PATTERN_SOURCE_CHARACTERS:
+        return f"it is written with {len(pattern)} characters, past the {MAX_PATTERN_SOURCE_CHARACTERS} a pattern may hold: shorten it"
     cached = _COMPILE_VERDICTS.get(key=pattern)
     if not isinstance(cached, _CacheMiss):
         return cached

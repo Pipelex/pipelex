@@ -21,10 +21,19 @@ from pydantic import AfterValidator, Field, GetCoreSchemaHandler
 from pydantic.dataclasses import dataclass
 from pydantic_core import CoreSchema
 
+from pipelex.core.concepts.exceptions import ContractFactInvalidError
 from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.text_content import TextContent
-from pipelex.language.contract_facts import ContractFactKey, PatternSearchBudget, constraint_break_message, json_example, shown_value
+from pipelex.language.contract_facts import (
+    ContractFactKey,
+    ContractFactReason,
+    PatternSearchBudget,
+    constraint_break_message,
+    json_example,
+    malformed_fact_message,
+    shown_value,
+)
 
 _JSON_SCHEMA_KEYWORDS: dict[ContractFactKey, str] = {
     ContractFactKey.MINIMUM: "minimum",
@@ -129,6 +138,13 @@ def constrained_annotation(*, annotation: Any, facts: Mapping[str, Any], states_
     if not facts:
         return annotation
     frozen_facts = dict(facts)
+    # A pattern the language refuses as malformed is refused here too, as when its method loads: the validator below
+    # would otherwise skip it, leaving the field unchecked.
+    pattern = frozen_facts.get(ContractFactKey.PATTERN)
+    if pattern is not None:
+        malformed_message = malformed_fact_message(key=ContractFactKey.PATTERN, value=pattern)
+        if malformed_message is not None:
+            raise ContractFactInvalidError(malformed_message, fact=ContractFactKey.PATTERN, reason=ContractFactReason.MALFORMED)
 
     def enforce(  # kw-only: ignore (pydantic calls an AfterValidator positionally)
         value: Any,
