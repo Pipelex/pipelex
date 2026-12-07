@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **Loading a method whose pipes form a cycle derives each pipe a bounded number of times**: where a sequence, condition or parallel runs a pipe that, at some depth, runs it again, the needed inputs, the stored names and the typed flow of the pipes of that cycle are now derived for the whole cycle together, each pipe again from what the others last derived until nothing changes, and kept, rather than derived anew along every path through the cycle, so such a method no longer takes longer to load with every level it adds. A method whose pipes form a cycle now gets the same needed inputs whichever way the walk reached them, and a method whose pipes form no cycle needs exactly what it needed before.
+- **Loading a method whose pipes form a cycle derives each of its pipes once per walk**: where a sequence, condition or parallel runs a pipe that, at some depth, runs it again, a walk over the method's pipes now derives the needed inputs, stored names and typed flow of each pipe of that cycle once and reads them again for every further path that reaches it, rather than deriving them anew along every path through the cycle, so such a method no longer takes longer to load with every level it adds. A method whose pipes form a cycle now gets the same needed inputs whichever way the walk reached them, and a method whose pipes form no cycle needs exactly what it needed before.
 
 ## [v0.127.2] - 2026-12-07
 
