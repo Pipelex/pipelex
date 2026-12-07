@@ -1,8 +1,8 @@
 contract = "pipelex-kernel-docs"
-digest = "sha256:d1c89e0402b9d68a8b86405f9b70375cc60f417769c514ab781992e1590776ba"
+digest = "sha256:1a023bade10c19b1f8b5b6ca90497a1943c98a66685d0e41dca09c747f781092"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-03T23:04:54Z"
-rationale = "real-catch: run_speech_gen now hands the leaf delivered_format, read against the format the model wrote through is_speech_delivered_as_written, and speech_generation_format tries compressed formats before WAV; pipelex-kernel.md Recordings paragraph updated to name delivered_format"
+reviewed_at = "2026-12-07T09:02:14Z"
+rationale = "real-catch: stored_value_ops gained check_input_contracts_through_leaf, the input gate's way to the content generator's check_input_contracts leaf; pipelex-kernel.md lists it and says what it does"
 
 [trigger_files]
 "pipelex/kernel/__init__.py" = "blob:c4f1b0fe2ccc17db9110733f71b612f4ac1ba4ce"
@@ -31,7 +31,7 @@ rationale = "real-catch: run_speech_gen now hands the leaf delivered_format, rea
 "pipelex/kernel/search_results.py" = "blob:101b70dc96cc5ee1721c9f6b1cb725a5ca78ff70"
 "pipelex/kernel/speech_gen_ops.py" = "blob:52b0399a7212e98d2d412f70abd36f39bc36a4d5"
 "pipelex/kernel/speech_gen_results.py" = "blob:541c702e4c0f77a5a4e48d533463431542781205"
-"pipelex/kernel/stored_value_ops.py" = "blob:9c5ca7b8ae72e9548d9c04de514ee8f2d41f76b2"
+"pipelex/kernel/stored_value_ops.py" = "blob:59943983a7c28cc5f5ffad3bd39ae39fe67d8022"
 "pipelex/kernel/templating_style_ops.py" = "blob:395473806d600dfc4f124c07f2afebb951fc086b"
 "pipelex/kernel/transcription_ops.py" = "blob:27368197ef586a2fe03a5d48f30ef748af0c0956"
 "pipelex/kernel/transcription_results.py" = "blob:ce31ede20c259357331173f381e9435822c5ab96"

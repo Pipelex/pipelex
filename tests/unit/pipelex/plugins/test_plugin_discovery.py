@@ -230,7 +230,7 @@ class TestPluginDiscovery:
         with pytest.raises(PluginApiVersionMismatchError) as exc_info:
             _build_registrar_with(mocker=mocker, plugins=[v14_plugin])
         assert "written_against_v14" in str(exc_info.value)
-        assert PLUGIN_API_VERSION == 15
+        assert PLUGIN_API_VERSION == 16
 
     def test_duplicate_inference_backend_names_both(self, mocker: MockerFixture) -> None:
         with pytest.raises(DuplicateInferenceBackendError) as exc_info:
