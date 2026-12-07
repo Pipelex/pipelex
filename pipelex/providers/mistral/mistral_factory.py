@@ -2,7 +2,7 @@ import asyncio
 import base64
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import aiofiles
 import httpx
@@ -21,7 +21,8 @@ from mistralai.client.models import (
     UsageInfo,
     UserMessage,
 )
-from mistralai.client.utils import BackoffStrategy, RetryConfig
+from mistralai.client.utils import BackoffStrategy, Logger, RetryConfig, get_default_logger
+from typing_extensions import override
 
 if TYPE_CHECKING:
     # Deferred import: avoid pulling heavy SDK at module-load time
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
 from pipelex import log
 from pipelex.cogt.document.prompt_document import PromptDocument
 from pipelex.cogt.document.prompt_document_utils import prep_prompt_documents
+from pipelex.cogt.exceptions import SdkTypeError
 from pipelex.cogt.extract.bounding_box import BoundingBox
 from pipelex.cogt.extract.extract_output import ExtractedImageFromPage, ExtractOutput, Page
 from pipelex.cogt.file.file_preparation_utils import prepare_file_from_uri
@@ -51,6 +53,33 @@ from pipelex.tools.uri.prepared_file import PreparedFileBase64, PreparedFileHttp
 
 class MistralExtraField(StrEnum):
     AUTH_HEADER = "auth_header"
+
+
+# How httpx itself prints the value of a header it knows to be secret
+_MASKED_HEADER_VALUE = "[secure]"
+
+
+class _HeaderMaskingLogger(Logger):
+    """The SDK's debug logger, with the value of one header masked wherever a request's or a response's headers are logged.
+
+    With MISTRAL_DEBUG set, the SDK logs every request's headers, and httpx masks only `Authorization` and
+    `Proxy-Authorization` when it prints them: a backend's own auth header would be logged with the key in it.
+    """
+
+    def __init__(self, *, inner: Logger, masked_header: str):
+        self.inner = inner
+        self.masked_header = masked_header
+
+    @override
+    def debug(self, msg: str, *args: Any, **kwargs: Any) -> None:
+        self.inner.debug(msg, *(self._masked(arg=arg) for arg in args), **kwargs)
+
+    def _masked(self, *, arg: Any) -> Any:
+        if isinstance(arg, httpx.Headers) and self.masked_header in arg:
+            masked_headers = arg.copy()
+            masked_headers[self.masked_header] = _MASKED_HEADER_VALUE
+            return masked_headers
+        return arg
 
 
 # The Mistral SDK always sends its api_key as `Authorization: Bearer <api_key>`. A backend that authenticates on a
@@ -108,15 +137,25 @@ class MistralFactory:
                 "fills with its own key: leave the extra out to send the key there as a Bearer token"
             )
             raise MistralWorkerConfigurationError(msg)
-        auth_headers = {auth_header: backend.api_key}
-        # The same clients the SDK builds by itself when given none, with the auth header added
-        return Mistral(
+        # The SDK builds its own HTTP clients, so it still owns them and closes them when the client is collected:
+        # clients handed to it would be marked as supplied and left open, two connection pools per client built.
+        # The SDK's debug logger, which prints each request's headers when MISTRAL_DEBUG is set, masks the auth header.
+        sdk_client = Mistral(
             api_key=_PLACEHOLDER_API_KEY,
             server_url=backend.endpoint,
             retry_config=retry_config,
-            client=httpx.Client(follow_redirects=True, headers=auth_headers),
-            async_client=httpx.AsyncClient(follow_redirects=True, headers=auth_headers),
+            debug_logger=_HeaderMaskingLogger(inner=get_default_logger(), masked_header=auth_header),
         )
+        sdk_configuration = sdk_client.sdk_configuration
+        for http_client in (sdk_configuration.client, sdk_configuration.async_client):
+            if not isinstance(http_client, (httpx.Client, httpx.AsyncClient)):
+                msg = f"The Mistral SDK built a '{type(http_client)}' HTTP client for backend '{backend.name}', not an httpx client"
+                raise SdkTypeError(msg)
+            http_client.headers[auth_header] = backend.api_key
+            # The SDK's clients follow redirects, and httpx drops only `Authorization` when one leaves the origin:
+            # a redirect from the gateway would replay the key in its own header to wherever it points.
+            http_client.follow_redirects = False
+        return sdk_client
 
     @classmethod
     def make_request_headers(

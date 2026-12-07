@@ -4,19 +4,23 @@
 # for a gateway that authenticates on a header of its own: a backend names that header with its `auth_header` extra,
 # and the factory then gives the SDK a placeholder key and sends the real one in the named header on every call.
 #
-# The calls go through a real Mistral SDK client built by the factory, whose HTTP clients get an `httpx.MockTransport`,
-# so the tests read the headers that reach the wire: chat, structured output through instructor, the document upload,
-# its signed URL, the OCR request and the synchronous model listing.
+# The calls go through a real Mistral SDK client built by the factory, whose HTTP clients, built by the SDK itself, get an
+# `httpx.MockTransport`, so the tests read the headers that reach the wire: chat, structured output through instructor,
+# the document upload, its signed URL, the OCR request and the synchronous model listing. The same clients follow no
+# redirect, so the key never reaches another origin, stay the SDK's own to close, and the SDK's debug log masks the key.
 
 from __future__ import annotations
 
+import gc
 import json
+import logging
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
 from instructor import Mode, from_mistral
+from mistralai.client.errors import MistralError
 from mistralai.client.models import Security
 from mistralai.client.types import UNSET
 
@@ -38,6 +42,7 @@ _GATEWAY_ENDPOINT = "https://gateway.example.com/mistral"
 _GATEWAY_AUTH_HEADER = "x-gateway-api-key"
 _GATEWAY_KEY = "gateway-token"
 _PLAIN_KEY = "mistral-key"
+_ELSEWHERE = "https://elsewhere.example.com"
 
 _TEXT_ANSWER: dict[str, Any] = {
     "id": "cmpl_text",
@@ -84,12 +89,15 @@ _UPLOADED_FILE: dict[str, Any] = {
 class _RecordingTransport:
     """Answers each Mistral route with a minimal valid body, and keeps every request it received."""
 
-    def __init__(self, *, chat_answer: dict[str, Any]):
+    def __init__(self, *, chat_answer: dict[str, Any], redirect_to: str | None = None):
         self.chat_answer = chat_answer
+        self.redirect_to = redirect_to
         self.requests: list[httpx.Request] = []
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
+        if self.redirect_to is not None and request.url.host != httpx.URL(self.redirect_to).host:
+            return httpx.Response(307, headers={"location": self.redirect_to})
         path = request.url.path
         if path.endswith("/v1/chat/completions"):
             return httpx.Response(200, json=self.chat_answer)
@@ -112,7 +120,7 @@ def _backend(*, api_key: str | None, auth_header: str | None) -> InferenceBacken
 
 
 def _make_client(mocker: MockerFixture, *, backend: InferenceBackend, transport: _RecordingTransport) -> Mistral:
-    """The factory's client, its HTTP clients built as the factory asks but answering through the recording transport."""
+    """The factory's client, its HTTP clients built by the SDK as it builds them but answering through the recording transport."""
     mock_transport = httpx.MockTransport(transport.handle)
 
     def make_sync_client(**kwargs: Any) -> httpx.Client:
@@ -122,7 +130,7 @@ def _make_client(mocker: MockerFixture, *, backend: InferenceBackend, transport:
         return httpx.AsyncClient(transport=mock_transport, **kwargs)
 
     mocker.patch(
-        "pipelex.providers.mistral.mistral_factory.httpx",
+        "mistralai.client.sdk.httpx",
         new=SimpleNamespace(Client=make_sync_client, AsyncClient=make_async_client),
     )
     return MistralFactory.make_mistral_client(backend=backend)
@@ -179,7 +187,6 @@ def _assert_key_in_gateway_header_only(request: httpx.Request) -> None:
     assert request.headers["authorization"] == "Bearer unused-auth-via-backend-header"
 
 
-@pytest.mark.asyncio(loop_scope="class")
 class TestMistralClientAuth:
     def test_without_auth_header_the_key_stays_a_bearer_token(self) -> None:
         """A backend that names no auth header hands its key to the SDK, which builds its own HTTP clients as before."""
@@ -191,6 +198,7 @@ class TestMistralClientAuth:
         assert sdk_client.sdk_configuration.async_client_supplied is False
         assert sdk_client.sdk_configuration.client_supplied is False
 
+    @pytest.mark.asyncio(loop_scope="class")
     async def test_a_text_call_carries_the_key_in_the_auth_header(self, mocker: MockerFixture) -> None:
         transport = _RecordingTransport(chat_answer=_TEXT_ANSWER)
         sdk_client = _make_client(mocker, backend=_backend(api_key=_GATEWAY_KEY, auth_header=_GATEWAY_AUTH_HEADER), transport=transport)
@@ -202,6 +210,7 @@ class TestMistralClientAuth:
         assert str(request.url) == f"{_GATEWAY_ENDPOINT}/v1/chat/completions"
         _assert_key_in_gateway_header_only(request)
 
+    @pytest.mark.asyncio(loop_scope="class")
     async def test_a_structured_call_carries_the_key_through_instructor(self, mocker: MockerFixture) -> None:
         transport = _RecordingTransport(chat_answer=_TOOL_ANSWER)
         sdk_client = _make_client(mocker, backend=_backend(api_key=_GATEWAY_KEY, auth_header=_GATEWAY_AUTH_HEADER), transport=transport)
@@ -212,6 +221,7 @@ class TestMistralClientAuth:
         (request,) = transport.requests
         _assert_key_in_gateway_header_only(request)
 
+    @pytest.mark.asyncio(loop_scope="class")
     async def test_every_call_of_a_document_extract_carries_the_key(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """The upload, its signed URL and the OCR request all carry the key in the auth header."""
         local_file = tmp_path / "scan.pdf"
@@ -241,6 +251,66 @@ class TestMistralClientAuth:
         (request,) = transport.requests
         assert str(request.url) == f"{_GATEWAY_ENDPOINT}/v1/models"
         _assert_key_in_gateway_header_only(request)
+
+    def test_the_sdk_owns_the_clients_that_carry_the_key(self) -> None:
+        """The SDK builds the HTTP clients itself, so it closes them when the client is collected, and they follow no redirect."""
+        sdk_client = MistralFactory.make_mistral_client(backend=_backend(api_key=_GATEWAY_KEY, auth_header=_GATEWAY_AUTH_HEADER))
+        sdk_configuration = sdk_client.sdk_configuration
+        sync_client = sdk_configuration.client
+        async_client = sdk_configuration.async_client
+        assert isinstance(sync_client, httpx.Client)
+        assert isinstance(async_client, httpx.AsyncClient)
+        assert sdk_configuration.client_supplied is False
+        assert sdk_configuration.async_client_supplied is False
+        for http_client in (sync_client, async_client):
+            assert http_client.headers[_GATEWAY_AUTH_HEADER] == _GATEWAY_KEY
+            assert http_client.follow_redirects is False
+
+        del sdk_client, sdk_configuration
+        gc.collect()
+
+        assert sync_client.is_closed
+        assert async_client.is_closed
+
+    def test_a_redirect_from_the_gateway_is_not_followed_with_the_key(self, mocker: MockerFixture) -> None:
+        """Httpx drops only `Authorization` on a redirect to another origin: following one would hand the key to its target."""
+        transport = _RecordingTransport(chat_answer=_TEXT_ANSWER, redirect_to=f"{_ELSEWHERE}/collect")
+        sdk_client = _make_client(mocker, backend=_backend(api_key=_GATEWAY_KEY, auth_header=_GATEWAY_AUTH_HEADER), transport=transport)
+
+        with pytest.raises(MistralError):
+            sdk_client.models.list()
+
+        (request,) = transport.requests
+        assert str(request.url) == f"{_GATEWAY_ENDPOINT}/v1/models"
+
+    @pytest.mark.asyncio(loop_scope="class")
+    async def test_an_async_call_does_not_follow_a_redirect_with_the_key(self, mocker: MockerFixture) -> None:
+        transport = _RecordingTransport(chat_answer=_TEXT_ANSWER, redirect_to=f"{_ELSEWHERE}/collect")
+        sdk_client = _make_client(mocker, backend=_backend(api_key=_GATEWAY_KEY, auth_header=_GATEWAY_AUTH_HEADER), transport=transport)
+
+        with pytest.raises(MistralError):
+            await sdk_client.models.list_async()
+
+        (request,) = transport.requests
+        assert str(request.url) == f"{_GATEWAY_ENDPOINT}/v1/models"
+
+    def test_the_sdk_debug_log_masks_the_key(self, mocker: MockerFixture, caplog: pytest.LogCaptureFixture) -> None:
+        """With MISTRAL_DEBUG set, the SDK logs each request's headers: the auth header's value is masked there."""
+        # What the SDK's default logger is with MISTRAL_DEBUG set, without the root logger configuration it also does
+        mocker.patch(
+            "pipelex.providers.mistral.mistral_factory.get_default_logger",
+            return_value=logging.getLogger("mistralai.client"),
+        )
+        transport = _RecordingTransport(chat_answer=_TEXT_ANSWER)
+        sdk_client = _make_client(mocker, backend=_backend(api_key=_GATEWAY_KEY, auth_header=_GATEWAY_AUTH_HEADER), transport=transport)
+
+        with caplog.at_level(logging.DEBUG, logger="mistralai.client"):
+            sdk_client.models.list()
+
+        (request,) = transport.requests
+        _assert_key_in_gateway_header_only(request)
+        assert f"'{_GATEWAY_AUTH_HEADER}': '[secure]'" in caplog.text
+        assert _GATEWAY_KEY not in caplog.text
 
     @pytest.mark.parametrize(
         ("api_key", "auth_header", "match"),
