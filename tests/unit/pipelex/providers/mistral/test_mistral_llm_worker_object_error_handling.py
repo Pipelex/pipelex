@@ -56,7 +56,7 @@ def _make_worker(mocker: MockerFixture) -> MistralLLMWorker:
     worker.instructor_for_objects = instructor_client
 
     mock_factory = mocker.MagicMock()
-    mock_factory.make_simple_messages_openai_typed = mocker.AsyncMock(return_value=[])
+    mock_factory.make_simple_messages_for_instructor = mocker.AsyncMock(return_value=[])
     worker.mistral_factory = mock_factory
 
     return worker

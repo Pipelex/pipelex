@@ -4976,7 +4976,7 @@ rationale = "Factory from source: builds the result from the usage; single opera
 param = "llm_job"
 rationale = "Factory from source: builds the result from the llm_job; single operand."
 
-["pipelex/providers/mistral/mistral_factory.py::MistralFactory.make_simple_messages_openai_typed"]
+["pipelex/providers/mistral/mistral_factory.py::MistralFactory.make_simple_messages_for_instructor"]
 param = "llm_job"
 rationale = "Factory from source: builds the result from the llm_job; single operand."
 

@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 from mistralai.client import Mistral
@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from instructor import Mode as InstructorMode
     from mistralai.client.models import ChatCompletionResponse
     from mistralai.client.types import OptionalNullable
+    from openai.types.chat import ChatCompletionMessageParam
 
 
 # The Mistral SDK's own errors, a call the API refused or that failed in transport: caught as they are,
@@ -286,14 +287,16 @@ class MistralLLMWorker(LLMWorkerAbstract):
         # Deferred import: avoid pulling heavy SDK at module-load time
         from instructor.core import IncompleteOutputException, InstructorRetryException  # ruff: ignore[import-outside-top-level]
 
-        messages = await self.mistral_factory.make_simple_messages_openai_typed(llm_job=llm_job)
+        messages = await self.mistral_factory.make_simple_messages_for_instructor(llm_job=llm_job)
         max_tokens = job_params.max_tokens or self.default_max_tokens
 
         attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens)
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
                 response_model=schema,
-                messages=messages,
+                # instructor declares OpenAI's message type but hands Mistral's dicts to `chat.complete_async` unchanged,
+                # which a `document_url` part needs: OpenAI's type has no such part
+                messages=cast("list[ChatCompletionMessageParam]", messages),
                 model=self.inference_model.model_id,
                 temperature=job_params.temperature if self.inference_model.accepts_temperature else UNSET,
                 max_tokens=max_tokens,

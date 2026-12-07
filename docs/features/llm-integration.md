@@ -26,6 +26,8 @@ See [`PipeStructure`](../building-methods/pipes/pipe-operators/PipeStructure.md)
 
 Include images and PDFs directly in LLM prompts using `@variable` syntax. Support for single documents, multiple documents, and mixed content (text + images + PDFs). The runtime automatically handles document rendering and provider-specific vision API formats.
 
+On a Mistral model whose catalog entry declares `pdf` among its inputs, the prompt's documents reach the model in structured-output requests as well as in text requests: each one is sent as a `document_url` part beside the text and images, so a structured answer reads the documents rather than the text alone.
+
 ## Templating Style
 
 Choose how a pipe's inputs are tagged into its prompt — XML tags, back-tick fences, square brackets, or no tag at all. It is declared on the pipe (`templating_style`), with one runtime default for everything that declares nothing, so the same method renders the same prompt shape on every model.
