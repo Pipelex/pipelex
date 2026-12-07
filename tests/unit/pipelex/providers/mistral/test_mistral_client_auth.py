@@ -43,6 +43,8 @@ _GATEWAY_AUTH_HEADER = "x-gateway-api-key"
 _GATEWAY_KEY = "gateway-token"
 _PLAIN_KEY = "mistral-key"
 _ELSEWHERE = "https://elsewhere.example.com"
+# A fake MISTRAL_API_KEY set in the environment, which no call to a backend's endpoint may carry
+_ENVIRONMENT_KEY = "environment-mistral-key"
 
 _TEXT_ANSWER: dict[str, Any] = {
     "id": "cmpl_text",
@@ -112,11 +114,11 @@ class _RecordingTransport:
         return httpx.Response(404, json={"message": f"no route for {path}"})
 
 
-def _backend(*, api_key: str | None, auth_header: str | None) -> InferenceBackend:
+def _backend(*, api_key: str | None, auth_header: str | None, endpoint: str | None = _GATEWAY_ENDPOINT) -> InferenceBackend:
     extra_config: dict[str, Any] = {}
     if auth_header is not None:
         extra_config["auth_header"] = auth_header
-    return InferenceBackend(name="mistral_gateway", endpoint=_GATEWAY_ENDPOINT, api_key=api_key, extra_config=extra_config)
+    return InferenceBackend(name="mistral_gateway", endpoint=endpoint, api_key=api_key, extra_config=extra_config)
 
 
 def _make_client(mocker: MockerFixture, *, backend: InferenceBackend, transport: _RecordingTransport) -> Mistral:
@@ -313,14 +315,65 @@ class TestMistralClientAuth:
         assert _GATEWAY_KEY not in caplog.text
 
     @pytest.mark.parametrize(
-        ("api_key", "auth_header", "match"),
+        ("api_key", "auth_header", "endpoint", "match"),
         [
-            pytest.param(None, _GATEWAY_AUTH_HEADER, "carries no api_key", id="no_api_key"),
-            pytest.param("", _GATEWAY_AUTH_HEADER, "carries no api_key", id="empty_api_key"),
-            pytest.param(_GATEWAY_KEY, "Authorization", "fills with its own key", id="authorization_header"),
-            pytest.param(_GATEWAY_KEY, "authorization", "fills with its own key", id="authorization_header_lowercase"),
+            pytest.param(None, _GATEWAY_AUTH_HEADER, _GATEWAY_ENDPOINT, "carries no api_key", id="no_api_key"),
+            pytest.param("", _GATEWAY_AUTH_HEADER, _GATEWAY_ENDPOINT, "carries no api_key", id="empty_api_key"),
+            pytest.param(_GATEWAY_KEY, "Authorization", _GATEWAY_ENDPOINT, "fills with its own key", id="authorization_header"),
+            pytest.param(_GATEWAY_KEY, "authorization", _GATEWAY_ENDPOINT, "fills with its own key", id="authorization_header_lowercase"),
+            # Without an endpoint the SDK calls Mistral's own API, which would receive the gateway key in the header
+            pytest.param(_GATEWAY_KEY, _GATEWAY_AUTH_HEADER, None, "declares no endpoint", id="no_endpoint"),
+            pytest.param(_GATEWAY_KEY, _GATEWAY_AUTH_HEADER, "", "declares no endpoint", id="empty_endpoint"),
+            pytest.param(_GATEWAY_KEY, _GATEWAY_AUTH_HEADER, "  ", "declares no endpoint", id="blank_endpoint"),
         ],
     )
-    def test_an_unusable_auth_header_backend_is_refused(self, api_key: str | None, auth_header: str, match: str) -> None:
+    def test_an_unusable_auth_header_backend_is_refused(self, api_key: str | None, auth_header: str, endpoint: str | None, match: str) -> None:
         with pytest.raises(MistralWorkerConfigurationError, match=match):
-            MistralFactory.make_mistral_client(backend=_backend(api_key=api_key, auth_header=auth_header))
+            MistralFactory.make_mistral_client(backend=_backend(api_key=api_key, auth_header=auth_header, endpoint=endpoint))
+
+    @pytest.mark.parametrize("api_key", [None, ""], ids=["no_api_key", "empty_api_key"])
+    def test_a_backend_with_an_endpoint_and_no_key_is_refused(self, monkeypatch: pytest.MonkeyPatch, api_key: str | None) -> None:
+        """Given no key, the SDK would send the environment's MISTRAL_API_KEY to the backend's endpoint as a Bearer token."""
+        monkeypatch.setenv("MISTRAL_API_KEY", _ENVIRONMENT_KEY)
+
+        with pytest.raises(MistralWorkerConfigurationError, match="declares an endpoint but carries no api_key"):
+            MistralFactory.make_mistral_client(backend=_backend(api_key=api_key, auth_header=None))
+
+    @pytest.mark.parametrize(
+        ("auth_header", "expected_authorization"),
+        [
+            pytest.param(None, f"Bearer {_GATEWAY_KEY}", id="bearer"),
+            pytest.param(_GATEWAY_AUTH_HEADER, "Bearer unused-auth-via-backend-header", id="auth_header"),
+        ],
+    )
+    @pytest.mark.asyncio(loop_scope="class")
+    async def test_no_call_to_an_endpoint_carries_the_environment_key(
+        self,
+        mocker: MockerFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        auth_header: str | None,
+        expected_authorization: str,
+    ) -> None:
+        """A backend with an endpoint sends its own key on every call, never the environment's MISTRAL_API_KEY."""
+        monkeypatch.setenv("MISTRAL_API_KEY", _ENVIRONMENT_KEY)
+        local_file = tmp_path / "scan.pdf"
+        local_file.write_bytes(b"%PDF-1.7 bytes")
+        mocker.patch(
+            "pipelex.providers.mistral.mistral_factory.prepare_file_from_uri",
+            return_value=PreparedFileLocalPath(path=str(local_file)),
+        )
+        transport = _RecordingTransport(chat_answer=_TEXT_ANSWER)
+        sdk_client = _make_client(mocker, backend=_backend(api_key=_GATEWAY_KEY, auth_header=auth_header), transport=transport)
+
+        await _llm_worker(mocker, sdk_client=sdk_client)._gen_text(llm_job=make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        await _extract_worker(mocker, sdk_client=sdk_client)._extract_pages(extract_job=_extract_job(mocker, document_uri=str(local_file)))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        sdk_client.models.list()
+
+        paths = [request.url.path for request in transport.requests]
+        assert paths == ["/mistral/v1/chat/completions", "/mistral/v1/files", "/mistral/v1/files/file-1/url", "/mistral/v1/ocr", "/mistral/v1/models"]
+        for request in transport.requests:
+            assert request.url.host == httpx.URL(_GATEWAY_ENDPOINT).host
+            assert request.headers["authorization"] == expected_authorization
+            for header_value in request.headers.values():
+                assert _ENVIRONMENT_KEY not in header_value

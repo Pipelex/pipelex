@@ -117,6 +117,15 @@ class MistralFactory:
         # The backend's endpoint, when it declares one, replaces the SDK's own server (`https://api.mistral.ai`):
         # it is the root the SDK appends each route to (`/v1/chat/completions`, `/v1/ocr`, `/v1/files`), so a
         # gateway speaking the Mistral protocol under a prefix of its own is reached by naming that prefix.
+        has_endpoint = bool(backend.endpoint and backend.endpoint.strip())
+        # Given no key, the SDK sends the environment's MISTRAL_API_KEY as its Bearer token: right for Mistral itself,
+        # but a backend that names an endpoint of its own would hand the Mistral key to that server.
+        if has_endpoint and not backend.api_key:
+            msg = (
+                f"Backend '{backend.name}' declares an endpoint but carries no api_key: the Mistral SDK would send "
+                "the environment's MISTRAL_API_KEY to that endpoint, so a backend with an endpoint carries its own key"
+            )
+            raise MistralWorkerConfigurationError(msg)
         auth_header_config = backend.get_extra_config(MistralExtraField.AUTH_HEADER)
         if auth_header_config is None:
             return Mistral(api_key=backend.api_key, server_url=backend.endpoint, retry_config=retry_config)
@@ -124,11 +133,18 @@ class MistralFactory:
         # The backend speaks the Mistral protocol but authenticates on a header of its own rather than on
         # `Authorization: Bearer`: a gateway that never reads `Authorization` would receive a key left in the SDK's
         # own slot as an anonymous request, and would pass it on to whatever it forwards to. The SDK's slot gets a
-        # placeholder, and the key rides in the named header as a default header of both HTTP clients the SDK sends
-        # through, so every call carries it: chat, structured output through instructor, OCR, file upload, signed
+        # placeholder, and the key rides in the named header as a default header of the SDK's sync and async HTTP
+        # clients, so every call carries it: chat, structured output through instructor, OCR, file upload, signed
         # URL and the synchronous model listing alike.
         if not backend.api_key:
             msg = f"Backend '{backend.name}' sets '{MistralExtraField.AUTH_HEADER}' but carries no api_key"
+            raise MistralWorkerConfigurationError(msg)
+        # Without an endpoint the SDK calls `https://api.mistral.ai`, which would receive the gateway's key in that header
+        if not has_endpoint:
+            msg = (
+                f"Backend '{backend.name}' sets '{MistralExtraField.AUTH_HEADER}' but declares no endpoint: "
+                "the gateway key would go to Mistral's own API"
+            )
             raise MistralWorkerConfigurationError(msg)
         auth_header = str(auth_header_config)
         if auth_header.lower() == _SDK_AUTH_HEADER:
@@ -138,7 +154,7 @@ class MistralFactory:
             )
             raise MistralWorkerConfigurationError(msg)
         # The SDK builds its own HTTP clients, so it still owns them and closes them when the client is collected:
-        # clients handed to it would be marked as supplied and left open, two connection pools per client built.
+        # clients handed to it would be marked as supplied and left open, a connection pool per HTTP client left open.
         # The SDK's debug logger, which prints each request's headers when MISTRAL_DEBUG is set, masks the auth header.
         sdk_client = Mistral(
             api_key=_PLACEHOLDER_API_KEY,

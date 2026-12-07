@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 from mistralai.client.errors import MistralError
+from mthds.protocol.problem.registry import CoreCode
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -246,6 +247,73 @@ class TestMistralExtractWorkerSemantic:
         assert exc_info.value.__cause__ is sdk_exc
         cast_client.ocr.process_async.assert_not_called()
 
+    async def test_a_failed_signed_url_after_a_successful_upload_is_classified(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        """The signed URL follows the upload: its failure is classified as the upload's is, and OCR is never asked."""
+        local_file = tmp_path / "scan.pdf"
+        local_file.write_bytes(b"%PDF-1.7 bytes")
+        mocker.patch(
+            "pipelex.providers.mistral.mistral_factory.prepare_file_from_uri",
+            return_value=PreparedFileLocalPath(path=str(local_file)),
+        )
+        worker = _make_worker(mocker)
+        cast_client: Any = worker.mistral_client
+        cast_client.files.upload_async = mocker.AsyncMock(return_value=mocker.MagicMock(id="file-1"))
+        sdk_exc = _make_mistral_error(401, "Invalid API key")
+        cast_client.files.get_signed_url_async = mocker.AsyncMock(side_effect=sdk_exc)
+
+        with pytest.raises(ExtractJobFailureError) as exc_info:
+            await worker._extract_pages_from_document(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+                document_uri=str(local_file),
+                extract_job_params=_make_job_params(mocker),
+                http_headers=None,
+            )
+
+        assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
+        assert exc_info.value.user_action is not None
+        assert exc_info.value.user_action.kind is UserActionKind.CHECK_CREDENTIALS
+        assert exc_info.value.provider_metadata is not None
+        assert exc_info.value.provider_metadata.status_code == 401
+        assert exc_info.value.__cause__ is sdk_exc
+        cast_client.files.upload_async.assert_awaited_once()
+        cast_client.ocr.process_async.assert_not_called()
+
+    @pytest.mark.parametrize("failing_call", ["upload_async", "get_signed_url_async"])
+    async def test_a_404_on_the_file_route_is_a_configuration_failure_not_a_missing_model(
+        self, mocker: MockerFixture, tmp_path: Path, failing_call: str
+    ) -> None:
+        """The upload and the signed URL name no model: a 404 there is a server without the file route, never ExtractModelNotFoundError."""
+        local_file = tmp_path / "scan.pdf"
+        local_file.write_bytes(b"%PDF-1.7 bytes")
+        mocker.patch(
+            "pipelex.providers.mistral.mistral_factory.prepare_file_from_uri",
+            return_value=PreparedFileLocalPath(path=str(local_file)),
+        )
+        worker = _make_worker(mocker)
+        cast_client: Any = worker.mistral_client
+        cast_client.files.upload_async = mocker.AsyncMock(return_value=mocker.MagicMock(id="file-1"))
+        cast_client.files.get_signed_url_async = mocker.AsyncMock(return_value=mocker.MagicMock(url="https://signed.example.com/doc.pdf"))
+        sdk_exc = _make_mistral_error(404, "Not Found")
+        setattr(cast_client.files, failing_call, mocker.AsyncMock(side_effect=sdk_exc))
+
+        with pytest.raises(ExtractJobFailureError) as exc_info:
+            await worker._extract_pages_from_document(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+                document_uri=str(local_file),
+                extract_job_params=_make_job_params(mocker),
+                http_headers=None,
+            )
+
+        failure = exc_info.value
+        assert not isinstance(failure, ExtractModelNotFoundError)
+        assert failure.error_category is InferenceErrorCategory.CONFIGURATION
+        assert failure.resolve_error_code() is CoreCode.RUNTIME_MISCONFIGURED
+        assert failure.user_action is not None
+        assert failure.user_action.kind is not UserActionKind.CHANGE_MODEL
+        assert "/v1/files" in failure.user_action.detail
+        assert failure.provider_metadata is not None
+        assert failure.provider_metadata.status_code == 404
+        assert failure.__cause__ is sdk_exc
+        cast_client.ocr.process_async.assert_not_called()
+
     async def test_mistral_404_raises_extract_model_not_found_error(self, mocker: MockerFixture) -> None:
         """A 404 MistralError specializes to ExtractModelNotFoundError on the Extract path."""
         worker = _make_worker(mocker)
@@ -271,6 +339,28 @@ class TestMistralExtractWorkerSemantic:
         assert exc_info.value.provider_metadata is not None
         assert exc_info.value.provider_metadata.provider == "mistral"
         assert exc_info.value.provider_metadata.status_code == 404
+        assert exc_info.value.__cause__ is sdk_exc
+
+    async def test_a_404_on_the_ocr_call_of_a_document_stays_a_missing_model(self, mocker: MockerFixture) -> None:
+        """Only the file routes read a 404 as a missing route: the OCR request names the model, so its 404 is that model's."""
+        worker = _make_worker(mocker)
+        sdk_exc = _make_mistral_error(404, "Model not found")
+        cast_client: Any = worker.mistral_client
+        cast_client.ocr.process_async.side_effect = sdk_exc
+        mocker.patch(
+            "pipelex.providers.mistral.mistral_extract_worker.MistralFactory.make_mistral_document_url_chunk_from_uri",
+            return_value={"type": "document_url", "document_url": "https://example.com/doc.pdf"},
+        )
+
+        with pytest.raises(ExtractModelNotFoundError) as exc_info:
+            await worker._extract_pages_from_document(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+                document_uri="https://example.com/doc.pdf",
+                extract_job_params=_make_job_params(mocker),
+                http_headers=None,
+            )
+
+        assert exc_info.value.user_action is not None
+        assert exc_info.value.user_action.kind is UserActionKind.CHANGE_MODEL
         assert exc_info.value.__cause__ is sdk_exc
 
     async def test_image_path_asks_for_the_figures_it_finds(self, mocker: MockerFixture) -> None:

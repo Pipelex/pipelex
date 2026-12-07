@@ -4,16 +4,17 @@ import httpx
 from mistralai.client import Mistral
 from mistralai.client.errors import MistralError
 from mistralai.client.models import DocumentURLChunkTypedDict, ImageURLChunkTypedDict
+from mthds.protocol.problem.registry import CoreCode
 from typing_extensions import override
 
-from pipelex.cogt.exceptions import CogtError, ExtractCapabilityError, SdkTypeError
+from pipelex.cogt.exceptions import CogtError, ExtractCapabilityError, InferenceErrorCategory, SdkTypeError
 from pipelex.cogt.extract.exceptions import ExtractInputError
 from pipelex.cogt.extract.extract_job import ExtractJob
 from pipelex.cogt.extract.extract_job_components import ExtractJobParams
 from pipelex.cogt.extract.extract_output import ExtractOutput
 from pipelex.cogt.extract.extract_worker_abstract import ExtractWorkerAbstract
-from pipelex.cogt.inference.error_classification import extract_mistral_metadata
-from pipelex.cogt.inference.error_classify import InferenceErrorFamily, classify_inference_error
+from pipelex.cogt.inference.error_classification import ProviderErrorMetadata, UserAction, UserActionKind, extract_mistral_metadata
+from pipelex.cogt.inference.error_classify import ClassificationResult, InferenceErrorFamily, classify_inference_error
 from pipelex.cogt.inference.error_render import render_inference_error
 from pipelex.cogt.inference.inference_constants import InferenceOutputType
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
@@ -97,7 +98,8 @@ class MistralExtractWorker(ExtractWorkerAbstract):
         extract_job_params: ExtractJobParams,
         http_headers: dict[str, str] | None,
     ) -> ExtractOutput:
-        # A local document is uploaded and signed before OCR, two calls to the API that fail as the OCR request does
+        # A local document is uploaded and signed before OCR: the upload and the signed-URL calls fail as the OCR request does,
+        # save for a missing route, which names no model
         try:
             document = await MistralFactory.make_mistral_document_url_chunk_from_uri(
                 mistral_client=self.mistral_client,
@@ -105,7 +107,7 @@ class MistralExtractWorker(ExtractWorkerAbstract):
                 http_headers=http_headers,
             )
         except (MistralError, httpx.TransportError) as sdk_exc:
-            raise self._classified_error(sdk_exc=sdk_exc) from sdk_exc
+            raise self._classified_file_route_error(sdk_exc=sdk_exc) from sdk_exc
         return await self._ocr(document=document, extract_job_params=extract_job_params, http_headers=http_headers)
 
     async def _ocr(
@@ -142,10 +144,39 @@ class MistralExtractWorker(ExtractWorkerAbstract):
             mistral_extract_response=extract_response,
         )
 
+    def _classified_file_route_error(self, *, sdk_exc: MistralError | httpx.TransportError) -> CogtError:
+        """The pipelex error a failed upload or signed URL raises, classified as an extract failure.
+
+        Neither call names the OCR model, so a 404 on them is not the model-not-found it reads as on the OCR request:
+        the server the backend points at has no Mistral file route where the SDK looked (`/v1/files`), which is a
+        misconfigured endpoint, or a gateway that does not forward file uploads, rather than a model to change.
+        """
+        metadata = extract_mistral_metadata(sdk_exc)
+        classification = classify_inference_error(metadata, family=InferenceErrorFamily.EXTRACT)
+        if not classification.is_model_not_found:
+            return self._rendered_error(metadata=metadata, classification=classification)
+        route_classification = ClassificationResult(
+            category=InferenceErrorCategory.CONFIGURATION,
+            user_action_kind=UserActionKind.CONTACT_SUPPORT,
+            error_code=CoreCode.RUNTIME_MISCONFIGURED,
+        )
+        failure = self._rendered_error(metadata=metadata, classification=route_classification)
+        failure.user_action = UserAction(
+            kind=UserActionKind.CONTACT_SUPPORT,
+            detail=(
+                "The server the Mistral backend points at has no file route (`/v1/files`), which OCR of a local document "
+                "uploads to — check the backend's endpoint, or that the gateway it names forwards file uploads."
+            ),
+        )
+        return failure
+
     def _classified_error(self, *, sdk_exc: MistralError | httpx.TransportError) -> CogtError:
         """The pipelex error a failed call to the Mistral API raises, classified as an extract failure."""
         metadata = extract_mistral_metadata(sdk_exc)
         classification = classify_inference_error(metadata, family=InferenceErrorFamily.EXTRACT)
+        return self._rendered_error(metadata=metadata, classification=classification)
+
+    def _rendered_error(self, *, metadata: ProviderErrorMetadata, classification: ClassificationResult) -> CogtError:
         return render_inference_error(
             metadata=metadata,
             classification=classification,
