@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:fef8fef47ec5d0a532c4057a7bc757fbf5d74796e97eefab30dd079ffb3578ee"
+digest = "sha256:da203424e428372ea47dd6c64942a75a73574e6da9e6b12ea0192cb5b7665510"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-07T11:51:58Z"
-rationale = "clean-pass: merge of dev; pipelex.toml, configs.py, library-config.md and the migration golden each carry both max_shape_description_nodes and max_validation_dry_run_seconds"
+reviewed_at = "2026-12-07T12:01:58Z"
+rationale = "clean-pass: merge of dev; the branch changes only the pipelex.toml comment on the API server's store of fetched packages, and dev's method_limits keys are already documented"
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "clean-pass: merge of dev; pipelex.toml, configs.py, library-config.
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:3417e866b41a2e054660196aea84298192d965c6"
+"pipelex/pipelex.toml" = "blob:8bf07fb914c8ca2666c77e87dd8352a7f0162d57"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"

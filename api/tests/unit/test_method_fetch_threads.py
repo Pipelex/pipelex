@@ -106,7 +106,10 @@ class TestMethodFetchThreads:
                     running -= 1
 
         mocker.patch("pipelex_api.method_source.fetched_method", side_effect=_counting_fetch)
-        fetches = [asyncio.create_task(fetched_method_async(method_ref=f"{_METHOD_REF}-{index}")) for index in range(2 * METHOD_FETCH_MAX_THREADS)]
+        fetches = [
+            asyncio.create_task(fetched_method_async(method_ref=f"{_METHOD_REF}-{index}", caller_id=f"caller-{index}"))
+            for index in range(2 * METHOD_FETCH_MAX_THREADS)
+        ]
         try:
             assert await asyncio.to_thread(pool_full.wait, _STALL_TIMEOUT_SECONDS), "the pool never filled"
             # The event loop keeps running while every thread of the pool is busy, and no fetch past the bound starts.

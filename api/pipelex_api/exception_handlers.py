@@ -402,7 +402,11 @@ async def handle_pipelex_error(request: Request, exc: Exception) -> Response:
     # the log context's, which `RequestIdMiddleware` binds for the whole request. No run id: the one a body names
     # is the caller's claim, and no run the runtime assigned one to exists yet.
     emit_security_event(error=error, extras=_run_extras_of(request))
-    return problem_response(operator_problem_of(error, request=request), error=error, request=request, headers=_challenge_headers(error))
+    # A refusal may keep a status its code does not declare, as a caller past its own share of a capacity is answered 429.
+    status = error.answered_status if isinstance(error, RunnerRequestError) else None
+    return problem_response(
+        operator_problem_of(error, request=request), error=error, request=request, headers=_challenge_headers(error), status=status
+    )
 
 
 def _challenge_headers(error: PipelexError) -> dict[str, str] | None:

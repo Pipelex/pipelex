@@ -2,7 +2,8 @@
 
 A method load is blocking work that can take long: it lists and hashes the method's files, judges its
 `requirements.txt` through the package-offer factory of the deployment's PipeFunc sandbox, which may resolve the
-requirements, and reads the methods installed on this host or fetches a package a bundle calls by its address. On the
+requirements, and reads the methods installed on this host or, outside `fetching_off_the_load`, which fetches off this
+pool, fetches a package a bundle calls by its address. On the
 event loop it would hold up every other request or activity the loop serves, so every load pipelex reaches from
 asynchronous code runs in this pool, through `run_method_load`, and so does the blocking work around one, such as
 writing a request's method tree to disk and removing it, judging its requirements before it loads, and listing a tree to

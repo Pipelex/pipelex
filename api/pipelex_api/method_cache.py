@@ -56,6 +56,7 @@ from mthds.protocol.problem.registry import CoreCode
 from pipelex import log
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.methods.exceptions import MethodFetchError, MethodPackageTooLargeError
+from pipelex.methods.fetch_git import isolated_git_environment
 from pipelex.methods.fetching import FetchedMethodPackage, ensure_package_within_bounds, fetch_method_package
 from pipelex.methods.method_ref import MethodRef
 from pipelex.methods.package_locator import locate_package_in_clone
@@ -74,22 +75,6 @@ _EVICTION_PENDING_NAME = ".eviction-pending"
 _PIN_SUFFIX = ".pin"
 _DEFAULT_CACHE_DIR_NAME = "pipelex-api-method-cache"
 METHOD_CACHE_DIR_ENV = "METHOD_CACHE_DIR"
-_GIT_TERMINAL_PROMPT_ENV = "GIT_TERMINAL_PROMPT"
-
-
-def disable_git_terminal_prompts() -> None:
-    """Keep every git this server runs from asking for credentials on a terminal it does not have.
-
-    The server's git (`git ls-remote` here, the clones `mthds` runs) inherits the process's environment. With no terminal,
-    a repository asking for credentials would make git try to prompt; `GIT_TERMINAL_PROMPT=0` makes it fail at once
-    instead. A value the operator set is kept.
-    """
-    os.environ.setdefault(_GIT_TERMINAL_PROMPT_ENV, "0")
-
-
-def _git_environment() -> dict[str, str]:
-    """The environment git runs with: the process's, terminal prompts off unless the operator set otherwise."""
-    return {_GIT_TERMINAL_PROMPT_ENV: "0", **os.environ}
 
 
 def _run_ls_remote(*, clone_url: str, ref_patterns: list[str], ref_str: str) -> list[tuple[str, str]]:
@@ -101,7 +86,7 @@ def _run_ls_remote(*, clone_url: str, ref_patterns: list[str], ref_str: str) -> 
     try:
         result = subprocess.run(  # noqa: S603 — fixed argv, no shell; the URL is derived from the validated address grammar
             ["git", "ls-remote", clone_url, *ref_patterns],  # noqa: S607
-            env=_git_environment(),
+            env=isolated_git_environment(clone_url=clone_url),
             capture_output=True,
             text=True,
             check=True,
