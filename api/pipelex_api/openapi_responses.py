@@ -145,7 +145,8 @@ PROBLEM_403_READ_SCOPE: dict[str, Any] = _problem(
 )
 
 PROBLEM_409_DUPLICATE_RUN: dict[str, Any] = _problem(
-    "`pipelex.run.already_exists` — the submitted `pipeline_run_id` is still registered for an in-flight run. "
+    "`pipelex.run.already_exists` — the submitted `pipeline_run_id` is still registered for an in-flight run of the same "
+    "caller; another caller's run under the same id is no conflict. "
     "Completed and failed runs free their id, so this only fires for genuinely concurrent duplicates.",
 )
 

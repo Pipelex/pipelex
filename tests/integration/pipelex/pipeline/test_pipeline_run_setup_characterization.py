@@ -140,7 +140,7 @@ class TestPipelineRunSetupCharacterization:
             assert len(execute_events) == 1
 
             # Pipeline registered.
-            assert get_pipeline_manager().get_optional_pipeline(pipeline_run_id) is not None
+            assert get_pipeline_manager().get_optional_pipeline(user_id="test-user", pipeline_run_id=pipeline_run_id) is not None
         finally:
             library_manager.teardown(library_id=library_id)
             clear_current_library()

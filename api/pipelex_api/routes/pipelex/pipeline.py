@@ -415,8 +415,8 @@ class ApiRunner(PipelexMTHDSProtocol):
         The method's trees are listed once for the request: the check of its requirements lists them through
         `tree_listing`, or a listing of its own when none is given, and the run loads them from that same listing.
 
-        `pipeline_run_id` is the run's id when the caller chose it, honored as `start` honors it: a run still in
-        flight under the same id refuses this one with a 409 `pipelex.run.already_exists`. `callback_urls` are the
+        `pipeline_run_id` is the run's id when the caller chose it, honored as `start` honors it: a run of the same
+        caller (`user_id`) still in flight under the same id refuses this one with a 409 `pipelex.run.already_exists`. `callback_urls` are the
         caller's webhooks (`pipelex_api.run_webhooks`): each receives the run's signed `run.finished` event when the run
         ends, before this call returns, and a runner whose operator configured no signing secret refuses them with a
         422 `pipelex.webhook.secret_not_configured` before anything loads. Their delivery never changes the run's outcome.
