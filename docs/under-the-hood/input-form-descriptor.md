@@ -24,6 +24,8 @@ The derivation reads three things and nothing else:
 
 The derivation is total. A node it cannot map honestly reports `kind: "unknown"`, the renderer's raw escape hatch against the sibling `json_schema`; nothing raises.
 
+The descriptor is a tree, so a concept that several fields hold is written out again under each of them, and a concept whose fields each hold several fields of the next one describes a tree that multiplies at every level. A derivation is therefore bounded by `[interpreter.method_limits] max_shape_description_nodes` ([library configuration](../configuration/config-technical/library-config.md)): it counts the nodes it writes, a shared concept at every place it is held, and every concept or class it reaches once the next one would take it past the budget is `unknown`, carrying its `concept_ref`. One derivation covers the input form of every pipe of a method, and another their output form, so the budget runs across the pipes in order. A descriptor within the budget is unchanged.
+
 ## Kind assignment
 
 Kinds are decided by chain membership and declared types — never by sniffing a schema shape. Per node, in precedence order:

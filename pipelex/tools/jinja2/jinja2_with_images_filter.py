@@ -11,6 +11,7 @@ from pipelex.tools.jinja2.image_registry import ImageRegistry
 from pipelex.tools.jinja2.image_renderable import ImageRenderable
 from pipelex.tools.jinja2.jinja2_filters import require_templating_style_value
 from pipelex.tools.jinja2.jinja2_models import Jinja2ContextKey
+from pipelex.tools.jinja2.jinja2_render_budget import charge_data_conversion
 from pipelex.tools.jinja2.renderable_dispatch import type_implements
 from pipelex.tools.templating.text_format import TextFormat
 
@@ -66,6 +67,8 @@ def with_images(context: Context, value: Any, _: Any = None) -> str:
         # Protocol-based rendering, licensed by the value's type: a template can build a namespace holding a
         # `render_with_images` callable, which passes the isinstance check on Python 3.11.
         if isinstance(value, ImageRenderable) and type_implements(value=value, protocol=ImageRenderable):
+            # The time converting the value takes is charged before it runs; a list's items are charged by its estimate.
+            charge_data_conversion(value=value)
             return value.render_with_images(registry=registry, text_format=text_format)
 
         # Handle plain lists/tuples (structural types that may contain ImageRenderable items)
