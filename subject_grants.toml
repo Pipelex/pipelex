@@ -3404,10 +3404,6 @@ rationale = "Hub getter keyed by the pipe code; single operand."
 param = "pipe_code"
 rationale = "Hub getter keyed by the pipe code; single operand."
 
-["pipelex/interpreter_hub.py::get_pipeline"]
-param = "pipeline_run_id"
-rationale = "Hub getter keyed by the pipeline run id; single operand."
-
 ["pipelex/interpreter_hub.py::get_required_concept"]
 param = "concept_ref"
 rationale = "Hub getter keyed by the concept ref; single operand."
@@ -4639,18 +4635,6 @@ rationale = "Single-operand derivation over the taint analyses."
 ["pipelex/pipeline/pipe_io_contracts.py::build_pipe_io_contracts"]
 param = "pipes"
 rationale = "Verb-object: builds contracts from the pipes; single operand."
-
-["pipelex/pipeline/pipeline_manager_abstract.py::PipelineManagerAbstract.get_optional_pipeline"]
-param = "pipeline_run_id"
-rationale = "Manager getter keyed by the run id; single operand."
-
-["pipelex/pipeline/pipeline_manager_abstract.py::PipelineManagerAbstract.get_pipeline"]
-param = "pipeline_run_id"
-rationale = "Manager getter keyed by the run id; single operand."
-
-["pipelex/pipeline/pipeline_manager_abstract.py::PipelineManagerAbstract.remove_pipeline"]
-param = "pipeline_run_id"
-rationale = "Verb-object: forgets the run named by the id; single operand."
 
 ["pipelex/pipeline/pipeline_response.py::PipelexRunResultExecute.from_pipe_output"]
 param = "pipe_output"

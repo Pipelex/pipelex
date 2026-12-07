@@ -350,6 +350,8 @@ max_shape_description_nodes = 100000
 # from, beyond the distinct parts it holds: values, and characters of text.
 max_repeated_values = 1000000
 max_repeated_characters = 100000000
+# The most seconds the dry runs of one in-process validation take together; a validation past it is refused.
+max_validation_dry_run_seconds = 180.0
 
 ####################################################################################################
 # Builder Config

@@ -152,6 +152,30 @@ class PipeRunBudgetError(PipelexError):
         return {"pipe": self.pipe_code, "budget": self.budget}
 
 
+class ValidationDeadlineError(PipelexError):
+    """The dry runs of one in-process validation ran past the runtime's deadline, and were stopped.
+
+    A validation dry-runs every pipe of the method on mock inputs, and once more to draw its graph. A dry run calls no
+    model, but a method whose every level runs the level below several times makes its dry runs start many pipe runs, on
+    the event loop of the process that validates it. The dry runs of one validation stop at
+    `[interpreter.method_limits] max_validation_dry_run_seconds` (`pipelex.pipeline.validation_deadline`), and the
+    validation is refused with `pipelex.deployment.validation_deadline_exceeded`. A run has no such deadline.
+
+    Attributes:
+        limit_seconds: The most time this runtime gives one validation's dry runs.
+    """
+
+    error_code = PipelexErrorCode.DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED
+
+    def __init__(self, message: str, *, limit_seconds: float):
+        self.limit_seconds = limit_seconds
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"limit": self.limit_seconds}
+
+
 class PipelineManagerNotFoundError(PipelexError):
     """The pipeline manager holds no run under an id it was asked for: an internal lookup of ours."""
 
