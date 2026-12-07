@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 
 from pipelex.cogt.content_generation.exceptions import DryRunObjectFidelityError
 from pipelex.cogt.llm.llm_generation import LLMObjectGeneration, LLMObjectListGeneration
+from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
 
 
@@ -116,9 +117,11 @@ def revalidate_object_generation(
     fields as data, since the bare generation class names no class for it: the caller, which holds ``object_class``,
     validates it here, with ``dump_mode="json"``. The trace of the rendered prompt is kept as it came back.
     """
-    generated_object = revalidate_leaf_object(
-        generation.generated_object, object_class=object_class, is_mock_built=is_mock_built, dump_mode=dump_mode
-    )
+    # The pattern searches of the object's fields, its list items included, share one budget, as an input's do.
+    with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+        generated_object = revalidate_leaf_object(
+            generation.generated_object, object_class=object_class, is_mock_built=is_mock_built, dump_mode=dump_mode
+        )
     return LLMObjectGeneration(generated_object=generated_object, rendered_prompt=generation.rendered_prompt)
 
 
@@ -130,8 +133,10 @@ def revalidate_object_list_generation(
     dump_mode: Literal["json", "python"] = "python",
 ) -> LLMObjectListGeneration[BaseModelTypeVar]:
     """An LLM leaf's object list generation with each object converted into ``object_class``, as :func:`revalidate_object_generation` does."""
-    generated_objects = [
-        revalidate_leaf_object(raw_obj, object_class=object_class, is_mock_built=is_mock_built, dump_mode=dump_mode)
-        for raw_obj in generation.generated_objects
-    ]
+    # The pattern searches of every object of the list share one budget, as the values of an input do.
+    with charging_pattern_searches_to(budget=PatternSearchBudget.for_output()):
+        generated_objects = [
+            revalidate_leaf_object(raw_obj, object_class=object_class, is_mock_built=is_mock_built, dump_mode=dump_mode)
+            for raw_obj in generation.generated_objects
+        ]
     return LLMObjectListGeneration(generated_objects=generated_objects, rendered_prompt=generation.rendered_prompt)

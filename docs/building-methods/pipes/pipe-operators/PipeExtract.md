@@ -58,7 +58,7 @@ Extraction presets are defined in your model deck configuration and can include 
 | `output`                    | string  | The output concept produced by the extraction operation. Use `Page[]`.                                  | Yes      |
 | `max_page_images`           | integer or null | Maximum number of images to extract from pages: `null` (or omit) for unlimited, `0` for no images, or a positive integer to limit. Defaults to the value in your Extract model preset. | No       |
 | `page_views`                | boolean | If `true`, a high-fidelity image of each page will be included in the `page_view` field. Only a PDF has pages to draw: see [Page views need a PDF](#page-views-need-a-pdf). Defaults to `false`. | No       |
-| `page_views_dpi`            | integer | The resolution (in Dots Per Inch) for the generated page views. Defaults to `72`.                                 | No       |
+| `page_views_dpi`            | integer | The resolution (in Dots Per Inch) for the generated page views, at least `1`: a method setting `0` or less is refused when it loads. Defaults to `72`. | No       |
 | `page_image_captions`       | boolean | If `true`, the OCR service may attempt to generate captions for the images found. *Note: This feature depends on the OCR provider.*        | No       |
 | `render_js`                 | boolean | For web-page extraction: if `true`, the extraction backend renders JavaScript before fetching the page content. Defaults to `false`. *Note: Only honored by backends that support headless rendering.* | No       |
 | `include_raw_html`          | boolean | For web-page extraction: if `true`, the extracted `Page` populates its `raw_html` field with the fetched page's HTML. Defaults to `false`. | No       |

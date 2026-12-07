@@ -367,6 +367,7 @@ PromptDocumentFactoryError | runtime.unexpected
 PromptDocumentFormatError | input.file_type_unsupported
 PromptImageFactoryError | runtime.unexpected
 PromptImageFormatError | input.file_type_unsupported
+PromptMediaBudgetError | input.too_large
 QualifiedRefError | method.schema_violation
 ReadinessCheckError | runtime.misconfigured
 RecordingFormatUnsupportedError | input.file_type_unsupported
@@ -470,6 +471,7 @@ UriTextRunBudgetError | input.too_large
 UriTextTooLargeError | input.too_large
 UrlSyntaxError | input.invalid
 ValidateBundleError | one of method.invalid, request.invalid
+ValidationDeadlineError | pipelex.deployment.validation_deadline_exceeded
 VarFallbackPatternError | pipelex.config.variable_missing
 VarNotFoundError | pipelex.config.variable_missing
 VertexAIConfigError | pipelex.config.invalid

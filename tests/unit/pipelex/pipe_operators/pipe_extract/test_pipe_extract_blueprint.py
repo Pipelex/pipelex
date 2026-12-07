@@ -82,3 +82,27 @@ class TestPipeExtractBlueprint:
                 output="Page[]",
             )
         assert "Too many inputs provided for PipeExtract" in str(exc_info.value)
+
+    @pytest.mark.parametrize("page_views_dpi", [0, -72])
+    def test_a_page_views_dpi_below_one_is_refused(self, page_views_dpi: int):
+        with pytest.raises(ValidationError) as exc_info:
+            PipeExtractBlueprint(
+                description="lorem ipsum",
+                inputs={"document": "Document"},
+                output="Page[]",
+                page_views=True,
+                page_views_dpi=page_views_dpi,
+            )
+        assert "page_views_dpi" in str(exc_info.value)
+        assert "greater than or equal to 1" in str(exc_info.value)
+
+    @pytest.mark.parametrize("page_views_dpi", [1, 72, 100_000])
+    def test_a_page_views_dpi_of_one_or_more_is_accepted(self, page_views_dpi: int):
+        blueprint = PipeExtractBlueprint(
+            description="lorem ipsum",
+            inputs={"document": "Document"},
+            output="Page[]",
+            page_views=True,
+            page_views_dpi=page_views_dpi,
+        )
+        assert blueprint.page_views_dpi == page_views_dpi

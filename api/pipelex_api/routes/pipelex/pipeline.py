@@ -59,9 +59,11 @@ from pipelex_api.openapi_responses import (
     PROBLEM_404_METHOD_PACKAGE,
     PROBLEM_409_DUPLICATE_RUN,
     PROBLEM_429,
+    PROBLEM_429_METHOD_FETCHES,
     PROBLEM_500_HELD_BLOBS,
     PROBLEM_501_RUN_POLICY,
     PROBLEM_501_START,
+    PROBLEM_503_METHOD_FETCH,
 )
 from pipelex_api.request_refusals import WHOLE_BODY_FIELD, callback_url_refusal_in, refused_request_error
 from pipelex_api.routes.pipelex.utils import get_current_iso_timestamp
@@ -413,8 +415,8 @@ class ApiRunner(PipelexMTHDSProtocol):
         The method's trees are listed once for the request: the check of its requirements lists them through
         `tree_listing`, or a listing of its own when none is given, and the run loads them from that same listing.
 
-        `pipeline_run_id` is the run's id when the caller chose it, honored as `start` honors it: a run still in
-        flight under the same id refuses this one with a 409 `pipelex.run.already_exists`. `callback_urls` are the
+        `pipeline_run_id` is the run's id when the caller chose it, honored as `start` honors it: a run of the same
+        caller (`user_id`) still in flight under the same id refuses this one with a 409 `pipelex.run.already_exists`. `callback_urls` are the
         caller's webhooks (`pipelex_api.run_webhooks`): each receives the run's signed `run.finished` event when the run
         ends, before this call returns, and a runner whose operator configured no signing secret refuses them with a
         422 `pipelex.webhook.secret_not_configured` before anything loads. Their delivery never changes the run's outcome.
@@ -972,7 +974,7 @@ async def _request_method_of(*, run_request: RunRequest, body: bytes, blob_store
 
 
 @asynccontextmanager
-async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str) -> AsyncGenerator[_ResolvedRunSource, None]:
+async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str, caller_id: str) -> AsyncGenerator[_ResolvedRunSource, None]:
     """Resolve the request's run source: a method tree (`files`, `bundle_b64` or a `method_ref`), or the inline contents.
 
     A method tree is written into a temporary directory in a worker thread and held as written, then handed to the runner as its one
@@ -982,7 +984,8 @@ async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str) 
     caller's invalid method, a 422. With no `pipe_code`, the run starts at the protocol's entry pipe
     (`select_tree_entry`): the `main_pipe` of the manifest at the tree's root, else the one `main_pipe` its bundles
     declare. A `method_ref` is fetched and read from its commit's git objects (`pipelex_api.method_source`), its
-    provenance riding back so the routes can put it on the response. The directory is removed when the run returns.
+    provenance riding back so the routes can put it on the response, and is counted against `caller_id`, the caller
+    the request's authentication binds (`MethodFetches`). The directory is removed when the run returns.
 
     Inline `mthds_contents` keep their path: the contents load as strings, and the files `resources` sends travel as
     the runtime's `submitted_files`.
@@ -994,7 +997,7 @@ async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str) 
     method_provenance: MethodProvenance | None = None
     method_label = REQUEST_METHOD_LABEL
     if run_request.method_ref is not None:
-        fetched = await fetched_method_async(method_ref=run_request.method_ref)
+        fetched = await fetched_method_async(method_ref=run_request.method_ref, caller_id=caller_id)
         request_method: RequestMethod | None = fetched.request_method
         ensure_method_holds_a_bundle(request_method=fetched.request_method, label=f"Method package {fetched.label}")
         ensure_python_allowed(request_method=fetched.request_method, label=f"Method package {fetched.label}", origin=CustomCodeOrigin.PACKAGE)
@@ -1041,7 +1044,8 @@ async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str) 
     response_model=PipelexApiExecuteResponse,
     # On top of the composite router's shared 401/413/422/500: a `read_scope` outside the caller's own (403), the
     # `method_ref` package-not-found 404, the provider rate-limit passthrough (429) — `/execute` is the only route that runs inference, so
-    # it is the only one that can be rate-limited upstream — the 409 of a client-supplied `pipeline_run_id`
+    # it is the only one that can be rate-limited upstream — or a caller past its share of `method_ref` fetches (429) and a fetch
+    # past its deadline (503), the 409 of a client-supplied `pipeline_run_id`
     # still registered for an in-flight run, as on `/start`, and the custom-code sandbox gate's 501 on a
     # bundle or a fetched package. Its 500 names, beside the shared one's codes, a damaged blob a `files` map names by hash.
     responses={
@@ -1051,6 +1055,7 @@ async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str) 
         429: PROBLEM_429,
         500: PROBLEM_500_HELD_BLOBS,
         501: PROBLEM_501_RUN_POLICY,
+        503: PROBLEM_503_METHOD_FETCH,
     },
     # Documented body = the protocol's RunRequest plus THIS server's own extensions:
     # `pipeline_run_id`, `callback_urls` and `orchestration_mode` (a policy-gated per-request override). The
@@ -1087,7 +1092,7 @@ async def execute(request: Request) -> JSONResponse:
     blob_scope = resolve_blob_scope(request, read_scope=scopes.read_scope)
     # A binding names a file by hash: one the caller's own blobs do not hold is refused before the method is fetched.
     await require_bound_templates_held(blob_scope=blob_scope, template_bindings=extras.template_bindings)
-    async with _run_source(run_request=run_request, body=body, blob_scope=blob_scope) as source:
+    async with _run_source(run_request=run_request, body=body, blob_scope=blob_scope, caller_id=get_request_user_id(request)) as source:
         runner = ApiRunner(
             user_id=get_request_user_id(request),
             storage_scope=scopes.storage_scope,
@@ -1138,16 +1143,20 @@ async def execute(request: Request) -> JSONResponse:
     #   403 — a `read_scope` that does not lie under the caller's own id, on a `jwt` deployment.
     #   404 — a `method_ref` whose repository holds no matching package.
     #   409 — the submitted `pipeline_run_id` is still registered for an in-flight run.
+    #   429 — the caller already has `MAX_METHOD_FETCHES_PER_CALLER` `method_ref` fetches running or waiting.
     #   500 — beside the shared one's codes, a damaged blob a `files` map names by hash.
     #   501 — the resolved orchestrator is blocking-only (the in-process `direct` base), or the
     #         deployment's async execution is not enabled: refuse honestly rather than block-and-ack,
     #         use `/execute`; or the custom-code sandbox gate on a bundle or a fetched package.
+    #   503 — the `method_ref` fetch did not end within `METHOD_FETCH_DEADLINE_SECONDS`.
     responses={
         403: PROBLEM_403_READ_SCOPE,
         404: PROBLEM_404_METHOD_PACKAGE,
         409: PROBLEM_409_DUPLICATE_RUN,
+        429: PROBLEM_429_METHOD_FETCHES,
         500: PROBLEM_500_HELD_BLOBS,
         501: PROBLEM_501_START,
+        503: PROBLEM_503_METHOD_FETCH,
     },
     # Documented body = the protocol's StartRequest plus THIS server's own
     # extensions (callback_urls) — the protocol model no longer advertises
@@ -1203,7 +1212,7 @@ async def start(
     # into that store before its `start` returns (`OrchestratorProtocol`), while this process's
     # library still serves them, and no orchestrator keeping a job running after `start` returned
     # may rely on this process's store.
-    async with _run_source(run_request=run_request, body=body, blob_scope=blob_scope) as source:
+    async with _run_source(run_request=run_request, body=body, blob_scope=blob_scope, caller_id=get_request_user_id(request)) as source:
         runner = ApiRunner(
             user_id=get_request_user_id(request),
             storage_scope=scopes.storage_scope,

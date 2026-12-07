@@ -18,12 +18,13 @@ from collections.abc import Awaitable, Callable, Sequence
 from functools import partial
 
 from pipelex.core.stuffs.exceptions import StoredValueUnreadableError
+from pipelex.core.stuffs.json_content import JSONContent
 from pipelex.core.stuffs.stored_value_content import StoredValueContent
 from pipelex.core.stuffs.stored_value_walker import StoredValueAtPath
 from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
-from pipelex.tools.uri.uri_text import load_text_from_any_uri
+from pipelex.tools.uri.uri_text import count_parsed_url_text, load_text_from_any_uri
 from pipelex.tools.uri.url_text_budget import scoped_run_url_text_budget
 
 
@@ -52,7 +53,8 @@ async def load_stored_value(
         UriReadRefusedError: The URL is outside the run's read scope, or a local path, on a scoped run.
         StorageNotConfiguredError: The URL is a storage URI and no storage provider is given.
         UriTextTooLargeError: The stored value is past `[runtime.network] max_fetch_bytes`.
-        UriTextRunBudgetError: The value would take the run's URL text past `[runtime.network] max_run_url_text_bytes`.
+        UriTextRunBudgetError: The value would take the run's URL text past `[runtime.network] max_run_url_text_bytes`,
+            a `JSON` value's parsed tree counted as its text's bytes again.
         UriTextNotUtf8Error: The stored bytes are not UTF-8.
         StoredValueUnreadableError: The stored text is not a value of the content's kind.
     """
@@ -61,6 +63,8 @@ async def load_stored_value(
     text = await load_text_from_any_uri(
         content.url, read_scope=read_scope, position=position, storage_provider=storage_provider, input_name=input_name
     )
+    if isinstance(content, JSONContent):
+        await count_parsed_url_text(text=text, position=position, input_name=input_name)
     try:
         content.accept_loaded_text(text=text)
     except StoredValueUnreadableError as exc:

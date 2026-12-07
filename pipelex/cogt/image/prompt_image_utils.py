@@ -14,10 +14,13 @@ from pipelex.cogt.image.prompt_image import (
     PromptImageBinary,
     PromptImageUri,
 )
+from pipelex.config import fetch_max_bytes, prompt_media_max_bytes
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.misc.filetype_utils import detect_file_type_from_base64, detect_file_type_from_bytes
 from pipelex.tools.uri.prepared_file import PreparedFile, PreparedFileBase64, PreparedFileHttpUrl, PreparedFileStorageUri
+from pipelex.tools.uri.prompt_media_budget import scoped_prompt_media_budget
+from pipelex.tools.uri.prompt_media_load import load_counted_prompt_file
 from pipelex.tools.uri.resolved_uri import (
     ResolvedBase64DataUrl,
     ResolvedHttpUrl,
@@ -75,7 +78,7 @@ async def prepare_prompt_image(
                         file_type=detect_file_type_from_base64(resolved_uri.base64_data),
                     )
                 case ResolvedHttpUrl() | ResolvedLocalPath() | ResolvedPipelexStorage():
-                    prepared = _base64_of(raw_bytes=await load_prompt_image_bytes(prompt_image=prompt_image))
+                    prepared = _base64_of(raw_bytes=await _load_counted_image_bytes(prompt_image=prompt_image))
 
     return prepared
 
@@ -96,7 +99,8 @@ async def prep_prompt_images(
     Returns:
         List of PreparedFile instances ready for the LLM API
     """
-    # A bounded number at a time, so a prompt holding many images does not open as many reads at once.
+    # A bounded number at a time, so a prompt holding many images does not open as many reads at once, and the images
+    # loaded count against the inference call's budget, one past it stopping the reads still to come.
     prepare_factories: list[Callable[[], Awaitable[PreparedFile]]] = [
         partial(
             prepare_prompt_image,
@@ -106,7 +110,8 @@ async def prep_prompt_images(
         )
         for prompt_image in prompt_images
     ]
-    return await gather_bounded(prepare_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
+    with scoped_prompt_media_budget():
+        return await gather_bounded(prepare_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
 
 
 async def prepare_prompt_image_as_base64(prompt_image: PromptImage) -> PreparedFileBase64:
@@ -143,7 +148,25 @@ async def prepare_prompt_image_as_base64(prompt_image: PromptImage) -> PreparedF
                         file_type=detect_file_type_from_base64(resolved_uri.base64_data),
                     )
                 case ResolvedHttpUrl() | ResolvedLocalPath() | ResolvedPipelexStorage():
-                    return _base64_of(raw_bytes=await load_prompt_image_bytes(prompt_image=prompt_image))
+                    return _base64_of(raw_bytes=await _load_counted_image_bytes(prompt_image=prompt_image))
+
+
+async def _load_counted_image_bytes(*, prompt_image: PromptImageUri) -> bytes:
+    """Load an image held as a URI to send it inline, counted against the inference call's `max_prompt_media_bytes`.
+
+    Raises:
+        PromptMediaBudgetError: The call's images and documents, this one included, pass the budget.
+    """
+    input_name = prompt_image.input_name
+    storage_provider = get_storage_provider() if isinstance(prompt_image.resolved, ResolvedPipelexStorage) else None
+    return await load_counted_prompt_file(
+        uri=prompt_image.uri,
+        storage_provider=storage_provider,
+        budget=prompt_media_max_bytes(),
+        file_max_bytes=fetch_max_bytes(),
+        position=f"an image of '{input_name}'" if input_name else "an image",
+        input_name=input_name,
+    )
 
 
 def _base64_of(*, raw_bytes: bytes) -> PreparedFileBase64:

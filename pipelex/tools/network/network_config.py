@@ -25,6 +25,11 @@ class NetworkConfig(ConfigModel):
     ``Markdown``, ``Html`` and ``JSON`` values carry, all of them together: each read is capped by
     ``max_fetch_bytes`` and by what the run has left, and a text past that is refused as too large.
 
+    ``max_prompt_media_bytes`` is the most bytes of the images and documents one inference call loads,
+    from storage, a local file or an http(s) URL, to send its model inline, all of them together: each
+    file is read under ``max_fetch_bytes``, and the call is refused as too large once the files it has
+    read pass this total.
+
     ``name_resolution_threads`` is the size of the thread pool every outbound host name is resolved
     on, a pool of its own so that a name whose servers stall holds one of its threads and never one
     of the event loop's default executor, which storage reads and worker-thread work share.
@@ -35,5 +40,6 @@ class NetworkConfig(ConfigModel):
     is_fetch_ssrf_guard_enabled: bool
     max_fetch_bytes: Annotated[int, Field(ge=1)]
     max_run_url_text_bytes: Annotated[int, Field(ge=1)]
+    max_prompt_media_bytes: Annotated[int, Field(ge=1)]
     name_resolution_threads: Annotated[int, Field(ge=1)]
     name_resolution_timeout_seconds: Annotated[float, Field(gt=0)]

@@ -1,5 +1,5 @@
 {
-  "version": "0.128.0",
+  "version": "0.129.0",
   "prefix": "pipelex",
   "base_url": "https://docs.pipelex.com/errors",
   "families": [
@@ -628,7 +628,7 @@
           "description": "The run id the caller chose."
         }
       },
-      "meaning": "The caller chose the run's id, which Pipelex allows as an extension of the protocol, whose run id is always the runner's, and a run already holds that id.",
+      "meaning": "The caller chose the run's id, which Pipelex allows as an extension of the protocol, whose run id is always the runner's, and a run of the same caller already holds that id. A run id is unique among one caller's runs, not across callers.",
       "what_to_do": "Start the run with a new id, or with none so that the runner assigns it. To see the run that holds the id, read it by that id."
     },
     {
@@ -1951,6 +1951,39 @@
       },
       "meaning": "A value a run builds may hold the same part in several places: a `PipeCompose` field written `{ from = \"x\" }` holds the very value `x` names, so two fields reading one input share it. The run holds that part once, but writing the value out, as a response, a stored result or a step of the run's graph, writes it again wherever it is reached. A method whose steps each copy the previous step's value into several fields doubles what is written at every step while the run holds almost nothing, so this runtime counts what writing a value out would repeat and refuses the value, and the run, once that passes its limit. A value that shares nothing is never refused, however large.",
       "what_to_do": "Copy a shared value into fewer places, or stop a chain of steps that each copy the previous value into several fields. On your own runtime, the limits are `max_repeated_values` and `max_repeated_characters` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`.",
+      "see": [
+        {
+          "title": "Library Configuration",
+          "href": "configuration/config-technical/library-config.md"
+        }
+      ]
+    },
+    {
+      "code": "pipelex.deployment.validation_deadline_exceeded",
+      "title": "The dry runs of a validation of the method took longer than this runtime allows",
+      "domain": "method",
+      "retry": "no",
+      "raised_as": "problem",
+      "status": 422,
+      "detail": "The dry runs of the method's validation ran past {limit} seconds, the most this runtime gives one validation's dry runs, and were stopped.",
+      "steps": {
+        "actor": {
+          "kind": "change_method",
+          "detail": "Make the method's dry runs lighter, such as with fewer steps or branches that each run the level below again, so that its validation's dry runs end within {limit} seconds, then validate it again."
+        },
+        "other": {
+          "kind": "contact_owner",
+          "detail": "Ask the method's owner to make the method's dry runs lighter, so that its validation's dry runs end within {limit} seconds."
+        }
+      },
+      "params": {
+        "limit": {
+          "type": "seconds",
+          "description": "The most time this runtime gives one validation's dry runs."
+        }
+      },
+      "meaning": "A validation dry-runs every pipe of the method, and the dry run that draws the method's graph, on mock inputs. A dry run calls no model, so a method of ordinary size validates in a few seconds, but a method whose every level runs the level below several times makes its dry runs start many pipe runs. This runtime stops the dry runs of one validation at a deadline and refuses the validation. A run of the method has no such deadline.",
+      "what_to_do": "Restructure the method so that its dry runs start fewer pipe runs, such as a batch over a list in place of steps that repeat the same pipe. On your own runtime, the deadline is `max_validation_dry_run_seconds` under `[interpreter.method_limits]` in `.pipelex/pipelex.toml`.",
       "see": [
         {
           "title": "Library Configuration",

@@ -1,5 +1,5 @@
-import asyncio
 import base64
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -40,7 +40,9 @@ from pipelex.cogt.usage.token_category import NbTokensByCategoryDict, TokenCateg
 from pipelex.config import get_config
 from pipelex.providers.mistral.mistral_exceptions import MistralExtractResponseError
 from pipelex.tools.log.error_fields import error_fields
+from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.uri.prepared_file import PreparedFileBase64, PreparedFileHttpUrl, PreparedFileLocalPath, PreparedFileStorageUri
+from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
 
 
 class MistralFactory:
@@ -82,10 +84,12 @@ class MistralFactory:
         if user_text := llm_job.llm_prompt.user_text:
             user_content.append(TextChunk(text=user_text))
         if user_images := llm_job.llm_prompt.user_images:
-            image_chunks = await asyncio.gather(*(self.make_mistral_image_url(prompt_image=img) for img in user_images))
+            image_factories = [partial(self.make_mistral_image_url, prompt_image=img) for img in user_images]
+            image_chunks = await gather_bounded(image_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
             user_content.extend(image_chunks)
         if user_documents := llm_job.llm_prompt.user_documents:
-            document_chunks = await asyncio.gather(*(self.make_mistral_document_url(prompt_document=doc) for doc in user_documents))
+            document_factories = [partial(self.make_mistral_document_url, prompt_document=doc) for doc in user_documents]
+            document_chunks = await gather_bounded(document_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
             user_content.extend(document_chunks)
         if user_content:
             messages.append(UserMessage(content=user_content))

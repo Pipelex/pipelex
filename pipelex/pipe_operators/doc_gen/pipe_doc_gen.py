@@ -27,6 +27,7 @@ from pipelex.cogt.doc_gen.sheet_range import SheetRangeFill
 from pipelex.cogt.doc_gen.table_fill import CellPolicy, TableFill
 from pipelex.cogt.models.model_deck_check import check_doc_gen_choice_with_deck
 from pipelex.cogt.templating.template_preprocessor import rewrite_template_sigils
+from pipelex.config import get_config
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.method_trees.tree_bundle import MethodFileRef, TreeBundleRef
@@ -646,7 +647,11 @@ class PipeDocGen(PipeOperator[PipeDocGenOutput]):
             content_class: type[StuffContent] | None = None
             if stuff_spec.concept.declares_a_structure_class:
                 content_class = get_class_registry().get_required_subclass(name=stuff_spec.concept.structure_class_name, base_class=StuffContent)
-            shapes[input_name] = shape_of_input(content_class=content_class, is_list=stuff_spec.is_multiple())
+            shapes[input_name] = shape_of_input(
+                content_class=content_class,
+                is_list=stuff_spec.is_multiple(),
+                node_budget=get_config().interpreter.method_limits.max_shape_description_nodes,
+            )
         return shapes
 
     ####################################################################################################################

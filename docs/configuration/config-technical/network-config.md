@@ -15,6 +15,7 @@ A method's values can carry `http://` and `https://` URLs: an image input, a PDF
 is_fetch_ssrf_guard_enabled = true
 max_fetch_bytes = 100_000_000
 max_run_url_text_bytes = 500_000_000
+max_prompt_media_bytes = 500_000_000
 name_resolution_threads = 32
 name_resolution_timeout_seconds = 10.0
 ```
@@ -76,13 +77,26 @@ Every download holds its whole body in memory, and most are then encoded once mo
 
 A `Text`, `Markdown`, `Html` or `JSON` value can be given as a URL, read when a step first reads it and then kept for the rest of the run. Each such text is read under `max_fetch_bytes`, and all the texts one run loads are held together to `max_run_url_text_bytes`, 500 MB by default, so that a list naming many URLs, or one URL many times, cannot make a single run hold more text than the deployment allows. It must be at least 1.
 
-Each URL is read once for the run: the run keeps the text it read and shares it with every value, step and batch branch that names the URL, so a list naming one URL five times, or a hundred batch branches reading one large text, read it once and count it once. The texts the run keeps are the ones the total counts, so they never pass it, and they are dropped when the run ends. The run's pipes, the branches of its batches running at once and its delivery share the one total. A read reserves what it may load before it starts, the smaller of `max_fetch_bytes` and what the run has left, and settles to what it loaded, so reads running at the same time never hold more than the total between them; a read that would get less once those in flight settle waits for them rather than reading under a smaller limit. A read nobody waits for any more, its run cancelled, is cancelled too. A text that would pass it fails the step with `input.too_large`, naming the input, whose `limit` is `max_run_url_text_bytes` and whose `size` is at least what the run would hold with it, in bytes; its advice names this setting. The total is kept in the process that runs the step, so where a run's steps run as activities on separate workers, each step's loads have a total of their own.
+Each URL is read once for the run: the run keeps the text it read and shares it with every value, step and batch branch that names the URL, so a list naming one URL five times, or a hundred batch branches reading one large text, read it once and count it once. A `JSON` value also keeps the object it parses from that text, a tree of its own, so each `JSON` value that parses a URL's text counts the text's bytes once more, before it parses: five `JSON` values naming one URL count its text six times. The texts the run keeps are the ones the total counts, so they never pass it, and they are dropped when the run ends. The run's pipes, the branches of its batches running at once and its delivery share the one total. A read reserves what it may load before it starts, the smaller of `max_fetch_bytes` and what the run has left, and settles to what it loaded, so reads running at the same time never hold more than the total between them; a read that would get less once those in flight settle waits for them rather than reading under a smaller limit. A read nobody waits for any more, its run cancelled, is cancelled too. A text that would pass it fails the step with `input.too_large`, naming the input, whose `limit` is `max_run_url_text_bytes` and whose `size` is at least what the run would hold with it, in bytes; its advice names this setting. The total is kept in the process that runs the step, so where a run's steps run as activities on separate workers, each step's loads have a total of their own.
 
 Raise it on a self-hosted deployment whose methods read many large texts by URL, leaving the process room for several runs that size at once:
 
 ```toml
 [runtime.network]
 max_run_url_text_bytes = 2_000_000_000
+```
+
+## How much one model call loads of its images and documents
+
+A model that does not read a prompt's image or document by its link, and every model for a file held in storage or on the local disk, is sent the file inline: Pipelex loads it and encodes it for the request. The files one inference call loads this way, its images and its documents together, are held to `max_prompt_media_bytes`, 500 MB by default, so that a prompt naming many large files cannot make a single call hold more than the deployment allows. It must be at least 1.
+
+The files are read a few at a time, on every backend, and each one's bytes are counted once it is read. Each read reserves, before it starts, the smaller of `max_fetch_bytes` and what the total has left, and reads under it, so a file past it is refused by its size, as far as its storage or its server tells it, rather than read whole; the reads running at the same time never hold more than the total between them, and a read that would get less once those in flight settle waits for them. A file past `max_fetch_bytes`, whether at an http(s) link, in storage or on the local disk, is refused as a fetch past it is. As soon as the call's files pass the total, the call fails with `input.too_large`, naming the input of the file that passed it, whose `limit` is `max_prompt_media_bytes` and whose `size` is what the call had loaded with that file, in bytes; its advice names this setting, and the files still to read are never read. A file the prompt already holds as base64 or bytes, or one a model is sent by its link, is not loaded by the call and does not count. The total bounds one call: each step's calls, and each call a run makes, count on a total of their own, and a call's files are dropped once its request is sent.
+
+Raise it on a self-hosted deployment whose prompts carry many large files, leaving the process room for several calls that size at once:
+
+```toml
+[runtime.network]
+max_prompt_media_bytes = 2_000_000_000
 ```
 
 ## How host names are resolved

@@ -38,7 +38,7 @@ _CONCEPTS: dict[str, ConceptBlueprint | str] = {
 
 
 def _deriver() -> InputFormDeriver:
-    return InputFormDeriver(concepts=dict(_CONCEPTS), position=FormPosition.INPUT)
+    return InputFormDeriver(concepts=dict(_CONCEPTS), position=FormPosition.INPUT, node_budget=100000)
 
 
 class TestConceptEffectiveHints:
@@ -116,7 +116,9 @@ class TestStructureFieldHints:
                 },
             )
         }
-        slot = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT).derive_concept(name="slot", concept_ref="docs.Slot")
+        slot = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=100000).derive_concept(
+            name="slot", concept_ref="docs.Slot"
+        )
         at_field = fields_by_name(slot)["at"]
         assert at_field.kind is FieldKind.TEXT
         assert at_field.hints == {"intent": "prose"}
@@ -130,6 +132,8 @@ class TestHintFreeByteIdentity:
                 structure={"note": ConceptStructureBlueprint(description="a note", type=ConceptStructureBlueprintFieldType.TEXT)},
             )
         }
-        node = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT).derive_concept(name="plain", concept_ref="docs.Plain")
+        node = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=100000).derive_concept(
+            name="plain", concept_ref="docs.Plain"
+        )
         assert "hints" not in node.model_dump()
         assert all("hints" not in field for field in node.model_dump()["fields"])

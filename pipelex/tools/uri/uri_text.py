@@ -13,7 +13,8 @@ of its text, and an http(s) URL's body as the fetch streams it.
 The texts one run loads are bounded together too, by `[runtime.network] max_run_url_text_bytes`
 (`pipelex.tools.uri.url_text_budget`): a read inside a run's scope is capped by what the run has left as well, and a
 text that would pass it is refused as too large. Inside that scope each URL is read once for the run and its text shared
-by every value that names it, so it counts once.
+by every value that names it, so it counts once, and a value that parses the text into a tree of its own, as a `JSON`
+value does, counts the text's bytes again for its tree (`count_parsed_url_text`).
 
 Loading performs IO, so it runs only where IO is allowed: input intake, a content-generation leaf, a PipeFunc, a
 direct run. Workflow code never calls it.
@@ -119,6 +120,34 @@ async def load_texts_from_any_uris(
             for uri_reference in uri_references
         ]
         return await gather_bounded(load_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
+
+
+async def count_parsed_url_text(*, text: str, position: str, input_name: str | None) -> None:
+    """Count a value about to parse a URL's text into a tree of its own against the run's budget of URL text.
+
+    The run keeps one text per URL, which its read counted once, while each value parsing it, such as each `JSON` value
+    naming the URL, keeps a tree of its own: each counts the text's bytes again, before it parses. Outside a run's scope
+    nothing is counted, as a text read there is not.
+
+    Raises:
+        UriTextRunBudgetError: The value would take the run's URL text past `[runtime.network] max_run_url_text_bytes`.
+    """
+    tally = get_scoped_run_url_text_tally()
+    if tally is None:
+        return
+    # A compact ASCII string is its own UTF-8, so only a text holding other characters is encoded to be measured.
+    nb_bytes = len(text) if text.isascii() else len(text.encode("utf-8"))
+    budget = run_url_text_max_bytes()
+    limit = await tally.reserve(cap=nb_bytes, budget=budget)
+    is_within_budget = limit >= nb_bytes
+    loaded_before = tally.loaded
+    tally.settle(reserved=limit, loaded=nb_bytes if is_within_budget else 0)
+    if not is_within_budget:
+        msg = (
+            f"Could not read {position}: parsing its text would take what this run holds of texts read from URLs past the "
+            f"{budget} bytes a run reads in all, {loaded_before} bytes being held already."
+        )
+        raise UriTextRunBudgetError(msg, limit=budget, size=loaded_before + nb_bytes, input_name=input_name)
 
 
 async def _load_counted_text(

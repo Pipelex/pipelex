@@ -17,9 +17,11 @@ multiply when repeats nest, so each site's draws are planned from the longest te
 generator takes to draw it, the generator's repeat limit lowered until that text fits the site's `max_length` and
 `MAX_PATTERN_DRAW_LENGTH` and those steps `_PATTERN_DRAW_STEPS`, and fewer draws made of a pattern whose texts are long or
 take many steps (`_pattern_draw_plan`). A second set of draws, at the highest repeat limit whose draws fit
-`MAX_PATTERN_DRAW_LENGTH`, keeps within reach the texts a site's `min_length` asks for (`_pattern_draw_plans`). The
-candidates stop at the first one whose search against the pattern passes its time limit. The runtime searches a pattern
-with the `regex` engine, which reads constructs polyfactory's generator cannot draw from, such as atomic groups `(?>…)`,
+`MAX_PATTERN_DRAW_LENGTH`, keeps within reach the texts a site's `min_length` asks for (`_pattern_draw_plans`). A
+character class is drawn from by its character's place among its members, never by listing every character of its
+ranges, so a wide class costs a draw no more than a narrow one (`_ClassDrawingRegexFactory`). The candidates stop at
+the first one whose search against the pattern passes its time limit. The runtime searches a pattern with the `regex`
+engine, which reads constructs polyfactory's generator cannot draw from, such as atomic groups `(?>…)`,
 possessive repeats `a++` and conditionals `(?(1)…|…)`: the first two are drawn from in their plain form, `(?:…)` and
 `a+`, whose matches are checked like any draw, and a pattern the generator still cannot read gives no draw, so the mock
 falls back to the site's examples and plain candidates, never crashing the dry run.
@@ -31,10 +33,12 @@ draws an integer between them, so a bound past a float's precision, such as `900
 import importlib
 import random
 import re
-from collections.abc import Callable, Iterator, Mapping
-from typing import Any, cast
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from string import printable
+from typing import Any, NamedTuple, cast
 
 from polyfactory.value_generators.regex import RegexFactory
+from typing_extensions import override
 
 from pipelex.core.pipes.declared_item_count import spend_dry_run_mock_text_characters
 from pipelex.core.stuffs.number_content import NumberContent
@@ -87,6 +91,94 @@ _PLAIN_MOCK_LENGTH = 5
 # character. Only the two `regex` constructs the generator does not read are rewritten, so the rest is kept as written.
 _GENERATOR_TOKENS = re.compile(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|\(\?>|\{\d*,?\d*\}\+|[*+?]\+|.", re.DOTALL)
 _ATOMIC_GROUP_OPENING = "(?>"
+
+
+class _CharacterClass(NamedTuple):
+    """A character class as `_ClassDrawingRegexFactory` draws from it, read once per class.
+
+    Attributes:
+        members: The class's members in their written order, a range as a range of code points and the characters of
+            consecutive other items as one list.
+        nb_characters: How many characters the members hold together.
+        negated_choices: For a negated class, the printable characters none of its members is, else `None`.
+    """
+
+    members: tuple[Sequence[Any], ...]
+    nb_characters: int
+    negated_choices: list[str] | None
+
+
+class _ClassDrawingRegexFactory(RegexFactory):
+    r"""Polyfactory's pattern generator, drawing a character class's character by its place among the class's members
+    rather than from a list of them all.
+
+    The generator lists every character of each range of a class on every visit, so a class costs as many steps as the
+    characters its ranges span each time it is drawn from. Here a range stays a range of code points, and each class is
+    read once per draw and kept for the draw, so a visit costs one step for each range it is written with, and its character is
+    drawn with the same random call, over the same characters in the same order, as the generator's own draw.
+    """
+
+    def __init__(self, *, generator_random: random.Random, limit: int) -> None:
+        super().__init__(random=generator_random, limit=limit)
+        # Keyed by the identity of the parsed class, which the entry holds so the identity is never reused; each draw
+        # parses the pattern anew, so the classes are dropped when it ends.
+        self._read_classes: dict[int, tuple[Any, _CharacterClass]] = {}
+
+    @override
+    def __call__(self, string_or_regex: str | re.Pattern[str]) -> str:
+        try:
+            return super().__call__(string_or_regex)  # pyright: ignore[reportUnknownMemberType]
+        finally:
+            self._read_classes.clear()
+
+    @override
+    def _handle_in(self, value: tuple[Any, ...]) -> Any:
+        kept = self._read_classes.get(id(value))
+        if kept is None:
+            kept = (value, self._read_class(value=value))
+            self._read_classes[id(value)] = kept
+        character_class = kept[1]
+        if character_class.negated_choices is not None:
+            # As the generator does: a printable character none of the class's members is.
+            return self._random.choice(character_class.negated_choices)
+        if not character_class.nb_characters:
+            # As the generator's own draw from a class with no member: `_pattern_draw` reads it as no draw.
+            msg = "Cannot choose from an empty sequence"
+            raise IndexError(msg)
+        place = self._random.randrange(character_class.nb_characters)
+        for member in character_class.members:
+            if place < len(member):
+                drawn = member[place]
+                return chr(drawn) if isinstance(member, range) else drawn
+            place -= len(member)
+        msg = "A drawn place lies past the class's members"
+        raise IndexError(msg)
+
+    def _read_class(self, *, value: tuple[Any, ...]) -> _CharacterClass:
+        members: list[Sequence[Any]] = []
+        characters: list[str] = []
+        is_negated = False
+        for index_item, item in enumerate(value):
+            opcode, argument = item
+            opcode_name = str(opcode).lower()
+            if opcode_name == "range":
+                if characters:
+                    members.append(characters)
+                    characters = []
+                members.append(range(argument[0], argument[1] + 1))
+            elif index_item == 0 and opcode_name == "negate":
+                is_negated = True
+            else:
+                characters.extend(self._handle_state(item))  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
+        if characters:
+            members.append(characters)
+        negated_choices: list[str] | None = None
+        if is_negated:
+            # A list, as the generator's, so the difference keeps the order the generator's own draw reads.
+            excluded = [character for member in members if not isinstance(member, range) for character in member]
+            excluded.extend(character for character in printable for member in members if isinstance(member, range) and ord(character) in member)
+            negated_choices = list(set(printable).difference(excluded))
+        return _CharacterClass(members=tuple(members), nb_characters=sum(len(member) for member in members), negated_choices=negated_choices)
 
 
 def _honours(*, value: Any, facts: Mapping[str, Any]) -> bool:
@@ -320,7 +412,7 @@ def _text_candidates(*, facts: Mapping[str, Any]) -> Iterator[str]:
     if isinstance(pattern, str):
         for repeat_limit, nb_draws in _pattern_draw_plans(pattern=pattern, longest=longest):
             # A generator per site: it keeps a draw's groups while it draws, so one shared between threads would mix them.
-            generator = RegexFactory(random=_RANDOM, limit=repeat_limit)
+            generator = _ClassDrawingRegexFactory(generator_random=_RANDOM, limit=repeat_limit)
             for _ in range(nb_draws):
                 drawn = _pattern_draw(pattern=pattern, generator=generator)
                 if drawn is None:

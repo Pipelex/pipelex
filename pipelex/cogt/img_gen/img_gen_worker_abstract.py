@@ -12,6 +12,7 @@ from pipelex.cogt.inference.inference_worker_abstract import InferenceWorkerAbst
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.system.job_metadata import UnitJobId
+from pipelex.tools.uri.prompt_media_budget import scoped_prompt_media_budget
 
 
 class ImgGenWorkerAbstract(InferenceWorkerAbstract):
@@ -96,7 +97,9 @@ class ImgGenWorkerAbstract(InferenceWorkerAbstract):
             # Execute job, under the call's generation span, which the summary event names as it ends
             with self._inference_span_scope(img_gen_job=img_gen_job, call_summary=call_summary):
                 try:
-                    result = await self._gen_image(img_gen_job=img_gen_job)
+                    # The input images the call loads share one budget
+                    with scoped_prompt_media_budget():
+                        result = await self._gen_image(img_gen_job=img_gen_job)
                 except CogtError as exc:
                     exc.fill_model_and_provider(model_handle=self.inference_model.name, backend_name=self.inference_model.backend_name)
                     raise
@@ -139,6 +142,8 @@ class ImgGenWorkerAbstract(InferenceWorkerAbstract):
             # Execute job, under the call's generation span, which the summary event names as it ends
             with self._inference_span_scope(img_gen_job=img_gen_job, call_summary=call_summary):
                 try:
+                    # No budget scope here: a backend that sends one request per image reloads the input images
+                    # for each, so each request's loads open their own budget
                     result = await self._gen_image_list(img_gen_job=img_gen_job, nb_images=nb_images)
                 except CogtError as exc:
                     exc.fill_model_and_provider(model_handle=self.inference_model.name, backend_name=self.inference_model.backend_name)

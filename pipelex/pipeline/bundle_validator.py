@@ -68,6 +68,7 @@ from pipelex.pipeline.exceptions import withhold_names_in_text
 from pipelex.pipeline.execution_seams import acquire_library_async, prepare_pipe_job
 from pipelex.pipeline.pipeline_factory import PipelineFactory
 from pipelex.pipeline.validate_bundle_translation import HOST_LIBRARY_FILE_PLACEHOLDER
+from pipelex.pipeline.validation_deadline import within_validation_deadline
 from pipelex.runtime_hub import get_telemetry_manager, scoped_content_generator
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.system.configuration.configs import PipelineExecutionConfig
@@ -469,17 +470,20 @@ class BundleValidator:
         # (where get_content_generator() is ContentGeneratorInWorkflow) — same rationale as the
         # router scope above. The DRY mock lives at the cogt leaf (Part B), so the inline
         # generator's leaves mock without dispatching and without touching storage.
+        # The sweep runs under the deadline of the in-process validation in scope, when one is: past it, the validation
+        # is refused rather than any pipe classified (`pipelex.pipeline.validation_deadline`).
         with scoped_pipe_router(self._pipe_router), scoped_content_generator(ContentGenerator.make_inline()):
-            for pipe in sweepable_pipes:
-                results[pipe.pipe_ref] = await self._classify_pipe(
-                    pipe=pipe,
-                    library_id=library_id,
-                    execution_config=execution_config,
-                    dry_run_pipeline_id=dry_run_pipeline_id,
-                    caller_identity=caller_identity,
-                    source_pipe_refs=source_pipe_refs,
-                    collect_dry_run_warnings=collect_dry_run_warnings,
-                )
+            async with within_validation_deadline():
+                for pipe in sweepable_pipes:
+                    results[pipe.pipe_ref] = await self._classify_pipe(
+                        pipe=pipe,
+                        library_id=library_id,
+                        execution_config=execution_config,
+                        dry_run_pipeline_id=dry_run_pipeline_id,
+                        caller_identity=caller_identity,
+                        source_pipe_refs=source_pipe_refs,
+                        collect_dry_run_warnings=collect_dry_run_warnings,
+                    )
 
         # 4. Aggregate + report.
         return self._aggregate(results=results, start_time=start_time)

@@ -136,9 +136,10 @@ class RunnerRequestError(PipelexError):
     that this runner does not hold, ``request.not_found`` and ``request.method_not_allowed`` for a request no route
     serves, and ``runtime.unavailable`` for a request refused because the capacity it needs is taken: naming the rate
     limiter as its ``dependency`` for a request a rate limit in front of a route refused, which only the web framework's
-    own refusal answers (``pipelex_api.exception_handlers.framework_refusal``), and naming ``mthds_tool_threads`` for a
+    own refusal answers (``pipelex_api.exception_handlers.framework_refusal``), naming ``mthds_tool_threads`` for a
     lint or format call that finds every tool thread busy and too many calls already waiting
-    (``pipelex_api.routes.pipelex.tools.MthdsToolCalls``). A dependency keyed by another address than its manifest
+    (``pipelex_api.routes.pipelex.tools.MthdsToolCalls``), and naming ``method_fetches`` for a ``method_ref`` fetch past
+    its caller's share or its deadline (``pipelex_api.method_source.MethodFetches``). A dependency keyed by another address than its manifest
     declares is ``pipelex.request.dependency_key_mismatch``, which names the address to key it by.
     """
 
@@ -156,16 +157,19 @@ class RunnerRequestError(PipelexError):
         ),
     )
 
-    def __init__(self, message: str, *, field: str | None = None) -> None:
+    def __init__(self, message: str, *, field: str | None = None, answered_status: int | None = None) -> None:
         """Build the refusal of a request.
 
         Args:
             message: What is wrong with the request, for the operator's diagnostics.
             field: The refused field, as the request spells it, or a dotted path into the body; `None` when the refusal is
                 of the request as a whole.
+            answered_status: The status to answer with in place of the code's, as a 429 for a ``runtime.unavailable``
+                refusal of a caller past its own share; `None` for the code's own.
         """
         super().__init__(message)
         self.field = field
+        self.answered_status = answered_status
 
     @override
     def problem_params(self) -> dict[str, Any]:
