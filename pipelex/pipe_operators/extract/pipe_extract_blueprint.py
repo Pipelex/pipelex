@@ -1,5 +1,6 @@
-from typing import Literal
+from typing import Annotated, Literal
 
+from pydantic import Field
 from typing_extensions import override
 
 from pipelex.cogt.extract.extract_setting import ExtractModelChoice
@@ -17,7 +18,8 @@ class PipeExtractBlueprint(PipeBlueprint):
     max_page_images: int | None = None
     page_image_captions: bool | None = None
     page_views: bool | None = None
-    page_views_dpi: int | None = None
+    # A page view is drawn at this resolution, so it is at least 1; the runtime's pixel limits bound a large one.
+    page_views_dpi: Annotated[int, Field(ge=1)] | None = None
     render_js: bool | None = None
     include_raw_html: bool | None = None
 

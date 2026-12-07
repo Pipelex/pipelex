@@ -367,6 +367,7 @@ PromptDocumentFactoryError | runtime.unexpected
 PromptDocumentFormatError | input.file_type_unsupported
 PromptImageFactoryError | runtime.unexpected
 PromptImageFormatError | input.file_type_unsupported
+PromptMediaBudgetError | input.too_large
 QualifiedRefError | method.schema_violation
 ReadinessCheckError | runtime.misconfigured
 RecordingFormatUnsupportedError | input.file_type_unsupported

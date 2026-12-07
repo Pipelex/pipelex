@@ -18,7 +18,7 @@ from pipelex.core.stuffs.stored_value_walker import find_unloaded_stored_values
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.storage.storage_provider_abstract import StoredData
-from pipelex.tools.uri.exceptions import UriReadRefusalReason, UriReadRefusedError, UriTextNotUtf8Error, UriTextTooLargeError
+from pipelex.tools.uri.exceptions import UriReadRefusalReason, UriReadRefusedError, UriTextNotUtf8Error, UriTextRunBudgetError, UriTextTooLargeError
 from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
 from tests.unit.pipelex.core.stuffs.stored_value.cases import (
     FOREIGN_URL,
@@ -250,3 +250,26 @@ class TestStoredValueLoading:
 
         assert roots["readable"].require_text() == STORED_TEXT
         assert not roots["unreadable"].is_loaded
+
+    @pytest.mark.parametrize(("nb_texts_in_budget", "is_loaded"), [(3, True), (2, False)])
+    async def test_each_json_value_parsing_one_url_counts_its_text_against_the_run_total(
+        self, mocker: MockerFixture, nb_texts_in_budget: int, is_loaded: bool
+    ):
+        """Two JSON values naming one URL read its text once and each parse it: the run holds the text and two trees."""
+        storage = _storage_holding_every_value()
+        text_bytes = len(storage.root[JSON_KEY])
+        mocker.patch("pipelex.tools.uri.uri_text.run_url_text_max_bytes", return_value=nb_texts_in_budget * text_bytes)
+        roots: dict[str, Any] = {
+            "first": JSONContent.model_validate(StoredValueCases.JSON_REFERENCE),
+            "second": JSONContent.model_validate(StoredValueCases.JSON_REFERENCE),
+        }
+        stored_values = find_unloaded_stored_values(roots=roots)
+
+        if is_loaded:
+            await load_stored_values(stored_values=stored_values, read_scope=READ_SCOPE, storage_provider=storage)
+            assert roots["first"].require_json_obj() == roots["second"].require_json_obj() == STORED_JSON_OBJ
+        else:
+            with pytest.raises(UriTextRunBudgetError) as exc_info:
+                await load_stored_values(stored_values=stored_values, read_scope=READ_SCOPE, storage_provider=storage)
+            assert exc_info.value.problem_params()["limit"] == 2 * text_bytes
+            assert exc_info.value.problem_params()["size"] == 3 * text_bytes

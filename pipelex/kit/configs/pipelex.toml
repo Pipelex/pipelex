@@ -98,6 +98,9 @@ max_fetch_bytes = 100_000_000
 # The most bytes of text one run loads from the URLs its Text, Markdown, Html and JSON values carry, all
 # together: a run whose texts pass it is refused as too large. Raise it if your methods read many large texts.
 max_run_url_text_bytes = 500_000_000
+# The most bytes of the images and documents one inference call loads to send its model inline, all together:
+# a call whose files pass it is refused as too large. Raise it if your prompts carry many large files.
+max_prompt_media_bytes = 500_000_000
 # Host names are resolved on a thread pool of their own, this many threads, each resolution given at most
 # this many seconds, a wait for a free thread included.
 name_resolution_threads = 32

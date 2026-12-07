@@ -3,9 +3,11 @@ from pytest_mock import MockerFixture
 from pipelex.config import (
     NAME_RESOLUTION_THREADS_FALLBACK,
     NAME_RESOLUTION_TIMEOUT_SECONDS_FALLBACK,
+    PROMPT_MEDIA_BYTES_FALLBACK,
     RUN_URL_TEXT_BYTES_FALLBACK,
     name_resolution_threads,
     name_resolution_timeout_seconds,
+    prompt_media_max_bytes,
     run_url_text_max_bytes,
 )
 from pipelex.runtime_hub import RuntimeHub
@@ -19,6 +21,7 @@ class TestNetworkFallbacks:
         shipped_network = load_toml_from_path(ConfigLoader().pipelex_root_dir / "pipelex.toml")["runtime"]["network"]
 
         assert shipped_network["max_run_url_text_bytes"] == RUN_URL_TEXT_BYTES_FALLBACK
+        assert shipped_network["max_prompt_media_bytes"] == PROMPT_MEDIA_BYTES_FALLBACK
         assert shipped_network["name_resolution_threads"] == NAME_RESOLUTION_THREADS_FALLBACK
         assert shipped_network["name_resolution_timeout_seconds"] == NAME_RESOLUTION_TIMEOUT_SECONDS_FALLBACK
 
@@ -26,5 +29,6 @@ class TestNetworkFallbacks:
         mocker.patch.object(RuntimeHub, "_instance", None)
 
         assert run_url_text_max_bytes() == RUN_URL_TEXT_BYTES_FALLBACK
+        assert prompt_media_max_bytes() == PROMPT_MEDIA_BYTES_FALLBACK
         assert name_resolution_threads() == NAME_RESOLUTION_THREADS_FALLBACK
         assert name_resolution_timeout_seconds() == NAME_RESOLUTION_TIMEOUT_SECONDS_FALLBACK
