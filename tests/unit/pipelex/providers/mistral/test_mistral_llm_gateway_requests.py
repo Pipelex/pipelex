@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from typing import TYPE_CHECKING, Any
 
@@ -15,7 +16,10 @@ from mistralai.client import Mistral
 from mistralai.client.types import UNSET
 from typing_extensions import override
 
+from pipelex.cogt.document.prompt_document import PromptDocumentBase64, PromptDocumentUri
+from pipelex.cogt.image.prompt_image import PromptImageDetail, PromptImageUri
 from pipelex.cogt.inference.inference_constants import InferenceOutputType
+from pipelex.cogt.llm.llm_prompt import LLMPrompt
 from pipelex.plugins.backend_extras_factory import BackendExtrasFactory
 from pipelex.providers.mistral.mistral_exceptions import MistralWorkerConfigurationError
 from pipelex.providers.mistral.mistral_factory import MistralFactory
@@ -30,6 +34,10 @@ if TYPE_CHECKING:
 
 _GATEWAY_ENDPOINT = "https://gateway.example.com/mistral"
 _METADATA_HEADER = "x-test-metadata"
+_PDF_BYTES = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+_PDF_BASE64 = base64.b64encode(_PDF_BYTES).decode()
+_DOCUMENT_HTTP_URL = "https://example.com/contract.pdf"
+_IMAGE_HTTP_URL = "https://example.com/chart.png"
 
 _TEXT_ANSWER: dict[str, Any] = {
     "id": "cmpl_text",
@@ -163,3 +171,38 @@ class TestMistralLLMGatewayRequests:
             await worker._gen_text(llm_job=make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
         assert transport.requests == []
+
+    @pytest.mark.parametrize("is_structured", [True, False])
+    async def test_prompt_documents_and_images_reach_the_wire(self, mocker: MockerFixture, is_structured: bool) -> None:
+        """Every prompt document reaches Mistral as a `document_url` part beside the image, on the structured path as on the text path."""
+        transport = _RecordingTransport(_TOOL_ANSWER if is_structured else _TEXT_ANSWER)
+        worker = _llm_worker(mocker, transport=transport, extras_factory=_RecordingExtrasFactory())
+        llm_job = make_llm_job(mocker)
+        llm_job.job_params.image_detail = PromptImageDetail.HIGH
+        llm_job.llm_prompt = LLMPrompt(
+            system_text="You read contracts.",
+            user_text="Summarise the documents.",
+            user_images=[PromptImageUri(uri=_IMAGE_HTTP_URL)],
+            user_documents=[PromptDocumentBase64(base64_data=_PDF_BASE64, mime_type="application/pdf"), PromptDocumentUri(uri=_DOCUMENT_HTTP_URL)],
+        )
+
+        if is_structured:
+            await worker._gen_object(llm_job=llm_job, schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        else:
+            await worker._gen_text(llm_job=llm_job)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        (request,) = transport.requests
+        assert str(request.url) == f"{_GATEWAY_ENDPOINT}/v1/chat/completions"
+        messages = json.loads(request.content)["messages"]
+        assert messages[0] == {"role": "system", "content": "You read contracts."}
+        assert messages[1]["role"] == "user"
+        parts = messages[1]["content"]
+        assert parts[0] == {"type": "text", "text": "Summarise the documents."}
+        assert parts[1]["type"] == "image_url"
+        image_url = parts[1]["image_url"]
+        # The text path sends the bare URL, the structured path the URL with its detail: Mistral reads both
+        assert (image_url["url"] if isinstance(image_url, dict) else image_url) == _IMAGE_HTTP_URL
+        assert parts[2:] == [
+            {"type": "document_url", "document_url": f"data:application/pdf;base64,{_PDF_BASE64}"},
+            {"type": "document_url", "document_url": _DOCUMENT_HTTP_URL},
+        ]
