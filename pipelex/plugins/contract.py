@@ -172,7 +172,13 @@ if TYPE_CHECKING:
 # refuse as ``runtime.misconfigured``, so a content generator written against v14 would pass discovery and fail its
 # first audio step with a deployment fault; the bump turns that into a discovery-time mismatch naming the plugin, so an
 # orchestrator dispatches both leaves before it serves such a step.
-PLUGIN_API_VERSION: int = 15
+#
+# v16 added the content generator's ``check_input_contracts`` leaf, which the entry pipe's input gate now calls for every
+# run whose entry pipe declares contract facts or options: it reads the stored texts the check needs, as
+# ``load_stored_texts`` does, checks every value against its slot under the run's pattern-search budget, measured in wall
+# time, and answers the texts with the verdict. A content generator written against v15 does not serve it, so the bump
+# turns its first constrained run into a discovery-time mismatch naming the plugin.
+PLUGIN_API_VERSION: int = 16
 
 
 @runtime_checkable

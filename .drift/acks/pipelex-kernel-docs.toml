@@ -1,8 +1,8 @@
 contract = "pipelex-kernel-docs"
-digest = "sha256:3c9aec22e7a7d8dca7ddc50c0fed9128deb45a33afb1e37b526cda5e9ea0a8c2"
+digest = "sha256:80d49f59cbe61157268e7e14950daa0fc169c65d1ce3fa48a6966708ad154a80"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-07T08:48:25Z"
-rationale = "real-catch: load_stored_values_through_leaf now counts each JSON value's parsed text against the run's URL text total; pipelex-kernel.md says so beside the function"
+reviewed_at = "2026-12-07T09:45:35Z"
+rationale = "real-catch: after merging dev, the shared _keep_loaded_texts counts each JSON value's parsed text against the run's URL text total for both load_stored_values_through_leaf and check_input_contracts_through_leaf; pipelex-kernel.md says so beside both"
 
 [trigger_files]
 "pipelex/kernel/__init__.py" = "blob:c4f1b0fe2ccc17db9110733f71b612f4ac1ba4ce"
@@ -31,7 +31,7 @@ rationale = "real-catch: load_stored_values_through_leaf now counts each JSON va
 "pipelex/kernel/search_results.py" = "blob:101b70dc96cc5ee1721c9f6b1cb725a5ca78ff70"
 "pipelex/kernel/speech_gen_ops.py" = "blob:52b0399a7212e98d2d412f70abd36f39bc36a4d5"
 "pipelex/kernel/speech_gen_results.py" = "blob:541c702e4c0f77a5a4e48d533463431542781205"
-"pipelex/kernel/stored_value_ops.py" = "blob:60e54fd1f4779ea15fd833221e452f35cfc7d06d"
+"pipelex/kernel/stored_value_ops.py" = "blob:d1e99c48bb750a3e0e25ed55a9780ce3f4c54dd1"
 "pipelex/kernel/templating_style_ops.py" = "blob:395473806d600dfc4f124c07f2afebb951fc086b"
 "pipelex/kernel/transcription_ops.py" = "blob:27368197ef586a2fe03a5d48f30ef748af0c0956"
 "pipelex/kernel/transcription_results.py" = "blob:ce31ede20c259357331173f381e9435822c5ab96"

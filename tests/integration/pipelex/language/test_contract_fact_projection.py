@@ -12,11 +12,14 @@ from mthds.protocol.input_form import Aggregate, ChoiceOption, DocumentField, En
 from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.base_exceptions import PipelexError
+from pipelex.cogt.content_generation.content_generator import ContentGenerator
 from pipelex.core.concepts.choice_options import DubiousOptionReason
 from pipelex.core.memory.exceptions import InputShapingError
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.pipes import pattern_search_budgets
+from pipelex.core.pipes.inputs import input_contract_check
 from pipelex.core.pipes.inputs.exceptions import PipeRunInputsError
+from pipelex.core.pipes.inputs.input_contract_check import InputContractBreak, InputContractVerdict
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
@@ -29,7 +32,7 @@ from pipelex.interpreter_hub import (
     set_current_library,
 )
 from pipelex.language import contract_facts
-from pipelex.pipe_machinery import pipe_abstract
+from pipelex.pipe_machinery import pipe_abstract, pipe_reading_stored_inputs
 from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.pipeline.choice_option_warnings import build_choice_option_warnings
 from pipelex.pipeline.input_form import build_input_form, qualify_current_library_crate
@@ -304,8 +307,8 @@ class TestContractFactProjection:
         refusal: str | None,
     ) -> None:
         """A text the caller gave by URL is loaded through the leaf and checked as its real value, never skipped."""
-        content_generator = mocker.MagicMock()
-        content_generator.load_stored_texts = mocker.AsyncMock(return_value=[stored_text])
+        content_generator = ContentGenerator.make_inline()
+        load_stored_texts = mocker.patch.object(content_generator, "load_stored_texts", new=mocker.AsyncMock(return_value=[stored_text]))
         mocker.patch("pipelex.kernel.stored_value_ops.get_content_generator", return_value=content_generator)
         outer_library_id = load_empty_library()
         try:
@@ -318,6 +321,9 @@ class TestContractFactProjection:
             run_params = PipeRunParamsFactory.make_run_params()
             if refusal is None:
                 await pipe.ensure_inputs_honour_their_contracts(working_memory=working_memory, pipe_run_params=run_params, job_metadata=job_metadata)
+                # The text checked is kept on its content, so the run reads the value that was checked.
+                assert reference.is_loaded
+                assert reference.require_value() == stored_text
             else:
                 with pytest.raises(PipeRunInputsError, match=refusal) as exc_info:
                     await pipe.ensure_inputs_honour_their_contracts(
@@ -326,8 +332,8 @@ class TestContractFactProjection:
                 assert exc_info.value.resolve_error_code() == CoreCode.INPUT_INVALID
         finally:
             _teardown_validation_library(outer_library_id)
-        content_generator.load_stored_texts.assert_awaited_once()
-        uri_references = content_generator.load_stored_texts.call_args.kwargs["uri_references"]
+        load_stored_texts.assert_awaited_once()
+        uri_references = load_stored_texts.call_args.kwargs["uri_references"]
         assert [uri_reference.uri for uri_reference in uri_references] == [_STORED_URL]
 
     @pytest.mark.parametrize(
@@ -341,7 +347,9 @@ class TestContractFactProjection:
         self, mocker: MockerFixture, load_empty_library: Callable[[], str], job_metadata: JobMetadata, stored_text: str, refusal: str | None
     ) -> None:
         """A text past the inline threshold is stored before the gate, and the gate still checks the text it holds."""
-        load_spy = mocker.patch("pipelex.kernel.stored_value_ops.get_content_generator")
+        content_generator = ContentGenerator.make_inline()
+        load_spy = mocker.patch.object(content_generator, "load_stored_texts", new=mocker.AsyncMock(return_value=[]))
+        mocker.patch("pipelex.kernel.stored_value_ops.get_content_generator", return_value=content_generator)
         outer_library_id = load_empty_library()
         try:
             result = await validate_bundle(mthds_contents=[_FACTS_MTHDS])
@@ -367,8 +375,14 @@ class TestContractFactProjection:
     async def test_the_input_gate_refuses_a_stored_text_it_cannot_read(
         self, mocker: MockerFixture, load_empty_library: Callable[[], str], job_metadata: JobMetadata
     ) -> None:
-        """A stored value the gate cannot read is refused, never let through unchecked."""
-        mocker.patch("pipelex.pipe_machinery.pipe_reading_stored_inputs.load_stored_values_through_leaf", return_value=0)
+        """A stored value the gate cannot read is refused, never let through unchecked: a pipe class that cannot reach the
+        leaf checks in process with the base's body, which reads nothing.
+        """
+        mocker.patch.object(
+            pipe_reading_stored_inputs.PipeReadingStoredInputs,
+            "_check_input_contracts_through_leaf",
+            new=vars(pipe_abstract.PipeAbstract)["_check_input_contracts_through_leaf"],
+        )
         outer_library_id = load_empty_library()
         try:
             result = await validate_bundle(mthds_contents=[_FACTS_MTHDS])
@@ -383,6 +397,41 @@ class TestContractFactProjection:
             assert exc_info.value.resolve_error_code() == CoreCode.INPUT_INVALID
         finally:
             _teardown_validation_library(outer_library_id)
+
+    async def test_the_input_gate_raises_the_refusal_the_leaf_records(
+        self, mocker: MockerFixture, load_empty_library: Callable[[], str], job_metadata: JobMetadata
+    ) -> None:
+        """The gate searches nothing itself: a generator whose leaf runs elsewhere, a workflow engine's activity, answers
+        the verdict, and the gate keeps the texts it read and raises the refusal it names, as recorded.
+        """
+        content_generator = mocker.MagicMock()
+        content_generator.check_input_contracts = mocker.AsyncMock(
+            return_value=InputContractVerdict(
+                texts=["shouty"], contract_break=InputContractBreak(input_name="tone", message="'shouty' is not one of the options", field="text")
+            )
+        )
+        mocker.patch("pipelex.kernel.stored_value_ops.get_content_generator", return_value=content_generator)
+        searched = mocker.patch.object(input_contract_check, "contract_break")
+        outer_library_id = load_empty_library()
+        try:
+            result = await validate_bundle(mthds_contents=[_FACTS_MTHDS])
+            pipe = next(pipe for pipe in result.pipes if pipe.code == "take_order")
+            reference = TextContent.model_validate({"url": _STORED_URL, "size": 6, "mime_type": "text/plain", "preview": ""})
+            stuff = StuffFactory.make_stuff(concept=pipe.inputs.root["tone"].concept, content=reference, name="tone")
+            working_memory = WorkingMemoryFactory.make_from_multiple_stuffs(stuff_list=[stuff], main_name="tone")
+            with pytest.raises(PipeRunInputsError, match="not one of the options") as exc_info:
+                await pipe.ensure_inputs_honour_their_contracts(
+                    working_memory=working_memory, pipe_run_params=PipeRunParamsFactory.make_run_params(), job_metadata=job_metadata
+                )
+            assert exc_info.value.resolve_error_code() == CoreCode.INPUT_INVALID
+            assert exc_info.value.to_problem(view=ProblemView.CALLER).model_dump(mode="json")["params"] == {"input": "tone", "field": "text"}
+            assert reference.require_value() == "shouty"
+        finally:
+            _teardown_validation_library(outer_library_id)
+        searched.assert_not_called()
+        check = content_generator.check_input_contracts.call_args.kwargs["input_contract_check"]
+        assert [uri_reference.uri for uri_reference in check.uri_references] == [_STORED_URL]
+        assert list(check.slots) == ["tone"]
 
     async def test_the_values_of_one_input_share_one_pattern_search_budget(
         self, mocker: MockerFixture, load_empty_library: Callable[[], str], job_metadata: JobMetadata
@@ -425,13 +474,13 @@ class TestContractFactProjection:
         clock_ticks = itertools.count()
         mocker.patch.object(contract_facts, "monotonic", side_effect=lambda: next(clock_ticks) * 0.01)
         checking_threads: set[str] = set()
-        real_contract_break = pipe_abstract.contract_break
+        real_contract_break = input_contract_check.contract_break
 
         def recording_contract_break(**kwargs: Any) -> str | None:
             checking_threads.add(threading.current_thread().name)
             return real_contract_break(**kwargs)
 
-        mocker.patch.object(pipe_abstract, "contract_break", side_effect=recording_contract_break)
+        mocker.patch.object(input_contract_check, "contract_break", side_effect=recording_contract_break)
         outer_library_id = load_empty_library()
         try:
             result = await validate_bundle(mthds_contents=[_SLOTS_BACKTRACKING_MTHDS])

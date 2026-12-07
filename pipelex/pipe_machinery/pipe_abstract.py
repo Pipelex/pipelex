@@ -2,7 +2,7 @@ import asyncio
 import traceback
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, NamedTuple, Self, cast, final
+from typing import TYPE_CHECKING, Any, NamedTuple, Self, final
 
 import shortuuid
 from mthds.protocol.problem.registry import CoreCode
@@ -13,7 +13,6 @@ from typing_extensions import override
 
 from pipelex import log
 from pipelex.core.concepts.concept import Concept
-from pipelex.core.concepts.contract_fact_projection import carried_field_name, contract_break
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.working_memory import MAIN_STUFF_NAME, WorkingMemory
@@ -21,20 +20,19 @@ from pipelex.core.method_trees.tree_file_reads import TreeFileRead
 from pipelex.core.pipes.declared_item_count_scope import scoped_dry_run_mock_budget, scoped_max_declared_item_count
 from pipelex.core.pipes.exceptions import PipeValidationError
 from pipelex.core.pipes.inputs.exceptions import OptionalValueAbsentError, PipeRunInputsError
+from pipelex.core.pipes.inputs.input_contract_check import InputContractBreak, check_input_contracts_with_texts, make_input_contract_check
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs, NamedStuffSpec
 from pipelex.core.pipes.pipe_output import PipeOutput
-from pipelex.core.pipes.run_input_threads import run_input_work
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.pipes.variable_multiplicity import PresenceMarker
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.repeated_values import ensure_repeats_within_limits
-from pipelex.core.stuffs.stored_value_content import StoredValueContent
 from pipelex.core.stuffs.stuff import Stuff
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.graph.graph_tracer_manager import GraphTracerManager, IOSpec, NodeKind
 from pipelex.graph.node_problem import make_node_problem
 from pipelex.graph.stuff_io_spec import make_stuff_io_spec
-from pipelex.language.contract_facts import PATTERN_INPUT_SEARCH_BUDGET_SECONDS, PatternSearchBudget, charging_pattern_searches_to
+from pipelex.language.contract_facts import PATTERN_INPUT_SEARCH_BUDGET_SECONDS, PatternSearchBudget
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.pipe_machinery.memory_writes import MemoryWrite
 from pipelex.pipe_machinery.pipe_blueprint import PipeCategory, PipeType, valid_pipe_type_tags
@@ -692,9 +690,8 @@ class PipeAbstract(ABC, BaseModel):
                         ).with_error_code(CoreCode.INPUT_REFERENCE_NOT_FOUND) from exc
 
         # The input gate's contract check: the caller's value of a slot declaring contract facts or options must satisfy
-        # them. Only at the run's entry pipe, whose inputs are the caller's, and never on a dry run's mock values. A run
-        # whose dispatcher already checked them (`check_entry_inputs_ahead`) does not check them again.
-        if not pipe_run_params.run_mode.is_dry and len(pipe_run_params.pipe_stack) <= 1 and not pipe_run_params.are_entry_inputs_checked:
+        # them. Only at the run's entry pipe, whose inputs are the caller's, and never on a dry run's mock values.
+        if not pipe_run_params.run_mode.is_dry and len(pipe_run_params.pipe_stack) <= 1:
             await self.ensure_inputs_honour_their_contracts(working_memory=working_memory, pipe_run_params=pipe_run_params, job_metadata=job_metadata)
 
         # Specific pipe validation function
@@ -703,119 +700,72 @@ class PipeAbstract(ABC, BaseModel):
         )
         return presence_scan
 
-    async def check_entry_inputs_ahead(self, *, working_memory: WorkingMemory, pipe_run_params: PipeRunParams, job_metadata: JobMetadata) -> bool:
-        """Check this entry pipe's input contracts before its run starts, and say whether they were checked.
-
-        For a dispatcher that runs the entry pipe in another process, such as a workflow engine's, where the check's
-        pattern-search budget, measured in wall time, should not be spent. It runs the gate's own contract check, so it
-        refuses an input with the error the run's gate raises. It returns False, having checked nothing, when the run
-        would not reach the gate: a dry run, a pipe that is not the run's entry (its params' pipe stack is not empty
-        yet), a signature pipe on a live run, an input missing or recorded absent, so the run refuses or lifts the pipe
-        as before. The check of the inputs' local resources stays with the run, on the host that reads them. Once it
-        returns True, the caller marks the run's params (`PipeJob.check_entry_inputs_ahead`).
-
-        Returns:
-            Whether the input contracts were checked, and passed.
-        """
-        if pipe_run_params.run_mode.is_dry or pipe_run_params.pipe_stack or self.is_signature:
-            return False
-        presence_scan = self._scan_input_presence(working_memory=working_memory)
-        if presence_scan.missing_names or presence_scan.forced_absent or presence_scan.liftable:
-            return False
-        await self.ensure_inputs_honour_their_contracts(working_memory=working_memory, pipe_run_params=pipe_run_params, job_metadata=job_metadata)
-        return True
-
-    def _constrained_input_contents(self, *, working_memory: WorkingMemory) -> dict[str, Any]:
-        """The contents the working memory holds for the slots declaring contract facts or options, by slot name."""
-        contents: dict[str, Any] = {}
-        for variable_name, stuff_spec in self.inputs.root.items():
-            if not stuff_spec.contract_facts and stuff_spec.choice_values is None:
-                continue
-            stuff = working_memory.get_optional_stuff(variable_name)
-            if stuff is not None:
-                contents[variable_name] = stuff.content
-        return contents
-
     async def ensure_inputs_honour_their_contracts(
         self, *, working_memory: WorkingMemory, pipe_run_params: PipeRunParams, job_metadata: JobMetadata
     ) -> None:
         """Refuse a caller's input that breaks its slot's contract facts or options, as `input.invalid`.
 
         The check reads the real value: a text past the inline threshold, which the input normalizer stored, or one the
-        caller gave by URL, travels as a reference, so the stored values of the slots declaring facts are loaded first,
-        through the content generator's leaf, which authorizes each read against the run's read scope. A value that
-        still cannot be read is refused rather than let through unchecked.
+        caller gave by URL, travels as a reference, so the content generator's ``check_input_contracts`` leaf reads the
+        stored values of the slots declaring facts, authorizing each read against the run's read scope, then checks every
+        value under the run's pattern-search budget, measured in wall time. A runtime running this gate as replayable
+        workflow code runs the leaf where wall time is allowed, and records its verdict. The texts the leaf read are kept
+        on the contents, so code in this process reads them without reading them again; a leaf handed a content in
+        another process still gets its reference. A value that still cannot be read is refused rather than let through
+        unchecked.
         """
         constrained_specs = {
             variable_name: stuff_spec
             for variable_name, stuff_spec in self.inputs.root.items()
             if stuff_spec.contract_facts or stuff_spec.choice_values is not None
         }
-        roots = self._constrained_input_contents(working_memory=working_memory)
+        roots: dict[str, Any] = {}
+        for variable_name in constrained_specs:
+            stuff = working_memory.get_optional_stuff(variable_name)
+            if stuff is not None:
+                roots[variable_name] = stuff.content
         if not roots:
             return
-        await self._load_stored_input_values(roots=roots, job_metadata=job_metadata, pipe_run_params=pipe_run_params)
-        # Off the event loop, with the pattern searches of every slot charged to one budget for the run's inputs, so
-        # neither more values nor more slots let the check take longer than it.
-        with charging_pattern_searches_to(budget=self._run_input_pattern_search_budget()):
-            await run_input_work(self._check_input_contracts, roots=roots, constrained_specs=constrained_specs, run_mode=pipe_run_params.run_mode)
-
-    def _check_input_contracts(self, *, roots: dict[str, Any], constrained_specs: dict[str, StuffSpec], run_mode: PipeRunMode) -> None:
-        """Refuse the first input value that breaks its slot's contract facts or options, as `input.invalid`.
-
-        Blocking work, run in the run-input pool by `ensure_inputs_honour_their_contracts`, whose context carries the budget
-        of the run's inputs.
-        """
-        for variable_name, root_content in roots.items():
-            stuff_spec = constrained_specs[variable_name]
-            contents: list[Any] = (
-                list(cast("ListContent[StuffContent]", root_content).items) if isinstance(root_content, ListContent) else [root_content]
+        found_break = await self._check_input_contracts_through_leaf(
+            roots=roots, constrained_specs=constrained_specs, job_metadata=job_metadata, pipe_run_params=pipe_run_params
+        )
+        if found_break is None:
+            return
+        msg = f"Input '{found_break.input_name}' of pipe '{self.code}' breaks its contract: {found_break.message}"
+        raise (
+            PipeRunInputsError(
+                message=msg,
+                run_mode=pipe_run_params.run_mode,
+                pipe_code=self.code,
+                variable_name=found_break.input_name,
             )
-            # The values of one input share one search budget, so a long list of values that each fall just under the
-            # per-value limit cannot spend it once per item; the first value checked past it is refused. The run's
-            # budget, opened around this check, bounds the slots together.
-            pattern_budget = PatternSearchBudget.for_input()
-            for content in contents:
-                message: str | None
-                if isinstance(content, StoredValueContent) and not content.is_loaded:
-                    message = "its stored value could not be read to check it"
-                else:
-                    message = contract_break(
-                        value=content, facts=stuff_spec.contract_facts, choice_values=stuff_spec.choice_values, pattern_budget=pattern_budget
-                    )
-                if message is None:
-                    continue
-                msg = f"Input '{variable_name}' of pipe '{self.code}' breaks its contract: {message}"
-                raise (
-                    PipeRunInputsError(
-                        message=msg,
-                        run_mode=run_mode,
-                        pipe_code=self.code,
-                        variable_name=variable_name,
-                    )
-                    .with_error_code(CoreCode.INPUT_INVALID)
-                    .with_params(input=variable_name, field=carried_field_name(value=content))
-                )
+            .with_error_code(CoreCode.INPUT_INVALID)
+            .with_params(input=found_break.input_name, field=found_break.field)
+        )
 
-    def _run_input_pattern_search_budget(self) -> PatternSearchBudget:
-        """The budget the pattern searches of every slot share at the input gate, the run's inputs' budget.
-
-        Implemented once, by `pipelex.pipe_machinery.pipe_reading_stored_inputs.PipeReadingStoredInputs`, which reads the
-        deployment's `max_run_input_pattern_search_seconds`: the configuration cannot be imported here, for the cycle
-        `_load_stored_input_values` describes. This body gives the slots together what one input may take,
-        `PATTERN_INPUT_SEARCH_BUDGET_SECONDS`, so a pipe class that does not derive from that base is bounded more tightly.
-        """
-        return PatternSearchBudget(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="one run's inputs")
-
-    async def _load_stored_input_values(self, *, roots: dict[str, Any], job_metadata: JobMetadata, pipe_run_params: PipeRunParams) -> None:
-        """Load the stored values under the given input contents through the content generator's leaf, for the input gate.
+    async def _check_input_contracts_through_leaf(
+        self,
+        *,
+        roots: dict[str, Any],
+        constrained_specs: dict[str, StuffSpec],
+        job_metadata: JobMetadata,  # ruff: ignore[unused-method-argument] (the override reads the run's scope from it)
+        pipe_run_params: PipeRunParams,  # ruff: ignore[unused-method-argument] (the override reads the run's mode from it)
+    ) -> InputContractBreak | None:
+        """Check the given input contents against their slots' contracts through the content generator's leaf.
 
         Implemented once, by `pipelex.pipe_machinery.pipe_reading_stored_inputs.PipeReadingStoredInputs`, the base of
-        `PipeOperator`, `PipeController` and `PipeSignature`, since the loader cannot be imported here: it reaches
+        `PipeOperator`, `PipeController` and `PipeSignature`, since the leaf cannot be reached from here: it goes through
         `runtime_hub`, whose chain comes back here through `orchestrator_registry` and `pipe_job`, a cycle pyright reports
-        (see `_make_single_concept_data_for_registry`). This body loads nothing, so a pipe class that does not derive
-        from that base fails closed: the gate refuses a stored value it cannot read.
+        (see `_make_single_concept_data_for_registry`). This body checks in process and reads nothing, so a pipe class
+        that does not derive from that base fails closed: the gate refuses a stored value it cannot read, and the slots
+        together are given what one input may take, `PATTERN_INPUT_SEARCH_BUDGET_SECONDS`, the deployment's run budget
+        being out of reach for the same cycle.
         """
+        check = make_input_contract_check(roots=roots, constrained_specs=constrained_specs, uri_references=[])
+        verdict = await check_input_contracts_with_texts(
+            check=check, texts=[], run_budget=PatternSearchBudget(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="one run's inputs")
+        )
+        return verdict.contract_break
 
     @abstractmethod
     async def _validate_before_run(
