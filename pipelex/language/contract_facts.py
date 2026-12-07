@@ -589,11 +589,16 @@ def _posix_class_end(*, pattern: str, start: int) -> int | None:
 
 def _group_body_start(*, pattern: str, start: int) -> int:
     """The index of the first character of the contents of the group opening at `start`, past a special group's prefix:
-    `?:`, `?=`, `?!`, `?<=`, `?<!`, a name (`?P<name>`, `?<name>`) or inline flags (`?i:`, while `?i)` stops at its `)`).
+    `?:`, `?=`, `?!`, `?<=`, `?<!`, a name (`?P<name>`, `?<name>`), inline flags (`?i:`, while `?i)` stops at its `)`) or
+    a conditional's condition (`?(1)`, `?(name)`), whose `)` does not close the group.
     """
     index = start + 1
     if index >= len(pattern) or pattern[index] != "?":
         return index
+    if pattern.startswith("(?(", start):
+        # As the engine reads it, the condition is a group number or name, which holds no `)`.
+        condition_end = pattern.find(")", start + 3)
+        return len(pattern) if condition_end < 0 else condition_end + 1
     index += 1
     while index < len(pattern) and pattern[index] not in ":=!>)":
         index += 1

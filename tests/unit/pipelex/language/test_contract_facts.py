@@ -187,6 +187,9 @@ class TestContractFacts:
             ("[^[:alpha:]](b){3}", 15),
             ("[[:alpha:]a{3}]", 15),
             ("[[:alpha]a{3}:]]", 15),
+            ("(x)(?(1)ab){3}", 7),
+            ("(x)(?(1)a{3})", 4),
+            ("(?P<n>x)(?(n)ab|c){2}", 9),
             ("(?x)" + ("a{" + " " * 20) * 170 + "}", 341),
         ],
     )
@@ -215,6 +218,7 @@ class TestContractFacts:
             "[a-z](?#){100000}",
             "[[:alpha:](?#](a{20000})",
             "(?x)[[:alpha:]#](a{20000})",
+            "(x)(?(1)(?:a{1000})){5000}",
         ],
     )
     def test_a_pattern_writing_out_past_the_bound_is_malformed(self, pattern: str) -> None:
