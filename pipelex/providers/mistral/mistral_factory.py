@@ -9,25 +9,28 @@ import httpx
 from mistralai.client import Mistral
 from mistralai.client.models import (
     ChatCompletionRequestMessage,
+    ChatCompletionRequestMessageTypedDict,
     ContentChunk,
+    ContentChunkTypedDict,
     DocumentURLChunk,
     DocumentURLChunkTypedDict,
     ImageURLChunk,
     ImageURLChunkTypedDict,
+    ImageURLTypedDict,
     OCRImageObject,
     OCRResponse,
     SystemMessage,
+    SystemMessageTypedDict,
     TextChunk,
+    TextChunkTypedDict,
     UsageInfo,
     UserMessage,
+    UserMessageTypedDict,
 )
 from mistralai.client.utils import BackoffStrategy, Logger, RetryConfig, get_default_logger
 from typing_extensions import override
 
 if TYPE_CHECKING:
-    # Deferred import: avoid pulling heavy SDK at module-load time
-    from openai.types.chat import ChatCompletionMessageParam
-
     from pipelex.cogt.inference.inference_job_abstract import InferenceJobAbstract
     from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
     from pipelex.plugins.backend_extras_factory import BackendExtrasFactory
@@ -255,10 +258,15 @@ class MistralFactory:
         return ImageURLChunk(image_url=image_url)
 
     async def make_mistral_document_url(self, prompt_document: PromptDocument) -> DocumentURLChunk:
-        """Convert a PromptDocument to a Mistral DocumentURLChunk.
+        """Convert a PromptDocument to a Mistral DocumentURLChunk."""
+        return DocumentURLChunk(document_url=await self._resolve_document_url(prompt_document=prompt_document))
+
+    async def _resolve_document_url(self, *, prompt_document: PromptDocument) -> str:
+        """The URL Mistral reads a prompt document from: its HTTP URL as is, anything else as a base64 data URL.
 
         Uses the unified prep_prompt_documents() which supports all URI types
-        including pipelex-storage://.
+        including pipelex-storage://. Both message builders resolve documents here, so the text and the
+        structured requests carry the same document part.
         """
         # Mistral accepts HTTP URLs directly, so we enable them
         prepped_documents = await prep_prompt_documents(prompt_documents=[prompt_document], is_http_url_enabled=True)
@@ -274,38 +282,31 @@ class MistralFactory:
                 msg = f"{type(prepped).__name__} is not supported for documents - should be converted to base64"
                 raise TypeError(msg)
 
-        return DocumentURLChunk(document_url=document_url)
+        return document_url
 
-    async def make_simple_messages_openai_typed(
+    async def make_simple_messages_for_instructor(
         self,
         llm_job: LLMJob,
-    ) -> 'list["ChatCompletionMessageParam"]':
-        """Makes a list of messages with a system message (if provided) and followed by a user message.
+    ) -> list[ChatCompletionRequestMessageTypedDict]:
+        """Makes the messages of a structured request: a system message (if provided), then a user message.
 
-        Uses the unified prep_prompt_images() which supports all URI types
+        instructor's Mistral modes read and extend the messages as plain dicts, so they cannot take the SDK models
+        `make_simple_messages` builds; it hands these dicts to `chat.complete_async` unchanged, where the SDK
+        validates them into the same chunks. The user message carries the text, every image as an `image_url` part
+        and every document as a `document_url` part, as the text path does.
+
+        Uses the unified prep_prompt_images() and prep_prompt_documents() which support all URI types
         including pipelex-storage://.
         """
-        # Deferred imports: avoid pulling heavy SDK at module-load time
-        from openai.types.chat import (  # ruff: ignore[import-outside-top-level]
-            ChatCompletionContentPartImageParam,
-            ChatCompletionContentPartParam,
-            ChatCompletionContentPartTextParam,
-            ChatCompletionMessageParam,
-            ChatCompletionSystemMessageParam,
-            ChatCompletionUserMessageParam,
-        )
-        from openai.types.chat.chat_completion_content_part_image_param import ImageURL as OpenAIImageURL  # ruff: ignore[import-outside-top-level]
-
         llm_prompt = llm_job.llm_prompt
-        messages: list[ChatCompletionMessageParam] = []
-        user_contents: list[ChatCompletionContentPartParam] = []
+        messages: list[ChatCompletionRequestMessageTypedDict] = []
+        user_contents: list[ContentChunkTypedDict] = []
         if system_content := llm_prompt.system_text:
-            messages.append(ChatCompletionSystemMessageParam(role="system", content=system_content))
+            messages.append(SystemMessageTypedDict(role="system", content=system_content))
         # TODO: confirm that we can prompt without user_contents, for instance if we have only images,
         # otherwise consider using a default user_content
         if user_prompt_text := llm_prompt.user_text:
-            user_part_text = ChatCompletionContentPartTextParam(text=user_prompt_text, type="text")
-            user_contents.append(user_part_text)
+            user_contents.append(TextChunkTypedDict(type="text", text=user_prompt_text))
 
         if user_images := llm_prompt.user_images:
             detail = llm_job.job_params.image_detail or PromptImageDetail.AUTO
@@ -322,11 +323,15 @@ class MistralFactory:
                         msg = f"{type(prepared).__name__} is not supported for images - should be converted to base64"
                         raise TypeError(msg)
 
-                image_url_obj = OpenAIImageURL(url=url, detail=detail.as_openai_detail)
-                image_param = ChatCompletionContentPartImageParam(image_url=image_url_obj, type="image_url")
-                user_contents.append(image_param)
+                user_contents.append(ImageURLChunkTypedDict(type="image_url", image_url=ImageURLTypedDict(url=url, detail=detail.as_openai_detail)))
 
-        messages.append(ChatCompletionUserMessageParam(role="user", content=user_contents))
+        if user_documents := llm_prompt.user_documents:
+            document_factories = [partial(self._resolve_document_url, prompt_document=doc) for doc in user_documents]
+            document_urls = await gather_bounded(document_factories, max_concurrency=MAX_CONCURRENT_URI_READS)
+            for document_url in document_urls:
+                user_contents.append(DocumentURLChunkTypedDict(type="document_url", document_url=document_url))
+
+        messages.append(UserMessageTypedDict(role="user", content=user_contents))
         return messages
 
     def make_nb_tokens_by_category(self, usage: UsageInfo) -> NbTokensByCategoryDict:

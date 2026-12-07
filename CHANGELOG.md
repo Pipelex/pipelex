@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A Mistral structured output reads the prompt's documents (Breaking)**: a structured request to a `mistral`-SDK backend now carries every prompt document as a `document_url` part beside the text and images, as a text request does, where it used to leave them out and answer from the text alone. `MistralFactory.make_simple_messages_openai_typed` is renamed `make_simple_messages_for_instructor` and returns Mistral's message dicts rather than OpenAI's types, since OpenAI's have no document part.
+
 ## [v0.130.0] - 2026-12-07
 
 ### Added
