@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -355,6 +356,33 @@ class TestFetchesOffTheLoad:
         fetch_mock.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_a_cancelled_load_waits_for_the_fetch_its_thread_started(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """A caller cancelled while its package is fetched ends only once the fetch has, as a call to the pool does."""
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+        fetched = _make_fetched(_make_package_dir(tmp_path))
+        fetch_started = threading.Event()
+        fetch_ended = threading.Event()
+
+        def slow_fetch(**_kwargs: object) -> FetchedMethodPackage:
+            fetch_started.set()
+            time.sleep(0.3)
+            fetch_ended.set()
+            return fetched
+
+        mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", side_effect=slow_fetch)
+
+        def load() -> Path:
+            return resolve_address_based_method(full_address=FULL_ADDRESS).path
+
+        loading = asyncio.ensure_future(fetching_off_the_load(load=lambda: run_method_load(load)))
+        assert await asyncio.to_thread(fetch_started.wait, 5)
+        loading.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await loading
+
+        assert fetch_ended.is_set()
+
+    @pytest.mark.asyncio
     async def test_a_package_at_the_root_of_its_repository_is_fetched_once(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """A package referenced by its repository's address alone is answered, when the load runs again, by the copy its fetch installed."""
         mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
@@ -379,6 +407,36 @@ class TestFetchesOffTheLoad:
         assert (resolved_path / "scoring.mthds").is_file()
         assert fetch_mock.call_count == 1
         assert len(load_threads) == 2
+
+    @pytest.mark.asyncio
+    async def test_a_fetched_copy_removed_before_the_load_runs_again_is_fetched_again(
+        self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        """A copy the store's bound removed between the load's attempts is not handed to the load: its package is fetched again."""
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+        package_dir = _make_package_dir(tmp_path)
+        root_fetched = FetchedMethodPackage(
+            ref=parse_method_ref(REPOSITORY_ADDRESS),
+            full_address=REPOSITORY_ADDRESS,
+            commit_sha="c" * 40,
+            clone_dir=package_dir.parent,
+            package_dir=package_dir,
+            manifest=parse_methods_toml(MANIFEST),
+        )
+        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=root_fetched)
+        attempts: list[int] = []
+
+        def load() -> Path:
+            attempts.append(len(attempts))
+            if len(attempts) == 2:
+                shutil.rmtree(isolated_methods_dirs / "scoring")
+            return resolve_address_based_method(full_address=REPOSITORY_ADDRESS).path
+
+        resolved_path = await fetching_off_the_load(load=lambda: run_method_load(load))
+
+        assert (resolved_path / "scoring.mthds").is_file()
+        assert fetch_mock.call_count == 2
+        assert len(attempts) == 3
 
     @pytest.mark.asyncio
     async def test_each_batch_of_a_load_keeps_its_own_count_of_fetches(self, tmp_path: Path, mocker: MockerFixture) -> None:

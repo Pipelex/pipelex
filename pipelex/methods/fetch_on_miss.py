@@ -542,9 +542,11 @@ def resolve_address_based_method(
         # already is answered by what it did, and any other is handed out now, before this thread waits for it.
         fetch_rounds.raise_failure(ref=ref)
         fetched_copy = fetch_rounds.fetched_copy(ref=ref)
-        if fetched_copy is not None:
+        if fetched_copy is not None and fetched_copy.path.is_dir():
             # The copy the fetch installed, which the lookup above can miss: a package at the root of its repository,
             # referenced by the repository's address alone, is installed under the address its manifest declares.
+            # A copy the store's bound removed since is fetched again, handed out like any other.
+            mark_fetched_copy_used(method_dir=fetched_copy.path)
             if load_fetches is not None:
                 load_fetches.rely_on(method_dir=fetched_copy.path)
             return fetched_copy
@@ -768,8 +770,13 @@ class _FetchRounds:
             return await fetch_task
         finally:
             if not fetch_task.done():
-                # This caller was cancelled: the fetch is withdrawn when still queued, and otherwise runs to its end.
+                # This caller was cancelled: the fetch is withdrawn when still queued, and otherwise runs to its end, which
+                # this caller waits for, as a call to the pool does (`WorkerThreads.run`).
+                fetch_start.withdraw()
                 fetch_task.cancel()
+                await asyncio.wait({fetch_task})
+                if not fetch_task.cancelled():
+                    fetch_task.exception()
 
 
 _FETCH_ROUNDS: ContextVar[_FetchRounds | None] = ContextVar("pipelex_fetch_rounds", default=None)
@@ -809,11 +816,11 @@ async def fetching_off_the_load(*, load: Callable[[], Awaitable[_T]]) -> _T:
     load runs again and finds them installed. A package is fetched once, whatever came of it: when the load runs again,
     a fetch that failed answers with its error, as the load's own fetch would have.
 
-    Args:
-        load: Starts one attempt of the load.
-
     On an event loop that takes no callbacks from other threads, such as a Temporal workflow's, the fetch pool's calls run
     inline anyway, so the load runs once and fetches on its own, as it always did there.
+
+    Args:
+        load: Starts one attempt of the load.
 
     Returns:
         What the load's last attempt returned.
