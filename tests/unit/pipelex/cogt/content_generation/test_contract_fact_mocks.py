@@ -168,7 +168,7 @@ class TestContractFactMocks:
     @pytest.mark.parametrize("negation", ["", "^"])
     def test_a_class_written_with_many_characters_is_drawn_from_quickly(self, negation: str) -> None:
         """A class written with thousands of characters, plain or negated, open-repeated, is drawn from at about the
-        generator's own pace, each draw reading the class once for all its visits.
+        generator's own pace, each draw reading the class once for all its visits and keeping nothing once it ends.
         """
         written = "".join(chr(0x4E00 + index_character) for index_character in range(4000))
         pattern = f"^[{negation}{written}]+$"
@@ -178,6 +178,7 @@ class TestContractFactMocks:
         texts = [generator(pattern) for _ in range(20)]
         assert time.perf_counter() - started < 1.0
         assert all(re.fullmatch(pattern, text) for text in texts)
+        assert not generator._read_classes  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
 
     def test_every_mock_text_adds_its_length_to_the_dry_runs_text_budget(self) -> None:
         """Mock texts add their lengths to the tally of the budget scope they are built in."""

@@ -114,14 +114,22 @@ class _ClassDrawingRegexFactory(RegexFactory):
 
     The generator lists every character of each range of a class on every visit, so a class costs as many steps as the
     characters its ranges span each time it is drawn from. Here a range stays a range of code points, and each class is
-    read once per generator and kept, so a visit costs one step for each range it is written with, and its character is
+    read once per draw and kept for the draw, so a visit costs one step for each range it is written with, and its character is
     drawn with the same random call, over the same characters in the same order, as the generator's own draw.
     """
 
     def __init__(self, *, generator_random: random.Random, limit: int) -> None:
         super().__init__(random=generator_random, limit=limit)
-        # Keyed by the identity of the parsed class, which the entry holds so the identity is never reused.
+        # Keyed by the identity of the parsed class, which the entry holds so the identity is never reused; each draw
+        # parses the pattern anew, so the classes are dropped when it ends.
         self._read_classes: dict[int, tuple[Any, _CharacterClass]] = {}
+
+    @override
+    def __call__(self, string_or_regex: str | re.Pattern[str]) -> str:
+        try:
+            return super().__call__(string_or_regex)  # pyright: ignore[reportUnknownMemberType]
+        finally:
+            self._read_classes.clear()
 
     @override
     def _handle_in(self, value: tuple[Any, ...]) -> Any:
