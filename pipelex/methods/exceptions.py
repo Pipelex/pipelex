@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Any, ClassVar, Self
 
 from mthds.package.lock_file import LOCK_FILENAME
@@ -150,3 +151,23 @@ class MethodLockMismatchError(MethodRefError):
     """A dependency the runtime fetched holds a tree whose digest is not the one the calling method's `methods.lock` records."""
 
     error_code = CoreCode.SECURITY_INTEGRITY_MISMATCH
+
+
+class MethodFetchesDeferred(Exception):  # ruff: ignore[error-suffix-on-exception-name] — a signal a load raises to hand its fetches out, never an error a caller sees
+    """A load stopped before it fetches the packages it misses, so they are fetched off its method-load thread.
+
+    Raised inside a load under :func:`pipelex.methods.fetch_on_miss.fetching_off_the_load`, which catches it, fetches the
+    packages in the fetch pool while the load holds no method-load thread, and runs the load again. It is no
+    `PipelexError`, so no translation of a load's refusals turns it into a verdict on its way out.
+
+    Attributes:
+        full_addresses: The references to fetch, as the bundles write them.
+        extra_search_dirs: The ``.mthds/methods/`` directories the load's installed lookup scans.
+        relied_on_copies: The installed copies the load already resolves packages to, which the fetches never remove.
+    """
+
+    def __init__(self, *, full_addresses: list[str], extra_search_dirs: list[Path] | None, relied_on_copies: frozenset[Path]) -> None:
+        super().__init__(f"The load waits for {len(full_addresses)} packages to be fetched")
+        self.full_addresses = full_addresses
+        self.extra_search_dirs = extra_search_dirs
+        self.relied_on_copies = relied_on_copies

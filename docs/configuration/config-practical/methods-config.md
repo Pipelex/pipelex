@@ -41,7 +41,7 @@ What fetching on a miss costs is bounded, by environment variables read once whe
 | --- | --- | --- |
 | `PIPELEX_MAX_FETCHES_PER_LOAD` | 32 | The packages one load fetches. A load that would fetch more is refused before it fetches any, with an `unresolved_package_dependency` item for each package it would have fetched. |
 | `PIPELEX_LOAD_FETCH_SECONDS` | 300 | The time from one load's first fetch past which it starts no other: a package the load reaches after that is refused with its item, while a fetch under way runs to its own time limits. |
-| `PIPELEX_MAX_CONCURRENT_FETCHES` | 2 | The fetches running at once in the process, whichever loads asked for them. A fetch waits for its turn within its load's time. |
+| `PIPELEX_MAX_CONCURRENT_FETCHES` | 2 | The fetches running at once in the process, whichever loads asked for them. A fetch waits for its turn within its load's time. A run or a validation started from asynchronous code, as on the API server, fetches in a pool of threads of its own: the load stops before its first fetch, giving back its method-load thread, and runs again once its packages are fetched. |
 | `PIPELEX_FAILED_FETCH_RETRY_SECONDS` | 60 | How long a reference whose fetch failed, or whose fetched package was refused or could not be installed, is answered with that failure before it is fetched again. A tag counts as written, so another case of it is another reference. |
 | `PIPELEX_MAX_KEPT_FETCHED_PACKAGES` | 256 | The copies fetched on a miss that the store they were installed into keeps. |
 | `PIPELEX_MAX_KEPT_FETCHED_TOTAL_MIB` | 1024 | Their bytes together. |

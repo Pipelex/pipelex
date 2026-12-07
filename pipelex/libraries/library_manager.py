@@ -89,6 +89,7 @@ from pipelex.methods.fetch_limits import MAX_FETCHES_PER_LOAD
 from pipelex.methods.fetch_on_miss import (
     LoadFetches,
     addresses_to_fetch,
+    defer_fetches,
     find_vendored_method,
     resolve_address_based_method,
     split_address_reference,
@@ -2115,6 +2116,8 @@ class LibraryManager(LibraryManagerAbstract):
                         message=" ".join(item.message for item in too_many_items),
                         pipe_concept_validation_errors=too_many_items,
                     )
+                # Under `fetching_off_the_load`, the fetches are handed out here, before any, and run off this load's thread.
+                defer_fetches(full_addresses=to_fetch, extra_search_dirs=extra_search_dirs, load_fetches=load_fetches)
 
         unresolved_items: list[PipesAndConceptValidationErrorData] = []
         for full_address, (reference, blueprint) in first_references.items():

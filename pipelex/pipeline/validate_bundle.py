@@ -32,6 +32,7 @@ from pipelex.libraries.method_tree_listing import MethodTreeListing
 from pipelex.libraries.method_trees import LibraryBundleFile, library_bundle_files_of, read_tree_bundle_as_listed, read_tree_file_as_listed
 from pipelex.libraries.pipe.exceptions import EntryPipeNotFoundError
 from pipelex.libraries.pipe.pipe_suggestions import close_pipe_refs, declared_pipe_refs
+from pipelex.methods.fetch_on_miss import fetching_off_the_load
 from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipelexBundleBlueprint
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
@@ -184,7 +185,9 @@ async def validate_bundle(
     hashes the method's files, judges a ``requirements.txt`` through the package-offer factory of the deployment's
     PipeFunc sandbox, which may resolve the requirements, and resolves a package the bundles call by its address as a
     run does, among the packages shipped in ``methods_dirs``, then the methods installed on this host, then by a fetch
-    on a miss when fetch-on-miss is on. The library is opened and made current here, in the caller's context, and each
+    on a miss when fetch-on-miss is on. Such a fetch runs off the method-load thread (``fetching_off_the_load``): the load
+    stops before it fetches, the packages are fetched in the fetch pool and the validation runs again in a fresh library.
+    The library is opened and made current here, in the caller's context, and each
     load reads that binding from the worker thread's copy of it; the dry runs stay on the loop.
 
     ``tree_listing`` is the listing the caller already listed the method's trees through, such as the folder a command
@@ -236,6 +239,47 @@ async def validate_bundle(
         raise PipelexUnexpectedError(msg)
 
     listing = tree_listing if tree_listing is not None else MethodTreeListing()
+    # A package the bundles call by address that this host must fetch is fetched off the method-load thread: the
+    # validation stops before fetching, its library is torn down, the packages are fetched, and it runs again.
+    return await fetching_off_the_load(
+        load=lambda: _validate_in_a_fresh_library(
+            mthds_file_path=mthds_file_path,
+            mthds_contents=mthds_contents,
+            mthds_sources=mthds_sources,
+            library_dirs=library_dirs,
+            allow_signatures=allow_signatures,
+            dry_run_pipe_codes=dry_run_pipe_codes,
+            caller_identity=caller_identity,
+            library_dirs_are_callers=library_dirs_are_callers,
+            collect_dry_run_warnings=collect_dry_run_warnings,
+            submitted_files=submitted_files,
+            method_dir=method_dir,
+            methods_dirs=methods_dirs,
+            listing=listing,
+        )
+    )
+
+
+async def _validate_in_a_fresh_library(
+    *,
+    mthds_file_path: Path | None,
+    mthds_contents: list[str] | None,
+    mthds_sources: Sequence[str | None] | None,
+    library_dirs: Sequence[Path] | None,
+    allow_signatures: bool,
+    dry_run_pipe_codes: list[str] | None,
+    caller_identity: CallerIdentity | None,
+    library_dirs_are_callers: bool,
+    collect_dry_run_warnings: bool,
+    submitted_files: Mapping[str, bytes] | None,
+    method_dir: Path | None,
+    methods_dirs: Sequence[Path] | None,
+    listing: MethodTreeListing,
+) -> ValidateBundleResult:
+    """One attempt of :func:`validate_bundle`, its arguments checked: open a fresh library, load into it and dry-run.
+
+    The library is torn down when the attempt fails, as when a load stops to have its packages fetched off its thread.
+    """
     library_manager = get_library_manager()
     library_id, library = library_manager.open_library()
     success = False
