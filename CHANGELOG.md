@@ -13,6 +13,12 @@
 - **A verbose `pattern`'s count is read through a comment inside its braces**: in verbose mode, `(?x)`, a counted repetition whose braces hold a `#` comment line before or after its digits is now counted as the `regex` engine reads it, toward the 10,000 positions a pattern may write out and in the size its compiled form is charged in the kept-pattern cache, where the braces were read as literal characters.
 - **A dry run draws a mock text from a wide character class at once**: a mock drawn from a `pattern` now picks a character class's character by its place among the class's members, with the same random draw as before, and reads each class once per draw, where it listed every character of the class's ranges on each visit, so a wide class costs a draw no more than a narrow one.
 
+## [v0.127.2] - 2026-12-07
+
+### Fixed
+
+- **A run's entry inputs can be checked before it is dispatched**: `PipeJob.check_entry_inputs_ahead()` checks the entry pipe's input contracts and options in the process that dispatches the run, refusing a value with the input gate's own `input.invalid`, and marks the job's params with the new `PipeRunParams.are_entry_inputs_checked`, so the entry pipe does not check them again in the process that runs it, such as a workflow engine's. A value given by URL is loaded in the dispatching process and handed to the run inline, so the run reads the value that was checked. A run nobody checked ahead checks its inputs at its entry pipe as before.
+
 ## [v0.127.1] - 2026-12-06
 
 ### Fixed

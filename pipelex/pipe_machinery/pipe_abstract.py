@@ -692,8 +692,9 @@ class PipeAbstract(ABC, BaseModel):
                         ).with_error_code(CoreCode.INPUT_REFERENCE_NOT_FOUND) from exc
 
         # The input gate's contract check: the caller's value of a slot declaring contract facts or options must satisfy
-        # them. Only at the run's entry pipe, whose inputs are the caller's, and never on a dry run's mock values.
-        if not pipe_run_params.run_mode.is_dry and len(pipe_run_params.pipe_stack) <= 1:
+        # them. Only at the run's entry pipe, whose inputs are the caller's, and never on a dry run's mock values. A run
+        # whose dispatcher already checked them (`check_entry_inputs_ahead`) does not check them again.
+        if not pipe_run_params.run_mode.is_dry and len(pipe_run_params.pipe_stack) <= 1 and not pipe_run_params.are_entry_inputs_checked:
             await self.ensure_inputs_honour_their_contracts(working_memory=working_memory, pipe_run_params=pipe_run_params, job_metadata=job_metadata)
 
         # Specific pipe validation function
@@ -701,6 +702,39 @@ class PipeAbstract(ABC, BaseModel):
             job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
         )
         return presence_scan
+
+    async def check_entry_inputs_ahead(self, *, working_memory: WorkingMemory, pipe_run_params: PipeRunParams, job_metadata: JobMetadata) -> bool:
+        """Check this entry pipe's input contracts before its run starts, and say whether they were checked.
+
+        For a dispatcher that runs the entry pipe in another process, such as a workflow engine's, where the check's
+        pattern-search budget, measured in wall time, should not be spent. It runs the gate's own contract check, so it
+        refuses an input with the error the run's gate raises. It returns False, having checked nothing, when the run
+        would not reach the gate: a dry run, a pipe that is not the run's entry (its params' pipe stack is not empty
+        yet), a signature pipe on a live run, an input missing or recorded absent, so the run refuses or lifts the pipe
+        as before. The check of the inputs' local resources stays with the run, on the host that reads them. Once it
+        returns True, the caller marks the run's params (`PipeJob.check_entry_inputs_ahead`).
+
+        Returns:
+            Whether the input contracts were checked, and passed.
+        """
+        if pipe_run_params.run_mode.is_dry or pipe_run_params.pipe_stack or self.is_signature:
+            return False
+        presence_scan = self._scan_input_presence(working_memory=working_memory)
+        if presence_scan.missing_names or presence_scan.forced_absent or presence_scan.liftable:
+            return False
+        await self.ensure_inputs_honour_their_contracts(working_memory=working_memory, pipe_run_params=pipe_run_params, job_metadata=job_metadata)
+        return True
+
+    def _constrained_input_contents(self, *, working_memory: WorkingMemory) -> dict[str, Any]:
+        """The contents the working memory holds for the slots declaring contract facts or options, by slot name."""
+        contents: dict[str, Any] = {}
+        for variable_name, stuff_spec in self.inputs.root.items():
+            if not stuff_spec.contract_facts and stuff_spec.choice_values is None:
+                continue
+            stuff = working_memory.get_optional_stuff(variable_name)
+            if stuff is not None:
+                contents[variable_name] = stuff.content
+        return contents
 
     async def ensure_inputs_honour_their_contracts(
         self, *, working_memory: WorkingMemory, pipe_run_params: PipeRunParams, job_metadata: JobMetadata
@@ -717,11 +751,7 @@ class PipeAbstract(ABC, BaseModel):
             for variable_name, stuff_spec in self.inputs.root.items()
             if stuff_spec.contract_facts or stuff_spec.choice_values is not None
         }
-        roots: dict[str, Any] = {}
-        for variable_name in constrained_specs:
-            stuff = working_memory.get_optional_stuff(variable_name)
-            if stuff is not None:
-                roots[variable_name] = stuff.content
+        roots = self._constrained_input_contents(working_memory=working_memory)
         if not roots:
             return
         await self._load_stored_input_values(roots=roots, job_metadata=job_metadata, pipe_run_params=pipe_run_params)
