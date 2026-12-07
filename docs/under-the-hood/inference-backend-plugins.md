@@ -341,7 +341,7 @@ A worker implements the provider half of a call, `_gen_text` or `_extract_pages`
 | `AnthropicFactory`, `AnthropicSdkVariant` | `pipelex.providers.anthropic.anthropic_factory` | the Anthropic-protocol client, for a variant named apart from the sdk token |
 | `MistralLLMWorker` | `pipelex.providers.mistral.mistral_llm_worker` | the Mistral-protocol LLM worker, built with an optional extras factory whose headers ride on each call; the Mistral SDK takes no body additions, so a factory asking for some is refused |
 | `MistralExtractWorker` | `pipelex.providers.mistral.mistral_extract_worker` | the Mistral OCR worker, built with an optional extras factory whose headers ride on the OCR call and on the upload and signed URL of a local document |
-| `MistralFactory` | `pipelex.providers.mistral.mistral_factory` | the Mistral client, built against the backend's `endpoint` when it declares one, and the messages the LLM worker sends |
+| `MistralFactory` | `pipelex.providers.mistral.mistral_factory` | the Mistral client, built against the backend's `endpoint` when it declares one, with the key in the header the backend's `auth_header` extra names, rather than as a Bearer token, when it names one, and the messages the LLM worker sends |
 | `request_with_transport_retry` | `pipelex.cogt.inference.transport_retry` | the transport retry a plain-HTTP client wraps its calls in |
 | `ImgGenArgsFactory`, `ImageFileTuple` | `pipelex.cogt.img_gen.img_gen_args_factory` | the portable image-generation arguments, mapped to an Images API |
 | `ImgGenGeminiMapping` | `pipelex.cogt.img_gen.img_gen_gemini_mapping` | the portable aspect ratio and size, mapped to Gemini's image config |

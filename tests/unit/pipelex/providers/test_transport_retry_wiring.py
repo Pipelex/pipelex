@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from mistralai.client.utils import RetryConfig
 
+from pipelex.cogt.model_backends.backend import InferenceBackend
 from pipelex.providers.anthropic.anthropic_factory import AnthropicFactory
 from pipelex.providers.google.google_factory import GoogleFactory
 from pipelex.providers.mistral.mistral_factory import MistralFactory
@@ -67,7 +68,7 @@ class TestTransportRetryWiring:
         )
         mock_client = mocker.patch("pipelex.providers.mistral.mistral_factory.Mistral")
 
-        MistralFactory.make_mistral_client(backend=mocker.MagicMock())
+        MistralFactory.make_mistral_client(backend=InferenceBackend(name="mistral", endpoint=None, api_key="key"))
 
         mock_client.assert_called_once()
         retry_config = mock_client.call_args.kwargs["retry_config"]
@@ -81,7 +82,7 @@ class TestTransportRetryWiring:
         )
         mock_client = mocker.patch("pipelex.providers.mistral.mistral_factory.Mistral")
 
-        MistralFactory.make_mistral_client(backend=mocker.MagicMock())
+        MistralFactory.make_mistral_client(backend=InferenceBackend(name="mistral", endpoint=None, api_key="key"))
 
         mock_client.assert_called_once()
         assert mock_client.call_args.kwargs["retry_config"] is None

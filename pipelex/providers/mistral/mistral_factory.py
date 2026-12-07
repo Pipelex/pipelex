@@ -1,9 +1,11 @@
 import asyncio
 import base64
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import aiofiles
+import httpx
 from mistralai.client import Mistral
 from mistralai.client.models import (
     ChatCompletionRequestMessage,
@@ -47,6 +49,19 @@ from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.uri.prepared_file import PreparedFileBase64, PreparedFileHttpUrl, PreparedFileLocalPath, PreparedFileStorageUri
 
 
+class MistralExtraField(StrEnum):
+    AUTH_HEADER = "auth_header"
+
+
+# The Mistral SDK always sends its api_key as `Authorization: Bearer <api_key>`. A backend that authenticates on a
+# header of its own still gives the SDK something for that slot, a fixed placeholder that is never a credential, so
+# the real key travels only in the named header. Same wording as the Anthropic and OpenAI-substrate factories.
+_PLACEHOLDER_API_KEY = "unused-auth-via-backend-header"
+
+# The header the SDK writes its api_key into: a backend naming it as its auth header would see the placeholder win.
+_SDK_AUTH_HEADER = "authorization"
+
+
 class MistralFactory:
     #########################################################
     # Client
@@ -73,7 +88,35 @@ class MistralFactory:
         # The backend's endpoint, when it declares one, replaces the SDK's own server (`https://api.mistral.ai`):
         # it is the root the SDK appends each route to (`/v1/chat/completions`, `/v1/ocr`, `/v1/files`), so a
         # gateway speaking the Mistral protocol under a prefix of its own is reached by naming that prefix.
-        return Mistral(api_key=backend.api_key, server_url=backend.endpoint, retry_config=retry_config)
+        auth_header_config = backend.get_extra_config(MistralExtraField.AUTH_HEADER)
+        if auth_header_config is None:
+            return Mistral(api_key=backend.api_key, server_url=backend.endpoint, retry_config=retry_config)
+
+        # The backend speaks the Mistral protocol but authenticates on a header of its own rather than on
+        # `Authorization: Bearer`: a gateway that never reads `Authorization` would receive a key left in the SDK's
+        # own slot as an anonymous request, and would pass it on to whatever it forwards to. The SDK's slot gets a
+        # placeholder, and the key rides in the named header as a default header of both HTTP clients the SDK sends
+        # through, so every call carries it: chat, structured output through instructor, OCR, file upload, signed
+        # URL and the synchronous model listing alike.
+        if not backend.api_key:
+            msg = f"Backend '{backend.name}' sets '{MistralExtraField.AUTH_HEADER}' but carries no api_key"
+            raise MistralWorkerConfigurationError(msg)
+        auth_header = str(auth_header_config)
+        if auth_header.lower() == _SDK_AUTH_HEADER:
+            msg = (
+                f"Backend '{backend.name}' sets '{MistralExtraField.AUTH_HEADER}' to '{auth_header}', the header the Mistral SDK "
+                "fills with its own key: leave the extra out to send the key there as a Bearer token"
+            )
+            raise MistralWorkerConfigurationError(msg)
+        auth_headers = {auth_header: backend.api_key}
+        # The same clients the SDK builds by itself when given none, with the auth header added
+        return Mistral(
+            api_key=_PLACEHOLDER_API_KEY,
+            server_url=backend.endpoint,
+            retry_config=retry_config,
+            client=httpx.Client(follow_redirects=True, headers=auth_headers),
+            async_client=httpx.AsyncClient(follow_redirects=True, headers=auth_headers),
+        )
 
     @classmethod
     def make_request_headers(

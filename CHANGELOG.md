@@ -5,6 +5,7 @@
 ### Added
 
 - **The Mistral workers reach the Mistral API through a gateway**: a `mistral` backend that declares an `endpoint` in `backends.toml` builds its client against it, as the root the SDK appends `/v1/chat/completions`, `/v1/ocr` and `/v1/files` to, while a backend without one keeps `https://api.mistral.ai`. `MistralLLMWorker` and `MistralExtractWorker` take an optional `extras_factory`, a `BackendExtrasFactory` whose headers ride on every Mistral SDK call a job makes (text, structured output through instructor, OCR, and the file upload and signed URL an OCR of a local document needs); the Mistral SDK sends no body additions, so a factory asking for some is refused with `MistralWorkerConfigurationError` before any request.
+- **The `auth_header` extra of a `mistral` backend**: a `mistral` backend that authenticates on a header of its own names it with `auth_header`, as an `anthropic` backend does, and its key then rides in that header on every call, the model listing included, while the SDK's `Authorization: Bearer` carries a fixed placeholder instead of the key. A backend that sets `auth_header` with no `api_key`, or names `Authorization` as its `auth_header`, is refused with `MistralWorkerConfigurationError`.
 
 ## [v0.128.0] - 2026-12-07
 
