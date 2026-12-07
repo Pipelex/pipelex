@@ -15,8 +15,8 @@ of unknown length, as it would with no converter. Speech a step delivers as its 
 asks for a format, is measured the same way when it states no length, so the step's output carries its length whatever
 the provider says; speech the converter wrote is not measured again. The length of speech is information about the
 output, not part of it, and its model has already been paid: speech the measurement cannot take is delivered of unknown
-length, and so is speech measured while the converter is unavailable, which never fails the step, unlike a recording a
-transcription model reads, whose length guards the model's limit.
+length, and no failure of its measurement fails the step, the converter being unavailable or its operation running
+out of time included, unlike a recording a transcription model reads, whose length guards the model's limit.
 
 **Speech the converter refuses.** The speech a model wrote is no caller's input: speech the converter cannot read is the
 provider's answer the runtime cannot use, `provider.response_invalid`, naming the speech model's provider, and speech
@@ -37,8 +37,6 @@ the model as it is, and the format refusals stand. A dry run converts and measur
 never touched: the run's inputs and every later step still see the recording they were given.
 """
 
-from mthds.protocol.problem.registry import CoreCode
-
 from pipelex import log
 from pipelex.base_exceptions import PipelexError
 from pipelex.cogt.content_generation.assignment_models import AudioConversionAssignment
@@ -51,7 +49,7 @@ from pipelex.runtime_hub import get_content_generator, get_optional_audio_conver
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.system.trace_context import TraceContext
 from pipelex.tools.audio_conversion.audio_converter_protocol import AudioTarget, is_convertible_audio_format_key
-from pipelex.tools.audio_conversion.exceptions import AUDIO_CONVERTER_DEPENDENCY, AudioConverterUnavailableError, SpeechUnconvertibleError
+from pipelex.tools.audio_conversion.exceptions import SpeechUnconvertibleError
 from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose, ReadableAudio
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.audio_file_types import audio_format_key
@@ -169,8 +167,8 @@ async def delivered_speech(
     measured when the runtime has no converter or the run is dry, whose mock speech carries its own length.
 
     A measurement never fails the step: speech it cannot take comes back of unknown length from the leaf, with its
-    warning, and speech measured while the converter is unavailable is delivered of unknown length here, with a
-    warning naming the step.
+    warning, and speech whose measurement fails in any other way, the converter being unavailable, its answer unusable
+    or, on a host runtime, its operation out of time, is delivered of unknown length here, with a warning naming the step.
 
     Args:
         speech: The speech the model wrote.
@@ -244,7 +242,7 @@ async def _measured_speech(
     """The speech delivered as its model wrote it, with its length measured when it states none and the converter reads it.
 
     As it is when it states its length, when its format is unknown or one the converter does not read, when the
-    measurement cannot take it, and when the converter is unavailable, which is logged and never fails the step.
+    measurement cannot take it, and when the measurement fails in any other way, which is logged and never fails the step.
     """
     with job_metadata.log_context():
         if speech.duration_seconds is not None or written_format is None or not is_convertible_audio_format_key(format_key=written_format):
@@ -260,33 +258,15 @@ async def _measured_speech(
                 cogt_run_params=cogt_run_params,
             )
         except PipelexError as exc:
-            if not _is_audio_converter_unavailable(error=exc):
-                raise
+            # The length is information about the speech, not part of it, and its model has already been paid, so no
+            # failure of the measurement fails the step: an unavailable converter, an answer it cannot use, or, on a host
+            # runtime, the measurement's operation running out of time, which reaches here as `runtime.unexpected`.
             log.warning(
-                "Speech is delivered of unknown length since the audio converter is unavailable",
+                "Speech is delivered of unknown length since its measurement failed",
                 fields={"pipe_code": job_metadata.pipe_code, "mime_type": speech.mime_type, **error_fields(exc=exc)},
             )
             return speech
         return readable_audio.audio
-
-
-def _is_audio_converter_unavailable(*, error: PipelexError) -> bool:
-    """Whether a failure is the audio converter being busy or unreachable, raised in this process or carried across a host runtime's boundary.
-
-    A direct run raises the leaf's own `AudioConverterUnavailableError`. A host runtime dispatches the leaf as an
-    operation of its own and raises its failure in the step as a carrier of the problem the leaf packed
-    (`PipelexError.recovered_problem`), so there the failure is read off that problem: `runtime.unavailable`, whose
-    operator diagnostics name the audio converter as the dependency.
-    """
-    if isinstance(error, AudioConverterUnavailableError):
-        return True
-    recovered = error.recovered_problem()
-    if recovered is None or recovered.code != CoreCode.RUNTIME_UNAVAILABLE:
-        return False
-    diagnostics = recovered.diagnostics
-    if diagnostics is None or diagnostics.params is None:
-        return False
-    return diagnostics.params.get("dependency") == AUDIO_CONVERTER_DEPENDENCY
 
 
 async def read_audio(

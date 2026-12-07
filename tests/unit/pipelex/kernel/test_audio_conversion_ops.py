@@ -140,7 +140,7 @@ def _converter_unavailable_carried_across_a_host_boundary() -> RecoveredProblemE
 
 
 def _other_unavailability_carried_across_a_host_boundary() -> RecoveredProblemError:
-    """Another dependency's unavailability, carried the same way, which a measurement does not forgive."""
+    """Another dependency's unavailability, carried the same way."""
     problem = DocumentConverterUnavailableError("the document converter is busy").to_problem(view=ProblemView.OPERATOR)
     return RecoveredProblemError("a leaf reported a dependency unavailable", problem=problem)
 
@@ -390,38 +390,30 @@ class TestAudioConversionOps:
 
     @pytest.mark.asyncio(loop_scope="class")
     @pytest.mark.parametrize(
-        "unavailable",
-        [AudioConverterUnavailableError("the converter is busy"), _converter_unavailable_carried_across_a_host_boundary()],
-        ids=["in-process", "carried-across-a-host-boundary"],
+        "failure",
+        [
+            AudioConverterUnavailableError("the converter is busy"),
+            _converter_unavailable_carried_across_a_host_boundary(),
+            _other_unavailability_carried_across_a_host_boundary(),
+            _unexpected_failure_carried_across_a_host_boundary(),
+        ],
+        ids=["converter-unavailable-in-process", "converter-unavailable-carried", "another-dependency-unavailable", "unexpected-failure-carried"],
     )
-    async def test_speech_measured_while_the_converter_is_unavailable_is_delivered_without_a_length(
-        self, mocker: MockerFixture, unavailable: Exception
-    ):
-        """The length guards nothing and the model is paid, so the step delivers its speech rather than failing."""
+    async def test_speech_whose_measurement_fails_is_delivered_without_a_length(self, mocker: MockerFixture, failure: Exception):
+        """The length guards nothing and the model is paid, so no failure of the measurement fails the step, a host runtime's
+        operation running out of time, carried as `runtime.unexpected`, included.
+        """
         content_generator = _wire(mocker=mocker, has_converter=True)
-        content_generator.make_readable_audio = mocker.AsyncMock(side_effect=unavailable)
+        content_generator.make_readable_audio = mocker.AsyncMock(side_effect=failure)
         log_warning = mocker.patch(f"{_OPS_MODULE}.log.warning")
 
-        result = await _deliver(speech=SPOKEN_MP3, asked_format=SpeechOutputFormat.MP3)
+        result = await _deliver(speech=SPOKEN_MP3, asked_format=None)
 
         assert content_generator.make_readable_audio.call_count == 1
         assert (result, result.duration_seconds) == (SPOKEN_MP3, None)
         log_warning.assert_called_once()
-        assert log_warning.call_args.args[0] == "Speech is delivered of unknown length since the audio converter is unavailable"
+        assert log_warning.call_args.args[0] == "Speech is delivered of unknown length since its measurement failed"
         assert log_warning.call_args.kwargs["fields"]["mime_type"] == "audio/mpeg"
-
-    @pytest.mark.asyncio(loop_scope="class")
-    @pytest.mark.parametrize(
-        "failure",
-        [_other_unavailability_carried_across_a_host_boundary(), _unexpected_failure_carried_across_a_host_boundary()],
-        ids=["another-dependency-unavailable", "another-failure"],
-    )
-    async def test_a_measurement_failing_for_another_reason_still_fails_the_step(self, mocker: MockerFixture, failure: Exception):
-        content_generator = _wire(mocker=mocker, has_converter=True)
-        content_generator.make_readable_audio = mocker.AsyncMock(side_effect=failure)
-
-        with pytest.raises(RecoveredProblemError):
-            await _deliver(speech=SPOKEN_MP3, asked_format=None)
 
     @pytest.mark.asyncio(loop_scope="class")
     async def test_speech_the_converter_is_unavailable_to_convert_still_fails_the_step(self, mocker: MockerFixture):
