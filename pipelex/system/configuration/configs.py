@@ -178,6 +178,13 @@ class MethodLimitsConfig(ConfigModel):
     being visited once. A method whose walk would visit more is refused as the method's own: by its validation, whose
     dry run on mock inputs walks as a run with files would, and by a run's setup before any of its inputs is stored.
 
+    `max_shape_description_nodes` is the most nodes one description of shapes holds, counting a concept or a class at
+    every place it is held: the input and output form descriptors of a method's pipes (`pipelex.pipeline.input_form`),
+    each derived once for all of them, and the shape of one input of a PipeDocGen step
+    (`pipelex.cogt.doc_gen.input_shape`). Past it, every further concept or class reached is described as unknown, so a
+    concept whose fields each hold several fields of the next one cannot make a description multiply at every level.
+    Nothing is refused.
+
     `max_nested_image_paths` is the most image fields one structure a template reads may hold at any depth, counting each
     place a nested structure is held: a structure whose every level holds the level below more than once holds a number
     of them that doubles with each level, and a pipe whose template reads one holding more is refused when it is built
@@ -198,6 +205,7 @@ class MethodLimitsConfig(ConfigModel):
     max_run_input_pattern_search_seconds: float = Field(gt=0)
     max_expected_shape_fields: int = Field(ge=1)
     max_file_input_walk_visits: int = Field(ge=1)
+    max_shape_description_nodes: int = Field(ge=1)
     max_repeated_values: int = Field(ge=0)
     max_repeated_characters: int = Field(ge=0)
 

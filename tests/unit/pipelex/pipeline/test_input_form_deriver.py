@@ -13,7 +13,7 @@ from pydantic import Field, RootModel
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
 from pipelex.core.stuffs.structured_content import StructuredContent
-from pipelex.pipeline.input_form import FieldKind, FormPosition, InputFormDeriver
+from pipelex.pipeline.input_form import FieldKind, FormPosition, InputFormDeriver, InputFormItemBase, ListItem, ObjectItem
 from pipelex.system.registries.class_registry_access import get_class_registry
 from tests.helpers.input_form import as_list, as_object, fields_by_name
 
@@ -46,6 +46,11 @@ class RootBackedTagList(StructuredContent, RootModel[list[str]]):  # type: ignor
     """A registered structure class that IS a `RootModel` over a list — the payload is the list itself."""
 
 
+# A budget no test of the escape hatches comes near, and one no expansion of the branching crate below reaches.
+_NODE_BUDGET = 100_000
+_UNREACHED_NODE_BUDGET = 1_000_000_000
+
+
 def _concept_field(*, concept_ref: str) -> ConceptStructureBlueprint:
     return ConceptStructureBlueprint(description="link", type=ConceptStructureBlueprintFieldType.CONCEPT, concept_ref=concept_ref)
 
@@ -59,7 +64,9 @@ class TestInputFormDeriverEscapeHatches:
                 structure={"label": "The label", "child": _concept_field(concept_ref="demo.Node")},
             ),
         }
-        node = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT).derive_concept(name="root", concept_ref="demo.Node")
+        node = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=_NODE_BUDGET).derive_concept(
+            name="root", concept_ref="demo.Node"
+        )
 
         child = as_object(node).fields[1]
         assert child.name == "child"
@@ -71,7 +78,9 @@ class TestInputFormDeriverEscapeHatches:
             "demo.Left": ConceptBlueprint(description="Left", structure={"right": _concept_field(concept_ref="demo.Right")}),
             "demo.Right": ConceptBlueprint(description="Right", structure={"left": _concept_field(concept_ref="demo.Left")}),
         }
-        left = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT).derive_concept(name="left", concept_ref="demo.Left")
+        left = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=_NODE_BUDGET).derive_concept(
+            name="left", concept_ref="demo.Left"
+        )
 
         right = as_object(as_object(left).fields[0])
         assert right.fields[0].kind == FieldKind.UNKNOWN
@@ -82,7 +91,9 @@ class TestInputFormDeriverEscapeHatches:
         concepts: dict[str, ConceptBlueprint | str] = {
             "demo.Ghost": ConceptBlueprint(description="Backed by a class nobody registered", structure="NoSuchRegisteredClass"),
         }
-        ghost = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT).derive_concept(name="ghost", concept_ref="demo.Ghost")
+        ghost = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=_NODE_BUDGET).derive_concept(
+            name="ghost", concept_ref="demo.Ghost"
+        )
 
         assert ghost.kind == FieldKind.UNKNOWN
         assert ghost.concept_ref == "demo.Ghost"
@@ -90,7 +101,9 @@ class TestInputFormDeriverEscapeHatches:
 
     def test_concept_absent_from_the_crate_is_unknown_without_a_class(self) -> None:
         """A slot typed with a concept the crate never saw (a `library_dirs` load) still gets a descriptor."""
-        missing = InputFormDeriver(concepts={}, position=FormPosition.INPUT).derive_concept(name="missing", concept_ref="elsewhere.Missing")
+        missing = InputFormDeriver(concepts={}, position=FormPosition.INPUT, node_budget=_NODE_BUDGET).derive_concept(
+            name="missing", concept_ref="elsewhere.Missing"
+        )
 
         assert missing.kind == FieldKind.UNKNOWN
         assert missing.concept_ref == "elsewhere.Missing"
@@ -100,7 +113,9 @@ class TestInputFormDeriverEscapeHatches:
         concepts: dict[str, ConceptBlueprint | str] = {
             "demo.RefinedScore": ConceptBlueprint(description="Refines a dependency's score", refines="dep->other.Score"),
         }
-        node = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT).derive_concept(name="score", concept_ref="demo.RefinedScore")
+        node = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=_NODE_BUDGET).derive_concept(
+            name="score", concept_ref="demo.RefinedScore"
+        )
 
         assert node.kind == FieldKind.UNKNOWN
         assert node.refines == ["dep->other.Score"]
@@ -114,7 +129,9 @@ class TestInputFormDeriverEscapeHatches:
         registry = get_class_registry()
         registry.register_class(SelfReferentialPayload)
         try:
-            node = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT).derive_concept(name="recursive", concept_ref="demo.Recursive")
+            node = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=_NODE_BUDGET).derive_concept(
+                name="recursive", concept_ref="demo.Recursive"
+            )
         finally:
             registry.unregister_class(SelfReferentialPayload)
 
@@ -132,7 +149,9 @@ class TestInputFormDeriverEscapeHatches:
         registry = get_class_registry()
         registry.register_class(RootBackedPayload)
         try:
-            node = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT).derive_concept(name="root_backed", concept_ref="demo.RootBacked")
+            node = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=_NODE_BUDGET).derive_concept(
+                name="root_backed", concept_ref="demo.RootBacked"
+            )
         finally:
             registry.unregister_class(RootBackedPayload)
 
@@ -150,7 +169,9 @@ class TestInputFormDeriverEscapeHatches:
         registry = get_class_registry()
         registry.register_class(RootBackedSlug)
         try:
-            node = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT).derive_concept(name="slug", concept_ref="demo.Slug")
+            node = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=_NODE_BUDGET).derive_concept(
+                name="slug", concept_ref="demo.Slug"
+            )
         finally:
             registry.unregister_class(RootBackedSlug)
 
@@ -166,7 +187,9 @@ class TestInputFormDeriverEscapeHatches:
         registry = get_class_registry()
         registry.register_class(RootBackedTagList)
         try:
-            node = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT).derive_concept(name="tag_list", concept_ref="demo.TagList")
+            node = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=_NODE_BUDGET).derive_concept(
+                name="tag_list", concept_ref="demo.TagList"
+            )
         finally:
             registry.unregister_class(RootBackedTagList)
 
@@ -190,9 +213,9 @@ def _branching_concepts(*, width: int, depth: int) -> dict[str, ConceptBlueprint
 class TestInputFormDeriverSharedConcepts:
     def test_a_concept_referenced_by_several_fields_is_derived_once(self) -> None:
         """Sibling fields typed with one concept share its derived payload, so a deep branching crate derives level by level."""
-        top = InputFormDeriver(concepts=_branching_concepts(width=4, depth=12), position=FormPosition.INPUT).derive_concept(
-            name="top", concept_ref="demo.Level12"
-        )
+        top = InputFormDeriver(
+            concepts=_branching_concepts(width=4, depth=12), position=FormPosition.INPUT, node_budget=_UNREACHED_NODE_BUDGET
+        ).derive_concept(name="top", concept_ref="demo.Level12")
 
         parts = as_object(top).fields
         assert [part.name for part in parts] == ["part_0", "part_1", "part_2", "part_3"]
@@ -209,7 +232,9 @@ class TestInputFormDeriverSharedConcepts:
             "demo.Left": ConceptBlueprint(description="Left", structure={"right": _concept_field(concept_ref="demo.Right")}),
             "demo.Right": ConceptBlueprint(description="Right", structure={"left": _concept_field(concept_ref="demo.Left")}),
         }
-        root = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT).derive_concept(name="root", concept_ref="demo.Root")
+        root = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=_NODE_BUDGET).derive_concept(
+            name="root", concept_ref="demo.Root"
+        )
 
         via_left, via_right = as_object(root).fields
         right_under_left = as_object(as_object(via_left).fields[0])
@@ -218,3 +243,74 @@ class TestInputFormDeriverSharedConcepts:
         left_under_right = as_object(as_object(via_right).fields[0])
         assert left_under_right.fields[0].kind == FieldKind.UNKNOWN
         assert left_under_right.fields[0].concept_ref == "demo.Right"
+
+
+def _node_count(node: InputFormItemBase) -> int:
+    """The nodes the descriptor holds under `node`, itself included, a shared node counted at every place it is held."""
+    if isinstance(node, ObjectItem):
+        return 1 + sum(_node_count(field) for field in node.fields)
+    if isinstance(node, ListItem):
+        return 1 + _node_count(node.item)
+    return 1
+
+
+def _described_concept_refs(node: InputFormItemBase) -> set[str]:
+    """The concepts described under `node`, itself included, as an `object` rather than as `unknown`."""
+    described: set[str] = set()
+    if isinstance(node, ObjectItem):
+        if node.concept_ref is not None:
+            described.add(node.concept_ref)
+        for field in node.fields:
+            described |= _described_concept_refs(field)
+    elif isinstance(node, ListItem):
+        described |= _described_concept_refs(node.item)
+    return described
+
+
+class TestInputFormDeriverNodeBudget:
+    def test_concepts_reached_past_the_node_budget_are_unknown(self) -> None:
+        """A crate whose levels each hold the next one four times is described within the budget, the rest as `unknown`."""
+        top = InputFormDeriver(concepts=_branching_concepts(width=4, depth=12), position=FormPosition.INPUT, node_budget=1000).derive_concept(
+            name="top", concept_ref="demo.Level12"
+        )
+
+        assert _node_count(top) <= 1000
+        parts = as_object(top).fields
+        assert [part.name for part in parts] == ["part_0", "part_1", "part_2", "part_3"]
+        assert all(part.concept_ref == "demo.Level11" for part in parts)
+        assert parts[-1].kind == FieldKind.UNKNOWN
+        assert "demo.Level0" in _described_concept_refs(top), "The deepest levels are reached first, within the budget"
+
+    def test_the_budget_runs_across_every_concept_the_deriver_describes(self) -> None:
+        """Once a derivation has placed its budget, a later slot's concept is `unknown` too, while the first is described."""
+        deriver = InputFormDeriver(concepts=_branching_concepts(width=4, depth=4), position=FormPosition.INPUT, node_budget=500)
+
+        first = deriver.derive_concept(name="first", concept_ref="demo.Level4")
+        second = deriver.derive_concept(name="second", concept_ref="demo.Level4")
+
+        assert first.kind == FieldKind.OBJECT
+        assert _node_count(first) <= 500
+        assert second.kind == FieldKind.UNKNOWN
+        assert second.concept_ref == "demo.Level4"
+
+    def test_a_description_within_the_budget_is_unchanged(self) -> None:
+        """A budget the descriptor does not reach changes nothing in it."""
+        concepts = _branching_concepts(width=3, depth=3)
+
+        bounded = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=_node_count_of(concepts=concepts)).derive_concept(
+            name="top", concept_ref="demo.Level3"
+        )
+        unbounded = InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=_UNREACHED_NODE_BUDGET).derive_concept(
+            name="top", concept_ref="demo.Level3"
+        )
+
+        assert bounded.model_dump() == unbounded.model_dump()
+
+
+def _node_count_of(*, concepts: dict[str, ConceptBlueprint | str]) -> int:
+    """The nodes the description of the top level of a branching crate holds, all of it described."""
+    return _node_count(
+        InputFormDeriver(concepts=concepts, position=FormPosition.INPUT, node_budget=_UNREACHED_NODE_BUDGET).derive_concept(
+            name="top", concept_ref="demo.Level3"
+        )
+    )

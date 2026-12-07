@@ -103,13 +103,16 @@ def _content_leaf_kind(content_class: type[BaseModel]) -> InputShapeKind | None:
     return None
 
 
-def shape_of_class(content_class: type[BaseModel], *, title: str | None = None, description: str | None = None) -> InputShape:
-    """The plain-data shape of a content class, or of any pydantic class nested in one.
+def shape_of_class(content_class: type[BaseModel], *, node_budget: int, title: str | None = None, description: str | None = None) -> InputShape:
+    """The plain-data shape of a content class, or of any pydantic class nested in one, holding at most `node_budget` nodes.
 
     A class that several fields hold is described once and its fields reused (`PathScopedMemo`), so a few classes that
     each hold several fields of the next one are described level by level rather than once per path to each of them.
+    The shape is a tree, though, which holds a reused class again at every field holding it, so its nodes are counted,
+    a reused class with every node below it, and a class that would take the count past `node_budget` is described as
+    `ANY`, a value whose shape is not declared, as is every class reached after that.
     """
-    return _ShapeWalk().shape_of_class(content_class=content_class, title=title, description=description, seen=frozenset())
+    return _ShapeWalk(node_budget=node_budget).shape_of_class(content_class=content_class, title=title, description=description, seen=frozenset())
 
 
 class _StructureBody(NamedTuple):
@@ -120,10 +123,39 @@ class _StructureBody(NamedTuple):
 
 
 class _ShapeWalk:
-    """One description of a class's shape, which describes each nested class once."""
+    """One description of a class's shape, which describes each nested class once and holds at most `node_budget` nodes."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, node_budget: int) -> None:
         self._memo: PathScopedMemo[type[BaseModel], _StructureBody] = PathScopedMemo()
+        self._node_budget = node_budget
+        self._placed_nodes = 0
+        # By `id`, the number of nodes each counted shape holds, itself and every shape below it, beside the shape, which
+        # keeps its `id` from being reused while the walk lives.
+        self._node_counts: dict[int, tuple[int, InputShape]] = {}
+
+    def _node_count(self, *, shape: InputShape) -> int:
+        """The nodes `shape` holds, itself and every shape below it, each counted once per place it is held."""
+        counted = self._node_counts.get(id(shape))
+        if counted is not None and counted[1] is shape:
+            return counted[0]
+        count = 1 + sum(self._node_count(shape=field) for field in shape.fields.values())
+        if shape.item is not None:
+            count += self._node_count(shape=shape.item)
+        self._node_counts[id(shape)] = (count, shape)
+        return count
+
+    def _fits_budget(self, *, placed_before: int, node_count: int) -> bool:
+        """Whether nodes counting `node_count`, placed where `placed_before` nodes were placed, keep within the budget.
+
+        The nodes are counted as placed when they fit, and the `ANY` leaf standing for them when they do not. Whatever a
+        computation of them placed below them is counted again within `node_count`, so the count restarts from
+        `placed_before`.
+        """
+        if placed_before + node_count > self._node_budget:
+            self._placed_nodes = placed_before + 1
+            return False
+        self._placed_nodes = placed_before + node_count
+        return True
 
     def shape_of_class(self, *, content_class: type[BaseModel], title: str | None, description: str | None, seen: frozenset[type]) -> InputShape:
         leaf_kind = _content_leaf_kind(content_class)
@@ -133,11 +165,16 @@ class _ShapeWalk:
         if content_class in seen:
             # A recursive structure: the level that repeats is not described again.
             return _leaf(InputShapeKind.ANY, title=title, description=description)
+        placed_before = self._placed_nodes
+        if not self._fits_budget(placed_before=placed_before, node_count=1):
+            return _leaf(InputShapeKind.ANY, title=title, description=description)
         body = self._memo.recall_or_compute(
             key=content_class,
             path=seen,
             compute=lambda: self._structure_body(content_class=content_class, seen=seen | {content_class}),
         )
+        if not self._fits_budget(placed_before=placed_before, node_count=1 + sum(self._node_count(shape=field) for field in body.fields.values())):
+            return _leaf(InputShapeKind.ANY, title=title, description=description)
         return InputShape(kind=body.kind, title=title, description=description, fields=body.fields)
 
     def _structure_body(self, *, content_class: type[BaseModel], seen: frozenset[type]) -> _StructureBody:
@@ -216,12 +253,13 @@ def _scalar_kind(annotation: type) -> InputShapeKind:
     return InputShapeKind.ANY
 
 
-def shape_of_input(*, content_class: type[BaseModel] | None, is_list: bool) -> InputShape:
+def shape_of_input(*, content_class: type[BaseModel] | None, is_list: bool, node_budget: int) -> InputShape:
     """The plain-data shape of one declared input: its content class's, or a list of it for a list input.
 
-    An input whose concept declares no content class, `Anything`, has a shape that is not declared.
+    An input whose concept declares no content class, `Anything`, has a shape that is not declared. The shape holds at
+    most `node_budget` nodes (`shape_of_class`).
     """
-    shape = shape_of_class(content_class) if content_class is not None else _leaf(InputShapeKind.ANY)
+    shape = shape_of_class(content_class, node_budget=node_budget) if content_class is not None else _leaf(InputShapeKind.ANY)
     if is_list:
         return InputShape(kind=InputShapeKind.LIST, item=shape)
     return shape

@@ -16,6 +16,10 @@ from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.core.stuffs.yes_no_content import YesNoContent
 
+# A budget no shape of these tests comes near, and one no expansion of the branching classes below reaches.
+_NODE_BUDGET = 100_000
+_UNREACHED_NODE_BUDGET = 1_000_000_000
+
 
 class _LineItem(StructuredContent):
     description: str
@@ -58,7 +62,7 @@ class _Ticket(StructuredContent):
 
 class TestInputShape:
     def test_a_structure_lists_its_fields_with_their_kinds(self) -> None:
-        shape = shape_of_class(_Invoice)
+        shape = shape_of_class(_Invoice, node_budget=_NODE_BUDGET)
 
         assert shape.kind == InputShapeKind.STRUCTURE
         kinds = {field_name: field_shape.kind for field_name, field_shape in shape.fields.items()}
@@ -73,7 +77,7 @@ class TestInputShape:
         }
 
     def test_a_list_field_describes_its_items(self) -> None:
-        line_items = shape_of_class(_Invoice).fields["line_items"]
+        line_items = shape_of_class(_Invoice, node_budget=_NODE_BUDGET).fields["line_items"]
 
         assert line_items.item is not None
         amount = line_items.item.fields["amount"]
@@ -82,46 +86,46 @@ class TestInputShape:
         assert amount.description == "In euros"
 
     def test_native_contents_are_leaves(self) -> None:
-        assert shape_of_class(TextContent).kind == InputShapeKind.TEXT
-        assert shape_of_class(MarkdownContent).kind == InputShapeKind.MARKDOWN
-        assert shape_of_class(YesNoContent).kind == InputShapeKind.BOOLEAN
-        assert shape_of_class(ChoiceContent).kind == InputShapeKind.TEXT
-        assert shape_of_class(RatingContent).kind == InputShapeKind.NUMBER
-        assert "url" in shape_of_class(ImageContent).fields
+        assert shape_of_class(TextContent, node_budget=_NODE_BUDGET).kind == InputShapeKind.TEXT
+        assert shape_of_class(MarkdownContent, node_budget=_NODE_BUDGET).kind == InputShapeKind.MARKDOWN
+        assert shape_of_class(YesNoContent, node_budget=_NODE_BUDGET).kind == InputShapeKind.BOOLEAN
+        assert shape_of_class(ChoiceContent, node_budget=_NODE_BUDGET).kind == InputShapeKind.TEXT
+        assert shape_of_class(RatingContent, node_budget=_NODE_BUDGET).kind == InputShapeKind.NUMBER
+        assert "url" in shape_of_class(ImageContent, node_budget=_NODE_BUDGET).fields
 
     def test_a_recording_is_a_file_like_a_document(self) -> None:
-        assert shape_of_class(DocumentContent).kind == InputShapeKind.DOCUMENT
-        audio_shape = shape_of_class(AudioContent)
+        assert shape_of_class(DocumentContent, node_budget=_NODE_BUDGET).kind == InputShapeKind.DOCUMENT
+        audio_shape = shape_of_class(AudioContent, node_budget=_NODE_BUDGET)
         assert audio_shape.kind == InputShapeKind.DOCUMENT
         assert "url" in audio_shape.fields
-        recordings = shape_of_input(content_class=AudioContent, is_list=True)
+        recordings = shape_of_input(content_class=AudioContent, is_list=True, node_budget=_NODE_BUDGET)
         assert recordings.item is not None
         assert recordings.item.kind == InputShapeKind.DOCUMENT
 
     def test_a_recursive_structure_stops_where_it_repeats(self) -> None:
-        children = shape_of_class(_Node).fields["children"]
+        children = shape_of_class(_Node, node_budget=_NODE_BUDGET).fields["children"]
         assert children.item is not None
         assert children.item.kind == InputShapeKind.ANY
 
     def test_a_list_input_is_a_list_of_its_concept(self) -> None:
-        shape = shape_of_input(content_class=_LineItem, is_list=True)
+        shape = shape_of_input(content_class=_LineItem, is_list=True, node_budget=_NODE_BUDGET)
         assert shape.kind == InputShapeKind.LIST
         assert shape.item is not None
         assert shape.item.kind == InputShapeKind.STRUCTURE
 
     def test_an_input_without_a_content_class_has_an_undeclared_shape(self) -> None:
-        assert shape_of_input(content_class=None, is_list=False).kind == InputShapeKind.ANY
-        list_shape = shape_of_input(content_class=None, is_list=True)
+        assert shape_of_input(content_class=None, is_list=False, node_budget=_NODE_BUDGET).kind == InputShapeKind.ANY
+        list_shape = shape_of_input(content_class=None, is_list=True, node_budget=_NODE_BUDGET)
         assert list_shape.kind == InputShapeKind.LIST
         assert list_shape.item is not None
         assert list_shape.item.kind == InputShapeKind.ANY
 
     def test_a_shape_round_trips_through_json(self) -> None:
-        shape = shape_of_class(_Invoice)
+        shape = shape_of_class(_Invoice, node_budget=_NODE_BUDGET)
         assert InputShape.model_validate_json(shape.model_dump_json()) == shape
 
     def test_an_enum_or_a_literal_has_the_kind_of_its_values(self) -> None:
-        kinds = {field_name: field_shape.kind for field_name, field_shape in shape_of_class(_Ticket).fields.items()}
+        kinds = {field_name: field_shape.kind for field_name, field_shape in shape_of_class(_Ticket, node_budget=_NODE_BUDGET).fields.items()}
         assert kinds == {
             "priority": InputShapeKind.NUMBER,
             "mixed": InputShapeKind.ANY,
@@ -132,7 +136,7 @@ class TestInputShape:
         }
 
     def test_a_composite_is_undeclared(self) -> None:
-        assert shape_of_class(CompositeContent).kind == InputShapeKind.ANY
+        assert shape_of_class(CompositeContent, node_budget=_NODE_BUDGET).kind == InputShapeKind.ANY
 
 
 def _branching_classes(*, width: int, depth: int) -> type[BaseModel]:
@@ -146,7 +150,7 @@ def _branching_classes(*, width: int, depth: int) -> type[BaseModel]:
 
 
 def test_a_class_held_by_several_fields_is_described_once() -> None:
-    shape = shape_of_class(_branching_classes(width=4, depth=12))
+    shape = shape_of_class(_branching_classes(width=4, depth=12), node_budget=_UNREACHED_NODE_BUDGET)
 
     assert shape.kind == InputShapeKind.STRUCTURE
     assert sorted(shape.fields) == ["part_0", "part_1", "part_2", "part_3"]
@@ -154,3 +158,29 @@ def test_a_class_held_by_several_fields_is_described_once() -> None:
     last_part = shape.fields["part_3"]
     assert first_part.kind == InputShapeKind.STRUCTURE
     assert first_part.fields["part_0"] is last_part.fields["part_0"]
+
+
+def _node_count(shape: InputShape) -> int:
+    """The nodes `shape` holds, itself included, a shared shape counted at every place it is held."""
+    count = 1 + sum(_node_count(field) for field in shape.fields.values())
+    if shape.item is not None:
+        count += _node_count(shape.item)
+    return count
+
+
+def test_classes_reached_past_the_node_budget_have_no_declared_shape() -> None:
+    shape = shape_of_class(_branching_classes(width=4, depth=12), node_budget=1000)
+
+    assert _node_count(shape) <= 1000
+    assert shape.kind == InputShapeKind.STRUCTURE
+    assert shape.fields["part_3"].kind == InputShapeKind.ANY
+    assert shape.fields["part_0"].kind == InputShapeKind.STRUCTURE
+
+
+def test_a_shape_within_the_budget_is_unchanged() -> None:
+    branching_class = _branching_classes(width=3, depth=3)
+    unbounded = shape_of_class(branching_class, node_budget=_UNREACHED_NODE_BUDGET)
+
+    bounded = shape_of_class(branching_class, node_budget=_node_count(unbounded))
+
+    assert bounded == unbounded

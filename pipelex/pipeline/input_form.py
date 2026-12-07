@@ -34,7 +34,10 @@ sources feed it:
   class-backed concepts (`structure = "ClassName"`) are reflected from the class registry.
 
 The derivation is total: a node that cannot be mapped honestly reports `kind: "unknown"`, the
-renderer's raw escape hatch against the sibling `json_schema`. Call it inside the validation
+renderer's raw escape hatch against the sibling `json_schema`. So does every concept or class reached once a
+derivation holds `[interpreter.method_limits] max_shape_description_nodes` nodes, counting a shared node at every place
+it is held: a concept whose fields each hold several fields of the next one describes a tree that multiplies at every
+level, and the descriptor is a tree. Call it inside the validation
 library's window, beside `build_pipe_io_contracts`: class-backed reflection reads the class
 registry, and bundle-defined classes are only reliably current while their library is loaded.
 """
@@ -86,6 +89,7 @@ from pydantic import BaseModel, TypeAdapter
 from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined
 
+from pipelex.config import get_config
 from pipelex.core.concepts.annotation_shapes import (
     is_number_union,
     is_union,
@@ -183,7 +187,7 @@ def build_input_form(pipes: Sequence[PipeAbstract], *, qualified_crate: Qualifie
         `pipe_ref` → `PipeInputFormDescriptor` for every given pipe.
     """
     qualified = qualified_crate if qualified_crate is not None else qualify_current_library_crate()
-    deriver = InputFormDeriver(concepts=qualified.concepts, position=FormPosition.INPUT)
+    deriver = InputFormDeriver(concepts=qualified.concepts, position=FormPosition.INPUT, node_budget=_shape_description_node_budget())
     input_form: InputForm = {}
     for pipe in pipes:
         # Slot hints come from the qualified blueprint, not the runtime spec: `StuffSpec` stays
@@ -245,7 +249,7 @@ def build_output_form(pipes: Sequence[PipeAbstract], *, qualified_crate: Qualifi
         `pipe_ref` → `PipeOutputFormDescriptor` for every given pipe.
     """
     qualified = qualified_crate if qualified_crate is not None else qualify_current_library_crate()
-    deriver = InputFormDeriver(concepts=qualified.concepts, position=FormPosition.OUTPUT)
+    deriver = InputFormDeriver(concepts=qualified.concepts, position=FormPosition.OUTPUT, node_budget=_shape_description_node_budget())
     output_form: OutputForm = {}
     for pipe in pipes:
         node = deriver.derive_concept(name=_OUTPUT_NODE_NAME, concept_ref=pipe.output.concept.concept_ref)
@@ -274,6 +278,11 @@ def qualify_current_library_crate() -> QualifiedCrateContent:
     """
     crate = get_library_manager().get_crate(library_id=get_current_library()) or LibraryCrateFactory.make_from_blueprints([])
     return qualify_crate(crate)
+
+
+def _shape_description_node_budget() -> int:
+    """The most nodes one derivation of a method's form descriptors holds (`InputFormDeriver`)."""
+    return get_config().interpreter.method_limits.max_shape_description_nodes
 
 
 def _slot_hints_of(slot_value: "str | InputSlotBlueprint | None") -> dict[str, str] | None:
@@ -316,12 +325,51 @@ class InputFormDeriver:
     concept reached along several paths would be derived again for each of them, and a few concepts that each reference
     the next one several times would make the derivation multiply at every level. A reused node is the same node, under
     the name of the field that reaches it, so the descriptor is exactly the one a derivation without the memo produces.
+
+    The descriptor is a tree, though, which holds a reused node again at every place that reaches it, so the deriver
+    counts the nodes it places, a reused node with every node below it, against `node_budget`. A concept or a reflected
+    class that would take the count past it is placed as `unknown` (`_fits_budget`), and so is every concept or class
+    reached after that, whatever the slot or the pipe: the descriptor stays within the budget, and a derivation that
+    stays within it is unchanged.
     """
 
-    def __init__(self, *, concepts: dict[str, ConceptBlueprint | str], position: FormPosition) -> None:
+    def __init__(self, *, concepts: dict[str, ConceptBlueprint | str], position: FormPosition, node_budget: int) -> None:
         self._concepts = concepts
         self._position = position
         self._memo: PathScopedMemo[_ConceptNodeKey | _ClassFieldsKey, InputFormField | list[InputFormField]] = PathScopedMemo()
+        self._node_budget = node_budget
+        self._placed_nodes = 0
+        # By `id`, the number of nodes each counted node holds, itself and every node below it, beside the node, which
+        # keeps its `id` from being reused while the deriver lives.
+        self._node_counts: dict[int, tuple[int, InputFormItemBase]] = {}
+
+    # ---- Node budget ------------------------------------------------------------------------------
+
+    def _node_count(self, *, node: InputFormItemBase) -> int:
+        """The nodes `node` holds in the descriptor, itself and every node below it, each counted once per place it is held."""
+        counted = self._node_counts.get(id(node))
+        if counted is not None and counted[1] is node:
+            return counted[0]
+        count = 1
+        if isinstance(node, ObjectItem):
+            count += sum(self._node_count(node=field) for field in node.fields)
+        elif isinstance(node, ListItem):
+            count += self._node_count(node=node.item)
+        self._node_counts[id(node)] = (count, node)
+        return count
+
+    def _fits_budget(self, *, placed_before: int, node_count: int) -> bool:
+        """Whether nodes counting `node_count`, placed where `placed_before` nodes were placed, keep within the budget.
+
+        The nodes are counted as placed when they fit, and the `unknown` node standing for them when they do not. Whatever a
+        computation of them placed below them is counted again within `node_count`, so the count restarts from
+        `placed_before`.
+        """
+        if placed_before + node_count > self._node_budget:
+            self._placed_nodes = placed_before + 1
+            return False
+        self._placed_nodes = placed_before + node_count
+        return True
 
     # ---- Pipe slots -------------------------------------------------------------------------------
 
@@ -379,6 +427,9 @@ class InputFormDeriver:
         self._memo.touch(node=concept_ref)
         if concept_ref in seen:
             return _unknown_node(name=name, concept_ref=concept_ref)
+        placed_before = self._placed_nodes
+        if not self._fits_budget(placed_before=placed_before, node_count=1):
+            return _unknown_node(name=name, concept_ref=concept_ref)
         node = self._memo.recall_or_compute(
             key=_ConceptNodeKey(concept_ref=concept_ref),
             path=seen,
@@ -387,6 +438,8 @@ class InputFormDeriver:
         if isinstance(node, list):
             msg = f"The memo of the input-form derivation held field nodes where the node of concept '{concept_ref}' belongs"
             raise TypeError(msg)
+        if not self._fits_budget(placed_before=placed_before, node_count=self._node_count(node=node)):
+            return _unknown_node(name=name, concept_ref=concept_ref)
         return node if node.name == name else node.model_copy(update={"name": name})
 
     def _derive_concept_node(self, *, name: str, concept_ref: str, seen: frozenset[str]) -> InputFormField:
@@ -571,21 +624,17 @@ class InputFormDeriver:
                 classes_seen=frozenset({structure_class}),
             )
             return root_node.model_copy(update={"concept_ref": concept_ref, "refines": refines, "description": description or root_node.description})
-        return ObjectField(
-            name=name,
-            concept_ref=concept_ref,
-            refines=refines,
-            description=description,
-            required=True,
-            fields=self._reflected_class_fields(structure_class=structure_class, seen=seen, classes_seen=frozenset()),
-        )
+        fields = self._reflected_class_fields(structure_class=structure_class, seen=seen, classes_seen=frozenset())
+        if fields is None:
+            return _unknown_node(name=name, concept_ref=concept_ref, description=description, refines=refines)
+        return ObjectField(name=name, concept_ref=concept_ref, refines=refines, description=description, required=True, fields=fields)
 
     # ---- Class reflection -------------------------------------------------------------------------
 
     def _reflected_class_fields(
         self, *, structure_class: type[BaseModel], seen: frozenset[str], classes_seen: frozenset[type[BaseModel]]
-    ) -> list[InputFormField]:
-        """One node per field the class declares, every annotation mapped on its own.
+    ) -> list[InputFormField] | None:
+        """One node per field the class declares, every annotation mapped on its own; `None` past the node budget.
 
         Reflection here is **partial**, deliberately unlike the native consistency probe's
         faithful-or-absent rule (`native_expansion._reflect_structure_class`): an annotation with no
@@ -599,9 +648,16 @@ class InputFormDeriver:
         A class declaring no field yields no nodes, and the `object` node built over them says so
         with an empty `fields` list: a payload that demands nothing — the class-backed twin of an
         empty authored structure table, not an opaque payload.
+
+        A class whose fields would take the descriptor past its node budget is not described (`None`), and the caller
+        places an `unknown` node where its `object` node belongs, as it does for a class reached once the budget is spent.
         """
         key = _ClassFieldsKey(structure_class=structure_class)
         path: frozenset[Any] = seen | classes_seen
+        # The fields are counted with the `object` node holding them, which the caller places.
+        placed_before = self._placed_nodes
+        if not self._fits_budget(placed_before=placed_before, node_count=1):
+            return None
         fields = self._memo.recall_or_compute(
             key=key,
             path=path,
@@ -612,6 +668,8 @@ class InputFormDeriver:
         if not isinstance(fields, list):
             msg = f"The memo of the input-form derivation held a single node where the fields of class '{structure_class.__name__}' belong"
             raise TypeError(msg)
+        if not self._fits_budget(placed_before=placed_before, node_count=1 + sum(self._node_count(node=field) for field in fields)):
+            return None
         return fields
 
     def _derive_reflected_class_fields(
@@ -679,9 +737,10 @@ class InputFormDeriver:
                 # A `RootModel` IS its root value on the wire, so its node is the root annotation's:
                 # an `object` over the synthetic `root` field would state a shape `model_validate` rejects.
                 return self._reflected_node(name=name, annotation=_root_annotation_of(root_model_class=nested_class), seen=seen, classes_seen=deeper)
-            return ObjectField(
-                name=name, required=True, fields=self._reflected_class_fields(structure_class=nested_class, seen=seen, classes_seen=classes_seen)
-            )
+            fields = self._reflected_class_fields(structure_class=nested_class, seen=seen, classes_seen=classes_seen)
+            if fields is None:
+                return _unknown_node(name=name)
+            return ObjectField(name=name, required=True, fields=fields)
         return _unknown_node(name=name)
 
     def _reflected_list_node(self, *, name: str, annotation: Any, seen: frozenset[str], classes_seen: frozenset[type[BaseModel]]) -> InputFormField:

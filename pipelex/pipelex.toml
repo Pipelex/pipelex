@@ -650,6 +650,13 @@ max_expected_shape_fields = 1000
 # validation, which walks each pipe it dry-runs, and by a run with file inputs before any input is stored. A method of
 # ordinary size visits far fewer.
 max_file_input_walk_visits = 10000
+# The most nodes one description of shapes holds, counting a concept or a class at every place it is held: the input and
+# output form descriptors of a method's pipes, each derived once for all of them, and the shape of one input of a
+# PipeDocGen step that its template is checked against. A concept whose fields each hold several fields of the next one
+# describes a tree that multiplies at every level, so past it, every further concept or class reached is described as
+# unknown: the descriptor's unknown node, an input shape's any. Nothing is refused. A method of ordinary size describes
+# far fewer.
+max_shape_description_nodes = 100000
 # A value a run builds may hold one part in several places: a PipeCompose field written { from = "x" } holds the very
 # value x names. Written out, as a response, a stored result or a step of the run's graph, a shared part is repeated
 # wherever it is reached, so a chain of steps that each copy the last value into two fields doubles what is written at
