@@ -119,8 +119,9 @@ class TestMistralFactoryDocumentPrep:
         mock_client.files.upload_async.assert_awaited_once_with(
             file={"file_name": "scan.pdf", "content": file_content},
             purpose="ocr",
+            http_headers=None,
         )
-        mock_client.files.get_signed_url_async.assert_awaited_once_with(file_id="file-xyz")
+        mock_client.files.get_signed_url_async.assert_awaited_once_with(file_id="file-xyz", http_headers=None)
 
     async def test_make_mistral_document_url_chunk_base64_two_pass(self, mocker: MockerFixture) -> None:
         """A base64 first-pass result triggers a second preparation pass with both keep flags False, yielding a data URL."""
@@ -177,4 +178,5 @@ class TestMistralFactoryDocumentPrep:
         mock_client.files.upload_async.assert_awaited_once_with(
             file={"file_name": "report.pdf", "content": file_content},
             purpose="ocr",
+            http_headers=None,
         )

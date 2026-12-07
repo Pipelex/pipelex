@@ -1,12 +1,12 @@
 from mistralai.client.models import BaseModelCard, FTModelCard
 
+from pipelex.cogt.model_backends.backend import InferenceBackend
 from pipelex.providers.mistral.mistral_exceptions import MistralModelListingError
 from pipelex.providers.mistral.mistral_factory import MistralFactory
-from pipelex.runtime_hub import get_models_manager
 
 
-def mistral_list_available_models() -> list[BaseModelCard | FTModelCard]:
-    backend = get_models_manager().get_required_inference_backend("mistral")
+def mistral_list_available_models(*, backend: InferenceBackend) -> list[BaseModelCard | FTModelCard]:
+    """The models the backend serves, asked of its own endpoint with its own key: a gateway backend lists what the gateway serves."""
     mistral_client = MistralFactory.make_mistral_client(backend=backend)
     models_list_response = mistral_client.models.list()
     # The SDK keeps a card of a type it does not know as raw data, with no id or context length to list it by
