@@ -29,6 +29,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     ELEMENT_UNITS,
     ESCAPE_FACTOR,
     STEP_UNITS,
+    charge_data_conversion,
     compare_weight,
     data_text_bound,
     escaped_length,
@@ -297,10 +298,12 @@ def _value_text(*, value: Any, limit: int) -> str | None:
     if isinstance(value, str):
         return value
     # An object of the run's data is estimated without converting it, so that one rendering to far more text than
-    # `limit` is refused before it is converted.
-    estimate = data_text_bound(value, limit=limit) if is_data_object(value=value) else text_size(value, limit=limit)
-    if estimate > limit:
+    # `limit` is refused before it is converted, and the time its conversion takes is charged before it runs.
+    if not is_data_object(value=value):
+        return None if text_size(value, limit=limit) > limit else str(value)
+    if data_text_bound(value, limit=limit) > limit:
         return None
+    charge_data_conversion(value=value)
     return str(value)
 
 
@@ -951,7 +954,8 @@ def _deduplicating_work(*, inputs: CostInputs) -> int:
 
 def _rendered_text(*, inputs: CostInputs) -> int:
     """The text a filter renders its value to in a format of its own: an object of the run's data estimated without
-    converting it (`data_text_bound`), since the filter converts it anyway; any other value as `str` would print it.
+    converting it (`data_text_bound`), since the filter converts it anyway, and charged for the time its conversion takes
+    where the filter converts it (`jinja2_filters.py`); any other value as `str` would print it.
     """
     if is_data_object(value=inputs.value):
         return data_text_bound(inputs.value, limit=inputs.limit)

@@ -10,7 +10,13 @@ from pipelex.tools.jinja2.exceptions import Jinja2ContextError
 from pipelex.tools.jinja2.html_renderable import HtmlRenderable
 from pipelex.tools.jinja2.image_registry import ImageRegistry
 from pipelex.tools.jinja2.jinja2_models import Jinja2ContextKey
-from pipelex.tools.jinja2.jinja2_render_budget import DEFAULT_RENDER_BUDGET_UNITS, RenderBudget, active_render_budget
+from pipelex.tools.jinja2.jinja2_render_budget import (
+    DEFAULT_RENDER_BUDGET_UNITS,
+    RenderBudget,
+    active_render_budget,
+    charge_data_conversion,
+    is_data_object,
+)
 from pipelex.tools.jinja2.renderable_dispatch import type_implements
 from pipelex.tools.jinja2.tag_renderable import TagRenderable
 from pipelex.tools.jinja2.text_format_renderable import TextFormatRenderable
@@ -91,6 +97,7 @@ async def text_format(context: Context, value: Any, text_format: TextFormat | st
 
     # Protocol-based rendering, licensed by the value's type (see renderable_dispatch.py)
     if isinstance(value, TextFormatRenderable) and type_implements(value=value, protocol=TextFormatRenderable):
+        charge_data_conversion(value=value)
         return await value.rendered_for_template_async(text_format=applied_text_format)
     if isinstance(value, StrEnum):
         return value.value
@@ -138,19 +145,28 @@ async def tag(context: Context, value: Any, tag_name: str | None = None) -> str:
             # For registered images, use tag_name if provided, otherwise no default
             # (the placeholder already identifies the image)
         elif isinstance(value, TagRenderable) and type_implements(value=value, protocol=TagRenderable):
+            charge_data_conversion(value=value)
             rendered_value = await value.render_for_tag_async()
             if final_tag_name is None:
                 final_tag_name = value.default_tag_name
         else:
-            rendered_value = str(value)
+            rendered_value = _converted_text(value=value)
     elif isinstance(value, TagRenderable) and type_implements(value=value, protocol=TagRenderable):
+        charge_data_conversion(value=value)
         rendered_value = await value.render_for_tag_async()
         if final_tag_name is None:
             final_tag_name = value.default_tag_name
     else:
-        rendered_value = str(value)
+        rendered_value = _converted_text(value=value)
 
     return apply_tag_style(context=context, value=rendered_value, tag_name=final_tag_name)
+
+
+def _converted_text(*, value: Any) -> str:
+    """`str(value)`, charged for the time converting an object of the run's data takes before it runs."""
+    if is_data_object(value=value):
+        charge_data_conversion(value=value)
+    return str(value)
 
 
 def apply_tag_style(*, context: Context, value: str, tag_name: str | None = None) -> str:
