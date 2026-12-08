@@ -1,5 +1,21 @@
 # Changelog
 
+## [v0.133.0] - 2026-12-08
+
+### Added
+
+- **The `webpage` intent word (MTHDS standard 11.1.0)**: a document input, a concept refining `Document` or a list of documents may carry `hints = { intent = "webpage" }`, which says the value is a page on the web given by its address, so a form may ask for the address first and offer an upload as the fallback. Validation accepts it on a document-valued site with no warning, warns `hint_inapplicable_intent` on any other site, an image or a text included, where it warned `hint_unknown_intent` before, and the input-form descriptor carries it in the node's `hints`, the node keeping its `document` kind.
+- **Mistral OCR reads Word, PowerPoint and Excel files**: the `mistral` backend's `mistral-ocr`, `mistral-ocr-4.1` and `mistral-ocr-2512` now declare `docx`, `pptx` and `xlsx` beside PDF and images, so a `PipeExtract` step naming one of them is given an Office file itself, with no document converter, each slide and each sheet being a page; a step asking for page views still reads the file's PDF when a converter is configured.
+
+### Changed
+
+- **The intent vocabulary is the `mthds` package's (Breaking)**: `pipelex.language.intent_hints.IntentWord` is now `mthds.protocol.intent_hints.IntentWord`, re-exported, and an intent word's applicability is read from its `site_classes`, so pipelex keeps no copy of the vocabulary of its own. `IntentWord` gains `WEBPAGE`, so code matching exhaustively over it adds a `webpage` arm, and `HintSiteValueKind` gains `intent_site_class`, the standard's `IntentSiteClass` a site kind is judged as.
+- **`mthds` and `pipelex-sdk` versions, MTHDS standard 11.1.0 (Breaking)**: the pins move to `mthds==0.31.0`, the release following the MTHDS standard's `v11.1.0`, which adds the `webpage` intent word, and `pipelex-sdk==0.82.0`, the release built on it, whose removal of `PipelexAPIClient.upload`, `UploadInput` and `UploadedFile` since `0.80.0` reaches anyone importing `pipelex_sdk` beside pipelex. A crate pipelex normalizes is stamped `mthds_version` `11.1.0`, its fingerprint unchanged, and a `METHODS.toml` declaring `^10.0.0` or `10.*` now warns that the engine does not satisfy it; the 11.0.0 rules on a contract fact's `pattern` and on `page_views_dpi` were already enforced, and the error registry checks (`pipelex-dev check-error-registry`, `generate-error-registry`) read the 11.1.0 core registry, whose codes are 10.0.0's. Everyone downstream inherits those exact versions.
+
+### Fixed
+
+- **A Mistral OCR document sent inline keeps its type**: `MistralExtractWorker` now labels a document it sends as a data URL, a stored file or a caller's data URL, with the type run setup identified, where it labelled it with what sniffing the bytes said, which takes an Office file whose identifying entry comes late in its archive for a bare zip that Mistral refuses. `MistralFactory.make_mistral_document_url_chunk_from_uri` takes the type as `mime_type`, and without one labels the document by run setup's rule, the bytes and a data URL's declared type together; it also reads a stored document once, where it loaded and encoded it twice.
+
 ## [v0.132.1] - 2026-12-07
 
 ### Added

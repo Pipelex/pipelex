@@ -52,6 +52,8 @@ from pipelex.config import get_config
 from pipelex.providers.mistral.mistral_exceptions import MistralExtractResponseError, MistralWorkerConfigurationError
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.async_utils import gather_bounded
+from pipelex.tools.misc.filetype_utils import FILE_HEAD_NB_BYTES, format_key_from_mime_type, identify_mime_type
+from pipelex.tools.uri.data_url import is_data_url, parse_data_url
 from pipelex.tools.uri.prepared_file import PreparedFileBase64, PreparedFileHttpUrl, PreparedFileLocalPath, PreparedFileStorageUri
 from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
 
@@ -504,6 +506,7 @@ class MistralFactory:
         *,
         mistral_client: Mistral,
         uri: str,
+        mime_type: str | None = None,
         http_headers: dict[str, str] | None = None,
     ) -> DocumentURLChunkTypedDict:
         """Create a Mistral document_url document from a URI.
@@ -511,10 +514,17 @@ class MistralFactory:
         Resolves the URI and converts it to a format suitable for Mistral's OCR API.
         For HTTP URLs: kept as-is
         For local paths: uploads to Mistral and gets a signed URL
+        For anything else (a data URL, a stored file): a data URL, labelled with `mime_type` when it names a format
+
+        Mistral reads a data URL by its label and refuses one labelled `application/zip` or
+        `application/octet-stream`, which is what sniffing the bytes says of an Office file whose
+        identifying entry comes late in its archive. Run setup has already settled the file's type
+        from its bytes, its declared type and its name, so that type labels the data URL when known.
 
         Args:
             mistral_client: Mistral client (required for local file uploads)
             uri: The URI string to resolve (HTTP URL, local path, etc.)
+            mime_type: The file's type as run setup identified it, None when unknown
             http_headers: The headers the backend's extras factory adds to each request, sent with the upload and the signed-URL calls
 
         Returns:
@@ -547,13 +557,9 @@ class MistralFactory:
                 msg = f"Unexpected PreparedFileStorageUri for URI: {uri}"
                 raise TypeError(msg)
             case PreparedFileBase64():
-                # For base64 or other types, we'd need to handle differently
-                # For now, convert to base64 data URL
-                prepared_as_base64 = await prepare_file_from_uri(uri=uri, keep_http_url=False, keep_local_path=False)
-                if not isinstance(prepared_as_base64, PreparedFileBase64):
-                    msg = f"Failed to convert URI to base64: {uri}"
-                    raise TypeError(msg)
-                document_url = prepared_as_base64.as_data_url()
+                # A data URL or a stored file, its bytes already read: it is sent inline
+                inline_mime_type = cls._inline_document_mime_type(uri=uri, mime_type=mime_type, prepared=prepared)
+                document_url = f"data:{inline_mime_type};base64,{prepared.base64_data}"
 
         return DocumentURLChunkTypedDict(
             type="document_url",
@@ -563,6 +569,23 @@ class MistralFactory:
     #########################################################
     # Utils
     #########################################################
+    @classmethod
+    def _inline_document_mime_type(cls, *, uri: str, mime_type: str | None, prepared: PreparedFileBase64) -> str:
+        """The label of a document sent inline: the identified type when known, else run setup's rule applied here.
+
+        Without an identified type, which a caller of the kernel that skips run setup may leave out, the type comes from
+        the bytes and, for a data URL, its declared type, by `identify_mime_type`, so a correctly labelled Office data
+        URL whose bytes sniff as a bare zip keeps its Office label. The sniffed type stands when that names nothing.
+        """
+        if format_key_from_mime_type(mime_type=mime_type) is not None and mime_type is not None:
+            return mime_type
+        declared_mime_type = parse_data_url(uri=uri).media_type if is_data_url(uri=uri) else None
+        head = base64.b64decode(prepared.base64_data[: FILE_HEAD_NB_BYTES // 3 * 4])
+        identified_mime_type = identify_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=None)
+        if format_key_from_mime_type(mime_type=identified_mime_type) is not None and identified_mime_type is not None:
+            return identified_mime_type
+        return prepared.mime_type
+
     @classmethod
     async def upload_file_to_mistral_for_ocr(
         cls,

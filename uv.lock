@@ -2660,7 +2660,7 @@ wheels = [
 
 [[package]]
 name = "mthds"
-version = "0.30.1"
+version = "0.31.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
@@ -2669,9 +2669,9 @@ dependencies = [
     { name = "tomlkit" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8f/2c/a49b2b4993714199a672287b6727f09fbd5bc4314f7adf03f7e203167dbc/mthds-0.30.1.tar.gz", hash = "sha256:307f6f32b0aadf1a3cbfe01403117757f80802727bcbea628f13be6a57bf5a4b", size = 564714, upload-time = "2026-12-06T10:39:39.522Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/25/f6/615ab15b53ce64a6d32e3d2c845e246788a1978da066f0b4684a9891be77/mthds-0.31.0.tar.gz", hash = "sha256:f2ff77de243684d266e0b4d8972eb0b08aee26495120fcf2d899c5cf1cb10b2b", size = 567317, upload-time = "2026-12-08T19:53:02.035Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4c/d4/b1aa26d7e4f0210eab0099fe3b740d1a25ab9b67c4a2260e96057cfe63d3/mthds-0.30.1-py3-none-any.whl", hash = "sha256:8c1149cc5e909cbdd44893d8fea96fc6a78f4c56837b2daa099b42f9ea10ad6e", size = 222154, upload-time = "2026-12-06T10:39:38.155Z" },
+    { url = "https://files.pythonhosted.org/packages/3d/e2/6de9ea489a414df3f7db7ba0967404e6d0387af687ab3716aefe7b636a10/mthds-0.31.0-py3-none-any.whl", hash = "sha256:60d6671e6775491cf62af8b81f87515fc87d82d22e555cdbfa554b2f98eeea67", size = 223191, upload-time = "2026-12-08T19:53:00.721Z" },
 ]
 
 [[package]]
@@ -3469,7 +3469,7 @@ wheels = [
 
 [[package]]
 name = "pipelex"
-version = "0.132.1"
+version = "0.133.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
@@ -3654,7 +3654,7 @@ requires-dist = [
     { name = "mkdocs-meta-manager", marker = "extra == 'docs'", specifier = ">=1.1.0" },
     { name = "mkdocs-redirects", marker = "extra == 'docs'", specifier = "==1.2.2" },
     { name = "moto", extras = ["dynamodb", "s3"], marker = "extra == 'dev'", specifier = ">=5.0.0" },
-    { name = "mthds", specifier = "==0.30.1" },
+    { name = "mthds", specifier = "==0.31.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==1.19.1" },
     { name = "networkx", specifier = ">=3.4.2" },
     { name = "openai", specifier = ">=2.0.0" },
@@ -3665,7 +3665,7 @@ requires-dist = [
     { name = "opentelemetry-semantic-conventions", specifier = ">=0.59b0" },
     { name = "packaging", specifier = ">=24.0" },
     { name = "pillow", specifier = ">=13.0.0" },
-    { name = "pipelex-sdk", specifier = "==0.80.0" },
+    { name = "pipelex-sdk", specifier = "==0.82.0" },
     { name = "pipelex-tools", marker = "extra == 'dev'", specifier = ">=0.15.2" },
     { name = "pipelex-tools-py", specifier = ">=0.8.4" },
     { name = "polyfactory", specifier = ">=2.21.0" },
@@ -3784,7 +3784,7 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "pipelex-sdk"
-version = "0.80.0"
+version = "0.82.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
@@ -3792,9 +3792,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1b/cb/96b55bb6817a56cc19f7a418450499946c13d5927197421698a9ef9f3a0c/pipelex_sdk-0.80.0.tar.gz", hash = "sha256:033c2a6dc6443f7bce8825124e364bb3dd72ad3c8fdcc5591e5994364875b628", size = 994243, upload-time = "2026-12-06T10:57:20.032Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/93/98/52ca820d6a55a413323009a94a8f06397044d868c85b8bc913d34c433770/pipelex_sdk-0.82.0.tar.gz", hash = "sha256:26fde128f163572bb016bbd561227c2d5f49f5a4ff574ab8b3bbf6232adb7dc5", size = 1000316, upload-time = "2026-12-08T20:19:52.969Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/dd/6a/551d9ccce522eb94f5bda687a9898a1369adcbb02e080980bb07d04a7ebc/pipelex_sdk-0.80.0-py3-none-any.whl", hash = "sha256:26208f040d4df4e455852e667baa4d193ae95f0dbf1a8a7557753e7da401d639", size = 381026, upload-time = "2026-12-06T10:57:18.416Z" },
+    { url = "https://files.pythonhosted.org/packages/ab/ec/9c5dd7e200a3aac414425c0ac22105ebdc48cc9d1345143520e5855e7d71/pipelex_sdk-0.82.0-py3-none-any.whl", hash = "sha256:a945ed574a9227c55baf38ed7a4585fb83239832af1cb09641423d740e054d9b", size = 383192, upload-time = "2026-12-08T20:19:51.593Z" },
 ]
 
 [[package]]

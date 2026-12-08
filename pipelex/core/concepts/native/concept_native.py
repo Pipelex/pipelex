@@ -89,7 +89,7 @@ class NativeConceptCode(StrEnum):
 
         `Text` and `Markdown` (which refines it) are text-valued, `Number` number-valued, `Date` date-valued and `Time`
         time-valued, the standard's value classes. `Image` is image-valued, `Document` document-valued and `Audio`
-        audio-valued, which only the intent words `photo`, `screenshot` and `scan` and a file-valued output care about.
+        audio-valued, which only the intent words `photo`, `screenshot`, `scan` and `webpage` and a file-valued output care about.
         Every other native is a structured site holding no plain value, the verdict natives `YesNo`, `Choice` and
         `Rating` and the `Transcript` and its `TranscriptSegment` included.
         """
