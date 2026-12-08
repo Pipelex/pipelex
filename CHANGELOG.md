@@ -4,7 +4,13 @@
 
 ### Added
 
+- **The `webpage` intent word (MTHDS standard 11.1.0)**: a document input, a concept refining `Document` or a list of documents may carry `hints = { intent = "webpage" }`, which says the value is a page on the web given by its address, so a form may ask for the address first and offer an upload as the fallback. Validation accepts it on a document-valued site with no warning, warns `hint_inapplicable_intent` on any other site, an image or a text included, where it warned `hint_unknown_intent` before, and the input-form descriptor carries it in the node's `hints`, the node keeping its `document` kind.
 - **Mistral OCR reads Word, PowerPoint and Excel files**: the `mistral` backend's `mistral-ocr`, `mistral-ocr-4.1` and `mistral-ocr-2512` now declare `docx`, `pptx` and `xlsx` beside PDF and images, so a `PipeExtract` step naming one of them is given an Office file itself, with no document converter, each slide and each sheet being a page; a step asking for page views still reads the file's PDF when a converter is configured.
+
+### Changed
+
+- **The intent vocabulary is the `mthds` package's (Breaking)**: `pipelex.language.intent_hints.IntentWord` is now `mthds.protocol.intent_hints.IntentWord`, re-exported, and an intent word's applicability is read from its `site_classes`, so pipelex keeps no copy of the vocabulary of its own. `IntentWord` gains `WEBPAGE`, so code matching exhaustively over it adds a `webpage` arm, and `HintSiteValueKind` gains `intent_site_class`, the standard's `IntentSiteClass` a site kind is judged as.
+- **Pipelex implements MTHDS standard 11.1.0 (Breaking)**: the runtime's standard version, read from the `mthds` package, moves from 10.0.0 to 11.1.0, so a package whose `METHODS.toml` caps `mthds_version` below it, such as `^10.0.0`, is now warned about as unsatisfied, and every normalized crate is stamped `11.1.0`, its fingerprint unchanged. The error registry checks (`pipelex-dev check-error-registry`, `generate-error-registry`) read the standard's 11.1.0 core registry, whose codes are 10.0.0's, and 11.0.0's rules on a contract fact's `pattern` and on `page_views_dpi` were already enforced.
 
 ### Fixed
 

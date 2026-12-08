@@ -1,6 +1,8 @@
 """Unit tests for the shared intent-hints language module (spec: mthds/docs/spec/intent-hints.md)."""
 
 import pytest
+from mthds.protocol.intent_hints import IntentSiteClass
+from mthds.protocol.intent_hints import IntentWord as MthdsIntentWord
 
 from pipelex.language.intent_hints import (
     INTENT_HINT_KEY,
@@ -51,10 +53,14 @@ class TestMergeHints:
 
 class TestVocabulary:
     def test_known_words(self):
-        for word in ("prose", "label", "rating", "quantity"):
+        for word in ("prose", "label", "rating", "quantity", "scan", "webpage"):
             assert is_intent_word_known(word)
         assert not is_intent_word_known("banana")
         assert not is_intent_word_known("")
+
+    def test_the_intent_vocabulary_is_the_mthds_package_s(self):
+        """Pipelex reads the `intent` vocabulary from `mthds` rather than keeping a copy of its own."""
+        assert IntentWord is MthdsIntentWord
 
     def test_known_keys(self):
         assert INTENT_HINT_KEY in KNOWN_HINT_KEYS
@@ -74,6 +80,13 @@ class TestApplicability:
             (IntentWord.QUANTITY, HintSiteValueKind.NUMBER_VALUED, True),
             (IntentWord.PROSE, HintSiteValueKind.OTHER, False),
             (IntentWord.RATING, HintSiteValueKind.OTHER, False),
+            (IntentWord.WEBPAGE, HintSiteValueKind.DOCUMENT_VALUED, True),
+            (IntentWord.WEBPAGE, HintSiteValueKind.IMAGE_VALUED, False),
+            (IntentWord.WEBPAGE, HintSiteValueKind.TEXT_VALUED, False),
+            (IntentWord.WEBPAGE, HintSiteValueKind.AUDIO_VALUED, False),
+            (IntentWord.SCAN, HintSiteValueKind.DOCUMENT_VALUED, True),
+            (IntentWord.SCAN, HintSiteValueKind.IMAGE_VALUED, True),
+            (IntentWord.PHOTO, HintSiteValueKind.DOCUMENT_VALUED, False),
         ],
     )
     def test_intent_word_applies(self, word: IntentWord, site_kind: HintSiteValueKind, applies: bool):
@@ -86,6 +99,8 @@ class TestApplicability:
             match word:
                 case IntentWord.SCAN:
                     assert applicable == [HintSiteValueKind.IMAGE_VALUED, HintSiteValueKind.DOCUMENT_VALUED]
+                case IntentWord.WEBPAGE:
+                    assert applicable == [HintSiteValueKind.DOCUMENT_VALUED]
                 case (
                     IntentWord.PROSE
                     | IntentWord.LABEL
@@ -99,6 +114,11 @@ class TestApplicability:
                 ):
                     assert len(applicable) == 1
         assert HintSiteValueKind.OTHER not in {kind for word in IntentWord for kind in intent_applicable_kinds(word=word)}
+
+    def test_every_standard_site_class_has_one_site_kind(self):
+        """Each value class the standard judges an intent word against is exactly one of pipelex's site kinds."""
+        classified = [kind.intent_site_class for kind in HintSiteValueKind if kind.intent_site_class is not None]
+        assert sorted(classified) == sorted(IntentSiteClass)
 
 
 class TestApplicableIntent:

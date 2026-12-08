@@ -148,6 +148,30 @@ class TestHintLintFindings:
         assert warning.pipe_code == "write"
         assert warning.variable_names == ["amount"]
 
+    def test_webpage_intent_warns_on_image_and_text_slots(self):
+        """`webpage` applies to a document-valued site only (standard 11.1.0)."""
+        warnings = _lint(
+            _crate(
+                {},
+                {
+                    "docs.read": PipeLLMBlueprint(
+                        description="read",
+                        inputs={
+                            "picture": InputSlotBlueprint(concept="Image", hints={"intent": "webpage"}),
+                            "address": InputSlotBlueprint(concept="Text", hints={"intent": "webpage"}),
+                        },
+                        output="Text",
+                        prompt="Use $address and $picture",
+                    )
+                },
+            )
+        )
+        assert [warning.error_type for warning in warnings] == [HintLintErrorType.HINT_INAPPLICABLE_INTENT] * 2
+        assert sorted(name for warning in warnings for name in warning.variable_names or []) == ["address", "picture"]
+        for warning in warnings:
+            assert "document-valued" in warning.message
+            assert warning.hint_key == "intent"
+
     # Payload bounds. Authored hint content is interpolated raw into `message`, and one finding
     # fires per unknown key — so a site naming many keys, or one very long value, could inflate
     # the warning payload of a channel an author invokes casually. Both are bounded.
@@ -240,6 +264,27 @@ class TestHintLintSilence:
                         inputs={"essays": InputSlotBlueprint(concept="Essay[]", hints={"intent": "prose"})},
                         output="Text",
                         prompt="Use $essays",
+                    )
+                },
+            )
+        )
+        assert warnings == []
+
+    def test_webpage_intent_on_document_slots_produces_no_warning(self):
+        """A document input marked as a web page validates clean, one document and a list of them alike."""
+        warnings = _lint(
+            _crate(
+                {"docs.Article": ConceptBlueprint(description="an article", refines="Document", hints={"intent": "webpage"})},
+                {
+                    "docs.read": PipeLLMBlueprint(
+                        description="read",
+                        inputs={
+                            "page": InputSlotBlueprint(concept="Document", hints={"intent": "webpage"}),
+                            "pages": InputSlotBlueprint(concept="Document[]", hints={"intent": "webpage"}),
+                            "article": InputSlotBlueprint(concept="Article"),
+                        },
+                        output="Text",
+                        prompt="Summarize $page, $pages and $article.",
                     )
                 },
             )
