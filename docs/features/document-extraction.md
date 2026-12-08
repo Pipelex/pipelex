@@ -34,8 +34,10 @@ Each extract model declares the file formats it reads, and a `PipeExtract` step 
 |---------------|-------|
 | `pypdfium2-extract-pdf` | PDF |
 | `docling-extract-text` | PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), HTML, Markdown (`.md`), CSV, plain text (`.txt`), WebVTT captions (`.vtt`), email messages (`.eml`) and images |
-| Mistral OCR (`mistral-ocr` and its versions) | PDF and images |
+| Mistral OCR (`mistral-ocr` and its versions) | PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`) and images |
 | `linkup-fetch` (Linkup) | Web pages, fetched from their URL |
+
+Mistral OCR reads an Office file itself, with no converter: each slide of a presentation and each sheet of a workbook is a page, and a Word document is paged as Mistral lays it out. A document sent to Mistral inline is labelled with the type run setup identified, since Mistral reads an inline document by its label.
 
 A file in a format the step's model does not read is refused before the run starts, with an input error that names the input, its format, the step, the model and the formats that model reads. Give the file in a format the model reads, choose a model that reads it, or, for an Office file, configure a document converter (see [Office Files and Page Views](#office-files-and-page-views)). When the step can only be reached through a condition, the run starts, and the step refuses the file the same way when it gets to it. See [File formats are checked before the run](../building-methods/concepts/native-concepts.md#file-formats-are-checked-before-the-run).
 
@@ -43,7 +45,7 @@ A step that asks for page views needs a PDF whatever its model reads, since page
 
 ## Office Files and Page Views
 
-When the runtime has a document converter (`[runtime.document_conversion]`, off by default), a `PipeExtract` step may read the PDF of a Word, Excel or PowerPoint file instead of the file. A step that asks for page views reads the PDF whenever some model that may serve it reads PDFs, even one that also reads the Office format, and its extraction reads that same PDF, so the page views and the extracted pages match one for one; a step whose models read no PDF, such as `linkup-fetch`, is refused its page views as before, and nothing is converted. A step without page views reads the PDF when a model that may serve it, any member of a waterfall included, does not read the file's format while some model that may serve it reads PDFs: with `@default-extract-document`, whose models read PDF and images, a Word file is converted, while `docling-extract-text`, which reads Word itself, is given the original. Each converted file is recorded in the run's trace with the PDF's page count, which is what the extraction is billed on. See [Office File Conversion](office-file-conversion.md) for the converters, what a conversion drops and where the PDF is kept.
+When the runtime has a document converter (`[runtime.document_conversion]`, off by default), a `PipeExtract` step may read the PDF of a Word, Excel or PowerPoint file instead of the file. A step that asks for page views reads the PDF whenever some model that may serve it reads PDFs, even one that also reads the Office format, and its extraction reads that same PDF, so the page views and the extracted pages match one for one; a step whose models read no PDF, such as `linkup-fetch`, is refused its page views as before, and nothing is converted. A step without page views reads the PDF when a model that may serve it, any member of a waterfall included, does not read the file's format while some model that may serve it reads PDFs: with `@default-extract-document`, whose fallback `pypdfium2-extract-pdf` reads only PDFs, a Word file is converted, while a step naming Mistral OCR or `docling-extract-text`, which read Word themselves, is given the original. Each converted file is recorded in the run's trace with the PDF's page count, which is what the extraction is billed on. See [Office File Conversion](office-file-conversion.md) for the converters, what a conversion drops and where the PDF is kept.
 
 ## Key Capabilities
 
