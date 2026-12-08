@@ -133,23 +133,28 @@ thinking_mode = "manual"
 
 # TODO: add support to pricing per page
 
+# Mistral OCR reads a document given as a `document_url`: a PDF, and, as live calls showed on 2026-12-08 for each model
+# below, a Word document (.docx), a PowerPoint presentation (.pptx) and an Excel workbook (.xlsx), each sheet of a
+# workbook being a page. Mistral's basic OCR page names PDF, PPTX and DOCX; XLSX is declared because the calls read it.
+# A step reads such a file as itself, not as its PDF, unless it asks for page views. An image goes as an `image_url`.
+
 [mistral-ocr-2512]
 model_type = "text_extractor"
 model_id = "mistral-ocr-2512"
 max_tokens = 16384
-inputs = ["pdf", "image"]
+inputs = ["pdf", "docx", "pptx", "xlsx", "image"]
 outputs = ["pages"]
 
 ["mistral-ocr-4.1"]
 model_type = "text_extractor"
 model_id = "mistral-ocr-4-1"
 max_tokens = 16384
-inputs = ["pdf", "image"]
+inputs = ["pdf", "docx", "pptx", "xlsx", "image"]
 outputs = ["pages"]
 
 [mistral-ocr]
 model_type = "text_extractor"
 model_id = "mistral-ocr-latest"
 max_tokens = 16384
-inputs = ["pdf", "image"]
+inputs = ["pdf", "docx", "pptx", "xlsx", "image"]
 outputs = ["pages"]

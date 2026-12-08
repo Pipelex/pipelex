@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Mistral OCR reads Word, PowerPoint and Excel files**: the `mistral` backend's `mistral-ocr`, `mistral-ocr-4.1` and `mistral-ocr-2512` now declare `docx`, `pptx` and `xlsx` beside PDF and images, so a `PipeExtract` step naming one of them is given an Office file itself, with no document converter, each slide and each sheet being a page; a step asking for page views still reads the file's PDF when a converter is configured.
+
+### Fixed
+
+- **A Mistral OCR document sent inline keeps its type**: `MistralExtractWorker` now labels a document it sends as a data URL, a stored file or a caller's data URL, with the type run setup identified, where it labelled it with what sniffing the bytes said, which takes an Office file whose identifying entry comes late in its archive for a bare zip that Mistral refuses. `MistralFactory.make_mistral_document_url_chunk_from_uri` takes the type as `mime_type`.
+
 ## [v0.132.1] - 2026-12-07
 
 ### Added

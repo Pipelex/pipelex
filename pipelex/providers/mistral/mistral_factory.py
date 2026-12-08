@@ -52,6 +52,7 @@ from pipelex.config import get_config
 from pipelex.providers.mistral.mistral_exceptions import MistralExtractResponseError, MistralWorkerConfigurationError
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.async_utils import gather_bounded
+from pipelex.tools.misc.filetype_utils import format_key_from_mime_type
 from pipelex.tools.uri.prepared_file import PreparedFileBase64, PreparedFileHttpUrl, PreparedFileLocalPath, PreparedFileStorageUri
 from pipelex.tools.uri.uri_bytes import MAX_CONCURRENT_URI_READS
 
@@ -504,6 +505,7 @@ class MistralFactory:
         *,
         mistral_client: Mistral,
         uri: str,
+        mime_type: str | None = None,
         http_headers: dict[str, str] | None = None,
     ) -> DocumentURLChunkTypedDict:
         """Create a Mistral document_url document from a URI.
@@ -511,10 +513,17 @@ class MistralFactory:
         Resolves the URI and converts it to a format suitable for Mistral's OCR API.
         For HTTP URLs: kept as-is
         For local paths: uploads to Mistral and gets a signed URL
+        For anything else (a data URL, a stored file): a data URL, labelled with `mime_type` when it names a format
+
+        Mistral reads a data URL by its label and refuses one labelled `application/zip` or
+        `application/octet-stream`, which is what sniffing the bytes says of an Office file whose
+        identifying entry comes late in its archive. Run setup has already settled the file's type
+        from its bytes, its declared type and its name, so that type labels the data URL when known.
 
         Args:
             mistral_client: Mistral client (required for local file uploads)
             uri: The URI string to resolve (HTTP URL, local path, etc.)
+            mime_type: The file's type as run setup identified it, None when unknown
             http_headers: The headers the backend's extras factory adds to each request, sent with the upload and the signed-URL calls
 
         Returns:
@@ -553,7 +562,10 @@ class MistralFactory:
                 if not isinstance(prepared_as_base64, PreparedFileBase64):
                     msg = f"Failed to convert URI to base64: {uri}"
                     raise TypeError(msg)
-                document_url = prepared_as_base64.as_data_url()
+                if format_key_from_mime_type(mime_type=mime_type) is None:
+                    document_url = prepared_as_base64.as_data_url()
+                else:
+                    document_url = f"data:{mime_type};base64,{prepared_as_base64.base64_data}"
 
         return DocumentURLChunkTypedDict(
             type="document_url",

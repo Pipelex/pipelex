@@ -411,3 +411,28 @@ class TestMistralExtractWorkerSemantic:
         make_document_chunk.assert_not_called()
         cast_client: Any = worker.mistral_client
         cast_client.ocr.process_async.assert_not_called()
+
+    async def test_a_document_reaches_mistral_labelled_with_the_type_run_setup_identified(self, mocker: MockerFixture) -> None:
+        """The document path hands the factory the input's identified type, which labels a document sent inline."""
+        worker = _make_worker(mocker)
+        mocker.patch("pipelex.providers.mistral.mistral_extract_worker.MistralFactory.make_request_headers", return_value=None)
+        make_document_chunk = mocker.patch(
+            "pipelex.providers.mistral.mistral_extract_worker.MistralFactory.make_mistral_document_url_chunk_from_uri",
+            return_value={"type": "document_url", "document_url": "data:application/vnd.ms-excel;base64,UEsD"},
+        )
+        mocker.patch(
+            "pipelex.providers.mistral.mistral_extract_worker.MistralFactory.make_extract_output_from_mistral_response",
+            return_value=mocker.sentinel.extract_output,
+        )
+        docx_mime_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        extract_job = mocker.MagicMock()
+        extract_job.extract_input.image_uri = None
+        extract_job.extract_input.document_uri = "pipelex-storage://bucket/report.docx"
+        extract_job.extract_input.mime_type = docx_mime_type
+        extract_job.job_params = _make_job_params(mocker)
+        extract_job.job_params.should_caption_images = False
+
+        extract_output = await worker._extract_pages(extract_job=extract_job)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert extract_output is mocker.sentinel.extract_output
+        assert make_document_chunk.call_args.kwargs["mime_type"] == docx_mime_type

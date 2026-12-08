@@ -143,6 +143,44 @@ class TestMistralFactoryDocumentPrep:
         prepare_mock.assert_awaited_with(uri="data:application/pdf;base64,Rmly", keep_http_url=False, keep_local_path=False)
         mock_client.files.upload_async.assert_not_awaited()
 
+    @pytest.mark.parametrize(
+        ("_topic", "mime_type", "expected_url"),
+        [
+            (
+                "run_type_labels_a_sniffed_zip",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,UEsD",
+            ),
+            ("unknown_type_keeps_the_sniffed_label", None, "data:application/zip;base64,UEsD"),
+            ("generic_type_keeps_the_sniffed_label", "application/octet-stream", "data:application/zip;base64,UEsD"),
+        ],
+    )
+    async def test_make_mistral_document_url_chunk_base64_labelled_by_run_type(
+        self,
+        mocker: MockerFixture,
+        _topic: str,
+        mime_type: str | None,
+        expected_url: str,
+    ) -> None:
+        """A document sent inline is labelled with the type run setup identified, which Mistral reads it by, when that type names a format."""
+        zip_file_type = FileType(extension="zip", mime="application/zip")
+        mocker.patch(
+            "pipelex.providers.mistral.mistral_factory.prepare_file_from_uri",
+            side_effect=[
+                PreparedFileBase64(base64_data="UEsD", file_type=zip_file_type),
+                PreparedFileBase64(base64_data="UEsD", file_type=zip_file_type),
+            ],
+        )
+        mock_client = _make_mistral_client(mocker)
+
+        chunk = await MistralFactory.make_mistral_document_url_chunk_from_uri(
+            mistral_client=cast("Mistral", mock_client),
+            uri="pipelex-storage://bucket/report.docx",
+            mime_type=mime_type,
+        )
+
+        assert chunk == {"type": "document_url", "document_url": expected_url}
+
     async def test_make_mistral_document_url_chunk_base64_second_pass_failure_raises(self, mocker: MockerFixture) -> None:
         """If the second preparation pass does not yield a base64 file, a TypeError is raised."""
         mocker.patch(

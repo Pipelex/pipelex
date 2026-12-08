@@ -73,6 +73,7 @@ class MistralExtractWorker(ExtractWorkerAbstract):
         elif document_uri := extract_job.extract_input.document_uri:
             extract_output = await self._extract_pages_from_document(
                 document_uri=document_uri,
+                mime_type=extract_job.extract_input.mime_type,
                 extract_job_params=extract_job.job_params,
                 http_headers=http_headers,
             )
@@ -95,6 +96,7 @@ class MistralExtractWorker(ExtractWorkerAbstract):
         self,
         document_uri: str,
         *,
+        mime_type: str | None = None,
         extract_job_params: ExtractJobParams,
         http_headers: dict[str, str] | None,
     ) -> ExtractOutput:
@@ -104,6 +106,7 @@ class MistralExtractWorker(ExtractWorkerAbstract):
             document = await MistralFactory.make_mistral_document_url_chunk_from_uri(
                 mistral_client=self.mistral_client,
                 uri=document_uri,
+                mime_type=mime_type,
                 http_headers=http_headers,
             )
         except (MistralError, httpx.TransportError) as sdk_exc:
