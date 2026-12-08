@@ -944,7 +944,7 @@ def _with_effective_hints(*, node: InputFormField, hints: dict[str, str] | None)
             return _recast_text_kind(node=node, hints=hints, to_prose=True)
         case IntentWord.LABEL | IntentWord.IDENTIFIER:
             return _recast_text_kind(node=node, hints=hints, to_prose=False)
-        case IntentWord.RATING | IntentWord.QUANTITY | IntentWord.PHOTO | IntentWord.SCREENSHOT | IntentWord.SCAN | None:
+        case IntentWord.RATING | IntentWord.QUANTITY | IntentWord.PHOTO | IntentWord.SCREENSHOT | IntentWord.SCAN | IntentWord.WEBPAGE | None:
             # A number keeps its kind, and an image or a document its own: the word rides as a hint for the consumer.
             return node.model_copy(update={"hints": hints})
 

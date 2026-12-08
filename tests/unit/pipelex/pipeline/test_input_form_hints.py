@@ -16,6 +16,10 @@ _CONCEPTS: dict[str, ConceptBlueprint | str] = {
     "docs.Badge": ConceptBlueprint(description="a badge", hints={"intent": "label", "emphasis": "base"}),
     "docs.SpecialBadge": ConceptBlueprint(description="a special badge", refines="docs.Badge", hints={"intent": "prose"}),
     "docs.PlainBadge": ConceptBlueprint(description="a plain badge", refines="docs.Badge"),
+    # Document-valued: `webpage` keeps the `document` kind and rides for the renderer.
+    "docs.WebPage": ConceptBlueprint(description="a web page", refines="native.Document", hints={"intent": "webpage"}),
+    # Image-valued: `webpage` does not apply, and still rides as preserved content.
+    "docs.Picture": ConceptBlueprint(description="a picture", refines="native.Image", hints={"intent": "webpage"}),
     # Number-valued chain.
     "docs.Score": ConceptBlueprint(description="a score", refines="native.Number", hints={"intent": "rating"}),
     # Structured concept: neither text- nor number-valued.
@@ -67,6 +71,16 @@ class TestConceptEffectiveHints:
         node = _deriver().derive_concept(name="score", concept_ref="docs.Score")
         assert node.kind is FieldKind.NUMBER
         assert node.hints == {"intent": "rating"}
+
+    def test_webpage_intent_on_document_rides_without_changing_kind(self):
+        node = _deriver().derive_concept(name="page", concept_ref="docs.WebPage")
+        assert node.kind is FieldKind.DOCUMENT
+        assert node.hints == {"intent": "webpage"}
+
+    def test_webpage_intent_on_image_rides_without_changing_kind(self):
+        node = _deriver().derive_concept(name="picture", concept_ref="docs.Picture")
+        assert node.kind is FieldKind.IMAGE
+        assert node.hints == {"intent": "webpage"}
 
     def test_inapplicable_intent_on_object_rides_without_changing_kind(self):
         node = _deriver().derive_concept(name="card", concept_ref="docs.Card")
