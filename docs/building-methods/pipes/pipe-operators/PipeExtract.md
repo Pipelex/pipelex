@@ -43,7 +43,7 @@ Common extraction model handles:
 Common model aliases:
 
 - `@default-extract-web-page`: Default for web page extraction (Linkup Fetch)
-- `@default-extract-document`: Default for document extraction (Azure Document Intelligence)
+- `@default-extract-document`: Default for document extraction (Mistral OCR, falling back to local PDF text extraction with pypdfium2)
 - `@default-text-from-pdf`: Fast local PDF text extraction (pypdfium2)
 
 Extraction presets are defined in your model deck configuration and can include parameters like `max_nb_images` and `image_min_size`.

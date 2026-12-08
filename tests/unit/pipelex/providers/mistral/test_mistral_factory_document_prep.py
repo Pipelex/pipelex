@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import io
+import zipfile
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -18,6 +21,17 @@ if TYPE_CHECKING:
 
 PNG_FILE_TYPE = FileType(extension="png", mime="image/png")
 PDF_FILE_TYPE = FileType(extension="pdf", mime="application/pdf")
+DOCX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+def _late_entry_docx_base64() -> str:
+    """A Word archive opening with an entry that does not identify it, so sniffing its bytes says only `application/zip`."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("customXml/item1.xml", "<root/>")
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", "<document/>")
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 def _make_mistral_client(mocker: MockerFixture, *, uploaded_file_id: str = "file-abc", signed_url: str = "https://signed.example.com/doc") -> Any:
@@ -123,80 +137,59 @@ class TestMistralFactoryDocumentPrep:
         )
         mock_client.files.get_signed_url_async.assert_awaited_once_with(file_id="file-xyz", http_headers=None)
 
-    async def test_make_mistral_document_url_chunk_base64_two_pass(self, mocker: MockerFixture) -> None:
-        """A base64 first-pass result triggers a second preparation pass with both keep flags False, yielding a data URL."""
-        first_pass = PreparedFileBase64(base64_data="Rmly", file_type=PDF_FILE_TYPE)
-        second_pass = PreparedFileBase64(base64_data="U2Vj", file_type=PDF_FILE_TYPE)
+    async def test_make_mistral_document_url_chunk_base64_prepared_once(self, mocker: MockerFixture) -> None:
+        """A document already read as base64 is sent as a data URL of those bytes, prepared once, with no upload."""
         prepare_mock = mocker.patch(
             "pipelex.providers.mistral.mistral_factory.prepare_file_from_uri",
-            side_effect=[first_pass, second_pass],
+            return_value=PreparedFileBase64(base64_data="JVBERi0x", file_type=PDF_FILE_TYPE),
         )
         mock_client = _make_mistral_client(mocker)
 
         chunk = await MistralFactory.make_mistral_document_url_chunk_from_uri(
             mistral_client=cast("Mistral", mock_client),
-            uri="data:application/pdf;base64,Rmly",
+            uri="pipelex-storage://bucket/report.pdf",
         )
 
-        assert chunk == {"type": "document_url", "document_url": "data:application/pdf;base64,U2Vj"}
-        assert prepare_mock.await_count == 2
-        prepare_mock.assert_awaited_with(uri="data:application/pdf;base64,Rmly", keep_http_url=False, keep_local_path=False)
+        assert chunk == {"type": "document_url", "document_url": "data:application/pdf;base64,JVBERi0x"}
+        prepare_mock.assert_awaited_once_with(uri="pipelex-storage://bucket/report.pdf", keep_http_url=True, keep_local_path=True)
         mock_client.files.upload_async.assert_not_awaited()
 
     @pytest.mark.parametrize(
-        ("_topic", "mime_type", "expected_url"),
+        ("_topic", "uri", "mime_type", "expected_mime_type"),
         [
-            (
-                "run_type_labels_a_sniffed_zip",
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                "data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,UEsD",
-            ),
-            ("unknown_type_keeps_the_sniffed_label", None, "data:application/zip;base64,UEsD"),
-            ("generic_type_keeps_the_sniffed_label", "application/octet-stream", "data:application/zip;base64,UEsD"),
+            ("run_type_labels_a_sniffed_zip", "pipelex-storage://bucket/report.docx", DOCX_MIME_TYPE, DOCX_MIME_TYPE),
+            ("unknown_type_keeps_the_sniffed_label", "pipelex-storage://bucket/report.docx", None, "application/zip"),
+            ("generic_type_keeps_the_sniffed_label", "pipelex-storage://bucket/report.docx", "application/octet-stream", "application/zip"),
+            ("a_data_url_keeps_its_office_label_without_a_run_type", "data:" + DOCX_MIME_TYPE + ";base64,...", None, DOCX_MIME_TYPE),
+            ("a_data_url_labelled_zip_stays_a_zip", "data:application/zip;base64,...", None, "application/zip"),
         ],
     )
     async def test_make_mistral_document_url_chunk_base64_labelled_by_run_type(
         self,
         mocker: MockerFixture,
         _topic: str,
+        uri: str,
         mime_type: str | None,
-        expected_url: str,
+        expected_mime_type: str,
     ) -> None:
-        """A document sent inline is labelled with the type run setup identified, which Mistral reads it by, when that type names a format."""
-        zip_file_type = FileType(extension="zip", mime="application/zip")
+        """A document sent inline is labelled with the type run setup identified, or by run setup's own rule when none is given.
+
+        The bytes are a Word archive whose identifying entry comes late, which sniffing takes for a bare zip.
+        """
+        late_entry_docx = _late_entry_docx_base64()
         mocker.patch(
             "pipelex.providers.mistral.mistral_factory.prepare_file_from_uri",
-            side_effect=[
-                PreparedFileBase64(base64_data="UEsD", file_type=zip_file_type),
-                PreparedFileBase64(base64_data="UEsD", file_type=zip_file_type),
-            ],
+            return_value=PreparedFileBase64(base64_data=late_entry_docx, file_type=FileType(extension="zip", mime="application/zip")),
         )
         mock_client = _make_mistral_client(mocker)
 
         chunk = await MistralFactory.make_mistral_document_url_chunk_from_uri(
             mistral_client=cast("Mistral", mock_client),
-            uri="pipelex-storage://bucket/report.docx",
+            uri=uri,
             mime_type=mime_type,
         )
 
-        assert chunk == {"type": "document_url", "document_url": expected_url}
-
-    async def test_make_mistral_document_url_chunk_base64_second_pass_failure_raises(self, mocker: MockerFixture) -> None:
-        """If the second preparation pass does not yield a base64 file, a TypeError is raised."""
-        mocker.patch(
-            "pipelex.providers.mistral.mistral_factory.prepare_file_from_uri",
-            side_effect=[
-                PreparedFileBase64(base64_data="Rmly", file_type=PDF_FILE_TYPE),
-                PreparedFileHttpUrl(url="https://example.com/file.pdf"),
-            ],
-        )
-        mock_client = _make_mistral_client(mocker)
-
-        with pytest.raises(TypeError, match="Failed to convert URI to base64"):
-            await MistralFactory.make_mistral_document_url_chunk_from_uri(
-                mistral_client=cast("Mistral", mock_client),
-                uri="data:application/pdf;base64,Rmly",
-            )
+        assert chunk == {"type": "document_url", "document_url": f"data:{expected_mime_type};base64,{late_entry_docx}"}
 
     # ---- upload_file_to_mistral_for_ocr ----
 

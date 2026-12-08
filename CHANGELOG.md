@@ -8,7 +8,7 @@
 
 ### Fixed
 
-- **A Mistral OCR document sent inline keeps its type**: `MistralExtractWorker` now labels a document it sends as a data URL, a stored file or a caller's data URL, with the type run setup identified, where it labelled it with what sniffing the bytes said, which takes an Office file whose identifying entry comes late in its archive for a bare zip that Mistral refuses. `MistralFactory.make_mistral_document_url_chunk_from_uri` takes the type as `mime_type`.
+- **A Mistral OCR document sent inline keeps its type**: `MistralExtractWorker` now labels a document it sends as a data URL, a stored file or a caller's data URL, with the type run setup identified, where it labelled it with what sniffing the bytes said, which takes an Office file whose identifying entry comes late in its archive for a bare zip that Mistral refuses. `MistralFactory.make_mistral_document_url_chunk_from_uri` takes the type as `mime_type`, and without one labels the document by run setup's rule, the bytes and a data URL's declared type together; it also reads a stored document once, where it loaded and encoded it twice.
 
 ## [v0.132.1] - 2026-12-07
 
