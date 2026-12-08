@@ -1700,8 +1700,10 @@ Each extract model declares the file formats it reads, and a `PipeExtract` step 
 |---------------|-------|
 | `pypdfium2-extract-pdf` | PDF |
 | `docling-extract-text` | PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), HTML, Markdown (`.md`), CSV, plain text (`.txt`), WebVTT captions (`.vtt`), email messages (`.eml`) and images |
-| Mistral OCR (`mistral-ocr` and its versions) | PDF and images |
+| Mistral OCR (`mistral-ocr` and its versions) | PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`) and images |
 | `linkup-fetch` (Linkup) | Web pages, fetched from their URL |
+
+Mistral OCR reads an Office file itself, with no converter: each slide of a presentation and each sheet of a workbook is a page, and a Word document is paged as Mistral lays it out. A document sent to Mistral inline is labelled with the type run setup identified, since Mistral reads an inline document by its label.
 
 A file in a format the step's model does not read is refused before the run starts, with an input error that names the input, its format, the step, the model and the formats that model reads. Give the file in a format the model reads, choose a model that reads it, or, for an Office file, configure a document converter (see [Office Files and Page Views](#office-files-and-page-views)). When the step can only be reached through a condition, the run starts, and the step refuses the file the same way when it gets to it. See [File formats are checked before the run](../building-methods/concepts/native-concepts.md#file-formats-are-checked-before-the-run).
 
@@ -1709,7 +1711,7 @@ A step that asks for page views needs a PDF whatever its model reads, since page
 
 ## Office Files and Page Views
 
-When the runtime has a document converter (`[runtime.document_conversion]`, off by default), a `PipeExtract` step may read the PDF of a Word, Excel or PowerPoint file instead of the file. A step that asks for page views reads the PDF whenever some model that may serve it reads PDFs, even one that also reads the Office format, and its extraction reads that same PDF, so the page views and the extracted pages match one for one; a step whose models read no PDF, such as `linkup-fetch`, is refused its page views as before, and nothing is converted. A step without page views reads the PDF when a model that may serve it, any member of a waterfall included, does not read the file's format while some model that may serve it reads PDFs: with `@default-extract-document`, whose models read PDF and images, a Word file is converted, while `docling-extract-text`, which reads Word itself, is given the original. Each converted file is recorded in the run's trace with the PDF's page count, which is what the extraction is billed on. See [Office File Conversion](office-file-conversion.md) for the converters, what a conversion drops and where the PDF is kept.
+When the runtime has a document converter (`[runtime.document_conversion]`, off by default), a `PipeExtract` step may read the PDF of a Word, Excel or PowerPoint file instead of the file. A step that asks for page views reads the PDF whenever some model that may serve it reads PDFs, even one that also reads the Office format, and its extraction reads that same PDF, so the page views and the extracted pages match one for one; a step whose models read no PDF, such as `linkup-fetch`, is refused its page views as before, and nothing is converted. A step without page views reads the PDF when a model that may serve it, any member of a waterfall included, does not read the file's format while some model that may serve it reads PDFs: with `@default-extract-document`, whose fallback `pypdfium2-extract-pdf` reads only PDFs, a Word file is converted, while a step naming Mistral OCR or `docling-extract-text`, which read Word themselves, is given the original. Each converted file is recorded in the run's trace with the PDF's page count, which is what the extraction is billed on. See [Office File Conversion](office-file-conversion.md) for the converters, what a conversion drops and where the PDF is kept.
 
 ## Key Capabilities
 
@@ -4924,6 +4926,7 @@ A `hints` table is a flat table of string keys to string values. The standard de
 | `photo` | image-valued sites | A picture taken of the world with a camera. |
 | `screenshot` | image-valued sites | A capture of a screen. |
 | `scan` | image-valued and document-valued sites | A paper document captured by a scanner or a camera. |
+| `webpage` | document-valued sites | A page on the web, given by its address, so a form may ask for the address first rather than for an upload. |
 
 `role` sits on an input slot and says how often a person changes that input:
 
@@ -5004,7 +5007,7 @@ hints = { intent = "prose" }   # overrides the inherited label
 
 ## Where hints surface
 
-Hints ride the library crate (a concept's effective hints are assembled during normalization; field and slot hints travel as authored) and land on the [input-form descriptor](../../under-the-hood/input-form-descriptor.md): every node's `hints` slot carries its final effective merge, and an applicable `intent` word feeds the node's `kind` — `prose` and `label` select between the `prose` and `text` kinds on text-valued nodes; `rating` and `quantity` ride the slot for the renderer without changing `kind`. On a plural site (a `Concept[]` slot, a list field), applicability is judged per item, and the merged hints appear on both the `list` node and its `item`.
+Hints ride the library crate (a concept's effective hints are assembled during normalization; field and slot hints travel as authored) and land on the [input-form descriptor](../../under-the-hood/input-form-descriptor.md): every node's `hints` slot carries its final effective merge, and an applicable `intent` word feeds the node's `kind` — on text-valued nodes `prose`, `code` and `question` select the `prose` kind, and `label` and `identifier` the `text` kind; `rating` and `quantity` ride the slot for the renderer without changing `kind`, and so do the file words: `photo`, `screenshot` and `scan` leave an `image` node an `image`, and `scan` and `webpage` leave a `document` node a `document`. A document input marked `webpage`, such as `page = { concept = "Document", hints = { intent = "webpage" } }` on a pipe that extracts a web page, tells a form it may ask for the page's address first, with an upload as the fallback. On a plural site (a `Concept[]` slot, a list field), applicability is judged per item, and the merged hints appear on both the `list` node and its `item`.
 
 Because hints are non-normative, the runtime never reads them: execution, validation verdicts, and pipe contracts are identical with and without them — and a method that authors no hints keeps its crate fingerprint, byte for byte.
 
@@ -8219,7 +8222,7 @@ Common extraction model handles:
 Common model aliases:
 
 - `@default-extract-web-page`: Default for web page extraction (Linkup Fetch)
-- `@default-extract-document`: Default for document extraction (Azure Document Intelligence)
+- `@default-extract-document`: Default for document extraction (Mistral OCR, falling back to local PDF text extraction with pypdfium2)
 - `@default-text-from-pdf`: Fast local PDF text extraction (pypdfium2)
 
 Extraction presets are defined in your model deck configuration and can include parameters like `max_nb_images` and `image_min_size`.
@@ -19471,7 +19474,7 @@ Kinds are decided by chain membership and declared types — never by sniffing a
 
 The crate the deriver reads is the current library's accumulated one, which holds the validated bundle and every `library_dirs` bundle loaded beside it — so a concept from a library dir, or a local concept refining one, follows the same rules as a local concept. A concept absent from that crate altogether is `unknown`.
 
-The table and rules above ARE the no-hint kind assignment — stated rules, not heuristics: with no applicable intent hint, a node's kind is exactly what they produce. An applicable authored `intent` (spec: MTHDS `intent-hints.md`) *feeds* that assignment, never competes with it: on a **text-valued** node — one whose site is a `text` field, a concept chained to `native.Text` or `native.Markdown`, or a description-only concept, judged per item on plural sites — an effective `intent = "prose"` yields `kind: "prose"` and `intent = "label"` yields `kind: "text"`; an absent, unknown, or inapplicable intent leaves the no-hint kind untouched. On a **number-valued** node, `rating` and `quantity` never change `kind` (both are `number`; the union has no finer kind) — they ride the `hints` slot for the renderer to honor. A time-formatted `text` node is *not* a text-valued site, so no intent word applies to it (and `native.Html`, being an `object` node, never reaches the text-valued judgment at all).
+The table and rules above ARE the no-hint kind assignment — stated rules, not heuristics: with no applicable intent hint, a node's kind is exactly what they produce. An applicable authored `intent` (spec: MTHDS `intent-hints.md`) *feeds* that assignment, never competes with it: on a **text-valued** node — one whose site is a `text` field, a concept chained to `native.Text` or `native.Markdown`, or a description-only concept, judged per item on plural sites — an effective `intent` of `prose`, `code` or `question` yields `kind: "prose"`, and one of `label` or `identifier` yields `kind: "text"`; an absent, unknown, or inapplicable intent leaves the no-hint kind untouched. On a **number-valued** node, `rating` and `quantity` never change `kind` (both are `number`; the union has no finer kind) — they ride the `hints` slot for the renderer to honor. The same holds on a file node: `photo`, `screenshot` and `scan` on an **image-valued** node and `scan` and `webpage` on a **document-valued** one never change its `image` or `document` kind, and ride the `hints` slot, so a renderer reading `webpage` may offer the page's address before an upload. A time-formatted `text` node is *not* a text-valued site, so no intent word applies to it (and `native.Html`, being an `object` node, never reaches the text-valued judgment at all).
 
 | Native concept | Kind |
 |---|---|
@@ -26663,7 +26666,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.132.1` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.133.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
