@@ -14,6 +14,9 @@ held in several places counts its characters as distinct once. An empty list, ma
 `max_repeated_characters` with `RepeatedValuesOverLimitError`. A value that shares nothing repeats nothing, so it is
 never refused, however large: this bounds what sharing adds to a dump, not the size of a run's output.
 
+`RepeatsMeter` measures several values together as they come, each one added once it is known, which is how a run's
+graph is held to the same limits as it records the values its nodes read and write (`pipelex.graph.stuff_io_spec`).
+
 The limits are read without raising (`repeated_values_limits`), through a slot the boot points at the loaded config: a
 process that dumps a working memory before, or without, booting is held to the defaults `pipelex/pipelex.toml` ships.
 """
@@ -120,12 +123,113 @@ def _is_text(*, value: object) -> bool:
     return isinstance(value, (str, bytes, bytearray))
 
 
+class RepeatsMeter:
+    """What writing out several values one after another repeats of the parts they share, measured as each is added.
+
+    Writing out values one after another writes a part they share once for each value that reaches it, as writing out a
+    list of them would. The meter keeps the expanded size of every composite it has measured, memoised by its identity,
+    so adding a value visits only the parts no earlier value held: a part shared by every value is measured once, and
+    adding values one by one costs, in all, what measuring them together once would. The meter holds every part it
+    measured, so that no identity it remembers is reused by another object while it is in use.
+    """
+
+    def __init__(self) -> None:
+        self._expanded_sizes: dict[int, tuple[int, int]] = {}
+        self._texts_seen: set[int] = set()
+        self._parts_held: list[object] = []
+        self._expanded_values = 0
+        self._expanded_characters = 0
+        self._distinct_values = 0
+        self._distinct_characters = 0
+
+    @property
+    def repeats(self) -> Repeats:
+        """What writing out every value added so far would repeat beyond the distinct parts they hold."""
+        return Repeats(
+            values=self._expanded_values - self._distinct_values,
+            characters=self._expanded_characters - self._distinct_characters,
+        )
+
+    def add(self, *, value: object) -> Repeats:
+        """Add `value` to the values measured together, and return what writing them all out would repeat.
+
+        The walk is iterative, so a deep value does not exhaust the interpreter's recursion, and it visits every
+        composite no earlier value held once. A composite met again inside itself, which a dump could not write, counts
+        as one value.
+
+        Args:
+            value: Any value a run holds, such as a stuff's content or a list of contents.
+
+        Returns:
+            The values and characters writing out every value added so far would repeat.
+        """
+        if not _is_composite(value=value):
+            scalar_values, scalar_characters = _scalar_weight(value=value)
+            self._expanded_values += scalar_values
+            self._expanded_characters += scalar_characters
+            self._count_distinct_scalar(value=value)
+            return self.repeats
+
+        in_progress: set[int] = set()
+        stack: list[tuple[object, bool]] = [(value, False)]
+        while stack:
+            node, parts_measured = stack.pop()
+            node_id = id(node)
+            if not parts_measured:
+                if node_id in self._expanded_sizes or node_id in in_progress:
+                    continue
+                in_progress.add(node_id)
+                stack.append((node, True))
+                for part in _parts_of(value=node):
+                    if _is_composite(value=part):
+                        part_id = id(part)
+                        if part_id not in self._expanded_sizes and part_id not in in_progress:
+                            stack.append((part, False))
+                continue
+
+            expanded_values = 1
+            expanded_characters = 0
+            self._distinct_values += 1
+            for part in _parts_of(value=node):
+                if _is_composite(value=part):
+                    part_values, part_characters = self._expanded_sizes.get(id(part), (1, 0))
+                else:
+                    part_values, part_characters = _scalar_weight(value=part)
+                    self._count_distinct_scalar(value=part)
+                expanded_values += part_values
+                expanded_characters += part_characters
+            self._expanded_sizes[node_id] = (expanded_values, expanded_characters)
+            self._parts_held.append(node)
+            in_progress.discard(node_id)
+
+        root_values, root_characters = self._expanded_sizes[id(value)]
+        self._expanded_values += root_values
+        self._expanded_characters += root_characters
+        return self.repeats
+
+    def _count_distinct_scalar(self, *, value: object) -> None:
+        """Count a scalar a dump writes as distinct: one value, and its characters unless that very text was counted.
+
+        A text held in several places, such as one input copied into several text fields, is written once for each, so
+        its characters count as distinct once.
+        """
+        scalar_values, scalar_characters = _scalar_weight(value=value)
+        self._distinct_values += scalar_values
+        if not _is_text(value=value):
+            self._distinct_characters += scalar_characters
+            return
+        if id(value) in self._texts_seen:
+            return
+        self._texts_seen.add(id(value))
+        self._parts_held.append(value)
+        self._distinct_characters += scalar_characters
+
+
 def measure_repeats(*, value: object) -> Repeats:
     """Count what a dump of `value` would write beyond the distinct parts it holds.
 
-    The walk is iterative, so a deep value does not exhaust the interpreter's recursion, and it visits every distinct
-    composite once: the expanded size of each is memoised by its identity. A composite met again inside itself, which a
-    dump could not write, counts as one value.
+    The expanded size of every composite is memoised by its identity (`RepeatsMeter`), so a part shared a million times
+    is measured once.
 
     Args:
         value: Any value a run holds, such as a stuff's content or a list of contents.
@@ -133,58 +237,7 @@ def measure_repeats(*, value: object) -> Repeats:
     Returns:
         The values and characters the dump would repeat.
     """
-    expanded_sizes: dict[int, tuple[int, int]] = {}
-    in_progress: set[int] = set()
-    texts_seen: set[int] = set()
-    # The texts measured are kept alive here, so that no identity in `texts_seen` is reused by another text meanwhile.
-    texts_held: list[object] = []
-    distinct_values = 0
-    distinct_characters = 0
-
-    if not _is_composite(value=value):
-        return Repeats(values=0, characters=0)
-
-    stack: list[tuple[object, bool]] = [(value, False)]
-    while stack:
-        node, parts_measured = stack.pop()
-        node_id = id(node)
-        if not parts_measured:
-            if node_id in expanded_sizes or node_id in in_progress:
-                continue
-            in_progress.add(node_id)
-            stack.append((node, True))
-            for part in _parts_of(value=node):
-                if _is_composite(value=part):
-                    part_id = id(part)
-                    if part_id not in expanded_sizes and part_id not in in_progress:
-                        stack.append((part, False))
-            continue
-
-        expanded_values = 1
-        expanded_characters = 0
-        distinct_values += 1
-        for part in _parts_of(value=node):
-            if _is_composite(value=part):
-                part_values, part_characters = expanded_sizes.get(id(part), (1, 0))
-            else:
-                part_values, part_characters = _scalar_weight(value=part)
-                distinct_values += part_values
-                # A text held in several places, such as one input copied into several text fields, is written once
-                # for each, so its characters count as distinct once.
-                if _is_text(value=part):
-                    if id(part) not in texts_seen:
-                        texts_seen.add(id(part))
-                        texts_held.append(part)
-                        distinct_characters += part_characters
-                else:
-                    distinct_characters += part_characters
-            expanded_values += part_values
-            expanded_characters += part_characters
-        expanded_sizes[node_id] = (expanded_values, expanded_characters)
-        in_progress.discard(node_id)
-
-    root_values, root_characters = expanded_sizes[id(value)]
-    return Repeats(values=root_values - distinct_values, characters=root_characters - distinct_characters)
+    return RepeatsMeter().add(value=value)
 
 
 def ensure_repeats_within_limits(*, value: object, slot: str, limits: RepeatedValuesLimits | None = None) -> None:
@@ -198,8 +251,21 @@ def ensure_repeats_within_limits(*, value: object, slot: str, limits: RepeatedVa
     Raises:
         RepeatedValuesOverLimitError: A dump would repeat more values, or more characters, than the limits allow.
     """
+    ensure_measured_repeats_within_limits(repeats=measure_repeats(value=value), slot=slot, limits=limits)
+
+
+def ensure_measured_repeats_within_limits(*, repeats: Repeats, slot: str, limits: RepeatedValuesLimits | None = None) -> None:
+    """Refuse values whose writing out was measured to repeat more of their shared parts than this runtime writes out.
+
+    Args:
+        repeats: What writing the values out would repeat, as `measure_repeats` or a `RepeatsMeter` measured it.
+        slot: The values as a caller reads them, such as "the values recorded in the run's graph".
+        limits: The limits to hold them to, `repeated_values_limits()` when None.
+
+    Raises:
+        RepeatedValuesOverLimitError: Writing them out would repeat more values, or more characters, than the limits allow.
+    """
     effective_limits = limits or repeated_values_limits()
-    repeats = measure_repeats(value=value)
     if repeats.values > effective_limits.max_values:
         msg = (
             f"Writing out {slot} would repeat more than {effective_limits.max_values} values of the parts it shares "

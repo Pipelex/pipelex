@@ -1138,8 +1138,10 @@ class PipeSequence(PipeController):
                     stuff_code=pipe_run_params.final_stuff_code if is_last_step else None,
                 )
             )
-            outcome = step_outcome
+            # Closed before the outcome counts as returned: closing writes the bound value out, which the run's graph may
+            # refuse past its repetition limits, and a refused binding closes its node as failed.
             binding_step.trace_end(job_metadata=job_metadata, node_id=node_id, outcome=step_outcome)
+            outcome = step_outcome
         finally:
             # The node is closed on the way out whatever stopped the binding, a content failing its own validation or a
             # cancellation included, so no binding node is left running. The step returned nothing only if it raised, and

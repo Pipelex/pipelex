@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A run's graph values are held to the repetition limits together**: with `stuff_json_content` on, the values a run's graph records are now measured together against `max_repeated_values` and `max_repeated_characters` as each one is recorded, so a run whose graph would write one shared part out again for many distinct stuffs, such as the outputs of `PipeCompose` steps copying one input inside each branch of a `PipeBatch`, fails with `pipelex.deployment.repeated_values_over_limit` at the step that passes the limit, where it used to complete with a graph holding a copy for each.
+
 ## [v0.133.0] - 2026-12-08
 
 ### Added

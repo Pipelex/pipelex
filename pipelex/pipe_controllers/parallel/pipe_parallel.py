@@ -857,11 +857,13 @@ class PipeParallel(PipeController):
         tracer_manager = GraphTracerManager.get_instance()
         if tracer_manager is None or trace_context.parent_node_id is None:
             return
+        graph_values = tracer_manager.graph_values_of(lookup_key=trace_context.lookup_key)
         for output_name_key, output_stuff in output_stuffs.items():
             output_spec = make_stuff_io_spec(
                 name=output_name_key,
                 stuff=output_stuff,
                 include_data=trace_context.data_inclusion.stuff_json_content,
+                graph_values=graph_values,
             )
             tracer_manager.register_controller_output(
                 lookup_key=trace_context.lookup_key,

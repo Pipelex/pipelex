@@ -16,6 +16,7 @@ from pipelex.core.stuffs.repeated_values import (
     REPEATED_VALUES_FALLBACK,
     RepeatedValuesLimits,
     Repeats,
+    RepeatsMeter,
     ensure_repeats_within_limits,
     measure_repeats,
     repeated_values_limits,
@@ -88,6 +89,37 @@ class TestRepeatedValues:
 
         assert repeats.values > 2**200
         assert repeats.characters == 3 * (2**200 - 1)
+
+    def test_values_added_one_by_one_repeat_what_they_repeat_measured_together(self) -> None:
+        shared = _pairs_chain(depth=4, text="abc")
+        values: list[object] = [ListContent[StuffContent](items=[shared, TextContent(text=f"own {index}")]) for index in range(6)]
+        meter = RepeatsMeter()
+
+        for value in values:
+            meter.add(value=value)
+
+        assert meter.repeats == measure_repeats(value=values)
+        assert meter.repeats.characters == 5 * 3 * 2**4 + 3 * (2**4 - 1)
+
+    def test_a_part_an_earlier_value_held_repeats_in_every_later_one(self) -> None:
+        """Distinct values each holding one text, such as composed outputs copying one input, repeat it but once."""
+        shared_text = "x" * 1000
+        meter = RepeatsMeter()
+
+        meter.add(value=TextContent(text=shared_text))
+        for _ in range(4):
+            meter.add(value=ListContent[StuffContent](items=[TextContent(text=shared_text)]))
+
+        assert meter.repeats.characters == 4 * len(shared_text)
+
+    def test_values_sharing_nothing_repeat_nothing_together(self) -> None:
+        meter = RepeatsMeter()
+
+        for index in range(50):
+            meter.add(value=ListContent[TextContent](items=[TextContent(text=f"paragraph {index}")]))
+        meter.add(value="a scalar")
+
+        assert meter.repeats == Repeats(values=0, characters=0)
 
     def test_a_value_within_the_limits_is_kept(self) -> None:
         ensure_repeats_within_limits(value=_pairs_chain(depth=3, text="abc"), slot="the output of the pipe 'combine'", limits=SMALL_LIMITS)

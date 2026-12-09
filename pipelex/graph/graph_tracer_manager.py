@@ -9,6 +9,7 @@ from pipelex.graph.condition_output_merge import ConditionOutputMerge
 from pipelex.graph.graph_tracer import GraphTracer
 from pipelex.graph.graph_tracer_protocol import GraphTracerProtocol
 from pipelex.graph.graphspec import GraphSpec, IOSpec, NodeKind
+from pipelex.graph.stuff_io_spec import GraphValuesMeter
 from pipelex.system.data_inclusion_config import DataInclusionConfig
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.registries.singleton import ABCSingletonMeta, MetaSingleton
@@ -250,6 +251,20 @@ class GraphTracerManager(metaclass=ABCSingletonMeta):
             The tracer if found, None otherwise.
         """
         return self._get_tracer(graph_id)
+
+    def graph_values_of(self, *, lookup_key: str) -> GraphValuesMeter | None:
+        """The meter of the values the run's graph records, or None when no tracer is open under `lookup_key`.
+
+        Every site that records a value on a node passes it to `make_stuff_io_spec`, which admits the value to it before
+        writing it out, so the graph's values are held together to the run's repetition limits as they are recorded.
+
+        Args:
+            lookup_key: The tracer lookup key, the trace context's `lookup_key`.
+        """
+        tracer = self._get_tracer(lookup_key)
+        if tracer is None:
+            return None
+        return tracer.graph_values
 
     ############################################################
     # Manager lifecycle
