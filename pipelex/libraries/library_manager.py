@@ -1024,7 +1024,11 @@ class LibraryManager(LibraryManagerAbstract):
             built_classes: CrateClasses | None = None
             if shares_built_classes and _holds_only_native_concepts(library=library):
                 class_cache_seed = get_class_registry().get_classes_dict()
-            cached_classes = CRATE_CLASS_CACHE.lookup(fingerprint=fingerprint, seed=class_cache_seed) if class_cache_seed is not None else None
+            cached_classes = (
+                CRATE_CLASS_CACHE.lookup(fingerprint=fingerprint, seed=class_cache_seed, field_order=crate.structure_field_order)
+                if class_cache_seed is not None
+                else None
+            )
             if cached_classes is not None:
                 class_registry = get_class_registry()
                 for class_name, structure_class in cached_classes.classes.items():
@@ -1143,7 +1147,11 @@ class LibraryManager(LibraryManagerAbstract):
             # Likewise, only a crate whose whole load succeeded gives its classes to the process's cache.
             if built_classes is not None and class_cache_seed is not None:
                 CRATE_CLASS_CACHE.insert(
-                    fingerprint=fingerprint, seed=class_cache_seed, built=built_classes, max_classes=crate_class_cache_max_classes()
+                    fingerprint=fingerprint,
+                    seed=class_cache_seed,
+                    field_order=crate.structure_field_order,
+                    built=built_classes,
+                    max_classes=crate_class_cache_max_classes(),
                 )
             return all_pipes
 
