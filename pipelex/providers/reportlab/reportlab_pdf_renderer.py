@@ -65,6 +65,7 @@ from pipelex.cogt.doc_gen.layout_image_pixels import (
     decoding_bytes,
     image_too_large_error,
     jpeg_coefficient_bytes,
+    png_line_bytes,
 )
 from pipelex.cogt.doc_gen.layout_tree import (
     FieldGridBlock,
@@ -304,7 +305,9 @@ def _decode_memory_budget(*, limits: DocGenLimitsConfig) -> int:
     a time, and smaller ones beside each other.
     """
     side_px = math.isqrt(limits.max_image_pixels - 1) + 1
-    nb_bytes = decoding_bytes(width_px=side_px, height_px=side_px, mode="RGBA", image_format="PNG")
+    # An 8-bit RGBA line: four bytes a pixel and its filter byte.
+    rgba_line_bytes = side_px * decoded_bytes_per_pixel(mode="RGBA") + 1
+    nb_bytes = decoding_bytes(width_px=side_px, height_px=side_px, mode="RGBA", image_format="PNG", file_line_bytes=rgba_line_bytes)
     scaled_pixels = min(limits.max_image_side_pixels**2, limits.max_image_pixels)
     return nb_bytes + _SCALING_TILE_BYTES + 2 * scaled_pixels * decoded_bytes_per_pixel(mode="RGBA")
 
@@ -334,7 +337,10 @@ def _embedded_image_bytes(*, pil_image: PilImage.Image, data: bytes, limits: Doc
             pil_image.draft("RGB", (max_side, max_side))
         scaling = _ImageScaling.of(source_size=pil_image.size, source_mode=pil_image.mode, mode=_scaling_mode(pil_image=pil_image), max_side=max_side)
     width_px, height_px = pil_image.size
-    nb_bytes += decoding_bytes(width_px=width_px, height_px=height_px, mode=pil_image.mode, image_format=pil_image.format)
+    file_line_bytes = png_line_bytes(data=data) if pil_image.format == "PNG" else None
+    nb_bytes += decoding_bytes(
+        width_px=width_px, height_px=height_px, mode=pil_image.mode, image_format=pil_image.format, file_line_bytes=file_line_bytes
+    )
     if scaling is not None:
         nb_bytes += scaling.working_bytes
     budget = _decode_memory_budget(limits=limits)

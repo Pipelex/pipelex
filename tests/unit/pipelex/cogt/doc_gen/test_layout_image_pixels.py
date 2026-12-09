@@ -1,8 +1,17 @@
+import io
+import struct
 import threading
 
 import pytest
+from PIL import Image as PilImage
 
-from pipelex.cogt.doc_gen.layout_image_pixels import ImageDecodeMemory, decoded_bytes_per_pixel, decoding_bytes, jpeg_coefficient_bytes
+from pipelex.cogt.doc_gen.layout_image_pixels import (
+    ImageDecodeMemory,
+    decoded_bytes_per_pixel,
+    decoding_bytes,
+    jpeg_coefficient_bytes,
+    png_line_bytes,
+)
 
 # Long enough for a thread that is free to go to have gone.
 _SETTLE_SECONDS = 0.2
@@ -44,18 +53,48 @@ class TestLayoutImagePixels:
     @pytest.mark.parametrize("size", [(1, 1_000_000), (1_000_000, 1)], ids=["tall", "wide"])
     def test_decoding_a_long_narrow_image_costs_more_than_its_pixels(self, size: tuple[int, int]) -> None:
         """A tall image costs a pointer per line, and a wide one its decoder's two lines."""
-        square = decoding_bytes(width_px=1000, height_px=1000, mode="RGBA", image_format="PNG")
-        narrow = decoding_bytes(width_px=size[0], height_px=size[1], mode="RGBA", image_format="PNG")
+        square = decoding_bytes(width_px=1000, height_px=1000, mode="RGBA", image_format="PNG", file_line_bytes=None)
+        narrow = decoding_bytes(width_px=size[0], height_px=size[1], mode="RGBA", image_format="PNG", file_line_bytes=None)
         assert square < 1000 * 1000 * 4 * 1.1
         assert narrow > 2 * square
+
+    @pytest.mark.parametrize(
+        ("mode", "save_options", "line_bytes"),
+        [
+            ("RGBA", {}, 1000 * 4 + 1),
+            ("RGB", {}, 1000 * 3 + 1),
+            ("LA", {}, 1000 * 2 + 1),
+            ("L", {}, 1000 + 1),
+            ("I;16", {}, 1000 * 2 + 1),
+            ("P", {"bits": 4}, 1000 // 2 + 1),
+            ("1", {}, 1000 // 8 + 1),
+        ],
+    )
+    def test_a_png_line_takes_the_bytes_its_header_declares(self, mode: str, save_options: dict[str, int], line_bytes: int) -> None:
+        buffer = io.BytesIO()
+        image = PilImage.new(mode, (1000, 2))
+        if mode == "P":
+            image.putpalette([value for index in range(16) for value in (index, index, index)])
+        image.save(buffer, "PNG", **save_options)
+        assert png_line_bytes(data=buffer.getvalue()) == line_bytes
+
+    def test_a_sixteen_bit_png_line_takes_two_bytes_a_sample(self) -> None:
+        ihdr = struct.pack(">IIBBBBB", 1000, 2, 16, 6, 0, 0, 0)
+        header = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", len(ihdr)) + b"IHDR" + ihdr
+        assert png_line_bytes(data=header) == 1000 * 8 + 1
+
+    def test_data_that_is_not_a_png_declares_no_line(self) -> None:
+        buffer = io.BytesIO()
+        PilImage.new("RGB", (10, 10)).save(buffer, "JPEG")
+        assert png_line_bytes(data=buffer.getvalue()) is None
 
     @pytest.mark.parametrize(
         ("image_format", "extra_copies"),
         [("PNG", 0), ("JPEG", 0), ("GIF", 0), ("TIFF", 0), ("WEBP", 3), ("AVIF", 4), ("JPEG2000", 6), ("PSD", 6), (None, 6)],
     )
     def test_a_format_that_decodes_whole_first_costs_its_buffers(self, image_format: str | None, extra_copies: int) -> None:
-        png = decoding_bytes(width_px=1000, height_px=1000, mode="RGB", image_format="PNG")
-        other = decoding_bytes(width_px=1000, height_px=1000, mode="RGB", image_format=image_format)
+        png = decoding_bytes(width_px=1000, height_px=1000, mode="RGB", image_format="PNG", file_line_bytes=None)
+        other = decoding_bytes(width_px=1000, height_px=1000, mode="RGB", image_format=image_format, file_line_bytes=None)
         assert other - png == extra_copies * 1000 * 1000 * 4
 
     @pytest.mark.parametrize(("mode", "nb_samples"), [("RGB", 3), ("CMYK", 4), ("L", 1)])

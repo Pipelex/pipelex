@@ -73,11 +73,19 @@ def decoded_bytes_per_pixel(*, mode: str) -> int:
     return 4
 
 
-# Pillow keeps a pointer to each line of an image, and a decoder holds two lines of the file's pixels, of up to eight
-# bytes a pixel (four channels of 16 bits).
+# Pillow keeps a pointer to each line of an image, and a decoder holds two lines of the file's pixels: for a PNG, at
+# the size its header gives a line, and for any other format at up to eight bytes a pixel (four channels of 16 bits).
 _LINE_POINTER_BYTES = 8
 _DECODER_LINES = 2
 _RAW_PIXEL_MAX_BYTES = 8
+# A PNG's header: its signature, then its IHDR chunk, whose width, bit depth and colour type sit at these offsets.
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_PNG_IHDR_TYPE = slice(12, 16)
+_PNG_WIDTH = slice(16, 20)
+_PNG_BIT_DEPTH = 24
+_PNG_COLOUR_TYPE = 25
+# The samples a pixel of each PNG colour type holds: grey, RGB, palette index, grey with alpha, RGBA.
+_PNG_SAMPLES_PER_PIXEL = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 # The formats whose decoder holds no more than those lines beside the image Pillow decodes it into.
 _LINE_DECODED_FORMATS = frozenset({"PNG", "JPEG", "MPO", "GIF", "BMP", "TIFF", "PPM"})
 # The others decode the whole image into buffers of their own first, at four bytes a pixel, this many times as measured
@@ -89,15 +97,32 @@ _UNMEASURED_DECODER_IMAGE_COPIES = 6
 _JPEG_COEFFICIENT_BYTES = 2
 
 
-def decoding_bytes(*, width_px: int, height_px: int, mode: str, image_format: str | None) -> int:
+def png_line_bytes(*, data: bytes) -> int | None:
+    """The bytes one line of a PNG file's pixels takes, as its header declares them, with the filter byte that opens it.
+
+    Returns:
+        The bytes, or `None` when the data does not open with a PNG header this reads.
+    """
+    if not data.startswith(_PNG_SIGNATURE) or len(data) <= _PNG_COLOUR_TYPE or data[_PNG_IHDR_TYPE] != b"IHDR":
+        return None
+    samples_per_pixel = _PNG_SAMPLES_PER_PIXEL.get(data[_PNG_COLOUR_TYPE])
+    if samples_per_pixel is None:
+        return None
+    width_px = int.from_bytes(data[_PNG_WIDTH], "big")
+    return (width_px * data[_PNG_BIT_DEPTH] * samples_per_pixel + 7) // 8 + 1
+
+
+def decoding_bytes(*, width_px: int, height_px: int, mode: str, image_format: str | None, file_line_bytes: int | None) -> int:
     """The bytes decoding an image of `width_px` by `height_px` pixels in `mode`, from a file in `image_format`, takes.
 
     They are its pixels, at the bytes a pixel of its mode takes, a pointer for each of its lines, two lines of the
-    file's pixels, and for a format that decodes the whole image into buffers of its own first, such as WebP, AVIF or
-    JPEG 2000, those buffers.
+    file's pixels, of `file_line_bytes` each when the file's header gives them (`png_line_bytes`) and otherwise of up
+    to eight bytes a pixel, and for a format that decodes the whole image into buffers of its own first, such as WebP,
+    AVIF or JPEG 2000, those buffers.
     """
+    line_bytes = width_px * _RAW_PIXEL_MAX_BYTES if file_line_bytes is None else file_line_bytes
     nb_bytes = width_px * height_px * decoded_bytes_per_pixel(mode=mode)
-    nb_bytes += height_px * _LINE_POINTER_BYTES + _DECODER_LINES * width_px * _RAW_PIXEL_MAX_BYTES
+    nb_bytes += height_px * _LINE_POINTER_BYTES + _DECODER_LINES * line_bytes
     if image_format not in _LINE_DECODED_FORMATS:
         copies = _DECODER_IMAGE_COPIES.get(image_format or "", _UNMEASURED_DECODER_IMAGE_COPIES)
         nb_bytes += copies * width_px * height_px * decoded_bytes_per_pixel(mode="RGBA")

@@ -1,6 +1,8 @@
 import base64
 import io
 import random
+import struct
+import zlib
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
@@ -36,6 +38,18 @@ def _bilevel_png_data_url(*, width: int, height: int) -> str:
     buffer = io.BytesIO()
     PilImage.new("1", (width, height), 1).save(buffer, "PNG")
     return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def _rgba_png_bytes(*, width: int, height: int, bit_depth: int) -> bytes:
+    """An opaque RGBA PNG of `bit_depth` bits a sample, written by hand since Pillow writes RGBA in 8 bits only."""
+    sample = b"\x80" * (bit_depth // 8)
+    line = b"\x00" + sample * 4 * width
+    ihdr = struct.pack(">IIBBBBB", width, height, bit_depth, 6, 0, 0, 0)
+
+    def chunk(chunk_type: bytes, payload: bytes) -> bytes:
+        return struct.pack(">I", len(payload)) + chunk_type + payload + struct.pack(">I", zlib.crc32(chunk_type + payload))
+
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(line * height)) + chunk(b"IEND", b"")
 
 
 def _embedded_image_sizes(*, pdf_data: bytes) -> list[tuple[int, int]]:
@@ -200,6 +214,19 @@ class TestReportlabPdfLimits:
         held_call = held_spy.call_args_list[0]
         assert held_call.kwargs["nb_bytes"] > held_call.kwargs["budget"]
         assert _embedded_image_sizes(pdf_data=pdf_data) == [(1, 100)]
+
+    @pytest.mark.parametrize(("bit_depth", "is_printed"), [(8, True), (16, False)])
+    def test_a_wide_png_is_charged_the_lines_its_bit_depth_makes(self, mocker: MockerFixture, bit_depth: int, is_printed: bool) -> None:
+        """Its decoder holds two lines of the file's pixels: an 8-bit one decodes alone, a 16-bit one, twice their size, is refused."""
+        _use_limits(mocker, max_image_pixels=100_000, max_image_side_pixels=100)
+        mocker.patch.object(reportlab_pdf_renderer, "_SCALING_TILE_BYTES", 1000)
+        url = "data:image/png;base64," + base64.b64encode(_rgba_png_bytes(width=50_000, height=2, bit_depth=bit_depth)).decode("ascii")
+        if is_printed:
+            pdf_data = render_layout(blocks=[ImageBlock(url=url, caption="Rule")])
+            assert _embedded_image_sizes(pdf_data=pdf_data) == [(100, 1)]
+        else:
+            with pytest.raises(DocGenRenderError, match="decoding it would take about"):
+                render_layout(blocks=[ImageBlock(url=url, caption="Rule")])
 
     @pytest.mark.parametrize(
         ("max_image_pixels", "max_image_side_pixels", "image_size", "embedded_size"),
