@@ -1,6 +1,6 @@
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
@@ -22,6 +22,19 @@ class StuffSpec(BaseModel):
     value at the run's input gate, and every fact is stated in the slot's input JSON Schema."""
     choice_values: list[str] | None = None
     """The option values of an input slot's `choices`, which its value must be one of, `None` when it declares none."""
+    hints: dict[str, str] | None = None
+    """The intent hints an expanded input slot authors, `None` elsewhere. Non-normative: nothing on the execution path reads
+    them. They ride the runtime spec only so the run's graph states them, in its pipe registry (D12)."""
+
+    @model_serializer(mode="wrap")
+    def serialize_without_absent_hints(self, handler: SerializerFunctionWrapHandler):
+        """Absent hints are an absent member, never `null`, so a slot that states none serializes as it did before hints
+        were carried. The return is deliberately unannotated, as on `ConceptBlueprint`.
+        """
+        dumped: dict[str, Any] = handler(self)
+        if dumped.get("hints") is None:
+            dumped.pop("hints", None)
+        return dumped
 
     def is_multiple(self) -> bool:
         return is_multiple_multiplicity(multiplicity=self.multiplicity)
