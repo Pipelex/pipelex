@@ -1,4 +1,3 @@
-import asyncio
 import re
 import string
 import sys
@@ -43,6 +42,7 @@ from pipelex.tools.jinja2.jinja2_parsing import parse_jinja2_template
 from pipelex.tools.jinja2.jinja2_render_budget import RenderBudgetExceededError
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.jinja2.template_owner import TemplateOwner
+from pipelex.tools.misc.async_utils import WorkerThreads
 from pipelex.tools.templating.templating_style import TemplatingStyle
 
 _TemplateError = TypeVar("_TemplateError", bound=PipelexError)
@@ -594,6 +594,15 @@ async def _render_template_async(
 # in a few milliseconds at most, less than handing it to a thread would cost to wait for.
 _INLINE_COMPILE_MAX_CHARS = 1024
 
+#: How many long templates compile at once in a process.
+_TEMPLATE_COMPILE_MAX_THREADS = 4
+
+# The pool a long template compiles in. On a loop that takes no callbacks from other threads, the deterministic loop that
+# runs Temporal workflow code among them, the compile runs inline instead, since that loop lends no thread
+# (`WorkerThreads.run`). The pool is bounded, so a burst of renders never takes the threads asyncio's default executor
+# lends every other blocking call of the process.
+_TEMPLATE_COMPILE_THREADS = WorkerThreads(name="pipelex-template-compile", max_workers=_TEMPLATE_COMPILE_MAX_THREADS)
+
 
 def render_jinja2_sync(
     template_source: str,
@@ -640,7 +649,8 @@ async def render_jinja2_async(
 
     A method's template is rendered through `pipelex.cogt.templating.template_rendering.render_template`, which says so.
     A template longer than `_INLINE_COMPILE_MAX_CHARS` is compiled in a worker thread, so that compiling it never
-    holds the event loop the other runs of the process share.
+    holds the event loop the other runs of the process share, and inline on a loop that lends no thread, such as the one
+    running Temporal workflow code.
     """
 
     def compile_template() -> _Jinja2Template:
@@ -653,7 +663,7 @@ async def render_jinja2_async(
             is_undefined_strict=is_undefined_strict,
         )
 
-    template = compile_template() if len(template_source) <= _INLINE_COMPILE_MAX_CHARS else await asyncio.to_thread(compile_template)
+    template = compile_template() if len(template_source) <= _INLINE_COMPILE_MAX_CHARS else await _TEMPLATE_COMPILE_THREADS.run(compile_template)
     prepared_templating_context = _prepare_templating_context(
         templating_context=templating_context,
         templating_style=templating_style,
