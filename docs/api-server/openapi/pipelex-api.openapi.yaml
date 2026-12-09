@@ -2980,6 +2980,32 @@ components:
         them, and a declared word is never empty. Only `value` matters to a payload; the rest is
 
         presentation. Closed shape (`extra="forbid"`), absent never `null`.'
+    ChoiceOptionFacts:
+      properties:
+        value:
+          type: string
+          title: Value
+        label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Label
+        description:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Description
+        tone:
+          anyOf:
+          - $ref: '#/components/schemas/Tone'
+          - type: 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - value
+      title: ChoiceOptionFacts
+      description: 'One option of a field''s `choices`, as the registry carries it: its value, and each word the method gives
+        it.'
     ChoiceOptionTable:
       properties:
         label:
@@ -3304,6 +3330,57 @@ components:
       required:
       - description
       title: ConceptBlueprint
+    ConceptFieldFacts:
+      properties:
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
+        unit:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Unit
+        choices:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/ChoiceOptionFacts'
+            type: array
+          - type: 'null'
+          title: Choices
+      additionalProperties: false
+      type: object
+      title: ConceptFieldFacts
+      description: The meaning facts one field of a concept's structure states.
+    ConceptMeaningFacts:
+      properties:
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
+        unit:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Unit
+        fields:
+          anyOf:
+          - additionalProperties:
+              $ref: '#/components/schemas/ConceptFieldFacts'
+            type: object
+          - type: 'null'
+          title: Fields
+      additionalProperties: false
+      type: object
+      title: ConceptMeaningFacts
+      description: The meaning facts a concept states, the members its `concept_registry` entry gains beside its existing
+        ones.
     ConceptStructureBlueprint:
       properties:
         minimum:

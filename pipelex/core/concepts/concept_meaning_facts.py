@@ -20,7 +20,7 @@ from pipelex.core.concepts.choice_options import ChoiceOptionValue
 from pipelex.language.contract_facts import Tone
 
 
-def _without_absent_members(dumped: dict[str, Any]) -> dict[str, Any]:
+def _without_absent_members(*, dumped: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in dumped.items() if value is not None}
 
 
@@ -44,7 +44,7 @@ class ChoiceOptionFacts(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_without_absent_words(self, handler: SerializerFunctionWrapHandler):
         """A word the method does not give is an absent member. The return is deliberately unannotated, as on `ConceptBlueprint`."""
-        return _without_absent_members(handler(self))
+        return _without_absent_members(dumped=handler(self))
 
 
 class ConceptFieldFacts(BaseModel):
@@ -73,7 +73,7 @@ class ConceptFieldFacts(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_without_absent_facts(self, handler: SerializerFunctionWrapHandler):
         """A fact the field does not state is an absent member. The return is deliberately unannotated, as on `ConceptBlueprint`."""
-        return _without_absent_members(handler(self))
+        return _without_absent_members(dumped=handler(self))
 
 
 class ConceptMeaningFacts(BaseModel):
@@ -105,7 +105,7 @@ class ConceptMeaningFacts(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_without_absent_facts(self, handler: SerializerFunctionWrapHandler):
         """A fact the concept does not state is an absent member. The return is deliberately unannotated, as on `ConceptBlueprint`."""
-        return _without_absent_members(handler(self))
+        return _without_absent_members(dumped=handler(self))
 
     def registry_members(self) -> dict[str, Any]:
         """The members this concept's `concept_registry` entry gains, as JSON: only those the method states."""

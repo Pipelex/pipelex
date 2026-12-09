@@ -4,6 +4,7 @@ from mthds.protocol.concept import ConceptAbstract
 from mthds.protocol.problem.registry import CoreCode
 from pydantic import Field, field_validator
 
+from pipelex.core.concepts.concept_meaning_facts import ConceptMeaningFacts
 from pipelex.core.concepts.concept_representation_generator import (
     ConceptRepresentationFormat,
     ConceptRepresentationGenerator,
@@ -57,6 +58,17 @@ class Concept(ConceptAbstract):
     whichever way it was written. A description-only concept whose code names a registered Python class takes that
     class as its structure, and is not described only. Excluded from serialization, like `declared_structure`.
     """
+    hints: dict[str, str] | None = Field(default=None, exclude=True)
+    """The concept's own intent hints, as its blueprint writes them; `None` when it writes none. Non-normative: nothing on
+    the execution path reads them. Excluded from serialization, like `declared_structure`."""
+    unit: str | None = Field(default=None, exclude=True)
+    """The unit the concept's blueprint declares, `None` when it declares none; the unit it inherits along `refines` is
+    resolved into `meaning_facts`. Excluded from serialization, like `declared_structure`."""
+    meaning_facts: ConceptMeaningFacts | None = Field(default=None, exclude=True)
+    """The meaning facts the run's graph states for this concept in its concept registry (`ConceptMeaningFacts`): its own
+    hints, its resolved unit and its fields' facts; `None` when it states none. Resolved once its library's concepts are
+    all loaded (`resolve_meaning_facts`), since a unit inherited along `refines` or held by a `concept` field needs
+    the concepts it names. Excluded from serialization, like `declared_structure`."""
 
     @field_validator("code")
     @classmethod

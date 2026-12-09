@@ -29,6 +29,7 @@ from pipelex.core.bundle_resources.bundle_resource import canonical_submitted_fi
 from pipelex.core.bundle_resources.exceptions import BundleResourcePathError
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
 from pipelex.core.concepts.concept_factory import ConceptFactory
+from pipelex.core.concepts.concept_meaning_resolution import resolve_meaning_facts
 from pipelex.core.concepts.helpers import make_qualified_structure_class_name
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.domains.domain import SpecialDomain
@@ -1040,6 +1041,9 @@ class LibraryManager(LibraryManagerAbstract):
                             if class_cache_seed.get(class_name) is not structure_class
                         },
                     )
+            # Each concept's meaning facts for the run's graph, resolved against every concept the library can name: a
+            # unit inherited along `refines` or held by a `concept` field may be another batch's or a dependency's.
+            all_concepts = resolve_meaning_facts(concepts=all_concepts, visible_concepts_by_ref=library.concept_library.root)
             library.concept_library.add_concepts(concepts=all_concepts)
 
             # A main-package concept's forward references may name any concept the library holds: this batch's,
@@ -1877,6 +1881,8 @@ class LibraryManager(LibraryManagerAbstract):
         # own dependencies are not loaded, a structure class still incomplete does not refuse the consumer's load: it
         # may name a concept of one of them, which is no fault of the package, and it fails at first use instead.
         dep_concepts = self._load_concepts_from_blueprints(dep_blueprints)
+        # A dependency's meaning facts name its own concepts and nothing else, as its forward references do.
+        dep_concepts = resolve_meaning_facts(concepts=dep_concepts, visible_concepts_by_ref={})
         child_library.concept_library.add_concepts(concepts=dep_concepts)
         self._run_concept_stage(
             loaded_concepts=dep_concepts, visible_concepts=dep_concepts, concept_sources=crate.source_map, refuses_unresolved_structures=False
