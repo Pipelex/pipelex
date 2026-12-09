@@ -135,6 +135,20 @@ class LibraryCrate(BaseModel):
         serialized = json.dumps(payload, sort_keys=True, ensure_ascii=True)
         return hashlib.sha256(serialized.encode()).hexdigest()
 
+    @property
+    def structure_field_order(self) -> tuple[tuple[str, tuple[str, ...]], ...]:
+        """Each concept declaring a structure table, by ref, with its field names in declaration order.
+
+        The fingerprint sorts every key it hashes, so two crates whose concepts declare the same fields in another order
+        share it, while the order is the one a concept's structure class and its graph's `fields` follow. Whatever is
+        built from a crate and kept by its fingerprint is kept with this order too (`CrateClassCache`).
+        """
+        return tuple(
+            (concept_ref, tuple(value.structure))
+            for concept_ref, value in sorted(self.concepts.items())
+            if isinstance(value, ConceptBlueprint) and isinstance(value.structure, dict)
+        )
+
     def compute_fingerprint(self) -> str:
         """Compute SHA-256 fingerprint from this crate's concepts and pipes, and its result lines when it has any."""
         return self.compute_fingerprint_from_content(concepts=self.concepts, pipes=self.pipes, result_lines=self.result_lines)

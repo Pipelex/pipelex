@@ -24,6 +24,16 @@ title = { type = "text", description = "The title", required = true }
 score = { type = "integer", description = "The score", required = true }
 """
 
+IDEA_FIELDS_STATED = """\
+title = { type = "text", description = "The title", required = true, hints = { part = "evidence" } }
+score = { type = "number", description = "The score", required = true, unit = "percent" }
+"""
+
+IDEA_FIELDS_STATED_REORDERED = """\
+score = { type = "number", description = "The score", required = true, unit = "percent" }
+title = { type = "text", description = "The title", required = true, hints = { part = "evidence" } }
+"""
+
 IDEA_FIELDS_TAGGED = """\
 title = { type = "text", description = "The title", required = true }
 tags = { type = "list", item_type = "text", description = "The tags", required = true }
@@ -180,6 +190,25 @@ class TestCrateClassCacheLoad:
             assert _structure_class(library=tagged_library, concept_ref=f"{domain_code}.Verdict") is not (
                 _structure_class(library=scored_library, concept_ref=f"{domain_code}.Verdict")
             )
+
+    async def test_a_crate_declaring_its_fields_in_another_order_keeps_its_order(self):
+        """Two crates sharing a fingerprint, their fields declared in another order, each load the order they declare.
+
+        The fingerprint sorts every key it hashes, so it cannot tell them apart; the class, the declared structure and
+        the graph's `fields` follow the declaration order, so the cache must not hand one crate's to the other.
+        """
+        domain_code = f"cached_crate_{uuid.uuid4().hex[:8]}"
+        title_first_crate = _make_crate(domain_code=domain_code, idea_fields=IDEA_FIELDS_STATED)
+        score_first_crate = _make_crate(domain_code=domain_code, idea_fields=IDEA_FIELDS_STATED_REORDERED)
+        assert title_first_crate.fingerprint == score_first_crate.fingerprint
+        with _workflow_libraries() as library_ids:
+            for crate, expected_order in ((title_first_crate, ["title", "score"]), (score_first_crate, ["score", "title"])):
+                library = _load_like_a_workflow(crate=crate, library_ids=library_ids)
+                idea = library.concept_library.get_required_concept(concept_ref=f"{domain_code}.Idea")
+                assert list(idea.declared_structure or {}) == expected_order
+                assert idea.meaning_facts is not None
+                assert list(idea.meaning_facts.fields or {}) == expected_order
+                assert list(_structure_class(library=library, concept_ref=f"{domain_code}.Idea").model_fields) == expected_order
 
     async def test_a_library_holding_other_concepts_builds_its_own(self, mocker: MockerFixture):
         """A crate loaded beside concepts already in the library neither takes classes from the cache nor gives them."""

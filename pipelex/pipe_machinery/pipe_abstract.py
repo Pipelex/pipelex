@@ -314,6 +314,9 @@ class PipeAbstract(ABC, BaseModel):
             concept_dict["json_schema"] = structure_class.model_json_schema() if structure_class is not None else None
         except (TypeError, ValueError):
             concept_dict["json_schema"] = None
+        # The meaning facts the concept states, resolved when its library loaded: only those it states become members.
+        if concept.meaning_facts is not None:
+            concept_dict.update(concept.meaning_facts.registry_members())
         return concept_dict
 
     def _make_concept_data_for_registry(self, *, library_crate: LibraryCrate | None) -> list[dict[str, Any]]:
