@@ -9,9 +9,12 @@ handed to every later load of the crate (`wip/workflow-thread-under-load/design.
 **What makes a hit correct.** The classes a load builds are a function of three things: the crate, the class registry
 the load starts from, which a generated class's base and a reused class are read from, and the other concepts the
 library already holds, which a forward reference may resolve to. So an entry is keyed by the crate's fingerprint,
-records the registry it was built under, and is only built from, and only served to, a load into a library holding no
-concept but the natives: a fresh library, which is what a workflow and a scoped hydration open. A load whose registry
-differs from the entry's misses and builds its own classes.
+records the registry it was built under and the order the crate's concepts declare their fields in, and is only built
+from, and only served to, a load into a library holding no concept but the natives: a fresh library, which is what a
+workflow and a scoped hydration open. A load whose registry or field order differs from the entry's misses and builds
+its own classes. The field order is recorded because the fingerprint sorts every key it hashes, so two crates declaring
+the same fields in another order share a fingerprint, while their classes, and their concepts' declared structures,
+follow each crate's own order (`LibraryCrate.structure_field_order`).
 
 **What makes sharing safe.** A run registers the cached classes into its own scoped registry, so tearing its library
 down forgets them there and nowhere else. Nothing writes to a structure class after its load: an entry is kept only
@@ -42,8 +45,13 @@ class CrateClasses(NamedTuple):
     classes: dict[str, type[Any]]
 
 
+FieldOrder = tuple[tuple[str, tuple[str, ...]], ...]
+"""Each structured concept of a crate, by ref, with its field names in declaration order (`LibraryCrate.structure_field_order`)."""
+
+
 class _CacheEntry(NamedTuple):
     seed: dict[str, type[Any]]
+    field_order: FieldOrder
     built: CrateClasses
 
 
@@ -59,31 +67,33 @@ class CrateClassCache:
         self._entries: OrderedDict[str, _CacheEntry] = OrderedDict()
         self._class_count = 0
 
-    def lookup(self, *, fingerprint: str, seed: Mapping[str, type[Any]]) -> CrateClasses | None:
-        """The concepts and classes built for the crate under the same starting registry, or None.
+    def lookup(self, *, fingerprint: str, seed: Mapping[str, type[Any]], field_order: FieldOrder) -> CrateClasses | None:
+        """The concepts and classes built for the crate under the same starting registry and field order, or None.
 
         Args:
             fingerprint: The crate's fingerprint.
             seed: The class registry the load starts from, by name.
+            field_order: The crate's structured concepts with their fields in declaration order.
 
         Returns:
             Copies of the concepts and the shared classes to register, or None on a miss.
         """
         with self._lock:
             entry = self._entries.get(fingerprint)
-            if entry is None or entry.seed != seed:
+            if entry is None or entry.seed != seed or entry.field_order != field_order:
                 return None
             self._entries.move_to_end(fingerprint)
             return CrateClasses(concepts=_copied(concepts=entry.built.concepts), classes=dict(entry.built.classes))
 
-    def insert(self, *, fingerprint: str, seed: Mapping[str, type[Any]], built: CrateClasses, max_classes: int) -> None:
-        """Keep what a load built for a crate, unless an entry built under the same registry is already kept.
+    def insert(self, *, fingerprint: str, seed: Mapping[str, type[Any]], field_order: FieldOrder, built: CrateClasses, max_classes: int) -> None:
+        """Keep what a load built for a crate, unless an entry built under the same registry and field order is already kept.
 
         An entry holding an incomplete class is not kept: a later load's rebuild would write to it.
 
         Args:
             fingerprint: The crate's fingerprint.
             seed: The class registry the load started from, by name.
+            field_order: The crate's structured concepts with their fields in declaration order.
             built: The concepts the load made and the classes it registered.
             max_classes: The most classes the cache holds over all its entries; zero keeps nothing.
         """
@@ -97,12 +107,13 @@ class CrateClassCache:
         with self._lock:
             kept = self._entries.get(fingerprint)
             if kept is not None:
-                if kept.seed == seed:
+                if kept.seed == seed and kept.field_order == field_order:
                     self._entries.move_to_end(fingerprint)
                     return
                 self._forget(fingerprint=fingerprint)
             self._entries[fingerprint] = _CacheEntry(
                 seed=dict(seed),
+                field_order=field_order,
                 built=CrateClasses(concepts=_copied(concepts=built.concepts), classes=dict(built.classes)),
             )
             self._class_count += size

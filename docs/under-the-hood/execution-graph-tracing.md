@@ -193,6 +193,54 @@ A value too large for the DynamoDB events table is left out of the graph, marked
 - An io item whose data was left out keeps `extra["data_omitted_bytes"]`, set to the size, and its value is missing from `stuff_data` unless another event carried the same stuff whole; its `name`, `concept`, `content_type`, `preview`, `size`, `digest` and `multiplicity` are kept, so the node's data edges are intact.
 - A node's `execution_data` loses the key of each value left out, such as `rendered_user_prompt`, and gains `execution_data["omitted_bytes"]`, which maps each removed key to its size; its small values, such as `resolved_model`, are kept.
 
+#### The Registries' Meaning Facts
+
+`pipe_registry` holds one entry per pipe the run traced, keyed by its `domain.code`, and `concept_registry` one entry per concept those pipes read or wrote, keyed by its `domain.Code`. Beside what identifies a pipe or a concept, the entries carry the meaning facts the method already states, so that a renderer, such as mthds-ui's flowchart, reads them from the GraphSpec rather than reconstructing them from the method's text. mthds-ui's static builder emits the same members from the `.mthds` text, so a graph drawn from a run and a graph drawn from a method's text say the same thing.
+
+**A member is absent when the method states nothing for it**: never `null`, never an empty table and never an empty list. A method that states no hint, no unit and no choice produces exactly the GraphSpec it produced before these members existed.
+
+An input slot's entry, `pipe_registry[<pipe ref>].inputs[<slot name>]`, keeps its existing members (`concept`, `multiplicity`, `presence` and the slot's contract facts) and gains:
+
+- `hints`: the slot's hints table, string to string, as the method writes it in the slot's expanded form (`inputs = { subject = { concept = "Text", hints = { role = "subject", intent = "scan" } } }`). Unknown keys and words are kept as written. The keys are sorted, the canonical order every serialization of a hints table uses, since their order carries no meaning. Absent when the slot has none, which is always the case for a slot written as a bare concept.
+
+A concept's entry, `concept_registry[<concept ref>]`, keeps its existing members (`code`, `domain_code`, `description`, `structure_class_name`, `refines`, `json_schema`, and `source` when known) and gains:
+
+- `hints`: the concept's own hints table, as the method writes it. Absent when it has none. The hints it inherits along `refines` are its bases', and are not repeated here.
+- `unit`: the concept's unit as the engine resolves it: the one it declares, or else the one it inherits along `refines`, the nearer declaration winning. Absent when neither it nor any of its bases declares one.
+- `fields`: one entry per field of the concept's structure that states at least one of the facts below, keyed by field name, in declaration order. A concept that refines a structured concept has its base's structure, so its `fields` are its base's. Absent when no field states anything. Each entry holds:
+    - `hints`: the field's hints table, as the method writes it. Absent when it has none.
+    - `unit`: the field's unit as resolved for that field: its own `unit`, or else, for a `concept` field, the resolved unit of the concept it holds, since a field's own unit replaces its concept's. Absent when neither gives one.
+    - `choices`: present whenever the field declares `choices`, one object per option in declaration order: `{"value": "<the option>"}`, plus `label`, `description` and `tone` each when the method gives it. An option written as a bare string is its `value` alone.
+
+A field's bounds stay in the concept's `json_schema`, and a condition's outcome words stay in the condition's own `pipe_registry` entry, as `outcome_words` and `default_outcome_words`: neither moves into these members. A pipe's own `action` and `hints`, and the `file_formats` of a slot, a concept or a field, are not part of the language yet, and are never emitted.
+
+A concept entry with every fact stated reads:
+
+```json
+{
+  "code": "Verdict",
+  "domain_code": "screening",
+  "description": "A verdict on a candidate",
+  "structure_class_name": "screening__Verdict",
+  "refines": null,
+  "json_schema": {"...": "..."},
+  "hints": {"part": "outcome"},
+  "fields": {
+    "summary": {"hints": {"part": "evidence"}},
+    "salary": {"unit": "EUR"},
+    "level": {
+      "choices": [
+        {"value": "strong", "label": "Strong", "tone": "positive"},
+        {"value": "weak", "description": "Not enough experience"},
+        {"value": "unknown"}
+      ]
+    }
+  }
+}
+```
+
+The runtime computes a concept's facts once, when its library loads (`pipelex/core/concepts/concept_meaning_facts.py`), and every producer of the GraphSpec copies them from the same registry entries: the dry run and the live run serialize them in `PipeAbstract`, and the distributed rebuild, `GraphSpecAssembler`, takes them from the trace events whole. An event too large for the DynamoDB events table loses its registry entries as a whole (see [Event-Log Transport and the Scoped Override](#event-log-transport-and-the-scoped-override)), never one fact of them.
+
 Each builder takes the mode from the run itself, never from a default. The in-process tracer takes the `run_mode` its opener states. The assembler takes the `mode` its events state: it is given no mode of its own, and it refuses, with `TraceEventModeError`, a set of events that states more than one mode, which holds more than one run, and an empty set, which states none. `assemble_tracing` records that refusal as the run's `graph_assembly_error` and keeps the run's usage.
 
 ### Node Types
@@ -722,6 +770,7 @@ validate_graphspec(graph_spec)
 | File | Purpose |
 |------|---------|
 | `pipelex/graph/graphspec.py` | Canonical GraphSpec model |
+| `pipelex/core/concepts/concept_meaning_facts.py` | The meaning facts a concept's registry entry carries: its hints, its unit and its fields' facts |
 | `pipelex/tracing/trace_events.py` | The trace events and their discriminated union |
 | `pipelex/tracing/graphspec_assembler.py` | Builds the GraphSpec from a run's trace events |
 | `pipelex/tracing/usage_attribution.py` | Per-node usage accumulation and subtree rollup |

@@ -190,9 +190,9 @@ def build_input_form(pipes: Sequence[PipeAbstract], *, qualified_crate: Qualifie
     deriver = InputFormDeriver(concepts=qualified.concepts, position=FormPosition.INPUT, node_budget=_shape_description_node_budget())
     input_form: InputForm = {}
     for pipe in pipes:
-        # Slot hints come from the qualified blueprint, not the runtime spec: `StuffSpec` stays
-        # hint-free by design (structural non-normativity). A pipe with no blueprint in the crate
-        # (the fallback path) derives with no hints.
+        # Slot hints come from the qualified blueprint, beside the concepts the derivation reads from
+        # it. The runtime spec carries them too, but only for the run's graph (D12), so the form does
+        # not depend on it. A pipe with no blueprint in the crate (the fallback path) derives with no hints.
         blueprint = qualified.pipes.get(pipe.pipe_ref)
         blueprint_inputs: Mapping[str, str | InputSlotBlueprint] = blueprint.inputs if blueprint is not None and blueprint.inputs else {}
         fields: list[InputFormField] = []

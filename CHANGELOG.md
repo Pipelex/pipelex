@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **The GraphSpec's registries carry the meaning facts a method states**: an input slot's `pipe_registry` entry gains the slot's `hints`, and a concept's `concept_registry` entry gains its own `hints`, its `unit` as resolved along `refines`, and a `fields` map holding, for each structure field that states any, the field's `hints`, its resolved `unit` and its `choices` with each option's `value`, `label`, `description` and `tone`, in the dry run, the live run and the graph rebuilt from trace events alike. Each member is present only when the method states it, so a method stating no hint, unit or choice produces the GraphSpec it produced before; the shape is documented under "The Registries' Meaning Facts" in the execution graph tracing page.
+
+### Fixed
+
+- **A crate loaded from the process's class cache keeps its own field order**: two crates whose concepts declare the same fields in another order share a fingerprint, and a fresh library loading the second used to receive the classes and concepts built for the first, its structure classes listing their fields in the first crate's order. The cache now records each crate's field order beside its fingerprint, so such a load misses and builds its own.
+
 ## [v0.133.2] - 2026-12-09
 
 ### Fixed

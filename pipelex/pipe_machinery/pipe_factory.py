@@ -104,20 +104,24 @@ class PipeFactory(Generic[PipeAbstractType]):
         except StuffSpecFactoryError as exc:
             msg = f"Error parsing output string '{blueprint.output}': {exc}"
             raise PipeFactoryError(msg) from exc
-        # The concept-spec projection, deliberately: runtime `StuffSpec`s never receive hints — the
-        # execution path cannot consult what it never gets (hints are non-normative by construction).
         parsed_inputs = InputStuffSpecsFactory.make_from_blueprint(
             concept_provider=get_concept_library(),
             domain_code=domain_code,
             blueprint=blueprint.inputs_concept_specs or {},
         )
-        # An expanded slot's contract facts and options are normative, unlike its hints: they ride the runtime spec so the
-        # input gate enforces them and the slot's input JSON Schema states them.
+        # An expanded slot's contract facts and options are normative: they ride the runtime spec so the input gate enforces
+        # them and the slot's input JSON Schema states them. Its hints are not, and nothing on the execution path reads them:
+        # they ride the spec only so the run's graph states them in its pipe registry (D12).
         for slot_name, slot_value in (blueprint.inputs or {}).items():
-            if isinstance(slot_value, InputSlotBlueprint) and (slot_value.contract_facts or slot_value.choices is not None):
-                parsed_inputs.root[slot_name] = parsed_inputs.root[slot_name].model_copy(
-                    update={"contract_facts": slot_value.contract_facts, "choice_values": slot_value.choice_values}
-                )
+            if not isinstance(slot_value, InputSlotBlueprint):
+                continue
+            slot_update: dict[str, Any] = {}
+            if slot_value.contract_facts or slot_value.choices is not None:
+                slot_update.update(contract_facts=slot_value.contract_facts, choice_values=slot_value.choice_values)
+            if slot_value.hints:
+                slot_update["hints"] = slot_value.hints
+            if slot_update:
+                parsed_inputs.root[slot_name] = parsed_inputs.root[slot_name].model_copy(update=slot_update)
 
         # The factory class name for that specific type of Pipe is the pipe class name with "Factory" suffix.
         # A signature is outside the executable taxonomy: its `type` ("PipeSignature") is not a `PipeType`

@@ -142,6 +142,7 @@ class TestCrateNormalizationRoundTrip:
         library_manager.load_from_crate(library_id=library_id, crate=normalized)
         library = library_manager.get_library(library_id=library_id)
         assert "input_semantics_hinted.hinted_slots" in library.pipe_library.root
-        # Runtime stays hint-free: the loaded pipe's StuffSpec sees only the concept.
+        # The loaded pipe's runtime spec carries the slot's hints, for the run's graph only.
         loaded_pipe = library.pipe_library.root["input_semantics_hinted.hinted_slots"]
         assert "hinted" in loaded_pipe.inputs.root
+        assert loaded_pipe.inputs.root["hinted"].hints == {"intent": "prose"}
