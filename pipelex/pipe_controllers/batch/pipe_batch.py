@@ -168,6 +168,10 @@ class PipeBatch(PipeController):
                 name=input_item_stuff_name,
             )
             branch_memory.set_new_main_stuff(stuff=item_input_stuff, name=input_item_stuff_name)
+            # The item is a copy of an item of the batched list, which the run's graph records already: written out
+            # twice, never more, it is not counted against the repetition limits a second time.
+            if (graph_values := GraphTracerManager.graph_values_recorded_under(trace_context=job_metadata.trace_context)) is not None:
+                graph_values.admit_copy(stuff=item_input_stuff)
 
             # We create a deep copy of the run params to avoid modifying the original run params,
             # and we set the final stuff code to use the one provided for the branch pipe.
@@ -285,6 +289,11 @@ class PipeBatch(PipeController):
             content=list_content,
             name=output_name,
         )
+
+        # The list holds each branch's result, which the run's graph records already: written out once more, each is
+        # not counted against the repetition limits a second time.
+        if (graph_values := GraphTracerManager.graph_values_recorded_under(trace_context=job_metadata.trace_context)) is not None:
+            graph_values.admit_gathering(stuff=output_stuff, gathered=output_items)
 
         # Register batch aggregation with graph tracer
         if job_metadata.trace_context is not None:

@@ -5,6 +5,7 @@
 ### Fixed
 
 - **The built-in PDF engine decodes and scales images within a memory budget**: the engine now counts the bytes decoding and scaling an image take, from the bytes a pixel of its mode takes, before it decodes it, and the images of documents printing at once share one budget derived from `max_image_pixels`, an image taking more than the budget decoding alone and one taking more than twice the budget refused as `pipelex.docgen.content_unprintable` with the reason `image_too_large`. An image is scaled down one tile at a time and prints as before; the pixel limits are unchanged.
+- **A run's graph values are held to the repetition limits together**: with `stuff_json_content` on, the values a run's graph records are now measured together against `max_repeated_values` and `max_repeated_characters` as each one is recorded, so a run whose graph would write one shared part out again for many distinct stuffs, such as the outputs of `PipeCompose` steps copying one input inside each branch of a `PipeBatch`, fails with `pipelex.deployment.repeated_values_over_limit` at the step that passes the limit, where it used to complete with a graph holding a copy for each. A `PipeBatch`'s items and results, and a `PipeParallel`'s results, which the graph writes out once more in the batch's list or the combined output, do not count as repeated.
 
 ## [v0.133.0] - 2026-12-08
 

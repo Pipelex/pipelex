@@ -9,6 +9,7 @@ from pipelex.graph.condition_output_merge import ConditionOutputMerge
 from pipelex.graph.graph_tracer import GraphTracer
 from pipelex.graph.graph_tracer_protocol import GraphTracerProtocol
 from pipelex.graph.graphspec import GraphSpec, IOSpec, NodeKind
+from pipelex.graph.stuff_io_spec import GraphValuesMeter
 from pipelex.system.data_inclusion_config import DataInclusionConfig
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.registries.singleton import ABCSingletonMeta, MetaSingleton
@@ -250,6 +251,36 @@ class GraphTracerManager(metaclass=ABCSingletonMeta):
             The tracer if found, None otherwise.
         """
         return self._get_tracer(graph_id)
+
+    def graph_values_of(self, *, lookup_key: str) -> GraphValuesMeter | None:
+        """The meter of the values the run's graph records, or None when no tracer is open under `lookup_key`.
+
+        Every site that records a value on a node passes it to `make_stuff_io_spec`, which admits the value to it before
+        writing it out, so the graph's values are held together to the run's repetition limits as they are recorded.
+
+        Args:
+            lookup_key: The tracer lookup key, the trace context's `lookup_key`.
+        """
+        tracer = self._get_tracer(lookup_key)
+        if tracer is None:
+            return None
+        return tracer.graph_values
+
+    @classmethod
+    def graph_values_recorded_under(cls, *, trace_context: TraceContext | None) -> GraphValuesMeter | None:
+        """The meter of the run's graph values when a node traced under `trace_context` writes its values out, else None.
+
+        Values are written out when the run emits graph events and its graph includes the values (`stuff_json_content`).
+
+        Args:
+            trace_context: The trace context of the node recording values, None when the run is not traced.
+        """
+        if trace_context is None or not trace_context.emit_graph_events or not trace_context.data_inclusion.stuff_json_content:
+            return None
+        instance = cls.get_instance()
+        if instance is None:
+            return None
+        return instance.graph_values_of(lookup_key=trace_context.lookup_key)
 
     ############################################################
     # Manager lifecycle

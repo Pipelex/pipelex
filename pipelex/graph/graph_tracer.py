@@ -26,6 +26,7 @@ from pipelex.graph.graphspec import (
     output_digest_is_optional,
 )
 from pipelex.graph.selected_outcome import derive_selected_outcome_edges
+from pipelex.graph.stuff_io_spec import GraphValuesMeter
 from pipelex.system.data_inclusion_config import DataInclusionConfig
 from pipelex.system.exceptions import InvocationPathError
 from pipelex.system.execution_chain import ExecutionAttempt
@@ -217,10 +218,18 @@ class GraphTracer(GraphTracerProtocol):
         # Each distinct value the run's io items carried, once, by stuff digest: the nodes keep their items without it
         # (`lift_io_data`), while the events still carry each item whole, since a reader of one event has no other
         self._stuff_data: dict[str, IOData] = {}
+        # The values the run's graph records, held together to the run's repetition limits as the recording sites
+        # admit them, before they write each one out (`make_stuff_io_spec`)
+        self._graph_values = GraphValuesMeter()
         self._run_mode: PipeRunMode = PipeRunMode.LIVE
         # The live conditions that have chosen their outcome, by condition node id, each with the outcome-map key it
         # matched (None for the default outcome): teardown derives the SELECTED_OUTCOME edges from them
         self._condition_resolutions: dict[str, str | None] = {}
+
+    @property
+    def graph_values(self) -> GraphValuesMeter:
+        """The meter of the values this run's graph records, which every site recording a value admits it to first."""
+        return self._graph_values
 
     @property
     def is_active(self) -> bool:
@@ -437,6 +446,7 @@ class GraphTracer(GraphTracerProtocol):
         self._pipe_registry = {}
         self._concept_registry = {}
         self._stuff_data = {}
+        self._graph_values = GraphValuesMeter()
         self._run_mode = PipeRunMode.LIVE
         self._condition_resolutions = {}
 

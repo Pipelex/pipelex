@@ -37,7 +37,7 @@ class TestMakeStuffIoSpec:
     def test_single_stuff_reads_single(self) -> None:
         stuff = _make_text_stuff(name="summary")
 
-        io_spec = make_stuff_io_spec(name="summary", stuff=stuff, include_data=False)
+        io_spec = make_stuff_io_spec(name="summary", stuff=stuff, include_data=False, graph_values=None)
 
         assert io_spec.multiplicity is None
         assert io_spec.concept == "Text"
@@ -54,7 +54,7 @@ class TestMakeStuffIoSpec:
     def test_list_stuff_reads_variable_length_whatever_its_length(self, texts: list[str]) -> None:
         stuff = _make_text_list_stuff(name="records", texts=texts)
 
-        io_spec = make_stuff_io_spec(name="records", stuff=stuff, include_data=False)
+        io_spec = make_stuff_io_spec(name="records", stuff=stuff, include_data=False, graph_values=None)
 
         assert io_spec.multiplicity is True
         # The concept stays bare: the marker is the multiplicity field's job.
@@ -63,14 +63,16 @@ class TestMakeStuffIoSpec:
     def test_data_is_embedded_only_when_asked(self) -> None:
         stuff = _make_text_list_stuff(name="records", texts=["a"])
 
-        assert make_stuff_io_spec(name="records", stuff=stuff, include_data=False).data is None
-        assert make_stuff_io_spec(name="records", stuff=stuff, include_data=True).data is not None
+        assert make_stuff_io_spec(name="records", stuff=stuff, include_data=False, graph_values=None).data is None
+        assert make_stuff_io_spec(name="records", stuff=stuff, include_data=True, graph_values=None).data is not None
 
     def test_extra_rides_through_and_defaults_empty(self) -> None:
         stuff = _make_text_stuff(name="verdict")
 
-        assert make_stuff_io_spec(name="verdict", stuff=stuff, include_data=False).extra == {}
-        assert make_stuff_io_spec(name="verdict", stuff=stuff, include_data=False, extra={"optional": True}).extra == {"optional": True}
+        assert make_stuff_io_spec(name="verdict", stuff=stuff, include_data=False, graph_values=None).extra == {}
+        assert make_stuff_io_spec(name="verdict", stuff=stuff, include_data=False, graph_values=None, extra={"optional": True}).extra == {
+            "optional": True
+        }
 
 
 class TestIoSpecMultiplicityField:
