@@ -1,14 +1,17 @@
 import base64
 import io
+import random
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 import pytest
 from PIL import Image as PilImage
-from PIL import PngImagePlugin
+from PIL import ImageChops, PngImagePlugin
+from PIL.PngImagePlugin import PngImageFile
 from pytest_mock import MockerFixture
 
 from pipelex.cogt.doc_gen.exceptions import DocGenRenderError, MarkdownFormattingBudgetError
+from pipelex.cogt.doc_gen.layout_image_pixels import IMAGE_DECODE_MEMORY
 from pipelex.cogt.doc_gen.layout_tree import ImageBlock, LayoutBlock, MarkdownBlock, SectionBlock
 from pipelex.config import DOC_GEN_LIMITS_FALLBACK
 from pipelex.errors.problem import ProblemView
@@ -106,27 +109,89 @@ class TestReportlabPdfLimits:
         assert _embedded_image_sizes(pdf_data=pdf_data) == [(100, 50)]
 
     @pytest.mark.parametrize(
-        ("image_size", "strip_size", "embedded_size"),
-        [((1000, 500), (1000, 50), (100, 50)), ((500, 1000), (50, 1000), (50, 100))],
-        ids=["wide_rows", "tall_columns"],
+        ("image_size", "embedded_size"),
+        [((1000, 500), (100, 50)), ((500, 1000), (50, 100)), ((40_000, 4), (100, 1)), ((4, 40_000), (1, 100))],
+        ids=["wide", "tall", "long_rows", "long_columns"],
     )
-    def test_a_transparent_palette_image_is_converted_a_strip_at_a_time(
-        self, mocker: MockerFixture, image_size: tuple[int, int], strip_size: tuple[int, int], embedded_size: tuple[int, int]
+    def test_a_scaled_image_is_cut_and_converted_a_tile_at_a_time(
+        self, mocker: MockerFixture, image_size: tuple[int, int], embedded_size: tuple[int, int]
     ) -> None:
-        """Scaling down an image converted from its mode takes its longer side first, a strip of lines across it at a time."""
+        """Scaling an image down converts no more of it at once than one tile's part, a line far longer than a tile included."""
         _use_limits(mocker, max_image_side_pixels=100)
-        mocker.patch.object(reportlab_pdf_renderer, "_SCALING_STRIP_PIXELS", 50_000)
+        mocker.patch.object(reportlab_pdf_renderer, "_SCALING_TILE_BYTES", 200_000)
         buffer = io.BytesIO()
         PilImage.new("P", image_size, 0).save(buffer, "PNG", transparency=0)
         url = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+        crop_spy = mocker.spy(PilImage.Image, "crop")
         convert_spy = mocker.spy(PilImage.Image, "convert")
 
         pdf_data = render_layout(blocks=[ImageBlock(url=url, caption="Logo")])
 
-        converted_sizes = {call.args[0].size for call in convert_spy.call_args_list}
+        cut_pixels = [(call.args[1][2] - call.args[1][0]) * (call.args[1][3] - call.args[1][1]) for call in crop_spy.call_args_list]
+        converted_sizes = [call.args[0].size for call in convert_spy.call_args_list]
+        whole_pixels = image_size[0] * image_size[1]
+        assert len(cut_pixels) > 1
+        assert max(cut_pixels) < whole_pixels / 4
         assert image_size not in converted_sizes
-        assert strip_size in converted_sizes
         assert _embedded_image_sizes(pdf_data=pdf_data) == [embedded_size]
+
+    @pytest.mark.parametrize("mode", ["L", "RGB", "RGBA"])
+    def test_an_image_scaled_a_tile_at_a_time_has_the_pixels_of_a_single_resize(self, mocker: MockerFixture, mode: str) -> None:
+        mocker.patch.object(reportlab_pdf_renderer, "_SCALING_TILE_BYTES", 100_000)
+        source = PilImage.frombytes(mode, (600, 300), random.Random(7).randbytes(600 * 300 * len(mode)))
+        scaling = reportlab_pdf_renderer._ImageScaling.of(source_size=source.size, source_mode=mode, mode=mode, max_side=100)  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
+        assert scaling.tile_size < (100, 50)
+
+        scaled = scaling.scaled(pil_image=source)
+
+        single_resize = source.resize((100, 50), PilImage.Resampling.BICUBIC)
+        assert scaled.size == single_resize.size
+        # Within rounding: a tile places its pixels from its own corner, which can move a filter weight by one step. A
+        # transparent image is compared premultiplied, as both were scaled, since a step in a nearly clear pixel is
+        # several steps of its colour once its alpha is divided out again.
+        compared_mode = "RGBa" if mode == "RGBA" else mode
+        differences = ImageChops.difference(scaled.convert(compared_mode), single_resize.convert(compared_mode))
+        assert max(differences.tobytes()) <= 2
+
+    @pytest.mark.parametrize(
+        ("mode", "bytes_per_pixel"),
+        [("1", 1), ("L", 1), ("P", 1), ("I;16", 2), ("LA", 4), ("RGB", 4), ("RGBA", 4)],
+    )
+    def test_an_image_holds_the_bytes_its_decoded_mode_takes_while_it_is_decoded(
+        self, mocker: MockerFixture, mode: str, bytes_per_pixel: int
+    ) -> None:
+        held_spy = mocker.spy(IMAGE_DECODE_MEMORY, "held")
+        buffer = io.BytesIO()
+        PilImage.new(mode, (200, 100)).save(buffer, "PNG")
+        url = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+
+        render_layout(blocks=[ImageBlock(url=url, caption="Swatch")])
+
+        held_bytes = [call.kwargs["nb_bytes"] for call in held_spy.call_args_list]
+        assert len(held_bytes) == 1
+        assert 200 * 100 * bytes_per_pixel <= held_bytes[0] < 200 * 100 * bytes_per_pixel + 10_000
+        assert IMAGE_DECODE_MEMORY.held_bytes == 0
+
+    def test_an_image_that_takes_more_bytes_to_decode_than_the_largest_ordinary_one_is_refused_before_it_is_decoded(
+        self, mocker: MockerFixture
+    ) -> None:
+        """A very long, narrow image within the pixel limits costs a pointer and a decoder line per line, past the budget."""
+        _use_limits(mocker, max_image_pixels=100_000, max_image_side_pixels=100)
+        load_spy = mocker.spy(PngImageFile, "load")
+        with pytest.raises(DocGenRenderError, match="decoding it would take about") as exc_info:
+            render_layout(blocks=[ImageBlock(url=_bilevel_png_data_url(width=1, height=100_000), caption="Rule")])
+        load_spy.assert_not_called()
+        caller = exc_info.value.to_problem(view=ProblemView.CALLER)
+        assert caller.params is not None
+        assert caller.params.as_wire() == {"reason": "image_too_large", "element": "image 1 of the document"}
+
+    def test_the_largest_ordinary_image_the_pixel_limits_admit_is_printed(self, mocker: MockerFixture) -> None:
+        _use_limits(mocker, max_image_pixels=250_000, max_image_side_pixels=100)
+        buffer = io.BytesIO()
+        PilImage.new("RGBA", (500, 500), (40, 90, 200, 128)).save(buffer, "PNG")
+        url = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+        pdf_data = render_layout(blocks=[ImageBlock(url=url, caption="Square")])
+        assert _embedded_image_sizes(pdf_data=pdf_data) == [(100, 100)]
 
     def test_a_markdown_text_is_parsed_once_for_both_build_passes(self, mocker: MockerFixture) -> None:
         parse_spy = mocker.spy(reportlab_pdf_renderer, "charged_parse")

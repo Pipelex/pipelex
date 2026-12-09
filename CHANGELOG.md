@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **The built-in PDF engine decodes and scales an image within a memory budget**: the bytes decoding an image takes are now counted before it is decoded, from its pixels at the bytes a pixel of its mode takes once decoded, with its decoder's own buffers and, past `max_image_side_pixels`, its scaling in the mode it is scaled in, and an image costing more than the largest ordinary image `max_image_pixels` admits, a square RGB or RGBA PNG, is refused before it is decoded as `pipelex.docgen.content_unprintable` with the reason `image_too_large`, which takes in a very long and narrow image, or a WebP of many pixels, that the pixel limits admit. The images of prints running at once share that budget and wait their turn, and an image is scaled down one tile of the scaled image at a time, so scaling it holds the scaled image and one tile beside the decoded image, whatever its shape or mode, where a very long line was converted and scaled whole; the pixel limits are unchanged and the image prints as before, within rounding.
+
 ## [v0.133.0] - 2026-12-08
 
 ### Added

@@ -3,9 +3,17 @@
 The pixels an image's header declares are counted against them, so an image past them is refused before it is
 decoded: the print stage counts each image as it reads it, on its event loop, so a refusal stops the reads still to
 come, and the engine counts them again from the bytes it is handed, whatever read them.
+
+The memory the engine takes to decode an image is counted in bytes, from its pixels and the bytes a pixel of its mode
+takes once decoded (`decoded_bytes_per_pixel`), and the images decoded at once in a process share one budget of bytes
+(`ImageDecodeMemory`), so prints running on several threads wait their turn rather than add up.
 """
 
 import io
+import threading
+from collections import deque
+from collections.abc import Generator
+from contextlib import contextmanager
 
 from PIL import Image as PilImage
 
@@ -49,6 +57,85 @@ class LayoutImagePixels:
             detail = f"the document's images would have more than the {max_pixels:,} pixels a document's images may have in all"
             raise image_too_large_error(position=position, detail=detail)
         self._pixels += pixels
+
+
+def decoded_bytes_per_pixel(*, mode: str) -> int:
+    """The bytes a pixel of an image in `mode` takes once Pillow has decoded it.
+
+    Pillow keeps a pixel of one 8-bit band, a bilevel or palette one included, in one byte, a 16-bit grey pixel in
+    two, and every other pixel, of one 32-bit band or of two to four 8-bit bands, in four: an RGB pixel takes as many
+    bytes as an RGBA one.
+    """
+    if mode in {"1", "L", "P"}:
+        return 1
+    if mode.startswith("I;16"):
+        return 2
+    return 4
+
+
+# Pillow keeps a pointer to each line of an image, a decoder holds two lines of the file's pixels, of up to eight bytes
+# a pixel (four channels of 16 bits), and libwebp decodes a WebP whole into canvases of its own, at four bytes a pixel,
+# which Pillow copies once more before it decodes them.
+_LINE_POINTER_BYTES = 8
+_DECODER_LINES = 2
+_RAW_PIXEL_MAX_BYTES = 8
+_WEBP_EXTRA_COPIES = 3
+
+
+def decoding_bytes(*, width_px: int, height_px: int, mode: str, image_format: str | None) -> int:
+    """The bytes decoding an image of `width_px` by `height_px` pixels in `mode`, from a file in `image_format`, takes.
+
+    They are its pixels, at the bytes a pixel of its mode takes, a pointer for each of its lines, and its decoder's
+    buffers: two lines of the file's pixels, and for a WebP, three more copies of the image at four bytes a pixel.
+    """
+    nb_bytes = width_px * height_px * decoded_bytes_per_pixel(mode=mode)
+    nb_bytes += height_px * _LINE_POINTER_BYTES + _DECODER_LINES * width_px * _RAW_PIXEL_MAX_BYTES
+    if image_format == "WEBP":
+        nb_bytes += _WEBP_EXTRA_COPIES * width_px * height_px * decoded_bytes_per_pixel(mode="RGBA")
+    return nb_bytes
+
+
+class ImageDecodeMemory:
+    """The bytes held by the images a process is decoding, which share one budget.
+
+    Prints run on several threads at once and each decodes its images before it builds, so the images decoded at once
+    would add up. An image reserves the bytes its decoding takes before it is decoded, and waits, in the order the
+    images came, while those decoding before it hold so many that its own would pass the budget. An image goes ahead
+    whatever it takes when nothing else is held, so the budget makes an image wait and never refuses one.
+    """
+
+    def __init__(self) -> None:
+        self._condition = threading.Condition()
+        self._held_bytes = 0
+        self._waiting: deque[object] = deque()
+
+    @property
+    def held_bytes(self) -> int:
+        with self._condition:
+            return self._held_bytes
+
+    @contextmanager
+    def held(self, *, nb_bytes: int, budget: int) -> Generator[None, None, None]:
+        """Hold `nb_bytes` of the process's `budget` for the block, once the images that came before fit with them."""
+        turn = object()
+        with self._condition:
+            self._waiting.append(turn)
+            try:
+                self._condition.wait_for(lambda: self._waiting[0] is turn and (self._held_bytes == 0 or self._held_bytes + nb_bytes <= budget))
+            finally:
+                self._waiting.remove(turn)
+                # The next image waiting may fit beside this one.
+                self._condition.notify_all()
+            self._held_bytes += nb_bytes
+        try:
+            yield
+        finally:
+            with self._condition:
+                self._held_bytes -= nb_bytes
+                self._condition.notify_all()
+
+
+IMAGE_DECODE_MEMORY = ImageDecodeMemory()
 
 
 def declared_image_size(*, data: bytes, position: str) -> tuple[int, int] | None:

@@ -24,7 +24,10 @@ class DocGenLimitsConfig(ConfigModel):
     ``max_image_pixels`` pixels, before decoding it, and a document whose images declare more than
     ``max_document_image_pixels`` pixels in all, each image counted once whatever number of times it is printed. An
     image whose longer side is past ``max_image_side_pixels`` is scaled down to it before it is embedded: it prints at
-    the same size on the page, at a lower resolution. ``max_markdown_characters`` is about the most characters of
+    the same size on the page, at a lower resolution. The bytes decoding and scaling an image take, counted in the
+    bytes a pixel of its mode takes, are held to what the largest ordinary image ``max_image_pixels`` admits takes, a
+    square RGBA PNG: an image costing more is refused the same way, and the images of prints running at once share
+    that budget, waiting their turn. ``max_markdown_characters`` is about the most characters of
     Markdown the engine converts for one document, its texts taken together and each cell of their tables counted as
     a character; past it the print fails as ``input.too_large``.
 
