@@ -31,7 +31,7 @@ from pipelex.core.stuffs.stuff import Stuff
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.graph.graph_tracer_manager import GraphTracerManager, IOSpec, NodeKind
 from pipelex.graph.node_problem import make_node_problem
-from pipelex.graph.stuff_io_spec import make_stuff_io_spec
+from pipelex.graph.stuff_io_spec import GraphValuesMeter, make_stuff_io_spec
 from pipelex.language.contract_facts import PATTERN_INPUT_SEARCH_BUDGET_SECONDS, PatternSearchBudget
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.pipe_machinery.memory_writes import MemoryWrite
@@ -922,11 +922,15 @@ class PipeAbstract(ABC, BaseModel):
         graph_node_id: str | None = None
         child_trace_context: TraceContext | None = None
         tracer_manager = None
+        # The meter of the values the run's graph records, when this pipe's node writes its values out: each value is
+        # admitted to it before it is written, so the graph's values are held together to the run's repetition limits.
+        graph_values: GraphValuesMeter | None = None
 
         parent_trace_context = job_metadata.trace_context
         if parent_trace_context is not None:
             tracer_manager = GraphTracerManager.get_instance()
             if tracer_manager is not None:
+                graph_values = GraphTracerManager.graph_values_recorded_under(trace_context=parent_trace_context)
                 started_at = datetime.now(UTC)
                 node_kind = NodeKind.CONTROLLER if self.is_controller else NodeKind.OPERATOR
 
@@ -944,6 +948,7 @@ class PipeAbstract(ABC, BaseModel):
                             name=var_name,
                             stuff=stuff,
                             include_data=include_graph_data and parent_trace_context.data_inclusion.stuff_json_content,
+                            graph_values=graph_values,
                         )
                         input_specs.append(input_spec)
 
@@ -1018,6 +1023,10 @@ class PipeAbstract(ABC, BaseModel):
                 produced = pipe_output.working_memory.get_optional_main_stuff()
                 if produced is not None:
                     ensure_repeats_within_limits(value=produced.content, slot=f"the output of the pipe '{self.code}'")
+                    # Written out as this node's output, it joins the values the run's graph records, which are held to
+                    # the same limits together: admitted here, the refusal fails this node rather than its parent.
+                    if graph_values is not None:
+                        graph_values.admit(stuff=produced)
         except Exception as exc:
             # Broad catch is intentional: graph tracing must record EVERY failure mode,
             # including unexpected ones — an untraced failure is an observability hole.
@@ -1057,6 +1066,7 @@ class PipeAbstract(ABC, BaseModel):
                     name=output_name or main_stuff.stuff_name or "main_stuff",
                     stuff=main_stuff,
                     include_data=include_graph_data and parent_trace_context.data_inclusion.stuff_json_content,
+                    graph_values=graph_values,
                     # The optional-edge marker (D8): a data edge fed by this output reports that the
                     # value may be absent in other runs.
                     extra={"optional": True} if self.output.presence.is_optional else None,
@@ -1092,6 +1102,7 @@ class PipeAbstract(ABC, BaseModel):
                                 name=companion_slot.slot_name,
                                 stuff=companion_stuff,
                                 include_data=False,
+                                graph_values=None,
                             ),
                         )
             else:

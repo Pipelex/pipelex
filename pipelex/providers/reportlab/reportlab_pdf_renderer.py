@@ -14,9 +14,12 @@ It writes the tree as ReportLab flowables on A4 portrait pages:
 Before the build, and so before the lock below, the engine does the work whose cost grows with the run's data, once for
 both passes: it reads each image once, whatever number of times the document prints it, refuses one whose header
 declares more pixels than `[runtime.doc_gen_limits]` allow, and a document whose images declare more in all, before
-decoding it, and scales one whose longer side passes the limit down to it, so the build embeds it at a bounded size; and
-it parses each Markdown text once, charged to one budget for the render (`charged_parse`), as the other engines'
-conversion is.
+decoding it, and scales one whose longer side passes the limit down to it, a tile at a time, so the build embeds it at
+a bounded size. It counts the bytes decoding and scaling an image take, from the bytes a pixel of its mode takes, and
+holds them from one budget for the process while it decodes, so the images of prints running at once wait their turn
+rather than add up (`IMAGE_DECODE_MEMORY`); an image taking more than the budget decodes alone, and one taking more
+than twice the budget is refused. And it parses each Markdown text once, charged to one budget for the render
+(`charged_parse`), as the other engines' conversion is.
 
 A value is written as text, and a column found numeric, by the contract's rules (`layout_display.py`), which every
 engine shares, so a document reads the same whichever engine printed it.
@@ -35,7 +38,9 @@ event loop before it hands the render to its thread, so the reads the engine mak
 """
 
 import io
+import math
 import threading
+from collections.abc import Callable
 from functools import cache
 from typing import NamedTuple
 
@@ -53,7 +58,15 @@ from pipelex.cogt.doc_gen.doc_gen_limits_config import DocGenLimitsConfig
 from pipelex.cogt.doc_gen.doc_gen_worker_abstract import DocGenWorkerAbstract
 from pipelex.cogt.doc_gen.exceptions import DocGenRenderError, MarkdownFormattingBudgetError
 from pipelex.cogt.doc_gen.layout_display import display_scalar, is_numeric_column
-from pipelex.cogt.doc_gen.layout_image_pixels import LayoutImagePixels, image_too_large_error
+from pipelex.cogt.doc_gen.layout_image_pixels import (
+    IMAGE_DECODE_MEMORY,
+    LayoutImagePixels,
+    decoded_bytes_per_pixel,
+    decoding_bytes,
+    image_too_large_error,
+    jpeg_coefficient_bytes,
+    png_line_bytes,
+)
 from pipelex.cogt.doc_gen.layout_tree import (
     FieldGridBlock,
     ImageBlock,
@@ -117,13 +130,16 @@ _SCALED_PNG_COMPRESS_LEVEL = 1
 _SCALED_JPEG_QUALITY = 90
 # The modes an image is scaled in as it is; any other is converted first, to RGBA when it may be transparent.
 _SCALABLE_MODES = frozenset({"L", "LA", "RGB", "RGBA"})
-# A transparent image is scaled in its premultiplied mode, as Pillow's own resize does, so its clear pixels do not tint the others.
-_PREMULTIPLIED_MODES = {"LA": "La", "RGBA": "RGBa"}
-# An image is scaled with the filter and the box pre-reduction Pillow's thumbnail uses, a strip of about this many
-# pixels at a time, or of one line where a line holds more.
+# An image is scaled with this filter, which reaches this many pixels of the scaled image on either side of a pixel,
+# one tile of the scaled image at a time, the work of a tile held to about this many bytes.
 _SCALING_FILTER = PilImage.Resampling.BICUBIC
-_SCALING_REDUCING_GAP = 2.0
-_SCALING_STRIP_PIXELS = 1_000_000
+_SCALING_FILTER_SUPPORT = 2.0
+_SCALING_TILE_BYTES = 16 * 1024 * 1024
+# Pillow keeps the weights of its filter as 8-byte floats, for each pixel of a tile along each side.
+_SCALING_WEIGHT_BYTES = 8
+# An image whose decoding takes more than the process's budget for the images decoded at once decodes alone, up to
+# this many times the budget.
+_DECODE_ALONE_BUDGETS = 2
 _MARKDOWN_CONVERSION = "converting a Markdown text to print it"
 
 _BUILD_LOCK = threading.Lock()
@@ -266,7 +282,7 @@ def _decode_image(*, data: bytes, position: str, limits: DocGenLimitsConfig, pix
         with PilImage.open(io.BytesIO(data)) as pil_image:
             width_px, height_px = pil_image.size
             pixels.charge(width_px=width_px, height_px=height_px, position=position)
-            embedded = _embedded_image_bytes(pil_image=pil_image, data=data, max_side=limits.max_image_side_pixels)
+            embedded = _embedded_image_bytes(pil_image=pil_image, data=data, limits=limits, position=position)
     except (PilImage.DecompressionBombError, PilImage.DecompressionBombWarning) as exc:
         # Pillow's own bound, past ours unless the deployment raised ours: the warning is an error where the process escalates warnings.
         raise image_too_large_error(position=position, detail="it has more pixels than the image library decodes") from exc
@@ -280,28 +296,81 @@ def _decode_image(*, data: bytes, position: str, limits: DocGenLimitsConfig, pix
     return _LoadedImage(data=embedded, width_px=width_px, height_px=height_px)
 
 
-def _embedded_image_bytes(*, pil_image: PilImage.Image, data: bytes, max_side: int) -> bytes:
-    """The bytes the build embeds: the file's own, decoded in full to check it, or, past `max_side`, the image scaled down to it.
+def _decode_memory_budget(*, limits: DocGenLimitsConfig) -> int:
+    """The bytes the images decoded at once in this process may hold together.
+
+    It is what the largest image the pixel limits admit takes in an ordinary colour mode: a square PNG of
+    `max_image_pixels` pixels in RGB or RGBA, which Pillow keeps at four bytes a pixel, with what scaling any image
+    down to `max_image_side_pixels` may hold beside it, a tile and the scaled image twice. So such images decode one at
+    a time, and smaller ones beside each other.
+    """
+    side_px = math.isqrt(limits.max_image_pixels - 1) + 1
+    # An 8-bit RGBA line: four bytes a pixel and its filter byte.
+    rgba_line_bytes = side_px * decoded_bytes_per_pixel(mode="RGBA") + 1
+    nb_bytes = decoding_bytes(width_px=side_px, height_px=side_px, mode="RGBA", image_format="PNG", file_line_bytes=rgba_line_bytes)
+    scaled_pixels = min(limits.max_image_side_pixels**2, limits.max_image_pixels)
+    return nb_bytes + _SCALING_TILE_BYTES + 2 * scaled_pixels * decoded_bytes_per_pixel(mode="RGBA")
+
+
+def _embedded_image_bytes(*, pil_image: PilImage.Image, data: bytes, limits: DocGenLimitsConfig, position: str) -> bytes:
+    """The bytes the build embeds: the file's own, decoded in full to check it, or, past the longest side, the image scaled down to it.
+
+    The bytes decoding it takes, counted in the mode it decodes to, and those its scaling takes, counted in the mode it
+    is scaled in, are counted before it is decoded and held from the process's budget until its decoded pixels are
+    released, waiting while other images hold too many. An image taking more than the budget decodes alone, and one
+    taking more than twice the budget is refused.
 
     Raises:
+        DocGenRenderError: decoding the image would take more than twice the budget (`image_too_large`).
         OSError: the file is truncated or not an image Pillow decodes.
     """
-    width_px, height_px = pil_image.size
-    if max(width_px, height_px) <= max_side:
-        pil_image.load()
-        return data
+    max_side = limits.max_image_side_pixels
     is_jpeg = pil_image.format == "JPEG"
-    if is_jpeg:
-        # A JPEG decodes at a fraction of its size when that is still at least the size it is scaled to.
-        pil_image.draft("RGB", (max_side, max_side))
-    pil_image.load()
-    scaled = _scaled_within(pil_image=pil_image, mode=_scaling_mode(pil_image=pil_image), max_side=max_side)
-    buffer = io.BytesIO()
-    if is_jpeg and scaled.mode in {"L", "RGB"}:
-        scaled.save(buffer, format="JPEG", quality=_SCALED_JPEG_QUALITY)
-    else:
-        scaled.save(buffer, format="PNG", compress_level=_SCALED_PNG_COMPRESS_LEVEL)
-    return buffer.getvalue()
+    nb_bytes = 0
+    if is_jpeg and pil_image.info.get("progressive"):
+        # Held at the file's full size, before a draft makes it decode smaller.
+        nb_bytes += jpeg_coefficient_bytes(width_px=pil_image.size[0], height_px=pil_image.size[1], mode=pil_image.mode)
+    scaling: _ImageScaling | None = None
+    if max(pil_image.size) > max_side:
+        if is_jpeg:
+            # A JPEG decodes at a fraction of its size when that is still at least the size it is scaled to.
+            pil_image.draft("RGB", (max_side, max_side))
+        scaling = _ImageScaling.of(source_size=pil_image.size, source_mode=pil_image.mode, mode=_scaling_mode(pil_image=pil_image), max_side=max_side)
+    width_px, height_px = pil_image.size
+    file_line_bytes = png_line_bytes(data=data) if pil_image.format == "PNG" else None
+    nb_bytes += decoding_bytes(
+        width_px=width_px, height_px=height_px, mode=pil_image.mode, image_format=pil_image.format, file_line_bytes=file_line_bytes
+    )
+    if scaling is not None:
+        nb_bytes += scaling.working_bytes
+    budget = _decode_memory_budget(limits=limits)
+    max_bytes = _DECODE_ALONE_BUDGETS * budget
+    if nb_bytes > max_bytes:
+        detail = (
+            f"decoding it would take about {_mebibytes(nb_bytes=nb_bytes, rounding=math.ceil)} MiB, more than the "
+            f"{_mebibytes(nb_bytes=max_bytes, rounding=math.floor)} MiB an image may take to decode"
+        )
+        raise image_too_large_error(position=position, detail=detail)
+    with IMAGE_DECODE_MEMORY.held(nb_bytes=nb_bytes, budget=budget):
+        try:
+            pil_image.load()
+            if scaling is None:
+                return data
+            scaled = scaling.scaled(pil_image=pil_image)
+        finally:
+            # The decoded pixels are released before the bytes they held are, a failed decode's included.
+            pil_image.close()
+        buffer = io.BytesIO()
+        if is_jpeg and scaled.mode in {"L", "RGB"}:
+            scaled.save(buffer, format="JPEG", quality=_SCALED_JPEG_QUALITY)
+        else:
+            scaled.save(buffer, format="PNG", compress_level=_SCALED_PNG_COMPRESS_LEVEL)
+        del scaled
+        return buffer.getvalue()
+
+
+def _mebibytes(*, nb_bytes: int, rounding: Callable[[float], int]) -> str:
+    return f"{rounding(nb_bytes / (1024 * 1024)):,}"
 
 
 def _scaling_mode(*, pil_image: PilImage.Image) -> str:
@@ -316,47 +385,127 @@ def _scaling_mode(*, pil_image: PilImage.Image) -> str:
     return "RGB"
 
 
-def _scaled_within(*, pil_image: PilImage.Image, mode: str, max_side: int) -> PilImage.Image:
-    """A decoded image in `mode`, scaled down so its longer side is `max_side`, a strip at a time.
+class _ScalingAxis(NamedTuple):
+    """One side of an image scaled down: its pixels before and after, and the part of the source a run of scaled pixels draws on."""
+
+    source_px: int
+    scaled_px: int
+
+    @property
+    def ratio(self) -> float:
+        return self.source_px / self.scaled_px
+
+    @property
+    def support(self) -> float:
+        """How far, in source pixels, the filter reaches on either side of a scaled pixel's centre."""
+        return _SCALING_FILTER_SUPPORT * max(self.ratio, 1.0)
+
+    def reach(self, *, start: int, end: int) -> tuple[int, int]:
+        """The source pixels the scaled pixels from `start` to `end` draw on, with a pixel to spare on either side."""
+        first = max(0, math.floor(start * self.ratio - self.support) - 1)
+        last = min(self.source_px, math.ceil(end * self.ratio + self.support) + 1)
+        return first, last
+
+    def reach_length(self, *, nb_scaled: int) -> int:
+        """The most source pixels a run of `nb_scaled` scaled pixels draws on."""
+        return min(self.source_px, math.ceil(nb_scaled * self.ratio + 2 * self.support) + 3)
+
+    def weights(self, *, nb_scaled: int) -> int:
+        """How many filter weights Pillow keeps for a run of `nb_scaled` scaled pixels."""
+        return nb_scaled * (2 * math.ceil(self.support) + 1)
+
+
+class _ImageScaling(NamedTuple):
+    """How a decoded image is scaled down so its longer side is `max_side`: in `mode`, one tile of the scaled image at a time.
 
     Converting the whole image to the mode it is scaled in, and a transparent one again to its premultiplied mode, as
-    Pillow's own resize does, would hold a full-size copy for each at up to four bytes a pixel beside the decoded image,
-    several times its own size for a palette image. So the image is scaled in two passes, its longer side first, and
-    the first pass takes a strip of lines across that side at a time, each strip converted on its own; each pass
-    first reduces by whole factors, as Pillow's thumbnail does, so a very long side costs no more than the strip. The
-    pixels are the ones a single resize gives, within rounding, and the memory held beside the decoded image is the
-    image scaled along its longer side, its shorter side by `max_side` pixels, and one strip.
+    Pillow's resize does, would hold full-size copies at up to four bytes a pixel beside the decoded image, several
+    times its own size for a palette image. So the scaled image is made a tile at a time, each from the part of the
+    decoded image its pixels draw on, cut, converted and resized on its own: the pixels are the ones a single resize
+    gives, within rounding, and the memory held beside the decoded image is the scaled image and one tile's work,
+    whatever the image's shape, a very long side included.
     """
-    width_px, height_px = pil_image.size
-    if max(width_px, height_px) <= max_side:
-        return pil_image if pil_image.mode == mode else pil_image.convert(mode)
-    scale = max_side / max(width_px, height_px)
-    scaled_width = max(1, round(width_px * scale))
-    scaled_height = max(1, round(height_px * scale))
-    pass_mode = _PREMULTIPLIED_MODES.get(mode, mode)
-    is_wide = width_px >= height_px
-    first_pass_size = (scaled_width, height_px) if is_wide else (width_px, scaled_height)
-    first_pass = PilImage.new(pass_mode, first_pass_size)
-    line_length = width_px if is_wide else height_px
-    nb_lines = height_px if is_wide else width_px
-    strip_lines = max(1, _SCALING_STRIP_PIXELS // line_length)
-    for strip_start in range(0, nb_lines, strip_lines):
-        strip_end = min(strip_start + strip_lines, nb_lines)
-        box = (0, strip_start, width_px, strip_end) if is_wide else (strip_start, 0, strip_end, height_px)
-        # A strip that is the whole image is the image itself, not a copy of it.
-        strip = pil_image if box == (0, 0, width_px, height_px) else pil_image.crop(box)
-        if strip.mode != mode:
-            strip = strip.convert(mode)
-        if pass_mode != mode:
-            strip = strip.convert(pass_mode)
-        strip_size = (scaled_width, strip.height) if is_wide else (strip.width, scaled_height)
-        first_pass.paste(strip.resize(strip_size, _SCALING_FILTER, reducing_gap=_SCALING_REDUCING_GAP), box[:2])
-        # Released before the next strip is cut, so two strips are never held at once.
-        del strip
-    scaled = first_pass.resize((scaled_width, scaled_height), _SCALING_FILTER, reducing_gap=_SCALING_REDUCING_GAP)
-    if pass_mode != mode:
-        scaled = scaled.convert(mode)
-    return scaled
+
+    width: _ScalingAxis
+    height: _ScalingAxis
+    source_bytes_per_pixel: int
+    mode: str
+    tile_size: tuple[int, int]
+
+    @classmethod
+    def of(cls, *, source_size: tuple[int, int], source_mode: str, mode: str, max_side: int) -> "_ImageScaling":
+        width_px, height_px = source_size
+        scale = max_side / max(width_px, height_px)
+        scaling = cls(
+            width=_ScalingAxis(source_px=width_px, scaled_px=max(1, round(width_px * scale))),
+            height=_ScalingAxis(source_px=height_px, scaled_px=max(1, round(height_px * scale))),
+            source_bytes_per_pixel=decoded_bytes_per_pixel(mode=source_mode),
+            mode=mode,
+            tile_size=(1, 1),
+        )
+        # The tile is halved along the side whose source it draws on is longer, until its work fits, or it is one pixel.
+        tile_width, tile_height = scaling.scaled_size
+        while scaling._tile_bytes(tile_width=tile_width, tile_height=tile_height) > _SCALING_TILE_BYTES and (tile_width > 1 or tile_height > 1):
+            reach_width = scaling.width.reach_length(nb_scaled=tile_width)
+            reach_height = scaling.height.reach_length(nb_scaled=tile_height)
+            if tile_height == 1 or (tile_width > 1 and reach_width >= reach_height):
+                tile_width = (tile_width + 1) // 2
+            else:
+                tile_height = (tile_height + 1) // 2
+        return scaling._replace(tile_size=(tile_width, tile_height))
+
+    @property
+    def scaled_size(self) -> tuple[int, int]:
+        return self.width.scaled_px, self.height.scaled_px
+
+    @property
+    def working_bytes(self) -> int:
+        """The bytes the scaling holds beside the decoded image: one tile's work, and the scaled image twice, as pixels and stored again."""
+        tile_width, tile_height = self.tile_size
+        scaled_bytes = self.width.scaled_px * self.height.scaled_px * decoded_bytes_per_pixel(mode=self.mode)
+        return self._tile_bytes(tile_width=tile_width, tile_height=tile_height) + 2 * scaled_bytes
+
+    def _tile_bytes(self, *, tile_width: int, tile_height: int) -> int:
+        """The bytes one tile's work holds: its source cut in the decoded mode, converted, premultiplied when transparent,
+        resized along its width, and resized, with the filter's weights.
+        """
+        four_bytes = decoded_bytes_per_pixel(mode="RGBA")
+        reach_width = self.width.reach_length(nb_scaled=tile_width)
+        reach_height = self.height.reach_length(nb_scaled=tile_height)
+        source_copies = self.source_bytes_per_pixel + decoded_bytes_per_pixel(mode=self.mode) + four_bytes
+        weights = self.width.weights(nb_scaled=tile_width) + self.height.weights(nb_scaled=tile_height)
+        return (
+            reach_width * reach_height * source_copies
+            + tile_width * reach_height * four_bytes
+            + 2 * tile_width * tile_height * four_bytes
+            + weights * _SCALING_WEIGHT_BYTES
+        )
+
+    def scaled(self, *, pil_image: PilImage.Image) -> PilImage.Image:
+        """The decoded image in `mode`, scaled down to `scaled_size`, a tile at a time."""
+        scaled_width, scaled_height = self.scaled_size
+        tile_width, tile_height = self.tile_size
+        scaled = PilImage.new(self.mode, self.scaled_size)
+        for top in range(0, scaled_height, tile_height):
+            bottom = min(top + tile_height, scaled_height)
+            source_top, source_bottom = self.height.reach(start=top, end=bottom)
+            for left in range(0, scaled_width, tile_width):
+                right = min(left + tile_width, scaled_width)
+                source_left, source_right = self.width.reach(start=left, end=right)
+                tile = pil_image.crop((source_left, source_top, source_right, source_bottom))
+                if tile.mode != self.mode:
+                    tile = tile.convert(self.mode)
+                # The scaled pixels' place in the source, from the cut's corner: a single resize places them the same way.
+                box = (
+                    left * self.width.ratio - source_left,
+                    top * self.height.ratio - source_top,
+                    min(right * self.width.ratio, source_right) - source_left,
+                    min(bottom * self.height.ratio, source_bottom) - source_top,
+                )
+                scaled.paste(tile.resize((right - left, bottom - top), _SCALING_FILTER, box=box), (left, top))
+                # Released before the next tile is cut, so two tiles are never held at once.
+                del tile
+        return scaled
 
 
 class _ParsedMarkdown:
