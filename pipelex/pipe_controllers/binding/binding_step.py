@@ -232,7 +232,14 @@ class BindingStep(BaseModel):
             return None
         root_stuff = working_memory.get_optional_stuff(self.root_name)
         input_specs = (
-            [make_stuff_io_spec(name=self.root_name, stuff=root_stuff, include_data=trace_context.data_inclusion.stuff_json_content)]
+            [
+                make_stuff_io_spec(
+                    name=self.root_name,
+                    stuff=root_stuff,
+                    include_data=trace_context.data_inclusion.stuff_json_content,
+                    graph_values=tracer_manager.graph_values_of(lookup_key=trace_context.lookup_key),
+                )
+            ]
             if root_stuff is not None
             else None
         )
@@ -261,7 +268,12 @@ class BindingStep(BaseModel):
         if tracer_manager is None:
             return
         output_spec = (
-            make_stuff_io_spec(name=self.output_name, stuff=outcome.stuff, include_data=trace_context.data_inclusion.stuff_json_content)
+            make_stuff_io_spec(
+                name=self.output_name,
+                stuff=outcome.stuff,
+                include_data=trace_context.data_inclusion.stuff_json_content,
+                graph_values=tracer_manager.graph_values_of(lookup_key=trace_context.lookup_key),
+            )
             if outcome.stuff is not None
             else None
         )
