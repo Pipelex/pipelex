@@ -266,6 +266,22 @@ class GraphTracerManager(metaclass=ABCSingletonMeta):
             return None
         return tracer.graph_values
 
+    @classmethod
+    def graph_values_recorded_under(cls, *, trace_context: TraceContext | None) -> GraphValuesMeter | None:
+        """The meter of the run's graph values when a node traced under `trace_context` writes its values out, else None.
+
+        Values are written out when the run emits graph events and its graph includes the values (`stuff_json_content`).
+
+        Args:
+            trace_context: The trace context of the node recording values, None when the run is not traced.
+        """
+        if trace_context is None or not trace_context.emit_graph_events or not trace_context.data_inclusion.stuff_json_content:
+            return None
+        instance = cls.get_instance()
+        if instance is None:
+            return None
+        return instance.graph_values_of(lookup_key=trace_context.lookup_key)
+
     ############################################################
     # Manager lifecycle
     ############################################################

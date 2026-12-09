@@ -103,6 +103,52 @@ output      = "Text"
 template    = "ok $item: {{ document.text|length }}"
 """
 
+_WIDE_ITEM_COUNT = 40
+_WIDE_ITEM_CHARACTERS = 200
+
+_WIDE_BATCH_BUNDLE = """
+domain      = "graph_values"
+description = "Answers each of many long items"
+main_pipe   = "answer_each"
+
+[pipe.answer_each]
+type             = "PipeBatch"
+description      = "Answers each item"
+inputs           = { items = "Text[]" }
+output           = "Text[]"
+branch_pipe_code = "answer_one"
+input_list_name  = "items"
+input_item_name  = "item"
+
+[pipe.answer_one]
+type        = "PipeCompose"
+description = "Answers the item at length"
+inputs      = { item = "Text" }
+output      = "Text"
+template    = "ok {{ item.text }}"
+"""
+
+_PARALLEL_BUNDLE = f"""
+domain      = "graph_values"
+description = "Writes the document out at length in several branches, combined"
+main_pipe   = "write_all"
+
+[pipe.write_all]
+type        = "PipeParallel"
+description = "Writes the document in several branches"
+inputs      = {{ document = "Text" }}
+output      = "Composite"
+branches = [
+{"".join(f'  {{ pipe = "write", result = "written_{index}" }},{chr(10)}' for index in range(_ITEM_COUNT))}]
+
+[pipe.write]
+type        = "PipeCompose"
+description = "Writes the document twice over"
+inputs      = {{ document = "Text" }}
+output      = "Text"
+template    = "{{{{ document.text }}}}{{{{ document.text }}}}"
+"""
+
 
 def _inputs(*, with_items: bool) -> dict[str, Any]:
     inputs: dict[str, Any] = {"document": {"concept": "native.Text", "content": {"text": "x" * _TEXT_CHARACTERS}}}
@@ -170,3 +216,26 @@ class TestGraphValuesRepeats:
         assert item_digests <= set(graph_spec.stuff_data)
         answers = response.pipe_output.main_stuff.as_list_of_fixed_content_type(item_type=TextContent).items
         assert [answer.text for answer in answers] == [f"ok item {index}: {_TEXT_CHARACTERS}" for index in range(_ITEM_COUNT)]
+
+    async def test_a_wide_batch_of_long_items_is_not_refused_for_its_items_or_its_list(self, mocker: MockerFixture) -> None:
+        """Each item is written as part of the list and as its branch's input, and each answer as its own and in the list.
+
+        The runtime writes each of them twice, never as often as a method copies them, so none counts as repeated.
+        """
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=_LIMITS)
+        items = [f"{index:03d}" + "y" * (_WIDE_ITEM_CHARACTERS - 3) for index in range(_WIDE_ITEM_COUNT)]
+        inputs: dict[str, Any] = {"items": {"concept": "native.Text", "content": [{"text": item} for item in items]}}
+
+        response = await _runner(include_values=True).execute(mthds_contents=[_WIDE_BATCH_BUNDLE], inputs=inputs)
+
+        answers = response.pipe_output.main_stuff.as_list_of_fixed_content_type(item_type=TextContent).items
+        assert [answer.text for answer in answers] == [f"ok {item}" for item in items]
+
+    async def test_a_parallel_combining_long_results_is_not_refused_for_its_combination(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=_LIMITS)
+
+        response = await _runner(include_values=True).execute(mthds_contents=[_PARALLEL_BUNDLE], inputs=_inputs(with_items=False))
+
+        graph_spec = response.pipe_output.graph_spec
+        assert graph_spec is not None
+        assert response.pipe_output.main_stuff.stuff_code in graph_spec.stuff_data

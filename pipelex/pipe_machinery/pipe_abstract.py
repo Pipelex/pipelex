@@ -930,8 +930,7 @@ class PipeAbstract(ABC, BaseModel):
         if parent_trace_context is not None:
             tracer_manager = GraphTracerManager.get_instance()
             if tracer_manager is not None:
-                if parent_trace_context.emit_graph_events and parent_trace_context.data_inclusion.stuff_json_content:
-                    graph_values = tracer_manager.graph_values_of(lookup_key=parent_trace_context.lookup_key)
+                graph_values = GraphTracerManager.graph_values_recorded_under(trace_context=parent_trace_context)
                 started_at = datetime.now(UTC)
                 node_kind = NodeKind.CONTROLLER if self.is_controller else NodeKind.OPERATOR
 

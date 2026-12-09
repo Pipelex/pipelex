@@ -21,7 +21,10 @@ from pipelex.core.stuffs.repeated_values import RepeatsMeter, ensure_measured_re
 from pipelex.graph.graphspec import IOSpec
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from pipelex.core.stuffs.stuff import Stuff
+    from pipelex.core.stuffs.stuff_content import StuffContent
 
 
 GRAPH_VALUES_SLOT = "the values recorded in the run's graph"
@@ -34,6 +37,12 @@ class GraphValuesMeter:
     The graph keeps one value per stuff digest, so a stuff recorded again, read by another node, adds nothing. Each new
     stuff's content is added to a `RepeatsMeter`, which measures, in time linear in the parts no earlier value held,
     what writing out every value recorded so far would repeat of the parts they share.
+
+    The values the runtime itself writes out twice are not counted twice, since they repeat each value once at most
+    rather than as often as a method copies it: a `PipeBatch` item, a copy of an item of the list the batch reads
+    (`admit_copy`), and a batch's list of its branches' results or a `PipeParallel`'s combination of its branches'
+    results (`admit_gathering`). The controller admits them before its node records them, so the record finds their
+    digest already admitted.
     """
 
     def __init__(self) -> None:
@@ -52,6 +61,35 @@ class GraphValuesMeter:
         self._digests.add(stuff.stuff_code)
         repeats = self._meter.add(value=stuff.content)
         ensure_measured_repeats_within_limits(repeats=repeats, slot=GRAPH_VALUES_SLOT)
+
+    def admit_gathering(self, *, stuff: "Stuff", gathered: "Sequence[StuffContent]") -> None:
+        """Count a gathering of recorded values, such as a batch's list of its branches' results, holding each once.
+
+        Each gathered content already recorded counts as written once already (`RepeatsMeter.add_gathering`); the rest
+        of the gathering is counted as `admit` counts a value.
+
+        Args:
+            stuff: The gathering.
+            gathered: The contents it holds, one entry for each place it holds one.
+
+        Raises:
+            RepeatedValuesOverLimitError: Writing out the graph's values, this one included, would repeat more than the
+                run's repetition limits allow.
+        """
+        if stuff.stuff_code in self._digests:
+            return
+        self._digests.add(stuff.stuff_code)
+        repeats = self._meter.add_gathering(value=stuff.content, gathered=gathered)
+        ensure_measured_repeats_within_limits(repeats=repeats, slot=GRAPH_VALUES_SLOT)
+
+    def admit_copy(self, *, stuff: "Stuff") -> None:
+        """Record `stuff` as admitted without counting it: a copy the runtime made of a value the graph records.
+
+        A `PipeBatch` item is a copy of an item of the list the batch reads, which the graph records too, so the graph
+        writes each item twice, never more. The copy keeps the item's texts, so a later value holding one of them still
+        counts it as repeated.
+        """
+        self._digests.add(stuff.stuff_code)
 
 
 def make_stuff_io_spec(

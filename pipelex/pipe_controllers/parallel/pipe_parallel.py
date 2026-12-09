@@ -652,6 +652,10 @@ class PipeParallel(PipeController):
                     ]
                 )
             raise multiplicity_refusal from exc
+        # The combination holds each branch's result, which the run's graph records already: written out once more,
+        # each is not counted against the repetition limits a second time.
+        if (graph_values := GraphTracerManager.graph_values_recorded_under(trace_context=job_metadata.trace_context)) is not None:
+            graph_values.admit_gathering(stuff=combined_output_stuff, gathered=list(output_stuff_contents.values()))
         working_memory.set_new_main_stuff(
             stuff=combined_output_stuff,
             name=output_name,

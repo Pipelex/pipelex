@@ -207,6 +207,35 @@ class RepeatsMeter:
         self._expanded_characters += root_characters
         return self.repeats
 
+    def add_gathering(self, *, value: object, gathered: Iterable[object]) -> Repeats:
+        """Add `value`, a gathering of values added before, counting each gathered value it holds as one value.
+
+        A gathering is a value the runtime builds by holding values already written out, each once, such as a batch's
+        list of its branches' results or a parallel's combination of its branches' results. Writing it out writes them
+        again, but no more than once each, so they are counted as written once already: each gathered value that was
+        added before weighs one value here, while the rest of the gathering, and any gathered value never added, is
+        measured as `add` measures it, a gathered value held in several places being counted wherever it is held
+        beyond the places `gathered` lists. The expanded sizes kept for later values stay whole, so a later value holding the
+        gathering itself counts everything the gathering writes. A gathered value added before is not counted at all
+        here, its place in the gathering included, so a gathering of values that share nothing repeats nothing.
+
+        Args:
+            value: The gathering, which holds each of `gathered` once.
+            gathered: The values the gathering holds, one entry for each place it holds one.
+
+        Returns:
+            The values and characters writing out every value added so far would repeat.
+        """
+        known_sizes = [self._expanded_sizes.get(id(part)) for part in gathered]
+        self.add(value=value)
+        for known_size in known_sizes:
+            if known_size is None:
+                continue
+            gathered_values, gathered_characters = known_size
+            self._expanded_values -= gathered_values
+            self._expanded_characters -= gathered_characters
+        return self.repeats
+
     def _count_distinct_scalar(self, *, value: object) -> None:
         """Count a scalar a dump writes as distinct: one value, and its characters unless that very text was counted.
 

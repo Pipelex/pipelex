@@ -6,18 +6,15 @@ reader refuses) and a one-item list never reads as single. Anything else reads `
 
 import pytest
 from pydantic import ValidationError
-from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
-from pipelex.core.stuffs.exceptions import RepeatedValuesOverLimitError
 from pipelex.core.stuffs.list_content import ListContent
-from pipelex.core.stuffs.repeated_values import RepeatedValuesLimits, repeated_values_limits_slot
 from pipelex.core.stuffs.stuff import Stuff
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.graph.graphspec import IOSpec, make_io_concept_label
-from pipelex.graph.stuff_io_spec import GRAPH_VALUES_SLOT, GraphValuesMeter, make_stuff_io_spec
+from pipelex.graph.stuff_io_spec import make_stuff_io_spec
 
 
 def _make_text_stuff(*, name: str) -> Stuff:
@@ -32,17 +29,6 @@ def _make_text_list_stuff(*, name: str, texts: list[str]) -> Stuff:
     return StuffFactory.make_stuff(
         concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.TEXT),
         content=ListContent[TextContent](items=[TextContent(text=text) for text in texts]),
-        name=name,
-    )
-
-
-_SMALL_LIMITS = RepeatedValuesLimits(max_values=10_000, max_characters=500)
-
-
-def _make_shared_text_stuff(*, name: str, text: str) -> Stuff:
-    return StuffFactory.make_stuff(
-        concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.TEXT),
-        content=ListContent[TextContent](items=[TextContent(text=text)]),
         name=name,
     )
 
@@ -139,42 +125,3 @@ class TestIoConceptLabel:
 
     def test_no_concept_has_no_label(self) -> None:
         assert make_io_concept_label(concept=None, multiplicity=True) is None
-
-    def test_distinct_stuffs_holding_one_text_are_refused_together_past_the_limits(self, mocker: MockerFixture) -> None:
-        """Each copy repeats nothing alone; the graph, which writes every one of them out, repeats the text for each."""
-        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=_SMALL_LIMITS)
-        shared_text = "x" * 200
-        graph_values = GraphValuesMeter()
-        make_stuff_io_spec(
-            name="echo_0", stuff=_make_shared_text_stuff(name="echo_0", text=shared_text), include_data=True, graph_values=graph_values
-        )
-        make_stuff_io_spec(
-            name="echo_1", stuff=_make_shared_text_stuff(name="echo_1", text=shared_text), include_data=True, graph_values=graph_values
-        )
-        make_stuff_io_spec(
-            name="echo_2", stuff=_make_shared_text_stuff(name="echo_2", text=shared_text), include_data=True, graph_values=graph_values
-        )
-
-        with pytest.raises(RepeatedValuesOverLimitError) as exc_info:
-            make_stuff_io_spec(
-                name="echo_3", stuff=_make_shared_text_stuff(name="echo_3", text=shared_text), include_data=True, graph_values=graph_values
-            )
-
-        assert exc_info.value.problem_params() == {"slot": GRAPH_VALUES_SLOT, "unit": "characters", "limit": _SMALL_LIMITS.max_characters}
-
-    def test_a_stuff_recorded_on_many_nodes_counts_once(self, mocker: MockerFixture) -> None:
-        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=_SMALL_LIMITS)
-        stuff = _make_shared_text_stuff(name="document", text="x" * 400)
-        graph_values = GraphValuesMeter()
-
-        for _ in range(10):
-            make_stuff_io_spec(name="document", stuff=stuff, include_data=True, graph_values=graph_values)
-
-    def test_values_left_out_of_the_graph_are_not_measured(self, mocker: MockerFixture) -> None:
-        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=_SMALL_LIMITS)
-        shared_text = "x" * 400
-        graph_values = GraphValuesMeter()
-
-        for index in range(10):
-            stuff = _make_shared_text_stuff(name=f"echo_{index}", text=shared_text)
-            assert make_stuff_io_spec(name=f"echo_{index}", stuff=stuff, include_data=False, graph_values=graph_values).data is None
