@@ -205,14 +205,14 @@ An input slot's entry, `pipe_registry[<pipe ref>].inputs[<slot name>]`, keeps it
 
 A concept's entry, `concept_registry[<concept ref>]`, keeps its existing members (`code`, `domain_code`, `description`, `structure_class_name`, `refines`, `json_schema`, and `source` when known) and gains:
 
-- `hints`: the concept's own hints table, as the method writes it. Absent when it has none. A hint the concept inherits along `refines` is its base's, and stays on its base's entry.
+- `hints`: the concept's own hints table, as the method writes it. Absent when it has none. The hints it inherits along `refines` are its bases', and are not repeated here.
 - `unit`: the concept's unit as the engine resolves it: the one it declares, or else the one it inherits along `refines`, the nearer declaration winning. Absent when neither it nor any of its bases declares one.
 - `fields`: one entry per field of the concept's structure that states at least one of the facts below, keyed by field name, in declaration order. A concept that refines a structured concept has its base's structure, so its `fields` are its base's. Absent when no field states anything. Each entry holds:
     - `hints`: the field's hints table, as the method writes it. Absent when it has none.
     - `unit`: the field's unit as resolved for that field: its own `unit`, or else, for a `concept` field, the resolved unit of the concept it holds, since a field's own unit replaces its concept's. Absent when neither gives one.
     - `choices`: present whenever the field declares `choices`, one object per option in declaration order: `{"value": "<the option>"}`, plus `label`, `description` and `tone` each when the method gives it. An option written as a bare string is its `value` alone.
 
-A field's bounds stay in the concept's `json_schema`, and a condition's outcome words stay on its node, in `outcome_words` and `default_outcome_words`: neither moves into these members. A pipe's own `action` and `hints`, and the `file_formats` of a slot, a concept or a field, are not part of the language yet, and are never emitted.
+A field's bounds stay in the concept's `json_schema`, and a condition's outcome words stay in the condition's own `pipe_registry` entry, as `outcome_words` and `default_outcome_words`: neither moves into these members. A pipe's own `action` and `hints`, and the `file_formats` of a slot, a concept or a field, are not part of the language yet, and are never emitted.
 
 A concept entry with every fact stated reads:
 
