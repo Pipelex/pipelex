@@ -15,10 +15,10 @@ Before the build, and so before the lock below, the engine does the work whose c
 both passes: it reads each image once, whatever number of times the document prints it, refuses one whose header
 declares more pixels than `[runtime.doc_gen_limits]` allow, and a document whose images declare more in all, before
 decoding it, and scales one whose longer side passes the limit down to it, a tile at a time, so the build embeds it at
-a bounded size. It counts the bytes decoding and scaling an image take, from the bytes a pixel of its mode takes,
-refuses an image that costs more than the largest ordinary one the pixel limits admit, and holds them from one budget
-for the process while it decodes, so the images of prints running at once wait their turn rather than add up
-(`IMAGE_DECODE_MEMORY`). And it parses each Markdown text once, charged to one budget for the render
+a bounded size. It counts the bytes decoding and scaling an image take, from the bytes a pixel of its mode takes, and
+holds them from one budget for the process while it decodes, so the images of prints running at once wait their turn
+rather than add up (`IMAGE_DECODE_MEMORY`); an image taking more than the budget decodes alone, and one taking more
+than twice the budget is refused. And it parses each Markdown text once, charged to one budget for the render
 (`charged_parse`), as the other engines' conversion is.
 
 A value is written as text, and a column found numeric, by the contract's rules (`layout_display.py`), which every
@@ -40,6 +40,7 @@ event loop before it hands the render to its thread, so the reads the engine mak
 import io
 import math
 import threading
+from collections.abc import Callable
 from functools import cache
 from typing import NamedTuple
 
@@ -63,6 +64,7 @@ from pipelex.cogt.doc_gen.layout_image_pixels import (
     decoded_bytes_per_pixel,
     decoding_bytes,
     image_too_large_error,
+    jpeg_coefficient_bytes,
 )
 from pipelex.cogt.doc_gen.layout_tree import (
     FieldGridBlock,
@@ -134,6 +136,9 @@ _SCALING_FILTER_SUPPORT = 2.0
 _SCALING_TILE_BYTES = 16 * 1024 * 1024
 # Pillow keeps the weights of its filter as 8-byte floats, for each pixel of a tile along each side.
 _SCALING_WEIGHT_BYTES = 8
+# An image whose decoding takes more than the process's budget for the images decoded at once decodes alone, up to
+# this many times the budget.
+_DECODE_ALONE_BUDGETS = 2
 _MARKDOWN_CONVERSION = "converting a Markdown text to print it"
 
 _BUILD_LOCK = threading.Lock()
@@ -291,35 +296,37 @@ def _decode_image(*, data: bytes, position: str, limits: DocGenLimitsConfig, pix
 
 
 def _decode_memory_budget(*, limits: DocGenLimitsConfig) -> int:
-    """The bytes decoding one image may take, and the images decoded at once in this process together.
+    """The bytes the images decoded at once in this process may hold together.
 
     It is what the largest image the pixel limits admit takes in an ordinary colour mode: a square PNG of
-    `max_image_pixels` pixels in RGB or RGBA, which Pillow keeps at four bytes a pixel, with its scaling. So an image
-    the pixel limits admit is refused for its bytes only when its mode, its shape or its format makes it cost more
-    than that, and one such image decodes at a time, smaller ones beside each other.
+    `max_image_pixels` pixels in RGB or RGBA, which Pillow keeps at four bytes a pixel, with what scaling any image
+    down to `max_image_side_pixels` may hold beside it, a tile and the scaled image twice. So such images decode one at
+    a time, and smaller ones beside each other.
     """
     side_px = math.isqrt(limits.max_image_pixels - 1) + 1
     nb_bytes = decoding_bytes(width_px=side_px, height_px=side_px, mode="RGBA", image_format="PNG")
-    if side_px > limits.max_image_side_pixels:
-        nb_bytes += _ImageScaling.of(
-            source_size=(side_px, side_px), source_mode="RGBA", mode="RGBA", max_side=limits.max_image_side_pixels
-        ).working_bytes
-    return nb_bytes
+    scaled_pixels = min(limits.max_image_side_pixels**2, limits.max_image_pixels)
+    return nb_bytes + _SCALING_TILE_BYTES + 2 * scaled_pixels * decoded_bytes_per_pixel(mode="RGBA")
 
 
 def _embedded_image_bytes(*, pil_image: PilImage.Image, data: bytes, limits: DocGenLimitsConfig, position: str) -> bytes:
     """The bytes the build embeds: the file's own, decoded in full to check it, or, past the longest side, the image scaled down to it.
 
     The bytes decoding it takes, counted in the mode it decodes to, and those its scaling takes, counted in the mode it
-    is scaled in, are charged before it is decoded: past `_decode_memory_budget` it is refused, and otherwise they are
-    held from the process's budget until its decoded pixels are released, waiting while other images hold too many.
+    is scaled in, are counted before it is decoded and held from the process's budget until its decoded pixels are
+    released, waiting while other images hold too many. An image taking more than the budget decodes alone, and one
+    taking more than twice the budget is refused.
 
     Raises:
-        DocGenRenderError: decoding the image would take more bytes than the budget (`image_too_large`).
+        DocGenRenderError: decoding the image would take more than twice the budget (`image_too_large`).
         OSError: the file is truncated or not an image Pillow decodes.
     """
     max_side = limits.max_image_side_pixels
     is_jpeg = pil_image.format == "JPEG"
+    nb_bytes = 0
+    if is_jpeg and pil_image.info.get("progressive"):
+        # Held at the file's full size, before a draft makes it decode smaller.
+        nb_bytes += jpeg_coefficient_bytes(width_px=pil_image.size[0], height_px=pil_image.size[1], mode=pil_image.mode)
     scaling: _ImageScaling | None = None
     if max(pil_image.size) > max_side:
         if is_jpeg:
@@ -327,24 +334,26 @@ def _embedded_image_bytes(*, pil_image: PilImage.Image, data: bytes, limits: Doc
             pil_image.draft("RGB", (max_side, max_side))
         scaling = _ImageScaling.of(source_size=pil_image.size, source_mode=pil_image.mode, mode=_scaling_mode(pil_image=pil_image), max_side=max_side)
     width_px, height_px = pil_image.size
-    nb_bytes = decoding_bytes(width_px=width_px, height_px=height_px, mode=pil_image.mode, image_format=pil_image.format)
+    nb_bytes += decoding_bytes(width_px=width_px, height_px=height_px, mode=pil_image.mode, image_format=pil_image.format)
     if scaling is not None:
         nb_bytes += scaling.working_bytes
     budget = _decode_memory_budget(limits=limits)
-    if nb_bytes > budget:
+    max_bytes = _DECODE_ALONE_BUDGETS * budget
+    if nb_bytes > max_bytes:
         detail = (
-            f"decoding it would take about {_mebibytes(nb_bytes=nb_bytes)} MiB, more than the {_mebibytes(nb_bytes=budget)} MiB "
-            f"an image of {limits.max_image_pixels:,} pixels in RGBA takes"
+            f"decoding it would take about {_mebibytes(nb_bytes=nb_bytes, rounding=math.ceil)} MiB, more than the "
+            f"{_mebibytes(nb_bytes=max_bytes, rounding=math.floor)} MiB an image may take to decode"
         )
         raise image_too_large_error(position=position, detail=detail)
     with IMAGE_DECODE_MEMORY.held(nb_bytes=nb_bytes, budget=budget):
-        pil_image.load()
-        if scaling is None:
+        try:
+            pil_image.load()
+            if scaling is None:
+                return data
+            scaled = scaling.scaled(pil_image=pil_image)
+        finally:
+            # The decoded pixels are released before the bytes they held are, a failed decode's included.
             pil_image.close()
-            return data
-        scaled = scaling.scaled(pil_image=pil_image)
-        # The decoded pixels are released before the bytes they held are.
-        pil_image.close()
         buffer = io.BytesIO()
         if is_jpeg and scaled.mode in {"L", "RGB"}:
             scaled.save(buffer, format="JPEG", quality=_SCALED_JPEG_QUALITY)
@@ -354,8 +363,8 @@ def _embedded_image_bytes(*, pil_image: PilImage.Image, data: bytes, limits: Doc
         return buffer.getvalue()
 
 
-def _mebibytes(*, nb_bytes: int) -> str:
-    return f"{math.ceil(nb_bytes / (1024 * 1024)):,}"
+def _mebibytes(*, nb_bytes: int, rounding: Callable[[float], int]) -> str:
+    return f"{rounding(nb_bytes / (1024 * 1024)):,}"
 
 
 def _scaling_mode(*, pil_image: PilImage.Image) -> str:

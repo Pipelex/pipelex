@@ -73,26 +73,40 @@ def decoded_bytes_per_pixel(*, mode: str) -> int:
     return 4
 
 
-# Pillow keeps a pointer to each line of an image, a decoder holds two lines of the file's pixels, of up to eight bytes
-# a pixel (four channels of 16 bits), and libwebp decodes a WebP whole into canvases of its own, at four bytes a pixel,
-# which Pillow copies once more before it decodes them.
+# Pillow keeps a pointer to each line of an image, and a decoder holds two lines of the file's pixels, of up to eight
+# bytes a pixel (four channels of 16 bits).
 _LINE_POINTER_BYTES = 8
 _DECODER_LINES = 2
 _RAW_PIXEL_MAX_BYTES = 8
-_WEBP_EXTRA_COPIES = 3
+# The formats whose decoder holds no more than those lines beside the image Pillow decodes it into.
+_LINE_DECODED_FORMATS = frozenset({"PNG", "JPEG", "MPO", "GIF", "BMP", "TIFF", "PPM"})
+# The others decode the whole image into buffers of their own first, at four bytes a pixel, this many times as measured
+# with Pillow's libwebp, libavif and OpenJPEG, and any format not measured as many times as the costliest of them.
+_DECODER_IMAGE_COPIES = {"WEBP": 3, "AVIF": 4, "JPEG2000": 6}
+_UNMEASURED_DECODER_IMAGE_COPIES = 6
+# libjpeg holds every DCT coefficient of a progressive JPEG, two bytes for each sample of each component, at the file's
+# full size whatever size it decodes at.
+_JPEG_COEFFICIENT_BYTES = 2
 
 
 def decoding_bytes(*, width_px: int, height_px: int, mode: str, image_format: str | None) -> int:
     """The bytes decoding an image of `width_px` by `height_px` pixels in `mode`, from a file in `image_format`, takes.
 
-    They are its pixels, at the bytes a pixel of its mode takes, a pointer for each of its lines, and its decoder's
-    buffers: two lines of the file's pixels, and for a WebP, three more copies of the image at four bytes a pixel.
+    They are its pixels, at the bytes a pixel of its mode takes, a pointer for each of its lines, two lines of the
+    file's pixels, and for a format that decodes the whole image into buffers of its own first, such as WebP, AVIF or
+    JPEG 2000, those buffers.
     """
     nb_bytes = width_px * height_px * decoded_bytes_per_pixel(mode=mode)
     nb_bytes += height_px * _LINE_POINTER_BYTES + _DECODER_LINES * width_px * _RAW_PIXEL_MAX_BYTES
-    if image_format == "WEBP":
-        nb_bytes += _WEBP_EXTRA_COPIES * width_px * height_px * decoded_bytes_per_pixel(mode="RGBA")
+    if image_format not in _LINE_DECODED_FORMATS:
+        copies = _DECODER_IMAGE_COPIES.get(image_format or "", _UNMEASURED_DECODER_IMAGE_COPIES)
+        nb_bytes += copies * width_px * height_px * decoded_bytes_per_pixel(mode="RGBA")
     return nb_bytes
+
+
+def jpeg_coefficient_bytes(*, width_px: int, height_px: int, mode: str) -> int:
+    """The bytes libjpeg holds for the coefficients of a progressive JPEG of `width_px` by `height_px` pixels in `mode`."""
+    return width_px * height_px * PilImage.getmodebands(mode) * _JPEG_COEFFICIENT_BYTES
 
 
 class ImageDecodeMemory:
@@ -100,8 +114,9 @@ class ImageDecodeMemory:
 
     Prints run on several threads at once and each decodes its images before it builds, so the images decoded at once
     would add up. An image reserves the bytes its decoding takes before it is decoded, and waits, in the order the
-    images came, while those decoding before it hold so many that its own would pass the budget. An image goes ahead
-    whatever it takes when nothing else is held, so the budget makes an image wait and never refuses one.
+    images came, while those decoding before it hold so many that its own would pass the budget. An image that takes
+    more than the budget goes ahead when nothing else is held, alone, so the budget makes an image wait and never
+    refuses one.
     """
 
     def __init__(self) -> None:

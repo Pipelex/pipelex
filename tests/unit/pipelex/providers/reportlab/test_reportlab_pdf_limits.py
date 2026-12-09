@@ -172,26 +172,76 @@ class TestReportlabPdfLimits:
         assert 200 * 100 * bytes_per_pixel <= held_bytes[0] < 200 * 100 * bytes_per_pixel + 10_000
         assert IMAGE_DECODE_MEMORY.held_bytes == 0
 
-    def test_an_image_that_takes_more_bytes_to_decode_than_the_largest_ordinary_one_is_refused_before_it_is_decoded(
-        self, mocker: MockerFixture
-    ) -> None:
-        """A very long, narrow image within the pixel limits costs a pointer and a decoder line per line, past the budget."""
+    def test_an_image_that_takes_more_than_twice_the_budget_to_decode_is_refused_before_it_is_decoded(self, mocker: MockerFixture) -> None:
+        """A one-pixel-wide image within the pixel limits costs a pointer and a decoder line per line, past twice the budget."""
         _use_limits(mocker, max_image_pixels=100_000, max_image_side_pixels=100)
+        mocker.patch.object(reportlab_pdf_renderer, "_SCALING_TILE_BYTES", 1000)
         load_spy = mocker.spy(PngImageFile, "load")
+        buffer = io.BytesIO()
+        PilImage.new("RGBA", (1, 100_000), (40, 90, 200, 255)).save(buffer, "PNG")
+        url = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
         with pytest.raises(DocGenRenderError, match="decoding it would take about") as exc_info:
-            render_layout(blocks=[ImageBlock(url=_bilevel_png_data_url(width=1, height=100_000), caption="Rule")])
+            render_layout(blocks=[ImageBlock(url=url, caption="Rule")])
         load_spy.assert_not_called()
         caller = exc_info.value.to_problem(view=ProblemView.CALLER)
         assert caller.params is not None
         assert caller.params.as_wire() == {"reason": "image_too_large", "element": "image 1 of the document"}
 
-    def test_the_largest_ordinary_image_the_pixel_limits_admit_is_printed(self, mocker: MockerFixture) -> None:
-        _use_limits(mocker, max_image_pixels=250_000, max_image_side_pixels=100)
+    def test_an_image_that_takes_more_than_the_budget_to_decode_is_decoded_alone(self, mocker: MockerFixture) -> None:
+        _use_limits(mocker, max_image_pixels=100_000, max_image_side_pixels=100)
+        mocker.patch.object(reportlab_pdf_renderer, "_SCALING_TILE_BYTES", 1000)
+        held_spy = mocker.spy(IMAGE_DECODE_MEMORY, "held")
         buffer = io.BytesIO()
-        PilImage.new("RGBA", (500, 500), (40, 90, 200, 128)).save(buffer, "PNG")
+        PilImage.new("RGBA", (2, 50_000), (40, 90, 200, 255)).save(buffer, "PNG")
         url = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
-        pdf_data = render_layout(blocks=[ImageBlock(url=url, caption="Square")])
-        assert _embedded_image_sizes(pdf_data=pdf_data) == [(100, 100)]
+
+        pdf_data = render_layout(blocks=[ImageBlock(url=url, caption="Rule")])
+
+        held_call = held_spy.call_args_list[0]
+        assert held_call.kwargs["nb_bytes"] > held_call.kwargs["budget"]
+        assert _embedded_image_sizes(pdf_data=pdf_data) == [(1, 100)]
+
+    @pytest.mark.parametrize(
+        ("max_image_pixels", "max_image_side_pixels", "image_size", "embedded_size"),
+        [
+            (250_000, 100, (500, 500), (100, 100)),
+            (250_000, 100, (501, 499), (100, 100)),
+            (10_000, 100, (101, 99), (100, 98)),
+            (10_000, 100, (200, 50), (100, 25)),
+            (250_000, 600, (501, 499), (501, 499)),
+        ],
+        ids=["square_at_the_limit", "near_square", "scaled_past_a_side_the_square_fits", "wide", "unscaled_near_square"],
+    )
+    def test_an_ordinary_image_the_pixel_limits_admit_is_printed_within_the_budget(
+        self,
+        mocker: MockerFixture,
+        max_image_pixels: int,
+        max_image_side_pixels: int,
+        image_size: tuple[int, int],
+        embedded_size: tuple[int, int],
+    ) -> None:
+        _use_limits(mocker, max_image_pixels=max_image_pixels, max_image_side_pixels=max_image_side_pixels)
+        buffer = io.BytesIO()
+        PilImage.new("RGBA", image_size, (40, 90, 200, 128)).save(buffer, "PNG")
+        url = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+        held_spy = mocker.spy(IMAGE_DECODE_MEMORY, "held")
+        pdf_data = render_layout(blocks=[ImageBlock(url=url, caption="Swatch")])
+        held_call = held_spy.call_args_list[0]
+        assert held_call.kwargs["nb_bytes"] <= held_call.kwargs["budget"]
+        assert _embedded_image_sizes(pdf_data=pdf_data) == [embedded_size]
+
+    def test_a_progressive_jpeg_holds_its_coefficients_at_its_full_size(self, mocker: MockerFixture) -> None:
+        _use_limits(mocker, max_image_side_pixels=100)
+        held_spy = mocker.spy(IMAGE_DECODE_MEMORY, "held")
+        source = PilImage.new("RGB", (800, 400), (40, 90, 200))
+        held_bytes: dict[bool, int] = {}
+        for is_progressive in (False, True):
+            buffer = io.BytesIO()
+            source.save(buffer, "JPEG", progressive=is_progressive)
+            url = "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+            render_layout(blocks=[ImageBlock(url=url, caption="Banner")])
+            held_bytes[is_progressive] = held_spy.call_args_list[-1].kwargs["nb_bytes"]
+        assert held_bytes[True] - held_bytes[False] == 800 * 400 * 3 * 2
 
     def test_a_markdown_text_is_parsed_once_for_both_build_passes(self, mocker: MockerFixture) -> None:
         parse_spy = mocker.spy(reportlab_pdf_renderer, "charged_parse")

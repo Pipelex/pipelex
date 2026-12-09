@@ -2,7 +2,7 @@ import threading
 
 import pytest
 
-from pipelex.cogt.doc_gen.layout_image_pixels import ImageDecodeMemory, decoded_bytes_per_pixel, decoding_bytes
+from pipelex.cogt.doc_gen.layout_image_pixels import ImageDecodeMemory, decoded_bytes_per_pixel, decoding_bytes, jpeg_coefficient_bytes
 
 # Long enough for a thread that is free to go to have gone.
 _SETTLE_SECONDS = 0.2
@@ -41,16 +41,26 @@ class TestLayoutImagePixels:
     def test_a_decoded_pixel_takes_the_bytes_pillow_keeps_for_its_mode(self, mode: str, bytes_per_pixel: int) -> None:
         assert decoded_bytes_per_pixel(mode=mode) == bytes_per_pixel
 
-    def test_decoding_a_long_narrow_image_costs_more_than_its_pixels(self) -> None:
+    @pytest.mark.parametrize("size", [(1, 1_000_000), (1_000_000, 1)], ids=["tall", "wide"])
+    def test_decoding_a_long_narrow_image_costs_more_than_its_pixels(self, size: tuple[int, int]) -> None:
+        """A tall image costs a pointer per line, and a wide one its decoder's two lines."""
         square = decoding_bytes(width_px=1000, height_px=1000, mode="RGBA", image_format="PNG")
-        narrow = decoding_bytes(width_px=1, height_px=1_000_000, mode="RGBA", image_format="PNG")
+        narrow = decoding_bytes(width_px=size[0], height_px=size[1], mode="RGBA", image_format="PNG")
         assert square < 1000 * 1000 * 4 * 1.1
         assert narrow > 2 * square
 
-    def test_decoding_a_webp_costs_more_than_its_pixels(self) -> None:
+    @pytest.mark.parametrize(
+        ("image_format", "extra_copies"),
+        [("PNG", 0), ("JPEG", 0), ("GIF", 0), ("TIFF", 0), ("WEBP", 3), ("AVIF", 4), ("JPEG2000", 6), ("PSD", 6), (None, 6)],
+    )
+    def test_a_format_that_decodes_whole_first_costs_its_buffers(self, image_format: str | None, extra_copies: int) -> None:
         png = decoding_bytes(width_px=1000, height_px=1000, mode="RGB", image_format="PNG")
-        webp = decoding_bytes(width_px=1000, height_px=1000, mode="RGB", image_format="WEBP")
-        assert webp > 3 * png
+        other = decoding_bytes(width_px=1000, height_px=1000, mode="RGB", image_format=image_format)
+        assert other - png == extra_copies * 1000 * 1000 * 4
+
+    @pytest.mark.parametrize(("mode", "nb_samples"), [("RGB", 3), ("CMYK", 4), ("L", 1)])
+    def test_a_progressive_jpeg_holds_two_bytes_per_sample(self, mode: str, nb_samples: int) -> None:
+        assert jpeg_coefficient_bytes(width_px=100, height_px=50, mode=mode) == 100 * 50 * nb_samples * 2
 
     def test_an_image_alone_goes_ahead_whatever_it_takes(self) -> None:
         memory = ImageDecodeMemory()
