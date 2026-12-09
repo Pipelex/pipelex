@@ -8,7 +8,8 @@
 - A refusal says which kind of operation passed the budget and the bound it passed.
 - A template holding more nodes than the deployment compiles is refused when it is parsed.
 - The read paths kept per template stay within a byte budget.
-- A long template is compiled in a worker thread, off the event loop.
+- A long template is compiled in a worker thread, off the event loop, and inline on a loop no thread can wake, such as
+  the deterministic loop that runs Temporal workflow code.
 """
 
 from __future__ import annotations
@@ -51,6 +52,13 @@ if TYPE_CHECKING:
 
 _STYLE = TemplatingStyle(tag_style=TagStyle.XML, text_format=TextFormat.PLAIN)
 _LONG_TEMPLATE = "{{ a }}" * 80
+
+
+class _LoopWithoutThreadsLikeAWorkflow(asyncio.SelectorEventLoop):
+    """A real event loop that, like the deterministic loop running Temporal workflow code, lends no thread and takes no callback from one."""
+
+    call_soon_threadsafe = asyncio.AbstractEventLoop.call_soon_threadsafe  # type: ignore[assignment]
+    run_in_executor = asyncio.AbstractEventLoop.run_in_executor  # type: ignore[assignment]
 
 
 def _spent(template_source: str, **context: Any) -> int:
@@ -368,3 +376,27 @@ class TestTemplateReadsAndSizes:
         text, loop_thread = asyncio.run(render())
         assert text.startswith("ok")
         assert (compiling_threads[0] is not loop_thread) is is_off_the_loop
+
+    def test_a_long_template_compiles_inline_on_a_loop_without_threads(self, mocker: MockerFixture) -> None:
+        template_source = "{{ a }}" + "x" * 2000
+        compiling_threads: list[threading.Thread] = []
+        compile_template = jinja2_rendering._compile_jinja2_template  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        def recording_compile(*args: Any, **kwargs: Any) -> Any:
+            compiling_threads.append(threading.current_thread())
+            return compile_template(*args, **kwargs)
+
+        mocker.patch.object(jinja2_rendering, "_compile_jinja2_template", side_effect=recording_compile)
+
+        async def render() -> str:
+            return await jinja2_rendering.render_jinja2_async(
+                template_source=template_source, template_category=TemplateCategory.BASIC, templating_context={"a": "ok"}
+            )
+
+        loop = _LoopWithoutThreadsLikeAWorkflow()
+        try:
+            text = loop.run_until_complete(asyncio.wait_for(render(), timeout=10.0))
+        finally:
+            loop.close()
+        assert text.startswith("ok")
+        assert compiling_threads == [threading.current_thread()]
