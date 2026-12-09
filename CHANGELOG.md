@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A long `PipeCompose` template renders in Temporal workflow code**: a template longer than 1024 characters is still compiled off the event loop in a bounded pool of worker threads, and is now compiled inline on an event loop that lends no thread, such as the one running Temporal workflow code, where its run used to fail with `runtime.unexpected`.
+
 ## [v0.133.1] - 2026-12-09
 
 ### Fixed
