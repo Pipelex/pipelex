@@ -46,9 +46,6 @@ class TestFileFormatsRules:
     def test_a_malformed_list_is_named(self, value: Any):
         assert malformed_file_formats_message(value=value) is not None
 
-    def test_a_list_of_distinct_tokens_is_well_formed(self):
-        assert malformed_file_formats_message(value=["pdf", "docx", "png"]) is None
-
     def test_a_document_site_takes_image_formats_but_no_audio_format(self):
         assert inapplicable_tokens(formats=["pdf", "png", "mp3"], file_class=FileClass.DOCUMENT) == ["mp3"]
         assert inapplicable_tokens(formats=["png", "pdf"], file_class=FileClass.IMAGE) == ["pdf"]

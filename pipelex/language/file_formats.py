@@ -79,12 +79,18 @@ def malformed_file_formats_message(*, value: Any) -> str | None:
     if not isinstance(value, list) or not value:
         return f"'file_formats' must be a non-empty array of format tokens ({tokens})"
     items: list[Any] = list(cast("list[Any]", value))
+    seen: set[str] = set()
+    repeated: set[str] = set()
     for item in items:
         if not isinstance(item, str) or not is_file_format(item):
             shown = repr(item) if not isinstance(item, str) or len(item) <= 40 else repr(f"{item[:40]}...")
             return f"'file_formats' holds {shown}, which is not a format token ({tokens})"
-    duplicates = sorted({item for item in items if items.count(item) > 1})
-    if duplicates:
+        # One pass: a token met before is a duplicate, and only the duplicates are sorted for the message.
+        if item in seen:
+            repeated.add(item)
+        seen.add(item)
+    if repeated:
+        duplicates = sorted(repeated)
         return f"'file_formats' names {', '.join(repr(item) for item in duplicates)} more than once: each format appears once"
     return None
 

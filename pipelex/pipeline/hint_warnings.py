@@ -1,7 +1,8 @@
 """Advisory intent-hints lints (`warnings`) for the validate surfaces (spec: intent-hints.md).
 
-The spec's SHOULD-warn rules — an unknown hint key, an unknown word of a defined key, a known word on a
-site it does not apply to (a pipe key on a concept, a field or a slot, a value key on a pipe) — cannot live
+The spec's SHOULD-warn rules — an unknown hint key, a defined key on a site where it never applies (a pipe key on a
+concept, a field or a slot, a value key on a pipe, `role` off a slot, `part` off a field) whatever its word, an unknown
+word of a key that applies at its site, and a known word on a site of a class it does not apply to — cannot live
 in pydantic validators: a validator can only raise, and these must never reject. Well-formed unknown content is preserved into the crate and the
 descriptor untouched; the lint only names it. One advisory `ValidationErrorItem` per finding on
 the report's `warnings` array, never flipping `is_valid` — composed with the other advisory
@@ -71,7 +72,7 @@ def elide_authored_token(*, token: str) -> str:
 
 
 def build_hint_warnings(qualified: QualifiedCrateContent) -> list[ValidationErrorItem]:
-    """Sweep the qualified crate's four hint sites and emit one advisory item per finding.
+    """Sweep every hint site of the qualified crate and emit one advisory item per finding.
 
     Args:
         qualified: The qualified crate content (in-body refs resolved, so concept classification
@@ -190,20 +191,22 @@ class _HintLinter:
             # The finding stands for every key past the cap, and names the first of them.
             first_overflow_key = elide_authored_token(token=unknown_keys[MAX_HINT_FINDINGS_PER_SITE])
             findings.append((HintLintErrorType.HINT_UNKNOWN_KEY, overflow_message, first_overflow_key))
+        # The site comes first: a key that never applies where it is written is inapplicable whatever its word, and only a
+        # key that applies at its site has its word checked against the vocabulary.
         intent_word = hints.get(INTENT_HINT_KEY)
         if intent_word is not None:
-            if not is_intent_word_known(intent_word):
-                unknown_intent_message = (
-                    f"Intent word '{elide_authored_token(token=intent_word)}' on {site_desc} is not in this version's vocabulary "
-                    f"({', '.join(IntentWord)}). The entry is preserved; consumers ignore it."
-                )
-                findings.append((HintLintErrorType.HINT_UNKNOWN_INTENT, unknown_intent_message, INTENT_HINT_KEY))
-            elif not site.takes_value_keys:
+            if not site.takes_value_keys:
                 pipe_intent_message = (
                     f"Intent word '{elide_authored_token(token=intent_word)}' does not apply to {site_desc}: an intent is said of a value, "
                     "never of a pipe. The entry is preserved; consumers ignore it there."
                 )
                 findings.append((HintLintErrorType.HINT_INAPPLICABLE_INTENT, pipe_intent_message, INTENT_HINT_KEY))
+            elif not is_intent_word_known(intent_word):
+                unknown_intent_message = (
+                    f"Intent word '{elide_authored_token(token=intent_word)}' on {site_desc} is not in this version's vocabulary "
+                    f"({', '.join(IntentWord)}). The entry is preserved; consumers ignore it."
+                )
+                findings.append((HintLintErrorType.HINT_UNKNOWN_INTENT, unknown_intent_message, INTENT_HINT_KEY))
             elif not intent_word_applies(known_word := IntentWord(intent_word), site_kind=site_kind):
                 needed_kinds = " or ".join(sorted(kind.removesuffix("_valued") for kind in intent_applicable_kinds(word=known_word)))
                 inapplicable_message = (
@@ -213,27 +216,33 @@ class _HintLinter:
                 findings.append((HintLintErrorType.HINT_INAPPLICABLE_INTENT, inapplicable_message, INTENT_HINT_KEY))
         role_word = hints.get(ROLE_HINT_KEY)
         if role_word is not None:
-            if not is_role_word_known(word=role_word):
-                unknown_role_message = (
-                    f"Role word '{elide_authored_token(token=role_word)}' on {site_desc} is not in this version's vocabulary "
-                    f"({', '.join(RoleWord)}). The entry is preserved; consumers ignore it."
-                )
-                findings.append((HintLintErrorType.HINT_UNKNOWN_ROLE, unknown_role_message, ROLE_HINT_KEY))
-            elif not site.takes_role:
+            if not site.takes_role:
                 inapplicable_role_message = (
                     f"Role word '{elide_authored_token(token=role_word)}' does not apply to {site_desc}: a role is said of an input slot only. "
                     "The entry is preserved; consumers ignore it there."
                 )
                 findings.append((HintLintErrorType.HINT_INAPPLICABLE_ROLE, inapplicable_role_message, ROLE_HINT_KEY))
+            elif not is_role_word_known(word=role_word):
+                unknown_role_message = (
+                    f"Role word '{elide_authored_token(token=role_word)}' on {site_desc} is not in this version's vocabulary "
+                    f"({', '.join(RoleWord)}). The entry is preserved; consumers ignore it."
+                )
+                findings.append((HintLintErrorType.HINT_UNKNOWN_ROLE, unknown_role_message, ROLE_HINT_KEY))
         part_word = hints.get(PART_HINT_KEY)
         if part_word is not None:
-            if not is_part_word_known(word=part_word):
+            if not site.takes_part:
+                misplaced_part_message = (
+                    f"Part word '{elide_authored_token(token=part_word)}' does not apply to {site_desc}: a part is said of a structure "
+                    "field only. The entry is preserved; consumers ignore it there."
+                )
+                findings.append((HintLintErrorType.HINT_INAPPLICABLE_PART, misplaced_part_message, PART_HINT_KEY))
+            elif not is_part_word_known(word=part_word):
                 unknown_part_message = (
                     f"Part word '{elide_authored_token(token=part_word)}' on {site_desc} is not in this version's vocabulary "
                     f"({', '.join(PartWord)}). The entry is preserved; consumers ignore it."
                 )
                 findings.append((HintLintErrorType.HINT_UNKNOWN_PART, unknown_part_message, PART_HINT_KEY))
-            elif not site.takes_part or not part_word_applies(word=(known_part := PartWord(part_word)), site_kind=site_kind, field_shape=field_shape):
+            elif not part_word_applies(word=(known_part := PartWord(part_word)), site_kind=site_kind, field_shape=field_shape):
                 inapplicable_part_message = (
                     f"Part word '{elide_authored_token(token=part_word)}' does not apply to {site_desc}. "
                     "The entry is preserved; consumers ignore it there."
@@ -253,18 +262,18 @@ class _HintLinter:
                 continue
             vocabulary = PIPE_HINT_VOCABULARIES[pipe_key]
             unknown_type, inapplicable_type = _PIPE_KEY_FINDING_TYPES[pipe_key]
-            if pipe_word not in vocabulary:
-                unknown_pipe_word_message = (
-                    f"{pipe_key.capitalize()} word '{elide_authored_token(token=pipe_word)}' on {site_desc} is not in this version's "
-                    f"vocabulary ({', '.join(vocabulary)}). The entry is preserved; consumers ignore it."
-                )
-                findings.append((unknown_type, unknown_pipe_word_message, pipe_key))
-            elif not site.takes_pipe_keys:
+            if not site.takes_pipe_keys:
                 inapplicable_pipe_word_message = (
                     f"{pipe_key.capitalize()} word '{elide_authored_token(token=pipe_word)}' does not apply to {site_desc}: "
                     f"a {pipe_key} is said of a pipe only. The entry is preserved; consumers ignore it there."
                 )
                 findings.append((inapplicable_type, inapplicable_pipe_word_message, pipe_key))
+            elif pipe_word not in vocabulary:
+                unknown_pipe_word_message = (
+                    f"{pipe_key.capitalize()} word '{elide_authored_token(token=pipe_word)}' on {site_desc} is not in this version's "
+                    f"vocabulary ({', '.join(vocabulary)}). The entry is preserved; consumers ignore it."
+                )
+                findings.append((unknown_type, unknown_pipe_word_message, pipe_key))
         return [
             ValidationErrorItem(
                 category=ValidationErrorCategory.BLUEPRINT_VALIDATION,
@@ -359,7 +368,7 @@ class _HintLinter:
 
 
 class _HintSite(StrEnum):
-    """The four sites a hint attaches to, which decide where each key applies: the value keys to a concept, a field or a
+    """The sites a hint attaches to, which decide where each key applies: the value keys to a concept, a field or a
     slot, `role` and `part` to one of them only, and the pipe keys to a pipe only.
     """
 

@@ -89,6 +89,42 @@ class TestPipeHintWarnings:
         warnings = build_hint_warnings(qualify_crate(_crate(pipes=pipes)))
         assert [warning.error_type for warning in warnings] == [error_type]
 
+    @pytest.mark.parametrize(
+        ("site", "key", "error_type"),
+        [
+            pytest.param("pipe", "intent", HintLintErrorType.HINT_INAPPLICABLE_INTENT, id="intent-on-a-pipe"),
+            pytest.param("pipe", "role", HintLintErrorType.HINT_INAPPLICABLE_ROLE, id="role-on-a-pipe"),
+            pytest.param("pipe", "part", HintLintErrorType.HINT_INAPPLICABLE_PART, id="part-on-a-pipe"),
+            pytest.param("concept", "stage", HintLintErrorType.HINT_INAPPLICABLE_STAGE, id="stage-on-a-concept"),
+            pytest.param("concept", "role", HintLintErrorType.HINT_INAPPLICABLE_ROLE, id="role-on-a-concept"),
+            pytest.param("concept", "part", HintLintErrorType.HINT_INAPPLICABLE_PART, id="part-on-a-concept"),
+            pytest.param("slot", "part", HintLintErrorType.HINT_INAPPLICABLE_PART, id="part-on-a-slot"),
+            pytest.param("slot", "task", HintLintErrorType.HINT_INAPPLICABLE_TASK, id="task-on-a-slot"),
+        ],
+    )
+    def test_a_key_that_never_applies_at_its_site_is_inapplicable_whatever_its_word(self, site: str, key: str, error_type: HintLintErrorType):
+        """The site is judged first: an unknown word of a key that applies nowhere at its site is not reported as unknown."""
+        hints = {key: "bogus"}
+        concepts: dict[str, ConceptBlueprint | str] = {}
+        pipes: dict[str, PipeBlueprintUnion] = {}
+        match site:
+            case "pipe":
+                pipes["docs.summarize"] = _pipe(hints=hints, inputs={"brief": "Text"})
+            case "concept":
+                concepts["docs.Brief"] = ConceptBlueprint(description="A brief", refines="Text", hints=hints)
+            case _:
+                pipes["docs.summarize"] = _pipe(inputs={"brief": InputSlotBlueprint(concept="Text", hints=hints)})
+        warnings = build_hint_warnings(qualify_crate(_crate(concepts=concepts, pipes=pipes)))
+        assert [(warning.error_type, warning.hint_key) for warning in warnings] == [(error_type, key)]
+        assert "bogus" in warnings[0].message
+
+    def test_an_unknown_word_of_a_key_that_applies_is_unknown(self):
+        pipes: dict[str, PipeBlueprintUnion] = {
+            "docs.summarize": _pipe(inputs={"brief": InputSlotBlueprint(concept="Text", hints={"role": "bogus"})})
+        }
+        warnings = build_hint_warnings(qualify_crate(_crate(pipes=pipes)))
+        assert [warning.error_type for warning in warnings] == [HintLintErrorType.HINT_UNKNOWN_ROLE]
+
     def test_an_unknown_key_on_a_pipe_warns_as_unknown(self):
         pipes: dict[str, PipeBlueprintUnion] = {"docs.summarize": _pipe(hints={"mood": "calm"}, inputs={"brief": "Text"})}
         warnings = build_hint_warnings(qualify_crate(_crate(pipes=pipes)))

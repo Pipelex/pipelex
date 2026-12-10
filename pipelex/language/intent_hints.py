@@ -1,7 +1,7 @@
 """Intent hints — the language-standard knowledge shared by every hints consumer.
 
 Single owner, inside pipelex, of the MTHDS hints vocabularies (spec: `mthds/docs/spec/intent-hints.md`):
-the seven defined keys, `intent`, `role` and `part` for a value and `stage`, `task`, `focus` and `stakes` for a
+the defined keys, `intent`, `role` and `part` for a value and `stage`, `task`, `focus` and `stakes` for a
 step, the closed word list of each, the one precedence
 implementation (`merge_hints`), and the applicability judgments. The refinement-chain walks stay where
 they are (crate normalization, the input-form deriver); they all call the merge defined here so the
@@ -10,7 +10,7 @@ standard's key-by-key precedence has exactly one implementation.
 The `intent` vocabulary and the value classes each of its words applies to are the `mthds` package's
 (`mthds.protocol.intent_hints`), read here rather than copied: this module re-exports its `IntentWord`
 and maps pipelex's own site classification, `HintSiteValueKind`, onto its `IntentSiteClass`. The
-vocabularies are the ones the standard pinned at 11.2.0, which added the four pipe keys; 11.1.0 had added
+vocabularies are the ones the standard pinned at 11.2.0, which added the pipe keys; 11.1.0 had added
 `webpage` for a document-valued site. Hints are non-normative: nothing in this module participates in any verdict or execution decision.
 """
 

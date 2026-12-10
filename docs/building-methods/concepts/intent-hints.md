@@ -4,7 +4,7 @@ Intent hints let a method author state, in the method itself, how a value is *me
 
 ## Authoring
 
-A `hints` table is a flat table of string keys to string values. The standard defines three keys, each with a closed vocabulary: `intent` says what kind of value a site holds, `role` what an input is to the method, and `part` what a field is to its record.
+A `hints` table is a flat table of string keys to string values. The standard defines keys for a value, each with a closed vocabulary: `intent` says what kind of value a site holds, `role` what an input is to the method, and `part` what a field is to its record.
 
 | `intent` | Applies to | Declares |
 |---|---|---|
@@ -42,7 +42,7 @@ A `hints` table is a flat table of string keys to string values. The standard de
 | `evidence` | what supports the verdict | any field |
 | `detail` | anything else worth showing | any field |
 
-Hints attach at three sites:
+A value's hints attach to a concept, a structure field or an input slot:
 
 **On a concept:**
 
@@ -75,7 +75,7 @@ A slot table with no `hints`, `description`, contract fact or `choices` is the s
 
 ## Hints on a pipe
 
-A concrete pipe carries a `hints` table of its own, with four keys of their own, which say what part the step plays in the method rather than how a value is presented. They apply to a pipe only, and a pipe takes none of `intent`, `role` and `part`.
+A concrete pipe carries a `hints` table of its own, with keys of its own, which say what part the step plays in the method rather than how a value is presented. They apply to a pipe only, and a pipe takes none of `intent`, `role` and `part`.
 
 | Key | Words | Says |
 |---|---|---|
@@ -101,7 +101,7 @@ A pipe's hints are carried as written on its blueprint, sorted by key, and on th
 
 The *shape* of a `hints` table is enforced: it must be a flat string-to-string table, and the expanded slot form admits only `concept`, `hints`, `description`, the [contract facts](inline-structures.md#contract-facts) and `choices` — anything else (a non-table `hints`, a number value, a nested table, an unknown slot-table key like `placeholder`) is a structural validation error.
 
-The *content* is lenient: an unknown hint key or an unknown `intent` word parses, is preserved through the crate and onto the descriptor, and is only **warned** about. Validation emits advisory warnings (never errors) on the report's `warnings` array, each naming its site: an unknown hint key (`hint_unknown_key`), an unknown `intent`, `role` or `part` word (`hint_unknown_intent`, `hint_unknown_role`, `hint_unknown_part`), a known word on a site it does not apply to (`hint_inapplicable_intent`, `hint_inapplicable_role`, `hint_inapplicable_part`) — for example `rating` on a text field, or `role` on a structure field — a `part` held once per record (`title`, `summary`, `verdict`) that two fields of one structure claim (`hint_duplicate_part`), an unknown `stage`, `task`, `focus` or `stakes` word (`hint_unknown_stage`, `hint_unknown_task`, `hint_unknown_focus`, `hint_unknown_stakes`), one of those four keys written on a concept, a field or a slot (`hint_inapplicable_stage`, `hint_inapplicable_task`, `hint_inapplicable_focus`, `hint_inapplicable_stakes`), and `intent`, `role` or `part` written on a pipe (`hint_inapplicable_intent`, `hint_inapplicable_role`, `hint_inapplicable_part`). This is what lets the vocabulary grow between standard versions without breaking older validators.
+The *content* is lenient: an unknown hint key or an unknown `intent` word parses, is preserved through the crate and onto the descriptor, and is only **warned** about. Validation emits advisory warnings (never errors) on the report's `warnings` array, each naming its site: an unknown hint key (`hint_unknown_key`), an unknown `intent`, `role` or `part` word (`hint_unknown_intent`, `hint_unknown_role`, `hint_unknown_part`), a known word on a site it does not apply to (`hint_inapplicable_intent`, `hint_inapplicable_role`, `hint_inapplicable_part`) — for example `rating` on a text field, or `role` on a structure field — a `part` held once per record (`title`, `summary`, `verdict`) that two fields of one structure claim (`hint_duplicate_part`), an unknown `stage`, `task`, `focus` or `stakes` word (`hint_unknown_stage`, `hint_unknown_task`, `hint_unknown_focus`, `hint_unknown_stakes`), one of those pipe keys written on a concept, a field or a slot (`hint_inapplicable_stage`, `hint_inapplicable_task`, `hint_inapplicable_focus`, `hint_inapplicable_stakes`), and `intent`, `role` or `part` written on a pipe (`hint_inapplicable_intent`, `hint_inapplicable_role`, `hint_inapplicable_part`). The site is judged first: a key written where it never applies, such as `intent` on a pipe, `stage` on a concept, `role` off an input slot or `part` off a structure field, is reported as inapplicable whatever its word, so `intent = "foo"` on a pipe is `hint_inapplicable_intent`, not `hint_unknown_intent`, and only a key that applies at its site has its word checked against the vocabulary. This is what lets the vocabulary grow between standard versions without breaking older validators.
 
 ## Precedence and inheritance
 
