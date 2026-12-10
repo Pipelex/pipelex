@@ -27,6 +27,7 @@ from pipelex.language.contract_facts import (
     contradiction_findings,
     value_findings,
 )
+from pipelex.language.file_formats import FILE_FORMATS_KEY, not_a_file_site_message
 from pipelex.system.pipe_run_param_key import PipeRunParamKey
 
 # Reserved field names that cannot be used in concept structures
@@ -239,7 +240,7 @@ class ConceptStructureBlueprint(ContractFactsBlueprint):
         if dumped.get("hints") is None:
             dumped.pop("hints", None)
         # A contract fact the field does not author is an absent member too, so a library authoring none keeps its fingerprint.
-        return drop_absent_members(dumped=dumped, keys=CONTRACT_FACT_KEY_NAMES)
+        return drop_absent_members(dumped=dumped, keys=(*CONTRACT_FACT_KEY_NAMES, FILE_FORMATS_KEY))
 
     @field_validator("item_type", "value_type", mode="after")
     @classmethod
@@ -362,8 +363,18 @@ class ConceptStructureBlueprint(ContractFactsBlueprint):
                 msg = f"default_value must be one of the valid choices. Got '{self.default_value}', valid choices: {valid_choices}"
                 raise ValueError(msg)
 
+        raise_first_finding(findings=self._file_formats_findings())
         raise_first_finding(findings=self._contract_fact_findings())
         return self
+
+    def _file_formats_findings(self) -> list[ContractFactFinding]:
+        """The fault of a `file_formats` on a field that cannot hold a file: any field but a `concept` field, a `list` field of
+        files included, which states its formats on its item's concept. A `concept` field is judged once the library's
+        concepts are known, since its concept decides whether it holds a file (`pipelex.libraries.contract_fact_sites`).
+        """
+        if self.file_formats is None or self.is_concept_typed:
+            return []
+        return [ContractFactFinding(FILE_FORMATS_KEY, ContractFactReason.INAPPLICABLE, not_a_file_site_message(site="a field"))]
 
     def _contract_fact_findings(self) -> list[ContractFactFinding]:
         """The faults of the field's contract facts that its blueprint alone can judge, in the order they are reported.

@@ -1,0 +1,24 @@
+domain      = "claim_files"
+description = "A claim holding the contract it is made under, which must be a PDF"
+main_pipe   = "summarize_claim"
+
+[concept.Contract]
+description  = "An insurance contract"
+refines      = "Document"
+file_formats = ["pdf", "docx"]
+
+[concept.Claim]
+description = "An insurance claim"
+
+[concept.Claim.structure]
+claimant = { type = "text", description = "Who makes the claim", required = true }
+contract = { type = "concept", concept_ref = "Contract", description = "The contract the claim is made under", file_formats = [
+  "pdf",
+] }
+
+[pipe.summarize_claim]
+type        = "PipeLLM"
+description = "Summarize the claim"
+inputs      = { claim = "Claim" }
+output      = "Text"
+prompt      = "Summarize the claim made by $claim.claimant."

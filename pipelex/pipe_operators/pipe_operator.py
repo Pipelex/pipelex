@@ -6,11 +6,16 @@ from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, final
 from typing_extensions import override
 
 from pipelex.cogt.exceptions import ModelChoiceNotFoundError, ModelDeckChoiceUnresolvedError, ModelNotFoundError, ModelWaterfallError
+from pipelex.core.concepts.concept import Concept
+from pipelex.core.concepts.file_format_sites import FileFormatSites
+from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.pipes.exceptions import PipeOperatorModelChoiceError
 from pipelex.core.pipes.pipe_output import PipeOutput
+from pipelex.interpreter_hub import get_concept_library
 from pipelex.pipe_machinery.pipe_reading_stored_inputs import PipeReadingStoredInputs
 from pipelex.pipe_operators.exceptions import PipeOperatorModelAvailabilityError
+from pipelex.pipe_operators.produced_file_formats import ensure_produced_files_in_formats
 from pipelex.pipe_operators.produced_file_naming import name_produced_files, prepare_naming_context
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.system.job_metadata import JobMetadata
@@ -58,6 +63,21 @@ class PipeOperator(PipeReadingStoredInputs, Generic[PipeOperatorOutputType]):
                 field_name=field_name,
             ) from model_choice_error
 
+    def produced_file_format_sites(self, *, produced_concept: Concept) -> FileFormatSites:
+        """The file-format sites the produced value is checked against.
+
+        A declared output's are the ones its build resolved, which ride the pipe's output spec to any process. A `Dynamic`
+        output's concept is the one the step resolved for the value it produced, so its sites are that concept's: the
+        concept as the step attached it when it carries its resolved facts, else as the run's library holds it, since a
+        concept that crossed a process boundary travels without them.
+        """
+        if not NativeConceptCode.is_dynamic_concept(concept_code=self.output.concept.code):
+            return FileFormatSites.make_from_stuff_spec(stuff_spec=self.output)
+        if produced_concept.meaning_facts is not None or produced_concept.file_format_fields is not None:
+            return FileFormatSites.make_from_concept(concept=produced_concept)
+        held_concept = get_concept_library().get_optional_concept(produced_concept.concept_ref)
+        return FileFormatSites.make_from_concept(concept=held_concept or produced_concept)
+
     @final
     @override
     async def _live_run_pipe(
@@ -77,8 +97,17 @@ class PipeOperator(PipeReadingStoredInputs, Generic[PipeOperatorOutputType]):
                 job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
             )
             await self._name_produced_files(pipe_output=pipe_output, naming_context=naming_context)
-
+            # A produced file is checked against its output's file formats once named, before any step reads it.
             main_stuff = pipe_output.main_stuff
+            await ensure_produced_files_in_formats(
+                pipe_code=self.code,
+                output_concept_ref=main_stuff.concept.concept_ref,
+                sites=self.produced_file_format_sites(produced_concept=main_stuff.concept),
+                content=main_stuff.content,
+                job_metadata=job_metadata,
+                cogt_run_params=pipe_run_params.cogt_run_params,
+            )
+
             # Read the concept from main_stuff, not self.output: when the pipe declares
             # `Dynamic` output, the runtime-resolved concept lives on main_stuff, while
             # self.output.concept stays Dynamic across runs.
@@ -131,6 +160,13 @@ class PipeOperator(PipeReadingStoredInputs, Generic[PipeOperatorOutputType]):
         output_name: str | None = None,
         library_crate: "LibraryCrate | None" = None,
     ) -> PipeOutput:
+        """Run the operator on its mocks and name what it produced, without checking the produced files' formats.
+
+        A dry run checks a method's wiring with no inference: its produced files are mocks standing in for what the step
+        would write, such as a blank PDF for every `PipeDocGen` whatever its `format`, or a WAV recording for every
+        `PipeSpeechGen`, so judging their bytes would judge the mock, never the method. What a method states about its
+        files is checked when it loads: a step naming its format is held to its output's `file_formats` there.
+        """
         naming_context = await self._prepare_naming_context(job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params)
         pipe_output = await self._dry_run_operator_pipe(
             job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name

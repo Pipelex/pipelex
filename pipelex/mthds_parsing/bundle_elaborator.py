@@ -122,6 +122,16 @@ class BundleElaborator:
             )
             raise BundleElaboratorError(msg).with_params(field_path=f"pipe.{pipe_code}", finding=msg)
 
+        # `output_filename` names the file an operator with a file-valued output writes. The pipe is elaborated into a
+        # sequence, a controller that writes no file, around a structuring step whose only input is the draft, so no pipe
+        # of the elaboration could carry it: it is refused here, rather than dropped without a word.
+        if pipe_blueprint.output_filename is not None:
+            msg = (
+                f"Pipe '{pipe_code}': `output_filename` cannot be used with `structuring_method = preliminary_text`, "
+                "whose output is structured by a PipeStructure step: no file is written to name."
+            )
+            raise BundleElaboratorError(msg).with_params(field_path=f"pipe.{pipe_code}.output_filename", finding=msg)
+
         draft_text_code = f"{pipe_code}{_SYNTHETIC_DRAFT_TEXT_SUFFIX}"
         structure_code = f"{pipe_code}{_SYNTHETIC_STRUCTURE_SUFFIX}"
 
@@ -170,10 +180,16 @@ class BundleElaborator:
         )
 
         # --- wrapping sequence keyed at the original pipe_code ---
+        # The sequence stands where the author wrote the pipe, so it keeps what the author said of that pipe: its
+        # `activity`, its `action` and its own `hints` (MTHDS 11.2.0), which the crate, the graph node, a run's progress
+        # and the hint lint all read there.
         wrapping_sequence = PipeSequenceBlueprint(
             type="PipeSequence",
             pipe_category="PipeController",
             description=pipe_blueprint.description,
+            activity=pipe_blueprint.activity,
+            action=pipe_blueprint.action,
+            hints=dict(pipe_blueprint.hints) if pipe_blueprint.hints else None,
             inputs=dict(pipe_blueprint.inputs) if pipe_blueprint.inputs else None,
             output=pipe_blueprint.output,
             steps=[

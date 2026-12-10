@@ -1,0 +1,18 @@
+domain      = "claim_text_formats"
+description = "A claim whose text field claims file formats"
+main_pipe   = "summarize_claim"
+
+[concept.Claim]
+description = "An insurance claim"
+
+[concept.Claim.structure]
+claimant = { type = "text", description = "Who makes the claim", required = true, file_formats = [
+  "txt",
+] }
+
+[pipe.summarize_claim]
+type        = "PipeLLM"
+description = "Summarize the claim"
+inputs      = { claim = "Claim" }
+output      = "Text"
+prompt      = "Summarize the claim made by $claim.claimant."

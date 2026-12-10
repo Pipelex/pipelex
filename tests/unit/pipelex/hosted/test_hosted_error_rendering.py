@@ -11,12 +11,12 @@ from pipelex_sdk.client import PipelexAPIClient
 from pipelex_sdk.errors import (
     ApiResponseError,
     ApiUnreachableError,
+    ExecuteUnsupportedError,
     InvalidLocalSourceError,
     MethodFileTransferError,
     MethodFileTransferOperation,
     MethodFileTransferReason,
     MissingMainStuffError,
-    PipelineExecuteTimeoutError,
     RunFailedError,
     RunTimeoutError,
     UploadAuthenticationError,
@@ -416,14 +416,13 @@ class TestHostedErrorRendering:
         assert view.advice is not None
         assert "https URL" in view.advice
 
-    def test_a_blocking_route_timeout_warns_that_the_run_may_still_be_going(self) -> None:
-        """Only a server that keeps no runs is called on the blocking route, so running again takes the same route and repeats a paid run."""
-        error = PipelineExecuteTimeoutError("POST /v1/execute was cut off after 31s", elapsed_seconds=31.0)
+    def test_a_declined_blocking_route_points_at_a_server_that_keeps_runs(self) -> None:
+        """Only a server that keeps no runs is called on the blocking route, so one declining it too started no run."""
+        error = ExecuteUnsupportedError("The deployment does not serve POST /v1/execute", api_url="http://runner.example")
 
         problem = describe_hosted_error(error=error, credential_sent=True).problem
 
-        assert problem.code == "client.outcome_unknown"
-        assert problem.effective_retry == "outcome_unknown"
-        assert "run it again" not in problem.next_step.detail
-        assert "may still be going" in problem.next_step.detail
+        assert problem.code == "runtime.unsupported"
+        assert problem.effective_retry == "no"
+        assert "no run started" in problem.next_step.detail
         assert PIPELEX_BASE_URL_ENV_KEY in problem.next_step.detail

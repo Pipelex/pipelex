@@ -28,7 +28,7 @@ from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_operators.doc_gen.exceptions import PipeDocGenTemplateInputUnfitError
 from pipelex.pipeline import doc_gen_template_inputs, execution_seams, file_input_consumers
 from pipelex.pipeline.exceptions import ValidateBundleError
-from pipelex.pipeline.file_input_consumers import FileInputConsumer
+from pipelex.pipeline.file_input_consumers import FileInputWalk
 from pipelex.pipeline.pipeline_run_setup import pipeline_run_setup
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.pipeline.validate_bundle import validate_bundle
@@ -228,12 +228,12 @@ class TestPipeDocGenTemplateInput:
         The entry step is handed to the check under a code the library does not hold, so a lookup by its reference finds
         nothing: the check must use the step the walk reached, and refuse the run before any step starts.
         """
-        real_collect = file_input_consumers.collect_file_input_consumers
+        real_walk = file_input_consumers.walk_file_inputs
 
-        def _collect_from_an_unkeyed_step(entry_pipe: PipeAbstract) -> dict[str, list[FileInputConsumer]]:
-            return real_collect(entry_pipe.model_copy(update={"code": "kept_under_another_key"}))
+        def _walk_from_an_unkeyed_step(entry_pipe: PipeAbstract) -> FileInputWalk:
+            return real_walk(entry_pipe.model_copy(update={"code": "kept_under_another_key"}))
 
-        mocker.patch.object(execution_seams, "collect_file_input_consumers", side_effect=_collect_from_an_unkeyed_step)
+        mocker.patch.object(execution_seams, "walk_file_inputs", side_effect=_walk_from_an_unkeyed_step)
         setup_checker_spy = mocker.spy(doc_gen_template_inputs, "check_office_template")
         xlsx_stub_engines.findings = [TemplateFinding(severity=TemplateFindingSeverity.ERROR, message="The workbook holds no Table")]
 

@@ -137,6 +137,7 @@ ExtractInputError | one of runtime.unexpected, model.capability_unsupported
 ExtractInputFormatError | input.file_type_unsupported
 ExtractJobFailureError | inherits cause, else runtime.unexpected; or chosen: runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, provider.outcome_unknown, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted
 ExtractModelNotFoundError | model.unavailable
+FileHeadReaderMisconfiguredError | runtime.misconfigured
 FileInputWalkBudgetError | pipelex.deployment.file_input_walk_budget_exceeded
 FileTypeError | one of input.file_type_unsupported, provider.response_invalid
 FixTransactionError | runtime.unexpected
@@ -324,7 +325,9 @@ PipeLoadRefusalError | inherits cause, else method.schema_violation
 PipeNotFoundError | method.pipe_unresolved
 PipeOperatorModelAvailabilityError | inherits cause, else model.unavailable
 PipeOperatorModelChoiceError | inherits cause, else model.unknown
+PipeOutputFileFormatError | pipe.output_invalid
 PipeParallelFactoryError | method.schema_violation
+PipeReceivedFileFormatError | pipe.output_invalid
 PipeRouterError | inherits cause, else runtime.unexpected
 PipeRunBudgetError | pipelex.deployment.pipe_run_budget_exceeded
 PipeRunError | inherits cause, else runtime.unexpected; or chosen: model.output_schema_mismatch, pipe.condition_unmatched, pipe.condition_refused, pipe.input_unresolved, method.function_invalid, method.template_invalid, method.pipe_unresolved, method.schema_violation, method.wiring_invalid, method.name_conflict, method.optional_unhandled, method.output_multiplicity_mismatch
@@ -345,6 +348,7 @@ PipelexSetupError | inherits cause, else runtime.misconfigured; or chosen: runti
 PipelexUnexpectedError | runtime.unexpected
 PipelineExecutionError | inherits cause, else runtime.unexpected
 PipelineInputContentError | inherits cause, else pipelex.storage.uri_invalid; or chosen: input.reference_not_found, input.file_unreadable
+PipelineInputFileFormatError | input.invalid
 PipelineInputFormatError | abstract
 PipelineInputFormatUnsupportedError | input.file_type_unsupported
 PipelineInputNotAnAudioError | input.file_type_unsupported

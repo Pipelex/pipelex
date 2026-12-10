@@ -14,7 +14,7 @@ from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.pipeline.exceptions import PipelineInputContentError
 from pipelex.pipeline.input_normalizer import prepare_file_inputs
 from pipelex.tools.storage.exceptions import StorageInvalidUriError
-from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
+from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract, StoredData
 
 STORED_INPUT_URI = "pipelex-storage://org/uploads/moodboard.png"
 FRESH_SIGNED_URL = "https://pipelex-app-dev.s3.us-west-2.amazonaws.com/org/uploads/moodboard.png?X-Amz-Signature=fresh"
@@ -48,7 +48,7 @@ class TestInputNormalizerPublicUrl:
     def mock_storage(self, mocker: MockerFixture) -> Any:
         """A storage provider whose signing returns a fresh link, installed where the normalizer looks it up."""
         storage = mocker.Mock(spec=StorageProviderAbstract)
-        storage.load_head = mocker.AsyncMock(return_value=STORED_INPUT_HEAD)
+        storage.load_head_with_metadata = mocker.AsyncMock(return_value=StoredData(data=STORED_INPUT_HEAD))
         storage.public_url = mocker.AsyncMock(return_value=FRESH_SIGNED_URL)
         mocker.patch("pipelex.pipeline.input_normalizer.get_storage_provider", return_value=storage)
         return storage

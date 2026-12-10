@@ -1,0 +1,12 @@
+name = "invalid_file_formats_slot_widens"
+description = "A step taking a lease in a format its concept excludes"
+
+validity = "invalid"
+tier = "static"
+granularity = "focused"
+
+covers = [
+  "error.contract_fact_invalid",
+]
+
+expected_error = "contract_fact_invalid"

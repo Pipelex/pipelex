@@ -202,17 +202,22 @@ A value too large for the DynamoDB events table is left out of the graph, marked
 An input slot's entry, `pipe_registry[<pipe ref>].inputs[<slot name>]`, keeps its existing members (`concept`, `multiplicity`, `presence` and the slot's contract facts) and gains:
 
 - `hints`: the slot's hints table, string to string, as the method writes it in the slot's expanded form (`inputs = { subject = { concept = "Text", hints = { role = "subject", intent = "scan" } } }`). Unknown keys and words are kept as written. The keys are sorted, the canonical order every serialization of a hints table uses, since their order carries no meaning. Absent when the slot has none, which is always the case for a slot written as a bare concept.
+- `file_formats`: the slot's effective [file formats](../building-methods/concepts/file-formats.md), in declared order: its own list, or else its concept's effective list. Absent when neither states one. The pipe's output entry carries its effective list the same way.
+
+A pipe's entry, `pipe_registry[<pipe ref>]`, also gains the pipe's own `action` and `hints` table (sorted by key), each absent when the pipe states none, and the pipe's node carries its `action` beside its `activity`, as does the trace event that starts the node.
 
 A concept's entry, `concept_registry[<concept ref>]`, keeps its existing members (`code`, `domain_code`, `description`, `structure_class_name`, `refines`, `json_schema`, and `source` when known) and gains:
 
 - `hints`: the concept's own hints table, as the method writes it. Absent when it has none. The hints it inherits along `refines` are its bases', and are not repeated here.
 - `unit`: the concept's unit as the engine resolves it: the one it declares, or else the one it inherits along `refines`, the nearer declaration winning. Absent when neither it nor any of its bases declares one.
+- `file_formats`: the concept's effective file formats, in declared order: the list it declares, or else the one it inherits along `refines`, the nearer list winning whole. Absent when neither it nor any of its bases declares one.
 - `fields`: one entry per field of the concept's structure that states at least one of the facts below, keyed by field name, in declaration order. A concept that refines a structured concept has its base's structure, so its `fields` are its base's. Absent when no field states anything. Each entry holds:
     - `hints`: the field's hints table, as the method writes it. Absent when it has none.
     - `unit`: the field's unit as resolved for that field: its own `unit`, or else, for a `concept` field, the resolved unit of the concept it holds, since a field's own unit replaces its concept's. Absent when neither gives one.
+    - `file_formats`: the field's effective file formats: its own list, or else, for a `concept` field, the effective list of the concept it holds. Absent when neither gives one.
     - `choices`: present whenever the field declares `choices`, one object per option in declaration order: `{"value": "<the option>"}`, plus `label`, `description` and `tone` each when the method gives it. An option written as a bare string is its `value` alone.
 
-A field's bounds stay in the concept's `json_schema`, and a condition's outcome words stay in the condition's own `pipe_registry` entry, as `outcome_words` and `default_outcome_words`: neither moves into these members. A pipe's own `action` and `hints`, and the `file_formats` of a slot, a concept or a field, are not part of the language yet, and are never emitted.
+A field's bounds stay in the concept's `json_schema`, and a condition's outcome words stay in the condition's own `pipe_registry` entry, as `outcome_words` and `default_outcome_words`: neither moves into these members.
 
 A concept entry with every fact stated reads:
 

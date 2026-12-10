@@ -645,6 +645,7 @@ plugins:
         - building-methods/concepts/native-concepts.md: "Native Concepts"
         - building-methods/concepts/refining-concepts.md: "Refining Concepts"
         - building-methods/concepts/intent-hints.md: "Intent Hints"
+        - building-methods/concepts/file-formats.md: "File Formats"
         - building-methods/pipes/index.md: "Design and Run Methods Overview"
         - building-methods/libraries.md: "Libraries"
         - building-methods/packages.md: "Packages"
@@ -886,6 +887,7 @@ nav:
         - Native Concepts: building-methods/concepts/native-concepts.md
         - Refining Concepts: building-methods/concepts/refining-concepts.md
         - Intent Hints: building-methods/concepts/intent-hints.md
+        - File Formats: building-methods/concepts/file-formats.md
       - Design and Run Methods:
         - Overview: building-methods/pipes/index.md
         - Libraries: building-methods/libraries.md

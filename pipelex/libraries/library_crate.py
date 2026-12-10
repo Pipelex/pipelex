@@ -9,6 +9,17 @@ from pipelex.core.method_trees.tree_bundle import TreeBundleRef
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import ElaborationMetadata, PipeBlueprintUnion
 
 
+class SignatureSlotFileFormats(BaseModel):
+    """The `file_formats` one signature of a pipe lists on one of its input slots, as its author wrote them."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    slot_name: str
+    file_formats: list[str]
+    source: str | None = None
+    """The file of the signature, for the refusal's locator."""
+
+
 class LibraryCrate(BaseModel):
     """Complete library content as qualified blueprints, ready to load into a live Library.
 
@@ -58,6 +69,15 @@ class LibraryCrate(BaseModel):
     (spec: manifest-format.md, "Result Line"). A manifest belongs to a package, not to the language, so it stays out of the
     normalized crate; it is in the fingerprint only when present, so a library with no result line keeps its fingerprint
     while a change of line is a different crate.
+    """
+
+    signature_file_formats: dict[str, list[SignatureSlotFileFormats]] = Field(default_factory=dict)
+    """pipe_ref -> the `file_formats` each signature of the pipe lists on a slot, as written, beside the declaration that won.
+
+    The crate's pipe carries the reconciled list, which an implementation narrowing a signature's list may leave short of
+    it, so a token a signature promises its callers and its slot's concept rules out would otherwise go unjudged. The
+    loader judges each list against the slot's concept (`ensure_contract_fact_sites_valid`). Load-time only: EXCLUDED from
+    the fingerprint, and a crate restricted to one pipe or prevalidated is never judged again.
     """
 
     def tree_digests(self) -> list[str]:

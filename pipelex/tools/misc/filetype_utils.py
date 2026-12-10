@@ -229,14 +229,16 @@ def mime_type_to_extension(mime_type: str) -> str:
 # size identifies a stored file as well as loading all of it would.
 FILE_HEAD_NB_BYTES: Final[int] = 8192
 
-# A declaration that says nothing: a file with this type, or with none, has no known format.
-_GENERIC_MIME_TYPES: Final[frozenset[str]] = frozenset({"application/octet-stream"})
+# The types that say only "bytes": a file with one of them, or with none, has no known format. The standard's own is
+# `application/octet-stream`; S3 answers `binary/octet-stream` for an object stored with no type, which a presigned
+# address serves as its `Content-Type`, so it says no more.
+NO_TYPE_MEDIA_TYPES: Final[frozenset[str]] = frozenset({"application/octet-stream", "binary/octet-stream"})
 
 # A zip container the sniffer recognised without recognising what it contains, and the types that
 # name a more precise zip-based format. An Office Open XML or OpenDocument file is a zip, and
 # `filetype` names it only when its identifying entry sits among the first few, so a bare zip says
 # only that the file is some zip: a declared zip-based type, or the file's name, says which.
-_ZIP_MIME_TYPE: Final[str] = "application/zip"
+ZIP_MIME_TYPE: Final[str] = "application/zip"
 _ZIP_BASED_DOCUMENT_MIME_PREFIXES: Final[tuple[str, ...]] = (
     "application/vnd.openxmlformats-officedocument.",
     "application/vnd.oasis.opendocument.",
@@ -399,18 +401,30 @@ def reported_media_type(*, media_type: str | None) -> str | None:
         return None
 
 
+def is_unknown_media_type(*, media_type: str | None) -> bool:
+    """Whether a media type is no usable type: none, an empty one, or one that says only "bytes" (`NO_TYPE_MEDIA_TYPES`).
+
+    The one reading of "no type" for every judgment of a file's format: a fetched response's `Content-Type`, a data URL's
+    header, a value's declaration and a stored object's recorded type alike, letter case and parameters ignored.
+    """
+    if media_type is None:
+        return True
+    essence = base_mime_type(mime_type=media_type)
+    return not essence or essence in NO_TYPE_MEDIA_TYPES
+
+
 def format_key_from_mime_type(*, mime_type: str | None) -> str | None:
     """The format key a file of this MIME type has, which is what every format check compares.
 
     Every `image/*` type is the `image` family, the key models declare to say they read images. Any
     other identified type is its extension (`pdf`, `docx`, `pptx`, `xlsx`, `doc`, `html`, `md`…). No
-    type, the generic `application/octet-stream`, and a type the MIME database does not know have no
+    type, a type that says only "bytes" (`NO_TYPE_MEDIA_TYPES`), and a type the MIME database does not know have no
     key: the format is unknown, and a check leaves an unknown format to the provider.
     """
     if mime_type is None:
         return None
     base = base_mime_type(mime_type=mime_type)
-    if not base or base in _GENERIC_MIME_TYPES:
+    if not base or base in NO_TYPE_MEDIA_TYPES:
         return None
     if base.startswith("image/"):
         return IMAGE_FORMAT_KEY
@@ -471,6 +485,12 @@ def guess_file_type_from_bytes(*, raw_bytes: bytes) -> FileType | None:
     return FileType(extension=f"{kind.extension}", mime=f"{kind.mime}")
 
 
+def is_bare_zip(*, head: bytes) -> bool:
+    """Whether the leading bytes identify a zip archive and nothing narrower, a container whose format they leave open."""
+    sniffed = guess_file_type_from_bytes(raw_bytes=head)
+    return sniffed is not None and sniffed.mime == ZIP_MIME_TYPE
+
+
 def identify_mime_type(*, head: bytes | None, declared_mime_type: str | None, file_name: str | None) -> str | None:
     """The MIME type that describes a file, from its leading bytes, what the caller declared and its name.
 
@@ -502,7 +522,7 @@ def identify_mime_type(*, head: bytes | None, declared_mime_type: str | None, fi
         if declared_mime_type is None:
             return None
         return base_mime_type(mime_type=declared_mime_type) or None
-    if sniffed.mime != _ZIP_MIME_TYPE:
+    if sniffed.mime != ZIP_MIME_TYPE:
         return sniffed.mime
     named_mime_type = _MIME_DB.guess_type(file_name, strict=True)[0] if file_name else None
     candidate_mime_types = [base_mime_type(mime_type=mime_type) for mime_type in (declared_mime_type, named_mime_type) if mime_type is not None]
@@ -510,7 +530,7 @@ def identify_mime_type(*, head: bytes | None, declared_mime_type: str | None, fi
         if candidate_mime_type.startswith(_ZIP_BASED_DOCUMENT_MIME_PREFIXES):
             return candidate_mime_type
     for candidate_mime_type in candidate_mime_types:
-        if candidate_mime_type == _ZIP_MIME_TYPE:
+        if candidate_mime_type == ZIP_MIME_TYPE:
             return candidate_mime_type
     return None
 

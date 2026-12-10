@@ -1,0 +1,10 @@
+name = "feature_file_formats_concept_and_slot"
+description = "Reading a lease given as a PDF or a Word file, one step taking the PDF alone"
+
+validity = "valid"
+tier = "static"
+granularity = "focused"
+
+covers = [
+  "feature.file_formats",
+]

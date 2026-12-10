@@ -1,0 +1,12 @@
+name = "invalid_file_formats_doc_gen_format"
+description = "Printing a notice as a PDF though its output concept takes Word files alone"
+
+validity = "invalid"
+tier = "static"
+granularity = "focused"
+
+covers = [
+  "error.contract_fact_invalid",
+]
+
+expected_error = "contract_fact_invalid"

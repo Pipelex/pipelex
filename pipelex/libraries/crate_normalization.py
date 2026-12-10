@@ -59,6 +59,9 @@ class _RefinementResolution(NamedTuple):
     effective_unit: str | None = None
     """The resolved ref's OWN effective unit — its authored `unit`, else the nearest base's (spec: library-crate.md step 3).
     Position-specific like `effective_hints`."""
+    effective_file_formats: list[str] | None = None
+    """The resolved ref's OWN effective file formats — its authored list, else the nearest base's, whole (spec:
+    library-crate.md step 3). Position-specific like `effective_hints`."""
     effective_hints: dict[str, str] | None = None
     """The resolved ref's OWN effective hints — its authored hints merged over its bases', nearer
     winning (spec: intent-hints.md, Precedence and Inheritance). Position-specific: a cached
@@ -153,6 +156,10 @@ def _flatten_refinement(concepts: dict[str, _ConceptEntry]) -> None:
         effective_unit = value.unit or resolution.effective_unit
         if effective_unit != value.unit:
             updates["unit"] = effective_unit
+        # And the effective file formats, the nearest declared list winning whole.
+        effective_file_formats = value.file_formats if value.file_formats is not None else resolution.effective_file_formats
+        if effective_file_formats != value.file_formats:
+            updates["file_formats"] = effective_file_formats
         if not resolution.is_native_backed and resolution.effective_structure:
             updates["refines"] = None
             updates["structure"] = dict(resolution.effective_structure)
@@ -213,13 +220,19 @@ def _resolve_refinement(
     # each position's entry merges its own authored hints over everything below it, nearer winning.
     accumulated_hints = resolution.effective_hints
     accumulated_unit = resolution.effective_unit
+    accumulated_file_formats = resolution.effective_file_formats
     for visited_ref in reversed(path):
         visited_value = concepts.get(visited_ref)
         own_hints = visited_value.hints if isinstance(visited_value, ConceptBlueprint) else None
         own_unit = visited_value.unit if isinstance(visited_value, ConceptBlueprint) else None
         accumulated_hints = merge_hints([accumulated_hints, own_hints])
         accumulated_unit = own_unit or accumulated_unit
-        cache[visited_ref] = resolution._replace(effective_hints=accumulated_hints, effective_unit=accumulated_unit)
+        own_file_formats = visited_value.file_formats if isinstance(visited_value, ConceptBlueprint) else None
+        if own_file_formats is not None:
+            accumulated_file_formats = own_file_formats
+        cache[visited_ref] = resolution._replace(
+            effective_hints=accumulated_hints, effective_unit=accumulated_unit, effective_file_formats=accumulated_file_formats
+        )
     return cache[concept_ref]
 
 

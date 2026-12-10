@@ -1,0 +1,15 @@
+domain      = "notice_printing"
+description = "Printing a notice as a PDF though its output concept takes Word files alone"
+main_pipe   = "print_notice"
+
+[concept.PrintedNotice]
+description  = "The notice, ready to print"
+refines      = "Document"
+file_formats = ["docx"]
+
+[pipe.print_notice]
+type        = "PipeDocGen"
+description = "Lay the notice out on a page"
+inputs      = { notice = "Text" }
+output      = "PrintedNotice"
+format      = "pdf"

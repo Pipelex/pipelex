@@ -1,0 +1,10 @@
+name = "feature_file_formats_field_narrows"
+description = "A claim holding the contract it is made under, which must be a PDF"
+
+validity = "valid"
+tier = "static"
+granularity = "focused"
+
+covers = [
+  "feature.file_formats",
+]

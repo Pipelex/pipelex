@@ -1,0 +1,19 @@
+name = "feature_flowchart_bug_report_triage"
+description = "Triaging a user's bug report from their screenshot, their question and the stack trace: a crash gets a located fault and a proposed patch, a glitch gets a reproduction, a how-to gets an answer from the docs"
+
+validity = "valid"
+tier = "inference"
+granularity = "composite"
+
+covers = [
+  "feature.action",
+  "feature.pipe_hints",
+  "feature.file_formats",
+  "feature.activity",
+  "feature.intent_hints",
+  "controller.condition",
+  "operator.extract",
+  "operator.llm",
+  "controller.parallel",
+  "controller.sequence",
+]

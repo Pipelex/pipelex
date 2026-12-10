@@ -27,9 +27,9 @@ its inputs, and travels as its reference from then on (`pipelex.core.stuffs.stor
 
 import asyncio
 import base64
-from collections.abc import Coroutine, Iterator, Sequence
+from collections.abc import Coroutine, Iterator, Mapping, Sequence
 from enum import StrEnum
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, Final, NamedTuple, TypeAlias, TypeVar, cast
 
 import aiofiles
@@ -38,24 +38,36 @@ from mthds.protocol.problem.registry import CoreCode
 from pydantic import BaseModel, ConfigDict
 
 from pipelex.config import get_config
+from pipelex.core.concepts.file_format_sites import (
+    FILE_LIST_ITEM_SEGMENT,
+    MIME_TYPE_SEGMENT,
+    UNTRACKED_LIST,
+    FileFormatReceiver,
+    FileFormatSite,
+    FileFormatSites,
+    deciding_media_type,
+)
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
-from pipelex.core.stuffs.file_content import FILE_CONTENT_CLASSES, FileContent
+from pipelex.core.stuffs.file_content import FILE_CONTENT_CLASSES, FileContent, file_name_of, iter_file_contents
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.json_content import JSON_FILE_TYPE, JSONContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stored_value_content import StoredValueContent
 from pipelex.core.stuffs.stored_value_storer import store_value_if_large
 from pipelex.core.stuffs.structured_content import StructuredContent
+from pipelex.language.file_formats import media_type_is_in_formats
 from pipelex.pipeline.exceptions import (
     PipelineInputContentError,
+    PipelineInputFileFormatError,
     PipelineInputNotAnAudioError,
     PipelineInputNotAnImageError,
     PipelineInputUrlInvalidError,
     PipelineInputUrlMissingError,
 )
 from pipelex.runtime_hub import get_storage_provider
+from pipelex.system.entry_file_reads import EntryFileRead, entry_file_url_digest
 from pipelex.system.storage_scope import INPUT_ASSETS_LEAF
 from pipelex.tools.misc.audio_file_types import canonical_audio_mime_type
 from pipelex.tools.misc.exceptions import DeclaredMediaTypeError
@@ -70,7 +82,9 @@ from pipelex.tools.misc.filetype_utils import (
     guess_file_type_from_bytes,
     identify_audio_mime_type,
     identify_mime_type,
+    is_unknown_media_type,
     mime_type_to_extension,
+    reported_media_type,
 )
 from pipelex.tools.misc.http_utils import validate_http_url_syntax
 from pipelex.tools.storage.exceptions import StorageFileNotFoundError, StorageInvalidUriError
@@ -134,6 +148,16 @@ class _PreparationContext(NamedTuple):
     is_relocation_enabled: bool
     is_dry_run: bool
     semaphore: asyncio.Semaphore
+    file_format_sites: Mapping[str, FileFormatSites]
+    """The file-format sites of each input slot, by slot name: a file read here is checked against its site's formats."""
+    file_format_receivers: Mapping[str, Sequence[FileFormatReceiver]]
+    """The step slots that receive each input's value, or part of it, by input name: a file read here is checked against
+    each one whose step runs with it (`_receiver_reaches_file`)."""
+    entry_contents: Mapping[str, Any]
+    """The value of each input as the caller gave it, by input name, which says which batched lists hold an item."""
+    deciding_media_types: dict[FileInputPath, str | None]
+    """The type the read of each file whose bytes were read here decided, by its path, which the run's later judgments of
+    the file reuse (`pipelex.system.entry_file_reads`). Written as each file is read."""
 
 
 # The field of a file input that holds its reference, named by an `input.invalid` refusal of a blank or malformed one.
@@ -205,8 +229,11 @@ async def prepare_file_inputs(
     read_scope: str | None,
     is_relocation_enabled: bool,
     is_dry_run: bool = False,
+    file_format_sites: Mapping[str, FileFormatSites] | None = None,
+    file_format_receivers: Mapping[str, Sequence[FileFormatReceiver]] | None = None,
 ) -> WorkingMemory:
-    """Establish the format of every file input, and relocate it to storage when configured.
+    """Establish the format of every file input, check it against its site's file formats when read, and relocate it to
+    storage when configured.
 
     Visits every ImageContent, DocumentContent and AudioContent in the working memory, including the items of a
     list and the fields of a structured content, recursively, and every TextContent, HtmlContent and
@@ -228,9 +255,18 @@ async def prepare_file_inputs(
             `public_url`, and whether a text, HTML or JSON input past the inline threshold is stored.
             Identification, and the authorization of a text input given as a URL, run either way.
         is_dry_run: Whether the run is a dry run, which stores no text, HTML or JSON input whatever its size.
+        file_format_sites: The file-format sites of each input slot, by slot name. A file whose bytes are read here, a data
+            URL, a local file or a stored one, is checked against its site's effective file formats once read, on the
+            type the read decides (`deciding_media_type`). A file given by an http(s) URL is not read here, so it is not
+            checked here: nothing refuses it on its declared type alone (spec: mthds-format.md, "File Formats").
+        file_format_receivers: The slots of the steps certain to run that receive each input's value, or a part of it,
+            and state file formats, by input name (`pipelex.pipeline.file_input_consumers.walk_file_inputs`). A file read
+            here is checked against each of them too, on the same deciding type, so a file a later step's slot refuses
+            fails before the run rather than at that step.
 
     Returns:
-        The same WorkingMemory instance, its file inputs stamped with their `mime_type`.
+        The same WorkingMemory instance, its file inputs stamped with their `mime_type`. `prepare_run_file_inputs` returns
+        it beside the record of what this preparation read of each file.
 
     Raises:
         PipelineInputUrlMissingError: An input's url is blank, a text input's included.
@@ -243,6 +279,46 @@ async def prepare_file_inputs(
             is refused as a key.
         UriReadRefusedError: An input's url is a local path, or a storage reference outside the
             read scope, on a run with a read scope.
+        PipelineInputFileFormatError: A file read here is in none of its site's file formats, or of a type still unknown
+            once read.
+    """
+    prepared = await prepare_run_file_inputs(
+        working_memory=working_memory,
+        storage_scope=storage_scope,
+        read_scope=read_scope,
+        is_relocation_enabled=is_relocation_enabled,
+        is_dry_run=is_dry_run,
+        file_format_sites=file_format_sites,
+        file_format_receivers=file_format_receivers,
+    )
+    return prepared.working_memory
+
+
+class PreparedFileInputs(NamedTuple):
+    """The run's inputs once prepared, and what the preparation read of each file the caller gave."""
+
+    working_memory: WorkingMemory
+    entry_file_reads: list[EntryFileRead]
+    """One record per distinct file URL as the run carries it from now on, with the type its read decided, for the run's
+    metadata (`RunMetadata.entry_file_reads`)."""
+
+
+async def prepare_run_file_inputs(
+    *,
+    working_memory: WorkingMemory,
+    storage_scope: str,
+    read_scope: str | None,
+    is_relocation_enabled: bool,
+    is_dry_run: bool = False,
+    file_format_sites: Mapping[str, FileFormatSites] | None = None,
+    file_format_receivers: Mapping[str, Sequence[FileFormatReceiver]] | None = None,
+) -> PreparedFileInputs:
+    """Prepare the run's inputs as `prepare_file_inputs` does, and record what was read of each file the caller gave.
+
+    Each file is recorded by its URL as the run carries it once prepared, a relocated file by its storage URI, with the
+    type the read of its bytes decided, or as unread: an http(s) address, or a local file that could not be read. A later
+    judgment of the same URL reuses that type, so the run judges a file the same way whether or not it was relocated, and
+    a file a step refuses that is not recorded was produced by a step.
     """
     context = _PreparationContext(
         storage=get_storage_provider(),
@@ -251,6 +327,10 @@ async def prepare_file_inputs(
         is_relocation_enabled=is_relocation_enabled,
         is_dry_run=is_dry_run,
         semaphore=asyncio.Semaphore(MAX_CONCURRENT_FILE_IDENTIFICATIONS),
+        file_format_sites=file_format_sites or {},
+        file_format_receivers=file_format_receivers or {},
+        entry_contents={input_name: stuff.content for input_name, stuff in working_memory.root.items()},
+        deciding_media_types={},
     )
     named_stuffs = list(working_memory.root.items())
     results = await _gather_cancelling(
@@ -259,7 +339,17 @@ async def prepare_file_inputs(
     for (_input_name, stuff), (prepared_content, changed) in zip(named_stuffs, results, strict=True):
         if changed:
             stuff.content = prepared_content
-    return working_memory
+    entry_file_reads: dict[str, EntryFileRead] = {}
+    for path, file_content in _iter_file_contents(working_memory=working_memory):
+        url_digest = entry_file_url_digest(url=file_content.url)
+        if url_digest in entry_file_reads:
+            # The same file given twice: the first read decides, as it would for a step receiving either.
+            continue
+        is_read = path in context.deciding_media_types
+        entry_file_reads[url_digest] = EntryFileRead(
+            url_digest=url_digest, is_read=is_read, media_type=context.deciding_media_types.get(path) if is_read else None
+        )
+    return PreparedFileInputs(working_memory=working_memory, entry_file_reads=list(entry_file_reads.values()))
 
 
 def collect_file_inputs(working_memory: WorkingMemory) -> list[IdentifiedFileInput]:
@@ -280,6 +370,77 @@ def collect_file_inputs(working_memory: WorkingMemory) -> list[IdentifiedFileInp
     ]
 
 
+def _receiver_reaches_file(*, receiver: FileFormatReceiver, file_input_path: FileInputPath, entry_contents: Mapping[str, Any]) -> bool:
+    """Whether the receiver's step is certain to run with this file: it is in no batch, or every list its batches iterate
+    over holds an item along the file's own path.
+
+    Over an empty list no branch runs, so a file the branches share reaches none of them and is not judged against their
+    slots; a list the setup cannot follow may be empty, so its branches are not judged either. A list nested in an outer
+    batch's item is the one of the item holding the file: a file of `cases[1]` reaches a step batched over
+    `cases[].files` only when `cases[1].files` holds an item, whatever the other cases hold.
+    """
+    return all(
+        _batched_list_holds_an_item(list_path=list_path, receiver=receiver, file_input_path=file_input_path, entry_contents=entry_contents)
+        for list_path in receiver.batched_lists
+    )
+
+
+def _batched_list_holds_an_item(
+    *, list_path: tuple[str, ...], receiver: FileFormatReceiver, file_input_path: FileInputPath, entry_contents: Mapping[str, Any]
+) -> bool:
+    """Whether the list a batch iterates over holds an item, for the branch that receives the file at `file_input_path`.
+
+    The list's path and the receiver's consumed path share the item segments of the batches enclosing both, so where they
+    agree, an item segment the consumed path holds stands for the item the file sits in, and the list is the one below
+    that item, at the file's own position. Past where they part, an item segment stands for any item: the list holds an
+    item when any of those lists does. Where two enclosing batches iterate over the same list, which of them an item
+    segment stands for cannot be told, and the step is left to judge its slot when it runs.
+    """
+    if list_path == UNTRACKED_LIST:
+        return False
+    root_value = entry_contents.get(list_path[0])
+    if root_value is None:
+        return False
+    consumed_path = receiver.consumed_path
+    is_aligned = consumed_path[:1] == list_path[:1]
+    values: list[Any] = [root_value]
+    for index_segment, segment in enumerate(list_path[1:], start=1):
+        is_aligned = is_aligned and index_segment < len(consumed_path) and consumed_path[index_segment] == segment
+        next_values: list[Any] = []
+        if segment == FILE_LIST_ITEM_SEGMENT:
+            item_position: int | None = None
+            if is_aligned:
+                nb_batches_over_it = receiver.batched_lists.count(list_path[:index_segment])
+                if nb_batches_over_it > 1:
+                    return False
+                file_segment = file_input_path[index_segment]
+                if nb_batches_over_it == 1 and isinstance(file_segment, int):
+                    item_position = file_segment
+            for value in values:
+                items = _list_items(value=value) or []
+                if item_position is None:
+                    next_values.extend(items)
+                elif item_position < len(items):
+                    next_values.append(items[item_position])
+        else:
+            for value in values:
+                if isinstance(value, StructuredContent):
+                    field_value = getattr(value, segment, None)
+                    if field_value is not None:
+                        next_values.append(field_value)
+        values = next_values
+    return any(_list_items(value=value) for value in values)
+
+
+def _list_items(*, value: Any) -> list[Any] | None:
+    """The items of a list value, `None` for a value that is not a list."""
+    if isinstance(value, ListContent):
+        return cast("list[Any]", value.items)  # pyright: ignore[reportUnknownMemberType]
+    if isinstance(value, list):
+        return cast("list[Any]", value)
+    return None
+
+
 def holds_file_inputs(working_memory: WorkingMemory) -> bool:
     """Whether the working memory holds a file input that `collect_file_inputs` would return.
 
@@ -291,22 +452,7 @@ def holds_file_inputs(working_memory: WorkingMemory) -> bool:
 
 def _iter_file_contents(*, working_memory: WorkingMemory) -> Iterator[tuple[FileInputPath, FileContent]]:
     for input_name, stuff in working_memory.root.items():
-        yield from _iter_value_file_contents(value=stuff.content, path=(input_name,))
-
-
-def _iter_value_file_contents(*, value: Any, path: FileInputPath) -> Iterator[tuple[FileInputPath, FileContent]]:
-    if isinstance(value, FILE_CONTENT_CLASSES):
-        yield path, value
-    elif isinstance(value, StructuredContent):
-        for field_name, field_value in value:
-            yield from _iter_value_file_contents(value=field_value, path=(*path, field_name))
-    elif isinstance(value, ListContent):
-        list_items = cast("list[Any]", value.items)  # pyright: ignore[reportUnknownMemberType]
-        for item_index, item in enumerate(list_items):
-            yield from _iter_value_file_contents(value=item, path=(*path, item_index))
-    elif isinstance(value, list):
-        for item_index, item in enumerate(cast("list[Any]", value)):
-            yield from _iter_value_file_contents(value=item, path=(*path, item_index))
+        yield from iter_file_contents(value=stuff.content, path=(input_name,))
 
 
 async def _gather_cancelling(*, coroutines: Sequence[Coroutine[Any, Any, _ResultT]]) -> list[_ResultT]:
@@ -469,7 +615,11 @@ async def _prepare_url_content(
 
     # Both declared sources are reduced before anything reads, stores or links the file, a data URL's
     # form included: such a URL is refused as what it is, whatever the run's read scope.
+    given_mime_type = content.mime_type
     content = _with_declared_mime_type(content=content, path=path)
+    # The type as the caller declared it, before an audio codec's name is read as its container's: under the standard a
+    # declared `audio/opus` names no format, so the file-format check reads the declaration as written.
+    caller_mime_type = declared_media_type(media_type=given_mime_type)
     data_url_media_type: str | None = None
     if is_data_url(uri=content.url):
         data_url_media_type = _declared_data_url_media_type(content=content, path=path)
@@ -487,13 +637,22 @@ async def _prepare_url_content(
             case ResolvedHttpUrl():
                 return _prepare_http_url(content=content, resolved_uri=resolved_uri, path=path, context=context)
             case ResolvedPipelexStorage():
-                return await _prepare_storage_reference(content=content, resolved_uri=resolved_uri, path=path, context=context)
+                return await _prepare_storage_reference(
+                    content=content, resolved_uri=resolved_uri, caller_mime_type=caller_mime_type, path=path, context=context
+                )
             case ResolvedBase64DataUrl():
                 return await _prepare_data_url(
-                    content=content, resolved_uri=resolved_uri, data_url_media_type=data_url_media_type, path=path, context=context
+                    content=content,
+                    resolved_uri=resolved_uri,
+                    data_url_media_type=data_url_media_type,
+                    caller_mime_type=caller_mime_type,
+                    path=path,
+                    context=context,
                 )
             case ResolvedLocalPath():
-                return await _prepare_local_path(content=content, resolved_uri=resolved_uri, path=path, context=context)
+                return await _prepare_local_path(
+                    content=content, resolved_uri=resolved_uri, caller_mime_type=caller_mime_type, path=path, context=context
+                )
 
 
 async def _prepare_stored_value_content(*, content: StoredValueContent, path: FileInputPath, context: _PreparationContext) -> StoredValueContent:
@@ -583,25 +742,40 @@ async def _prepare_storage_reference(
     *,
     content: FileContent,
     resolved_uri: ResolvedPipelexStorage,
+    caller_mime_type: str | None,
     path: FileInputPath,
     context: _PreparationContext,
 ) -> FileContent:
     display_path = format_file_input_path(path)
     try:
-        head = await context.storage.load_head(uri=resolved_uri.storage_uri, nb_bytes=FILE_HEAD_NB_BYTES)
+        stored_head = await context.storage.load_head_with_metadata(uri=resolved_uri.storage_uri, nb_bytes=FILE_HEAD_NB_BYTES)
     except StorageFileNotFoundError as exc:
         msg = f"{type(content).__name__} input '{display_path}': the storage reference '{content.url}' names no stored file"
         raise PipelineInputContentError(msg, **_refused_file_input(path=path)).with_error_code(CoreCode.INPUT_REFERENCE_NOT_FOUND) from exc
     except StorageInvalidUriError as exc:
         msg = f"{type(content).__name__} input '{display_path}': the storage reference '{content.url}' cannot be read ({exc})"
         raise PipelineInputContentError(msg) from exc
+    head = stored_head.data
     updates: dict[str, Any] = {}
+    stored_file_name = file_name_of(content=content)
     mime_type = _identify_file_input(
         content=content,
         head=head,
         declared_mime_type=content.mime_type,
-        file_name=content.filename or PurePosixPath(resolved_uri.storage_uri).name,
+        file_name=stored_file_name,
         path=path,
+    )
+    # The type the provider recorded for the object is what whoever stored it declared, so it ranks as a declaration,
+    # after the value's own and below the bytes (`deciding_media_type`).
+    _ensure_read_file_in_site_formats(
+        content=content,
+        head=head,
+        read_media_type=None,
+        recorded_media_type=reported_media_type(media_type=stored_head.mime_type),
+        caller_mime_type=caller_mime_type,
+        file_name=stored_file_name,
+        path=path,
+        context=context,
     )
     if mime_type != content.mime_type:
         updates["mime_type"] = mime_type
@@ -685,6 +859,7 @@ async def _prepare_data_url(
     content: FileContent,
     resolved_uri: ResolvedBase64DataUrl,
     data_url_media_type: str | None,
+    caller_mime_type: str | None,
     path: FileInputPath,
     context: _PreparationContext,
 ) -> FileContent:
@@ -704,10 +879,22 @@ async def _prepare_data_url(
     mime_type = _identify_file_input(
         content=content,
         head=raw_bytes[:FILE_HEAD_NB_BYTES],
-        # The header's bare type, else the content's field, both already reduced (`_prepare_url_content`).
-        declared_mime_type=data_url_media_type or content.mime_type,
+        # The header's bare type, else the content's field, both already reduced (`_prepare_url_content`). A header that
+        # says only "bytes", `application/octet-stream`, declares nothing, so the caller's declaration stands: a CSV
+        # given as `data:application/octet-stream` with `text/csv` declared stays a CSV.
+        declared_mime_type=content.mime_type if is_unknown_media_type(media_type=data_url_media_type) else data_url_media_type,
         file_name=content.filename,
         path=path,
+    )
+    # The type a data URL's header names is the one its read reports, which decides before what the bytes look like.
+    _ensure_read_file_in_site_formats(
+        content=content,
+        head=raw_bytes[:FILE_HEAD_NB_BYTES],
+        read_media_type=data_url_media_type,
+        caller_mime_type=caller_mime_type,
+        file_name=content.filename,
+        path=path,
+        context=context,
     )
 
     if not context.is_relocation_enabled:
@@ -739,19 +926,31 @@ async def _prepare_local_path(
     *,
     content: FileContent,
     resolved_uri: ResolvedLocalPath,
+    caller_mime_type: str | None,
     path: FileInputPath,
     context: _PreparationContext,
 ) -> FileContent:
     local_path = Path(resolved_uri.path)
     if not (context.is_relocation_enabled and get_config().runtime.storage.is_upload_local_content_enabled):
         # Kept for its consumer to read. A path that cannot be read here is left unidentified: whoever
-        # reads it later reports that failure, as it did before identification existed.
+        # reads it later reports that failure, as it did before identification existed. A file a site with formats
+        # judges is refused now, as a step refuses a file it cannot read: it could not be judged.
         try:
             head = await _load_local_head(local_path)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            _ensure_unread_file_judged_by_no_site(content=content, path=path, context=context, exc=exc)
             return content
         mime_type = _identify_file_input(
-            content=content, head=head, declared_mime_type=content.mime_type, file_name=content.filename or local_path.name, path=path
+            content=content, head=head, declared_mime_type=content.mime_type, file_name=file_name_of(content=content), path=path
+        )
+        _ensure_read_file_in_site_formats(
+            content=content,
+            head=head,
+            read_media_type=None,
+            caller_mime_type=caller_mime_type,
+            file_name=file_name_of(content=content),
+            path=path,
+            context=context,
         )
         if mime_type == content.mime_type:
             return content
@@ -775,8 +974,17 @@ async def _prepare_local_path(
         content=content,
         head=raw_bytes[:FILE_HEAD_NB_BYTES],
         declared_mime_type=content.mime_type,
-        file_name=content.filename or local_path.name,
+        file_name=file_name_of(content=content),
         path=path,
+    )
+    _ensure_read_file_in_site_formats(
+        content=content,
+        head=raw_bytes[:FILE_HEAD_NB_BYTES],
+        read_media_type=None,
+        caller_mime_type=caller_mime_type,
+        file_name=file_name_of(content=content),
+        path=path,
+        context=context,
     )
     extension = _storage_key_extension(raw_bytes=raw_bytes, mime_type=mime_type, fallback_suffix=local_path.suffix.removeprefix(".") or None)
     key = f"{context.storage_scope}/{INPUT_ASSETS_LEAF}/{shortuuid.uuid()}.{extension}"
@@ -790,6 +998,95 @@ async def _prepare_local_path(
             "mime_type": mime_type,
         }
     )
+
+
+def _ensure_read_file_in_site_formats(
+    *,
+    content: FileContent,
+    head: bytes | None,
+    read_media_type: str | None,
+    caller_mime_type: str | None,
+    file_name: str | None,
+    path: FileInputPath,
+    context: _PreparationContext,
+    recorded_media_type: str | None = None,
+) -> None:
+    """Refuse a file whose bytes were read, which is in none of its site's file formats, as `input.invalid`.
+
+    The file is judged against its entry slot's site, then against the site of each step slot certain to receive it. It is
+    named by the dotted path from its input to its `mime_type`: `mime_type` when the input is the file, an item of a plural
+    input included, and `contract.mime_type` for a file a structured input holds in its `contract` field, whichever slot
+    refuses it. A site with no effective file formats checks nothing.
+
+    The deciding type is recorded whether a site judges the file or not, so that a step judging it later reuses it.
+
+    Raises:
+        PipelineInputFileFormatError: The file's deciding media type is in none of a site's formats, or is unknown.
+    """
+    input_name = str(path[0])
+    media_type = deciding_media_type(
+        content=content,
+        head=head,
+        read_media_type=read_media_type,
+        declared_mime_type=caller_mime_type,
+        recorded_media_type=recorded_media_type,
+        file_name=file_name,
+    )
+    context.deciding_media_types[path] = media_type
+    checked_sites = _sites_judging_file(path=path, context=context)
+    if not checked_sites:
+        return
+    mime_type_path = _mime_type_path(path=path)
+    for site, pipe_code in checked_sites:
+        formats = site.formats or []
+        if media_type_is_in_formats(media_type=media_type, formats=formats):
+            continue
+        described = f"of the type '{media_type}'" if media_type is not None else "of a type its bytes and its declaration leave unknown"
+        where = f"the slot of step '{pipe_code}' that receives it takes" if pipe_code is not None else "its site takes"
+        msg = (
+            f"{type(content).__name__} input '{format_file_input_path(path)}' is a file {described}, "
+            f"in none of the formats {where}: {', '.join(formats)}"
+        )
+        raise PipelineInputFileFormatError(msg, input_name=input_name, field=mime_type_path)
+
+
+def _ensure_unread_file_judged_by_no_site(*, content: FileContent, path: FileInputPath, context: _PreparationContext, exc: Exception) -> None:
+    """Refuse a file the setup could not read when a site with formats judges it, as the step judging it would.
+
+    Raises:
+        PipelineInputFileFormatError: A site with formats judges the file, naming its `mime_type` path.
+    """
+    checked_sites = _sites_judging_file(path=path, context=context)
+    if not checked_sites:
+        return
+    site, pipe_code = checked_sites[0]
+    where = f"the slot of step '{pipe_code}' that receives it takes" if pipe_code is not None else "its site takes"
+    msg = (
+        f"{type(content).__name__} input '{format_file_input_path(path)}' is a local file that cannot be read ({type(exc).__name__}), "
+        f"so it cannot be judged against the formats {where}: {', '.join(site.formats or [])}"
+    )
+    raise PipelineInputFileFormatError(msg, input_name=str(path[0]), field=_mime_type_path(path=path)) from exc
+
+
+def _sites_judging_file(*, path: FileInputPath, context: _PreparationContext) -> list[tuple[FileFormatSite, str | None]]:
+    """The sites with formats the file at `path` is judged against: its entry slot's, then each receiving step slot's whose
+    step runs with it, each with the step's code, `None` for the entry slot.
+    """
+    input_name = str(path[0])
+    checked_sites: list[tuple[FileFormatSite, str | None]] = []
+    if (entry_sites := context.file_format_sites.get(input_name)) is not None:
+        checked_sites.append((entry_sites.site_at(path=path[1:]), None))
+    for receiver in context.file_format_receivers.get(input_name, ()):
+        if not _receiver_reaches_file(receiver=receiver, file_input_path=path, entry_contents=context.entry_contents):
+            continue
+        if (receiver_site := receiver.site_for(file_input_path=path)) is not None:
+            checked_sites.append((receiver_site, receiver.pipe_code))
+    return [(site, pipe_code) for site, pipe_code in checked_sites if site.formats is not None]
+
+
+def _mime_type_path(*, path: FileInputPath) -> str:
+    """The dotted path from the file's input to its `mime_type`: `mime_type`, or `contract.mime_type`."""
+    return ".".join([*(segment for segment in path[1:] if isinstance(segment, str)), MIME_TYPE_SEGMENT])
 
 
 def _identify_file_input(

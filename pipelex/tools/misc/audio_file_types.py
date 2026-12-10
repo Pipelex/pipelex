@@ -52,7 +52,9 @@ AUDIO_MIME_TYPE_BY_EXTENSION: Final[dict[str, str]] = {
 }
 
 # The other names of each format, which a caller may declare, `filetype` may give, or a video container's name takes,
-# read at an `Audio` input as the canonical name of the recording's format.
+# read at an `Audio` input as the canonical name of the recording's format. These aliases serve identification only: a
+# `file_formats` check reads a declared type as written, and a codec name such as `audio/opus` or `audio/vorbis` names no
+# format there (spec: mthds-format.md, "File Formats"), so the input gate keeps the caller's declaration for that check.
 AUDIO_MIME_TYPE_ALIASES: Final[dict[str, str]] = {
     "audio/x-wav": "audio/wav",
     "audio/wave": "audio/wav",

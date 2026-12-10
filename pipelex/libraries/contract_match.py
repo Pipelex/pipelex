@@ -13,12 +13,15 @@ which re-validates the parent against the concrete's real contract.
 """
 
 import re
+from typing import TypeVar
 
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.variable_multiplicity import MULTIPLICITY_PATTERN, multiplicity_from_bracket_content
 from pipelex.core.qualified_ref import QualifiedRef
-from pipelex.pipe_machinery.pipe_blueprint import PipeBlueprint
+from pipelex.pipe_machinery.pipe_blueprint import InputSlotBlueprint, PipeBlueprint
+
+PipeBlueprintType = TypeVar("PipeBlueprintType", bound=PipeBlueprint)
 
 
 def _canonical_concept_spec(spec: str, *, domain_code: str) -> str:
@@ -83,3 +86,51 @@ def contracts_match(*, existing: PipeBlueprint, incoming: PipeBlueprint, domain_
     if existing_inputs != incoming_inputs:
         return False
     return _canonical_concept_spec(existing.output, domain_code=domain_code) == _canonical_concept_spec(incoming.output, domain_code=domain_code)
+
+
+def slot_file_formats(slot_value: "str | InputSlotBlueprint") -> list[str] | None:  # kw-only: ignore
+    """The `file_formats` an input slot lists, `None` for the string form or a table listing none."""
+    return None if isinstance(slot_value, str) else slot_value.file_formats
+
+
+def widened_file_format_slots(*, signature: PipeBlueprint, implementation: PipeBlueprint) -> list[str]:
+    """The input slots whose `file_formats` the implementation widens past its signature's, in the signature's order.
+
+    A signature's slot listing formats promises a caller that the pipe takes files in those and no other: an implementation
+    whose same slot lists a format the signature leaves out takes a file the signature refuses, which a contract-only
+    reader of the signature cannot foresee. An implementation slot listing none, or a subset, keeps the promise.
+    """
+    widened: list[str] = []
+    implementation_inputs = implementation.inputs or {}
+    for slot_name, signature_slot in (signature.inputs or {}).items():
+        signature_formats = slot_file_formats(signature_slot)
+        implementation_slot = implementation_inputs.get(slot_name)
+        if signature_formats is None or implementation_slot is None:
+            continue
+        implementation_formats = slot_file_formats(implementation_slot)
+        if implementation_formats is not None and not set(implementation_formats) <= set(signature_formats):
+            widened.append(slot_name)
+    return widened
+
+
+def with_signature_file_formats(*, signature: PipeBlueprint, implementation: PipeBlueprintType) -> PipeBlueprintType:
+    """The implementation, each slot it writes with no `file_formats` taking its signature's list.
+
+    The signature's list holds for the pipe it declares whichever declaration wins the merge, so a slot the implementation
+    leaves unlisted is checked against the signature's formats, as a caller reading the signature expects.
+    """
+    implementation_inputs = dict(implementation.inputs or {})
+    is_changed = False
+    for slot_name, signature_slot in (signature.inputs or {}).items():
+        signature_formats = slot_file_formats(signature_slot)
+        implementation_slot = implementation_inputs.get(slot_name)
+        if signature_formats is None or implementation_slot is None or slot_file_formats(implementation_slot) is not None:
+            continue
+        if isinstance(implementation_slot, str):
+            implementation_inputs[slot_name] = InputSlotBlueprint(concept=implementation_slot, file_formats=list(signature_formats))
+        else:
+            implementation_inputs[slot_name] = implementation_slot.model_copy(update={"file_formats": list(signature_formats)})
+        is_changed = True
+    if not is_changed:
+        return implementation
+    return implementation.model_copy(update={"inputs": implementation_inputs})

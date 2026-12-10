@@ -1,12 +1,13 @@
-from typing import Literal, Self
+from typing import Any, Literal, cast
 
 from pydantic import Field, model_validator
 from typing_extensions import override
 
 from pipelex.pipe_machinery.pipe_blueprint import PipeBlueprint, PipeType
 
-SIGNATURE_REFUSED_FIELDS: tuple[str, ...] = ("activity", "output_filename")
-"""The base pipe fields a signature does not carry: it runs nothing, so it has no activity to show and writes no file. The
+SIGNATURE_REFUSED_FIELDS: tuple[str, ...] = ("activity", "action", "hints", "output_filename")
+"""The base pipe fields a signature does not carry: it runs nothing, so it has no activity to show, no task to name, no
+step hints and writes no file; the pipe that implements it carries them. The
 published schema leaves them off the signature arm (`pipelex.language.mthds_schema_generator`)."""
 
 
@@ -34,17 +35,25 @@ class PipeSignatureBlueprint(PipeBlueprint):
         description="Intended downstream pipe type when this signature is implemented (optional hint for agents).",
     )
 
-    @model_validator(mode="after")
-    def refuse_execution_words(self) -> Self:
-        """Refuse `activity` and `output_filename` on a signature, which describe a run and a file a contract never makes."""
-        authored = [field_name for field_name in SIGNATURE_REFUSED_FIELDS if getattr(self, field_name) is not None]
+    @model_validator(mode="before")
+    @classmethod
+    def refuse_execution_words(cls, data: Any) -> Any:
+        """Refuse `activity`, `action`, `hints` and `output_filename` on a signature, which describe a step a contract never runs.
+
+        Judged on the authored table, before the base normalizes it: an authored `hints = {}` normalizes to absence, and is
+        refused all the same, since the key is written.
+        """
+        if not isinstance(data, dict):
+            return data
+        authored_data = cast("dict[str, Any]", data)
+        authored = [field_name for field_name in SIGNATURE_REFUSED_FIELDS if authored_data.get(field_name) is not None]
         if authored:
             msg = (
                 f"A signature (a pipe with no `type`) runs nothing, so it does not carry {', '.join(f'`{name}`' for name in authored)}: "
                 "set it on the pipe that implements the signature"
             )
             raise ValueError(msg)
-        return self
+        return authored_data
 
     @property
     @override

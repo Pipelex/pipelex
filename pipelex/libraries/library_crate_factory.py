@@ -6,11 +6,12 @@ from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.domains.domain_blueprint import DomainBlueprint
 from pipelex.libraries.collision_messages import DeclarationKind, duplicate_ref_items, duplicate_ref_msg
 from pipelex.libraries.concept.exceptions import ConceptLibraryError
-from pipelex.libraries.contract_match import contracts_match
+from pipelex.libraries.contract_match import contracts_match, slot_file_formats, widened_file_format_slots, with_signature_file_formats
 from pipelex.libraries.domain.domain_metadata_merge import merge_domain_metadata_field
-from pipelex.libraries.library_crate import LibraryCrate
+from pipelex.libraries.library_crate import LibraryCrate, SignatureSlotFileFormats
 from pipelex.libraries.pipe.exceptions import PipeLibraryError
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import ElaborationMetadata, PipeBlueprintUnion, PipelexBundleBlueprint
+from pipelex.pipe_machinery.pipe_blueprint import InputSlotBlueprint
 from pipelex.pipe_machinery.pipe_factory import PipeFactory
 
 if TYPE_CHECKING:
@@ -27,6 +28,19 @@ class PipeDeclaration(NamedTuple):
 
     blueprint: PipeBlueprintUnion
     source: str | None
+
+
+class _PipeDeclarationSite(NamedTuple):
+    """One declaration of a pipe with what its bundle brings with it, which follows the declaration if it wins the pipe."""
+
+    declaration: PipeDeclaration
+    domain_code: str
+    tree_bundle_ref: "TreeBundleRef | None"
+    """The method tree of the declaring bundle, which a step resolves the files it names in."""
+    elaboration: ElaborationMetadata | None
+    """How the bundle elaborator made the declaration, when it did."""
+    result_line: str | None
+    """The declaring bundle's manifest result line, when the pipe is that manifest's main pipe."""
 
 
 class LibraryCrateFactory:
@@ -62,6 +76,8 @@ class LibraryCrateFactory:
         tree_bundles: dict[str, TreeBundleRef] = {}
         elaboration_metadata: dict[str, ElaborationMetadata] = {}
         result_lines: dict[str, str] = {}
+        signature_file_formats: dict[str, list[SignatureSlotFileFormats]] = {}
+        declarations: dict[str, list[_PipeDeclarationSite]] = {}
 
         for blueprint in blueprints:
             domain_code = blueprint.domain
@@ -138,54 +154,56 @@ class LibraryCrateFactory:
                     if source:
                         source_map[concept_ref] = source
 
-            # Pipes
+            # Pipes: every declaration is collected, and a pipe declared more than once is reconciled once all of them are
+            # known, so the declaration that wins it, and the lists its signatures promise, never depend on bundle order.
             if blueprint.pipe is not None:
+                main_pipe_result_line = blueprint.main_pipe_result_line
                 for pipe_code, pipe_blueprint in blueprint.pipe.items():
                     pipe_ref = PipeFactory.make_pipe_ref_with_domain(domain_code=domain_code, pipe_code=pipe_code)
-                    if pipe_ref in pipes:
-                        winner = cls._reconcile_pipe_collision(
-                            pipe_ref=pipe_ref,
-                            existing=PipeDeclaration(blueprint=pipes[pipe_ref], source=source_map.get(pipe_ref)),
-                            incoming=PipeDeclaration(blueprint=pipe_blueprint, source=source),
+                    # The manifest's result line words the runs of its main pipe, which this bundle defines when the loader
+                    # says so, and follows the declaration the crate keeps.
+                    result_line = (
+                        main_pipe_result_line.result_line
+                        if main_pipe_result_line is not None and main_pipe_result_line.pipe_code == pipe_code
+                        else None
+                    )
+                    declarations.setdefault(pipe_ref, []).append(
+                        _PipeDeclarationSite(
+                            declaration=PipeDeclaration(blueprint=pipe_blueprint, source=source),
                             domain_code=domain_code,
+                            tree_bundle_ref=tree_bundle_ref,
+                            elaboration=blueprint.get_elaboration_for(pipe_code),
+                            result_line=result_line,
                         )
-                        # source_map must always track the winner's file (or drop the entry when
-                        # the winner has no source) so it never points at the discarded declaration.
-                        pipes[pipe_ref] = winner.blueprint
-                        if winner.source:
-                            source_map[pipe_ref] = winner.source
-                        else:
-                            source_map.pop(pipe_ref, None)
-                        if winner.blueprint is pipe_blueprint:
-                            # A result line recorded for the declaration this one beat words it no more: the winner's
-                            # own bundle records one below when its manifest has one.
-                            result_lines.pop(pipe_ref, None)
-                            # The tree a step resolves the files it names in follows the winner too.
-                            if tree_bundle_ref is not None:
-                                tree_bundles[pipe_ref] = tree_bundle_ref
-                            else:
-                                tree_bundles.pop(pipe_ref, None)
-                            cls._track_elaboration(
-                                elaboration_metadata=elaboration_metadata, pipe_ref=pipe_ref, elaboration=blueprint.get_elaboration_for(pipe_code)
-                            )
-                        continue
-                    pipes[pipe_ref] = pipe_blueprint
-                    if source:
-                        source_map[pipe_ref] = source
-                    if tree_bundle_ref is not None:
-                        tree_bundles[pipe_ref] = tree_bundle_ref
-                    cls._track_elaboration(
-                        elaboration_metadata=elaboration_metadata, pipe_ref=pipe_ref, elaboration=blueprint.get_elaboration_for(pipe_code)
                     )
 
-            # The manifest's result line words the runs of its main pipe, which this bundle defines when the loader says so.
-            # It follows the declaration the crate kept, so a pipe this bundle lost a collision for takes none from it.
-            main_pipe_result_line = blueprint.main_pipe_result_line
-            if main_pipe_result_line is not None and blueprint.pipe is not None:
-                main_pipe_blueprint = blueprint.pipe.get(main_pipe_result_line.pipe_code)
-                main_pipe_ref = PipeFactory.make_pipe_ref_with_domain(domain_code=domain_code, pipe_code=main_pipe_result_line.pipe_code)
-                if main_pipe_blueprint is not None and pipes.get(main_pipe_ref) is main_pipe_blueprint:
-                    result_lines[main_pipe_ref] = main_pipe_result_line.result_line
+        for pipe_ref, pipe_sites in declarations.items():
+            # Each list a signature writes is judged against its slot's concept at load, whatever the reconciliation keeps.
+            authored_lists = [
+                SignatureSlotFileFormats(slot_name=slot_name, file_formats=list(slot_value.file_formats), source=site.declaration.source)
+                for site in pipe_sites
+                if site.declaration.blueprint.is_signature
+                for slot_name, slot_value in (site.declaration.blueprint.inputs or {}).items()
+                if isinstance(slot_value, InputSlotBlueprint) and slot_value.file_formats is not None
+            ]
+            if authored_lists:
+                signature_file_formats[pipe_ref] = authored_lists
+            winning_site = pipe_sites[0]
+            winning_blueprint = winning_site.declaration.blueprint
+            if len(pipe_sites) > 1:
+                winning_site, winning_blueprint = cls._reconcile_pipe_declarations(pipe_ref=pipe_ref, sites=pipe_sites)
+            # Everything a pipe's declaration brings follows the declaration that won it, tracked apart from the blueprint
+            # the crate keeps, which may be a copy of it carrying its signatures' file formats: its file, the method tree a
+            # step resolves the files it names in, the elaboration that made it and its manifest's result line.
+            pipes[pipe_ref] = winning_blueprint
+            if winning_site.declaration.source:
+                source_map[pipe_ref] = winning_site.declaration.source
+            if winning_site.tree_bundle_ref is not None:
+                tree_bundles[pipe_ref] = winning_site.tree_bundle_ref
+            if winning_site.elaboration is not None:
+                elaboration_metadata[pipe_ref] = winning_site.elaboration
+            if winning_site.result_line is not None:
+                result_lines[pipe_ref] = winning_site.result_line
 
         # Concept-reference validation is NOT done here: this factory performs a world-agnostic
         # structural merge. Same-domain concept references resolve against the live library (which
@@ -200,43 +218,37 @@ class LibraryCrateFactory:
             tree_bundles=tree_bundles,
             elaboration_metadata=elaboration_metadata,
             result_lines=result_lines,
+            signature_file_formats=signature_file_formats,
             fingerprint=fingerprint,
         )
 
-    @staticmethod
-    def _track_elaboration(*, elaboration_metadata: dict[str, ElaborationMetadata], pipe_ref: str, elaboration: ElaborationMetadata | None) -> None:
-        """Keep the elaboration side-table on the declaration that won ``pipe_ref``, like ``source_map``."""
-        if elaboration is None:
-            elaboration_metadata.pop(pipe_ref, None)
-        else:
-            elaboration_metadata[pipe_ref] = elaboration
-
     @classmethod
-    def _reconcile_pipe_collision(
-        cls,
-        pipe_ref: str,
-        *,
-        existing: PipeDeclaration,
-        incoming: PipeDeclaration,
-        domain_code: str,
-    ) -> PipeDeclaration:
-        """Resolve two declarations of the same pipe_ref into a single winning declaration.
+    def _reconcile_pipe_declarations(cls, *, pipe_ref: str, sites: list["_PipeDeclarationSite"]) -> tuple["_PipeDeclarationSite", PipeBlueprintUnion]:
+        """Resolve every declaration of one pipe_ref into the declaration that wins it and the blueprint the crate keeps.
 
-        A PipeSignature is a forward declaration ("header"); a concrete pipe is its
-        definition. A concrete beats a signature, and the contracts must agree whenever a
-        signature is involved. Two concrete pipes are a genuine duplicate (error). Two
-        matching signatures collapse to one via a deterministic, load-order-independent
-        tie-break. Returns the winning (blueprint, source) declaration.
+        A PipeSignature is a forward declaration ("header"); a concrete pipe is its definition. A concrete beats every
+        signature, and the contracts must agree whenever a signature is involved. Two concrete pipes are a genuine duplicate
+        (error). Matching signatures with no concrete collapse to one via a deterministic, load-order-independent tie-break.
 
-        Both declarations share ``domain_code`` (they collided on the same qualified ``pipe_ref``),
-        which the contract check uses to normalize bare and same-domain-qualified concept spellings
-        to one identity.
+        The file formats the signatures list on a slot bind the pipe whichever declaration wins: they are reconciled with
+        one another first, two signatures listing different formats for one slot being refused, and the winner may narrow
+        a listed slot, never widen it, a slot it leaves unlisted taking the signatures' list. All the declarations are
+        known by then, so neither the winner nor a refusal depends on the order the bundles load in.
+
+        All the declarations share their pipe_ref, so their domain, which the contract check uses to normalize bare and
+        same-domain-qualified concept spellings to one identity.
+
+        Returns:
+            The winning declaration's site, and its blueprint as the crate keeps it, carrying its signatures' lists.
         """
-        existing_is_signature = existing.blueprint.is_signature
-        incoming_is_signature = incoming.blueprint.is_signature
+        concrete_sites = [site for site in sites if not site.declaration.blueprint.is_signature]
+        signature_sites = sorted(
+            (site for site in sites if site.declaration.blueprint.is_signature), key=lambda site: cls._declaration_sort_key(site.declaration)
+        )
 
-        # Both concrete -> genuine duplicate (unchanged behavior).
-        if not existing_is_signature and not incoming_is_signature:
+        # Two concrete -> genuine duplicate (unchanged behavior).
+        if len(concrete_sites) > 1:
+            existing, incoming = concrete_sites[0].declaration, concrete_sites[1].declaration
             raise PipeLibraryError(
                 duplicate_ref_msg(
                     ref_kind=DeclarationKind.PIPE,
@@ -252,21 +264,67 @@ class LibraryCrateFactory:
                 ),
             ).with_params(name=pipe_ref, conflict=MethodNameConflictConflict.DUPLICATE_DECLARATION)
 
-        # At least one is a signature: the declarations' contracts must match (normalized identity).
-        if not contracts_match(existing=existing.blueprint, incoming=incoming.blueprint, domain_code=domain_code):
-            raise PipeLibraryError(cls._contract_mismatch_msg(pipe_ref=pipe_ref, existing=existing, incoming=incoming)).with_error_code(
-                CoreCode.METHOD_SIGNATURE_MISMATCH
+        # A concrete beats a forward declaration; with none, a deterministic tie-break picks one of the signatures, so the
+        # merged crate (and therefore its fingerprint) does not depend on bundle load order.
+        winning_site = concrete_sites[0] if concrete_sites else signature_sites[0]
+        domain_code = winning_site.domain_code
+
+        # Every signature's contract must match the winner's (normalized identity, which is an equivalence).
+        for signature_site in signature_sites:
+            if signature_site is winning_site:
+                continue
+            if not contracts_match(
+                existing=signature_site.declaration.blueprint, incoming=winning_site.declaration.blueprint, domain_code=domain_code
+            ):
+                raise PipeLibraryError(
+                    cls._contract_mismatch_msg(pipe_ref=pipe_ref, existing=signature_site.declaration, incoming=winning_site.declaration)
+                ).with_error_code(CoreCode.METHOD_SIGNATURE_MISMATCH)
+
+        signatures = [signature_site.declaration for signature_site in signature_sites]
+        cls._ensure_signatures_agree_on_file_formats(pipe_ref=pipe_ref, signatures=signatures)
+        winning_blueprint = winning_site.declaration.blueprint
+        for signature in signatures:
+            if signature.blueprint is winning_site.declaration.blueprint:
+                continue
+            if not winning_blueprint.is_signature:
+                cls._ensure_implementation_narrows(pipe_ref=pipe_ref, signature=signature, implementation=winning_site.declaration)
+            winning_blueprint = with_signature_file_formats(signature=signature.blueprint, implementation=winning_blueprint)
+        return winning_site, winning_blueprint
+
+    @staticmethod
+    def _ensure_signatures_agree_on_file_formats(*, pipe_ref: str, signatures: list[PipeDeclaration]) -> None:
+        """Refuse signatures of one pipe that list different file formats for the same slot.
+
+        Each list is a promise to a caller of the pipe, and two different promises for one slot cannot both hold. A
+        signature listing none for a slot promises nothing beyond its concept, so it agrees with any list.
+        """
+        listed_by_slot: dict[str, tuple[frozenset[str], PipeDeclaration]] = {}
+        for signature in signatures:
+            for slot_name, slot_value in (signature.blueprint.inputs or {}).items():
+                formats = slot_file_formats(slot_value)
+                if formats is None:
+                    continue
+                first_listed = listed_by_slot.setdefault(slot_name, (frozenset(formats), signature))
+                if first_listed[0] != frozenset(formats):
+                    msg = (
+                        f"Pipe '{pipe_ref}' is declared by signatures promising different file formats for input '{slot_name}': "
+                        f"'{first_listed[1].source or 'unknown'}' lists {sorted(first_listed[0])} and "
+                        f"'{signature.source or 'unknown'}' lists {sorted(formats)}. The signatures of one pipe must list the same formats."
+                    )
+                    raise PipeLibraryError(msg).with_error_code(CoreCode.METHOD_SIGNATURE_MISMATCH)
+
+    @staticmethod
+    def _ensure_implementation_narrows(*, pipe_ref: str, signature: PipeDeclaration, implementation: PipeDeclaration) -> None:
+        """Refuse an implementation that widens a slot's file formats past its signature's."""
+        widened_slots = widened_file_format_slots(signature=signature.blueprint, implementation=implementation.blueprint)
+        if widened_slots:
+            named_slots = ", ".join(f"'{slot_name}'" for slot_name in widened_slots)
+            msg = (
+                f"Pipe '{pipe_ref}' widens the file formats its signature promises: in '{implementation.source or 'unknown'}', "
+                f"input {named_slots} lists a format the signature in "
+                f"'{signature.source or 'unknown'}' leaves out. An implementation may narrow a slot's `file_formats`, never widen them."
             )
-
-        # A concrete definition beats a forward declaration.
-        if existing_is_signature and not incoming_is_signature:
-            return incoming
-        if incoming_is_signature and not existing_is_signature:
-            return existing
-
-        # Two signatures with matching contracts: pick a deterministic winner so the merged
-        # crate (and therefore its fingerprint) does not depend on bundle load order.
-        return min(existing, incoming, key=cls._declaration_sort_key)
+            raise PipeLibraryError(msg).with_error_code(CoreCode.METHOD_SIGNATURE_MISMATCH)
 
     @staticmethod
     def _declaration_sort_key(declaration: PipeDeclaration) -> tuple[str, str]:

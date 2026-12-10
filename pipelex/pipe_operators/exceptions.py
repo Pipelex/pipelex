@@ -1,4 +1,7 @@
+from typing import Any
+
 from mthds.protocol.problem.registry import CoreCode
+from typing_extensions import override
 
 from pipelex.base_exceptions import PipelexError
 from pipelex.errors.error_code_declaration import InheritsCause
@@ -31,3 +34,26 @@ class PipeOperatorModelAvailabilityError(PipelexError):
         self.model_handle = model_handle
         self.fallback_list = fallback_list
         super().__init__(message)
+
+
+class PipeOutputFileFormatError(PipelexError):
+    """A file an operator produced is in none of the formats its output's `file_formats` list, or of a type still unknown.
+
+    `pipe.output_invalid`, each failing file named in `fields` by the dotted path to its `mime_type`: `mime_type` when the
+    output is the file, an item of a list output included, and `report.mime_type` for a file the output holds in its
+    `report` field. The type judged is the one reading the file's first bytes decides, its declared `mime_type` only when
+    the bytes say nothing (spec: mthds-format.md, "File Formats"). The method's to fix: its output's formats and the step
+    that writes the file disagree.
+    """
+
+    error_code = CoreCode.PIPE_OUTPUT_INVALID
+
+    def __init__(self, message: str, *, pipe_code: str, output_concept: str, fields: list[str]):
+        self.pipe_code = pipe_code
+        self.output_concept = output_concept
+        self.fields = fields
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"pipe": self.pipe_code, "output_concept": self.output_concept, "fields": self.fields}

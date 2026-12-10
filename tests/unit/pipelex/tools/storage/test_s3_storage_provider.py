@@ -185,6 +185,35 @@ class TestS3StorageProvider:
 
         assert loaded_data == expected_data
 
+    @pytest.mark.parametrize(
+        ("content_type", "expected_mime_type"),
+        [
+            pytest.param("application/pdf", "application/pdf", id="recorded-type"),
+            pytest.param("binary/octet-stream", None, id="s3-default-records-no-type"),
+            pytest.param(None, None, id="no-type"),
+        ],
+    )
+    async def test_a_head_read_reports_the_recorded_type(
+        self,
+        mocker: MockerFixture,
+        s3_provider_no_signed_urls: S3StorageProvider,
+        mock_aiobotocore: dict[str, Any],
+        content_type: str | None,
+        expected_mime_type: str | None,
+    ) -> None:
+        """A ranged GET answers the object's recorded type beside its first bytes; S3's own default records none."""
+        mock_aiobotocore["stream"].read = mocker.AsyncMock(return_value=b"%PDF-1.7")
+        response: dict[str, Any] = {"Body": mock_aiobotocore["stream"]}
+        if content_type is not None:
+            response["ContentType"] = content_type
+        mock_aiobotocore["client"].get_object = mocker.AsyncMock(return_value=response)
+
+        stored_head = await s3_provider_no_signed_urls.load_head_with_metadata(uri=f"{PIPELEX_STORAGE_SCHEME}test/file.pdf", nb_bytes=8192)
+
+        assert stored_head.data == b"%PDF-1.7"
+        assert stored_head.mime_type == expected_mime_type
+        mock_aiobotocore["client"].get_object.assert_called_once_with(Bucket=S3_TEST_BUCKET, Key="test/file.pdf", Range="bytes=0-8191")
+
     async def test_load_with_nonexistent_key_raises_error(
         self,
         mocker: MockerFixture,

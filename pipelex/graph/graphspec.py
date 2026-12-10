@@ -9,7 +9,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, computed_field, field_validator, model_serializer, model_validator
 
 from pipelex.errors.problem import PipelexProblem
 from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
@@ -477,6 +477,10 @@ class NodeSpec(BaseModel):
     # The pipe's `activity`: the present-tense words a person watching the run reads for this step, shown in place of
     # `description` (spec: mthds-format.md, "What a Run Shows"); None when the pipe states none.
     activity: str | None = None
+    # The pipe's `action`: its task in the imperative, which a drawing of the method titles the step with (spec:
+    # mthds-format.md, "What a Step Does"); absent from the serialized node when the pipe states none, so a method stating
+    # no action keeps the node it had before the member existed.
+    action: str | None = None
     domain_code: str | None = None
     status: NodeStatus = Field(strict=False)
     # Why a `skipped` node was lifted (names the absent input); None for every other status.
@@ -498,6 +502,16 @@ class NodeSpec(BaseModel):
     # Inference usage attributed to this node; None under NodeUsageSpec invariant 1.
     usage: NodeUsageSpec | None = None
     execution_data: dict[str, Any] = Field(default_factory=dict)
+
+    @model_serializer(mode="wrap")
+    def serialize_without_absent_action(self, handler: SerializerFunctionWrapHandler):
+        """An absent `action` is an absent member, never `null`. The return is deliberately unannotated: an annotation here
+        would become the model's serialization JSON Schema and erase its shape.
+        """
+        dumped: dict[str, Any] = handler(self)
+        if dumped.get("action") is None:
+            dumped.pop("action", None)
+        return dumped
 
     @field_validator("error_stack", mode="after")
     @classmethod

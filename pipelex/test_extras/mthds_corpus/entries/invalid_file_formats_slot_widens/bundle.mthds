@@ -1,0 +1,14 @@
+domain      = "lease_slot_widening"
+description = "A step taking a lease in a format its concept excludes"
+main_pipe   = "read_lease"
+
+[concept.Lease]
+description  = "A residential lease"
+refines      = "Document"
+file_formats = ["pdf"]
+
+[pipe.read_lease]
+type        = "PipeExtract"
+description = "Read the lease's pages"
+inputs      = { lease = { concept = "Lease", file_formats = ["pdf", "docx"] } }
+output      = "Page[]"

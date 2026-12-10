@@ -1,0 +1,15 @@
+domain      = "notes_formats"
+description = "A note concept that claims file formats though it holds text"
+main_pipe   = "write_note"
+
+[concept.Note]
+description  = "A short note"
+refines      = "Text"
+file_formats = ["txt"]
+
+[pipe.write_note]
+type        = "PipeLLM"
+description = "Write a note"
+inputs      = { topic = "Text" }
+output      = "Note"
+prompt      = "Write a short note about $topic"
