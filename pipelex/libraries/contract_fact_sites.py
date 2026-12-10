@@ -10,7 +10,7 @@ A site whose concept the crate cannot see, a cross-package reference or a concep
 runtime's own validation of its values still applies, and nothing is refused on a guess.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from mthds.protocol.problem.registry import MethodOptionalUnhandledSite
@@ -44,6 +44,7 @@ from pipelex.language.intent_hints import HintSiteValueKind
 from pipelex.libraries.concept.exceptions import ConceptLibraryError
 from pipelex.libraries.concept_value_kinds import CrateConceptKinds
 from pipelex.libraries.crate_qualification import QualifiedCrateContent
+from pipelex.libraries.library_crate import SignatureSlotFileFormats
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipeBlueprintUnion
 from pipelex.pipe_machinery.pipe_blueprint import InputSlotBlueprint, slot_concept_spec
 from pipelex.pipe_operators.doc_gen.pipe_doc_gen_blueprint import PipeDocGenBlueprint
@@ -61,6 +62,7 @@ def ensure_contract_fact_sites_valid(
     qualified: QualifiedCrateContent,
     source_map: dict[str, str],
     held_concepts: Mapping[str, Concept] | None = None,
+    signature_file_formats: Mapping[str, Sequence[SignatureSlotFileFormats]] | None = None,
 ) -> None:
     """Refuse every contract fact, `choices`, `file_formats` or `output_filename` whose site's concept rules it out, and every
     step whose file format its output's or its template's file formats do not hold.
@@ -72,6 +74,10 @@ def ensure_contract_fact_sites_valid(
             resolved it, for a site whose concept the batch does not declare: a dependency's or an earlier batch's. Its
             value kind and its effective file formats are read from it, so a slot or a field it types is judged as one
             the batch declares is.
+        signature_file_formats: The `file_formats` each signature of a pipe lists on a slot, as written, by pipe ref
+            (`LibraryCrate.signature_file_formats`). Each is judged against the slot's concept as the pipe's own list is,
+            and located in the signature's file: the crate's pipe carries the reconciled list, which an implementation
+            narrowing a signature may leave short of a token the signature promises and the concept rules out.
 
     Raises:
         ConceptLibraryError: With one item per fault, concept-owned faults as blueprint items and pipe-owned ones as pipe
@@ -166,6 +172,7 @@ def ensure_contract_fact_sites_valid(
         domain_code = parsed_ref.domain_path
         pipe_code = parsed_ref.local_code
         source = source_map.get(pipe_ref)
+        refused_slots: set[str] = set()
         for slot_name, slot_value in (blueprint.inputs or {}).items():
             if not isinstance(slot_value, InputSlotBlueprint):
                 continue
@@ -199,6 +206,35 @@ def ensure_contract_fact_sites_valid(
                         params=_fact_params(finding=finding, site_path=site_path),
                     )
                 )
+                refused_slots.add(slot_name)
+        for authored in (signature_file_formats or {}).get(pipe_ref, ()):
+            winning_slot = (blueprint.inputs or {}).get(authored.slot_name)
+            if authored.slot_name in refused_slots or winning_slot is None:
+                continue
+            slot_concept = slot_concept_spec(winning_slot)
+            signature_finding = _site_file_formats_finding(
+                site_formats=authored.file_formats,
+                kind=kinds.kind_of_slot(concept_spec=slot_concept),
+                concept_formats=formats.effective(concept_ref=parse_concept_with_multiplicity(slot_concept).concept_ref_or_code),
+                site="an input slot",
+            )
+            if signature_finding is None:
+                continue
+            refused_slots.add(authored.slot_name)
+            site_path = f"pipe.{pipe_code}.inputs.{authored.slot_name}"
+            pipe_items.append(
+                PipesAndConceptValidationErrorData(
+                    error_type=PipeValidationErrorType.CONTRACT_FACT_INVALID,
+                    domain_code=domain_code,
+                    source=authored.source,
+                    pipe_code=pipe_code,
+                    field_name=f"inputs.{authored.slot_name}",
+                    variable_names=[authored.slot_name],
+                    field_path=site_path,
+                    message=f"Input '{authored.slot_name}' of the signature of pipe '{pipe_code}': {signature_finding.message}",
+                    params=_fact_params(finding=signature_finding, site_path=site_path),
+                )
+            )
         if (
             step_item := _step_format_item(blueprint=blueprint, formats=formats, domain_code=domain_code, pipe_code=pipe_code, source=source)
         ) is not None:

@@ -8,9 +8,10 @@ from pipelex.libraries.collision_messages import DeclarationKind, duplicate_ref_
 from pipelex.libraries.concept.exceptions import ConceptLibraryError
 from pipelex.libraries.contract_match import contracts_match, slot_file_formats, widened_file_format_slots, with_signature_file_formats
 from pipelex.libraries.domain.domain_metadata_merge import merge_domain_metadata_field
-from pipelex.libraries.library_crate import LibraryCrate
+from pipelex.libraries.library_crate import LibraryCrate, SignatureSlotFileFormats
 from pipelex.libraries.pipe.exceptions import PipeLibraryError
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import ElaborationMetadata, PipeBlueprintUnion, PipelexBundleBlueprint
+from pipelex.pipe_machinery.pipe_blueprint import InputSlotBlueprint
 from pipelex.pipe_machinery.pipe_factory import PipeFactory
 
 if TYPE_CHECKING:
@@ -75,6 +76,7 @@ class LibraryCrateFactory:
         tree_bundles: dict[str, TreeBundleRef] = {}
         elaboration_metadata: dict[str, ElaborationMetadata] = {}
         result_lines: dict[str, str] = {}
+        signature_file_formats: dict[str, list[SignatureSlotFileFormats]] = {}
         declarations: dict[str, list[_PipeDeclarationSite]] = {}
 
         for blueprint in blueprints:
@@ -176,6 +178,16 @@ class LibraryCrateFactory:
                     )
 
         for pipe_ref, pipe_sites in declarations.items():
+            # Each list a signature writes is judged against its slot's concept at load, whatever the reconciliation keeps.
+            authored_lists = [
+                SignatureSlotFileFormats(slot_name=slot_name, file_formats=list(slot_value.file_formats), source=site.declaration.source)
+                for site in pipe_sites
+                if site.declaration.blueprint.is_signature
+                for slot_name, slot_value in (site.declaration.blueprint.inputs or {}).items()
+                if isinstance(slot_value, InputSlotBlueprint) and slot_value.file_formats is not None
+            ]
+            if authored_lists:
+                signature_file_formats[pipe_ref] = authored_lists
             winning_site = pipe_sites[0]
             winning_blueprint = winning_site.declaration.blueprint
             if len(pipe_sites) > 1:
@@ -206,6 +218,7 @@ class LibraryCrateFactory:
             tree_bundles=tree_bundles,
             elaboration_metadata=elaboration_metadata,
             result_lines=result_lines,
+            signature_file_formats=signature_file_formats,
             fingerprint=fingerprint,
         )
 

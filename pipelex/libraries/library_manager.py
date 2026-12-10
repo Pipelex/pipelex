@@ -1095,6 +1095,7 @@ class LibraryManager(LibraryManagerAbstract):
                     source_map=crate.source_map,
                     # A concept another batch or a dependency declared is read as its own load resolved it.
                     held_concepts=dict(library.concept_library.root),
+                    signature_file_formats=crate.signature_file_formats,
                 )
 
             # Load pipes with domain-filtered concept codes
@@ -1955,6 +1956,7 @@ class LibraryManager(LibraryManagerAbstract):
                     pipes={pipe_ref: pipe_blueprint for pipe_ref, pipe_blueprint in qualified_dep_pipes.items() if pipe_ref in loaded_pipe_refs},
                 ),
                 source_map=crate.source_map,
+                signature_file_formats=crate.signature_file_formats,
             )
             # Before any of them is built, the package's pipes the load builds are held to the maximum declared item count
             # in force, as the main crate's are: a dependency's dry run builds one mock item per item it declares too. A
