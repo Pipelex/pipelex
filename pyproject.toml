@@ -587,3 +587,6 @@ method-rgx = "^(?!.$)[a-z_][a-z0-9_]*$"
 class-rgx = "^(?!.$)[A-Z_][a-zA-Z0-9_]*$"
 typevar-rgx = "^[A-Za-z_][A-Za-z0-9_]*$"
 good-names = ["_"]
+
+[tool.uv.sources]
+mthds = { git = "https://github.com/mthds-ai/mthds-python.git", rev = "c9b983b37201da1506844d26ca71d229c18f10e7" }

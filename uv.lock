@@ -2661,17 +2661,13 @@ wheels = [
 [[package]]
 name = "mthds"
 version = "0.31.0"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/mthds-ai/mthds-python.git?rev=c9b983b37201da1506844d26ca71d229c18f10e7#c9b983b37201da1506844d26ca71d229c18f10e7" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
     { name = "semantic-version" },
     { name = "tomlkit" },
     { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/25/f6/615ab15b53ce64a6d32e3d2c845e246788a1978da066f0b4684a9891be77/mthds-0.31.0.tar.gz", hash = "sha256:f2ff77de243684d266e0b4d8972eb0b08aee26495120fcf2d899c5cf1cb10b2b", size = 567317, upload-time = "2026-12-08T19:53:02.035Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/3d/e2/6de9ea489a414df3f7db7ba0967404e6d0387af687ab3716aefe7b636a10/mthds-0.31.0-py3-none-any.whl", hash = "sha256:60d6671e6775491cf62af8b81f87515fc87d82d22e555cdbfa554b2f98eeea67", size = 223191, upload-time = "2026-12-08T19:53:00.721Z" },
 ]
 
 [[package]]
@@ -3654,7 +3650,7 @@ requires-dist = [
     { name = "mkdocs-meta-manager", marker = "extra == 'docs'", specifier = ">=1.1.0" },
     { name = "mkdocs-redirects", marker = "extra == 'docs'", specifier = "==1.2.2" },
     { name = "moto", extras = ["dynamodb", "s3"], marker = "extra == 'dev'", specifier = ">=5.0.0" },
-    { name = "mthds", specifier = "==0.31.0" },
+    { name = "mthds", git = "https://github.com/mthds-ai/mthds-python.git?rev=c9b983b37201da1506844d26ca71d229c18f10e7" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==1.19.1" },
     { name = "networkx", specifier = ">=3.4.2" },
     { name = "openai", specifier = ">=2.0.0" },
