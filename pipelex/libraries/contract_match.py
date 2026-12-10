@@ -88,7 +88,7 @@ def contracts_match(*, existing: PipeBlueprint, incoming: PipeBlueprint, domain_
     return _canonical_concept_spec(existing.output, domain_code=domain_code) == _canonical_concept_spec(incoming.output, domain_code=domain_code)
 
 
-def _slot_file_formats(slot_value: "str | InputSlotBlueprint") -> list[str] | None:  # kw-only: ignore
+def slot_file_formats(slot_value: "str | InputSlotBlueprint") -> list[str] | None:  # kw-only: ignore
     """The `file_formats` an input slot lists, `None` for the string form or a table listing none."""
     return None if isinstance(slot_value, str) else slot_value.file_formats
 
@@ -103,11 +103,11 @@ def widened_file_format_slots(*, signature: PipeBlueprint, implementation: PipeB
     widened: list[str] = []
     implementation_inputs = implementation.inputs or {}
     for slot_name, signature_slot in (signature.inputs or {}).items():
-        signature_formats = _slot_file_formats(signature_slot)
+        signature_formats = slot_file_formats(signature_slot)
         implementation_slot = implementation_inputs.get(slot_name)
         if signature_formats is None or implementation_slot is None:
             continue
-        implementation_formats = _slot_file_formats(implementation_slot)
+        implementation_formats = slot_file_formats(implementation_slot)
         if implementation_formats is not None and not set(implementation_formats) <= set(signature_formats):
             widened.append(slot_name)
     return widened
@@ -122,9 +122,9 @@ def with_signature_file_formats(*, signature: PipeBlueprint, implementation: Pip
     implementation_inputs = dict(implementation.inputs or {})
     is_changed = False
     for slot_name, signature_slot in (signature.inputs or {}).items():
-        signature_formats = _slot_file_formats(signature_slot)
+        signature_formats = slot_file_formats(signature_slot)
         implementation_slot = implementation_inputs.get(slot_name)
-        if signature_formats is None or implementation_slot is None or _slot_file_formats(implementation_slot) is not None:
+        if signature_formats is None or implementation_slot is None or slot_file_formats(implementation_slot) is not None:
             continue
         if isinstance(implementation_slot, str):
             implementation_inputs[slot_name] = InputSlotBlueprint(concept=implementation_slot, file_formats=list(signature_formats))
