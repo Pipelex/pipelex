@@ -6,7 +6,7 @@ from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.domains.domain_blueprint import DomainBlueprint
 from pipelex.libraries.collision_messages import DeclarationKind, duplicate_ref_items, duplicate_ref_msg
 from pipelex.libraries.concept.exceptions import ConceptLibraryError
-from pipelex.libraries.contract_match import contracts_match
+from pipelex.libraries.contract_match import contracts_match, widened_file_format_slots, with_signature_file_formats
 from pipelex.libraries.domain.domain_metadata_merge import merge_domain_metadata_field
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.libraries.pipe.exceptions import PipeLibraryError
@@ -258,15 +258,33 @@ class LibraryCrateFactory:
                 CoreCode.METHOD_SIGNATURE_MISMATCH
             )
 
-        # A concrete definition beats a forward declaration.
+        # A concrete definition beats a forward declaration, and keeps the file formats its signature promises: it may
+        # narrow a slot's list, never widen it, and a slot it leaves unlisted takes the signature's.
         if existing_is_signature and not incoming_is_signature:
-            return incoming
+            return cls._implementation_of(pipe_ref=pipe_ref, signature=existing, implementation=incoming)
         if incoming_is_signature and not existing_is_signature:
-            return existing
+            return cls._implementation_of(pipe_ref=pipe_ref, signature=incoming, implementation=existing)
 
         # Two signatures with matching contracts: pick a deterministic winner so the merged
         # crate (and therefore its fingerprint) does not depend on bundle load order.
         return min(existing, incoming, key=cls._declaration_sort_key)
+
+    @classmethod
+    def _implementation_of(cls, *, pipe_ref: str, signature: PipeDeclaration, implementation: PipeDeclaration) -> PipeDeclaration:
+        """The winning implementation, refused when it widens a slot's file formats past its signature's."""
+        widened_slots = widened_file_format_slots(signature=signature.blueprint, implementation=implementation.blueprint)
+        if widened_slots:
+            named_slots = ", ".join(f"'{slot_name}'" for slot_name in widened_slots)
+            msg = (
+                f"Pipe '{pipe_ref}' widens the file formats its signature promises: in '{implementation.source or 'unknown'}', "
+                f"input {named_slots} lists a format the signature in "
+                f"'{signature.source or 'unknown'}' leaves out. An implementation may narrow a slot's `file_formats`, never widen them."
+            )
+            raise PipeLibraryError(msg).with_error_code(CoreCode.METHOD_SIGNATURE_MISMATCH)
+        carried = with_signature_file_formats(signature=signature.blueprint, implementation=implementation.blueprint)
+        if carried is implementation.blueprint:
+            return implementation
+        return implementation._replace(blueprint=carried)
 
     @staticmethod
     def _declaration_sort_key(declaration: PipeDeclaration) -> tuple[str, str]:

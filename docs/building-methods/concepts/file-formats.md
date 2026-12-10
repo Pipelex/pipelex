@@ -36,6 +36,10 @@ A document site takes the document and the image tokens, since a scan is a docum
 
 `file_formats` sits on a concept refining `Document`, `Image` or `Audio` (directly or through other concepts), as its last member; on a structure field of type `concept` whose concept holds a file, right after `examples`; and on an input slot whose concept holds a file, right after `examples` too, applying to each file of a plural slot. A refinement with no list of its own inherits its base's list whole, and a field or a slot with no list takes its concept's. A list never widens the one it replaces: a refinement, a field or a slot listing a token its concept's effective list leaves out is refused.
 
+A field's concept is read in the namespace of the concept declaring the field, so a structure inherited along `refines` from another domain, or a dependency package's structured concept, keeps the formats of the concept its author meant, even where the consumer declares a concept of the same name. A dependency package's lists are checked when it loads, as the main method's are, and a refusal names the package's own file; a field typed by a dependency's file concept is judged by the native that concept refines.
+
+A [contract-only signature](../pipes/signature-pipes.md) may list `file_formats` on its slots. The pipe implementing it may narrow a slot's list, never widen it, and a slot it leaves unlisted takes the signature's list. An implementation listing a format its signature leaves out is refused as `method.signature_mismatch`.
+
 A step naming the format of the file it writes is held to its output's effective list: `PipeImgGen`'s `output_format`, `PipeSpeechGen`'s `output_format` (`ogg_opus` writing `ogg`) and `PipeDocGen`'s `format` must be in it, and a `PipeDocGen` filling a `template_input` must write a format that input's list holds.
 
 ## Refusals
@@ -49,10 +53,18 @@ Every refusal is `method.contract_fact_invalid` with `fact = "file_formats"` and
 
 ## At run time
 
-A file is checked against its site's effective list when its bytes are first read. The type it is judged on is, in order, the type the read learns (a data URL's own type, or what sniffing the bytes finds when that type is missing or `application/octet-stream`), then the type the value declares, else unknown, which is in no format. A file the runtime has not read is never refused on its declared type alone.
+A file is checked against its site's effective list when its bytes are first read. The type it is judged on is, in order:
 
-- An input the run's setup reads (a data URL, a local path, a file in storage) is refused before the run as `input.invalid`, with `field` the dotted path to the file's `mime_type`: `mime_type` for the input itself and each file of a plural input, `contract.mime_type` for a file in a field named `contract`. An HTTP(S) input is not fetched at setup, so it is not checked there.
-- A file an operator produces whose output states a list is checked once the step has named it, and a file in none of the formats fails the step as `pipe.output_invalid`, with `fields` holding the same path.
+1. the type the read reports, when it is usable: a data URL's own type, or the type the storage provider recorded for a stored file (`application/octet-stream`, and S3's `binary/octet-stream` for an object stored with no type, are not usable);
+2. what the file's bytes identify;
+3. the type the value declares;
+4. the type the file's name implies by its extension, such as `text/markdown` for `notes.md`;
+5. else unknown, which is in no format.
+
+The standard's precedence names the first three and says nothing of the file's name. A text file, a Markdown note, a CSV table or an SVG drawing, has bytes that identify nothing, so given with no declared type it would be of unknown type and refused by every site listing its format: pipelex reads the name's extension as the last resort, which decides only when the read, the bytes and the declaration all leave the type unknown. A file the runtime has not read is never refused on its declared type alone.
+
+- An input the run's setup reads (a data URL, a local path, a file in storage) is refused before the run as `input.invalid`, with `field` the dotted path to the file's `mime_type`: `mime_type` for the input itself and each file of a plural input, `contract.mime_type` for a file in a field named `contract`. It is judged against its entry slot and against the slot of every step certain to run that receives it, a step of a sequence or a batch's item included, so a step taking fewer formats than the entry refuses the file before the run, the message naming the step. A step reached only through a condition, or one that may be skipped, is not judged at setup, since it may not run. An HTTP(S) input is not fetched at setup, so it is not checked there.
+- A file an operator produces is checked once the step has named it against its output's effective list, a `Dynamic` output's being those of the concept the step resolved, and a file in none of the formats fails the step as `pipe.output_invalid`, with `fields` holding the same path. Only the file's first bytes are read, under the run's read scope: a stored file or a local path the scope refuses fails the step as `security.method_url_refused` before anything is read. On a hosted runtime the read runs in the content generator's `read_file_heads` leaf, as every other read of storage does.
 
 ## Where it surfaces
 

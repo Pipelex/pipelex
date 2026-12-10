@@ -15,6 +15,7 @@ from typing import Any
 
 from mthds.protocol.problem.registry import MethodOptionalUnhandledSite
 
+from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
@@ -59,7 +60,7 @@ def ensure_contract_fact_sites_valid(
     *,
     qualified: QualifiedCrateContent,
     source_map: dict[str, str],
-    held_file_formats: Mapping[str, list[str] | None] | None = None,
+    held_concepts: Mapping[str, Concept] | None = None,
 ) -> None:
     """Refuse every contract fact, `choices`, `file_formats` or `output_filename` whose site's concept rules it out, and every
     step whose file format its output's or its template's file formats do not hold.
@@ -67,15 +68,25 @@ def ensure_contract_fact_sites_valid(
     Args:
         qualified: The qualified crate content of the batch being loaded.
         source_map: The source file of each crate key, for the items' locators.
-        held_file_formats: The effective file formats of the concepts the library already holds, by the key it holds them
-            under, for a site whose concept the batch does not declare: a dependency's or an earlier batch's.
+        held_concepts: The concepts the library already holds, by the key it holds them under, each as its own load
+            resolved it, for a site whose concept the batch does not declare: a dependency's or an earlier batch's. Its
+            value kind and its effective file formats are read from it, so a slot or a field it types is judged as one
+            the batch declares is.
 
     Raises:
         ConceptLibraryError: With one item per fault, concept-owned faults as blueprint items and pipe-owned ones as pipe
             items, as the concept-reference resolution reports them.
     """
-    kinds = CrateConceptKinds(concepts=qualified.concepts)
-    formats = CrateFileFormats(concepts=qualified.concepts, held_file_formats=held_file_formats or {})
+    held = held_concepts or {}
+    kinds = CrateConceptKinds(concepts=qualified.concepts, held_concepts=held)
+    formats = CrateFileFormats(
+        concepts=qualified.concepts,
+        held_file_formats={
+            concept_key: held_concept.meaning_facts.file_formats
+            for concept_key, held_concept in held.items()
+            if held_concept.meaning_facts is not None and held_concept.meaning_facts.file_formats is not None
+        },
+    )
     concept_items: list[PipelexBundleBlueprintValidationErrorData] = []
     pipe_items: list[PipesAndConceptValidationErrorData] = []
 
