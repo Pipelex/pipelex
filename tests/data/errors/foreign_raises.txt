@@ -66,6 +66,7 @@ pipelex/core/stuffs/iso_temporal.py | parse_iso_date | InputFreeValueError | val
 pipelex/core/stuffs/iso_temporal.py | parse_iso_time | InputFreeValueError | validator
 pipelex/core/stuffs/iso_temporal.py | parse_iso_time | InputFreeValueError | validator
 pipelex/core/stuffs/iso_temporal.py | parse_iso_time | InputFreeValueError | validator
+pipelex/core/stuffs/native_content.py | native_content_of | TypeError | invariant
 pipelex/core/stuffs/non_null_any.py | _refuse_none | PydanticCustomError | validator
 pipelex/core/stuffs/stored_value_content.py | StoredValueContent.stored_text | TypeError | invariant
 pipelex/core/stuffs/stuff_artefact.py | _get_content_html | AttributeError | carrier
