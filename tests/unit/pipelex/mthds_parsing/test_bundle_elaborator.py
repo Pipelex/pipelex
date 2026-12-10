@@ -92,6 +92,44 @@ class TestBundleElaborator:
         # Wrapping sequence is NOT in metadata — it's the user-facing pipe.
         assert "make_foo" not in elaborated.elaboration_metadata
 
+    @pytest.mark.parametrize(
+        ("action", "hints"),
+        [
+            pytest.param("Draft the foo", {"task": "generation", "stage": "delivery"}, id="action-and-hints"),
+            pytest.param(None, None, id="neither"),
+        ],
+    )
+    def test_the_wrapping_sequence_keeps_the_authored_action_and_hints(self, action: str | None, hints: dict[str, str] | None):
+        """The sequence stands where the author wrote the pipe, so its `action` and own `hints` stay there; the
+        synthetic steps say nothing the author did not write on them.
+        """
+        bundle = PipelexBundleBlueprint(
+            domain="my_domain",
+            description="With preliminary_text",
+            concept={"Foo": "A foo"},
+            pipe={
+                "make_foo": PipeLLMBlueprint(
+                    type="PipeLLM",
+                    description="Make a Foo",
+                    action=action,
+                    hints=hints,
+                    inputs={"topic": "Text"},
+                    output="Foo",
+                    prompt="Talk about $topic",
+                    structuring_method=StructuringMethod.PRELIMINARY_TEXT,
+                ),
+            },
+        )
+        elaborated = BundleElaborator.elaborate(bundle=bundle)
+        assert elaborated.pipe is not None
+        wrapping = elaborated.pipe["make_foo"]
+        assert isinstance(wrapping, PipeSequenceBlueprint)
+        assert wrapping.action == action
+        assert wrapping.hints == (dict(sorted(hints.items())) if hints else None)
+        for synthetic_code in ("make_foo__draft_text", "make_foo__structure"):
+            assert elaborated.pipe[synthetic_code].action is None
+            assert elaborated.pipe[synthetic_code].hints is None
+
     @pytest.mark.parametrize(("output_str", "expected_step1_output"), [("Foo", "Text"), ("Foo[]", "Text"), ("Foo[3]", "Text")])
     def test_step1_output_is_always_single_text(self, output_str: str, expected_step1_output: str):
         bundle = PipelexBundleBlueprint(

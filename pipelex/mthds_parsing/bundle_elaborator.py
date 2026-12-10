@@ -170,10 +170,14 @@ class BundleElaborator:
         )
 
         # --- wrapping sequence keyed at the original pipe_code ---
+        # The sequence stands where the author wrote the pipe, so it keeps what the author said of that pipe: its
+        # `action` and its own `hints` (MTHDS 11.2.0), which the crate, the graph node and the hint lint all read there.
         wrapping_sequence = PipeSequenceBlueprint(
             type="PipeSequence",
             pipe_category="PipeController",
             description=pipe_blueprint.description,
+            action=pipe_blueprint.action,
+            hints=dict(pipe_blueprint.hints) if pipe_blueprint.hints else None,
             inputs=dict(pipe_blueprint.inputs) if pipe_blueprint.inputs else None,
             output=pipe_blueprint.output,
             steps=[
