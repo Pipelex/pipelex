@@ -1,9 +1,12 @@
 import pytest
+from kajson import kajson
 
+from pipelex.core.pipes.inputs.input_contract_check import InputContractSlot
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.native_content import native_content_of
 from pipelex.core.stuffs.number_content import NumberContent
+from pipelex.core.stuffs.text_content import TextContent
 
 
 class _RefinedImage(ImageContent):
@@ -51,3 +54,24 @@ class TestNativeContentOf:
 
         with pytest.raises(TypeError, match="does not subclass"):
             native_content_of(content=audio, native_class=ImageContent)  # pyright: ignore[reportArgumentType]
+
+
+class _RefinedNumber(NumberContent):
+    """Stands for the class a concept refining `Number` generates."""
+
+
+class _RefinedText(TextContent):
+    """Stands for the class a concept refining `Text` generates."""
+
+
+class TestInputContractSlotValues:
+    def test_a_slot_carries_each_refined_value_as_its_native_class(self) -> None:
+        slot = InputContractSlot(values=[_RefinedNumber(number=3), _RefinedText(text="AB")])
+
+        assert [type(value) for value in slot.values] == [NumberContent, TextContent]
+        encoded = kajson.dumps(slot)
+        assert "_Refined" not in encoded
+        decoded = kajson.loads(encoded)
+        assert isinstance(decoded, InputContractSlot)
+        assert [type(value) for value in decoded.values] == [NumberContent, TextContent]
+        assert decoded.values[1] == TextContent(text="AB")

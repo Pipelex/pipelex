@@ -20,7 +20,7 @@ it loaded as before, but has nothing to check.
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from pipelex.core.concepts.contract_fact_projection import carried_field_name, contract_break
 from pipelex.core.pipes.run_input_threads import run_input_work
@@ -46,7 +46,8 @@ class InputContractSlot(BaseModel):
     Attributes:
         contract_facts: The slot's contract facts.
         choice_values: The slot's option values, `None` when it declares none.
-        values: The slot's values that carry something to check, in order: one, or each item of a list.
+        values: The slot's values that carry something to check, in order: one, or each item of a list, each as a
+            plain `TextContent` or `NumberContent` holding only what the check reads (`_checked_value_of`).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -54,6 +55,12 @@ class InputContractSlot(BaseModel):
     contract_facts: dict[str, Any] = Field(default_factory=dict)
     choice_values: list[str] | None = None
     values: list[TextContent | NumberContent]
+
+    @field_validator("values", mode="after")
+    @classmethod
+    def _carry_each_value_as_its_native_class(cls, values: list[TextContent | NumberContent]) -> list[TextContent | NumberContent]:
+        """Each value as the check carries it, so a worker that never loaded the method's bundle decodes it."""
+        return [_checked_value_of(content=content) for content in values]
 
 
 class InputContractCheck(BaseModel):
@@ -118,7 +125,7 @@ def make_input_contract_check(
         slots[input_name] = InputContractSlot(
             contract_facts=stuff_spec.contract_facts,
             choice_values=stuff_spec.choice_values,
-            values=[_checked_value_of(content=content) for content in contents if isinstance(content, TextContent | NumberContent)],
+            values=[content for content in contents if isinstance(content, TextContent | NumberContent)],
         )
     return InputContractCheck(uri_references=uri_references, slots=slots)
 
