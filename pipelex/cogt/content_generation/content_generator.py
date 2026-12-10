@@ -291,7 +291,8 @@ class ContentGenerator(ContentGeneratorProtocol):
     ) -> list[FileHead | None]:
         # Every URL is authorized first, a refusal being the method's: a produced file is never the caller's.
         authorize_assignment_reads(job_metadata=job_metadata, uri_references=uri_references)
-        # Read in every run mode, as the stored texts are: a dry run's produced files are checked as a live run's are.
+        # Only a live run's step calls it: a dry run's produced files are mocks standing in for what the step would write,
+        # so they are never checked (`PipeOperator._dry_run_pipe`).
         return await read_file_heads(
             uri_references=uri_references,
             read_scope=job_metadata.run_metadata.read_scope,

@@ -25,7 +25,7 @@ from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.file_content import FileContent
 from pipelex.language.file_formats import is_unknown_media_type
 from pipelex.tools.misc.audio_file_types import sniff_audio_mime_type
-from pipelex.tools.misc.filetype_utils import identify_mime_type, mime_type_of_file_name
+from pipelex.tools.misc.filetype_utils import ZIP_MIME_TYPE, identify_mime_type, is_bare_zip, mime_type_of_file_name
 
 MIME_TYPE_SEGMENT = "mime_type"
 """The member of a file value its media type rides, the last segment of a failing file's path."""
@@ -88,6 +88,10 @@ FILE_LIST_ITEM_SEGMENT = "[]"
 """The segment a path from an entry input takes for every item of a list, where a file's own path holds its position."""
 
 
+UNTRACKED_LIST: tuple[str, ...] = ("[untracked]",)
+"""The path a receiver records for a batch over a list the setup cannot follow: whether it holds an item is unknown."""
+
+
 class FileFormatReceiver(NamedTuple):
     """A step's input slot that receives a run input's value, or a part of it, with that slot's file-format sites.
 
@@ -102,6 +106,11 @@ class FileFormatReceiver(NamedTuple):
     """The receiving slot's file-format sites."""
     pipe_code: str
     """The step whose slot receives the value, which a refusal names."""
+    batched_lists: tuple[tuple[str, ...], ...] = ()
+    """The entry paths of the lists the batches enclosing the step iterate over, `("cases",)` or `("cases", "[]", "files")`:
+    the step runs only when each holds an item, so a file it receives, a value every branch shares included, is judged
+    against its slot only then. A list the setup cannot follow, which an earlier step produced, is `UNTRACKED_LIST`, and the
+    step is not judged at setup."""
 
     def site_for(self, *, file_input_path: Sequence[str | int]) -> FileFormatSite | None:
         """The receiving slot's site of the file at `file_input_path`, the entry input's name first; `None` when the
@@ -120,43 +129,66 @@ def input_file_format_sites(*, input_specs: InputStuffSpecs) -> dict[str, FileFo
 
 
 def deciding_media_type(
-    *, content: FileContent, head: bytes | None, read_media_type: str | None, declared_mime_type: str | None, file_name: str | None
+    *,
+    content: FileContent,
+    head: bytes | None,
+    read_media_type: str | None,
+    declared_mime_type: str | None,
+    recorded_media_type: str | None = None,
+    file_name: str | None,
 ) -> str | None:
     """The media type a read file is judged on against its site's file formats (spec: mthds-format.md, "File Formats").
 
-    In order: the type the read reports when it is usable, which a data URL's header and a stored object's recorded type
-    are; else what the bytes identify, a recording read by the audio sniffer first, a bare zip narrowed by the declaration
-    or the name as identification does; else the declared type, as written; else the type the file's name implies by its
-    extension. `None`, unknown, when none of them gives a usable type: `application/octet-stream` never is one. The
-    declaration is read as written, never as the container an audio codec's name maps to: identification reads a declared
-    `audio/opus` as `audio/ogg`, a format check reads it as no format.
+    In order: the type the read learns when it is usable, which a data URL's header and an http(s) response's
+    `Content-Type` are; else what the bytes identify, a recording read by the audio sniffer first, a bare zip narrowed by
+    a declaration or the name as identification does; else the type the value declares, as written; else the type a
+    stored object's provider recorded for it; else the type the file's name implies by its extension. `None`, unknown,
+    when none of them gives a usable type: `application/octet-stream` never is one. The declaration is read as written,
+    never as the container an audio codec's name maps to: identification reads a declared `audio/opus` as `audio/ogg`, a
+    format check reads it as no format.
+
+    A stored object's recorded type ranks as a declaration, below the bytes. Whoever stored the object wrote it from what
+    they declared: the engine records a produced file under the type its producer declared, and a run's relocated input
+    under the type it identified, and the hosted plane records an upload under the type its name implies. Reading it back
+    learns nothing about the bytes, so it never outranks them: JPEG bytes stored as `image/png` are a `jpeg`.
+
+    A bare zip whose type nothing narrows stays a zip: a name or a declaration naming an unrelated format, a `report.pdf`,
+    never upgrades a container the bytes identify, only an Office type narrows it.
 
     The standard's precedence names the read's type, the bytes and the declaration, and says nothing of the name. A text
     file, a `notes.md`, a `data.csv` or a `logo.svg`, has bytes that identify nothing, so a file given with no declared
     type would be of unknown type and refused by every site listing its format. Pipelex reads the name's extension as
-    the last resort before unknown: it decides only when the read, the bytes and the declaration all leave the type
+    the last resort before unknown: it decides only when the read, the bytes and the declarations all leave the type
     unknown.
 
     Args:
         content: The file, whose class says whether it is a recording.
         head: The file's first bytes, as read.
-        read_media_type: The type the read itself reports, such as a data URL's header or a stored object's recorded
-            type, `None` when it reports none.
+        read_media_type: The type the read itself learns, such as a data URL's header or an http(s) response's
+            `Content-Type`, `None` when it learns none.
         declared_mime_type: The type the value declares, as written, reduced to its bare type.
-        file_name: The file's name, which narrows a bare zip and is the last resort.
+        recorded_media_type: The type a stored object's provider recorded for it, ranked as a declaration after the
+            value's own.
+        file_name: The file's name, which narrows a bare zip and is the last resort (`file_name_of`).
 
     Returns:
         The deciding media type, `None` when the file is of unknown type.
     """
     if not is_unknown_media_type(media_type=read_media_type):
         return read_media_type
+    declared = declared_mime_type if not is_unknown_media_type(media_type=declared_mime_type) else recorded_media_type
     found: str | None = None
     if head and isinstance(content, AudioContent):
         found = sniff_audio_mime_type(head=head)
     if found is None:
-        found = identify_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=file_name)
+        found = identify_mime_type(head=head, declared_mime_type=declared, file_name=file_name)
     if not is_unknown_media_type(media_type=found):
         return found
+    if head and is_bare_zip(head=head):
+        # The bytes are a container that nothing narrowed: the name does not make it another format.
+        return ZIP_MIME_TYPE
+    if not is_unknown_media_type(media_type=recorded_media_type):
+        return recorded_media_type
     named = mime_type_of_file_name(file_name=file_name) if file_name else None
     if not is_unknown_media_type(media_type=named):
         return named

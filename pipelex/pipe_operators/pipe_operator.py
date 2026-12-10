@@ -160,6 +160,13 @@ class PipeOperator(PipeReadingStoredInputs, Generic[PipeOperatorOutputType]):
         output_name: str | None = None,
         library_crate: "LibraryCrate | None" = None,
     ) -> PipeOutput:
+        """Run the operator on its mocks and name what it produced, without checking the produced files' formats.
+
+        A dry run checks a method's wiring with no inference: its produced files are mocks standing in for what the step
+        would write, such as a blank PDF for every `PipeDocGen` whatever its `format`, or a WAV recording for every
+        `PipeSpeechGen`, so judging their bytes would judge the mock, never the method. What a method states about its
+        files is checked when it loads: a step naming its format is held to its output's `file_formats` there.
+        """
         naming_context = await self._prepare_naming_context(job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params)
         pipe_output = await self._dry_run_operator_pipe(
             job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name

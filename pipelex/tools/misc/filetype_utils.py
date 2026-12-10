@@ -236,7 +236,7 @@ _GENERIC_MIME_TYPES: Final[frozenset[str]] = frozenset({"application/octet-strea
 # name a more precise zip-based format. An Office Open XML or OpenDocument file is a zip, and
 # `filetype` names it only when its identifying entry sits among the first few, so a bare zip says
 # only that the file is some zip: a declared zip-based type, or the file's name, says which.
-_ZIP_MIME_TYPE: Final[str] = "application/zip"
+ZIP_MIME_TYPE: Final[str] = "application/zip"
 _ZIP_BASED_DOCUMENT_MIME_PREFIXES: Final[tuple[str, ...]] = (
     "application/vnd.openxmlformats-officedocument.",
     "application/vnd.oasis.opendocument.",
@@ -471,6 +471,12 @@ def guess_file_type_from_bytes(*, raw_bytes: bytes) -> FileType | None:
     return FileType(extension=f"{kind.extension}", mime=f"{kind.mime}")
 
 
+def is_bare_zip(*, head: bytes) -> bool:
+    """Whether the leading bytes identify a zip archive and nothing narrower, a container whose format they leave open."""
+    sniffed = guess_file_type_from_bytes(raw_bytes=head)
+    return sniffed is not None and sniffed.mime == ZIP_MIME_TYPE
+
+
 def identify_mime_type(*, head: bytes | None, declared_mime_type: str | None, file_name: str | None) -> str | None:
     """The MIME type that describes a file, from its leading bytes, what the caller declared and its name.
 
@@ -502,7 +508,7 @@ def identify_mime_type(*, head: bytes | None, declared_mime_type: str | None, fi
         if declared_mime_type is None:
             return None
         return base_mime_type(mime_type=declared_mime_type) or None
-    if sniffed.mime != _ZIP_MIME_TYPE:
+    if sniffed.mime != ZIP_MIME_TYPE:
         return sniffed.mime
     named_mime_type = _MIME_DB.guess_type(file_name, strict=True)[0] if file_name else None
     candidate_mime_types = [base_mime_type(mime_type=mime_type) for mime_type in (declared_mime_type, named_mime_type) if mime_type is not None]
@@ -510,7 +516,7 @@ def identify_mime_type(*, head: bytes | None, declared_mime_type: str | None, fi
         if candidate_mime_type.startswith(_ZIP_BASED_DOCUMENT_MIME_PREFIXES):
             return candidate_mime_type
     for candidate_mime_type in candidate_mime_types:
-        if candidate_mime_type == _ZIP_MIME_TYPE:
+        if candidate_mime_type == ZIP_MIME_TYPE:
             return candidate_mime_type
     return None
 
