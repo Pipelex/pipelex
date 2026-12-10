@@ -589,4 +589,4 @@ typevar-rgx = "^[A-Za-z_][A-Za-z0-9_]*$"
 good-names = ["_"]
 
 [tool.uv.sources]
-mthds = { git = "https://github.com/mthds-ai/mthds-python.git", rev = "c9b983b37201da1506844d26ca71d229c18f10e7" }
+mthds = { git = "https://github.com/mthds-ai/mthds-python.git", rev = "fa156380b34161060104760e21fb55bcb4bd15ff" }

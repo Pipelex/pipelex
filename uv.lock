@@ -2661,7 +2661,7 @@ wheels = [
 [[package]]
 name = "mthds"
 version = "0.31.0"
-source = { git = "https://github.com/mthds-ai/mthds-python.git?rev=c9b983b37201da1506844d26ca71d229c18f10e7#c9b983b37201da1506844d26ca71d229c18f10e7" }
+source = { git = "https://github.com/mthds-ai/mthds-python.git?rev=fa156380b34161060104760e21fb55bcb4bd15ff#fa156380b34161060104760e21fb55bcb4bd15ff" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
@@ -3650,7 +3650,7 @@ requires-dist = [
     { name = "mkdocs-meta-manager", marker = "extra == 'docs'", specifier = ">=1.1.0" },
     { name = "mkdocs-redirects", marker = "extra == 'docs'", specifier = "==1.2.2" },
     { name = "moto", extras = ["dynamodb", "s3"], marker = "extra == 'dev'", specifier = ">=5.0.0" },
-    { name = "mthds", git = "https://github.com/mthds-ai/mthds-python.git?rev=c9b983b37201da1506844d26ca71d229c18f10e7" },
+    { name = "mthds", git = "https://github.com/mthds-ai/mthds-python.git?rev=fa156380b34161060104760e21fb55bcb4bd15ff" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==1.19.1" },
     { name = "networkx", specifier = ">=3.4.2" },
     { name = "openai", specifier = ">=2.0.0" },
