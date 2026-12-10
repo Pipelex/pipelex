@@ -67,6 +67,7 @@ from pipelex.pipeline.exceptions import (
     PipelineInputUrlMissingError,
 )
 from pipelex.runtime_hub import get_storage_provider
+from pipelex.system.entry_file_reads import EntryFileRead, entry_file_url_digest
 from pipelex.system.storage_scope import INPUT_ASSETS_LEAF
 from pipelex.tools.misc.audio_file_types import canonical_audio_mime_type
 from pipelex.tools.misc.exceptions import DeclaredMediaTypeError
@@ -81,6 +82,7 @@ from pipelex.tools.misc.filetype_utils import (
     guess_file_type_from_bytes,
     identify_audio_mime_type,
     identify_mime_type,
+    is_unknown_media_type,
     mime_type_to_extension,
     reported_media_type,
 )
@@ -153,6 +155,9 @@ class _PreparationContext(NamedTuple):
     each one whose step runs with it (`_receiver_reaches_file`)."""
     entry_contents: Mapping[str, Any]
     """The value of each input as the caller gave it, by input name, which says which batched lists hold an item."""
+    deciding_media_types: dict[FileInputPath, str | None]
+    """The type the read of each file whose bytes were read here decided, by its path, which the run's later judgments of
+    the file reuse (`pipelex.system.entry_file_reads`). Written as each file is read."""
 
 
 # The field of a file input that holds its reference, named by an `input.invalid` refusal of a blank or malformed one.
@@ -260,7 +265,8 @@ async def prepare_file_inputs(
             fails before the run rather than at that step.
 
     Returns:
-        The same WorkingMemory instance, its file inputs stamped with their `mime_type`.
+        The same WorkingMemory instance, its file inputs stamped with their `mime_type`. `prepare_run_file_inputs` returns
+        it beside the record of what this preparation read of each file.
 
     Raises:
         PipelineInputUrlMissingError: An input's url is blank, a text input's included.
@@ -276,6 +282,44 @@ async def prepare_file_inputs(
         PipelineInputFileFormatError: A file read here is in none of its site's file formats, or of a type still unknown
             once read.
     """
+    prepared = await prepare_run_file_inputs(
+        working_memory=working_memory,
+        storage_scope=storage_scope,
+        read_scope=read_scope,
+        is_relocation_enabled=is_relocation_enabled,
+        is_dry_run=is_dry_run,
+        file_format_sites=file_format_sites,
+        file_format_receivers=file_format_receivers,
+    )
+    return prepared.working_memory
+
+
+class PreparedFileInputs(NamedTuple):
+    """The run's inputs once prepared, and what the preparation read of each file the caller gave."""
+
+    working_memory: WorkingMemory
+    entry_file_reads: list[EntryFileRead]
+    """One record per distinct file URL as the run carries it from now on, with the type its read decided, for the run's
+    metadata (`RunMetadata.entry_file_reads`)."""
+
+
+async def prepare_run_file_inputs(
+    *,
+    working_memory: WorkingMemory,
+    storage_scope: str,
+    read_scope: str | None,
+    is_relocation_enabled: bool,
+    is_dry_run: bool = False,
+    file_format_sites: Mapping[str, FileFormatSites] | None = None,
+    file_format_receivers: Mapping[str, Sequence[FileFormatReceiver]] | None = None,
+) -> PreparedFileInputs:
+    """Prepare the run's inputs as `prepare_file_inputs` does, and record what was read of each file the caller gave.
+
+    Each file is recorded by its URL as the run carries it once prepared, a relocated file by its storage URI, with the
+    type the read of its bytes decided, or as unread: an http(s) address, or a local file that could not be read. A later
+    judgment of the same URL reuses that type, so the run judges a file the same way whether or not it was relocated, and
+    a file a step refuses that is not recorded was produced by a step.
+    """
     context = _PreparationContext(
         storage=get_storage_provider(),
         storage_scope=storage_scope,
@@ -286,6 +330,7 @@ async def prepare_file_inputs(
         file_format_sites=file_format_sites or {},
         file_format_receivers=file_format_receivers or {},
         entry_contents={input_name: stuff.content for input_name, stuff in working_memory.root.items()},
+        deciding_media_types={},
     )
     named_stuffs = list(working_memory.root.items())
     results = await _gather_cancelling(
@@ -294,7 +339,17 @@ async def prepare_file_inputs(
     for (_input_name, stuff), (prepared_content, changed) in zip(named_stuffs, results, strict=True):
         if changed:
             stuff.content = prepared_content
-    return working_memory
+    entry_file_reads: dict[str, EntryFileRead] = {}
+    for path, file_content in _iter_file_contents(working_memory=working_memory):
+        url_digest = entry_file_url_digest(url=file_content.url)
+        if url_digest in entry_file_reads:
+            # The same file given twice: the first read decides, as it would for a step receiving either.
+            continue
+        is_read = path in context.deciding_media_types
+        entry_file_reads[url_digest] = EntryFileRead(
+            url_digest=url_digest, is_read=is_read, media_type=context.deciding_media_types.get(path) if is_read else None
+        )
+    return PreparedFileInputs(working_memory=working_memory, entry_file_reads=list(entry_file_reads.values()))
 
 
 def collect_file_inputs(working_memory: WorkingMemory) -> list[IdentifiedFileInput]:
@@ -824,8 +879,10 @@ async def _prepare_data_url(
     mime_type = _identify_file_input(
         content=content,
         head=raw_bytes[:FILE_HEAD_NB_BYTES],
-        # The header's bare type, else the content's field, both already reduced (`_prepare_url_content`).
-        declared_mime_type=data_url_media_type or content.mime_type,
+        # The header's bare type, else the content's field, both already reduced (`_prepare_url_content`). A header that
+        # says only "bytes", `application/octet-stream`, declares nothing, so the caller's declaration stands: a CSV
+        # given as `data:application/octet-stream` with `text/csv` declared stays a CSV.
+        declared_mime_type=content.mime_type if is_unknown_media_type(media_type=data_url_media_type) else data_url_media_type,
         file_name=content.filename,
         path=path,
     )
@@ -961,13 +1018,12 @@ def _ensure_read_file_in_site_formats(
     input included, and `contract.mime_type` for a file a structured input holds in its `contract` field, whichever slot
     refuses it. A site with no effective file formats checks nothing.
 
+    The deciding type is recorded whether a site judges the file or not, so that a step judging it later reuses it.
+
     Raises:
         PipelineInputFileFormatError: The file's deciding media type is in none of a site's formats, or is unknown.
     """
     input_name = str(path[0])
-    checked_sites = _sites_judging_file(path=path, context=context)
-    if not checked_sites:
-        return
     media_type = deciding_media_type(
         content=content,
         head=head,
@@ -976,6 +1032,10 @@ def _ensure_read_file_in_site_formats(
         recorded_media_type=recorded_media_type,
         file_name=file_name,
     )
+    context.deciding_media_types[path] = media_type
+    checked_sites = _sites_judging_file(path=path, context=context)
+    if not checked_sites:
+        return
     mime_type_path = _mime_type_path(path=path)
     for site, pipe_code in checked_sites:
         formats = site.formats or []

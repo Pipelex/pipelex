@@ -64,7 +64,7 @@ from pipelex.pipeline.blueprint_selection import select_primary_blueprint
 from pipelex.pipeline.doc_gen_template_bindings import check_doc_gen_template_bindings
 from pipelex.pipeline.doc_gen_template_inputs import check_doc_gen_template_inputs
 from pipelex.pipeline.file_input_consumers import FileInputConsumer, check_file_inputs_against_consumers, walk_file_inputs
-from pipelex.pipeline.input_normalizer import collect_file_inputs, holds_file_inputs, prepare_file_inputs
+from pipelex.pipeline.input_normalizer import collect_file_inputs, holds_file_inputs, prepare_run_file_inputs
 from pipelex.pipeline.validate_bundle_translation import (
     reporting_host_library_faults,
     translate_to_validate_bundle_error,
@@ -82,6 +82,7 @@ from pipelex.tools.misc.file_utils import reject_bare_str_or_path
 if TYPE_CHECKING:
     from pipelex.core.method_trees.tree_bundle import TreeBundle
     from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipelexBundleBlueprint
+    from pipelex.system.entry_file_reads import EntryFileRead
     from pipelex.system.trace_context import TraceContext
 
 
@@ -579,9 +580,12 @@ async def prepare_pipe_job(
     # Establish the format of every image and document input, which runs whether or not relocation is
     # configured, and relocate them to storage with a public_url when it is. Mock inputs are skipped:
     # they are placeholders, not files.
+    # What the setup read of each file the caller gave, which the run's metadata carries to every later judgment of the
+    # same file, in whichever process (`pipelex.system.entry_file_reads`); `None` when the setup prepares no file.
+    entry_file_reads: list[EntryFileRead] | None = None
     if working_memory and not execution_config.is_mock_inputs:
-        working_memory = await prepare_file_inputs(
-            working_memory,
+        prepared_file_inputs = await prepare_run_file_inputs(
+            working_memory=working_memory,
             storage_scope=storage_scope,
             read_scope=read_scope,
             is_relocation_enabled=execution_config.is_normalize_data_urls_to_storage,
@@ -592,6 +596,8 @@ async def prepare_pipe_job(
             # And against the slot of each step certain to run that receives it and states formats of its own.
             file_format_receivers=receivers_by_slot,
         )
+        working_memory = prepared_file_inputs.working_memory
+        entry_file_reads = prepared_file_inputs.entry_file_reads
         file_inputs = collect_file_inputs(working_memory)
         # Refuse the run now, rather than at the step that would fail mid-run, when a file input is
         # certain to reach a pipe whose model cannot read its format.
@@ -645,6 +651,7 @@ async def prepare_pipe_job(
             # The host's template bindings, and this setup's verdict on each bound file for each step naming its role.
             template_bindings=template_bindings,
             template_binding_checks=template_binding_checks,
+            entry_file_reads=entry_file_reads,
             method_tree_digest=tree_bundle_ref.tree_digest if tree_bundle_ref is not None else None,
             crate_fingerprint=library_crate.fingerprint if library_crate is not None else None,
         ),

@@ -121,7 +121,7 @@ class TestFileInputWalkAtSetup:
         self, mocker: MockerFixture, shared_levels_pipe: PipeAbstract
     ) -> None:
         mocker.patch.object(get_config().interpreter.method_limits, "max_file_input_walk_visits", 3)
-        prepare_spy = mocker.spy(execution_seams_module, "prepare_file_inputs")
+        prepare_spy = mocker.spy(execution_seams_module, "prepare_run_file_inputs")
 
         with pytest.raises(FileInputWalkBudgetError):
             await _prepare(pipe=shared_levels_pipe, mock_inputs=False, inputs=PipelineInputs({"transcript": _TRANSCRIPT_URL}))

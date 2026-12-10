@@ -327,6 +327,7 @@ PipeOperatorModelAvailabilityError | inherits cause, else model.unavailable
 PipeOperatorModelChoiceError | inherits cause, else model.unknown
 PipeOutputFileFormatError | pipe.output_invalid
 PipeParallelFactoryError | method.schema_violation
+PipeReceivedFileFormatError | pipe.output_invalid
 PipeRouterError | inherits cause, else runtime.unexpected
 PipeRunBudgetError | pipelex.deployment.pipe_run_budget_exceeded
 PipeRunError | inherits cause, else runtime.unexpected; or chosen: model.output_schema_mismatch, pipe.condition_unmatched, pipe.condition_refused, pipe.input_unresolved, method.function_invalid, method.template_invalid, method.pipe_unresolved, method.schema_violation, method.wiring_invalid, method.name_conflict, method.optional_unhandled, method.output_multiplicity_mismatch

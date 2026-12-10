@@ -42,6 +42,7 @@ from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_
 from pipelex.pipe_signature.exceptions import PipeSignatureNotExecutableError
 from pipelex.pipeline.pipeline_factory import PipelineFactory
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
+from pipelex.system.entry_file_reads import EntryFileReads
 from pipelex.system.job_metadata import JobMetadata, OtelContext, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.registries.class_registry_access import get_class_registry
@@ -1347,7 +1348,12 @@ class PipeAbstract(ABC, BaseModel):
             ):
                 # A file one of this pipe's slots receives by an http(s) address is judged against the slot's file formats
                 # when the runtime fetches it below, here or in any pipe this one runs (`received_file_formats`).
-                fetched_input_check = make_fetched_input_check(pipe_code=self.code, input_specs=self.inputs, working_memory=working_memory)
+                fetched_input_check = make_fetched_input_check(
+                    pipe_code=self.code,
+                    input_specs=self.inputs,
+                    working_memory=working_memory,
+                    entry_file_reads=EntryFileReads(reads=job_metadata.run_metadata.entry_file_reads),
+                )
                 try:
                     with checking_fetched_files(check=fetched_input_check):
                         pipe_output = await self._live_run_pipe(

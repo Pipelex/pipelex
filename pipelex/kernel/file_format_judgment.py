@@ -24,6 +24,7 @@ from pipelex.core.concepts.file_format_sites import deciding_media_type
 from pipelex.core.stuffs.file_content import FileContent, file_name_of
 from pipelex.language.file_formats import media_type_is_in_formats
 from pipelex.runtime_hub import get_content_generator
+from pipelex.system.entry_file_reads import EntryFileReads
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.tools.misc.filetype_utils import reported_media_type
 from pipelex.tools.uri.data_url_exceptions import DataUrlError
@@ -51,6 +52,8 @@ class FileVerdict(NamedTuple):
     judged_file: JudgedFile
     found: str
     """What the judgment found, for a message: `mime_type: image/png (takes pdf)`."""
+    is_callers: bool
+    """Whether the file is one the caller gave, as the run's setup recorded it, rather than one a step produced."""
 
 
 class _ReadHead(NamedTuple):
@@ -74,33 +77,47 @@ async def find_files_outside_their_formats(
     with job_metadata.log_context():
         if not judged_files:
             return []
-        reads = await _read_heads(judged_files=judged_files, job_metadata=job_metadata, cogt_run_params=cogt_run_params)
+        entry_file_reads = EntryFileReads(reads=job_metadata.run_metadata.entry_file_reads)
+        # A file the caller gave and the run's setup read is judged on the type that read decided, without reading it
+        # again: the setup may have relocated it, and its bytes alone could decide another type than the read did, a data
+        # URL's header outranking them, so a second judgment could reverse the first.
+        setup_reads = [entry_file_reads.read_of(url=judged_file.content.url) for judged_file in judged_files]
+        files_to_read = [
+            judged_file for judged_file, setup_read in zip(judged_files, setup_reads, strict=True) if setup_read is None or not setup_read.is_read
+        ]
+        new_reads = iter(await _read_heads(judged_files=files_to_read, job_metadata=job_metadata, cogt_run_params=cogt_run_params))
         verdicts: list[FileVerdict] = []
         failing_paths: set[str] = set()
-        for judged_file, read in zip(judged_files, reads, strict=True):
-            if read is None:
-                # An address: the step that fetches it judges it.
-                continue
+        for judged_file, setup_read in zip(judged_files, setup_reads, strict=True):
             takes = ", ".join(judged_file.formats)
             found: str
-            if read.read_failure is not None:
-                found = f"{judged_file.mime_type_path}: unread, {read.read_failure} (takes {takes})"
-            else:
-                media_type = deciding_media_type(
-                    content=judged_file.content,
-                    head=read.head,
-                    read_media_type=read.read_media_type,
-                    declared_mime_type=judged_file.content.mime_type,
-                    recorded_media_type=read.recorded_media_type,
-                    file_name=file_name_of(content=judged_file.content),
-                )
-                if media_type_is_in_formats(media_type=media_type, formats=judged_file.formats):
+            if setup_read is not None and setup_read.is_read:
+                if media_type_is_in_formats(media_type=setup_read.media_type, formats=judged_file.formats):
                     continue
-                found = f"{judged_file.mime_type_path}: {media_type or 'unknown type'} (takes {takes})"
+                found = f"{judged_file.mime_type_path}: {setup_read.media_type or 'unknown type'} (takes {takes})"
+            else:
+                read = next(new_reads)
+                if read is None:
+                    # An address: the step that fetches it judges it.
+                    continue
+                if read.read_failure is not None:
+                    found = f"{judged_file.mime_type_path}: unread, {read.read_failure} (takes {takes})"
+                else:
+                    media_type = deciding_media_type(
+                        content=judged_file.content,
+                        head=read.head,
+                        read_media_type=read.read_media_type,
+                        declared_mime_type=judged_file.content.mime_type,
+                        recorded_media_type=read.recorded_media_type,
+                        file_name=file_name_of(content=judged_file.content),
+                    )
+                    if media_type_is_in_formats(media_type=media_type, formats=judged_file.formats):
+                        continue
+                    found = f"{judged_file.mime_type_path}: {media_type or 'unknown type'} (takes {takes})"
             if judged_file.mime_type_path in failing_paths:
                 continue
             failing_paths.add(judged_file.mime_type_path)
-            verdicts.append(FileVerdict(judged_file=judged_file, found=found))
+            verdicts.append(FileVerdict(judged_file=judged_file, found=found, is_callers=entry_file_reads.is_callers(url=judged_file.content.url)))
         return verdicts
 
 

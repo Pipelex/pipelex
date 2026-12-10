@@ -726,6 +726,29 @@ class PipelineInputFileFormatError(PipelineInputFormatError):
     )
 
 
+class PipeReceivedFileFormatError(PipelexError):
+    """A step's input slot receives a file an earlier step of the method produced, in none of the formats the slot takes.
+
+    `pipe.output_invalid`: the file is not the caller's, so changing the run's inputs cannot fix it; the method's steps
+    disagree on the file's format, the one producing it writing a format the one receiving it does not take. `pipe` is the
+    receiving step, which found the disagreement, `output_concept` the concept the file was produced as, and `fields` the
+    dotted path to the file's `mime_type` within the slot's value. A file the caller gave is refused as `input.invalid`
+    instead (`PipelineInputFileFormatError`).
+    """
+
+    error_code = CoreCode.PIPE_OUTPUT_INVALID
+
+    def __init__(self, message: str, *, pipe_code: str, output_concept: str, fields: list[str]):
+        self.pipe_code = pipe_code
+        self.output_concept = output_concept
+        self.fields = fields
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"pipe": self.pipe_code, "output_concept": self.output_concept, "fields": self.fields}
+
+
 class PipelineInputNotAnAudioError(PipelineInputFormatError):
     """An Audio input holds a file whose bytes identify it as something other than a recording.
 

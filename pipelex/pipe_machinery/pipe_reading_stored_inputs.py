@@ -66,4 +66,4 @@ class PipeReadingStoredInputs(PipeAbstract):
             return
         refused = verdicts[0]
         received_file = received[judged_files.index(refused.judged_file)]
-        raise refused_received_file(pipe_code=self.code, received_file=received_file, found=refused.found)
+        raise refused_received_file(pipe_code=self.code, received_file=received_file, found=refused.found, is_callers=refused.is_callers)
