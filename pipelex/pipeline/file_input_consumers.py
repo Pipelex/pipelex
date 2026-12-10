@@ -529,9 +529,11 @@ class _ConsumerWalk:
     def __init__(self, *, entry_pipe: PipeAbstract, max_visits: int) -> None:
         self.consumers: list[FileInputConsumer] = []
         self.receivers: list[FileFormatReceiver] = []
-        # A slot reached along several paths with the same path from the entry is one receiver, kept where it was found
-        # first; the slot's spec is compared by identity, since distinct pipes can share a code, a host's and a dependency's.
-        self.receiver_keys: set[tuple[tuple[str, ...], int]] = set()
+        # A slot reached along several paths with the same path from the entry and inside the same batches is one receiver,
+        # kept where it was found first; the slot's spec is compared by identity, since distinct pipes can share a code, a
+        # host's and a dependency's. The batches are part of the key: a step reached in a batch runs only when its lists
+        # hold an item, so it must not hide the same step reached outside it, which runs whatever they hold.
+        self.receiver_keys: set[tuple[tuple[str, ...], int, tuple[tuple[str, ...], ...]]] = set()
         self.visit_memo: PathScopedMemo[_VisitKey, None] = PathScopedMemo()
         self.writes_memo: PathScopedMemo[str, _Writes] = PathScopedMemo()
         self.entry_pipe = entry_pipe
@@ -745,16 +747,15 @@ def _record_file_format_receivers(*, pipe: PipeAbstract, frame: _Frame, walk: _C
         consumed_path = frame.get(slot_name)
         if consumed_path is None:
             continue
-        receiver_key = (consumed_path, id(stuff_spec))
+        batched_lists = _batched_lists(frame=frame)
+        receiver_key = (consumed_path, id(stuff_spec), batched_lists)
         if receiver_key in walk.receiver_keys:
             continue
         sites = FileFormatSites.make_from_stuff_spec(stuff_spec=stuff_spec)
         if sites.is_empty:
             continue
         walk.receiver_keys.add(receiver_key)
-        walk.receivers.append(
-            FileFormatReceiver(consumed_path=consumed_path, sites=sites, pipe_code=pipe.code, batched_lists=_batched_lists(frame=frame))
-        )
+        walk.receivers.append(FileFormatReceiver(consumed_path=consumed_path, sites=sites, pipe_code=pipe.code, batched_lists=batched_lists))
 
 
 def _batch_frame(*, frame: _Frame, batch_params: BatchParams) -> _Frame:
