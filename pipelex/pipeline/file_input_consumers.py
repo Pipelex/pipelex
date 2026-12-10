@@ -59,7 +59,7 @@ from pipelex.cogt.models.exceptions import ModelReferenceParseError
 from pipelex.cogt.models.model_reference import ModelReference, ModelReferenceKind
 from pipelex.cogt.models.model_reference_specs import resolve_model_specs
 from pipelex.config import get_config
-from pipelex.core.concepts.file_format_sites import FILE_LIST_ITEM_SEGMENT, FileFormatReceiver, FileFormatSites
+from pipelex.core.concepts.file_format_sites import FILE_LIST_ITEM_SEGMENT, UNTRACKED_LIST, FileFormatReceiver, FileFormatSites
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_optional_pipe
 from pipelex.kernel.document_conversion_ops import ConversionReason, conversion_reason_for_step
@@ -93,6 +93,10 @@ from pipelex.tools.uri.resolved_uri import UriKind
 # is every item of `transcripts`. A field name never contains brackets, so it cannot collide. It is the segment a file-format
 # receiver's path takes too, which the two share.
 LIST_ITEM_SEGMENT: Final[str] = FILE_LIST_ITEM_SEGMENT
+
+# The frame key under which a batch's branch records the list it iterates over, which no variable name takes, a name never
+# holding brackets: `[batch]0` for the outermost batch.
+_BATCHED_LIST_KEY_PREFIX: Final[str] = "[batch]"
 
 # A model reference resolves through presets, aliases and waterfalls in a handful of hops; this
 # only stops a malformed deck that points a reference back at itself.
@@ -748,16 +752,31 @@ def _record_file_format_receivers(*, pipe: PipeAbstract, frame: _Frame, walk: _C
         if sites.is_empty:
             continue
         walk.receiver_keys.add(receiver_key)
-        walk.receivers.append(FileFormatReceiver(consumed_path=consumed_path, sites=sites, pipe_code=pipe.code))
+        walk.receivers.append(
+            FileFormatReceiver(consumed_path=consumed_path, sites=sites, pipe_code=pipe.code, batched_lists=_batched_lists(frame=frame))
+        )
 
 
 def _batch_frame(*, frame: _Frame, batch_params: BatchParams) -> _Frame:
-    """The frame a batch's branch sees: the item slot stands for an item of the list slot, when that is tracked."""
+    """The frame a batch's branch sees: the item slot stands for an item of the list slot, when that is tracked.
+
+    The frame also records the list the batch iterates over, under a key no variable name takes, so a step slot found in
+    the branch is judged at setup only when that list holds an item (`FileFormatReceiver.batched_lists`): over an empty
+    list no branch runs, and a value the branches share reaches none of them.
+    """
     batch_frame = dict(frame)
     batch_frame.pop(batch_params.input_item_stuff_name, None)
-    if list_path := _tracked_path(frame=frame, variable_path=batch_params.input_list_stuff_name):
+    list_path = _tracked_path(frame=frame, variable_path=batch_params.input_list_stuff_name)
+    if list_path:
         batch_frame[batch_params.input_item_stuff_name] = (*list_path, LIST_ITEM_SEGMENT)
+    nb_batches = sum(1 for variable_name in frame if variable_name.startswith(_BATCHED_LIST_KEY_PREFIX))
+    batch_frame[f"{_BATCHED_LIST_KEY_PREFIX}{nb_batches}"] = list_path or UNTRACKED_LIST
     return batch_frame
+
+
+def _batched_lists(*, frame: _Frame) -> tuple[tuple[str, ...], ...]:
+    """The lists the batches enclosing the frame iterate over, outermost first."""
+    return tuple(list_path for variable_name, list_path in sorted(frame.items()) if variable_name.startswith(_BATCHED_LIST_KEY_PREFIX))
 
 
 def _tracked_path(*, frame: _Frame, variable_path: str) -> tuple[str, ...] | None:

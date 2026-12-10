@@ -8,6 +8,8 @@ from mthds.protocol.problem.registry import CoreCode
 from pipelex.config import fetch_max_bytes, is_fetch_ssrf_guard_enabled
 from pipelex.tools.misc.bounded_body_decoder import ACCEPTED_CONTENT_CODINGS, BoundedBodyDecoder, content_coding_of
 from pipelex.tools.misc.exceptions import RemoteFileFetchError
+from pipelex.tools.misc.fetched_file_checks import run_fetched_file_checks
+from pipelex.tools.misc.filetype_utils import FILE_HEAD_NB_BYTES
 from pipelex.tools.misc.http_utils import get_user_agent
 from pipelex.tools.network.ssrf_guard import SsrfGuardedTransport
 
@@ -178,10 +180,13 @@ async def fetch_file_and_content_type_from_url_httpx(
         msg = f"Could not fetch a remote file: {reason}"
         raise RemoteFileFetchError(msg, reason=reason) from exc
 
-    if declared_content_type is None:
-        return raw_bytes, None
-    media_type = declared_content_type.split(";")[0].strip().lower()
-    return raw_bytes, media_type or None
+    media_type: str | None = None
+    if declared_content_type is not None:
+        media_type = declared_content_type.split(";")[0].strip().lower() or None
+    # The pipes running judge the response against the file formats of the slots the URL fills, before anything parses
+    # it (`pipelex.tools.misc.fetched_file_checks`).
+    run_fetched_file_checks(url=url, head=raw_bytes[:FILE_HEAD_NB_BYTES], media_type=media_type)
+    return raw_bytes, media_type
 
 
 async def fetch_file_from_url_httpx(

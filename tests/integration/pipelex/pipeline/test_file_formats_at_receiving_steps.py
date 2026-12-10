@@ -6,11 +6,16 @@ import base64
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
+from mthds.protocol.problem.registry import CoreCode
+from pytest_mock import MockerFixture
 
-from pipelex.pipeline.exceptions import PipelineInputFileFormatError
+from pipelex.errors.problem import ProblemView
+from pipelex.pipeline.exceptions import PipelineExecutionError, PipelineInputFileFormatError
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.system.pipe_run_mode import PipeRunMode
+from tests.unit.pipelex.tools.misc.served_response import served_response
 
 if TYPE_CHECKING:
     from mthds.protocol.pipeline_inputs import PipelineInputs
@@ -88,3 +93,127 @@ class TestFileFormatsAtReceivingSteps:
         assert raised.value.own_error_code == "input.invalid"
         assert raised.value.problem_params() == {"input": expected_input, "field": "mime_type"}
         assert expected_step in str(raised.value)
+
+
+_CONDITION_BUNDLE = """
+domain      = "receiving_steps_condition"
+description = "An entry taking any document, routing it to a lane whose step takes only PDFs"
+main_pipe   = "route"
+
+[pipe.route]
+type            = "PipeCondition"
+description     = "Choose the lane the request names"
+inputs          = { contract = "Document", lane = "Text" }
+output          = "Text"
+expression      = "lane.text"
+outcomes        = { strict = "read_pdf", loose = "read_any" }
+default_outcome = "read_any"
+
+[pipe.read_pdf]
+type        = "PipeCompose"
+description = "Read a PDF contract"
+inputs      = { contract = { concept = "Document", file_formats = ["pdf"] } }
+output      = "Text"
+template    = "{{ contract.url }}"
+
+[pipe.read_any]
+type        = "PipeCompose"
+description = "Read any contract"
+inputs      = { contract = "Document" }
+output      = "Text"
+template    = "{{ contract.url }}"
+"""
+
+_EMPTY_BATCH_BUNDLE = """
+domain      = "receiving_steps_batch"
+description = "Fill a PDF form once for each name, the form shared by every branch"
+main_pipe   = "main"
+
+[pipe.main]
+type        = "PipeSequence"
+description = "Fill the form for each name"
+inputs      = { form = "Document", names = "Text[]" }
+output      = "Text[]"
+steps       = [{ pipe = "fill_form", batch_over = "names", batch_as = "name", result = "filled" }]
+
+[pipe.fill_form]
+type        = "PipeCompose"
+description = "Fill the form for one name"
+inputs      = { form = { concept = "Document", file_formats = ["pdf"] }, name = "Text" }
+output      = "Text"
+template    = "{{ name.text }}: {{ form.url }}"
+"""
+
+
+@pytest.mark.asyncio(loop_scope="class")
+class TestFileFormatsAtConditionalAndBatchedSteps:
+    async def test_a_condition_selecting_a_narrower_step_refuses_the_file_when_that_step_runs(self):
+        """The step is reached through a condition, so the setup does not judge it: it judges its own slot when it runs."""
+        runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE)
+        inputs: PipelineInputs = {"contract": _document(raw_bytes=PNG_BYTES), "lane": {"concept": "Text", "content": "strict"}}
+        with pytest.raises(PipelineExecutionError) as raised:
+            await runner.execute(mthds_contents=[_CONDITION_BUNDLE], inputs=inputs)
+        problem = raised.value.to_problem(view=ProblemView.CALLER)
+        assert problem.code == CoreCode.INPUT_INVALID
+        assert problem.params is not None
+        assert problem.params.model_dump(exclude_none=True) == {"input": "contract", "field": "mime_type"}
+        assert "read_pdf" in str(raised.value)
+
+    async def test_a_condition_selecting_a_step_that_takes_the_file_runs(self):
+        runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE)
+        inputs: PipelineInputs = {"contract": _document(raw_bytes=PNG_BYTES), "lane": {"concept": "Text", "content": "loose"}}
+        response = await runner.execute(mthds_contents=[_CONDITION_BUNDLE], inputs=inputs)
+        assert response.pipe_output.main_stuff.concept.code == "Text"
+
+    async def test_a_shared_file_no_branch_receives_is_not_judged_against_the_branch(self):
+        """Over an empty list no branch runs, so the form every branch would share reaches none of them."""
+        runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE)
+        inputs: PipelineInputs = {"form": _document(raw_bytes=PNG_BYTES), "names": {"concept": "Text", "content": []}}
+        await runner.execute(mthds_contents=[_EMPTY_BATCH_BUNDLE], inputs=inputs)
+
+    async def test_a_shared_file_a_branch_receives_is_judged_before_the_run(self):
+        runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE)
+        inputs: PipelineInputs = {"form": _document(raw_bytes=PNG_BYTES), "names": {"concept": "Text", "content": ["Ada"]}}
+        with pytest.raises(PipelineInputFileFormatError) as raised:
+            await runner.execute(mthds_contents=[_EMPTY_BATCH_BUNDLE], inputs=inputs)
+        assert raised.value.problem_params() == {"input": "form", "field": "mime_type"}
+
+
+_TABLE_BUNDLE = """
+domain      = "receiving_steps_table"
+description = "Read the scores from a CSV table given by its address"
+main_pipe   = "read_scores"
+
+[concept.Score]
+description = "One team's score"
+[concept.Score.structure]
+team = { type = "text", required = true, description = "The team" }
+
+[pipe.read_scores]
+type        = "PipeStructure"
+description = "Read the scores table"
+inputs      = { table = { concept = "Document", file_formats = ["csv"] } }
+output      = "Score[]"
+"""
+
+XLSX_BYTES = Path("tests/data/documents/Office-Budget.xlsx").read_bytes()
+
+
+@pytest.mark.asyncio(loop_scope="class")
+class TestFileFormatsAtTheFetchingStep:
+    async def test_a_csv_only_slot_refuses_a_workbook_its_address_serves(self, mocker: MockerFixture):
+        """The setup does not fetch the address; the table reader does, and the response is judged before it is parsed."""
+        transport = httpx.MockTransport(
+            lambda _request: served_response(
+                content=XLSX_BYTES, headers={"Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+            )
+        )
+        mocker.patch("pipelex.tools.misc.file_fetch_utils.SsrfGuardedTransport", return_value=transport)
+        runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE)
+        inputs: PipelineInputs = {"table": {"concept": "Document", "content": {"url": "https://example.com/scores.csv", "mime_type": "text/csv"}}}
+        with pytest.raises(PipelineExecutionError) as raised:
+            await runner.execute(mthds_contents=[_TABLE_BUNDLE], inputs=inputs)
+        problem = raised.value.to_problem(view=ProblemView.CALLER)
+        assert problem.code == CoreCode.INPUT_INVALID
+        assert problem.params is not None
+        assert problem.params.model_dump(exclude_none=True) == {"input": "table", "field": "mime_type"}

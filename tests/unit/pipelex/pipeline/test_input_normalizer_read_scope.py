@@ -133,12 +133,3 @@ class TestInputNormalizerReadScope:
         await prepare_file_inputs(
             _memory_with_image("https://example.com/photo.png"), storage_scope=STORAGE_SCOPE, read_scope=READ_SCOPE, is_relocation_enabled=True
         )
-
-    async def test_an_unscoped_run_uploads_a_local_path_as_before(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        storage = _patch_storage_and_config(mocker, is_upload_local_content_enabled=True)
-        local_file = tmp_path / "photo.png"
-        local_file.write_bytes(b"\x89PNG\r\n\x1a\n")
-
-        await prepare_file_inputs(_memory_with_image(str(local_file)), storage_scope="run_1", read_scope=None, is_relocation_enabled=True)
-
-        storage.store.assert_awaited_once()

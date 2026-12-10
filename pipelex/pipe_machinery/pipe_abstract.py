@@ -36,6 +36,7 @@ from pipelex.language.contract_facts import PATTERN_INPUT_SEARCH_BUDGET_SECONDS,
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.pipe_machinery.memory_writes import MemoryWrite
 from pipelex.pipe_machinery.pipe_blueprint import PipeCategory, PipeType, valid_pipe_type_tags
+from pipelex.pipe_machinery.received_file_formats import make_fetched_input_check
 from pipelex.pipe_run.pipe_run_budget import scoped_pipe_run_budget, spend_pipe_run
 from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_to_apply
 from pipelex.pipe_signature.exceptions import PipeSignatureNotExecutableError
@@ -60,6 +61,7 @@ from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManager
 from pipelex.tools.log.console_layouts import LogLayout
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
 from pipelex.tools.log.summary_event import SummaryEvent
+from pipelex.tools.misc.fetched_file_checks import checking_fetched_files
 from pipelex.tools.misc.package_utils import get_package_version
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path, is_snake_case
 from pipelex.validation_error_types import PipeValidationErrorType
@@ -711,6 +713,12 @@ class PipeAbstract(ABC, BaseModel):
         if not pipe_run_params.run_mode.is_dry and len(pipe_run_params.pipe_stack) <= 1:
             await self.ensure_inputs_honour_their_contracts(working_memory=working_memory, pipe_run_params=pipe_run_params, job_metadata=job_metadata)
 
+        # A nested pipe's slots may take fewer formats than what the run's setup judged its files against, such as a step
+        # reached through a condition: its files are judged against them before it runs. The entry pipe's were judged
+        # at setup, and a dry run's values are mocks.
+        if not pipe_run_params.run_mode.is_dry and len(pipe_run_params.pipe_stack) > 1:
+            await self._ensure_received_files_in_formats(working_memory=working_memory, pipe_run_params=pipe_run_params, job_metadata=job_metadata)
+
         # Specific pipe validation function
         await self._validate_before_run(
             job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
@@ -783,6 +791,21 @@ class PipeAbstract(ABC, BaseModel):
             check=check, texts=[], run_budget=PatternSearchBudget(seconds=PATTERN_INPUT_SEARCH_BUDGET_SECONDS, holder="one run's inputs")
         )
         return verdict.contract_break
+
+    async def _ensure_received_files_in_formats(
+        self,
+        *,
+        working_memory: WorkingMemory,  # ruff: ignore[unused-method-argument] (the override reads the files from it)
+        pipe_run_params: PipeRunParams,  # ruff: ignore[unused-method-argument] (the override reads the run's mode from it)
+        job_metadata: JobMetadata,  # ruff: ignore[unused-method-argument] (the override reads the run's scope from it)
+    ) -> None:
+        """Refuse a file a slot of this pipe receives in none of the slot's file formats, as `input.invalid`.
+
+        Implemented by `pipelex.pipe_machinery.pipe_reading_stored_inputs.PipeReadingStoredInputs`, which reaches the
+        content generator's `read_file_heads` leaf, out of reach from here for the cycle `_check_input_contracts_through_leaf`
+        names. A pipe class deriving from `PipeAbstract` directly reads no file, and checks nothing.
+        """
+        return
 
     @abstractmethod
     async def _validate_before_run(
@@ -1322,14 +1345,18 @@ class PipeAbstract(ABC, BaseModel):
                 pipelex_span_active(span=span, make_current=TelemetryManagerAbstract.is_join_host_trace_enabled()),
                 run_end.ends_here(),
             ):
+                # A file one of this pipe's slots receives by an http(s) address is judged against the slot's file formats
+                # when the runtime fetches it below, here or in any pipe this one runs (`received_file_formats`).
+                fetched_input_check = make_fetched_input_check(pipe_code=self.code, input_specs=self.inputs, working_memory=working_memory)
                 try:
-                    pipe_output = await self._live_run_pipe(
-                        job_metadata=child_metadata,
-                        working_memory=working_memory,
-                        pipe_run_params=pipe_run_params,
-                        output_name=output_name,
-                        library_crate=library_crate,
-                    )
+                    with checking_fetched_files(check=fetched_input_check):
+                        pipe_output = await self._live_run_pipe(
+                            job_metadata=child_metadata,
+                            working_memory=working_memory,
+                            pipe_run_params=pipe_run_params,
+                            output_name=output_name,
+                            library_crate=library_crate,
+                        )
                 except BaseException as exc:
                     # Broad catch is intentional: the OTel span must be closed with ERROR status
                     # on any failure, a cancellation included, which is not an Exception.
