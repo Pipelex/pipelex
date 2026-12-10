@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A step reading a concept that refines `Image` or `Audio` runs on a host runtime**: a `PipeLLM` given an image, or a `PipeTranscribe` or audio conversion given a recording, whose concept refines `Image` or `Audio` used to fail with `runtime.unexpected` before any model call, because its leaf could not decode the class the method's bundle generated for the concept. The image a prompt registers and the recording a transcription or a conversion reads now cross into the leaf as a plain `ImageContent` or `AudioContent`, whichever concept the value had in the run.
+
 ## [v0.134.0] - 2026-12-10
 
 ### Added

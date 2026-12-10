@@ -24,6 +24,7 @@ from pipelex.cogt.speech_gen.speech_gen_setting import SpeechGenSetting
 from pipelex.cogt.transcription.transcription_job import TranscriptionJobParams
 from pipelex.cogt.transcription.transcription_setting import TranscriptionSetting
 from pipelex.core.stuffs.audio_content import AudioContent
+from pipelex.core.stuffs.native_content import native_content_of
 from pipelex.core.stuffs.stored_value_content import generation_schema
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.tools.audio_conversion.audio_converter_protocol import AudioTarget
@@ -219,6 +220,12 @@ class AudioConversionAssignment(BaseModel):
     purpose: AudioConversionPurpose = Field(strict=False)
     input_name: str | None = None
 
+    @field_validator("audio", mode="after")
+    @classmethod
+    def _carry_the_recording_as_its_native_class(cls, audio: AudioContent) -> AudioContent:
+        """The recording as a plain `AudioContent`, so a worker that never loaded the method's bundle decodes it."""
+        return native_content_of(content=audio, native_class=AudioContent)
+
     def referenced_uris(self) -> list[UriReference]:
         """The URL the leaf reads for this assignment: the recording it converts or measures."""
         return [UriReference(uri=self.audio.url, position="the recording to convert", input_name=self.input_name)]
@@ -386,16 +393,20 @@ class TranscriptionAssignment(BaseModel):
     @field_validator("audio", mode="after")
     @classmethod
     def _carry_the_recording_by_its_own_url(cls, audio: AudioContent) -> AudioContent:
-        """The recording travels without its public URL, so a worker can only read it by the URL its leaf authorizes.
+        """The recording travels as a plain `AudioContent` without its public URL, read by the URL its leaf authorizes.
+
+        It is rebuilt as the native class first (`native_content_of`): a concept refining `Audio` generates a class the
+        run alone registers, which a worker that never loaded the method's bundle could not decode.
 
         A caller may choose an `Audio`'s public URL, which the input normalizer keeps on an http(s) input and on every input
         when relocation is off, so it may name another file than the recording. It is not authorized either: a local storage
         provider signs it as a ``file://`` URI, which a run with a read scope would refuse though it names the run's own
         recording. A worker reads the recording by its URL, as a prompt's image is read, and never needs the public link.
         """
-        if audio.public_url is None:
-            return audio
-        return audio.model_copy(update={"public_url": None})
+        native_audio = native_content_of(content=audio, native_class=AudioContent)
+        if native_audio.public_url is None:
+            return native_audio
+        return native_audio.model_copy(update={"public_url": None})
 
     @property
     def transcription_handle(self) -> str:
