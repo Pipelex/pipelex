@@ -23,9 +23,8 @@ from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.file_content import FileContent
-from pipelex.language.file_formats import is_unknown_media_type
 from pipelex.tools.misc.audio_file_types import sniff_audio_mime_type
-from pipelex.tools.misc.filetype_utils import ZIP_MIME_TYPE, identify_mime_type, is_bare_zip, mime_type_of_file_name
+from pipelex.tools.misc.filetype_utils import ZIP_MIME_TYPE, identify_mime_type, is_bare_zip, is_unknown_media_type, mime_type_of_file_name
 
 MIME_TYPE_SEGMENT = "mime_type"
 """The member of a file value its media type rides, the last segment of a failing file's path."""
@@ -143,7 +142,8 @@ def deciding_media_type(
     `Content-Type` are; else what the bytes identify, a recording read by the audio sniffer first, a bare zip narrowed by
     a declaration or the name as identification does; else the type the value declares, as written; else the type a
     stored object's provider recorded for it; else the type the file's name implies by its extension. `None`, unknown,
-    when none of them gives a usable type: `application/octet-stream` never is one. The declaration is read as written,
+    when none of them gives a usable type: a type that says only "bytes", `application/octet-stream` or S3's
+    `binary/octet-stream`, never is one (`is_unknown_media_type`). The declaration is read as written,
     never as the container an audio codec's name maps to: identification reads a declared `audio/opus` as `audio/ogg`, a
     format check reads it as no format.
 

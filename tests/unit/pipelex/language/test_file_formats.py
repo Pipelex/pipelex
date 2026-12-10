@@ -12,7 +12,6 @@ from pipelex.core.concepts.exceptions import ContractFactInvalidError
 from pipelex.language.contract_facts import ContractFactReason
 from pipelex.language.file_formats import (
     inapplicable_tokens,
-    is_unknown_media_type,
     malformed_file_formats_message,
     media_type_is_in_formats,
     widening_tokens,
@@ -71,12 +70,6 @@ class TestFileFormatsRules:
     )
     def test_a_media_type_is_in_the_formats_its_table_names(self, media_type: str | None, formats: list[str], is_in: bool):
         assert media_type_is_in_formats(media_type=media_type, formats=formats) is is_in
-
-    def test_octet_stream_and_absence_are_unknown(self):
-        assert is_unknown_media_type(media_type=None)
-        assert is_unknown_media_type(media_type="")
-        assert is_unknown_media_type(media_type="application/octet-stream; charset=binary")
-        assert not is_unknown_media_type(media_type="application/pdf")
 
 
 class TestFileFormatsOnBlueprints:

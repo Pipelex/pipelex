@@ -9,7 +9,7 @@ from pipelex.config import fetch_max_bytes, is_fetch_ssrf_guard_enabled
 from pipelex.tools.misc.bounded_body_decoder import ACCEPTED_CONTENT_CODINGS, BoundedBodyDecoder, content_coding_of
 from pipelex.tools.misc.exceptions import RemoteFileFetchError
 from pipelex.tools.misc.fetched_file_checks import run_fetched_file_checks
-from pipelex.tools.misc.filetype_utils import FILE_HEAD_NB_BYTES
+from pipelex.tools.misc.filetype_utils import FILE_HEAD_NB_BYTES, reported_media_type
 from pipelex.tools.misc.http_utils import get_user_agent
 from pipelex.tools.network.ssrf_guard import SsrfGuardedTransport
 
@@ -74,7 +74,8 @@ async def fetch_file_and_content_type_from_url_httpx(
     """Fetch the bytes at ``url`` along with the media type the server declared for them.
 
     The content type is the response's own ``Content-Type`` with its parameters stripped
-    and lowercased, or ``None`` when the server declared none. It is the only honest
+    and lowercased, or ``None`` when the server declared none or a header that is not one
+    media type (``reported_media_type``). It is the only honest
     answer about what a remote URL actually serves, so a caller that stores those bytes
     under a media type has to ask for it rather than guess from what it requested.
 
@@ -180,9 +181,9 @@ async def fetch_file_and_content_type_from_url_httpx(
         msg = f"Could not fetch a remote file: {reason}"
         raise RemoteFileFetchError(msg, reason=reason) from exc
 
-    media_type: str | None = None
-    if declared_content_type is not None:
-        media_type = declared_content_type.split(";")[0].strip().lower() or None
+    # The response's bare type, or none when its `Content-Type` is not one media type, such as the `image/png, image/png`
+    # of a repeated header or a bare `image/`: such a header says nothing usable, so the file is typed by its bytes.
+    media_type = reported_media_type(media_type=declared_content_type)
     # The pipes running judge the response against the file formats of the slots the URL fills, before anything parses
     # it (`pipelex.tools.misc.fetched_file_checks`).
     run_fetched_file_checks(url=url, head=raw_bytes[:FILE_HEAD_NB_BYTES], media_type=media_type)

@@ -17,6 +17,7 @@ from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.system.exceptions import MissingDependencyError
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.async_utils import is_event_loop_running_on_this_thread
+from pipelex.tools.misc.filetype_utils import is_unknown_media_type
 from pipelex.tools.storage.exceptions import (
     StorageFileNotFoundError,
     StorageS3Error,
@@ -41,9 +42,6 @@ def _code_for_s3_client_error(*, s3_error_code: str) -> ErrorCode:
         return PipelexErrorCode.CONFIG_CREDENTIAL_REFUSED
     return PipelexErrorCode.STORAGE_UNAVAILABLE
 
-
-S3_DEFAULT_CONTENT_TYPE = "binary/octet-stream"
-"""The type S3 answers for an object stored with no `ContentType`: no type was recorded."""
 
 # What S3 answers a conditional write whose condition fails: `412` when the key holds an object (`If-None-Match: *`),
 # `409 ConditionalRequestConflict` when another conditional write to the same key is in flight.
@@ -376,7 +374,7 @@ class S3StorageProvider(StorageProviderAbstract):
             async with response["Body"] as stream:
                 data: bytes = await stream.read()
             content_type: str | None = response.get("ContentType")
-            if content_type is not None and content_type.split(";", 1)[0].strip().lower() == S3_DEFAULT_CONTENT_TYPE:
+            if is_unknown_media_type(media_type=content_type):
                 content_type = None
             return StoredData(data=data[:nb_bytes], mime_type=content_type)
         except client.exceptions.NoSuchKey as exc:

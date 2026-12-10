@@ -26,7 +26,6 @@ from collections.abc import Iterable, Sequence
 from typing import Any, cast
 
 from mthds.protocol.file_formats import (
-    UNKNOWN_MEDIA_TYPE,
     FileClass,
     FileFormat,
     file_class_takes_format,
@@ -57,14 +56,6 @@ def file_class_of_site_kind(*, site_kind: HintSiteValueKind) -> FileClass | None
             | HintSiteValueKind.OTHER
         ):
             return None
-
-
-def is_unknown_media_type(*, media_type: str | None) -> bool:
-    """Whether a media type is no usable type: none, an empty one, or `application/octet-stream`, which says only "bytes"."""
-    if media_type is None:
-        return True
-    essence = media_type.split(";", 1)[0].strip().lower()
-    return not essence or essence == UNKNOWN_MEDIA_TYPE
 
 
 def media_type_is_in_formats(*, media_type: str | None, formats: Iterable[str]) -> bool:

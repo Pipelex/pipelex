@@ -229,8 +229,10 @@ def mime_type_to_extension(mime_type: str) -> str:
 # size identifies a stored file as well as loading all of it would.
 FILE_HEAD_NB_BYTES: Final[int] = 8192
 
-# A declaration that says nothing: a file with this type, or with none, has no known format.
-_GENERIC_MIME_TYPES: Final[frozenset[str]] = frozenset({"application/octet-stream"})
+# The types that say only "bytes": a file with one of them, or with none, has no known format. The standard's own is
+# `application/octet-stream`; S3 answers `binary/octet-stream` for an object stored with no type, which a presigned
+# address serves as its `Content-Type`, so it says no more.
+NO_TYPE_MEDIA_TYPES: Final[frozenset[str]] = frozenset({"application/octet-stream", "binary/octet-stream"})
 
 # A zip container the sniffer recognised without recognising what it contains, and the types that
 # name a more precise zip-based format. An Office Open XML or OpenDocument file is a zip, and
@@ -399,18 +401,30 @@ def reported_media_type(*, media_type: str | None) -> str | None:
         return None
 
 
+def is_unknown_media_type(*, media_type: str | None) -> bool:
+    """Whether a media type is no usable type: none, an empty one, or one that says only "bytes" (`NO_TYPE_MEDIA_TYPES`).
+
+    The one reading of "no type" for every judgment of a file's format: a fetched response's `Content-Type`, a data URL's
+    header, a value's declaration and a stored object's recorded type alike, letter case and parameters ignored.
+    """
+    if media_type is None:
+        return True
+    essence = base_mime_type(mime_type=media_type)
+    return not essence or essence in NO_TYPE_MEDIA_TYPES
+
+
 def format_key_from_mime_type(*, mime_type: str | None) -> str | None:
     """The format key a file of this MIME type has, which is what every format check compares.
 
     Every `image/*` type is the `image` family, the key models declare to say they read images. Any
     other identified type is its extension (`pdf`, `docx`, `pptx`, `xlsx`, `doc`, `html`, `md`…). No
-    type, the generic `application/octet-stream`, and a type the MIME database does not know have no
+    type, a type that says only "bytes" (`NO_TYPE_MEDIA_TYPES`), and a type the MIME database does not know have no
     key: the format is unknown, and a check leaves an unknown format to the provider.
     """
     if mime_type is None:
         return None
     base = base_mime_type(mime_type=mime_type)
-    if not base or base in _GENERIC_MIME_TYPES:
+    if not base or base in NO_TYPE_MEDIA_TYPES:
         return None
     if base.startswith("image/"):
         return IMAGE_FORMAT_KEY
