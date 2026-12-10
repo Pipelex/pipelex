@@ -1,0 +1,322 @@
+domain      = "bug_report_triage"
+description = "Triaging a user's bug report from their screenshot, their question and the stack trace: a crash gets a located fault and a proposed patch, a glitch gets a reproduction, a how-to gets an answer from the docs"
+main_pipe   = "triage_bug_report"
+
+# ─── What comes in ──────────────────────────────────────────────────────────
+
+[concept.AppScreenshot]
+description  = "A capture of the user's screen when the problem showed"
+refines      = "Image"
+file_formats = ["png", "jpeg"]
+hints        = { intent = "screenshot" }
+
+[concept.DocsPage]
+description = "The page of the product documentation about the feature involved"
+refines     = "Document"
+hints       = { intent = "webpage" }
+
+# ─── What the method works out ──────────────────────────────────────────────
+
+[concept.ScreenReading]
+description = "What the screenshot shows"
+
+[concept.ScreenReading.structure]
+screen        = { type = "text", description = "Which screen of the product it is", required = true, hints = { intent = "label" } }
+error_message = { type = "text", description = "The error message on screen, word for word, if there is one", hints = { part = "evidence" } }
+what_is_wrong = { type = "text", description = "What looks wrong, in one sentence", required = true, hints = { part = "summary" } }
+
+[concept.Triage]
+description = "What kind of report this is"
+
+[concept.Triage.structure]
+title = { type = "text", description = "The report in a few words, as a ticket title", required = true, hints = { part = "title", intent = "label" } }
+kind = { description = "What kind of report it is", required = true, hints = { part = "verdict" }, choices = [
+  { value = "crash", label = "Crash", tone = "negative", description = "The product failed with an error" },
+  { value = "glitch", label = "Glitch", tone = "caution", description = "The product works but shows something wrong" },
+  { value = "how_to", label = "How-to", tone = "neutral", description = "The product works; the user needs to know how" },
+] }
+summary = { type = "text", description = "The report in two sentences", required = true, hints = { part = "summary" } }
+
+[concept.FaultLocation]
+description = "Where in the code the crash most likely comes from"
+
+[concept.FaultLocation.structure]
+file_path    = { type = "text", description = "The source file", required = true, hints = { intent = "identifier" } }
+suspect_code = { type = "text", description = "The lines that most likely fail", required = true, hints = { intent = "code", part = "evidence" } }
+explanation  = { type = "text", description = "Why these lines fail on this input", required = true, hints = { part = "summary" } }
+
+[concept.ImpactAssessment]
+description = "How badly the crash hurts users"
+
+[concept.ImpactAssessment.structure]
+severity       = { type = "integer", description = "How severe the crash is, from 1 to 5", minimum = 1, maximum = 5, required = true, hints = { intent = "rating", part = "verdict" } }
+users_affected = { type = "integer", description = "An estimate of how many users hit it each day", hints = { intent = "quantity", part = "metric" } }
+workaround     = { type = "text", description = "What a user can do meanwhile", hints = { part = "detail" } }
+
+[concept.FixProposal]
+description = "The patch proposed for the crash"
+
+[concept.FixProposal.structure]
+title      = { type = "text", description = "The fix in a few words, as a commit title", required = true, hints = { part = "title", intent = "label" } }
+patch      = { type = "text", description = "The proposed change, as a unified diff", required = true, hints = { intent = "code", part = "body" } }
+confidence = { type = "integer", description = "How sure the fix is right, from 1 to 5", minimum = 1, maximum = 5, required = true, hints = { intent = "rating", part = "metric" } }
+
+[concept.Reproduction]
+description = "How to make the glitch show again"
+
+[concept.Reproduction.structure]
+steps    = { type = "list", item_type = "text", description = "The steps, in order", required = true, hints = { part = "body" } }
+expected = { type = "text", description = "What should happen", required = true, hints = { part = "detail" } }
+actual   = { type = "text", description = "What happens instead", required = true, hints = { part = "evidence" } }
+
+[concept.TicketReply]
+description = "The reply posted on the ticket"
+
+[concept.TicketReply.structure]
+headline      = { type = "text", description = "The reply in a few words", required = true, hints = { part = "title", intent = "label" } }
+reply         = { type = "text", description = "The reply to the user", required = true, hints = { part = "body", intent = "prose" } }
+internal_note = { type = "text", description = "What the engineering team needs to know", hints = { part = "detail" } }
+
+# ─── The method ─────────────────────────────────────────────────────────────
+
+[pipe.triage_bug_report]
+type = "PipeSequence"
+description = "Reads the screenshot and the docs, sorts the report, and handles it the way its kind needs"
+activity = "Triaging the bug report"
+action = "Triage the bug report"
+output = "TicketReply"
+steps = [
+  { pipe = "read_screenshot", result = "screen" },
+  { pipe = "read_docs_page", result = "docs_pages" },
+  { pipe = "classify_report", result = "triage" },
+  { pipe = "handle_report", result = "ticket_reply" },
+]
+
+[pipe.triage_bug_report.inputs]
+screenshot     = { concept = "AppScreenshot", hints = { role = "subject" } }
+report         = { concept = "Text", hints = { role = "subject", intent = "question" } }
+stack_trace    = { concept = "Text", hints = { role = "context", intent = "code" } }
+ticket_id      = { concept = "Text", hints = { role = "context", intent = "identifier" } }
+docs_page      = { concept = "DocsPage", hints = { role = "reference" } }
+reply_language = { concept = "Text", hints = { role = "setting", intent = "label" } }
+
+[pipe.read_screenshot]
+type = "PipeLLM"
+description = "Reads the screen, the error message and what looks wrong off the screenshot"
+activity = "Reading the screenshot"
+action = "Read the screenshot"
+inputs = { screenshot = "AppScreenshot" }
+output = "ScreenReading"
+prompt = """
+Say which screen of the product this is, copy any error message word for word, and say what looks wrong:
+
+$screenshot
+"""
+
+[pipe.read_docs_page]
+type        = "PipeExtract"
+description = "Reads the documentation page"
+activity    = "Reading the docs"
+action      = "Read the docs"
+inputs      = { docs_page = "DocsPage" }
+output      = "Page[]"
+
+[pipe.classify_report]
+type = "PipeLLM"
+description = "Decides whether the report is a crash, a glitch or a how-to question"
+activity = "Sorting the report"
+action = "Sort the report"
+hints = { stage = "judgment", task = "classification", focus = "key" }
+inputs = { report = "Text", screen = "ScreenReading", stack_trace = "Text" }
+output = "Triage"
+prompt = """
+Is this a crash, a glitch or a how-to question? Title it like a ticket.
+
+The user wrote: $report
+
+The screen:
+@screen
+
+The stack trace:
+@stack_trace
+"""
+
+[pipe.handle_report]
+type            = "PipeCondition"
+description     = "Handles the report the way its kind needs"
+activity        = "Handling the report"
+action          = "Handle the report"
+inputs          = { triage = "Triage", screen = "ScreenReading", report = "Text", stack_trace = "Text", docs_pages = "Page[]", ticket_id = "Text", reply_language = "Text" }
+output          = "TicketReply"
+expression      = "triage.kind"
+default_outcome = "fail"
+
+[pipe.handle_report.outcomes]
+crash  = { pipe = "investigate_crash", label = "Investigate the crash", tone = "negative" }
+glitch = { pipe = "reproduce_glitch", label = "Reproduce the glitch", tone = "caution" }
+how_to = { pipe = "answer_from_docs", label = "Answer from the docs", tone = "neutral" }
+
+# ─── A crash: locate, weigh, patch, reply ───────────────────────────────────
+
+[pipe.investigate_crash]
+type = "PipeSequence"
+description = "Locates the fault and weighs the impact at once, proposes a patch, and replies"
+activity = "Investigating the crash"
+action = "Investigate the crash"
+hints = { focus = "key" }
+inputs = { triage = "Triage", screen = "ScreenReading", stack_trace = "Text", ticket_id = "Text", reply_language = "Text" }
+output = "TicketReply"
+steps = [
+  { pipe = "diagnose_crash", result = "diagnosis" },
+  { pipe = "propose_fix", result = "fix" },
+  { pipe = "reply_on_crash", result = "ticket_reply" },
+]
+
+[concept.CrashDiagnosis]
+description = "Where the crash comes from, and how much it hurts"
+
+[concept.CrashDiagnosis.structure]
+location = { type = "concept", concept_ref = "FaultLocation", description = "Where the fault is", required = true }
+impact   = { type = "concept", concept_ref = "ImpactAssessment", description = "How badly it hurts users", required = true }
+
+[pipe.diagnose_crash]
+type = "PipeParallel"
+description = "Locates the fault in the code while weighing its impact on users"
+activity = "Diagnosing the crash"
+action = "Diagnose the crash"
+inputs = { triage = "Triage", screen = "ScreenReading", stack_trace = "Text" }
+output = "CrashDiagnosis"
+add_each_output = true
+branches = [
+  { pipe = "locate_fault", result = "location" },
+  { pipe = "assess_impact", result = "impact" },
+]
+
+[pipe.locate_fault]
+type = "PipeLLM"
+description = "Follows the stack trace to the lines that most likely fail"
+activity = "Following the stack trace"
+action = "Follow the stack trace"
+hints = { task = "inspection" }
+inputs = { stack_trace = "Text", screen = "ScreenReading" }
+output = "FaultLocation"
+prompt = """
+Follow this stack trace to the source file and the lines that most likely fail, and say why.
+
+@stack_trace
+
+What the user saw:
+@screen
+"""
+
+[pipe.assess_impact]
+type = "PipeLLM"
+description = "Rates how severe the crash is and how many users hit it"
+activity = "Weighing the impact"
+action = "Weigh the impact"
+hints = { task = "scoring" }
+inputs = { triage = "Triage", screen = "ScreenReading" }
+output = "ImpactAssessment"
+prompt = """
+Rate how severe this crash is from 1 to 5, estimate how many users hit it each day, and suggest a workaround.
+
+@triage
+
+@screen
+"""
+
+[pipe.propose_fix]
+type = "PipeLLM"
+description = "Writes the patch for the located fault"
+activity = "Writing the patch"
+action = "Write the patch"
+hints = { stakes = "high" }
+inputs = { diagnosis = "CrashDiagnosis", stack_trace = "Text" }
+output = "FixProposal"
+prompt = """
+Write a patch, as a unified diff, for this fault, and say how sure you are it is right.
+
+@diagnosis
+
+@stack_trace
+"""
+
+[pipe.reply_on_crash]
+type = "PipeLLM"
+description = "Tells the user the crash is known and what to do meanwhile, and briefs engineering"
+activity = "Replying on the crash"
+action = "Reply on the crash"
+inputs = { triage = "Triage", diagnosis = "CrashDiagnosis", fix = "FixProposal", ticket_id = "Text", reply_language = "Text" }
+output = "TicketReply"
+prompt = """
+Write, in $reply_language, the reply on ticket $ticket_id: the crash is known, here is the workaround.
+Add an internal note for engineering with the proposed patch.
+
+@triage
+
+@diagnosis
+
+@fix
+"""
+
+# ─── A glitch: reproduce, reply ─────────────────────────────────────────────
+
+[pipe.reproduce_glitch]
+type = "PipeSequence"
+description = "Writes the steps that make the glitch show, and replies"
+activity = "Reproducing the glitch"
+action = "Reproduce the glitch"
+inputs = { triage = "Triage", screen = "ScreenReading", report = "Text", ticket_id = "Text", reply_language = "Text" }
+output = "TicketReply"
+steps = [
+  { pipe = "write_reproduction", result = "reproduction" },
+  { pipe = "reply_on_glitch", result = "ticket_reply" },
+]
+
+[pipe.write_reproduction]
+type = "PipeLLM"
+description = "Works out the steps that make the glitch show again"
+activity = "Working out the steps"
+action = "Work out the steps"
+hints = { task = "planning" }
+inputs = { report = "Text", screen = "ScreenReading" }
+output = "Reproduction"
+prompt = """
+From the user's report and the screen, write the steps that make this glitch show again.
+
+The user wrote: $report
+
+@screen
+"""
+
+[pipe.reply_on_glitch]
+type = "PipeLLM"
+description = "Thanks the user and says the glitch is reproduced"
+activity = "Replying on the glitch"
+action = "Reply on the glitch"
+inputs = { triage = "Triage", reproduction = "Reproduction", ticket_id = "Text", reply_language = "Text" }
+output = "TicketReply"
+prompt = """
+Write, in $reply_language, the reply on ticket $ticket_id: the glitch is reproduced and queued.
+
+@triage
+
+@reproduction
+"""
+
+# ─── A how-to: answer from the docs ─────────────────────────────────────────
+
+[pipe.answer_from_docs]
+type = "PipeLLM"
+description = "Answers the user's question from the documentation page"
+activity = "Answering from the docs"
+action = "Answer from the docs"
+inputs = { report = "Text", docs_pages = "Page[]", ticket_id = "Text", reply_language = "Text" }
+output = "TicketReply"
+prompt = """
+Answer, in $reply_language, the question on ticket $ticket_id from the documentation.
+
+The user wrote: $report
+
+@docs_pages
+"""

@@ -178,6 +178,7 @@ class ConceptLibrary(RootModel[ConceptLibraryRoot], ConceptLibraryAbstract):
             raise ConceptStructureClassNotFoundError(msg) from exc
         return cast("type[StuffContent]", structure_class)
 
+    @override
     def get_optional_concept(self, concept_ref: str) -> Concept | None:
         return self.root.get(concept_ref)
 

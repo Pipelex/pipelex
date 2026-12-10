@@ -2515,6 +2515,18 @@ components:
             type: object
           - type: 'null'
           title: Hints
+        file_formats:
+          items:
+            type: string
+            enum:
+            - mp3
+            - wav
+            - m4a
+            - ogg
+          type: array
+          minItems: 1
+          uniqueItems: true
+          title: File Formats
         kind:
           type: string
           const: audio
@@ -2586,6 +2598,18 @@ components:
             type: object
           - type: 'null'
           title: Hints
+        file_formats:
+          items:
+            type: string
+            enum:
+            - mp3
+            - wav
+            - m4a
+            - ogg
+          type: array
+          minItems: 1
+          uniqueItems: true
+          title: File Formats
         kind:
           type: string
           const: audio
@@ -2599,13 +2623,11 @@ components:
       description: '`audio` — an audio recording supplied as a file or a URL, which a renderer may play.
 
 
-        `native.Audio`, or a concept refining it, since MTHDS standard `10.0.0`. Like `document` and
+        `native.Audio`, or a concept refining it, since MTHDS standard `10.0.0`. Its `file_formats` list
 
-        `image`, it carries no accept-list and no upload affordance. A `Transcript` or a
+        audio formats only. A `Transcript` or a `TranscriptSegment` is not an `audio` node: both are
 
-        `TranscriptSegment` is not an `audio` node: both are `object` nodes whose fields come from the
-
-        pinned definitions.'
+        `object` nodes whose fields come from the pinned definitions.'
     Background:
       type: string
       enum:
@@ -3325,6 +3347,13 @@ components:
           - type: string
           - type: 'null'
           title: Unit
+        file_formats:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: File Formats
       additionalProperties: false
       type: object
       required:
@@ -3344,6 +3373,13 @@ components:
           - type: string
           - type: 'null'
           title: Unit
+        file_formats:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: File Formats
         choices:
           anyOf:
           - items:
@@ -3369,6 +3405,13 @@ components:
           - type: string
           - type: 'null'
           title: Unit
+        file_formats:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: File Formats
         fields:
           anyOf:
           - additionalProperties:
@@ -3443,6 +3486,13 @@ components:
             type: array
           - type: 'null'
           title: Examples
+        file_formats:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: File Formats
         description:
           type: string
           title: Description
@@ -4046,6 +4096,27 @@ components:
             type: object
           - type: 'null'
           title: Hints
+        file_formats:
+          items:
+            type: string
+            enum:
+            - pdf
+            - docx
+            - xlsx
+            - pptx
+            - csv
+            - txt
+            - md
+            - html
+            - png
+            - jpeg
+            - webp
+            - gif
+            - svg
+          type: array
+          minItems: 1
+          uniqueItems: true
+          title: File Formats
         kind:
           type: string
           const: document
@@ -4117,6 +4188,27 @@ components:
             type: object
           - type: 'null'
           title: Hints
+        file_formats:
+          items:
+            type: string
+            enum:
+            - pdf
+            - docx
+            - xlsx
+            - pptx
+            - csv
+            - txt
+            - md
+            - html
+            - png
+            - jpeg
+            - webp
+            - gif
+            - svg
+          type: array
+          minItems: 1
+          uniqueItems: true
+          title: File Formats
         kind:
           type: string
           const: document
@@ -4130,9 +4222,11 @@ components:
       description: '`document` — a document supplied as a file or a URL.
 
 
-        No accept-list and no upload affordance: what the value is rides `concept_ref` and `refines`,
+        Its `file_formats` may list document formats and image formats, since a document often arrives as
 
-        and how a renderer offers a file is the renderer''s decision.'
+        a picture of its pages. No upload affordance: what the value is rides `concept_ref`, `refines` and
+
+        `file_formats`, and how a renderer offers a file is the renderer''s decision.'
     DryRunStatus:
       type: string
       enum:
@@ -4420,6 +4514,49 @@ components:
         not one per exception the run happened to catch. Every member but `STATE_UNCERTAIN` leaves the
 
         file exactly as it was found; that one does not, and it says so.'
+    FileFormat:
+      type: string
+      enum:
+      - pdf
+      - docx
+      - xlsx
+      - pptx
+      - csv
+      - txt
+      - md
+      - html
+      - png
+      - jpeg
+      - webp
+      - gif
+      - svg
+      - mp3
+      - wav
+      - m4a
+      - ogg
+      title: FileFormat
+      description: 'The format tokens, in the standard''s table order: the document formats, the image formats, then the audio
+        formats.'
+    FileFormatField:
+      properties:
+        formats:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Formats
+        fields:
+          anyOf:
+          - additionalProperties:
+              $ref: '#/components/schemas/FileFormatField'
+            type: object
+          - type: 'null'
+          title: Fields
+      additionalProperties: false
+      type: object
+      title: FileFormatField
+      description: One field of a structured value on the way to a file with file formats.
     FormatRequest:
       properties:
         content:
@@ -4792,6 +4929,19 @@ components:
             type: object
           - type: 'null'
           title: Hints
+        file_formats:
+          items:
+            type: string
+            enum:
+            - png
+            - jpeg
+            - webp
+            - gif
+            - svg
+          type: array
+          minItems: 1
+          uniqueItems: true
+          title: File Formats
         kind:
           type: string
           const: image
@@ -4870,6 +5020,19 @@ components:
             type: object
           - type: 'null'
           title: Hints
+        file_formats:
+          items:
+            type: string
+            enum:
+            - png
+            - jpeg
+            - webp
+            - gif
+            - svg
+          type: array
+          minItems: 1
+          uniqueItems: true
+          title: File Formats
         kind:
           type: string
           const: image
@@ -4880,7 +5043,7 @@ components:
       required:
       - required
       title: ImageItem
-      description: '`image` — an image, which a renderer may preview.'
+      description: '`image` — an image, which a renderer may preview. Its `file_formats` list image formats only.'
     ImageSize:
       properties:
         width:
@@ -5001,6 +5164,13 @@ components:
             type: array
           - type: 'null'
           title: Examples
+        file_formats:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: File Formats
         concept:
           type: string
           title: Concept
@@ -6250,6 +6420,11 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
         domain_code:
           anyOf:
           - type: string
@@ -6912,6 +7087,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string
@@ -6972,6 +7159,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string
@@ -7030,6 +7229,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string
@@ -7128,6 +7339,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string
@@ -7294,6 +7517,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string
@@ -7380,6 +7615,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string
@@ -7715,6 +7962,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string
@@ -7894,6 +8153,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string
@@ -8006,6 +8277,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string
@@ -8248,6 +8531,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string
@@ -8306,6 +8601,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string
@@ -8399,6 +8706,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string
@@ -8445,6 +8764,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string
@@ -8506,6 +8837,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string
@@ -8590,6 +8933,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string
@@ -8659,6 +9014,18 @@ components:
           - type: string
           - type: 'null'
           title: Activity
+        action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+        hints:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Hints
         output_filename:
           anyOf:
           - type: string

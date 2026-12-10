@@ -1,7 +1,7 @@
 """The meaning facts a concept states, as a GraphSpec's concept registry carries them.
 
-A method already says a good deal about what its values mean, beyond their structure: a concept's intent hints and its
-unit, and, for each field of its structure, the field's hints, its unit and the words of its choice options. The
+A method already says a good deal about what its values mean, beyond their structure: a concept's intent hints, its
+unit and its file formats, and, for each field of its structure, the field's hints, its unit and the words of its choice options. The
 GraphSpec's `concept_registry` carries those facts so a renderer reads them rather than reconstructing them from the
 method's text (`docs/under-the-hood/execution-graph-tracing.md`, "The Registries' Meaning Facts").
 
@@ -56,17 +56,27 @@ class ConceptFieldFacts(BaseModel):
     """The field's own hints table, as the method writes it."""
     unit: str | None = None
     """The field's unit as resolved for the field: its own `unit`, else the unit of the concept a `concept` field holds."""
+    file_formats: list[str] | None = None
+    """The field's effective file formats: its own `file_formats`, else those of the concept a `concept` field holds."""
     choices: list[ChoiceOptionFacts] | None = None
     """The field's options in declared order, present whenever the field declares `choices`."""
 
     @classmethod
-    def make(cls, *, hints: Mapping[str, str] | None, unit: str | None, choices: Sequence[ChoiceOptionValue] | None) -> Self | None:
+    def make(
+        cls,
+        *,
+        hints: Mapping[str, str] | None,
+        unit: str | None,
+        choices: Sequence[ChoiceOptionValue] | None,
+        file_formats: Sequence[str] | None = None,
+    ) -> Self | None:
         """The facts of a field, or `None` when the field states none of them."""
-        if not hints and unit is None and choices is None:
+        if not hints and unit is None and choices is None and file_formats is None:
             return None
         return cls(
             hints=dict(hints) if hints else None,
             unit=unit,
+            file_formats=list(file_formats) if file_formats is not None else None,
             choices=[ChoiceOptionFacts.make_from_option(option=option) for option in choices] if choices is not None else None,
         )
 
@@ -85,6 +95,9 @@ class ConceptMeaningFacts(BaseModel):
     """The concept's own hints table, as the method writes it."""
     unit: str | None = None
     """The concept's unit as the engine resolves it: declared on the concept, or inherited along `refines`, nearer winning."""
+    file_formats: list[str] | None = None
+    """The concept's effective file formats: declared on the concept, or inherited along `refines`, the nearer list winning
+    whole, in declared order."""
     fields: dict[str, ConceptFieldFacts] | None = None
     """By structure field name, in declaration order, an entry for each field that states at least one fact."""
 
@@ -95,12 +108,18 @@ class ConceptMeaningFacts(BaseModel):
         hints: Mapping[str, str] | None,
         unit: str | None,
         fields: Mapping[str, ConceptFieldFacts | None] | None,
+        file_formats: Sequence[str] | None = None,
     ) -> Self | None:
         """The facts of a concept, or `None` when it states none: a field stating nothing is left out of `fields`."""
         stated_fields = {field_name: field_facts for field_name, field_facts in (fields or {}).items() if field_facts is not None}
-        if not hints and unit is None and not stated_fields:
+        if not hints and unit is None and file_formats is None and not stated_fields:
             return None
-        return cls(hints=dict(hints) if hints else None, unit=unit, fields=stated_fields or None)
+        return cls(
+            hints=dict(hints) if hints else None,
+            unit=unit,
+            file_formats=list(file_formats) if file_formats is not None else None,
+            fields=stated_fields or None,
+        )
 
     @model_serializer(mode="wrap")
     def serialize_without_absent_facts(self, handler: SerializerFunctionWrapHandler):

@@ -6,7 +6,8 @@ and the check that refuses a value breaking its key's own rules (`malformed`) be
 applies where it is written, and whether two contradict each other, is judged by each blueprint, which knows its site.
 
 Every key a site does not author is an absent member, never `null`, so a library that authors none keeps the fingerprint it
-had before contract facts existed (`drop_absent_members`).
+had before contract facts existed (`drop_absent_members`). `file_formats`, the one fact of a file-valued site, sits beside
+the others but outside `contract_facts`, since nothing that projects or checks a plain value's facts applies to it.
 """
 
 from collections.abc import Iterable
@@ -25,6 +26,7 @@ from pipelex.language.contract_facts import (
     authored_facts,
     malformed_fact_message,
 )
+from pipelex.language.file_formats import FILE_FORMATS_KEY, malformed_file_formats_message
 
 
 def raise_first_finding(*, findings: Iterable[ContractFactFinding]) -> None:
@@ -66,6 +68,21 @@ class ContractFactsBlueprint(BaseModel):
     """How the values of a number-valued field combine across records. Never on an input slot."""
     examples: list[Any] | None = None
     """Examples of a good value, each written as the value itself."""
+    file_formats: list[str] | None = None
+    """The formats a file-valued site's file may be (spec: mthds-format.md, "File Formats"), replacing its concept's list for
+    this site, which it may only narrow. A constraint of the file-valued class, kept apart from `contract_facts`, which hold
+    the facts of a plain value: it has no JSON Schema keyword and is checked on a file's media type."""
+
+    @field_validator("file_formats", mode="before")
+    @classmethod
+    def refuse_malformed_file_formats(cls, value: Any) -> Any:
+        """Refuse a `file_formats` that is not a non-empty array of distinct format tokens, as `malformed`."""
+        if value is None:
+            return value
+        message = malformed_file_formats_message(value=value)
+        if message is not None:
+            raise ContractFactInvalidError(message, fact=FILE_FORMATS_KEY, reason=ContractFactReason.MALFORMED)
+        return value
 
     @field_validator(*CONTRACT_FACT_KEY_NAMES, mode="before")
     @classmethod

@@ -21,6 +21,10 @@ class ConceptLibraryAbstract(ConceptProviderAbstract):
         """
 
     @abstractmethod
+    def get_optional_concept(self, concept_ref: str) -> Concept | None:
+        """The concept the library holds under the key `concept_ref`, `None` when it holds none."""
+
+    @abstractmethod
     def add_new_concept(self, concept: Concept) -> None:
         pass
 

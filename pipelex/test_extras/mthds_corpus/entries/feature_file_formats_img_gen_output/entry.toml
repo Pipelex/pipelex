@@ -1,0 +1,10 @@
+name = "feature_file_formats_img_gen_output"
+description = "Drawing a shop sign as a PNG, the format its output concept takes"
+
+validity = "valid"
+tier = "static"
+granularity = "focused"
+
+covers = [
+  "feature.file_formats",
+]

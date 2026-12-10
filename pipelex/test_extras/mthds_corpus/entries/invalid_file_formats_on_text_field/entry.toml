@@ -1,0 +1,12 @@
+name = "invalid_file_formats_on_text_field"
+description = "A claim whose text field claims file formats"
+
+validity = "invalid"
+tier = "static"
+granularity = "focused"
+
+covers = [
+  "error.contract_fact_invalid",
+]
+
+expected_error = "contract_fact_invalid"

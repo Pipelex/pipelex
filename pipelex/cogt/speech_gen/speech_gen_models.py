@@ -4,6 +4,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from pipelex.language.file_formats import FileFormat
 from pipelex.tools.audio_conversion.audio_converter_protocol import AudioTargetFormat
 from pipelex.tools.misc.audio_file_types import audio_format_key
 
@@ -25,6 +26,17 @@ class SpeechOutputFormat(StrEnum):
                 return "audio/wav"
             case SpeechOutputFormat.OGG_OPUS:
                 return "audio/ogg"
+
+    @property
+    def file_format(self) -> FileFormat:
+        """The MTHDS format token of a file of this format: `ogg_opus` names `ogg`, an Ogg file whatever its codec."""
+        match self:
+            case SpeechOutputFormat.MP3:
+                return FileFormat.MP3
+            case SpeechOutputFormat.WAV:
+                return FileFormat.WAV
+            case SpeechOutputFormat.OGG_OPUS:
+                return FileFormat.OGG
 
     @property
     def audio_target_format(self) -> AudioTargetFormat:

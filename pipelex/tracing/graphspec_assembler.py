@@ -85,6 +85,7 @@ class _AssemblerNodeData:
         input_specs: list[IOSpec] | None = None,
         description: str | None = None,
         activity: str | None = None,
+        action: str | None = None,
         domain_code: str | None = None,
     ) -> None:
         self.node_id = node_id
@@ -96,6 +97,7 @@ class _AssemblerNodeData:
         self.parent_node_id = parent_node_id
         self.description = description
         self.activity = activity
+        self.action = action
         self.domain_code = domain_code
         self.ended_at: datetime | None = None
         self.status: NodeStatus = NodeStatus.RUNNING
@@ -130,6 +132,7 @@ class _AssemblerNodeData:
             pipe_type=self.pipe_type,
             description=self.description,
             activity=self.activity,
+            action=self.action,
             domain_code=self.domain_code,
             status=self.status,
             skip_reason=self.skip_reason,
@@ -416,6 +419,7 @@ class _AssemblerState:
             input_specs=[lift_io_data(io_spec=input_spec, stuff_data=self._stuff_data) for input_spec in event.input_specs],
             description=event.description,
             activity=event.activity,
+            action=event.action,
             domain_code=event.domain_code,
         )
         self._nodes[event.node_id] = node_data

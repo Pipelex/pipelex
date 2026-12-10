@@ -1,0 +1,20 @@
+name = "feature_flowchart_quarterly_review_deck"
+description = "Turning a region's sales workbook into the quarterly business review: the figures, three analyses side by side, a verdict on the quarter, and the deck built on last quarter's slides"
+
+validity = "valid"
+tier = "inference"
+granularity = "composite"
+
+covers = [
+  "feature.action",
+  "feature.pipe_hints",
+  "feature.file_formats",
+  "feature.activity",
+  "feature.intent_hints",
+  "operator.doc_gen",
+  "operator.extract",
+  "operator.llm",
+  "controller.parallel",
+  "operator.search",
+  "controller.sequence",
+]

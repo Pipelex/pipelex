@@ -7,6 +7,7 @@ from typing import Any, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from pipelex.core.pipes.declared_count_bounds import DECLARED_ITEM_COUNT_CEILING
+from pipelex.system.entry_file_reads import EntryFileRead
 from pipelex.system.exceptions import RunParameterError
 from pipelex.system.run_extras import validate_run_extras
 from pipelex.system.storage_scope import validate_read_scope, validate_storage_scope, validate_storage_scope_within_read_scope
@@ -305,6 +306,12 @@ class RunMetadata(BaseModel):
     # Run setup's verdict on each bound file for each step naming its role, which a step reads when it composes, in
     # whichever process that is. Runtime-computed, never the host's: a step whose binding no check judged falls back.
     template_binding_checks: list[TemplateBindingCheck] = Field(default_factory=empty_list_factory_of(TemplateBindingCheck))
+
+    # Run setup's read of each file the caller gave, by the digest of its URL, with the type that read decided, which a
+    # later judgment of the same file reuses, in whichever process that is, and which says that a file a step refuses was
+    # the caller's rather than the method's (`pipelex.system.entry_file_reads`). Runtime-computed, never the host's.
+    # `None` when no run setup prepared the run's files, such as a pipe run directly, whose files are all the caller's.
+    entry_file_reads: list[EntryFileRead] | None = None
 
     @field_validator("template_bindings")
     @classmethod

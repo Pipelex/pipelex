@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 
@@ -61,10 +63,14 @@ class TestPipeSignatureBlueprintValidator:
         ("field_name", "value", "output"),
         [
             ("activity", "Reading the lease", "Text"),
+            ("action", "Read the lease", "Text"),
+            ("hints", {"stage": "intake"}, "Text"),
+            # An empty table normalizes to absence on a pipe, but a signature refuses the key as written.
+            ("hints", {}, "Text"),
             ("output_filename", "cover", "Image"),
         ],
     )
-    def test_blueprint_refuses_execution_words(self, field_name: str, value: str, output: str) -> None:
-        """A signature runs nothing and writes no file, so it carries neither `activity` nor `output_filename`."""
+    def test_blueprint_refuses_execution_words(self, field_name: str, value: Any, output: str) -> None:
+        """A signature runs nothing and writes no file, so it carries no `activity`, `action`, `hints` or `output_filename`."""
         with pytest.raises(ValidationError, match=f"does not carry `{field_name}`"):
             PipeSignatureBlueprint.model_validate({"description": "A contract", "output": output, field_name: value})

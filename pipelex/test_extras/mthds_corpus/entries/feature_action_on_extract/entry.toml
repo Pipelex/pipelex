@@ -1,0 +1,11 @@
+name = "feature_action_on_extract"
+description = "Reading a lease, titled by its task for a person reading the method"
+
+validity = "valid"
+tier = "static"
+granularity = "focused"
+
+covers = [
+  "feature.action",
+  "feature.activity",
+]

@@ -1,0 +1,19 @@
+name = "feature_flowchart_nda_redline"
+description = "Reviewing a counterparty's NDA clause by clause against the company playbook, deciding whether to sign, and sending back a redline as a PDF"
+
+validity = "valid"
+tier = "inference"
+granularity = "composite"
+
+covers = [
+  "feature.action",
+  "feature.pipe_hints",
+  "feature.file_formats",
+  "feature.activity",
+  "feature.intent_hints",
+  "operator.compose",
+  "operator.doc_gen",
+  "operator.extract",
+  "operator.llm",
+  "controller.sequence",
+]

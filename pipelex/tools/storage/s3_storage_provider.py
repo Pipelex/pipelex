@@ -17,6 +17,7 @@ from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.system.exceptions import MissingDependencyError
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.async_utils import is_event_loop_running_on_this_thread
+from pipelex.tools.misc.filetype_utils import is_unknown_media_type
 from pipelex.tools.storage.exceptions import (
     StorageFileNotFoundError,
     StorageS3Error,
@@ -339,14 +340,22 @@ class S3StorageProvider(StorageProviderAbstract):
 
     @override
     async def _load_head(self, key: str, *, nb_bytes: int) -> bytes:
-        """Load the first bytes of an S3 object with a ranged GET, instead of the whole object.
+        """Load the first bytes of an S3 object with a ranged GET, instead of the whole object (`_load_head_with_metadata`)."""
+        stored_head = await self._load_head_with_metadata(key, nb_bytes=nb_bytes)
+        return stored_head.data
+
+    @override
+    async def _load_head_with_metadata(self, key: str, *, nb_bytes: int) -> StoredData:
+        """Load the first bytes of an S3 object with a ranged GET, instead of the whole object, with its recorded type.
+
+        S3 answers `binary/octet-stream` for an object stored with no type, which records no type: it reads as none.
 
         Args:
             key: Storage key (without scheme prefix).
             nb_bytes: How many leading bytes to read. An object shorter than this is read whole.
 
         Returns:
-            At most `nb_bytes` leading bytes of the object.
+            At most `nb_bytes` leading bytes of the object, and the type S3 recorded for it.
 
         Raises:
             StorageFileNotFoundError: If the object does not exist.
@@ -364,7 +373,10 @@ class S3StorageProvider(StorageProviderAbstract):
             response = await client.get_object(Bucket=self._bucket_name, Key=key, Range=f"bytes=0-{nb_bytes - 1}")
             async with response["Body"] as stream:
                 data: bytes = await stream.read()
-            return data[:nb_bytes]
+            content_type: str | None = response.get("ContentType")
+            if is_unknown_media_type(media_type=content_type):
+                content_type = None
+            return StoredData(data=data[:nb_bytes], mime_type=content_type)
         except client.exceptions.NoSuchKey as exc:
             msg = f"Object not found in S3: '{key}'"
             raise StorageFileNotFoundError(msg).with_params(scheme=self.storage_kind) from exc
@@ -375,7 +387,7 @@ class S3StorageProvider(StorageProviderAbstract):
             error_code = (exc.response.get("Error") or {}).get("Code", "Unknown")
             if error_code == "InvalidRange":
                 # S3 refuses any range over an empty object: its head is empty.
-                return b""
+                return StoredData(data=b"")
             if error_code == "NoSuchKey":
                 msg = f"Object not found in S3: '{key}'"
                 raise StorageFileNotFoundError(msg).with_params(scheme=self.storage_kind) from exc

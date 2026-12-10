@@ -503,15 +503,16 @@ class HintLintErrorType(StrEnum):
     wrong home.
     """
 
-    # A hint key the pinned standard version does not define (it defines `intent`, `role` and `part`).
+    # A hint key the pinned standard version does not define (it defines `intent`, `role` and `part` for a value, and
+    # `stage`, `task`, `focus` and `stakes` for a step).
     HINT_UNKNOWN_KEY = "hint_unknown_key"
     # An `intent` value outside the closed vocabulary.
     HINT_UNKNOWN_INTENT = "hint_unknown_intent"
-    # A known `intent` word on a site it does not apply to (e.g. `rating` on a text-valued site).
+    # A known `intent` word on a site it does not apply to (e.g. `rating` on a text-valued site, or any word on a pipe).
     HINT_INAPPLICABLE_INTENT = "hint_inapplicable_intent"
     # A `role` value outside the closed vocabulary (`subject`, `context`, `guidance`, `reference`, `setting`).
     HINT_UNKNOWN_ROLE = "hint_unknown_role"
-    # A `role` on a site other than an input slot: a concept or a structure field.
+    # A `role` on a site other than an input slot: a concept, a structure field or a pipe.
     HINT_INAPPLICABLE_ROLE = "hint_inapplicable_role"
     # A `part` value outside the closed vocabulary (`title`, `summary`, `verdict`, `metric`, `body`, `evidence`, `detail`).
     HINT_UNKNOWN_PART = "hint_unknown_part"
@@ -519,6 +520,22 @@ class HintLintErrorType(StrEnum):
     HINT_INAPPLICABLE_PART = "hint_inapplicable_part"
     # A second field of one structure holding the `title`, the `summary` or the `verdict`, which one field at most should hold.
     HINT_DUPLICATE_PART = "hint_duplicate_part"
+    # A `stage` value outside the closed vocabulary (`intake`, `research`, `analysis`, `judgment`, `drafting`, ...).
+    HINT_UNKNOWN_STAGE = "hint_unknown_stage"
+    # A `stage` on a site other than a pipe: a concept, a structure field or an input slot.
+    HINT_INAPPLICABLE_STAGE = "hint_inapplicable_stage"
+    # A `task` value outside the closed vocabulary (`extraction`, `classification`, `scoring`, ...).
+    HINT_UNKNOWN_TASK = "hint_unknown_task"
+    # A `task` on a site other than a pipe.
+    HINT_INAPPLICABLE_TASK = "hint_inapplicable_task"
+    # A `focus` value outside the closed vocabulary (`key`, `standard`, `minor`).
+    HINT_UNKNOWN_FOCUS = "hint_unknown_focus"
+    # A `focus` on a site other than a pipe.
+    HINT_INAPPLICABLE_FOCUS = "hint_inapplicable_focus"
+    # A `stakes` value outside the closed vocabulary (`high`).
+    HINT_UNKNOWN_STAKES = "hint_unknown_stakes"
+    # A `stakes` on a site other than a pipe.
+    HINT_INAPPLICABLE_STAKES = "hint_inapplicable_stakes"
 
 
 class TemplateCheckErrorType(StrEnum):

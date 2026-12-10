@@ -178,7 +178,16 @@ if TYPE_CHECKING:
 # ``load_stored_texts`` does, checks every value against its slot under the run's pattern-search budget, measured in wall
 # time, and answers the texts with the verdict. A content generator written against v15 does not serve it, so the bump
 # turns its first constrained run into a discovery-time mismatch naming the plugin.
-PLUGIN_API_VERSION: int = 16
+#
+# v17 added the content generator's ``read_file_heads`` leaf, which a step calls to judge files against the
+# ``file_formats`` of the sites holding them: the files a step produced against its output's, and the files a nested
+# step receives against its input slots'. It authorizes every URL against the run's read scope, then answers each file's
+# first bytes as a ``FileHead`` (``pipelex.tools.uri.file_heads``), with the type a stored object's provider recorded, the
+# type an http(s) response answered with, or why the read failed. A content generator written against v16 would fall
+# through to the protocol's default body and fail the step with a deployment fault; the bump turns that into a
+# discovery-time mismatch naming the plugin, so a host dispatches the leaf before it serves a method stating
+# ``file_formats``.
+PLUGIN_API_VERSION: int = 17
 
 
 @runtime_checkable

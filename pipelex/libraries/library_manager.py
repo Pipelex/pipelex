@@ -52,7 +52,7 @@ from pipelex.libraries.concept.exceptions import ConceptLibraryError
 from pipelex.libraries.concept_reference_validation import validate_concept_references_in_blueprints
 from pipelex.libraries.contract_fact_sites import ensure_contract_fact_sites_valid
 from pipelex.libraries.crate_class_cache import CRATE_CLASS_CACHE, CrateClasses
-from pipelex.libraries.crate_qualification import qualify_crate
+from pipelex.libraries.crate_qualification import QualifiedCrateContent, qualify_crate
 from pipelex.libraries.declared_item_counts import ensure_pipe_declared_item_counts_allowed
 from pipelex.libraries.exceptions import (
     LibraryError,
@@ -1090,7 +1090,13 @@ class LibraryManager(LibraryManagerAbstract):
             # are judged here, where the batch's concepts are merged and before any pipe is built. A prevalidated crate
             # passed this check where its library was validated.
             if not is_crate_prevalidated:
-                ensure_contract_fact_sites_valid(qualified=qualified_crate, source_map=crate.source_map)
+                ensure_contract_fact_sites_valid(
+                    qualified=qualified_crate,
+                    source_map=crate.source_map,
+                    # A concept another batch or a dependency declared is read as its own load resolved it.
+                    held_concepts=dict(library.concept_library.root),
+                    signature_file_formats=crate.signature_file_formats,
+                )
 
             # Load pipes with domain-filtered concept codes
             all_pipes: list[PipeAbstract] = []
@@ -1909,6 +1915,10 @@ class LibraryManager(LibraryManagerAbstract):
                 library.concept_library.add_new_concept(concept=concept)
                 temp_concept_refs.append(concept.concept_ref)
 
+        # The package's own concepts, which its pipes' specs are typed by: one the host's library already holds under
+        # the same ref is not registered above, and a pipe built from it would carry the host's concept and formats.
+        package_concepts = {concept.concept_ref: concept for concept in dep_concepts}
+
         # Per-domain concept codes, mirroring load_from_crate — and VESTIGIAL for the same reason:
         # the qualification pass below rewrites every io ref to dotted form, and PipeFactory only
         # consults this parameter for dot-free refs. Kept until the deferred PipeFactory signature
@@ -1929,13 +1939,25 @@ class LibraryManager(LibraryManagerAbstract):
             # the same `domain.code`. The child library itself stays keyed by `domain.code`. Inside the
             # try: qualification can raise on malformed refs, and the temp concepts must still be
             # removed from the main library.
-            qualified_dep_pipes = qualify_crate(crate, package_alias=alias).pipes
+            qualified_dep_crate = qualify_crate(crate, package_alias=alias)
+            qualified_dep_pipes = qualified_dep_crate.pipes
             if public_pipe_refs is None:
                 loaded_pipe_refs = set(qualified_dep_pipes)
             else:
                 loaded_pipe_refs = reachable_dependency_pipe_refs(
                     public_pipe_refs=public_pipe_refs, qualified_pipes=qualified_dep_pipes, package_alias=alias
                 )
+            # The package's contract facts are judged as the main crate's are, its concepts all and the pipes the load
+            # builds, each refusal located in the package's own file. A dependency names its own concepts and nothing
+            # else, so no concept the consumer's library holds is visible to it.
+            ensure_contract_fact_sites_valid(
+                qualified=QualifiedCrateContent(
+                    concepts=qualified_dep_crate.concepts,
+                    pipes={pipe_ref: pipe_blueprint for pipe_ref, pipe_blueprint in qualified_dep_pipes.items() if pipe_ref in loaded_pipe_refs},
+                ),
+                source_map=crate.source_map,
+                signature_file_formats=crate.signature_file_formats,
+            )
             # Before any of them is built, the package's pipes the load builds are held to the maximum declared item count
             # in force, as the main crate's are: a dependency's dry run builds one mock item per item it declares too. A
             # private pipe nothing public reaches is never built, so its counts are not the load's to refuse.
@@ -1977,6 +1999,7 @@ class LibraryManager(LibraryManagerAbstract):
                             pipe_code=pipe_code,
                             blueprint=pipe_blueprint,
                             concept_codes_from_the_same_domain=domain_concept_codes.get(domain_code, []),
+                            package_concepts=package_concepts,
                         )
                     # What the pipe can tell is broken once built, such as a PipeFunc whose function the package does
                     # not hold, makes it a pipe the package could not build, refusing only a reference to it.

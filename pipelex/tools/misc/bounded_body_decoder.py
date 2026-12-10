@@ -174,6 +174,14 @@ class BoundedBodyDecoder:
         except zlib.error as exc:
             raise _undecodable_body_error() from exc
 
+    def head(self, *, nb_bytes: int) -> bytes:
+        """The first ``nb_bytes`` of the body decoded so far, for a reader that stops once it has a file's head.
+
+        A reader that stops before the body ends never calls :meth:`finish`, so a compressed body cut off there is not
+        refused for stopping early.
+        """
+        return bytes(self._body[:nb_bytes])
+
     def finish(self) -> bytes:
         """The whole decoded body, once every raw chunk is fed.
 

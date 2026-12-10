@@ -1,0 +1,20 @@
+domain      = "deck_from_template"
+description = "Building a deck from last quarter's slides, given as a format the deck cannot be written from"
+main_pipe   = "build_deck"
+
+[concept.PreviousDeck]
+description  = "Last quarter's review deck"
+refines      = "Document"
+file_formats = ["pdf"]
+
+[concept.ReviewDeck]
+description = "The quarterly review deck"
+refines     = "Document"
+
+[pipe.build_deck]
+type           = "PipeDocGen"
+description    = "Fill last quarter's slides with this quarter's verdict"
+inputs         = { verdict = "Text", previous_deck = "PreviousDeck" }
+output         = "ReviewDeck"
+format         = "pptx"
+template_input = "previous_deck"

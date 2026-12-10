@@ -8,6 +8,8 @@ from mthds.protocol.problem.registry import CoreCode
 from pipelex.config import fetch_max_bytes, is_fetch_ssrf_guard_enabled
 from pipelex.tools.misc.bounded_body_decoder import ACCEPTED_CONTENT_CODINGS, BoundedBodyDecoder, content_coding_of
 from pipelex.tools.misc.exceptions import RemoteFileFetchError
+from pipelex.tools.misc.fetched_file_checks import run_fetched_file_checks
+from pipelex.tools.misc.filetype_utils import FILE_HEAD_NB_BYTES, reported_media_type
 from pipelex.tools.misc.http_utils import get_user_agent
 from pipelex.tools.network.ssrf_guard import SsrfGuardedTransport
 
@@ -62,17 +64,102 @@ async def _send_following_redirects(*, client: httpx.AsyncClient, request: httpx
         request = next_request
 
 
+async def _guarded_get(
+    *, url: str, limit: int, request_timeout: int | None, transport: httpx.AsyncBaseTransport | None, head_nb_bytes: int | None = None
+) -> tuple[bytes, str | None]:
+    """GET ``url`` through the SSRF guard, following its redirects by hand, and read its body under ``limit`` decoded bytes.
+
+    The body is read whole, unless ``head_nb_bytes`` asks for its first bytes only, and returned with the response's raw
+    `Content-Type`. `fetch_file_and_content_type_from_url_httpx` says what is guarded, bounded and refused.
+    """
+    if transport is None and is_fetch_ssrf_guard_enabled():
+        transport = SsrfGuardedTransport()
+    user_agent = get_user_agent()
+    # httpx reads an explicit `timeout=None` as NO timeout, not as "use the client's
+    # default" — that is what its `USE_CLIENT_DEFAULT` sentinel is for. Passing the
+    # bare `None` this signature defaults to left a hanging server able to block a
+    # caller forever, and the `TimeoutException` branch below unreachable.
+    timeout = Timeout(request_timeout) if request_timeout is not None else USE_CLIENT_DEFAULT
+    # No message names the URL, which is the value an input or a pipe carried, a signed link's credential included: it
+    # says what the server or the network answered. The URL's host is a fact the error holds, read once here, so that
+    # the code that invites a retry, `input.url_unreachable`, takes it as its declared `host` parameter, and a code a
+    # catch site chooses instead, which does not declare it, is given nothing it would refuse.
+    host = _host_of(url=url)
+    raw_bytes: bytes
+    declared_content_type: str | None
+    try:
+        async with httpx.AsyncClient(headers={"User-Agent": user_agent, "Accept-Encoding": ACCEPTED_CONTENT_CODINGS}, transport=transport) as client:
+            # Built here, where the timeout is chosen: every redirect request httpx builds from it keeps its timeout.
+            request = client.build_request("GET", url, timeout=timeout)
+            response = await _send_following_redirects(client=client, request=request)
+            # Closing the response leaves the rest of a body cut off here unread.
+            try:
+                response.raise_for_status()
+                decoder = BoundedBodyDecoder(coding=content_coding_of(headers=response.headers), limit=limit)
+                declared_content_type = response.headers.get("content-type")
+                if head_nb_bytes is None:
+                    declared_length = _declared_length_of(response=response)
+                    if declared_length is not None:
+                        decoder.refuse_declared_length_past_bound(declared_length=declared_length)
+                    async for raw_chunk in response.aiter_raw():
+                        decoder.feed(chunk=raw_chunk)
+                    raw_bytes = decoder.finish()
+                else:
+                    # Only the head is read: whatever length the response declares, the read stops once the decoded
+                    # bytes hold the head, and the response is closed with the rest of its body unread.
+                    is_complete = True
+                    async for raw_chunk in response.aiter_raw():
+                        # An uncompressed chunk is cut to what the head still needs, so a chunk past the cap is never held;
+                        # a compressed one is decoded under the cap, as a whole read decodes it.
+                        missing = head_nb_bytes - len(decoder.head(nb_bytes=head_nb_bytes))
+                        decoder.feed(chunk=raw_chunk if decoder.coding.is_compressed else raw_chunk[:missing])
+                        if len(decoder.head(nb_bytes=head_nb_bytes)) >= head_nb_bytes:
+                            is_complete = False
+                            break
+                    raw_bytes = decoder.finish()[:head_nb_bytes] if is_complete else decoder.head(nb_bytes=head_nb_bytes)
+            finally:
+                await response.aclose()
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code
+        reason = f"the server answered HTTP {status_code}"
+        msg = f"Could not fetch a remote file: {reason}"
+        if status_code in _TRANSIENT_HTTP_STATUSES or status_code >= _HTTP_SERVER_ERROR_FLOOR:
+            # The server is there but cannot answer now: a retry may get the file.
+            raise RemoteFileFetchError(msg, host=host).with_error_code(CoreCode.INPUT_URL_UNREACHABLE) from exc
+        raise RemoteFileFetchError(msg, host=host, reason=reason) from exc
+    except httpx.TimeoutException as exc:
+        msg = "Could not fetch a remote file: the request timed out"
+        raise RemoteFileFetchError(msg, host=host).with_error_code(CoreCode.INPUT_URL_UNREACHABLE) from exc
+    except httpx.ConnectError as exc:
+        msg = "Could not fetch a remote file: the host could not be reached"
+        raise RemoteFileFetchError(msg, host=host).with_error_code(CoreCode.INPUT_URL_UNREACHABLE) from exc
+    except httpx.RequestError as exc:
+        reason = f"the request failed ({type(exc).__name__})"
+        msg = f"Could not fetch a remote file: {reason}"
+        raise RemoteFileFetchError(msg, host=host, reason=reason) from exc
+    except httpx.InvalidURL as exc:
+        # Raised while the request is built, before anything is sent, and not a `RequestError`: its text quotes the
+        # part of the URL the parser refused, so it is named by what failed alone.
+        reason = "the URL does not parse"
+        msg = f"Could not fetch a remote file: {reason}"
+        raise RemoteFileFetchError(msg, reason=reason) from exc
+
+    return raw_bytes, declared_content_type
+
+
 async def fetch_file_and_content_type_from_url_httpx(
     url: str,
     *,
     max_bytes: int | None = None,
     request_timeout: int | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    checked_as: str | None = None,
 ) -> tuple[bytes, str | None]:
     """Fetch the bytes at ``url`` along with the media type the server declared for them.
 
     The content type is the response's own ``Content-Type`` with its parameters stripped
-    and lowercased, or ``None`` when the server declared none. It is the only honest
+    and lowercased, or ``None`` when the server declared none or a header that is not one
+    media type (``reported_media_type``). It is the only honest
     answer about what a remote URL actually serves, so a caller that stores those bytes
     under a media type has to ask for it rather than guess from what it requested.
 
@@ -103,6 +190,9 @@ async def fetch_file_and_content_type_from_url_httpx(
             httpx's default.
         transport: A test seam, for a ``MockTransport``. Production code never passes it:
             passing one replaces the guard.
+        checked_as: The URL the value carried, when the caller fetches another address for it, such as the export
+            address of a Google Docs link: the checks in force judge the response as the file at that URL
+            (`pipelex.tools.misc.fetched_file_checks`). ``None`` when ``url`` is the value's own.
 
     Returns:
         The response body, and the declared media type or ``None``.
@@ -119,69 +209,45 @@ async def fetch_file_and_content_type_from_url_httpx(
             address. It is a security error and deliberately not a ``RemoteFileFetchError``,
             so no caller's fallback for a failed download absorbs it.
     """
-    if transport is None and is_fetch_ssrf_guard_enabled():
-        transport = SsrfGuardedTransport()
-    user_agent = get_user_agent()
-    # httpx reads an explicit `timeout=None` as NO timeout, not as "use the client's
-    # default" — that is what its `USE_CLIENT_DEFAULT` sentinel is for. Passing the
-    # bare `None` this signature defaults to left a hanging server able to block a
-    # caller forever, and the `TimeoutException` branch below unreachable.
-    timeout = Timeout(request_timeout) if request_timeout is not None else USE_CLIENT_DEFAULT
-    # No message names the URL, which is the value an input or a pipe carried, a signed link's credential included: it
-    # says what the server or the network answered. The URL's host is a fact the error holds, read once here, so that
-    # the code that invites a retry, `input.url_unreachable`, takes it as its declared `host` parameter, and a code a
-    # catch site chooses instead, which does not declare it, is given nothing it would refuse.
-    host = _host_of(url=url)
-    limit = fetch_max_bytes() if max_bytes is None else min(max_bytes, fetch_max_bytes())
-    raw_bytes: bytes
-    declared_content_type: str | None
-    try:
-        async with httpx.AsyncClient(headers={"User-Agent": user_agent, "Accept-Encoding": ACCEPTED_CONTENT_CODINGS}, transport=transport) as client:
-            # Built here, where the timeout is chosen: every redirect request httpx builds from it keeps its timeout.
-            request = client.build_request("GET", url, timeout=timeout)
-            response = await _send_following_redirects(client=client, request=request)
-            # Closing the response leaves the rest of a body cut off here unread.
-            try:
-                response.raise_for_status()
-                decoder = BoundedBodyDecoder(coding=content_coding_of(headers=response.headers), limit=limit)
-                declared_length = _declared_length_of(response=response)
-                if declared_length is not None:
-                    decoder.refuse_declared_length_past_bound(declared_length=declared_length)
-                async for raw_chunk in response.aiter_raw():
-                    decoder.feed(chunk=raw_chunk)
-                raw_bytes = decoder.finish()
-                declared_content_type = response.headers.get("content-type")
-            finally:
-                await response.aclose()
-    except httpx.HTTPStatusError as exc:
-        status_code = exc.response.status_code
-        reason = f"the server answered HTTP {status_code}"
-        msg = f"Could not fetch a remote file: {reason}"
-        if status_code in _TRANSIENT_HTTP_STATUSES or status_code >= _HTTP_SERVER_ERROR_FLOOR:
-            # The server is there but cannot answer now: a retry may get the file.
-            raise RemoteFileFetchError(msg, host=host).with_error_code(CoreCode.INPUT_URL_UNREACHABLE) from exc
-        raise RemoteFileFetchError(msg, host=host, reason=reason) from exc
-    except httpx.TimeoutException as exc:
-        msg = "Could not fetch a remote file: the request timed out"
-        raise RemoteFileFetchError(msg, host=host).with_error_code(CoreCode.INPUT_URL_UNREACHABLE) from exc
-    except httpx.ConnectError as exc:
-        msg = "Could not fetch a remote file: the host could not be reached"
-        raise RemoteFileFetchError(msg, host=host).with_error_code(CoreCode.INPUT_URL_UNREACHABLE) from exc
-    except httpx.RequestError as exc:
-        reason = f"the request failed ({type(exc).__name__})"
-        msg = f"Could not fetch a remote file: {reason}"
-        raise RemoteFileFetchError(msg, host=host, reason=reason) from exc
-    except httpx.InvalidURL as exc:
-        # Raised while the request is built, before anything is sent, and not a `RequestError`: its text quotes the
-        # part of the URL the parser refused, so it is named by what failed alone.
-        reason = "the URL does not parse"
-        msg = f"Could not fetch a remote file: {reason}"
-        raise RemoteFileFetchError(msg, reason=reason) from exc
+    raw_bytes, declared_content_type = await _guarded_get(
+        url=url,
+        limit=fetch_max_bytes() if max_bytes is None else min(max_bytes, fetch_max_bytes()),
+        request_timeout=request_timeout,
+        transport=transport,
+    )
+    # The response's bare type, or none when its `Content-Type` is not one media type, such as the `image/png, image/png`
+    # of a repeated header or a bare `image/`: such a header says nothing usable, so the file is typed by its bytes.
+    media_type = reported_media_type(media_type=declared_content_type)
+    # The pipes running judge the response against the file formats of the slots the URL fills, before anything parses
+    # it (`pipelex.tools.misc.fetched_file_checks`).
+    run_fetched_file_checks(url=checked_as or url, head=raw_bytes[:FILE_HEAD_NB_BYTES], media_type=media_type)
+    return raw_bytes, media_type
 
-    if declared_content_type is None:
-        return raw_bytes, None
-    media_type = declared_content_type.split(";")[0].strip().lower()
-    return raw_bytes, media_type or None
+
+async def fetch_file_head_from_url_httpx(
+    *,
+    url: str,
+    request_timeout: int | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[bytes, str | None]:
+    """Fetch the first bytes of the file at ``url``, with the media type the server declared, to judge its format.
+
+    The request is the one `fetch_file_and_content_type_from_url_httpx` sends, through the same SSRF guard and redirect
+    handling and in the same content codings, but the body is read only until its decoded bytes hold the head
+    (``FILE_HEAD_NB_BYTES``), whatever its length, and the response is then closed. No fetched-file check runs: the
+    caller judges what it reads.
+
+    Returns:
+        The head, shorter when the file is, and the response's bare media type or ``None`` (``reported_media_type``).
+
+    Raises:
+        RemoteFileFetchError: As `fetch_file_and_content_type_from_url_httpx` raises it.
+        SsrfBlockedError: The destination, or a redirect hop's, is not a globally routable address.
+    """
+    head, declared_content_type = await _guarded_get(
+        url=url, limit=fetch_max_bytes(), request_timeout=request_timeout, transport=transport, head_nb_bytes=FILE_HEAD_NB_BYTES
+    )
+    return head, reported_media_type(media_type=declared_content_type)
 
 
 async def fetch_file_from_url_httpx(

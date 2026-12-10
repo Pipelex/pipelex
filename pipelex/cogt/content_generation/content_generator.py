@@ -30,6 +30,7 @@ from pipelex.cogt.content_generation.img_gen_generate import img_gen_image_list_
 from pipelex.cogt.content_generation.judgment_generate import judgment_gen_answers
 from pipelex.cogt.content_generation.llm_generate import llm_gen_object, llm_gen_object_list, llm_gen_text
 from pipelex.cogt.content_generation.object_revalidation import revalidate_leaf_object
+from pipelex.cogt.content_generation.read_authorization import authorize_assignment_reads
 from pipelex.cogt.content_generation.render_generate import render_page_views_and_store
 from pipelex.cogt.content_generation.search_generate import search_gen_sourced_answer, search_gen_structured_object
 from pipelex.cogt.content_generation.speech_gen_generate import speech_gen_audio_and_store
@@ -69,6 +70,8 @@ from pipelex.tools.tabular.table_records import TableRecords
 from pipelex.tools.tabular.table_selector import TableSelector
 from pipelex.tools.templating.templating_style import TemplatingStyle
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
+from pipelex.tools.uri.file_head import FileHead
+from pipelex.tools.uri.file_heads import read_file_heads
 from pipelex.tools.uri.uri_read_scope import UriReference
 from pipelex.tools.uri.uri_text import load_texts_from_any_uris
 
@@ -273,6 +276,25 @@ class ContentGenerator(ContentGeneratorProtocol):
         # Each distinct URL is read once, a bounded number at a time, within the run's budget of URL text, and the texts
         # come back in the order of the references, which the caller zips them back onto.
         return await load_texts_from_any_uris(
+            uri_references=uri_references,
+            read_scope=job_metadata.run_metadata.read_scope,
+            storage_provider=self._generated_content_factory.storage_provider,
+        )
+
+    @override
+    @update_job_metadata
+    async def read_file_heads(
+        self,
+        *,
+        job_metadata: JobMetadata,
+        cogt_run_params: CogtRunParams,
+        uri_references: list[UriReference],
+    ) -> list[FileHead | None]:
+        # Every URL is authorized first, a refusal being the method's: a produced file is never the caller's.
+        authorize_assignment_reads(job_metadata=job_metadata, uri_references=uri_references)
+        # Only a live run's step calls it: a dry run's produced files are mocks standing in for what the step would write,
+        # so they are never checked (`PipeOperator._dry_run_pipe`).
+        return await read_file_heads(
             uri_references=uri_references,
             read_scope=job_metadata.run_metadata.read_scope,
             storage_provider=self._generated_content_factory.storage_provider,

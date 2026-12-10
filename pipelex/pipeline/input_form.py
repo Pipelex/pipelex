@@ -42,11 +42,12 @@ library's window, beside `build_pipe_io_contracts`: class-backed reflection read
 registry, and bundle-defined classes are only reliably current while their library is loaded.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from enum import StrEnum
 from typing import Any, NamedTuple, cast, get_origin
 
 from annotated_types import Ge, Gt, Le, Lt, MaxLen, MinLen
+from mthds.protocol.file_formats import FileFormat
 from mthds.protocol.input_form import (
     Aggregate,
     AudioField,
@@ -61,6 +62,7 @@ from mthds.protocol.input_form import (
     EnumField,
     EnumItem,
     FieldKind,
+    FileValuedItemBase,
     ImageField,
     ImageItem,
     InputForm,
@@ -99,15 +101,18 @@ from pipelex.core.concepts.annotation_shapes import (
     strip_optional,
 )
 from pipelex.core.concepts.choice_options import ChoiceOptionTable, ChoiceOptionValue, choice_values, options_carry_words
+from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint, ConceptStructureBlueprintType
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
-from pipelex.core.concepts.native.concept_native import NativeConceptCode
+from pipelex.core.concepts.native.concept_native import NativeConceptCode, is_file_valued_native
 from pipelex.core.concepts.native.pinned_blueprints import make_pinned_native_value_blueprint
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.pipes.variable_multiplicity import fixed_item_count
-from pipelex.interpreter_hub import get_current_library, get_library_manager
+from pipelex.core.qualified_ref import QualifiedRef
+from pipelex.interpreter_hub import get_concept_library, get_current_library, get_library_manager
 from pipelex.language.contract_facts import ContractFactKey, json_example
 from pipelex.language.intent_hints import HintSiteValueKind, IntentWord, applicable_intent, merge_hints
+from pipelex.libraries.concept_value_kinds import held_key_of_refined
 from pipelex.libraries.crate_qualification import QualifiedCrateContent, qualify_crate
 from pipelex.libraries.library_crate_factory import LibraryCrateFactory
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
@@ -187,7 +192,12 @@ def build_input_form(pipes: Sequence[PipeAbstract], *, qualified_crate: Qualifie
         `pipe_ref` → `PipeInputFormDescriptor` for every given pipe.
     """
     qualified = qualified_crate if qualified_crate is not None else qualify_current_library_crate()
-    deriver = InputFormDeriver(concepts=qualified.concepts, position=FormPosition.INPUT, node_budget=_shape_description_node_budget())
+    deriver = InputFormDeriver(
+        concepts=qualified.concepts,
+        position=FormPosition.INPUT,
+        node_budget=_shape_description_node_budget(),
+        held_concept_of=get_concept_library().get_optional_concept,
+    )
     input_form: InputForm = {}
     for pipe in pipes:
         # Slot hints come from the qualified blueprint, beside the concepts the derivation reads from
@@ -249,7 +259,12 @@ def build_output_form(pipes: Sequence[PipeAbstract], *, qualified_crate: Qualifi
         `pipe_ref` → `PipeOutputFormDescriptor` for every given pipe.
     """
     qualified = qualified_crate if qualified_crate is not None else qualify_current_library_crate()
-    deriver = InputFormDeriver(concepts=qualified.concepts, position=FormPosition.OUTPUT, node_budget=_shape_description_node_budget())
+    deriver = InputFormDeriver(
+        concepts=qualified.concepts,
+        position=FormPosition.OUTPUT,
+        node_budget=_shape_description_node_budget(),
+        held_concept_of=get_concept_library().get_optional_concept,
+    )
     output_form: OutputForm = {}
     for pipe in pipes:
         node = deriver.derive_concept(name=_OUTPUT_NODE_NAME, concept_ref=pipe.output.concept.concept_ref)
@@ -317,6 +332,17 @@ class _ClassFieldsKey(NamedTuple):
     structure_class: type[BaseModel]
 
 
+class _HeldFileConcept(NamedTuple):
+    """A dependency package's file concept, as the library holds it."""
+
+    native_code: NativeConceptCode
+    description: str
+    chain: list[str]
+    """The keys its refinement chain walks, the native last."""
+    file_formats: list[str] | None
+    """Its effective file formats, as its package's load resolved them along `refines`."""
+
+
 class InputFormDeriver:
     """Derives field descriptors over one qualified crate's concepts (`QualifiedCrateContent.concepts`).
 
@@ -333,8 +359,26 @@ class InputFormDeriver:
     further one standing as one `unknown` node, and a derivation that stays within it is unchanged.
     """
 
-    def __init__(self, *, concepts: dict[str, ConceptBlueprint | str], position: FormPosition, node_budget: int) -> None:
+    def __init__(
+        self,
+        *,
+        concepts: dict[str, ConceptBlueprint | str],
+        position: FormPosition,
+        node_budget: int,
+        held_concept_of: Callable[[str], Concept | None] | None = None,
+    ) -> None:
+        """Set the deriver over one qualified crate's concepts.
+
+        Args:
+            concepts: The qualified crate's concepts, by qualified ref.
+            position: Whether the descriptors describe inputs or outputs.
+            node_budget: The most nodes the descriptors place.
+            held_concept_of: The concept the library holds under a key, for a dependency package's concept the crate does
+                not hold (`alias->domain.Code`): such a concept is read as its package's load resolved it, never as a
+                host concept of the same `domain.Code`. `None` reads no held concept.
+        """
         self._concepts = concepts
+        self._held_concept_of = held_concept_of
         self._position = position
         self._memo: PathScopedMemo[_ConceptNodeKey | _ClassFieldsKey, InputFormField | list[InputFormField]] = PathScopedMemo()
         self._node_budget = node_budget
@@ -462,6 +506,18 @@ class InputFormDeriver:
             return self._native_node(name=name, native_code=_native_code_of(native_ref=native_ref), seen=seen)
         entry = self._concepts.get(concept_ref)
         if entry is None:
+            # A dependency package's file concept is read from the concept its package's load resolved: its native and its
+            # effective file formats.
+            if (held_file := self._held_file_concept(concept_ref=concept_ref)) is not None:
+                node = self._native_node(
+                    name=name,
+                    native_code=held_file.native_code,
+                    concept_ref=concept_ref,
+                    description=held_file.description,
+                    refines=held_file.chain or None,
+                    seen=seen,
+                )
+                return _with_file_formats(node=node, file_formats=held_file.file_formats)
             # Not in the crate: no authored fact to read, so the honest answer is the raw escape hatch.
             return _unknown_node(name=name, concept_ref=concept_ref)
         if isinstance(entry, str):
@@ -475,6 +531,8 @@ class InputFormDeriver:
             # The qualified crate carries a concept's unit inherited along refinement, so this is the concept's effective
             # unit, which a field's or a slot's own `unit` replaces when the site states one (`_with_contract_facts`).
             node = node.model_copy(update={"unit": blueprint.unit})
+        # Likewise its effective file formats, the nearest list along refinement, which a field's or a slot's own list replaces.
+        node = _with_file_formats(node=node, file_formats=self._effective_file_formats(concept_ref=concept_ref, chain=chain))
         # The concept's effective hints: its refinement chain merged nearer-wins, computed with the
         # same `_refines_chain` walk the structure merge uses. Carried on the node WITHOUT feeding
         # `kind` yet: this node may still receive a site layer (a slot's or a field's hints), and
@@ -490,6 +548,52 @@ class InputFormDeriver:
             if isinstance(entry, ConceptBlueprint):
                 layers.append(entry.hints)
         return merge_hints(layers)
+
+    def _held_file_concept(self, *, concept_ref: str) -> "_HeldFileConcept | None":
+        """A dependency package's concept the library holds under `concept_ref`, when it holds a file: the native its chain
+        reaches and its effective file formats, as its package's load resolved them. `None` for any other concept, a bare
+        `domain.Code` included, which a host concept of the same ref could answer.
+        """
+        if self._held_concept_of is None or not QualifiedRef.has_cross_package_prefix(concept_ref):
+            return None
+        held_concept = self._held_concept_of(concept_ref)
+        if held_concept is None:
+            return None
+        chain: list[str] = []
+        current_key, current = concept_ref, held_concept
+        while current.refines:
+            next_key = held_key_of_refined(refines=current.refines, from_key=current_key)
+            if next_key in chain or next_key == concept_ref:
+                return None
+            chain.append(next_key)
+            if NativeConceptCode.is_native_concept_ref_or_code(concept_ref_or_code=next_key):
+                native_ref = NativeConceptCode.get_validated_native_concept_ref(concept_ref_or_code=next_key)
+                if not is_file_valued_native(native_ref=native_ref):
+                    return None
+                file_formats = held_concept.meaning_facts.file_formats if held_concept.meaning_facts is not None else None
+                return _HeldFileConcept(
+                    native_code=_native_code_of(native_ref=native_ref),
+                    description=held_concept.description,
+                    chain=chain,
+                    file_formats=file_formats,
+                )
+            next_concept = self._held_concept_of(next_key)
+            if next_concept is None:
+                return None
+            current_key, current = next_key, next_concept
+        return None
+
+    def _effective_file_formats(self, *, concept_ref: str, chain: list[str]) -> list[str] | None:
+        """The concept's effective file formats: its own list, else the nearest one along its refinement chain.
+
+        The qualified crate keeps refinement unflattened, so the walk is done here, with the chain the structure merge
+        reads; a list is inherited whole and never merged (spec: mthds-format.md, "File Formats").
+        """
+        for ref in [concept_ref, *chain]:
+            entry = self._concepts.get(ref)
+            if isinstance(entry, ConceptBlueprint) and entry.file_formats is not None:
+                return entry.file_formats
+        return None
 
     def _blueprint_node_for_chain(
         self, *, name: str, concept_ref: str, blueprint: ConceptBlueprint, chain: list[str], seen: frozenset[str]
@@ -520,6 +624,18 @@ class InputFormDeriver:
                 refines=refines,
                 seen=seen,
             )
+        if chain and self._concepts.get(chain[-1]) is None and (held_file := self._held_file_concept(concept_ref=chain[-1])) is not None:
+            # The chain ends at a dependency package's file concept: the node is that file's, with the formats its package
+            # resolved, which a nearer list of the crate replaces (`_blueprint_node`).
+            node = self._native_node(
+                name=name,
+                native_code=held_file.native_code,
+                concept_ref=concept_ref,
+                description=blueprint.description,
+                refines=[*chain, *held_file.chain],
+                seen=seen,
+            )
+            return _with_file_formats(node=node, file_formats=held_file.file_formats)
         if chain and self._concepts.get(chain[-1]) is None:
             # The chain ends at a base this crate does not hold — a cross-package `alias->…` refines,
             # whose concepts live in an isolated child library and never enter the crate. The engine
@@ -836,6 +952,7 @@ class InputFormDeriver:
                 node = self._concept_node(name=name, concept_ref=field.concept_ref, seen=seen)
                 node = _with_effective_hints(node=node, hints=merge_hints([node.hints, field.hints]))
                 node = _with_contract_facts(node=node, facts=field.contract_facts)
+                node = _with_file_formats(node=node, file_formats=field.file_formats)
                 return node.model_copy(update={"description": field.description, "required": field.required})
             case ConceptStructureBlueprintFieldType.LIST:
                 item = self._list_item(name=name, field=field, seen=seen)
@@ -1035,7 +1152,7 @@ def descriptor_options(*, options: Sequence[ChoiceOptionValue]) -> list[Descript
 
 
 def _with_slot_meaning(*, node: InputFormField, slot: InputSlotBlueprint) -> InputFormField:
-    """A slot's concept node with the slot's own description, contract facts and options stated on it."""
+    """A slot's concept node with the slot's own description, file formats, contract facts and options stated on it."""
     if slot.description is not None:
         node = node.model_copy(update={"description": slot.description})
     option_values = slot.choice_values
@@ -1051,7 +1168,19 @@ def _with_slot_meaning(*, node: InputFormField, slot: InputSlotBlueprint) -> Inp
             choices=option_values,
             options=descriptor_options(options=slot.choices or []),
         )
+    node = _with_file_formats(node=node, file_formats=slot.file_formats)
     return _with_contract_facts(node=node, facts=slot.contract_facts)
+
+
+def _with_file_formats(*, node: InputFormField, file_formats: Sequence[str] | None) -> InputFormField:
+    """The node with a site's file formats, its effective list in declared order, on a `document`, `image` or `audio` node.
+
+    A site's own list replaces the one its concept gave the node whole. Absent when the site has none, which leaves the
+    node's own list. On a plural slot the list rides the `item`, since the slot's node is stamped before it is wrapped.
+    """
+    if file_formats is None or not isinstance(node, FileValuedItemBase):
+        return node
+    return node.model_copy(update={"file_formats": [FileFormat(token) for token in file_formats]})
 
 
 def _node_site_kind(node: InputFormField) -> HintSiteValueKind:

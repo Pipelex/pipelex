@@ -1,0 +1,198 @@
+# The flowchart spike's method, its document steps printing PDF: the one format the built-in document engine
+# prints, so the corpus gate validates it with no engine plugin installed.
+domain      = "candidate_shortlist"
+description = "Screening every CV sent for a job against its description and the hiring manager's priorities, and handing back a ranked shortlist as a PDF"
+main_pipe   = "shortlist_candidates"
+
+# ─── What comes in ──────────────────────────────────────────────────────────
+
+[concept.CandidateCV]
+description = "The CV a candidate sent for the job"
+refines     = "Document"
+
+[concept.JobDescription]
+description  = "The job description the hiring team published"
+refines      = "Document"
+file_formats = ["pdf", "docx"]
+
+# ─── What the method works out ──────────────────────────────────────────────
+
+[concept.Requirements]
+description = "What the job asks for, sorted into what is required and what is a plus"
+
+[concept.Requirements.structure]
+must_haves = { type = "list", item_type = "text", description = "The skills and experience the job cannot do without", required = true, hints = { part = "body" } }
+nice_to_haves = { type = "list", item_type = "text", description = "What would be a plus", hints = { part = "detail" } }
+seniority = { description = "The level the job is for", required = true, choices = [
+  "junior",
+  "mid",
+  "senior",
+  "lead",
+] }
+
+[concept.CandidateProfile]
+description = "What a CV says about the candidate, in a form that can be compared"
+
+[concept.CandidateProfile.structure]
+name             = { type = "text", description = "The candidate's name", required = true, hints = { part = "title", intent = "label" } }
+current_role     = { type = "text", description = "Their current job title", hints = { intent = "label" } }
+years_experience = { type = "integer", description = "Years of relevant experience", required = true, hints = { intent = "quantity", part = "metric" } }
+skills           = { type = "list", item_type = "text", description = "The skills the CV shows", hints = { part = "detail" } }
+
+[concept.CandidateAssessment]
+description = "How well one candidate fits the job, and why"
+
+[concept.CandidateAssessment.structure]
+candidate_name = { type = "text", description = "The candidate's name", required = true, hints = { part = "title", intent = "label" } }
+recommendation = { description = "What to do with the candidate", required = true, hints = { part = "verdict" }, choices = [
+  { value = "interview", label = "Interview", tone = "positive" },
+  { value = "maybe", label = "Maybe", tone = "caution", description = "Worth a call if the shortlist is thin" },
+  { value = "decline", label = "Decline", tone = "negative" },
+] }
+fit_score = { type = "integer", description = "How well the candidate fits, from 1 to 10", minimum = 1, maximum = 10, required = true, hints = { intent = "rating", part = "metric" } }
+strengths = { type = "list", item_type = "text", description = "Lines of the CV that match the must-haves", hints = { part = "evidence" } }
+concerns = { type = "list", item_type = "text", description = "Gaps against the must-haves", hints = { part = "evidence" } }
+one_liner = { type = "text", description = "The candidate in one sentence", required = true, hints = { part = "summary" } }
+
+[concept.Shortlist]
+description = "The candidates worth interviewing, best first"
+
+[concept.Shortlist.structure]
+headline   = { type = "text", description = "The shortlist in a few words", required = true, hints = { part = "title", intent = "label" } }
+summary    = { type = "text", description = "What the pool looks like, in two sentences", required = true, hints = { part = "summary" } }
+interviews = { type = "integer", description = "How many candidates to interview", required = true, hints = { part = "metric", intent = "quantity" } }
+ranked     = { type = "list", item_type = "concept", item_concept_ref = "CandidateAssessment", description = "The shortlisted candidates, best first", required = true, hints = { part = "body" } }
+
+[concept.ShortlistSheet]
+description  = "The shortlist as a PDF the hiring team can print and annotate"
+refines      = "Document"
+file_formats = ["pdf"]
+
+# ─── The method ─────────────────────────────────────────────────────────────
+
+[pipe.shortlist_candidates]
+type = "PipeSequence"
+description = "Distills the job's requirements, screens every CV against them, ranks the candidates and hands back the shortlist"
+activity = "Building the shortlist"
+action = "Build the shortlist"
+output = "ShortlistSheet"
+steps = [
+  { pipe = "read_job_description", result = "job_pages" },
+  { pipe = "distill_requirements", result = "requirements" },
+  { pipe = "screen_candidate", batch_over = "cvs", batch_as = "cv", result = "assessments" },
+  { pipe = "rank_candidates", result = "shortlist" },
+  { pipe = "print_shortlist", result = "sheet" },
+]
+
+[pipe.shortlist_candidates.inputs]
+cvs = { concept = "CandidateCV[]", hints = { role = "subject" }, file_formats = [
+  "pdf",
+  "docx",
+] }
+job_description = { concept = "JobDescription", hints = { role = "reference" } }
+role_title = { concept = "Text", hints = { role = "context", intent = "label" } }
+priorities = { concept = "Text", hints = { role = "guidance", intent = "prose" } }
+shortlist_size = { concept = "Number", hints = { role = "setting", intent = "quantity" } }
+
+[pipe.read_job_description]
+type        = "PipeExtract"
+description = "Reads the pages of the job description"
+activity    = "Reading the job description"
+action      = "Read the job description"
+inputs      = { job_description = "JobDescription" }
+output      = "Page[]"
+
+[pipe.distill_requirements]
+type = "PipeLLM"
+description = "Sorts what the job asks for into must-haves and nice-to-haves"
+activity = "Distilling the job's requirements"
+action = "Distil the job's requirements"
+inputs = { job_pages = "Page[]", role_title = "Text", priorities = "Text" }
+output = "Requirements"
+prompt = """
+This is the job description for the $role_title role. The hiring manager adds: $priorities
+
+Sort what it asks for into must-haves and nice-to-haves, and say the level it is for.
+
+@job_pages
+"""
+
+# ─── One CV ─────────────────────────────────────────────────────────────────
+
+[pipe.screen_candidate]
+type = "PipeSequence"
+description = "Reads one CV, profiles the candidate and scores them against the requirements"
+activity = "Screening a candidate"
+action = "Screen a candidate"
+inputs = { cv = "CandidateCV", requirements = "Requirements", priorities = "Text" }
+output = "CandidateAssessment"
+steps = [
+  { pipe = "read_cv", result = "cv_pages" },
+  { pipe = "profile_candidate", result = "profile" },
+  { pipe = "score_candidate", result = "assessment" },
+]
+
+[pipe.read_cv]
+type        = "PipeExtract"
+description = "Reads the pages of the CV"
+activity    = "Reading the CV"
+action      = "Read the CV"
+inputs      = { cv = "CandidateCV" }
+output      = "Page[]"
+
+[pipe.profile_candidate]
+type = "PipeLLM"
+description = "Pulls the candidate's name, role, experience and skills out of the CV"
+activity = "Profiling the candidate"
+action = "Profile the candidate"
+inputs = { cv_pages = "Page[]" }
+output = "CandidateProfile"
+prompt = """
+Profile the candidate from this CV:
+
+@cv_pages
+"""
+
+[pipe.score_candidate]
+type = "PipeLLM"
+description = "Scores the candidate against the must-haves, quoting the CV, and recommends what to do"
+activity = "Scoring the candidate"
+action = "Score the candidate"
+inputs = { profile = "CandidateProfile", requirements = "Requirements", priorities = "Text" }
+output = "CandidateAssessment"
+prompt = """
+Score this candidate from 1 to 10 against the requirements, quote the lines of the CV that match or fall short,
+and say whether to interview them. The hiring manager's priorities: $priorities
+
+The candidate:
+@profile
+
+The requirements:
+@requirements
+"""
+
+# ─── The shortlist ──────────────────────────────────────────────────────────
+
+[pipe.rank_candidates]
+type = "PipeLLM"
+description = "Ranks the assessed candidates and keeps the best for interview"
+activity = "Ranking the candidates"
+action = "Rank the candidates"
+inputs = { assessments = "CandidateAssessment[]", shortlist_size = "Number", priorities = "Text" }
+output = "Shortlist"
+prompt = """
+Rank these candidates, best first, and keep at most $shortlist_size for interview.
+Weigh them by the hiring manager's priorities: $priorities
+
+@assessments
+"""
+
+[pipe.print_shortlist]
+type        = "PipeDocGen"
+description = "Lays the shortlist out as a PDF"
+activity    = "Laying out the shortlist"
+action      = "Lay out the shortlist"
+inputs      = { shortlist = "Shortlist" }
+output      = "ShortlistSheet"
+format      = "pdf"
+filename    = "shortlist"

@@ -135,3 +135,21 @@ class AudioGeneratorMisconfiguredError(PipelexError):
     @override
     def problem_params(self) -> dict[str, Any]:
         return {"component": AUDIO_GENERATOR_COMPONENT}
+
+
+# The component a content generator predating the file-head read is reported under, as an audio generator's is.
+FILE_HEAD_READER_COMPONENT = "runtime.plugins"
+
+
+class FileHeadReaderMisconfiguredError(PipelexError):
+    """Raised by a content generator that cannot read the first bytes of files, which a step judging file formats asked for.
+
+    A fault of the deployment, ``runtime.misconfigured``: the orchestrator's content generator predates the
+    ``read_file_heads`` leaf, and the plugin providing it must be updated.
+    """
+
+    error_code = CoreCode.RUNTIME_MISCONFIGURED
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"component": FILE_HEAD_READER_COMPONENT}

@@ -238,7 +238,15 @@ class TestPluginDiscovery:
         with pytest.raises(PluginApiVersionMismatchError) as exc_info:
             _build_registrar_with(mocker=mocker, plugins=[v15_plugin])
         assert "written_against_v15" in str(exc_info.value)
-        assert PLUGIN_API_VERSION == 16
+        assert PLUGIN_API_VERSION > 15
+
+    def test_a_plugin_written_before_the_file_head_leaf_is_refused(self, mocker: MockerFixture) -> None:
+        """Plugin API v16 content generators lack `read_file_heads`, which a step judging file formats now calls."""
+        v16_plugin = _InferencePlugin(name="written_against_v16", sdk="v16_sdk", targets_api=16)
+        with pytest.raises(PluginApiVersionMismatchError) as exc_info:
+            _build_registrar_with(mocker=mocker, plugins=[v16_plugin])
+        assert "written_against_v16" in str(exc_info.value)
+        assert PLUGIN_API_VERSION == 17
 
     def test_duplicate_inference_backend_names_both(self, mocker: MockerFixture) -> None:
         with pytest.raises(DuplicateInferenceBackendError) as exc_info:

@@ -220,6 +220,64 @@ class TestLibraryCrate:
                 blueprints=[BlueprintSamples.SIG_SIGNATURE_BUNDLE, BlueprintSamples.SIG_CONCRETE_MISMATCH_BUNDLE],
             )
 
+    @pytest.mark.parametrize(
+        ("implementation_slot", "expected_formats"),
+        [
+            pytest.param("Document", ["pdf", "docx"], id="unlisted-takes-the-signature-s-list"),
+            pytest.param({"concept": "Document", "file_formats": ["pdf"]}, ["pdf"], id="narrowed-keeps-its-own"),
+            pytest.param({"concept": "Document", "file_formats": ["pdf", "html"]}, None, id="widened-is-refused"),
+        ],
+    )
+    def test_an_implementation_keeps_the_file_formats_its_signature_promises(
+        self, implementation_slot: str | dict[str, object], expected_formats: list[str] | None
+    ):
+        """A signature's slot listing formats promises a caller files in those and no other: the implementation may
+        narrow the list, never widen it, and a slot it leaves unlisted takes the signature's.
+        """
+        signature = PipelexBundleBlueprint.model_validate(
+            {
+                "source": "/fake/read_header.mthds",
+                "domain": "reconcile",
+                "description": "Reconciliation domain",
+                "pipe": {
+                    "read": {
+                        "description": "Read a contract",
+                        "inputs": {"doc": {"concept": "Document", "file_formats": ["pdf", "docx"]}},
+                        "output": "Text",
+                    }
+                },
+            }
+        )
+        implementation = PipelexBundleBlueprint.model_validate(
+            {
+                "source": "/fake/read_concrete.mthds",
+                "domain": "reconcile",
+                "description": "Reconciliation domain",
+                "pipe": {
+                    "read": {
+                        "type": "PipeLLM",
+                        "description": "Read a contract",
+                        "inputs": {"doc": implementation_slot},
+                        "output": "Text",
+                        "prompt": "Read $doc.",
+                    }
+                },
+            }
+        )
+        for blueprints in ([signature, implementation], [implementation, signature]):
+            if expected_formats is None:
+                with pytest.raises(PipeLibraryError, match=r"widens the file formats") as raised:
+                    LibraryCrateFactory.make_from_blueprints(blueprints=blueprints)
+                assert raised.value.own_error_code == "method.signature_mismatch"
+                continue
+            crate = LibraryCrateFactory.make_from_blueprints(blueprints=blueprints)
+            winner = crate.pipes["reconcile.read"]
+            assert winner.is_signature is False
+            assert winner.inputs is not None
+            slot = winner.inputs["doc"]
+            assert not isinstance(slot, str)
+            assert slot.file_formats == expected_formats
+
     def test_signature_with_inputs_plus_concrete_without_inputs_raises(self):
         """Exact-match: a header with explicit inputs and a concrete that omits them mismatch."""
         with pytest.raises(PipeLibraryError, match=r"mismatched contracts"):

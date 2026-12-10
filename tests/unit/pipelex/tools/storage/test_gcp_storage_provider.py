@@ -327,6 +327,20 @@ class TestGcpStorageProvider:
         mock_gcp_storage["bucket"].blob.assert_called_with("test/file.pdf")
         mock_gcp_storage["blob"].download_as_bytes.assert_called_once_with(start=0, end=8191)
 
+    async def test_a_head_read_reports_the_type_its_download_answers(
+        self,
+        gcp_provider_no_signed_urls: GcpStorageProvider,
+        mock_gcp_storage: dict[str, Any],
+    ) -> None:
+        """The ranged download fills the blob's recorded type, which the head read reports beside the bytes."""
+        mock_gcp_storage["blob"].download_as_bytes.return_value = b"%PDF-1.7"
+        mock_gcp_storage["blob"].content_type = "application/pdf"
+
+        stored_head = await gcp_provider_no_signed_urls.load_head_with_metadata(uri=f"{PIPELEX_STORAGE_SCHEME}test/file.pdf", nb_bytes=8192)
+
+        assert stored_head.data == b"%PDF-1.7"
+        assert stored_head.mime_type == "application/pdf"
+
     async def test_load_head_of_an_empty_object_is_empty(
         self,
         gcp_provider_no_signed_urls: GcpStorageProvider,

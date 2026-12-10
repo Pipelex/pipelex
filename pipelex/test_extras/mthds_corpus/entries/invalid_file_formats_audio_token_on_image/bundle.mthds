@@ -1,0 +1,15 @@
+domain      = "photo_formats"
+description = "A photo concept that lists a recording format"
+main_pipe   = "describe_photo"
+
+[concept.Photo]
+description  = "A photo of the damage"
+refines      = "Image"
+file_formats = ["jpeg", "mp3"]
+
+[pipe.describe_photo]
+type        = "PipeLLM"
+description = "Describe the damage in the photo"
+inputs      = { photo = "Photo" }
+output      = "Text"
+prompt      = "Describe the damage in $photo"

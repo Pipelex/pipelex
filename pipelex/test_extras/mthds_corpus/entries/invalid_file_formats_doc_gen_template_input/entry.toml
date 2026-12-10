@@ -1,0 +1,12 @@
+name = "invalid_file_formats_doc_gen_template_input"
+description = "Building a deck from last quarter's slides, given as a format the deck cannot be written from"
+
+validity = "invalid"
+tier = "static"
+granularity = "focused"
+
+covers = [
+  "error.contract_fact_invalid",
+]
+
+expected_error = "contract_fact_invalid"

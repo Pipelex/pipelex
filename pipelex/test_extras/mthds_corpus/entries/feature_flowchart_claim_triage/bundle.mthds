@@ -1,0 +1,294 @@
+# The flowchart spike's method, its document steps printing PDF: the one format the built-in document engine
+# prints, so the corpus gate validates it with no engine plugin installed.
+domain      = "claim_triage"
+description = "Triaging a home insurance claim from the claimant's scanned form, the photos of the damage and the policy, then answering the claimant"
+main_pipe   = "triage_claim"
+
+# ─── What comes in ──────────────────────────────────────────────────────────
+
+[concept.ClaimForm]
+description  = "The claim form the claimant filled in by hand, signed and scanned"
+refines      = "Document"
+file_formats = ["pdf", "jpeg"]
+hints        = { intent = "scan" }
+
+[concept.DamagePhoto]
+description  = "A photo of the damage, taken by the claimant on their phone"
+refines      = "Image"
+file_formats = ["jpeg", "png", "webp"]
+hints        = { intent = "photo" }
+
+[concept.Policy]
+description  = "The home insurance policy the claimant holds, with its clauses and exclusions"
+refines      = "Document"
+file_formats = ["pdf"]
+
+# ─── What the method works out ──────────────────────────────────────────────
+
+[concept.ClaimDetails]
+description = "What the claim form says happened, and what the claimant asks for"
+
+[concept.ClaimDetails.structure]
+claim_number   = { type = "text", description = "The claim's reference number", required = true, hints = { intent = "identifier" } }
+incident       = { type = "text", description = "What happened, in the claimant's own words", required = true, hints = { intent = "prose", part = "body" } }
+incident_date  = { type = "date", description = "When it happened", required = true }
+amount_claimed = { type = "number", description = "The amount claimed, in euros", required = true, unit = "EUR", hints = { intent = "quantity", part = "metric" } }
+
+[concept.DamageObservation]
+description = "What one photo shows of the damage"
+
+[concept.DamageObservation.structure]
+what_is_shown = { type = "text", description = "What the photo shows, in one sentence", required = true, hints = { part = "summary" } }
+severity      = { type = "integer", description = "How severe the damage looks, from 1 to 5", minimum = 1, maximum = 5, required = true, hints = { intent = "rating", part = "metric" } }
+consistent    = { type = "boolean", description = "Whether the photo matches the incident the form describes", required = true }
+
+[concept.CoverageAssessment]
+description = "Whether the policy covers the claim, how much it pays, and why"
+
+[concept.CoverageAssessment.structure]
+headline = { type = "text", description = "The assessment in a few words", required = true, hints = { part = "title", intent = "label" } }
+decision = { description = "What to do with the claim", required = true, hints = { part = "verdict" }, choices = [
+  { value = "approve", label = "Approve", tone = "positive" },
+  { value = "investigate", label = "Investigate", tone = "caution", description = "Send an adjuster to see the damage before deciding" },
+  { value = "deny", label = "Deny", tone = "negative" },
+] }
+covered_amount = { type = "number", description = "The amount the policy covers, in euros", required = true, unit = "EUR", hints = { part = "metric", intent = "quantity" } }
+reasoning = { type = "text", description = "Why, in two sentences", required = true, hints = { part = "summary" } }
+clauses_cited = { type = "list", item_type = "text", description = "The policy clauses the assessment rests on", hints = { part = "evidence" } }
+
+[concept.LetterContent]
+description = "The words of a letter, before it is laid out on a page"
+
+[concept.LetterContent.structure]
+subject = { type = "text", description = "The letter's subject line", required = true, hints = { part = "title", intent = "label" } }
+body    = { type = "text", description = "The letter itself", required = true, hints = { part = "body", intent = "prose" } }
+
+[concept.ClaimResponse]
+description  = "The letter or brief that answers the claim, laid out as a file"
+refines      = "Document"
+file_formats = ["docx", "pdf"]
+
+# ─── The method ─────────────────────────────────────────────────────────────
+
+[pipe.triage_claim]
+type = "PipeSequence"
+description = "Reads the claim and its photos, checks them against the policy, decides, and answers"
+activity = "Triaging the claim"
+action = "Triage the claim"
+output = "ClaimResponse"
+steps = [
+  { pipe = "read_claim_form", result = "claim_pages" },
+  { pipe = "extract_claim_details", result = "details" },
+  { pipe = "inspect_photo", batch_over = "photos", batch_as = "photo", result = "observations" },
+  { pipe = "read_policy", result = "policy_pages" },
+  { pipe = "assess_coverage", result = "assessment" },
+  { pipe = "answer_claim", result = "response" },
+]
+
+[pipe.triage_claim.inputs]
+claim_form     = { concept = "ClaimForm", hints = { role = "subject" } }
+photos         = { concept = "DamagePhoto[]", hints = { role = "subject" } }
+policy         = { concept = "Policy", hints = { role = "reference" } }
+claimant_name  = { concept = "Text", hints = { role = "context", intent = "label" } }
+adjuster_notes = { concept = "Text", hints = { role = "guidance", intent = "prose" } }
+reply_language = { concept = "Text", hints = { role = "setting", intent = "label" } }
+
+[pipe.read_claim_form]
+type        = "PipeExtract"
+description = "Reads the pages of the scanned claim form"
+activity    = "Reading the claim form"
+action      = "Read the claim form"
+inputs      = { claim_form = "ClaimForm" }
+output      = "Page[]"
+
+[pipe.extract_claim_details]
+type = "PipeLLM"
+description = "Pulls what happened and what is claimed out of the form's pages"
+activity = "Working out what is claimed"
+action = "Work out what is claimed"
+hints = { task = "extraction" }
+inputs = { claim_pages = "Page[]" }
+output = "ClaimDetails"
+prompt = """
+Read this claim form and say what happened, when, and how much is claimed:
+
+@claim_pages
+"""
+
+[pipe.inspect_photo]
+type = "PipeLLM"
+description = "Looks at one photo of the damage and says what it shows and how bad it is"
+activity = "Looking at a photo of the damage"
+action = "Look at a photo of the damage"
+hints = { task = "inspection" }
+inputs = { photo = "DamagePhoto", details = "ClaimDetails" }
+output = "DamageObservation"
+prompt = """
+Here is what the claimant says happened:
+
+@details.incident
+
+Describe what this photo shows, rate the damage from 1 to 5, and say whether it matches the story:
+
+$photo
+"""
+
+[pipe.read_policy]
+type        = "PipeExtract"
+description = "Reads the pages of the policy"
+activity    = "Reading the policy"
+action      = "Read the policy"
+inputs      = { policy = "Policy" }
+output      = "Page[]"
+
+[pipe.assess_coverage]
+type = "PipeLLM"
+description = "Checks the claim and the photos against the policy's clauses and decides what to do"
+activity = "Checking the claim against the policy"
+action = "Check the claim against the policy"
+hints = { task = "decision", focus = "key", stakes = "high" }
+inputs = { details = "ClaimDetails", observations = "DamageObservation[]", policy_pages = "Page[]", adjuster_notes = "Text" }
+output = "CoverageAssessment"
+prompt = """
+Decide whether this claim is covered, how much the policy pays, and whether to approve it, send an adjuster, or deny it.
+Cite the clauses you rely on.
+
+The claim:
+@details
+
+What the photos show:
+@observations
+
+The adjuster's notes: $adjuster_notes
+
+The policy:
+@policy_pages
+"""
+
+[pipe.answer_claim]
+type            = "PipeCondition"
+description     = "Answers the claim the way the decision says"
+activity        = "Answering the claimant"
+action          = "Answer the claimant"
+inputs          = { assessment = "CoverageAssessment", details = "ClaimDetails", claimant_name = "Text", reply_language = "Text" }
+output          = "ClaimResponse"
+expression      = "assessment.decision"
+default_outcome = "fail"
+
+[pipe.answer_claim.outcomes]
+approve     = { pipe = "pay_out", label = "Pay out", tone = "positive" }
+investigate = { pipe = "send_adjuster", label = "Send an adjuster", tone = "caution" }
+deny        = { pipe = "decline_claim", label = "Decline", tone = "negative" }
+
+# ─── Approve: the payout letter, as a PDF ─────────────────────────
+
+[pipe.pay_out]
+type = "PipeSequence"
+description = "Writes the payout letter and lays it out as a PDF"
+activity = "Paying out"
+action = "Pay out"
+inputs = { assessment = "CoverageAssessment", details = "ClaimDetails", claimant_name = "Text", reply_language = "Text" }
+output = "ClaimResponse"
+steps = [
+  { pipe = "write_payout_letter", result = "letter" },
+  { pipe = "print_payout_letter", result = "response" },
+]
+
+[pipe.write_payout_letter]
+type = "PipeLLM"
+description = "Writes the letter telling the claimant what will be paid"
+activity = "Writing the payout letter"
+action = "Write the payout letter"
+inputs = { assessment = "CoverageAssessment", details = "ClaimDetails", claimant_name = "Text", reply_language = "Text" }
+output = "LetterContent"
+prompt = """
+Write, in $reply_language, a warm letter to $claimant_name confirming the payout for claim $details.claim_number.
+
+@assessment
+"""
+
+[pipe.print_payout_letter]
+type        = "PipeDocGen"
+description = "Lays the payout letter out as a PDF"
+activity    = "Laying out the payout letter"
+action      = "Lay out the payout letter"
+inputs      = { letter = "LetterContent" }
+output      = "ClaimResponse"
+format      = "pdf"
+filename    = "payout-letter"
+
+# ─── Investigate: the adjuster's brief, as a PDF ────────────────────────────
+
+[pipe.send_adjuster]
+type = "PipeSequence"
+description = "Writes the brief an adjuster takes on the visit and lays it out as a PDF"
+activity = "Sending an adjuster"
+action = "Send an adjuster"
+inputs = { assessment = "CoverageAssessment", details = "ClaimDetails", claimant_name = "Text", reply_language = "Text" }
+output = "ClaimResponse"
+steps = [
+  { pipe = "brief_adjuster", result = "brief" },
+  { pipe = "print_adjuster_brief", result = "response" },
+]
+
+[pipe.brief_adjuster]
+type = "PipeLLM"
+description = "Writes what the adjuster must look at on the visit"
+activity = "Briefing the adjuster"
+action = "Brief the adjuster"
+inputs = { assessment = "CoverageAssessment", details = "ClaimDetails", claimant_name = "Text", reply_language = "Text" }
+output = "LetterContent"
+prompt = """
+Write, in $reply_language, a brief for the adjuster visiting $claimant_name about claim $details.claim_number.
+List what to check on site, given these doubts:
+
+@assessment
+"""
+
+[pipe.print_adjuster_brief]
+type        = "PipeDocGen"
+description = "Lays the adjuster's brief out as a PDF"
+activity    = "Laying out the brief"
+action      = "Lay out the brief"
+inputs      = { brief = "LetterContent" }
+output      = "ClaimResponse"
+format      = "pdf"
+filename    = "adjuster-brief"
+
+# ─── Deny: the decline letter, as a PDF ─────────────────────────────────────
+
+[pipe.decline_claim]
+type = "PipeSequence"
+description = "Writes the decline letter and lays it out as a PDF"
+activity = "Declining the claim"
+action = "Decline the claim"
+inputs = { assessment = "CoverageAssessment", details = "ClaimDetails", claimant_name = "Text", reply_language = "Text" }
+output = "ClaimResponse"
+steps = [
+  { pipe = "write_decline_letter", result = "letter" },
+  { pipe = "print_decline_letter", result = "response" },
+]
+
+[pipe.write_decline_letter]
+type = "PipeLLM"
+description = "Writes the letter explaining, clause by clause, why the claim is declined"
+activity = "Writing the decline letter"
+action = "Write the decline letter"
+inputs = { assessment = "CoverageAssessment", details = "ClaimDetails", claimant_name = "Text", reply_language = "Text" }
+output = "LetterContent"
+prompt = """
+Write, in $reply_language, a respectful letter to $claimant_name declining claim $details.claim_number.
+Explain the clauses it falls under:
+
+@assessment
+"""
+
+[pipe.print_decline_letter]
+type        = "PipeDocGen"
+description = "Lays the decline letter out as a PDF"
+activity    = "Laying out the decline letter"
+action      = "Lay out the decline letter"
+inputs      = { letter = "LetterContent" }
+output      = "ClaimResponse"
+format      = "pdf"
+filename    = "decline-letter"

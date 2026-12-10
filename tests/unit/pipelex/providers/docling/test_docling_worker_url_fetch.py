@@ -66,7 +66,7 @@ class TestDoclingWorkerUrlFetch:
         with pytest.raises(ExtractJobFailureError, match="stop after recording the source"):
             await worker._extract_from_source(source_uri="https://example.com/doc.pdf")  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-        fetch_mock.assert_awaited_once_with("https://example.com/doc.pdf")
+        fetch_mock.assert_awaited_once_with("https://example.com/doc.pdf", checked_as="https://example.com/doc.pdf")
         assert len(docling_sources) == 1
         assert docling_sources[0] != "https://example.com/doc.pdf"
         assert docling_sources[0].endswith(".pdf")
@@ -90,7 +90,7 @@ class TestDoclingWorkerUrlFetch:
         with pytest.raises(ExtractJobFailureError):
             await worker._extract_from_source(source_uri=url)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-        fetch_mock.assert_awaited_once_with(expected_download_url)
+        fetch_mock.assert_awaited_once_with(expected_download_url, checked_as=url)
 
     @pytest.mark.parametrize(
         ("named_after", "media_type", "expected_suffix"),

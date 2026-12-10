@@ -15,13 +15,13 @@ import typer
 from mthds.protocol.problem.models import Problem
 from mthds.protocol.problem.registry import CoreCode
 from pipelex_sdk.errors import (
+    ExecuteUnsupportedError,
     InvalidLocalSourceError,
     MethodFileTransferError,
     MethodFileTransferOperation,
     MethodFileTransferReason,
     MissingMainStuffError,
     PipelexRequestError,
-    PipelineExecuteTimeoutError,
     RunFailedError,
     RunTimeoutError,
     StoredTextLoadError,
@@ -427,12 +427,12 @@ class TestRunHostedEnvelope:
     @pytest.mark.parametrize(
         "error",
         [
-            PipelineExecuteTimeoutError("The blocking execute was cut off after 30s", elapsed_seconds=30.0),
+            ExecuteUnsupportedError("The deployment does not serve POST /v1/execute", api_url="http://runner.example"),
             RunTimeoutError("Run 'run_7' did not finish within 1200s", run_id="run_7", timeout_seconds=1200.0),
             UnsupportedUploadCapabilityError("The deployment takes no uploads", filename="a.pdf"),
             InvalidLocalSourceError("Cannot read ./missing.pdf", source="./missing.pdf"),
         ],
-        ids=["blocking_execute_cut_off", "timed_out", "no_uploads", "unreadable_local_file"],
+        ids=["blocking_execute_declined", "timed_out", "no_uploads", "unreadable_local_file"],
     )
     def test_a_client_side_failure_gives_the_next_step_the_human_cli_gives(
         self, mocker: MockerFixture, capsys: pytest.CaptureFixture[str], error: PipelexRequestError

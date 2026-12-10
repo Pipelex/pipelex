@@ -1,0 +1,235 @@
+# The flowchart spike's method, its document steps printing PDF: the one format the built-in document engine
+# prints, so the corpus gate validates it with no engine plugin installed.
+domain      = "quarterly_review_deck"
+description = "Turning a region's sales workbook into the quarterly business review: the figures, three analyses side by side, a verdict on the quarter, and the deck built on last quarter's slides"
+main_pipe   = "build_quarterly_review"
+
+# ─── What comes in ──────────────────────────────────────────────────────────
+
+[concept.SalesWorkbook]
+description  = "The region's sales workbook for the quarter: bookings, renewals, churn and the pipeline"
+refines      = "Document"
+file_formats = ["xlsx", "csv"]
+
+[concept.PreviousDeck]
+description  = "Last quarter's review deck, whose slides the new deck is built on"
+refines      = "Document"
+file_formats = ["pptx"]
+
+# ─── What the method works out ──────────────────────────────────────────────
+
+[concept.QuarterFigures]
+description = "The quarter's headline numbers, read off the workbook"
+
+[concept.QuarterFigures.structure]
+revenue          = { type = "number", description = "Revenue booked in the quarter", required = true, unit = "EUR", hints = { intent = "quantity", part = "metric" } }
+growth_rate      = { type = "number", description = "Growth against the same quarter last year", required = true, unit = "percent", hints = { intent = "quantity", part = "metric" } }
+churned_accounts = { type = "integer", description = "Accounts lost in the quarter", required = true, hints = { intent = "quantity", part = "metric" } }
+pipeline_value   = { type = "number", description = "Value of the open pipeline for next quarter", required = true, unit = "EUR", hints = { intent = "quantity", part = "metric" } }
+top_deals        = { type = "list", item_type = "text", description = "The quarter's largest deals", hints = { part = "detail" } }
+
+[concept.SectionDraft]
+description = "One section of the review, ready to go on a slide"
+
+[concept.SectionDraft.structure]
+title    = { type = "text", description = "The section's title", required = true, hints = { part = "title", intent = "label" } }
+takeaway = { type = "text", description = "The one thing to remember from the section", required = true, hints = { part = "summary" } }
+bullets  = { type = "list", item_type = "text", description = "The points on the slide", required = true, hints = { part = "body" } }
+sources  = { type = "list", item_type = "text", description = "The workbook tabs or articles the section rests on", hints = { part = "evidence" } }
+
+[concept.QuarterAnalyses]
+description = "The three sections of the review, written side by side"
+
+[concept.QuarterAnalyses.structure]
+revenue_section = { type = "concept", concept_ref = "SectionDraft", description = "Where the revenue came from", required = true }
+churn_section   = { type = "concept", concept_ref = "SectionDraft", description = "Which accounts were lost and why", required = true }
+outlook_section = { type = "concept", concept_ref = "SectionDraft", description = "What next quarter looks like", required = true }
+
+[concept.QuarterVerdict]
+description = "How the quarter went, in one word and one number"
+
+[concept.QuarterVerdict.structure]
+headline = { type = "text", description = "The quarter in a few words", required = true, hints = { part = "title", intent = "label" } }
+health = { description = "How the region is doing against plan", required = true, hints = { part = "verdict" }, choices = [
+  { value = "ahead", label = "Ahead of plan", tone = "positive" },
+  { value = "on_track", label = "On track", tone = "neutral" },
+  { value = "at_risk", label = "At risk", tone = "caution" },
+  { value = "behind", label = "Behind plan", tone = "negative" },
+] }
+attainment = { type = "number", description = "Revenue as a share of plan", required = true, unit = "percent", hints = { part = "metric", intent = "quantity" } }
+executive_summary = { type = "text", description = "The quarter in three sentences, for the leadership team", required = true, hints = { part = "summary", intent = "prose" } }
+
+[concept.ReviewDeck]
+description  = "The quarterly review as a PDF deck"
+refines      = "Document"
+file_formats = ["pdf"]
+
+[concept.FiguresAppendix]
+description  = "The quarter's figures as a PDF, for the appendix"
+refines      = "Document"
+file_formats = ["pdf"]
+
+# ─── The method ─────────────────────────────────────────────────────────────
+
+[pipe.build_quarterly_review]
+type = "PipeSequence"
+description = "Reads the figures, analyses them three ways at once, judges the quarter and builds the deck and its appendix"
+activity = "Building the quarterly review"
+action = "Build the quarterly review"
+output = "ReviewDeck"
+steps = [
+  { pipe = "read_workbook", result = "workbook_pages" },
+  { pipe = "extract_figures", result = "figures" },
+  { pipe = "analyse_quarter", result = "analyses" },
+  { pipe = "judge_quarter", result = "verdict" },
+  { pipe = "print_appendix", result = "appendix" },
+  { pipe = "print_deck", result = "deck" },
+]
+
+[pipe.build_quarterly_review.inputs]
+sales_workbook = { concept = "SalesWorkbook", hints = { role = "subject" } }
+previous_deck  = { concept = "PreviousDeck", hints = { role = "reference" } }
+region         = { concept = "Text", hints = { role = "context", intent = "label" } }
+quarter        = { concept = "Text", hints = { role = "context", intent = "identifier" } }
+audience_notes = { concept = "Text", hints = { role = "guidance", intent = "prose" } }
+
+[pipe.read_workbook]
+type        = "PipeExtract"
+description = "Reads the tabs of the sales workbook"
+activity    = "Reading the workbook"
+action      = "Read the workbook"
+inputs      = { sales_workbook = "SalesWorkbook" }
+output      = "Page[]"
+
+[pipe.extract_figures]
+type = "PipeLLM"
+description = "Reads the quarter's headline numbers off the workbook"
+activity = "Reading off the figures"
+action = "Read off the figures"
+hints = { task = "extraction" }
+inputs = { workbook_pages = "Page[]", quarter = "Text" }
+output = "QuarterFigures"
+prompt = """
+Read the headline figures for $quarter off this sales workbook:
+
+@workbook_pages
+"""
+
+# ─── Three analyses side by side ────────────────────────────────────────────
+
+[pipe.analyse_quarter]
+type = "PipeParallel"
+description = "Analyses revenue, churn and the outlook at the same time"
+activity = "Analysing the quarter"
+action = "Analyse the quarter"
+hints = { focus = "key" }
+inputs = { figures = "QuarterFigures", region = "Text", quarter = "Text" }
+output = "QuarterAnalyses"
+add_each_output = true
+branches = [
+  { pipe = "analyse_revenue", result = "revenue_section" },
+  { pipe = "analyse_churn", result = "churn_section" },
+  { pipe = "forecast_outlook", result = "outlook_section" },
+]
+
+[pipe.analyse_revenue]
+type = "PipeLLM"
+description = "Explains where the revenue came from and how it grew"
+activity = "Analysing revenue"
+action = "Analyse revenue"
+inputs = { figures = "QuarterFigures", region = "Text" }
+output = "SectionDraft"
+prompt = """
+Write the revenue section of the $region quarterly review from these figures:
+
+@figures
+"""
+
+[pipe.analyse_churn]
+type = "PipeLLM"
+description = "Explains which accounts were lost and why"
+activity = "Analysing churn"
+action = "Analyse churn"
+inputs = { figures = "QuarterFigures", region = "Text" }
+output = "SectionDraft"
+prompt = """
+Write the churn section of the $region quarterly review from these figures:
+
+@figures
+"""
+
+[pipe.forecast_outlook]
+type = "PipeSequence"
+description = "Looks up the market's news for the region, then forecasts next quarter"
+activity = "Forecasting next quarter"
+action = "Forecast next quarter"
+inputs = { figures = "QuarterFigures", region = "Text", quarter = "Text" }
+output = "SectionDraft"
+steps = [
+  { pipe = "search_market_news", result = "market_news" },
+  { pipe = "draft_outlook", result = "outlook_section" },
+]
+
+[pipe.search_market_news]
+type        = "PipeSearch"
+description = "Searches the web for the quarter's market news in the region"
+activity    = "Searching the market news"
+action      = "Search the market news"
+inputs      = { region = "Text", quarter = "Text" }
+output      = "SearchResult"
+prompt      = "Market news and competitor moves in $region during $quarter"
+
+[pipe.draft_outlook]
+type = "PipeLLM"
+description = "Forecasts next quarter from the pipeline and the market news"
+activity = "Drafting the outlook"
+action = "Draft the outlook"
+inputs = { figures = "QuarterFigures", market_news = "SearchResult" }
+output = "SectionDraft"
+prompt = """
+Forecast next quarter from the open pipeline and the market news.
+
+@figures
+
+@market_news
+"""
+
+# ─── The verdict and the files ──────────────────────────────────────────────
+
+[pipe.judge_quarter]
+type = "PipeLLM"
+description = "Judges the quarter against plan and writes the executive summary"
+activity = "Judging the quarter"
+action = "Judge the quarter"
+hints = { focus = "key" }
+inputs = { figures = "QuarterFigures", analyses = "QuarterAnalyses", audience_notes = "Text" }
+output = "QuarterVerdict"
+prompt = """
+Judge this quarter against plan and write the executive summary for the leadership team.
+Keep in mind: $audience_notes
+
+@figures
+
+@analyses
+"""
+
+[pipe.print_appendix]
+type        = "PipeDocGen"
+description = "Lays the quarter's figures out as a PDF for the appendix"
+activity    = "Laying out the appendix"
+action      = "Lay out the appendix"
+hints       = { focus = "minor" }
+inputs      = { figures = "QuarterFigures" }
+output      = "FiguresAppendix"
+format      = "pdf"
+filename    = "figures-appendix"
+
+[pipe.print_deck]
+type        = "PipeDocGen"
+description = "Lays the verdict and the three sections out in the shape of last quarter's slides"
+activity    = "Building the deck"
+action      = "Build the deck"
+inputs      = { verdict = "QuarterVerdict", analyses = "QuarterAnalyses", previous_deck = "PreviousDeck" }
+output      = "ReviewDeck"
+format      = "pdf"
+filename    = "quarterly-review"

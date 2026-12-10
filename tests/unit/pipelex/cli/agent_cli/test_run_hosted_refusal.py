@@ -396,17 +396,17 @@ class TestRunHostedRefusal:
         assert {(request.url.host, request.url.port) for request in seen} == {("self-hosted.test", 8081)}
 
     @pytest.mark.usefixtures("tty_stdin")
-    def test_a_server_without_the_run_routes_serves_no_such_route(
+    def test_a_hosted_api_without_the_start_route_serves_no_such_route(
         self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], bundle_file: Path
     ) -> None:
-        """A server with neither `/v1/start` nor `/v1/execute` answers a bare 404: `request.not_found`, telling to check the origin."""
+        """A hosted API answering `/v1/start` with a bare 404 is `request.not_found`, telling to check the origin."""
         seen = _install_hosted_api(mocker, monkeypatch, status=404, body=GatewayAnswers.NOT_FOUND)
 
         with pytest.raises(typer.Exit):
             run_bundle_cmd(path=str(bundle_file), pipe="entry", output_format=CliOutputFormat.JSON, runner=RunExecution.HOSTED)
 
-        # The SDK falls back to a blocking execute when the run routes are absent, as a bare runner serves.
-        assert _routes(seen=seen) == [START_ROUTE, ("POST", "/v1/execute")]
+        # The handshake names the hosted API, which never serves the blocking execute, so nothing falls back to it.
+        assert _routes(seen=seen) == [START_ROUTE]
         problem = json.loads(capsys.readouterr().err)
         assert problem["code"] == "request.not_found"
         assert problem["status"] == 404

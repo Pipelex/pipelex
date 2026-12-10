@@ -1,0 +1,12 @@
+name = "invalid_file_formats_on_text_concept"
+description = "A note concept that claims file formats though it holds text"
+
+validity = "invalid"
+tier = "static"
+granularity = "focused"
+
+covers = [
+  "error.contract_fact_invalid",
+]
+
+expected_error = "contract_fact_invalid"

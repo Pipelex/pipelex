@@ -13,6 +13,15 @@ from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.concepts.validation import is_concept_ref_or_code_valid
 from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.language.contract_facts import ContractFactKey, ContractFactReason, malformed_fact_message
+from pipelex.language.file_formats import (
+    FILE_FORMATS_KEY,
+    FileClass,
+    file_class_of_site_kind,
+    inapplicable_tokens,
+    inapplicable_tokens_message,
+    malformed_file_formats_message,
+    not_a_file_site_message,
+)
 
 ConceptStructureBlueprintType = str | ConceptStructureBlueprint
 
@@ -34,6 +43,57 @@ class ConceptBlueprint(BaseModel):
     """What a number-valued concept counts (spec: mthds-format.md, Units): allowed only on a concept whose refinement chain
     reaches `native.Number`, and inherited by its refiners, the nearer declaration winning. A refinement of another concept
     of this library is judged once the library's concepts are known (`pipelex.libraries.contract_fact_sites`)."""
+    file_formats: list[str] | None = None
+    """The formats a file of this concept may be (spec: mthds-format.md, File Formats): allowed only on a concept whose
+    refinement chain reaches `native.Document`, `native.Image` or `native.Audio`, each token one its file class takes,
+    inherited by its refiners, the nearer declaration winning whole, and only ever narrowed by a refiner. A refinement of
+    another concept of this library is judged once the library's concepts are known (`pipelex.libraries.contract_fact_sites`)."""
+
+    @field_validator("file_formats", mode="before")
+    @classmethod
+    def refuse_malformed_file_formats(cls, file_formats: Any) -> Any:
+        if file_formats is None:
+            return file_formats
+        message = malformed_file_formats_message(value=file_formats)
+        if message is not None:
+            raise ContractFactInvalidError(message, fact=FILE_FORMATS_KEY, reason=ContractFactReason.MALFORMED)
+        return file_formats
+
+    @model_validator(mode="after")
+    def refuse_file_formats_this_concept_cannot_hold(self) -> "ConceptBlueprint":
+        """Refuse a `file_formats` on a concept known here not to be file-valued, and a token its file class does not take on a
+        concept refining a file native directly. A concept refining another declared concept is judged once the library's
+        concepts are known.
+        """
+        if self.file_formats is None:
+            return self
+        file_class = self.known_file_class
+        if file_class is None:
+            if self.refines and not NativeConceptCode.is_native_concept_ref_or_code(concept_ref_or_code=self.refines):
+                return self
+            msg = not_a_file_site_message(site="a concept")
+            raise ContractFactInvalidError(msg, fact=FILE_FORMATS_KEY, reason=ContractFactReason.INAPPLICABLE)
+        if wrong_tokens := inapplicable_tokens(formats=self.file_formats, file_class=file_class):
+            msg = inapplicable_tokens_message(tokens=wrong_tokens, file_class=file_class)
+            raise ContractFactInvalidError(msg, fact=FILE_FORMATS_KEY, reason=ContractFactReason.INAPPLICABLE)
+        return self
+
+    @property
+    def known_file_class(self) -> FileClass | None:
+        """The file class of a concept whose class this blueprint knows: one refining a file native directly, or backed by a
+        file native's class. `None` for any other concept, including one refining a declared concept.
+        """
+        native_code: NativeConceptCode
+        if isinstance(self.structure, str):
+            class_native = next((code for code in NativeConceptCode if code.structure_class_name == self.structure), None)
+            if class_native is None:
+                return None
+            native_code = class_native
+        elif self.structure is not None or not self.refines or not NativeConceptCode.is_native_concept_ref_or_code(concept_ref_or_code=self.refines):
+            return None
+        else:
+            native_code = NativeConceptCode(QualifiedRef.parse(self.refines).local_code)
+        return file_class_of_site_kind(site_kind=native_code.site_value_kind)
 
     @field_validator("unit", mode="before")
     @classmethod
@@ -124,9 +184,11 @@ class ConceptBlueprint(BaseModel):
         dumped: dict[str, Any] = handler(self)
         if dumped.get("hints") is None:
             dumped.pop("hints", None)
-        # An absent unit is an absent member too, so a library that authors none keeps its fingerprint.
+        # An absent unit or file_formats is an absent member too, so a library that authors none keeps its fingerprint.
         if dumped.get("unit") is None:
             dumped.pop("unit", None)
+        if dumped.get("file_formats") is None:
+            dumped.pop("file_formats", None)
         return dumped
 
     @field_validator("refines", mode="before")

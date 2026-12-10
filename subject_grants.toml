@@ -3616,10 +3616,6 @@ rationale = "Verb-object: walks the schema node tree; the visitor stays keyword.
 param = "text"
 rationale = "Verb-object: formats the text; formatting options stay keyword."
 
-["pipelex/libraries/concept/concept_library.py::ConceptLibrary.get_optional_concept"]
-param = "concept_ref"
-rationale = "Library getter keyed by the concept ref; single operand."
-
 ["pipelex/libraries/concept/concept_library.py::ConceptLibrary.get_optional_entry_concept"]
 param = "concept_ref_or_code"
 rationale = "Entry affordance keyed by the human-supplied concept string; single operand, mirroring get_optional_entry_pipe."
@@ -3639,6 +3635,10 @@ rationale = "Verb-object: adds the concepts; single operand."
 ["pipelex/libraries/concept/concept_library_abstract.py::ConceptLibraryAbstract.add_new_concept"]
 param = "concept"
 rationale = "Verb-object: adds the concept; single operand."
+
+["pipelex/libraries/concept/concept_library_abstract.py::ConceptLibraryAbstract.get_optional_concept"]
+param = "concept_ref"
+rationale = "Library getter keyed by the concept ref; single operand, matching the granted ConceptLibrary override and used as a lookup callable."
 
 ["pipelex/libraries/concept/concept_library_abstract.py::ConceptLibraryAbstract.list_concepts_by_domain"]
 param = "domain_code"
@@ -3771,10 +3771,6 @@ rationale = "Builds the message for the colliding pipe ref; the declarations sta
 ["pipelex/libraries/library_crate_factory.py::LibraryCrateFactory._declaration_sort_key"]
 param = "declaration"
 rationale = "Sort-key function over the declaration; single operand."
-
-["pipelex/libraries/library_crate_factory.py::LibraryCrateFactory._reconcile_pipe_collision"]
-param = "pipe_ref"
-rationale = "Verb-object: reconciles the collision at the pipe ref; the colliding declarations stay keyword."
 
 ["pipelex/libraries/library_crate_factory.py::LibraryCrateFactory.make_from_blueprints"]
 param = "blueprints"
@@ -4479,6 +4475,10 @@ rationale = "Verb-object: prepares the job for the pipe; job fields stay keyword
 ["pipelex/pipeline/file_input_consumers.py::collect_file_input_consumers"]
 param = "entry_pipe"
 rationale = "Collects the file input consumers of the entry pipe, its single operand."
+
+["pipelex/pipeline/file_input_consumers.py::walk_file_inputs"]
+param = "entry_pipe"
+rationale = "Verb-object over the entry pipe; run_method_derivation calls it positionally, as collect_file_input_consumers."
 
 ["pipelex/pipeline/fixes/applicability.py::is_safe_fix_for_load_scope"]
 param = "fix"
@@ -6596,6 +6596,10 @@ rationale = "Keyed accessor by the key; single operand."
 param = "key"
 rationale = "Keyed accessor by the storage key; single operand."
 
+["pipelex/tools/storage/storage_provider_abstract.py::StorageProviderAbstract._load_head_with_metadata"]
+param = "key"
+rationale = "Keyed accessor by the storage key; single operand, as _load_head."
+
 ["pipelex/tools/storage/storage_provider_abstract.py::StorageProviderAbstract._load_metadata"]
 param = "key"
 rationale = "Keyed accessor by the storage key; single operand, as _load_size."
@@ -6623,6 +6627,10 @@ rationale = "Keyed accessor by the uri; single operand."
 ["pipelex/tools/storage/storage_provider_abstract.py::StorageProviderAbstract.load_head"]
 param = "uri"
 rationale = "Keyed accessor by the uri; single operand."
+
+["pipelex/tools/storage/storage_provider_abstract.py::StorageProviderAbstract.load_head_with_metadata"]
+param = "uri"
+rationale = "Keyed accessor by the uri; single operand, as load_head."
 
 ["pipelex/tools/storage/storage_provider_abstract.py::StorageProviderAbstract.load_metadata"]
 param = "uri"

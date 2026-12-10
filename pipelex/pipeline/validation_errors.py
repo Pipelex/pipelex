@@ -254,6 +254,22 @@ def _hint_reason(*, error_type: HintLintErrorType) -> MethodHintInvalidReason:
             return MethodHintInvalidReason.INAPPLICABLE_PART
         case HintLintErrorType.HINT_DUPLICATE_PART:
             return MethodHintInvalidReason.DUPLICATE_PART
+        case HintLintErrorType.HINT_UNKNOWN_STAGE:
+            return MethodHintInvalidReason.UNKNOWN_STAGE
+        case HintLintErrorType.HINT_INAPPLICABLE_STAGE:
+            return MethodHintInvalidReason.INAPPLICABLE_STAGE
+        case HintLintErrorType.HINT_UNKNOWN_TASK:
+            return MethodHintInvalidReason.UNKNOWN_TASK
+        case HintLintErrorType.HINT_INAPPLICABLE_TASK:
+            return MethodHintInvalidReason.INAPPLICABLE_TASK
+        case HintLintErrorType.HINT_UNKNOWN_FOCUS:
+            return MethodHintInvalidReason.UNKNOWN_FOCUS
+        case HintLintErrorType.HINT_INAPPLICABLE_FOCUS:
+            return MethodHintInvalidReason.INAPPLICABLE_FOCUS
+        case HintLintErrorType.HINT_UNKNOWN_STAKES:
+            return MethodHintInvalidReason.UNKNOWN_STAKES
+        case HintLintErrorType.HINT_INAPPLICABLE_STAKES:
+            return MethodHintInvalidReason.INAPPLICABLE_STAKES
 
 
 def _hint_facts(*, item: ValidationErrorItem) -> dict[str, Any]:

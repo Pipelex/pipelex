@@ -107,6 +107,7 @@ class GraphTracerProtocol(Protocol):
         concept_data: list[dict[str, Any]] | None = None,
         description: str | None = None,
         activity: str | None = None,
+        action: str | None = None,
         domain_code: str | None = None,
         step_count: int | None = None,
         branch_count: int | None = None,
@@ -126,6 +127,7 @@ class GraphTracerProtocol(Protocol):
             concept_data: Optional list of serialized concept dicts for the concept registry.
             description: Optional human-readable pipe description (mirrored onto NodeSpec).
             activity: The pipe's `activity`, the words a run view shows for it in place of its description (mirrored onto NodeSpec).
+            action: The pipe's `action`, its task in the imperative, which a drawing of the method titles it with (mirrored onto NodeSpec).
             domain_code: Optional domain code of the pipe (mirrored onto NodeSpec).
             step_count: On a PipeSequence, the number of steps its author wrote.
             branch_count: On a PipeParallel, the number of its branches.
@@ -460,6 +462,7 @@ class GraphTracerNoOp(GraphTracerProtocol):
         concept_data: list[dict[str, Any]] | None = None,
         description: str | None = None,
         activity: str | None = None,
+        action: str | None = None,
         domain_code: str | None = None,
         step_count: int | None = None,
         branch_count: int | None = None,

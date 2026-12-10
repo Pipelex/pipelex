@@ -103,11 +103,16 @@ You can specify multiple inputs by using a list of concepts. For example, `input
     - `hints`, the slot's [intent hints](../concepts/intent-hints.md), including its `role`;
     - `description`, a non-empty sentence a form shows in place of the concept's description;
     - the [contract facts](../concepts/inline-structures.md#contract-facts) of the slot's value, when its concept is text-, number-, date- or time-valued, never `aggregate`; on a plural slot they apply to each item;
-    - `choices`, on a text-valued slot only, as on a [choice field](../concepts/inline-structures.md#choice-fields-enums); beside `choices` a slot takes no length, `pattern`, `format` or `examples`.
+    - `choices`, on a text-valued slot only, as on a [choice field](../concepts/inline-structures.md#choice-fields-enums); beside `choices` a slot takes no length, `pattern`, `format` or `examples`;
+    - `file_formats`, on a slot holding a `Document`, an `Image` or an `Audio`, narrowing the [file formats](../concepts/file-formats.md) its concept takes; on a plural slot it applies to each file.
 
     Anything else is a validation error, and a fact on a slot whose concept holds no plain value, a structured concept for instance, is refused with the reason `not_value_slot`. A slot's constraints and options are enforced on the value a caller sends to the run's entry pipe, a text given by URL or stored for being large included, which is read for the check and refused as `input.invalid` when it breaks one or cannot be read, and they are stated on the slot's input JSON Schema. A slot table carrying none of these keys is the same slot as the plain string: `x = { concept = "Text" }` and `x = "Text"` parse to identical blueprints.
 
 *   **`activity`** (optional): A short phrase a person watching a run reads while the pipe works, such as `activity = "Reading the lease"`. It is one line, never empty, and a contract-only signature does not carry it. The run's graph carries it on the pipe's node as `activity`, beside its `description`, and so does the trace event that starts the node, so a timeline shows it in place of the description.
+
+*   **`action`** (optional): The pipe's task in the imperative, written for a person reading the method rather than watching it run, such as `action = "Read the lease"`. A drawing of the method titles the step with it. It is one line, never empty, never derived from `activity`, and a contract-only signature does not carry it. The run's graph carries it on the pipe's node as `action`, beside `activity`, and so does the trace event that starts the node.
+
+*   **`hints`** (optional): The pipe's own [hints](../concepts/intent-hints.md#hints-on-a-pipe), saying where the step sits in the method (`stage`), what kind of work it does (`task`), how much it matters to a reader (`focus`) and what a mistake there costs (`stakes`), such as `hints = { stage = "judgment", task = "decision", stakes = "high" }`. They are non-normative, and a contract-only signature does not carry them.
 
 *   **`output_filename`** (optional): On an operator whose output is an `Image`, a `Document` or an `Audio`, a Jinja2 template naming the file the pipe writes, such as `output_filename = "{{ counterparty }} - NDA review"`. It reads only declared inputs, counts as reading them, and must guard every optional input it names with `{% if %}`. A controller writes no file of its own, so it does not carry one. See [Naming the files a step produces](#naming-the-files-a-step-produces).
 

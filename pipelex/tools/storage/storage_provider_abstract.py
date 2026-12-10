@@ -197,6 +197,32 @@ class StorageProviderAbstract(ABC):
         stored_data = await self._load_with_metadata(key)
         return stored_data.data[:nb_bytes]
 
+    async def load_head_with_metadata(self, uri: str, *, nb_bytes: int) -> StoredData:
+        """Load the first bytes of a stored object, with the media type the provider recorded for it when it reports one.
+
+        Args:
+            uri: Full URI including PIPELEX_STORAGE_SCHEME prefix.
+            nb_bytes: How many leading bytes to read. An object shorter than this is read whole.
+
+        Returns:
+            At most `nb_bytes` leading bytes of the object, and its recorded media type, `None` when the provider reports
+            none in the read.
+        """
+        key = self._strip_scheme(uri)
+        return await self._load_head_with_metadata(key, nb_bytes=nb_bytes)
+
+    async def _load_head_with_metadata(self, key: str, *, nb_bytes: int) -> StoredData:
+        """Load the first bytes of an object by key, with its recorded media type.
+
+        This default reads a range through `_load_head` when the provider overrides it, which reports no media type, and
+        otherwise loads the whole object with its metadata and slices it. A provider whose ranged read also answers the
+        object's recorded type overrides this hook.
+        """
+        if self._overrides(hook_name="_load_head"):
+            return StoredData(data=await self._load_head(key, nb_bytes=nb_bytes))
+        stored_data = await self._load_with_metadata(key)
+        return StoredData(data=stored_data.data[:nb_bytes], mime_type=stored_data.mime_type)
+
     async def load_with_metadata_capped(self, uri: str, *, max_bytes: int) -> CappedStoredData:
         """Load an object with its MIME type unless it is past ``max_bytes``, holding as little of one past it as the provider allows.
 
