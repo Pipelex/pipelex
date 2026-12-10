@@ -141,7 +141,7 @@ class GcpStorageProvider(StorageProviderAbstract):
         """
         return await asyncio.to_thread(self._load_with_metadata_sync, key)
 
-    def _load_head_sync(self, key: str, *, nb_bytes: int) -> bytes:
+    def _load_head_sync(self, key: str, *, nb_bytes: int) -> StoredData:
         """Synchronous implementation of the head read for use with to_thread.
 
         Args:
@@ -149,7 +149,7 @@ class GcpStorageProvider(StorageProviderAbstract):
             nb_bytes: How many leading bytes to read.
 
         Returns:
-            At most `nb_bytes` leading bytes of the object.
+            At most `nb_bytes` leading bytes of the object, and the type the download's response reports for it.
 
         Raises:
             StorageFileNotFoundError: If the object does not exist.
@@ -169,13 +169,15 @@ class GcpStorageProvider(StorageProviderAbstract):
             blob = bucket.blob(key)
             # The end offset is inclusive.
             data: bytes = blob.download_as_bytes(start=0, end=nb_bytes - 1)
-            return data[:nb_bytes]
+            # The download fills the blob's properties from its response's headers, the object's recorded type included.
+            content_type: str | None = blob.content_type
+            return StoredData(data=data[:nb_bytes], mime_type=content_type)
         except NotFound as exc:  # pyright: ignore[reportUnknownVariableType]
             msg = f"Object not found in GCS: '{key}'"
             raise StorageFileNotFoundError(msg).with_params(scheme=self.storage_kind) from exc
         except RequestRangeNotSatisfiable:  # pyright: ignore[reportUnknownVariableType]
             # GCS refuses any range over an empty object: its head is empty.
-            return b""
+            return StoredData(data=b"")
         except (Forbidden, Unauthorized) as exc:  # pyright: ignore[reportUnknownVariableType]
             msg = f"Failed to load object from GCS: '{key}': {exc}"
             raise StorageGcpError(msg).with_error_code(PipelexErrorCode.CONFIG_CREDENTIAL_REFUSED) from exc
@@ -198,6 +200,12 @@ class GcpStorageProvider(StorageProviderAbstract):
             StorageFileNotFoundError: If the object does not exist.
             StorageGcpError: If the GCS operation fails.
         """
+        stored_head = await asyncio.to_thread(self._load_head_sync, key, nb_bytes=nb_bytes)
+        return stored_head.data
+
+    @override
+    async def _load_head_with_metadata(self, key: str, *, nb_bytes: int) -> StoredData:
+        """Load the first bytes of a GCS object with a ranged download, with the type its response reports for it."""
         return await asyncio.to_thread(self._load_head_sync, key, nb_bytes=nb_bytes)
 
     def _get_existing_blob_sync(self, key: str) -> Any:

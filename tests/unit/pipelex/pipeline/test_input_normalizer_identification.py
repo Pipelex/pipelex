@@ -35,6 +35,7 @@ from pipelex.pipeline.input_normalizer import (
 )
 from pipelex.tools.misc.filetype_utils import FILE_HEAD_NB_BYTES
 from pipelex.tools.storage.local_storage_provider import LocalStorageProvider
+from pipelex.tools.storage.storage_provider_abstract import StoredData
 from pipelex.tools.uri.resolved_uri import UriKind
 
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -96,7 +97,7 @@ def storage(mocker: MockerFixture, tmp_path: Path) -> LocalStorageProvider:
 class TestFileInputIdentification:
     async def test_a_stored_docx_without_mime_type_gets_stamped_from_a_head_read(self, storage: LocalStorageProvider, mocker: MockerFixture):
         uri = await storage.store(data=DOCX_BYTES, key="org/uploads/transcript.docx")
-        head_spy = mocker.spy(storage, "load_head")
+        head_spy = mocker.spy(storage, "load_head_with_metadata")
         full_load_spy = mocker.spy(storage, "load")
         memory = _memory(transcript=DocumentContent(url=uri))
 
@@ -137,7 +138,7 @@ class TestFileInputIdentification:
 
     async def test_an_http_url_is_never_fetched_and_keeps_its_declared_type(self, storage: LocalStorageProvider, mocker: MockerFixture):
         http_get = mocker.patch("httpx.AsyncClient.get")
-        head_spy = mocker.spy(storage, "load_head")
+        head_spy = mocker.spy(storage, "load_head_with_metadata")
         memory = _memory(
             page=DocumentContent(url="https://example.com/report", mime_type="text/html"), other=DocumentContent(url="https://example.com/x")
         )
@@ -238,9 +239,9 @@ class TestFileInputIdentification:
         uris = [await storage.store(data=PDF_BYTES, key=f"org/uploads/{index}.pdf") for index in range(nb_files)]
         in_flight = 0
         peak_in_flight = 0
-        original_load_head = storage.load_head
+        original_load_head = storage.load_head_with_metadata
 
-        async def _slow_load_head(uri: str, *, nb_bytes: int) -> bytes:
+        async def _slow_load_head(uri: str, *, nb_bytes: int) -> StoredData:
             nonlocal in_flight, peak_in_flight
             in_flight += 1
             peak_in_flight = max(peak_in_flight, in_flight)
@@ -248,7 +249,7 @@ class TestFileInputIdentification:
             in_flight -= 1
             return await original_load_head(uri, nb_bytes=nb_bytes)
 
-        mocker.patch.object(storage, "load_head", side_effect=_slow_load_head)
+        mocker.patch.object(storage, "load_head_with_metadata", side_effect=_slow_load_head)
         memory = _memory(transcripts=ListContent[DocumentContent](items=[DocumentContent(url=uri) for uri in uris]))
 
         await prepare_file_inputs(memory, storage_scope=STORAGE_SCOPE, read_scope=None, is_relocation_enabled=True)

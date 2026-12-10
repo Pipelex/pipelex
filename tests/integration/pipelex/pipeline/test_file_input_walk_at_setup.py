@@ -16,7 +16,7 @@ from pipelex.pipeline import execution_seams as execution_seams_module
 from pipelex.pipeline import validate_in_process as validate_in_process_module
 from pipelex.pipeline.exceptions import FileInputWalkBudgetError, ValidateBundleError
 from pipelex.pipeline.execution_seams import acquire_library, prepare_pipe_job
-from pipelex.pipeline.file_input_consumers import FileInputConsumer, collect_file_input_consumers
+from pipelex.pipeline.file_input_consumers import FileInputWalk, walk_file_inputs
 from pipelex.pipeline.validate_in_process import validate_bundles_in_process
 from pipelex.system.configuration.configs import PipelineExecutionConfig
 from pipelex.system.pipe_run_mode import PipeRunMode
@@ -131,11 +131,11 @@ class TestFileInputWalkAtSetup:
     async def test_the_walk_runs_in_the_method_derivation_pool(self, mocker: MockerFixture, shared_levels_pipe: PipeAbstract) -> None:
         walk_threads: list[str] = []
 
-        def _recording_walk(entry_pipe: PipeAbstract) -> dict[str, list[FileInputConsumer]]:
+        def _recording_walk(entry_pipe: PipeAbstract) -> FileInputWalk:
             walk_threads.append(threading.current_thread().name)
-            return collect_file_input_consumers(entry_pipe)
+            return walk_file_inputs(entry_pipe)
 
-        mocker.patch.object(execution_seams_module, "collect_file_input_consumers", side_effect=_recording_walk)
+        mocker.patch.object(execution_seams_module, "walk_file_inputs", side_effect=_recording_walk)
 
         await _prepare(pipe=shared_levels_pipe, mock_inputs=False, inputs=PipelineInputs({"transcript": _TRANSCRIPT_URL}))
 

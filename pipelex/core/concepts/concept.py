@@ -11,6 +11,7 @@ from pipelex.core.concepts.concept_representation_generator import (
 )
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint
 from pipelex.core.concepts.exceptions import ConceptCodeError, ConceptValueError
+from pipelex.core.concepts.file_format_fields import FileFormatField
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.concepts.validation import is_concept_ref_or_code_valid, validate_concept_code
 from pipelex.core.domains.domain import SpecialDomain
@@ -72,6 +73,11 @@ class Concept(ConceptAbstract):
     hints, its resolved unit and its fields' facts; `None` when it states none. Resolved once its library's concepts are
     all loaded (`resolve_meaning_facts`), since a unit inherited along `refines` or held by a `concept` field needs
     the concepts it names. Excluded from serialization, like `declared_structure`."""
+    file_format_fields: dict[str, FileFormatField] | None = Field(default=None, exclude=True)
+    """The fields of the concept's structure, its inherited ones included, that lead to a file with file formats, each
+    resolved in the namespace of the concept declaring it (`pipelex.core.concepts.file_format_fields`); `None` when none
+    does. Resolved with `meaning_facts`, and carried from then on by the `StuffSpec` of each site the concept types.
+    Excluded from serialization, like `declared_structure`."""
 
     @field_validator("code")
     @classmethod

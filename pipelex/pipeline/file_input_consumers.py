@@ -59,6 +59,7 @@ from pipelex.cogt.models.exceptions import ModelReferenceParseError
 from pipelex.cogt.models.model_reference import ModelReference, ModelReferenceKind
 from pipelex.cogt.models.model_reference_specs import resolve_model_specs
 from pipelex.config import get_config
+from pipelex.core.concepts.file_format_sites import FILE_LIST_ITEM_SEGMENT, FileFormatReceiver, FileFormatSites
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.interpreter_hub import get_concept_library, get_native_concept, get_optional_pipe
 from pipelex.kernel.document_conversion_ops import ConversionReason, conversion_reason_for_step
@@ -89,8 +90,9 @@ from pipelex.tools.tabular.table_records import TABLE_READER, TableFormat
 from pipelex.tools.uri.resolved_uri import UriKind
 
 # The segment of a consumed path that stands for any item of a list: `("transcripts", "[]")`
-# is every item of `transcripts`. A field name never contains brackets, so it cannot collide.
-LIST_ITEM_SEGMENT: Final[str] = "[]"
+# is every item of `transcripts`. A field name never contains brackets, so it cannot collide. It is the segment a file-format
+# receiver's path takes too, which the two share.
+LIST_ITEM_SEGMENT: Final[str] = FILE_LIST_ITEM_SEGMENT
 
 # A model reference resolves through presets, aliases and waterfalls in a handful of hops; this
 # only stops a malformed deck that points a reference back at itself.
@@ -247,17 +249,31 @@ class _ResolvedModel(NamedTuple):
     specs: list[InferenceModelSpec]
 
 
+class FileInputWalk(NamedTuple):
+    """What one walk of an entry pipe found for its file inputs."""
+
+    consumers_by_slot: dict[str, list[FileInputConsumer]]
+    """The operators that will consume each entry input slot's files, by slot name."""
+    receivers_by_slot: dict[str, list[FileFormatReceiver]]
+    """The slots of steps certain to run that receive each entry input slot's value, or part of it, and state file formats."""
+
+
 def collect_file_input_consumers(entry_pipe: PipeAbstract) -> dict[str, list[FileInputConsumer]]:
-    """For each input slot of the entry pipe, the operators that will consume its files.
+    """For each input slot of the entry pipe, the operators that will consume its files (`walk_file_inputs`)."""
+    return walk_file_inputs(entry_pipe).consumers_by_slot
+
+
+def walk_file_inputs(entry_pipe: PipeAbstract) -> FileInputWalk:
+    """For each input slot of the entry pipe, the operators that will consume its files and the step slots that receive them.
 
     Must run while the pipe's library is loaded: sub-pipes are resolved through the hub, and models
-    through the model deck. A slot that reaches no consumer has no entry.
+    through the model deck. A slot that reaches no consumer or no receiver has no entry.
 
     Args:
         entry_pipe: The pipe a run starts from.
 
     Returns:
-        The consumers, by entry input slot name, in the order the walk found them.
+        The consumers and the receivers, by entry input slot name, in the order the walk found them.
     """
     frame: _Frame = {input_name: (input_name,) for input_name in entry_pipe.inputs.root}
     walk = _ConsumerWalk(entry_pipe=entry_pipe, max_visits=get_config().interpreter.method_limits.max_file_input_walk_visits)
@@ -286,7 +302,10 @@ def collect_file_input_consumers(entry_pipe: PipeAbstract) -> dict[str, list[Fil
             continue
         seen_consumers.add(identity)
         consumers_by_slot.setdefault(consumer.slot_name, []).append(consumer)
-    return consumers_by_slot
+    receivers_by_slot: dict[str, list[FileFormatReceiver]] = {}
+    for receiver in walk.receivers:
+        receivers_by_slot.setdefault(receiver.consumed_path[0], []).append(receiver)
+    return FileInputWalk(consumers_by_slot=consumers_by_slot, receivers_by_slot=receivers_by_slot)
 
 
 def _sorted_formats(*, formats: frozenset[str] | None) -> tuple[str, ...] | None:
@@ -505,9 +524,13 @@ class _ConsumerWalk:
 
     def __init__(self, *, entry_pipe: PipeAbstract, max_visits: int) -> None:
         self.consumers: list[FileInputConsumer] = []
+        self.receivers: list[FileFormatReceiver] = []
+        # A slot reached along several paths with the same path from the entry is one receiver, kept where it was found
+        # first; the slot's spec is compared by identity, since distinct pipes can share a code, a host's and a dependency's.
+        self.receiver_keys: set[tuple[tuple[str, ...], int]] = set()
         self.visit_memo: PathScopedMemo[_VisitKey, None] = PathScopedMemo()
         self.writes_memo: PathScopedMemo[str, _Writes] = PathScopedMemo()
-        self._entry_pipe = entry_pipe
+        self.entry_pipe = entry_pipe
         self._max_visits = max_visits
         self._nb_visits = 0
 
@@ -516,10 +539,10 @@ class _ConsumerWalk:
         self._nb_visits += 1
         if self._nb_visits > self._max_visits:
             msg = (
-                f"Finding which steps of '{self._entry_pipe.pipe_ref}' read the run's file inputs would visit more than "
+                f"Finding which steps of '{self.entry_pipe.pipe_ref}' read the run's file inputs would visit more than "
                 f"{self._max_visits} pipes, the most this runtime visits for one run."
             )
-            raise FileInputWalkBudgetError(msg, pipe_ref=self._entry_pipe.pipe_ref, budget=self._max_visits)
+            raise FileInputWalkBudgetError(msg, pipe_ref=self.entry_pipe.pipe_ref, budget=self._max_visits)
 
 
 def _visit(*, pipe: PipeAbstract, frame: _Frame, is_conditional: bool, visiting: frozenset[str], walk: _ConsumerWalk) -> None:
@@ -541,6 +564,8 @@ def _visit(*, pipe: PipeAbstract, frame: _Frame, is_conditional: bool, visiting:
 def _visit_pipe(*, pipe: PipeAbstract, frame: _Frame, is_conditional: bool, visiting: frozenset[str], walk: _ConsumerWalk) -> None:
     """The visit `_visit` makes once per pipe, frame and conditionality; `visiting` already holds the pipe."""
     walk.count_visit()
+    if pipe is not walk.entry_pipe and not is_conditional:
+        _record_file_format_receivers(pipe=pipe, frame=frame, walk=walk)
     if isinstance(pipe, PipeSequence):
         _visit_sequence(sequence=pipe, frame=frame, is_conditional=is_conditional, visiting=visiting, walk=walk)
     elif isinstance(pipe, PipeParallel):
@@ -703,6 +728,27 @@ def _visit_sub_pipe(
         walk=walk,
     )
     return step_pipe
+
+
+def _record_file_format_receivers(*, pipe: PipeAbstract, frame: _Frame, walk: _ConsumerWalk) -> None:
+    """Record each input slot of a step certain to run that receives a tracked value and has file formats to check it by.
+
+    A slot reads the memory variable of its own name, so a slot whose name the frame tracks receives that entry path's
+    value. A conditional step is not recorded: it may not run, and a check before the run must not refuse a file only a
+    step that never runs would.
+    """
+    for slot_name, stuff_spec in pipe.inputs.root.items():
+        consumed_path = frame.get(slot_name)
+        if consumed_path is None:
+            continue
+        receiver_key = (consumed_path, id(stuff_spec))
+        if receiver_key in walk.receiver_keys:
+            continue
+        sites = FileFormatSites.make_from_stuff_spec(stuff_spec=stuff_spec)
+        if sites.is_empty:
+            continue
+        walk.receiver_keys.add(receiver_key)
+        walk.receivers.append(FileFormatReceiver(consumed_path=consumed_path, sites=sites, pipe_code=pipe.code))
 
 
 def _batch_frame(*, frame: _Frame, batch_params: BatchParams) -> _Frame:

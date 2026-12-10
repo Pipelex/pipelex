@@ -29,7 +29,7 @@ from mthds.protocol.pipeline_inputs import PipelineInputs
 
 from pipelex import log
 from pipelex.base_exceptions import PipelexUnexpectedError
-from pipelex.core.concepts.file_format_sites import input_file_format_sites
+from pipelex.core.concepts.file_format_sites import FileFormatReceiver, input_file_format_sites
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.working_memory import WorkingMemory
@@ -63,7 +63,7 @@ from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.pipeline.blueprint_selection import select_primary_blueprint
 from pipelex.pipeline.doc_gen_template_bindings import check_doc_gen_template_bindings
 from pipelex.pipeline.doc_gen_template_inputs import check_doc_gen_template_inputs
-from pipelex.pipeline.file_input_consumers import FileInputConsumer, check_file_inputs_against_consumers, collect_file_input_consumers
+from pipelex.pipeline.file_input_consumers import FileInputConsumer, check_file_inputs_against_consumers, walk_file_inputs
 from pipelex.pipeline.input_normalizer import collect_file_inputs, holds_file_inputs, prepare_file_inputs
 from pipelex.pipeline.validate_bundle_translation import (
     reporting_host_library_faults,
@@ -570,8 +570,11 @@ async def prepare_pipe_job(
     # worker thread of the method-derivation pool, where the run's library is current. A dry run on mock inputs walks
     # too, though it reads no file: a validation then refuses a method past the budget as its first run with files would.
     consumers_by_slot: dict[str, list[FileInputConsumer]] = {}
+    receivers_by_slot: dict[str, list[FileFormatReceiver]] = {}
     if working_memory and (holds_file_inputs(working_memory) or (execution_config.is_mock_inputs and _declares_an_input_taking_any_file(pipe=pipe))):
-        consumers_by_slot = await run_method_derivation(collect_file_input_consumers, pipe)
+        file_input_walk = await run_method_derivation(walk_file_inputs, pipe)
+        consumers_by_slot = file_input_walk.consumers_by_slot
+        receivers_by_slot = file_input_walk.receivers_by_slot
 
     # Establish the format of every image and document input, which runs whether or not relocation is
     # configured, and relocate them to storage with a public_url when it is. Mock inputs are skipped:
@@ -585,7 +588,9 @@ async def prepare_pipe_job(
             is_dry_run=resolve_effective_run_mode(requested=pipe_run_mode, is_mock_usage=is_mock_usage).is_dry,
             # A file read at setup is checked against its slot's file formats: the slot's own list, else its concept's,
             # and for a file a structured input holds, the formats of the field holding it.
-            file_format_sites=input_file_format_sites(input_specs=pipe.inputs, lookup=get_concept_library().get_optional_concept),
+            file_format_sites=input_file_format_sites(input_specs=pipe.inputs),
+            # And against the slot of each step certain to run that receives it and states formats of its own.
+            file_format_receivers=receivers_by_slot,
         )
         file_inputs = collect_file_inputs(working_memory)
         # Refuse the run now, rather than at the step that would fail mid-run, when a file input is

@@ -22,6 +22,7 @@ from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.pipeline.exceptions import PipelineInputFileFormatError
 from pipelex.pipeline.input_normalizer import prepare_file_inputs
 from pipelex.tools.storage.local_storage_provider import LocalStorageProvider
+from pipelex.tools.storage.storage_provider_abstract import StoredData
 
 PDF_BYTES = Path("tests/data/documents/solar_system.pdf").read_bytes()
 PNG_BYTES = Path("tests/data/images/logo-tiny.png").read_bytes()
@@ -38,7 +39,7 @@ def _memory(*, name: str, content: StuffContent, native: NativeConceptCode) -> W
 
 
 def _sites(*, name: str, formats: list[str]) -> dict[str, FileFormatSites]:
-    return {name: FileFormatSites(root_formats=formats, root_concept=None, lookup=lambda _key: None)}
+    return {name: FileFormatSites(root_formats=formats, root_fields=None)}
 
 
 def _data_url(*, mime_type: str, raw_bytes: bytes) -> str:
@@ -54,10 +55,22 @@ def storage(mocker: MockerFixture, tmp_path: Path) -> LocalStorageProvider:
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestInputNormalizerFileFormats:
-    async def test_a_file_in_its_site_formats_passes(self, storage: LocalStorageProvider):  # ruff: ignore[unused-method-argument]
+    @pytest.mark.parametrize(
+        "header_mime_type",
+        [
+            pytest.param("application/pdf", id="header-names-the-format"),
+            pytest.param("application/octet-stream", id="octet-stream-read-from-the-bytes"),
+        ],
+    )
+    async def test_a_pdf_passes_a_pdf_site_whatever_its_header_says_short_of_another_format(
+        self,
+        storage: LocalStorageProvider,  # ruff: ignore[unused-method-argument]
+        header_mime_type: str,
+    ):
+        """A header naming the format decides it; `application/octet-stream` names none, so the bytes decide."""
         memory = _memory(
             name="contract",
-            content=DocumentContent(url=_data_url(mime_type="application/pdf", raw_bytes=PDF_BYTES)),
+            content=DocumentContent(url=_data_url(mime_type=header_mime_type, raw_bytes=PDF_BYTES)),
             native=NativeConceptCode.DOCUMENT,
         )
         await prepare_file_inputs(
@@ -98,20 +111,6 @@ class TestInputNormalizerFileFormats:
                 file_format_sites=_sites(name="contracts", formats=["pdf"]),
             )
         assert raised.value.problem_params() == {"input": "contracts", "field": "mime_type"}
-
-    async def test_octet_stream_is_read_from_the_bytes(self, storage: LocalStorageProvider):  # ruff: ignore[unused-method-argument]
-        memory = _memory(
-            name="contract",
-            content=DocumentContent(url=_data_url(mime_type="application/octet-stream", raw_bytes=PDF_BYTES)),
-            native=NativeConceptCode.DOCUMENT,
-        )
-        await prepare_file_inputs(
-            memory,
-            storage_scope=STORAGE_SCOPE,
-            read_scope=None,
-            is_relocation_enabled=False,
-            file_format_sites=_sites(name="contract", formats=["pdf"]),
-        )
 
     async def test_a_file_still_unknown_once_read_is_refused(self, storage: LocalStorageProvider):  # ruff: ignore[unused-method-argument]
         memory = _memory(
@@ -158,4 +157,42 @@ class TestInputNormalizerFileFormats:
         memory = _memory(
             name="contract", content=DocumentContent(url=_data_url(mime_type="image/png", raw_bytes=PNG_BYTES)), native=NativeConceptCode.DOCUMENT
         )
-        await prepare_file_inputs(memory, storage_scope=STORAGE_SCOPE, read_scope=None, is_relocation_enabled=False)
+        await prepare_file_inputs(
+            memory,
+            storage_scope=STORAGE_SCOPE,
+            read_scope=None,
+            is_relocation_enabled=False,
+            file_format_sites={"contract": FileFormatSites(root_formats=None, root_fields=None)},
+        )
+
+    @pytest.mark.parametrize(
+        ("recorded_mime_type", "is_refused"),
+        [
+            pytest.param("application/pdf", False, id="recorded-type-decides-before-the-bytes"),
+            pytest.param(None, True, id="no-recorded-type-the-bytes-decide"),
+        ],
+    )
+    async def test_a_stored_file_is_judged_on_the_type_its_provider_recorded(
+        self, storage: LocalStorageProvider, mocker: MockerFixture, recorded_mime_type: str | None, is_refused: bool
+    ):
+        """The type a stored object's read reports is the type the read learns, which decides before the bytes do."""
+        uri = await storage.store(data=PNG_BYTES, key="test/scope/uploads/contract.bin")
+        mocker.patch.object(storage, "load_head_with_metadata", return_value=StoredData(data=PNG_BYTES, mime_type=recorded_mime_type))
+        memory = _memory(name="contract", content=DocumentContent(url=uri), native=NativeConceptCode.DOCUMENT)
+        if is_refused:
+            with pytest.raises(PipelineInputFileFormatError):
+                await prepare_file_inputs(
+                    memory,
+                    storage_scope=STORAGE_SCOPE,
+                    read_scope=None,
+                    is_relocation_enabled=False,
+                    file_format_sites=_sites(name="contract", formats=["pdf"]),
+                )
+        else:
+            await prepare_file_inputs(
+                memory,
+                storage_scope=STORAGE_SCOPE,
+                read_scope=None,
+                is_relocation_enabled=False,
+                file_format_sites=_sites(name="contract", formats=["pdf"]),
+            )

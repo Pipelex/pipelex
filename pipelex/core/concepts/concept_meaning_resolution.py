@@ -20,17 +20,21 @@ from typing import NamedTuple
 
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_meaning_facts import ConceptFieldFacts, ConceptMeaningFacts
-from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint
+from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
+from pipelex.core.concepts.file_format_fields import FileFormatField
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.qualified_ref import QualifiedRef
 
 
 class _InheritedFacts(NamedTuple):
-    """What a concept passes to the concepts refining it and to the fields holding it: its resolved unit, file formats and fields."""
+    """What a concept passes to the concepts refining it and to the fields holding it: its resolved unit, file formats and
+    fields, and the fields of its structure leading to a file with formats.
+    """
 
     unit: str | None
     fields: dict[str, ConceptFieldFacts] | None
     file_formats: list[str] | None = None
+    file_format_fields: dict[str, FileFormatField] | None = None
 
 
 _NOTHING_INHERITED = _InheritedFacts(unit=None, fields=None)
@@ -68,9 +72,15 @@ class _MeaningResolver:
         if loaded_concept is None:
             held_concept = self._held_by_key.get(key)
             held_facts = held_concept.meaning_facts if held_concept is not None else None
-            if held_facts is None:
+            if held_concept is None:
                 return _NOTHING_INHERITED
-            return _InheritedFacts(unit=held_facts.unit, fields=held_facts.fields, file_formats=held_facts.file_formats)
+            # The tree is resolved apart from the facts the graph states, so a concept stating no fact may still hold one.
+            return _InheritedFacts(
+                unit=held_facts.unit if held_facts is not None else None,
+                fields=held_facts.fields if held_facts is not None else None,
+                file_formats=held_facts.file_formats if held_facts is not None else None,
+                file_format_fields=held_concept.file_format_fields,
+            )
         if key in self._in_progress:
             # A refinement cycle, which the load refuses on its own; it contributes nothing here.
             return _NOTHING_INHERITED
@@ -89,12 +99,53 @@ class _MeaningResolver:
         unit = concept.unit or base.unit
         file_formats = concept.file_formats if concept.file_formats is not None else base.file_formats
         if concept.declared_structure is None:
-            return _InheritedFacts(unit=unit, fields=base.fields, file_formats=file_formats)
+            # The fields a refining concept inherits were resolved in the namespace of the base declaring them.
+            return _InheritedFacts(unit=unit, fields=base.fields, file_formats=file_formats, file_format_fields=base.file_format_fields)
         fields: dict[str, ConceptFieldFacts] = {}
+        file_format_fields: dict[str, FileFormatField] = {}
         for field_name, field in concept.declared_structure.items():
             if field_facts := self._field_facts(field=field, declaring_concept=concept):
                 fields[field_name] = field_facts
-        return _InheritedFacts(unit=unit, fields=fields or None, file_formats=file_formats)
+            if file_format_field := self._file_format_field(field=field, declaring_concept=concept):
+                file_format_fields[field_name] = file_format_field
+        return _InheritedFacts(unit=unit, fields=fields or None, file_formats=file_formats, file_format_fields=file_format_fields or None)
+
+    def _file_format_field(self, *, field: ConceptStructureBlueprint, declaring_concept: Concept) -> FileFormatField | None:
+        """The node of a field on the way to a file with formats: the field's own list, else that of the concept it holds, or
+        of each item's concept for a `list` field, and the fields of that concept leading further down.
+
+        The concept a field holds is read in the namespace of the concept declaring the field, never of one refining it.
+        """
+        held_ref: str | None = None
+        own_formats: list[str] | None = None
+        match field.type:
+            case ConceptStructureBlueprintFieldType.CONCEPT:
+                held_ref = field.concept_ref
+                own_formats = field.file_formats
+            case ConceptStructureBlueprintFieldType.LIST:
+                # A list states no formats of its own: each item takes its concept's.
+                match field.item_type:
+                    case ConceptStructureBlueprintFieldType.CONCEPT:
+                        held_ref = field.item_concept_ref
+                    case _:
+                        # Any other item type (a scalar, a nested list or dict, none) holds no file.
+                        held_ref = None
+            case (
+                ConceptStructureBlueprintFieldType.TEXT
+                | ConceptStructureBlueprintFieldType.INTEGER
+                | ConceptStructureBlueprintFieldType.NUMBER
+                | ConceptStructureBlueprintFieldType.BOOLEAN
+                | ConceptStructureBlueprintFieldType.DATE
+                | ConceptStructureBlueprintFieldType.DATETIME
+                | ConceptStructureBlueprintFieldType.TIME
+                | ConceptStructureBlueprintFieldType.DICT
+                | None
+            ):
+                held_ref = None
+        if held_ref is None:
+            return None
+        held = self.inherited(key=self._key_of(concept_ref=held_ref, from_domain=declaring_concept.domain_code))
+        return FileFormatField.make(formats=own_formats if own_formats is not None else held.file_formats, fields=held.file_format_fields)
 
     def _field_facts(self, *, field: ConceptStructureBlueprint, declaring_concept: Concept) -> ConceptFieldFacts | None:
         """A field's facts: its own hints and choices, and its own unit and file formats, else those of the concept a `concept`
@@ -130,8 +181,9 @@ def resolve_meaning_facts(*, concepts: list[Concept], visible_concepts_by_ref: M
     resolved: list[Concept] = []
     for concept in concepts:
         meaning_facts = resolver.meaning_facts(key=concept.concept_ref, concept=concept)
-        if meaning_facts == concept.meaning_facts:
+        file_format_fields = resolver.inherited(key=concept.concept_ref).file_format_fields
+        if meaning_facts == concept.meaning_facts and file_format_fields == concept.file_format_fields:
             resolved.append(concept)
         else:
-            resolved.append(concept.model_copy(update={"meaning_facts": meaning_facts}))
+            resolved.append(concept.model_copy(update={"meaning_facts": meaning_facts, "file_format_fields": file_format_fields}))
     return resolved

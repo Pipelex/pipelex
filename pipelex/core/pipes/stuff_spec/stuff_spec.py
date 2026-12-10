@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_seri
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
 from pipelex.core.concepts.concept_representation_generator import ConceptRepresentationFormat
+from pipelex.core.concepts.file_format_fields import FileFormatField
 from pipelex.core.pipes.variable_multiplicity import (
     PresenceMarker,
     VariableMultiplicity,
@@ -29,6 +30,11 @@ class StuffSpec(BaseModel):
     """The effective file formats of a file-valued site, `None` when it has none: an input slot's own `file_formats`, else its
     concept's, resolved along `refines`; an output's, its concept's. Normative: the input gate checks a caller's file against
     an input's, and an operator checks the file it produces against its output's (spec: mthds-format.md, "File Formats")."""
+    file_format_fields: dict[str, FileFormatField] | None = None
+    """The fields of the site's structured concept that lead to a file with file formats, `None` when none does, each resolved
+    in the namespace of the concept declaring it when the library loaded (`pipelex.core.concepts.file_format_fields`).
+    Normative, as `file_formats` is, and carried here so a check in another process reads it without the concept's
+    structure, which never travels. Never stated in the run's graph, whose concept registry states each field's formats."""
 
     @model_serializer(mode="wrap")
     def serialize_without_absent_hints(self, handler: SerializerFunctionWrapHandler):
@@ -36,7 +42,7 @@ class StuffSpec(BaseModel):
         before they were carried. The return is deliberately unannotated, as on `ConceptBlueprint`.
         """
         dumped: dict[str, Any] = handler(self)
-        for key in ("hints", "file_formats"):
+        for key in ("hints", "file_formats", "file_format_fields"):
             if dumped.get(key) is None:
                 dumped.pop(key, None)
         return dumped

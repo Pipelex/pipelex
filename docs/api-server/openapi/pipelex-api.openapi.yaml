@@ -4537,6 +4537,26 @@ components:
       title: FileFormat
       description: 'The format tokens, in the standard''s table order: the document formats, the image formats, then the audio
         formats.'
+    FileFormatField:
+      properties:
+        formats:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Formats
+        fields:
+          anyOf:
+          - additionalProperties:
+              $ref: '#/components/schemas/FileFormatField'
+            type: object
+          - type: 'null'
+          title: Fields
+      additionalProperties: false
+      type: object
+      title: FileFormatField
+      description: One field of a structured value on the way to a file with file formats.
     FormatRequest:
       properties:
         content:

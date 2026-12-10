@@ -38,7 +38,7 @@ from mthds.protocol.problem.registry import CoreCode
 from pydantic import BaseModel, ConfigDict
 
 from pipelex.config import get_config
-from pipelex.core.concepts.file_format_sites import FileFormatSites, deciding_media_type
+from pipelex.core.concepts.file_format_sites import MIME_TYPE_SEGMENT, FileFormatReceiver, FileFormatSite, FileFormatSites, deciding_media_type
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
@@ -74,6 +74,7 @@ from pipelex.tools.misc.filetype_utils import (
     identify_audio_mime_type,
     identify_mime_type,
     mime_type_to_extension,
+    reported_media_type,
 )
 from pipelex.tools.misc.http_utils import validate_http_url_syntax
 from pipelex.tools.storage.exceptions import StorageFileNotFoundError, StorageInvalidUriError
@@ -138,6 +139,7 @@ class _PreparationContext(NamedTuple):
     is_dry_run: bool
     semaphore: asyncio.Semaphore
     file_format_sites: Mapping[str, FileFormatSites]
+    file_format_receivers: Mapping[str, Sequence[FileFormatReceiver]]
     """The file-format sites of each input slot, by slot name: a file read here is checked against its site's formats."""
 
 
@@ -211,6 +213,7 @@ async def prepare_file_inputs(
     is_relocation_enabled: bool,
     is_dry_run: bool = False,
     file_format_sites: Mapping[str, FileFormatSites] | None = None,
+    file_format_receivers: Mapping[str, Sequence[FileFormatReceiver]] | None = None,
 ) -> WorkingMemory:
     """Establish the format of every file input, check it against its site's file formats when read, and relocate it to
     storage when configured.
@@ -239,6 +242,10 @@ async def prepare_file_inputs(
             URL, a local file or a stored one, is checked against its site's effective file formats once read, on the
             type the read decides (`deciding_media_type`). A file given by an http(s) URL is not read here, so it is not
             checked here: nothing refuses it on its declared type alone (spec: mthds-format.md, "File Formats").
+        file_format_receivers: The slots of the steps certain to run that receive each input's value, or a part of it,
+            and state file formats, by input name (`pipelex.pipeline.file_input_consumers.walk_file_inputs`). A file read
+            here is checked against each of them too, on the same deciding type, so a file a later step's slot refuses
+            fails before the run rather than at that step.
 
     Returns:
         The same WorkingMemory instance, its file inputs stamped with their `mime_type`.
@@ -265,6 +272,7 @@ async def prepare_file_inputs(
         is_dry_run=is_dry_run,
         semaphore=asyncio.Semaphore(MAX_CONCURRENT_FILE_IDENTIFICATIONS),
         file_format_sites=file_format_sites or {},
+        file_format_receivers=file_format_receivers or {},
     )
     named_stuffs = list(working_memory.root.items())
     results = await _gather_cancelling(
@@ -601,13 +609,14 @@ async def _prepare_storage_reference(
 ) -> FileContent:
     display_path = format_file_input_path(path)
     try:
-        head = await context.storage.load_head(uri=resolved_uri.storage_uri, nb_bytes=FILE_HEAD_NB_BYTES)
+        stored_head = await context.storage.load_head_with_metadata(uri=resolved_uri.storage_uri, nb_bytes=FILE_HEAD_NB_BYTES)
     except StorageFileNotFoundError as exc:
         msg = f"{type(content).__name__} input '{display_path}': the storage reference '{content.url}' names no stored file"
         raise PipelineInputContentError(msg, **_refused_file_input(path=path)).with_error_code(CoreCode.INPUT_REFERENCE_NOT_FOUND) from exc
     except StorageInvalidUriError as exc:
         msg = f"{type(content).__name__} input '{display_path}': the storage reference '{content.url}' cannot be read ({exc})"
         raise PipelineInputContentError(msg) from exc
+    head = stored_head.data
     updates: dict[str, Any] = {}
     stored_file_name = content.filename or PurePosixPath(resolved_uri.storage_uri).name
     mime_type = _identify_file_input(
@@ -617,8 +626,15 @@ async def _prepare_storage_reference(
         file_name=stored_file_name,
         path=path,
     )
+    # The type the provider recorded for the object is the type the read learns, which decides before the bytes.
     _ensure_read_file_in_site_formats(
-        content=content, head=head, read_media_type=None, caller_mime_type=caller_mime_type, file_name=stored_file_name, path=path, context=context
+        content=content,
+        head=head,
+        read_media_type=reported_media_type(media_type=stored_head.mime_type),
+        caller_mime_type=caller_mime_type,
+        file_name=stored_file_name,
+        path=path,
+        context=context,
     )
     if mime_type != content.mime_type:
         updates["mime_type"] = mime_type
@@ -851,31 +867,39 @@ def _ensure_read_file_in_site_formats(
 ) -> None:
     """Refuse a file whose bytes were read, which is in none of its site's file formats, as `input.invalid`.
 
-    The file is named by the dotted path from its input to its `mime_type`: `mime_type` when the input is the file, an item
-    of a plural input included, and `contract.mime_type` for a file a structured input holds in its `contract` field. A site
-    with no effective file formats checks nothing.
+    The file is judged against its entry slot's site, then against the site of each step slot certain to receive it. It is
+    named by the dotted path from its input to its `mime_type`: `mime_type` when the input is the file, an item of a plural
+    input included, and `contract.mime_type` for a file a structured input holds in its `contract` field, whichever slot
+    refuses it. A site with no effective file formats checks nothing.
 
     Raises:
-        PipelineInputFileFormatError: The file's deciding media type is in none of the site's formats, or is unknown.
+        PipelineInputFileFormatError: The file's deciding media type is in none of a site's formats, or is unknown.
     """
     input_name = str(path[0])
-    sites = context.file_format_sites.get(input_name)
-    if sites is None:
-        return
-    site = sites.site_at(path=path[1:])
-    if site.formats is None:
+    checked_sites: list[tuple[FileFormatSite, str | None]] = []
+    if (entry_sites := context.file_format_sites.get(input_name)) is not None:
+        checked_sites.append((entry_sites.site_at(path=path[1:]), None))
+    for receiver in context.file_format_receivers.get(input_name, ()):
+        if (receiver_site := receiver.site_for(file_input_path=path)) is not None:
+            checked_sites.append((receiver_site, receiver.pipe_code))
+    checked_sites = [(site, pipe_code) for site, pipe_code in checked_sites if site.formats is not None]
+    if not checked_sites:
         return
     media_type = deciding_media_type(
         content=content, head=head, read_media_type=read_media_type, declared_mime_type=caller_mime_type, file_name=file_name
     )
-    if media_type_is_in_formats(media_type=media_type, formats=site.formats):
-        return
-    described = f"of the type '{media_type}'" if media_type is not None else "of a type its bytes and its declaration leave unknown"
-    msg = (
-        f"{type(content).__name__} input '{format_file_input_path(path)}' is a file {described}, in none of the formats its site takes: "
-        f"{', '.join(site.formats)}"
-    )
-    raise PipelineInputFileFormatError(msg, input_name=input_name, field=site.mime_type_path)
+    mime_type_path = ".".join([*(segment for segment in path[1:] if isinstance(segment, str)), MIME_TYPE_SEGMENT])
+    for site, pipe_code in checked_sites:
+        formats = site.formats or []
+        if media_type_is_in_formats(media_type=media_type, formats=formats):
+            continue
+        described = f"of the type '{media_type}'" if media_type is not None else "of a type its bytes and its declaration leave unknown"
+        where = f"the slot of step '{pipe_code}' that receives it takes" if pipe_code is not None else "its site takes"
+        msg = (
+            f"{type(content).__name__} input '{format_file_input_path(path)}' is a file {described}, "
+            f"in none of the formats {where}: {', '.join(formats)}"
+        )
+        raise PipelineInputFileFormatError(msg, input_name=input_name, field=mime_type_path)
 
 
 def _identify_file_input(

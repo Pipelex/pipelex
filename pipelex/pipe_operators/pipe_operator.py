@@ -6,6 +6,9 @@ from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, final
 from typing_extensions import override
 
 from pipelex.cogt.exceptions import ModelChoiceNotFoundError, ModelDeckChoiceUnresolvedError, ModelNotFoundError, ModelWaterfallError
+from pipelex.core.concepts.concept import Concept
+from pipelex.core.concepts.file_format_sites import FileFormatSites
+from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.pipes.exceptions import PipeOperatorModelChoiceError
 from pipelex.core.pipes.pipe_output import PipeOutput
@@ -60,6 +63,21 @@ class PipeOperator(PipeReadingStoredInputs, Generic[PipeOperatorOutputType]):
                 field_name=field_name,
             ) from model_choice_error
 
+    def produced_file_format_sites(self, *, produced_concept: Concept) -> FileFormatSites:
+        """The file-format sites the produced value is checked against.
+
+        A declared output's are the ones its build resolved, which ride the pipe's output spec to any process. A `Dynamic`
+        output's concept is the one the step resolved for the value it produced, so its sites are that concept's: the
+        concept as the step attached it when it carries its resolved facts, else as the run's library holds it, since a
+        concept that crossed a process boundary travels without them.
+        """
+        if not NativeConceptCode.is_dynamic_concept(concept_code=self.output.concept.code):
+            return FileFormatSites.make_from_stuff_spec(stuff_spec=self.output)
+        if produced_concept.meaning_facts is not None or produced_concept.file_format_fields is not None:
+            return FileFormatSites.make_from_concept(concept=produced_concept)
+        held_concept = get_concept_library().get_optional_concept(produced_concept.concept_ref)
+        return FileFormatSites.make_from_concept(concept=held_concept or produced_concept)
+
     @final
     @override
     async def _live_run_pipe(
@@ -79,16 +97,17 @@ class PipeOperator(PipeReadingStoredInputs, Generic[PipeOperatorOutputType]):
                 job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
             )
             await self._name_produced_files(pipe_output=pipe_output, naming_context=naming_context)
-            # A produced file is checked against its output's file formats once named, before any step reads it. The
-            # library is read only when a produced file sits in a field, so an output holding no file needs none.
+            # A produced file is checked against its output's file formats once named, before any step reads it.
+            main_stuff = pipe_output.main_stuff
             await ensure_produced_files_in_formats(
                 pipe_code=self.code,
-                output_spec=self.output,
-                content=pipe_output.main_stuff.content,
-                lookup=lambda concept_ref: get_concept_library().get_optional_concept(concept_ref),
+                output_concept_ref=main_stuff.concept.concept_ref,
+                sites=self.produced_file_format_sites(produced_concept=main_stuff.concept),
+                content=main_stuff.content,
+                job_metadata=job_metadata,
+                cogt_run_params=pipe_run_params.cogt_run_params,
             )
 
-            main_stuff = pipe_output.main_stuff
             # Read the concept from main_stuff, not self.output: when the pipe declares
             # `Dynamic` output, the runtime-resolved concept lives on main_stuff, while
             # self.output.concept stays Dynamic across runs.

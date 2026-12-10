@@ -20,7 +20,7 @@ from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.pipeline.input_normalizer import prepare_file_inputs
-from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
+from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract, StoredData
 from pipelex.tools.uri.exceptions import UriReadRefusalReason, UriReadRefusedError
 
 READ_SCOPE = "org_abc"
@@ -48,7 +48,7 @@ def _memory_with_image_list(urls: list[str]) -> WorkingMemory:
 def _patch_storage_and_config(mocker: MockerFixture, *, is_upload_local_content_enabled: bool) -> Any:
     storage = mocker.Mock(spec=StorageProviderAbstract)
     # The leading bytes of a PNG file: every stored reference is identified by a head read.
-    storage.load_head = mocker.AsyncMock(return_value=b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+    storage.load_head_with_metadata = mocker.AsyncMock(return_value=StoredData(data=b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"))
     storage.public_url = mocker.AsyncMock(return_value="https://signed.example/link")
     storage.store = mocker.AsyncMock(return_value="pipelex-storage://org_abc/mt_1/run_1/assets/x.png")
     mocker.patch("pipelex.pipeline.input_normalizer.get_storage_provider", return_value=storage)

@@ -127,11 +127,10 @@ class PipeFactory(Generic[PipeAbstractType]):
                 parsed_inputs.root[slot_name] = parsed_inputs.root[slot_name].model_copy(update=slot_update)
         # A file-valued site's effective formats are normative: the input gate checks a caller's file against an input's, and
         # the operator checks its produced file against its output's. A slot's own list replaces its concept's whole.
+        # The fields leading to a file with formats ride the site too, resolved where the library loaded the concept.
         for slot_name, stuff_spec in parsed_inputs.root.items():
-            if stuff_spec.file_formats is None and (concept_formats := _concept_file_formats(concept=stuff_spec.concept)) is not None:
-                parsed_inputs.root[slot_name] = stuff_spec.model_copy(update={"file_formats": concept_formats})
-        if (output_formats := _concept_file_formats(concept=parsed_output.concept)) is not None:
-            parsed_output = parsed_output.model_copy(update={"file_formats": output_formats})
+            parsed_inputs.root[slot_name] = _with_concept_file_formats(stuff_spec=stuff_spec)
+        parsed_output = _with_concept_file_formats(stuff_spec=parsed_output)
 
         # The factory class name for that specific type of Pipe is the pipe class name with "Factory" suffix.
         # A signature is outside the executable taxonomy: its `type` ("PipeSignature") is not a `PipeType`
@@ -184,3 +183,13 @@ def _concept_file_formats(*, concept: Concept) -> list[str] | None:
     if concept.meaning_facts is None:
         return None
     return concept.meaning_facts.file_formats
+
+
+def _with_concept_file_formats(*, stuff_spec: StuffSpec) -> StuffSpec:
+    """The site with its concept's effective file formats when it states none of its own, and its concept's file fields."""
+    updates: dict[str, Any] = {}
+    if stuff_spec.file_formats is None and (concept_formats := _concept_file_formats(concept=stuff_spec.concept)) is not None:
+        updates["file_formats"] = concept_formats
+    if stuff_spec.concept.file_format_fields is not None:
+        updates["file_format_fields"] = stuff_spec.concept.file_format_fields
+    return stuff_spec.model_copy(update=updates) if updates else stuff_spec

@@ -4480,6 +4480,10 @@ rationale = "Verb-object: prepares the job for the pipe; job fields stay keyword
 param = "entry_pipe"
 rationale = "Collects the file input consumers of the entry pipe, its single operand."
 
+["pipelex/pipeline/file_input_consumers.py::walk_file_inputs"]
+param = "entry_pipe"
+rationale = "Verb-object over the entry pipe; run_method_derivation calls it positionally, as collect_file_input_consumers."
+
 ["pipelex/pipeline/fixes/applicability.py::is_safe_fix_for_load_scope"]
 param = "fix"
 rationale = "Predicate on the fix; is_single_file is context."
@@ -6596,6 +6600,10 @@ rationale = "Keyed accessor by the key; single operand."
 param = "key"
 rationale = "Keyed accessor by the storage key; single operand."
 
+["pipelex/tools/storage/storage_provider_abstract.py::StorageProviderAbstract._load_head_with_metadata"]
+param = "key"
+rationale = "Keyed accessor by the storage key; single operand, as _load_head."
+
 ["pipelex/tools/storage/storage_provider_abstract.py::StorageProviderAbstract._load_metadata"]
 param = "key"
 rationale = "Keyed accessor by the storage key; single operand, as _load_size."
@@ -6623,6 +6631,10 @@ rationale = "Keyed accessor by the uri; single operand."
 ["pipelex/tools/storage/storage_provider_abstract.py::StorageProviderAbstract.load_head"]
 param = "uri"
 rationale = "Keyed accessor by the uri; single operand."
+
+["pipelex/tools/storage/storage_provider_abstract.py::StorageProviderAbstract.load_head_with_metadata"]
+param = "uri"
+rationale = "Keyed accessor by the uri; single operand, as load_head."
 
 ["pipelex/tools/storage/storage_provider_abstract.py::StorageProviderAbstract.load_metadata"]
 param = "uri"

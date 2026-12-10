@@ -32,7 +32,7 @@ def _file_content(*, native_concept_code: NativeConceptCode, url: str) -> StuffC
 async def _refusal_of_the_second_item(*, mocker: MockerFixture, case: FileInputRefusalCase) -> PipelexError:
     """Normalize a list input whose second file the case refuses, and return the refusal."""
     storage = mocker.Mock(spec=StorageProviderAbstract)
-    storage.load_head = mocker.AsyncMock(side_effect=StorageFileNotFoundError("no stored file"))
+    storage.load_head_with_metadata = mocker.AsyncMock(side_effect=StorageFileNotFoundError("no stored file"))
     mocker.patch("pipelex.pipeline.input_normalizer.get_storage_provider", return_value=storage)
     mocker.patch(
         "pipelex.pipeline.input_normalizer.get_config",

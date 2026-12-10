@@ -39,6 +39,7 @@ from pipelex.tools.tabular.table_records import TableRecords
 from pipelex.tools.tabular.table_selector import TableSelector
 from pipelex.tools.templating.templating_style import TemplatingStyle
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
+from pipelex.tools.uri.file_heads import FileHead
 from pipelex.tools.uri.uri_read_scope import UriReference
 
 F = TypeVar("F", bound=Callable[..., Awaitable[Any]])
@@ -172,6 +173,26 @@ class ContentGeneratorProtocol(Protocol):
 
         Returns:
             The texts, decoded as UTF-8, in the order of the references.
+        """
+        ...
+
+    def read_file_heads(
+        self,
+        *,
+        job_metadata: JobMetadata,
+        cogt_run_params: CogtRunParams,
+        uri_references: list[UriReference],
+    ) -> Coroutine[Any, Any, list[FileHead | None]]:
+        """Read the first bytes of the stored and local files at the given URLs, under the run's read scope.
+
+        A leaf operation, since it reads storage and the filesystem: a step checking the files it produced against its
+        output's `file_formats` (`pipelex.pipe_operators.produced_file_formats`), which on a host runtime runs in workflow
+        code, hands the URLs here. Every URL is authorized against ``job_metadata.run_metadata.read_scope`` before any is
+        read, a refusal being the method's (``security.method_url_refused``), and each head comes back with the media
+        type its read reports, a stored object's recorded type (`pipelex.tools.uri.file_heads`).
+
+        Returns:
+            The head of each reference, in their order, `None` for a file the leaf does not or cannot read.
         """
         ...
 

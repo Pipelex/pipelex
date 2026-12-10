@@ -2,7 +2,7 @@ import asyncio
 import traceback
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, NamedTuple, Self, final
+from typing import TYPE_CHECKING, Any, NamedTuple, Self, cast, final
 
 import shortuuid
 from mthds.protocol.problem.registry import CoreCode
@@ -299,6 +299,9 @@ class PipeAbstract(ABC, BaseModel):
         for key in ("action", "hints"):
             if pipe_data.get(key) is None:
                 pipe_data.pop(key, None)
+        # The file fields a site carries for the checks are no member of the graph, whose concept registry states each
+        # field's formats: the entry stays the one the method's graph has always had.
+        _drop_file_format_fields(pipe_data=pipe_data)
         if library_crate is not None:
             source = library_crate.source_map.get(self.pipe_ref)
             if source:
@@ -1603,3 +1606,15 @@ class PipeAbstract(ABC, BaseModel):
             if is_root_span:
                 span.set_attribute(LangfuseSpanAttr.TRACE_OUTCOME, SpanOutcome.FAILURE)
         span.end(end_time=pipe_end.end_time_ns)
+
+
+def _drop_file_format_fields(*, pipe_data: dict[str, Any]) -> None:
+    """Remove the `file_format_fields` of each input slot and of the output from a pipe's registry entry, in place."""
+    sites: list[Any] = []
+    inputs = pipe_data.get("inputs")
+    if isinstance(inputs, dict):
+        sites.extend(cast("dict[str, Any]", inputs).values())
+    sites.append(pipe_data.get("output"))
+    for site in sites:
+        if isinstance(site, dict):
+            cast("dict[str, Any]", site).pop("file_format_fields", None)
