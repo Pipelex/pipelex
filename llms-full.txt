@@ -4912,7 +4912,7 @@ Intent hints let a method author state, in the method itself, how a value is *me
 
 ## Authoring
 
-A `hints` table is a flat table of string keys to string values. The standard defines three keys, each with a closed vocabulary: `intent` says what kind of value a site holds, `role` what an input is to the method, and `part` what a field is to its record.
+A `hints` table is a flat table of string keys to string values. The standard defines keys for a value, each with a closed vocabulary: `intent` says what kind of value a site holds, `role` what an input is to the method, and `part` what a field is to its record.
 
 | `intent` | Applies to | Declares |
 |---|---|---|
@@ -4950,7 +4950,7 @@ A `hints` table is a flat table of string keys to string values. The standard de
 | `evidence` | what supports the verdict | any field |
 | `detail` | anything else worth showing | any field |
 
-Hints attach at three sites:
+A value's hints attach to a concept, a structure field or an input slot:
 
 **On a concept:**
 
@@ -4981,11 +4981,35 @@ prompt = "Write a review of @topic"
 
 A slot table with no `hints`, `description`, contract fact or `choices` is the same slot as the plain string: `x = { concept = "Text" }` and `x = "Text"` parse to identical blueprints and hash identically in the crate.
 
+## Hints on a pipe
+
+A concrete pipe carries a `hints` table of its own, with keys of its own, which say what part the step plays in the method rather than how a value is presented. They apply to a pipe only, and a pipe takes none of `intent`, `role` and `part`.
+
+| Key | Words | Says |
+|---|---|---|
+| `stage` | `intake`, `research`, `analysis`, `judgment`, `drafting`, `delivery`, `review`, `support` | where the step sits in the method's arc |
+| `task` | `extraction`, `classification`, `scoring`, `comparison`, `decision`, `summarization`, `writing`, `translation`, `transformation`, `consolidation`, `planning`, `verification`, `ranking`, `calculation`, `inspection` | what kind of work the step does |
+| `focus` | `key`, `standard`, `minor` | how much the step matters to a person reading the method |
+| `stakes` | `high` | that a mistake at this step is costly; it asks for no approval and changes nothing a run does |
+
+```toml
+[pipe.decide_on_supplier]
+type        = "PipeLLM"
+description = "Decide whether to work with the supplier"
+action      = "Decide on the supplier"
+hints       = { stage = "judgment", task = "decision", focus = "key", stakes = "high" }
+inputs      = { summary = "Text" }
+output      = "Text"
+prompt      = "Should we work with this supplier? $summary"
+```
+
+A pipe's hints are carried as written on its blueprint, sorted by key, and on the run's graph in the pipe's `pipe_registry` entry; an empty table is no table. A contract-only signature carries none.
+
 ## Shape is strict, content is lenient
 
 The *shape* of a `hints` table is enforced: it must be a flat string-to-string table, and the expanded slot form admits only `concept`, `hints`, `description`, the [contract facts](inline-structures.md#contract-facts) and `choices` — anything else (a non-table `hints`, a number value, a nested table, an unknown slot-table key like `placeholder`) is a structural validation error.
 
-The *content* is lenient: an unknown hint key or an unknown `intent` word parses, is preserved through the crate and onto the descriptor, and is only **warned** about. Validation emits advisory warnings (never errors) on the report's `warnings` array, each naming its site: an unknown hint key (`hint_unknown_key`), an unknown `intent`, `role` or `part` word (`hint_unknown_intent`, `hint_unknown_role`, `hint_unknown_part`), a known word on a site it does not apply to (`hint_inapplicable_intent`, `hint_inapplicable_role`, `hint_inapplicable_part`) — for example `rating` on a text field, or `role` on a structure field — and a `part` held once per record (`title`, `summary`, `verdict`) that two fields of one structure claim (`hint_duplicate_part`). This is what lets the vocabulary grow between standard versions without breaking older validators.
+The *content* is lenient: an unknown hint key or an unknown `intent` word parses, is preserved through the crate and onto the descriptor, and is only **warned** about. Validation emits advisory warnings (never errors) on the report's `warnings` array, each naming its site: an unknown hint key (`hint_unknown_key`), an unknown `intent`, `role` or `part` word (`hint_unknown_intent`, `hint_unknown_role`, `hint_unknown_part`), a known word on a site it does not apply to (`hint_inapplicable_intent`, `hint_inapplicable_role`, `hint_inapplicable_part`) — for example `rating` on a text field, or `role` on a structure field — a `part` held once per record (`title`, `summary`, `verdict`) that two fields of one structure claim (`hint_duplicate_part`), an unknown `stage`, `task`, `focus` or `stakes` word (`hint_unknown_stage`, `hint_unknown_task`, `hint_unknown_focus`, `hint_unknown_stakes`), one of those pipe keys written on a concept, a field or a slot (`hint_inapplicable_stage`, `hint_inapplicable_task`, `hint_inapplicable_focus`, `hint_inapplicable_stakes`), and `intent`, `role` or `part` written on a pipe (`hint_inapplicable_intent`, `hint_inapplicable_role`, `hint_inapplicable_part`). The site is judged first: a key written where it never applies, such as `intent` on a pipe, `stage` on a concept, `role` off an input slot or `part` off a structure field, is reported as inapplicable whatever its word, so `intent = "foo"` on a pipe is `hint_inapplicable_intent`, not `hint_unknown_intent`, and only a key that applies at its site has its word checked against the vocabulary. This is what lets the vocabulary grow between standard versions without breaking older validators.
 
 ## Precedence and inheritance
 
@@ -5017,6 +5041,94 @@ Because hints are non-normative, the runtime never reads them: execution, valida
 - [Inline Structures](inline-structures.md) - Attaching hints to a structure field
 - [Designing Pipelines](../pipes/index.md#understanding-the-pipe-contract) - The expanded input slot form
 - [Input-Form Descriptor](../../under-the-hood/input-form-descriptor.md) - Where effective hints surface for a renderer
+
+
+## File Formats
+
+# File Formats
+
+A concept holding a file, a structure field holding one, or an input slot holding one can list the formats its file may be, with `file_formats`. It is part of the MTHDS standard (spec: "File Formats" in `mthds-format.md`). A form reads it to say which files it takes, the runtime checks a file against it once it reads the file's bytes, and validation holds a step that names the format of the file it writes to it.
+
+```toml
+[concept.Lease]
+description  = "A residential lease"
+refines      = "Document"
+file_formats = ["pdf", "docx"]
+
+[concept.ScannedLease]
+description  = "A lease a landlord scanned"
+refines      = "Lease"
+file_formats = ["pdf"]
+
+[pipe.read_lease]
+type        = "PipeExtract"
+description = "Read the lease's pages"
+inputs      = { lease = { concept = "Lease", file_formats = ["pdf"] } }
+output      = "Page[]"
+```
+
+## The formats
+
+Each token names a format and the media types that are that format, letter case and parameters such as `; charset=utf-8` ignored.
+
+| Class | Tokens |
+|---|---|
+| Document | `pdf`, `docx`, `xlsx`, `pptx`, `csv`, `txt`, `md`, `html` |
+| Image | `png`, `jpeg`, `webp`, `gif`, `svg` |
+| Audio | `mp3`, `wav`, `m4a`, `ogg` |
+
+A document site takes the document and the image tokens, since a scan is a document given as a picture; an image site takes the image tokens and an audio site the audio tokens. `ogg` is a container: a media type naming a codec, such as `audio/opus`, names no format, although pipelex reads a declared `audio/opus` as `audio/ogg` to identify a recording.
+
+## Where it goes and how it is inherited
+
+`file_formats` sits on a concept refining `Document`, `Image` or `Audio` (directly or through other concepts), as its last member; on a structure field of type `concept` whose concept holds a file, right after `examples`; and on an input slot whose concept holds a file, right after `examples` too, applying to each file of a plural slot. A refinement with no list of its own inherits its base's list whole, and a field or a slot with no list takes its concept's. A list never widens the one it replaces: a refinement, a field or a slot listing a token its concept's effective list leaves out is refused.
+
+A field's concept is read in the namespace of the concept declaring the field, so a structure inherited along `refines` from another domain, or a dependency package's structured concept, keeps the formats of the concept its author meant, even where the consumer declares a concept of the same name. A dependency package's lists are checked when it loads, as the main method's are, and a refusal names the package's own file; a field typed by a dependency's file concept is judged by the native that concept refines.
+
+A [contract-only signature](../pipes/signature-pipes.md) may list `file_formats` on its slots. The pipe implementing it may narrow a slot's list, never widen it, and a slot it leaves unlisted takes the signature's list. An implementation listing a format its signature leaves out is refused as `method.signature_mismatch`, and so are two signatures of one pipe listing different formats for the same slot. A signature listing no formats for a slot does not lift another signature's list: the implementation answers to every signature of its pipe, in whatever order the files load.
+
+A step naming the format of the file it writes is held to its output's effective list: `PipeImgGen`'s `output_format`, `PipeSpeechGen`'s `output_format` (`ogg_opus` writing `ogg`) and `PipeDocGen`'s `format` must be in it, and a `PipeDocGen` filling a `template_input` must write a format that input's list holds.
+
+## Refusals
+
+Every refusal is `method.contract_fact_invalid` with `fact = "file_formats"` and one of these reasons:
+
+- `malformed`: the list is not a non-empty array of distinct tokens the standard defines, written in lower case.
+- `inapplicable`: the site holds no file (a text concept, a text field, a list field), or a token is of a class the site does not take, such as `mp3` on an image.
+- `contradictory`: the list widens the one it replaces, or a step names a format its output's list leaves out, located at the step's format key (`pipe.<code>.output_format`, `pipe.<code>.format`).
+- `not_value_slot`: another contract fact, or `choices`, written on a slot holding a file.
+
+Each pipe signature's list is judged as its author wrote it, against its slot's concept, and located in the signature's file, so a signature listing `pdf` on an `Image` slot is refused even beside an implementation that narrows the list to `png`.
+
+## At run time
+
+A file is checked against its site's effective list when its bytes are first read. The type it is judged on is, in order:
+
+1. the type the read learns, when it is usable: a data URL's own type, or the `Content-Type` an http(s) address answers with (`application/octet-stream`, and S3's `binary/octet-stream`, are not usable, and a data URL whose header says only `application/octet-stream` keeps the type its value declares, so a CSV given that way with `text/csv` declared and no file name stays a CSV);
+2. what the file's bytes identify; a bare zip stays a zip unless an Office type, declared or named, narrows it, so a zip named `report.pdf` is not a PDF;
+3. the type the value declares;
+4. the type the storage provider recorded for a stored file, which whoever stored it wrote from a declaration: the engine records a produced file under the type its producer declared, so a recorded type never outranks the bytes, and JPEG bytes stored as `image/png` are a `jpeg` (S3's `binary/octet-stream`, for an object stored with no type, is not usable);
+5. the type the file's name implies by its extension, such as `text/markdown` for `notes.md`, the name being the one the value carries or, for a stored or local file, the one it is stored under;
+6. else unknown, which is in no format.
+
+The standard's precedence names the read, the bytes and the declaration, and says nothing of the file's name. A text file, a Markdown note, a CSV table or an SVG drawing, has bytes that identify nothing, so given with no declared type it would be of unknown type and refused by every site listing its format: pipelex reads the name's extension as the last resort, which decides only when the read, the bytes and the declarations all leave the type unknown. So a Markdown note uploaded as `text/plain` is the Markdown its value declares, and, when its value declares nothing, the plain text its uploader declared. A file the runtime has not read is never refused on its declared type alone.
+
+- An input the run's setup reads (a data URL, a local path, a file in storage) is refused before the run as `input.invalid`, with `field` the dotted path to the file's `mime_type`: `mime_type` for the input itself and each file of a plural input, `contract.mime_type` for a file in a field named `contract`. It is judged against its entry slot and against the slot of every step certain to run that receives it, a step of a sequence or a batch's item included, so a step taking fewer formats than the entry refuses the file before the run, the message naming the step. A step in a batch is judged at setup only when every list it iterates over holds an item along the file's own path: over an empty list no branch runs, and a file every branch would share reaches none of them. In a nested batch this is judged per file, so in a batch over `cases` running an inner batch over each case's `notes`, a case whose own `notes` is empty is not judged against the inner step, whatever the other cases hold; where two batches iterate over the same list, the step judges its slot when it runs instead. A step reached both inside a batch and outside one is judged as the one outside, which runs whatever the lists hold. A local file the setup cannot read is refused there by a site with formats, as the step would refuse it.
+- The type the setup's read decided is the one the file is judged on for the rest of the run: it is recorded in the run's metadata, by the file's URL as the run carries it, and a step receiving the file reuses it rather than read it again. So relocating a data URL to storage, which keeps only its bytes, never reverses the setup's verdict, and a host runtime running the step in another process judges it the same way.
+- A step the setup does not judge, one reached through a condition, one that may be skipped, or one receiving a file another step produced, judges the files its slots receive when it runs, on the setup's recorded type for a file the caller gave and on its first bytes otherwise. A file the caller gave in none of the formats fails it as `input.invalid`, with the same `field`; a file an earlier step produced fails it as `pipe.output_invalid`, naming the receiving step as `pipe`, the concept the file was produced as as `output_concept` and the path to its `mime_type` in `fields`, since only the method can fix it. A run with no setup, such as a pipe run directly, takes every file for the caller's.
+- An HTTP(S) input is not fetched at setup. It is judged when the runtime fetches it, for the table reader, an extractor, a document converter or a prompt that inlines the file, on the response's `Content-Type`, else its first bytes, before anything parses it, against the slots of the fetching step and of every pipe enclosing it; a file in none of their formats fails the step as `input.invalid`, or as `pipe.output_invalid` when an earlier step produced the address. An address handed to a model provider unread is never fetched by the runtime, so it is never judged. The check rides the pipe's context in the process that fetches: a host runtime whose leaves fetch in another process carries it there.
+- A file an operator produces is checked once the step has named it against its output's effective list, a `Dynamic` output's being those of the concept the step resolved, and a file in none of the formats, of a type still unknown, or whose read failed (a stored object that is not there, a local file that cannot be opened, a data URL whose payload does not decode), fails the step as `pipe.output_invalid`, with `fields` holding the same path. A file a produced value names by an http(s) address is judged too, since nothing else reads it before it leaves the step: its head alone is fetched, through the same guard against private and internal destinations as every fetch, and judged on the `Content-Type` it answers with, else its bytes; an address that cannot be fetched fails the step as a file whose read failed. A dry run is the one path on which a produced file is not verified.
+- Only a file's first bytes are read, under the run's read scope: a stored file or a local path the scope refuses fails the step as `security.method_url_refused` before anything is read. On a hosted runtime the read runs in the content generator's `read_file_heads` leaf, as every other read of storage does.
+- A dry run's setup judges the real inputs it is given, as a live run's does, but its steps judge nothing when they run: a dry run's produced files are mocks standing in for what the step would write, such as a blank PDF for every `PipeDocGen` whatever its `format`, which a check would judge in place of the method. What a method states about its files is checked when it loads.
+
+## Where it surfaces
+
+The [input-form descriptor](../../under-the-hood/input-form-descriptor.md) and the output-form descriptor state each file node's effective `file_formats`, in declared order, and the run's graph carries a concept's effective list in its `concept_registry` entry and each field's in its `fields` map. `file_formats` is not projected into an input's JSON Schema. A method stating no list keeps its crate fingerprint.
+
+## Related Documentation
+
+- [Refining Concepts](refining-concepts.md) - How a list is inherited along a refinement chain
+- [Designing Pipelines](../pipes/index.md#understanding-the-pipe-contract) - The expanded input slot form
 
 
 ## Overview
@@ -5122,11 +5234,16 @@ You can specify multiple inputs by using a list of concepts. For example, `input
     - `hints`, the slot's [intent hints](../concepts/intent-hints.md), including its `role`;
     - `description`, a non-empty sentence a form shows in place of the concept's description;
     - the [contract facts](../concepts/inline-structures.md#contract-facts) of the slot's value, when its concept is text-, number-, date- or time-valued, never `aggregate`; on a plural slot they apply to each item;
-    - `choices`, on a text-valued slot only, as on a [choice field](../concepts/inline-structures.md#choice-fields-enums); beside `choices` a slot takes no length, `pattern`, `format` or `examples`.
+    - `choices`, on a text-valued slot only, as on a [choice field](../concepts/inline-structures.md#choice-fields-enums); beside `choices` a slot takes no length, `pattern`, `format` or `examples`;
+    - `file_formats`, on a slot holding a `Document`, an `Image` or an `Audio`, narrowing the [file formats](../concepts/file-formats.md) its concept takes; on a plural slot it applies to each file.
 
     Anything else is a validation error, and a fact on a slot whose concept holds no plain value, a structured concept for instance, is refused with the reason `not_value_slot`. A slot's constraints and options are enforced on the value a caller sends to the run's entry pipe, a text given by URL or stored for being large included, which is read for the check and refused as `input.invalid` when it breaks one or cannot be read, and they are stated on the slot's input JSON Schema. A slot table carrying none of these keys is the same slot as the plain string: `x = { concept = "Text" }` and `x = "Text"` parse to identical blueprints.
 
 *   **`activity`** (optional): A short phrase a person watching a run reads while the pipe works, such as `activity = "Reading the lease"`. It is one line, never empty, and a contract-only signature does not carry it. The run's graph carries it on the pipe's node as `activity`, beside its `description`, and so does the trace event that starts the node, so a timeline shows it in place of the description.
+
+*   **`action`** (optional): The pipe's task in the imperative, written for a person reading the method rather than watching it run, such as `action = "Read the lease"`. A drawing of the method titles the step with it. It is one line, never empty, never derived from `activity`, and a contract-only signature does not carry it. The run's graph carries it on the pipe's node as `action`, beside `activity`, and so does the trace event that starts the node.
+
+*   **`hints`** (optional): The pipe's own [hints](../concepts/intent-hints.md#hints-on-a-pipe), saying where the step sits in the method (`stage`), what kind of work it does (`task`), how much it matters to a reader (`focus`) and what a mistake there costs (`stakes`), such as `hints = { stage = "judgment", task = "decision", stakes = "high" }`. They are non-normative, and a contract-only signature does not carry them.
 
 *   **`output_filename`** (optional): On an operator whose output is an `Image`, a `Document` or an `Audio`, a Jinja2 template naming the file the pipe writes, such as `output_filename = "{{ counterparty }} - NDA review"`. It reads only declared inputs, counts as reading them, and must guard every optional input it names with `{% if %}`. A controller writes no file of its own, so it does not carry one. See [Naming the files a step produces](#naming-the-files-a-step-produces).
 
@@ -10664,7 +10781,7 @@ pipelex validate --all --allow-signatures
 When `--all` runs in strict mode, signature pipes themselves are skipped during the iteration (an unreached signature is fine). Strict mode only fires when a non-signature pipe *depends on* a signature.
 
 !!! note "Signatures and definitions can live in separate files"
-    A signature and the concrete pipe that implements it do not have to sit in the same `.mthds` file. A same-domain library can be split across sibling files in one directory: a header file forward-declares pipes as `PipeSignature` (plus the concepts those contracts reference), and definition files supply the concrete pipes. Loading the set merges them — a `PipeSignature` and a concrete pipe of the same code reconcile (the concrete satisfies the header), provided their `inputs`/`output` contracts match. Order does not matter.
+    A signature and the concrete pipe that implements it do not have to sit in the same `.mthds` file. A same-domain library can be split across sibling files in one directory: a header file forward-declares pipes as `PipeSignature` (plus the concepts those contracts reference), and definition files supply the concrete pipes. Loading the set merges them — a `PipeSignature` and a concrete pipe of the same code reconcile (the concrete satisfies the header), provided their `inputs`/`output` contracts match. Order does not matter. A slot's `file_formats` on the signature binds the implementation too: it may narrow the list, never widen it, and a slot it leaves unlisted takes the signature's list ([File Formats](../concepts/file-formats.md)). When several signatures declare the same pipe, they must list the same formats for a slot they both list, or the load is refused; the implementation answers to every one of them, whatever order the files load in, and its own file, method tree and result line stay the ones the pipe runs with.
 
     On a successful lenient run, `validate bundle` reports `pending_signatures` — the headers still unimplemented across the *whole merged* library — and states explicitly whether the method is runnable (runnable once nothing remains, not yet runnable while headers are pending), so you can see exactly what is left to define. See [Validate Commands](../../tools/cli/validate.md) for the output surface. The same verdict is reported by the protocol-level `validate` (`PipelexMTHDSProtocol.validate`) as `pending_signatures` + `is_runnable` fields on its validation report, so a build driving the runtime through the MTHDS Protocol sees it too.
 
@@ -12471,7 +12588,7 @@ The method's signature, which says where a file sits, is read from the hosted AP
 
 **What it refuses**: `--dry-run`, `--mock-inputs`, `--orchestrator`, `--save-csv`, `--costs` / `--no-costs` and `--graph-full-data` / `--graph-no-data` steer this machine's runtime, which a hosted run never boots, so each is refused with a message pointing at `--local`. `--base-url` on a run that executes locally is refused too.
 
-**When it fails**, the command prints the failure's problem, the one `pipelex-agent run --runner hosted` reports: its title and its detail, the next step, its code with the domain that acts on it and whether running again can help, the request id to quote, the run, and the faults it lists, one per line with their location. The problem is the hosted API's own when it answered one, with its own next step. An answer that is no problem document, such as a gateway's, is read from its status: a refused or missing key points at `PIPELEX_API_KEY` and `pipelex login`, a route the server does not serve at the base URL, and a throttle or an unavailable server says to run again later. A run that started and failed prints its own problem below, as "The run's own problem", with the faults of a method refused as it loaded, and pipelex's own advice prints as the tip. Once the hosted API has acknowledged the run, the failure also prints the run id: a run that failed, one that outlived the wait, one that completed without a main output, and one whose result could not be read, because the network or the hosted API failed while the run was being followed. That last one may still be running and is paid for, so look it up by its id on app.pipelex.com rather than running the command again. A connection lost on the request that runs the method is not reported as a network failure either, unless it proves that request never left this machine: the hosted API may have created the run before the connection failed, and its id never arrived, so check the run history before running again. Only a failure that proves no run was asked for points at the network and the base URL: a connection that could not be made, or one lost on a request sent before the run's, such as the check of which files of a large tree the hosted API holds. A server that keeps no runs to poll, such as a self-hosted runner, is run on the blocking route, and when the connection is cut before its result comes back, the run may still be going there: running the command again runs the method again, so raise the timeout of the proxy in front of that server, or point the base URL at a server that keeps runs. The exit code is `1`.
+**When it fails**, the command prints the failure's problem, the one `pipelex-agent run --runner hosted` reports: its title and its detail, the next step, its code with the domain that acts on it and whether running again can help, the request id to quote, the run, and the faults it lists, one per line with their location. The problem is the hosted API's own when it answered one, with its own next step. An answer that is no problem document, such as a gateway's, is read from its status: a refused or missing key points at `PIPELEX_API_KEY` and `pipelex login`, a route the server does not serve at the base URL, and a throttle or an unavailable server says to run again later. A run that started and failed prints its own problem below, as "The run's own problem", with the faults of a method refused as it loaded, and pipelex's own advice prints as the tip. Once the hosted API has acknowledged the run, the failure also prints the run id: a run that failed, one that outlived the wait, one that completed without a main output, and one whose result could not be read, because the network or the hosted API failed while the run was being followed. That last one may still be running and is paid for, so look it up by its id on app.pipelex.com rather than running the command again. A connection lost on the request that runs the method is not reported as a network failure either, unless it proves that request never left this machine: the hosted API may have created the run before the connection failed, and its id never arrived, so check the run history before running again. Only a failure that proves no run was asked for points at the network and the base URL: a connection that could not be made, or one lost on a request sent before the run's, such as the check of which files of a large tree the hosted API holds. A server that keeps no runs to poll, such as a self-hosted runner, is run on the blocking route, and one that declines that route too started no run, so the next step points the base URL at a server that keeps runs. The exit code is `1`.
 
 **A self-hosted Pipelex API server**, such as the [Pipelex API server](../../api-server/index.md) run from its Docker image, is reached the same way, by pointing `--base-url` or `PIPELEX_BASE_URL` at its origin (`http://localhost:8081`, without `/v1`). `PIPELEX_API_KEY` is sent to it as the bearer token, so set it to the key that server expects when it requires one. Such a server runs your methods, but it does less than the hosted Pipelex API:
 
@@ -18905,11 +19022,14 @@ Both façade calls take the concept and the output class the caller wants, defau
 | `pipelex.kernel.prompt_assembly` | `UserPromptContent`, `AssembledUserPrompt`, `assemble_user_prompt`, `PromptFiles` |
 | `pipelex.kernel.llm_prompt_content` | `LlmPromptContent`, `prepare_llm_prompt`, `render_llm_prompt`, `assemble_llm_prompt`, `templates_read_paths` |
 | `pipelex.kernel.stored_value_ops` | `load_stored_values_through_leaf`, `load_stored_values_read_from_memory`, `check_input_contracts_through_leaf` |
+| `pipelex.kernel.file_format_judgment` | `JudgedFile`, `FileVerdict`, `find_files_outside_their_formats` |
 | `pipelex.kernel.img_gen_prompt` | `assemble_img_gen_prompt` |
 | `pipelex.kernel.prompt_references` | `ImageReference` / `ImageReferenceKind`, `DocumentReference` / `DocumentReferenceKind` |
 | `pipelex.kernel.*_results` | The typed result envelopes |
 
 `check_input_contracts_through_leaf` is the entry pipe's input gate's way to its content generator's `check_input_contracts` leaf: it hands the leaf the references of the stored values under the constrained slots with the values to check, keeps the texts the leaf read on their contents, each `JSON` value counting its text's bytes against the run's `max_run_url_text_bytes` as `load_stored_values_through_leaf` counts it, and returns the first value breaking its slot's contract, which the gate raises as `input.invalid` ([distributed content generation](distributed-content-generation.md#prompts-render-in-the-leaf)).
+
+`find_files_outside_their_formats` judges files against the `file_formats` of the sites holding them. A file the caller gave and the run's setup read is judged on the type that read decided, which `RunMetadata.entry_file_reads` carries by the digest of the file's URL (`pipelex/system/entry_file_reads.py`), without reading it again. Any other file is judged on its first bytes: a data URL's head decoded in place, a stored or local file's read through the content generator's `read_file_heads` leaf under the run's read scope, and an http(s) address either left to the fetch that reads it or, when the caller asks for it with `is_reading_addresses` as the produced-output check does, fetched by the same leaf for its head only. It returns each file in none of its site's formats, of a type still unknown, or whose read failed, one per path, each saying whether the setup recorded it as the caller's, for its caller to refuse: an operator's produced files as `pipe.output_invalid`, a nested pipe's received files as `input.invalid` when they are the caller's and as `pipe.output_invalid` when a step produced them ([file formats](../building-methods/concepts/file-formats.md#at-run-time)).
 
 The two operator-specific `assemble_*` functions are there because `run_llm_text` and `run_img_gen` both take a *ready* prompt. A caller that could not build one would be holding an operator it cannot reach, which is what image generation was until `assemble_img_gen_prompt` existed: its only builder was an interpreter-layer blueprint. Both are thin over `pipelex.kernel.prompt_assembly`, the user-prompt assembly PipeLLM, PipeImgGen and PipeJudge share. It owns the part a caller must not re-derive: resolving `ImageReference` and `DocumentReference` out of working memory, numbering the files they name, substituting the `[Image N]` and `[Document N]` tokens for direct, list and dotted references, and handing the files over in the order their tokens number them, since a mismatch mislabels which file the prompt is describing and nothing downstream can detect it. Each file handed over carries the input it came from as its `input_name` (`photos[2]`, the first reference that numbered it), so a failed fetch of its URL, or a backend's refusal of the file, names that input and never the URL, whatever form the image is held in; an image a `with_images` filter registered while the template rendered carries the input the filter's value is, which the image registry records as it registers it, and when that value is no input, a field of one, an item of a list input or a name the template set, the input that holds the image, which the registry finds by the image's URL among the variables the render was given, indexed once per render. A template the sandbox refuses while it renders is located on the field it is written in, `prompt` or `system_prompt` for an LLM prompt, `prompt` or `negative_prompt` for an image generation prompt, `prompt` for a judgment's evidence, and for a judgment's question the field it is written in, `question` for a step asking one and `questions.<name>.question` for a step asking several (`locating_template_refusal` in `pipelex/tools/jinja2/jinja2_rendering.py`), so the run's problem names the field to change. `assemble_user_prompt` assembles one template into an `AssembledUserPrompt`, its text with its ordered images and documents; `PromptFiles` is the same numbering shared by several templates of one prompt, a PipeLLM's system and user prompts or a PipeImgGen's positive and negative ones, whose references are all registered before the first renders so their tokens number one sequence. A reference whose root input is declared optional and was not given is skipped before numbering, taking no number and handing over no file, so the template's guard renders it out, while an absent required input is refused; the reference carries `is_optional`, which the factories set through the one analysis they share, `analyze_template_file_references` in `pipelex.pipe_operators.shared`, and the context answers presence through `ContextProviderAbstract.is_variable_present`. The caller's `extra_params` are copied, never written to.
 
@@ -19085,7 +19205,7 @@ the elaborator replaces the single entry `review_restaurant` with three blueprin
 
 - **`review_restaurant__draft_text`** — a `PipeLLMBlueprint` that inherits the original `inputs`, `system_prompt`, `prompt`, and `model`. Its output is **always literal `Text`**, regardless of the original output's multiplicity. `structuring_method` is reset to `None` so the elaborator never recurses.
 - **`review_restaurant__structure`** — a `PipeStructureBlueprint` with `inputs = { draft_text = "Text" }`, `output = original.output` (preserving multiplicity — `Foo`, `Foo[]`, `Foo[N]`), and `model = original.model_to_structure`. When `model_to_structure` is `None`, `PipeStructure` falls back to the deck's `for_object` LLM choice at runtime — same behavior as the legacy text-then-object path.
-- **`review_restaurant`** (replaced) — a `PipeSequenceBlueprint` wrapping the two synthetic steps, keeping the original `inputs`, `output`, and `description`. The original `pipe_code` is preserved so anything that calls or references the pipe (other pipes, `main_pipe`, the run API) keeps working unchanged.
+- **`review_restaurant`** (replaced) — a `PipeSequenceBlueprint` wrapping the two synthetic steps, keeping the original `inputs`, `output` and `description`, and the `action` and own `hints` the author wrote on the pipe, so the crate, the graph node shown under the authored code and the hint lint read them where the author put them. The synthetic steps carry neither. The original `pipe_code` is preserved so anything that calls or references the pipe (other pipes, `main_pipe`, the run API) keeps working unchanged.
 
 The two synthetic codes are recorded in `bundle.elaboration_metadata`, a side-table on `PipelexBundleBlueprint` that maps each synthetic code to its `parent_pipe_code` and a `step_role` (`DRAFT_TEXT` or `STRUCTURE`). The wrapping sequence is **not** registered — it is the user-facing pipe.
 
@@ -19456,7 +19576,7 @@ The report always carries the field. Whether it travels on the HTTP wire is the 
 The derivation reads three things and nothing else:
 
 - **Slot facts** from the loaded pipes' `StuffSpec`s: the authored input order, the three-valued presence marker (`plain` / `optional` / `force`), and the multiplicity including a fixed `[N]` count. Iterating the same loaded pipes as `build_pipe_io_contracts` — `PipeSignature` placeholders included — is what makes the two key sets equal by construction.
-- **Slot meaning** from the expanded slot table in the qualified crate: the slot's `description`, which replaces the concept's on the slot's node, its [contract facts](../building-methods/concepts/inline-structures.md#contract-facts), stated on the value node (on a plural slot, on its `item`), and its `choices`, which turn a text-valued node into an `enum` node. A structure field's contract facts are stated the same way on its node. Every fact the node's kind has a member for is stated, examples as JSON values: a `number` node carries the slot's or field's `unit` and `aggregate`, and an `enum` node carries `options`, each option's value with its `label`, `description` and `tone`, when at least one option has words.
+- **Slot meaning** from the expanded slot table in the qualified crate: the slot's `description`, which replaces the concept's on the slot's node, its [contract facts](../building-methods/concepts/inline-structures.md#contract-facts), stated on the value node (on a plural slot, on its `item`), and its `choices`, which turn a text-valued node into an `enum` node. A structure field's contract facts are stated the same way on its node. Every fact the node's kind has a member for is stated, examples as JSON values: a `number` node carries the slot's or field's `unit` and `aggregate`, and an `enum` node carries `options`, each option's value with its `label`, `description` and `tone`, when at least one option has words. A `document`, `image` or `audio` node carries `file_formats`, the site's effective [file formats](../building-methods/concepts/file-formats.md) in declared order: the slot's or the field's own list, else its concept's, inherited along `refines`; a plural site states it on its `item`. Absent when no list applies.
 - **Concept facts** from the *qualified* library crate built from the parsed blueprints: descriptions, refinement links, structure fields with their defaults, choices, required-ness and nested concept refs. Qualified, not normalized: normalization flattens in-crate refinement, and the descriptor must report the `refines` chain as a list. Native concepts contribute their pinned blueprints; class-backed concepts (`structure = "ClassName"`) are reflected from the class registry, which is why the derivation must run while the validation library is still loaded.
 
 The derivation is total. A node it cannot map honestly reports `kind: "unknown"`, the renderer's raw escape hatch against the sibling `json_schema`; nothing raises.
@@ -19472,7 +19592,7 @@ Kinds are decided by chain membership and declared types — never by sniffing a
 3. Otherwise, a chain bottoming at a native concept takes that native's row, keeping the concept's own `concept_ref`, description and `refines`.
 4. Otherwise — a description-only or string-described concept — `prose`, with `refines` carrying the authored chain alone (absent when nothing was authored): a producer states only the links it holds, so no `native.Text` link is reconstructed — text-valuedness reaches the wire as the `prose` kind itself.
 
-The crate the deriver reads is the current library's accumulated one, which holds the validated bundle and every `library_dirs` bundle loaded beside it — so a concept from a library dir, or a local concept refining one, follows the same rules as a local concept. A concept absent from that crate altogether is `unknown`.
+The crate the deriver reads is the current library's accumulated one, which holds the validated bundle and every `library_dirs` bundle loaded beside it — so a concept from a library dir, or a local concept refining one, follows the same rules as a local concept. A dependency package's concept, which a field or a refinement names by its `alias->domain.Code` key, never enters that crate: when it holds a file, its node is read from the concept the package's load resolved, a `document`, `image` or `audio` node carrying the package's effective `file_formats`, never from a host concept of the same `domain.Code`. Any other concept absent from that crate is `unknown`.
 
 The table and rules above ARE the no-hint kind assignment — stated rules, not heuristics: with no applicable intent hint, a node's kind is exactly what they produce. An applicable authored `intent` (spec: MTHDS `intent-hints.md`) *feeds* that assignment, never competes with it: on a **text-valued** node — one whose site is a `text` field, a concept chained to `native.Text` or `native.Markdown`, or a description-only concept, judged per item on plural sites — an effective `intent` of `prose`, `code` or `question` yields `kind: "prose"`, and one of `label` or `identifier` yields `kind: "text"`; an absent, unknown, or inapplicable intent leaves the no-hint kind untouched. On a **number-valued** node, `rating` and `quantity` never change `kind` (both are `number`; the union has no finer kind) — they ride the `hints` slot for the renderer to honor. The same holds on a file node: `photo`, `screenshot` and `scan` on an **image-valued** node and `scan` and `webpage` on a **document-valued** one never change its `image` or `document` kind, and ride the `hints` slot, so a renderer reading `webpage` may offer the page's address before an upload. A time-formatted `text` node is *not* a text-valued site, so no intent word applies to it (and `native.Html`, being an `object` node, never reaches the text-valued judgment at all).
 
@@ -20115,17 +20235,22 @@ A value too large for the DynamoDB events table is left out of the graph, marked
 An input slot's entry, `pipe_registry[<pipe ref>].inputs[<slot name>]`, keeps its existing members (`concept`, `multiplicity`, `presence` and the slot's contract facts) and gains:
 
 - `hints`: the slot's hints table, string to string, as the method writes it in the slot's expanded form (`inputs = { subject = { concept = "Text", hints = { role = "subject", intent = "scan" } } }`). Unknown keys and words are kept as written. The keys are sorted, the canonical order every serialization of a hints table uses, since their order carries no meaning. Absent when the slot has none, which is always the case for a slot written as a bare concept.
+- `file_formats`: the slot's effective [file formats](../building-methods/concepts/file-formats.md), in declared order: its own list, or else its concept's effective list. Absent when neither states one. The pipe's output entry carries its effective list the same way.
+
+A pipe's entry, `pipe_registry[<pipe ref>]`, also gains the pipe's own `action` and `hints` table (sorted by key), each absent when the pipe states none, and the pipe's node carries its `action` beside its `activity`, as does the trace event that starts the node.
 
 A concept's entry, `concept_registry[<concept ref>]`, keeps its existing members (`code`, `domain_code`, `description`, `structure_class_name`, `refines`, `json_schema`, and `source` when known) and gains:
 
 - `hints`: the concept's own hints table, as the method writes it. Absent when it has none. The hints it inherits along `refines` are its bases', and are not repeated here.
 - `unit`: the concept's unit as the engine resolves it: the one it declares, or else the one it inherits along `refines`, the nearer declaration winning. Absent when neither it nor any of its bases declares one.
+- `file_formats`: the concept's effective file formats, in declared order: the list it declares, or else the one it inherits along `refines`, the nearer list winning whole. Absent when neither it nor any of its bases declares one.
 - `fields`: one entry per field of the concept's structure that states at least one of the facts below, keyed by field name, in declaration order. A concept that refines a structured concept has its base's structure, so its `fields` are its base's. Absent when no field states anything. Each entry holds:
     - `hints`: the field's hints table, as the method writes it. Absent when it has none.
     - `unit`: the field's unit as resolved for that field: its own `unit`, or else, for a `concept` field, the resolved unit of the concept it holds, since a field's own unit replaces its concept's. Absent when neither gives one.
+    - `file_formats`: the field's effective file formats: its own list, or else, for a `concept` field, the effective list of the concept it holds. Absent when neither gives one.
     - `choices`: present whenever the field declares `choices`, one object per option in declaration order: `{"value": "<the option>"}`, plus `label`, `description` and `tone` each when the method gives it. An option written as a bare string is its `value` alone.
 
-A field's bounds stay in the concept's `json_schema`, and a condition's outcome words stay in the condition's own `pipe_registry` entry, as `outcome_words` and `default_outcome_words`: neither moves into these members. A pipe's own `action` and `hints`, and the `file_formats` of a slot, a concept or a field, are not part of the language yet, and are never emitted.
+A field's bounds stay in the concept's `json_schema`, and a condition's outcome words stay in the condition's own `pipe_registry` entry, as `outcome_words` and `default_outcome_words`: neither moves into these members.
 
 A concept entry with every fact stated reads:
 
@@ -24236,7 +24361,7 @@ class HelloInferencePlugin:
     name = "hello_inference"
     # The plugin API version this plugin was written against, as a literal: never import the
     # runtime's PLUGIN_API_VERSION here, or the check that catches a breaking runtime upgrade always passes.
-    targets_api = 16
+    targets_api = 17
 
     def register(self, registrar: PluginRegistrar) -> None:
         registrar.add_inference_backend(family=InferenceFamily.LLM, sdk="hello", make_worker=_make_hello_llm_worker)
@@ -26717,7 +26842,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.133.3` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.134.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
