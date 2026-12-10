@@ -19,7 +19,7 @@ from pipelex.pipe_operators.exceptions import PipeOutputFileFormatError
 from pipelex.pipe_operators.produced_file_formats import ensure_produced_files_in_formats
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
-from pipelex.tools.uri.file_heads import FileHead
+from pipelex.tools.uri.file_head import FileHead
 
 PDF_BYTES = Path("tests/data/documents/solar_system.pdf").read_bytes()
 PNG_BYTES = Path("tests/data/images/logo-tiny.png").read_bytes()
@@ -74,14 +74,31 @@ class TestProducedFileFormats:
         assert raised.value.own_error_code == "pipe.output_invalid"
         assert raised.value.problem_params() == {"pipe": "print_letter", "output_concept": "native.Document", "fields": ["mime_type"]}
 
-    async def test_an_address_is_not_refused_on_its_declaration(self, mocker: MockerFixture):
-        """An address is left to whoever fetches it: it does not fail the step on its declared type, and it never reaches
-        the read leaf.
+    @pytest.mark.parametrize(
+        ("file_head", "is_refused"),
+        [
+            pytest.param(FileHead.make(head=PDF_BYTES[:64], recorded_media_type=None, read_media_type="application/pdf"), False, id="answers-a-pdf"),
+            pytest.param(FileHead.make(head=PNG_BYTES[:64], recorded_media_type=None, read_media_type="image/png"), True, id="answers-a-png"),
+            pytest.param(FileHead.make(head=PNG_BYTES[:64], recorded_media_type=None, read_media_type=None), True, id="no-type-its-bytes-are-a-png"),
+            pytest.param(FileHead.make_failed(read_failure="its address cannot be fetched"), True, id="cannot-be-fetched"),
+        ],
+    )
+    async def test_an_address_is_judged_on_the_head_its_fetch_answers(self, mocker: MockerFixture, file_head: FileHead, is_refused: bool):
+        """Nothing else reads a produced address before it leaves the step, so the leaf fetches its head and the step judges
+        it on the type the fetch answers with, never on the type the value declares.
         """
-        leaf = mocker.patch("pipelex.kernel.file_format_judgment.get_content_generator")
-        content = DocumentContent(url="https://example.com/letter", mime_type="image/png")
-        await _check(formats=["pdf"], content=content)
-        leaf.assert_not_called()
+        leaf = mocker.patch("pipelex.kernel.file_format_judgment.get_content_generator").return_value
+        leaf.read_file_heads = mocker.AsyncMock(return_value=[file_head])
+        content = DocumentContent(url="https://example.com/letter", mime_type="application/pdf")
+        if is_refused:
+            with pytest.raises(PipeOutputFileFormatError) as raised:
+                await _check(formats=["pdf"], content=content)
+            assert raised.value.problem_params()["fields"] == ["mime_type"]
+        else:
+            await _check(formats=["pdf"], content=content)
+        leaf_call = leaf.read_file_heads.await_args
+        assert leaf_call is not None
+        assert [uri_reference.uri for uri_reference in leaf_call.kwargs["uri_references"]] == ["https://example.com/letter"]
 
     @pytest.mark.parametrize(
         "url",

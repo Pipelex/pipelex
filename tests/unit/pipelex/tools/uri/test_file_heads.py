@@ -6,11 +6,13 @@ from pathlib import Path
 import pytest
 from pytest_mock import MockerFixture
 
+from pipelex.tools.misc.exceptions import RemoteFileFetchError
 from pipelex.tools.misc.filetype_utils import FILE_HEAD_NB_BYTES
 from pipelex.tools.storage.exceptions import StorageFileNotFoundError, StorageInvalidUriError
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract, StoredData
 from pipelex.tools.uri.exceptions import UriReadRefusedError
-from pipelex.tools.uri.file_heads import FileHead, data_url_head, read_file_heads
+from pipelex.tools.uri.file_head import FileHead
+from pipelex.tools.uri.file_heads import data_url_head, read_file_heads
 from pipelex.tools.uri.uri_read_scope import UriReference
 
 PDF_BYTES = Path("tests/data/documents/solar_system.pdf").read_bytes()
@@ -46,7 +48,7 @@ class TestFileHeads:
         storage.load_head_with_metadata = mocker.AsyncMock(return_value=StoredData(data=PDF_BYTES[:64], mime_type="application/pdf; charset=binary"))
         uri_references = [
             UriReference(uri="pipelex-storage://org_a/run_1/letter.pdf", position="the produced file 'mime_type'"),
-            UriReference(uri="https://example.com/letter.pdf", position="the produced file 'mime_type'"),
+            UriReference(uri="data:application/pdf;base64,JVBERi0=", position="the produced file 'mime_type'"),
         ]
         heads = await read_file_heads(uri_references=uri_references, read_scope="org_a", storage_provider=storage)
         assert heads == [FileHead.make(head=PDF_BYTES[:64], recorded_media_type="application/pdf"), None]
@@ -113,3 +115,21 @@ class TestFileHeads:
             storage_provider=None,
         )
         assert heads == [FileHead.make_failed(read_failure="the local file cannot be read")]
+
+    async def test_an_address_head_is_fetched_with_the_type_its_response_declares(self, mocker: MockerFixture):
+        fetch = mocker.patch(
+            "pipelex.tools.uri.file_heads.fetch_file_head_from_url_httpx", mocker.AsyncMock(return_value=(PDF_BYTES[:64], "application/pdf"))
+        )
+        uri_references = [UriReference(uri="https://example.com/letter", position="the produced file 'mime_type'")]
+        heads = await read_file_heads(uri_references=uri_references, read_scope="org_a", storage_provider=None)
+        assert heads == [FileHead.make(head=PDF_BYTES[:64], recorded_media_type=None, read_media_type="application/pdf")]
+        fetch.assert_awaited_once_with(url="https://example.com/letter")
+
+    async def test_an_address_that_cannot_be_fetched_answers_why(self, mocker: MockerFixture):
+        mocker.patch(
+            "pipelex.tools.uri.file_heads.fetch_file_head_from_url_httpx",
+            mocker.AsyncMock(side_effect=RemoteFileFetchError("Could not fetch a remote file: the server answered HTTP 404")),
+        )
+        uri_references = [UriReference(uri="https://example.com/letter", position="the produced file 'mime_type'")]
+        heads = await read_file_heads(uri_references=uri_references, read_scope="org_a", storage_provider=None)
+        assert heads == [FileHead.make_failed(read_failure="its address cannot be fetched")]

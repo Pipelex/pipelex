@@ -8,11 +8,16 @@ generator's `read_file_heads` leaf, as the reads of stored texts do (`pipelex.ke
 authorized against the run's read scope before anything is read, so a storage key outside the scope or a local path on a
 scoped run is refused before any I/O, naming its position.
 
+An http(s) address is read too, its head only, through the same SSRF guard and redirect handling as every fetch
+(`pipelex.tools.misc.file_fetch_utils.fetch_file_head_from_url_httpx`), and its response's `Content-Type` is the type
+the read learns. A caller passes an address only where nothing else would read it before the run ends, such as a file
+an operator produced at an http(s) URL; a file a step receives by address is judged when that step fetches it
+(`pipelex.tools.misc.fetched_file_checks`).
+
 A read either learns a head or fails, and a failure says why: a stored object that is not there, a storage URI that does
-not parse, a storage URI with no storage provider to read it, a local file that cannot be opened. A check refuses a file
-whose read failed rather than let it through unjudged. A reference the leaf does not read, an http(s) URL or a data URL,
-whose bytes travel in the URL itself, answers no head at all: a caller decodes a data URL's head itself, without I/O,
-and an address is judged when a step fetches it (`pipelex.tools.uri.fetched_file_checks`).
+not parse, a storage URI with no storage provider to read it, a local file that cannot be opened, an address that cannot
+be fetched. A check refuses a file whose read failed rather than let it through unjudged. A data URL, whose bytes travel
+in the URL itself, answers no head at all: a caller decodes its head itself, without I/O.
 """
 
 import base64
@@ -20,45 +25,17 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import aiofiles
-from pydantic import BaseModel, ConfigDict
 
+from pipelex.tools.misc.exceptions import RemoteFileFetchError
+from pipelex.tools.misc.file_fetch_utils import fetch_file_head_from_url_httpx
 from pipelex.tools.misc.filetype_utils import FILE_HEAD_NB_BYTES, reported_media_type
 from pipelex.tools.storage.exceptions import StorageFileNotFoundError, StorageInvalidUriError
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.uri.data_url_exceptions import DataUrlError
+from pipelex.tools.uri.file_head import FileHead
 from pipelex.tools.uri.resolved_uri import ResolvedBase64DataUrl, ResolvedHttpUrl, ResolvedLocalPath, ResolvedPipelexStorage
 from pipelex.tools.uri.uri_read_scope import UriReference, authorize_uri_read
 from pipelex.tools.uri.uri_resolver import resolve_uri
-
-
-class FileHead(BaseModel):
-    """What reading a file's first bytes learned: the bytes, and the media type the read reports.
-
-    A frozen model, so a host runtime carries a list of them back across its activity boundary. The bytes ride as base64,
-    which every payload converter carries as text.
-    """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    head_base64: str = ""
-    """The file's first bytes, base64-encoded; empty when the read failed."""
-    recorded_media_type: str | None = None
-    """The media type a stored object's provider recorded for it, as its bare type, `None` for a local file. It ranks as a
-    declaration, below the bytes (`pipelex.core.concepts.file_format_sites.deciding_media_type`)."""
-    read_failure: str | None = None
-    """Why the read failed, `None` when it learned the head: a check refuses a file it could not read."""
-
-    @property
-    def head(self) -> bytes:
-        return base64.b64decode(self.head_base64)
-
-    @classmethod
-    def make(cls, *, head: bytes, recorded_media_type: str | None) -> "FileHead":
-        return cls(head_base64=base64.b64encode(head).decode("ascii"), recorded_media_type=recorded_media_type)
-
-    @classmethod
-    def make_failed(cls, *, read_failure: str) -> "FileHead":
-        return cls(read_failure=read_failure)
 
 
 async def read_file_heads(
@@ -72,11 +49,13 @@ async def read_file_heads(
         storage_provider: The storage provider that resolves a storage URI; a storage URI is read as no file without one.
 
     Returns:
-        The head of each reference, in their order: `None` for a file this reader does not read here (an http(s) URL, a
-        data URL), and a head carrying its `read_failure` for one it could not read.
+        The head of each reference, in their order: `None` for a data URL, which this reader does not read, and a head
+        carrying its `read_failure` for one it could not read.
 
     Raises:
         UriReadRefusedError: A URL is a storage key outside the run's read scope, or a local path, on a scoped run.
+        SsrfBlockedError: An address, or one of its redirects, is not a globally routable destination: a security
+            refusal, which no read failure absorbs.
     """
     for uri_reference in uri_references:
         authorize_uri_read(uri=uri_reference.uri, read_scope=read_scope, position=uri_reference.position, input_name=uri_reference.input_name)
@@ -89,8 +68,14 @@ async def _read_file_head(*, uri: str, storage_provider: StorageProviderAbstract
     except DataUrlError:
         return None
     match resolved_uri:
-        case ResolvedHttpUrl() | ResolvedBase64DataUrl():
+        case ResolvedBase64DataUrl():
             return None
+        case ResolvedHttpUrl():
+            try:
+                head, read_media_type = await fetch_file_head_from_url_httpx(url=uri)
+            except RemoteFileFetchError:
+                return FileHead.make_failed(read_failure="its address cannot be fetched")
+            return FileHead.make(head=head, recorded_media_type=None, read_media_type=read_media_type)
         case ResolvedPipelexStorage():
             if storage_provider is None:
                 return FileHead.make_failed(read_failure="no storage provider reads it")

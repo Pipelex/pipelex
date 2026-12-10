@@ -2,9 +2,11 @@
 
 An output whose concept, or whose structure's fields, state file formats takes only files in them. Each file the operator
 produced is judged on its first bytes (`pipelex.kernel.file_format_judgment`): a file in none of the formats, of a type
-still unknown, or whose read failed fails the step as `pipe.output_invalid`. A file an http(s) URL names is left to
-whoever fetches it, and never refused on its declared type alone. A dry run's produced files are mocks and are never
-checked (`PipeOperator._dry_run_pipe`).
+still unknown, or whose read failed fails the step as `pipe.output_invalid`. A file an http(s) URL names is judged too:
+nothing else would read it before it leaves the step, so its head is fetched, through the guarded fetch every address
+goes through, and judged on the `Content-Type` it answers with, else its bytes; an address that cannot be fetched fails
+the step as a file whose read failed, never passed on its declared type alone. A dry run's produced files are mocks and
+are never checked (`PipeOperator._dry_run_pipe`), the one path on which a produced file is not verified.
 """
 
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
@@ -38,6 +40,7 @@ async def ensure_produced_files_in_formats(
     Raises:
         UriReadRefusedError: A produced file's URL is a storage key outside the run's read scope, or a local path, on a
             scoped run, refused before anything is read.
+        SsrfBlockedError: A produced file's address, or one of its redirects, is not a globally routable destination.
         PipeOutputFileFormatError: A produced file is in none of its site's formats, is of unknown type, or could not be
             read, naming every such file's path.
     """
@@ -55,7 +58,9 @@ async def ensure_produced_files_in_formats(
                     position=f"the produced file '{site.mime_type_path}'",
                 )
             )
-    verdicts = await find_files_outside_their_formats(judged_files=judged_files, job_metadata=job_metadata, cogt_run_params=cogt_run_params)
+    verdicts = await find_files_outside_their_formats(
+        judged_files=judged_files, job_metadata=job_metadata, cogt_run_params=cogt_run_params, is_reading_addresses=True
+    )
     if not verdicts:
         return
     found = "; ".join(verdict.found for verdict in verdicts)

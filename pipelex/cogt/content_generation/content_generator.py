@@ -70,7 +70,8 @@ from pipelex.tools.tabular.table_records import TableRecords
 from pipelex.tools.tabular.table_selector import TableSelector
 from pipelex.tools.templating.templating_style import TemplatingStyle
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
-from pipelex.tools.uri.file_heads import FileHead, read_file_heads
+from pipelex.tools.uri.file_head import FileHead
+from pipelex.tools.uri.file_heads import read_file_heads
 from pipelex.tools.uri.uri_read_scope import UriReference
 from pipelex.tools.uri.uri_text import load_texts_from_any_uris
 

@@ -66,7 +66,7 @@ class _ReadHead(NamedTuple):
 
 
 async def find_files_outside_their_formats(
-    *, judged_files: list[JudgedFile], job_metadata: JobMetadata, cogt_run_params: CogtRunParams
+    *, judged_files: list[JudgedFile], job_metadata: JobMetadata, cogt_run_params: CogtRunParams, is_reading_addresses: bool = False
 ) -> list[FileVerdict]:
     """The files in none of their site's formats, of a type still unknown, or that could not be read, one per path.
 
@@ -85,7 +85,11 @@ async def find_files_outside_their_formats(
         files_to_read = [
             judged_file for judged_file, setup_read in zip(judged_files, setup_reads, strict=True) if setup_read is None or not setup_read.is_read
         ]
-        new_reads = iter(await _read_heads(judged_files=files_to_read, job_metadata=job_metadata, cogt_run_params=cogt_run_params))
+        new_reads = iter(
+            await _read_heads(
+                judged_files=files_to_read, job_metadata=job_metadata, cogt_run_params=cogt_run_params, is_reading_addresses=is_reading_addresses
+            )
+        )
         verdicts: list[FileVerdict] = []
         failing_paths: set[str] = set()
         for judged_file, setup_read in zip(judged_files, setup_reads, strict=True):
@@ -121,11 +125,14 @@ async def find_files_outside_their_formats(
         return verdicts
 
 
-async def _read_heads(*, judged_files: list[JudgedFile], job_metadata: JobMetadata, cogt_run_params: CogtRunParams) -> list[_ReadHead | None]:
-    """The head of each judged file, `None` for an address, which this runtime does not read here.
+async def _read_heads(
+    *, judged_files: list[JudgedFile], job_metadata: JobMetadata, cogt_run_params: CogtRunParams, is_reading_addresses: bool
+) -> list[_ReadHead | None]:
+    """The head of each judged file, `None` for an address this judgment leaves to the step that fetches it.
 
     A data URL is decoded in place; the stored and local files are read together by the leaf, which authorizes them all
-    before it reads any. A read that fails says why.
+    before it reads any, and so are the addresses when `is_reading_addresses` asks for them, the leaf fetching each one's
+    head only. A read that fails says why.
     """
     with job_metadata.log_context():
         reads: list[_ReadHead | None] = [None] * len(judged_files)
@@ -141,7 +148,9 @@ async def _read_heads(*, judged_files: list[JudgedFile], job_metadata: JobMetada
                 continue
             match resolved_uri:
                 case ResolvedHttpUrl():
-                    continue
+                    if is_reading_addresses:
+                        leaf_indexes.append(index_file)
+                        leaf_references.append(UriReference(uri=url, position=judged_file.position))
                 case ResolvedBase64DataUrl():
                     reads[index_file] = _data_url_read(header_mime_type=resolved_uri.mime_type, base64_data=resolved_uri.base64_data)
                 case ResolvedPipelexStorage() | ResolvedLocalPath():
@@ -155,7 +164,7 @@ async def _read_heads(*, judged_files: list[JudgedFile], job_metadata: JobMetada
                 if file_head is not None:
                     reads[index_file] = _ReadHead(
                         head=file_head.head,
-                        read_media_type=None,
+                        read_media_type=file_head.read_media_type,
                         recorded_media_type=file_head.recorded_media_type,
                         read_failure=file_head.read_failure,
                     )
