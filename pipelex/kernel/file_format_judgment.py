@@ -71,36 +71,37 @@ async def find_files_outside_their_formats(
         UriReadRefusedError: A file's URL is a storage key outside the run's read scope, or a local path, on a scoped run,
             refused before anything is read.
     """
-    if not judged_files:
-        return []
-    reads = await _read_heads(judged_files=judged_files, job_metadata=job_metadata, cogt_run_params=cogt_run_params)
-    verdicts: list[FileVerdict] = []
-    failing_paths: set[str] = set()
-    for judged_file, read in zip(judged_files, reads, strict=True):
-        if read is None:
-            # An address: the step that fetches it judges it.
-            continue
-        takes = ", ".join(judged_file.formats)
-        found: str
-        if read.read_failure is not None:
-            found = f"{judged_file.mime_type_path}: unread, {read.read_failure} (takes {takes})"
-        else:
-            media_type = deciding_media_type(
-                content=judged_file.content,
-                head=read.head,
-                read_media_type=read.read_media_type,
-                declared_mime_type=judged_file.content.mime_type,
-                recorded_media_type=read.recorded_media_type,
-                file_name=file_name_of(content=judged_file.content),
-            )
-            if media_type_is_in_formats(media_type=media_type, formats=judged_file.formats):
+    with job_metadata.log_context():
+        if not judged_files:
+            return []
+        reads = await _read_heads(judged_files=judged_files, job_metadata=job_metadata, cogt_run_params=cogt_run_params)
+        verdicts: list[FileVerdict] = []
+        failing_paths: set[str] = set()
+        for judged_file, read in zip(judged_files, reads, strict=True):
+            if read is None:
+                # An address: the step that fetches it judges it.
                 continue
-            found = f"{judged_file.mime_type_path}: {media_type or 'unknown type'} (takes {takes})"
-        if judged_file.mime_type_path in failing_paths:
-            continue
-        failing_paths.add(judged_file.mime_type_path)
-        verdicts.append(FileVerdict(judged_file=judged_file, found=found))
-    return verdicts
+            takes = ", ".join(judged_file.formats)
+            found: str
+            if read.read_failure is not None:
+                found = f"{judged_file.mime_type_path}: unread, {read.read_failure} (takes {takes})"
+            else:
+                media_type = deciding_media_type(
+                    content=judged_file.content,
+                    head=read.head,
+                    read_media_type=read.read_media_type,
+                    declared_mime_type=judged_file.content.mime_type,
+                    recorded_media_type=read.recorded_media_type,
+                    file_name=file_name_of(content=judged_file.content),
+                )
+                if media_type_is_in_formats(media_type=media_type, formats=judged_file.formats):
+                    continue
+                found = f"{judged_file.mime_type_path}: {media_type or 'unknown type'} (takes {takes})"
+            if judged_file.mime_type_path in failing_paths:
+                continue
+            failing_paths.add(judged_file.mime_type_path)
+            verdicts.append(FileVerdict(judged_file=judged_file, found=found))
+        return verdicts
 
 
 async def _read_heads(*, judged_files: list[JudgedFile], job_metadata: JobMetadata, cogt_run_params: CogtRunParams) -> list[_ReadHead | None]:
@@ -109,38 +110,39 @@ async def _read_heads(*, judged_files: list[JudgedFile], job_metadata: JobMetada
     A data URL is decoded in place; the stored and local files are read together by the leaf, which authorizes them all
     before it reads any. A read that fails says why.
     """
-    reads: list[_ReadHead | None] = [None] * len(judged_files)
-    leaf_indexes: list[int] = []
-    leaf_references: list[UriReference] = []
-    for index_file, judged_file in enumerate(judged_files):
-        url = judged_file.content.url
-        try:
-            resolved_uri = resolve_uri(url)
-        except DataUrlError:
-            # A data URL no reader takes: its bytes are in the value, and they cannot be read.
-            reads[index_file] = _ReadHead(head=b"", read_media_type=None, read_failure="its data URL cannot be read")
-            continue
-        match resolved_uri:
-            case ResolvedHttpUrl():
+    with job_metadata.log_context():
+        reads: list[_ReadHead | None] = [None] * len(judged_files)
+        leaf_indexes: list[int] = []
+        leaf_references: list[UriReference] = []
+        for index_file, judged_file in enumerate(judged_files):
+            url = judged_file.content.url
+            try:
+                resolved_uri = resolve_uri(url)
+            except DataUrlError:
+                # A data URL no reader takes: its bytes are in the value, and they cannot be read.
+                reads[index_file] = _ReadHead(head=b"", read_media_type=None, read_failure="its data URL cannot be read")
                 continue
-            case ResolvedBase64DataUrl():
-                reads[index_file] = _data_url_read(header_mime_type=resolved_uri.mime_type, base64_data=resolved_uri.base64_data)
-            case ResolvedPipelexStorage() | ResolvedLocalPath():
-                leaf_indexes.append(index_file)
-                leaf_references.append(UriReference(uri=url, position=judged_file.position))
-    if leaf_references:
-        heads = await get_content_generator().read_file_heads(
-            job_metadata=job_metadata, cogt_run_params=cogt_run_params, uri_references=leaf_references
-        )
-        for index_file, file_head in zip(leaf_indexes, heads, strict=True):
-            if file_head is not None:
-                reads[index_file] = _ReadHead(
-                    head=file_head.head,
-                    read_media_type=None,
-                    recorded_media_type=file_head.recorded_media_type,
-                    read_failure=file_head.read_failure,
-                )
-    return reads
+            match resolved_uri:
+                case ResolvedHttpUrl():
+                    continue
+                case ResolvedBase64DataUrl():
+                    reads[index_file] = _data_url_read(header_mime_type=resolved_uri.mime_type, base64_data=resolved_uri.base64_data)
+                case ResolvedPipelexStorage() | ResolvedLocalPath():
+                    leaf_indexes.append(index_file)
+                    leaf_references.append(UriReference(uri=url, position=judged_file.position))
+        if leaf_references:
+            heads = await get_content_generator().read_file_heads(
+                job_metadata=job_metadata, cogt_run_params=cogt_run_params, uri_references=leaf_references
+            )
+            for index_file, file_head in zip(leaf_indexes, heads, strict=True):
+                if file_head is not None:
+                    reads[index_file] = _ReadHead(
+                        head=file_head.head,
+                        read_media_type=None,
+                        recorded_media_type=file_head.recorded_media_type,
+                        read_failure=file_head.read_failure,
+                    )
+        return reads
 
 
 def _data_url_read(*, header_mime_type: str | None, base64_data: str) -> _ReadHead:
