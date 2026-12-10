@@ -1,8 +1,8 @@
 contract = "pipelex-kernel-docs"
-digest = "sha256:af34370b88734653f597096685a1c2071d9c001eff7a6438adde037b8aff8372"
+digest = "sha256:1be87ef71a3b3e4b3324b66f362f591a860e82e62323d098cd67f60bef4fa0ae"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-10T05:06:09Z"
-rationale = "real-catch: the kernel doc now lists pipelex.kernel.file_format_judgment and says what find_files_outside_their_formats judges and who refuses its verdicts"
+reviewed_at = "2026-12-10T05:15:29Z"
+rationale = "clean-pass: the judgment now binds the step's log context as the doc's 'The log context' section already requires of every kernel function; no doc change needed"
 
 [trigger_files]
 "pipelex/kernel/__init__.py" = "blob:c4f1b0fe2ccc17db9110733f71b612f4ac1ba4ce"
@@ -13,7 +13,7 @@ rationale = "real-catch: the kernel doc now lists pipelex.kernel.file_format_jud
 "pipelex/kernel/exceptions.py" = "blob:b152dddb1e0c85a7e48bde9f34964d6f9d0f6900"
 "pipelex/kernel/extract_ops.py" = "blob:1182ef47793be696ce0c706dcb9d71bf05cd997c"
 "pipelex/kernel/extract_results.py" = "blob:79405a56760f3d4b483660d76441fff95f58c64d"
-"pipelex/kernel/file_format_judgment.py" = "blob:5a16ec5a7d654693950efa2f45d8c1e5c6a60a35"
+"pipelex/kernel/file_format_judgment.py" = "blob:e751a4eec0ab2f9b067a4f21308854fa3ac38e83"
 "pipelex/kernel/func_ops.py" = "blob:7bac824ea53a9571bf3f21855100dc3277f0ab4f"
 "pipelex/kernel/func_results.py" = "blob:a7425a0ddc21571f23c53b92f5d7559ffdd08b71"
 "pipelex/kernel/img_gen_ops.py" = "blob:42858061ef4a9a162bb79281a5a44799268613d4"
