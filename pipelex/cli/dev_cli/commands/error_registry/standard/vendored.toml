@@ -14,10 +14,9 @@
 
 [source]
 repository = "https://github.com/mthds-ai/mthds"
-# The standard's release the files were copied from. 11.2.0 is not tagged yet: the files are the standard's
-# `dev` at the commit below, whose content its release carries; the record moves to the tag once it exists.
-ref = "dev"
-commit = "b749b08bf5693b67fecc1c9e4292e9e9af5fe179"
+# The standard's release the files were copied from.
+ref = "v11.2.0"
+commit = "015d20295eca7a2e2f472b6e2b1f226b285d898d"
 standard_version = "11.2.0"
 
 [files."mthds-error-registry.schema.json"]

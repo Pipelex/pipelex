@@ -3,6 +3,7 @@ pipe key on a value site and a value key on a pipe apply to nothing and warn, an
 """
 
 import pytest
+from mthds.protocol.intent_hints import TaskWord
 
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
 from pipelex.core.domains.domain_blueprint import DomainBlueprint
@@ -34,6 +35,12 @@ class TestPipeHintWarnings:
         pipes: dict[str, PipeBlueprintUnion] = {
             "docs.summarize": _pipe(hints={"stage": "analysis", "task": "summarization", "focus": "key", "stakes": "high"}, inputs={"brief": "Text"})
         }
+        assert build_hint_warnings(qualify_crate(_crate(pipes=pipes))) == []
+
+    @pytest.mark.parametrize("task_word", ["consolidation", *TaskWord])
+    def test_every_task_word_of_the_standard_warns_nothing(self, task_word: str):
+        """Every word of the standard's `task` vocabulary is known, `consolidation` (MTHDS 11.2.0) included."""
+        pipes: dict[str, PipeBlueprintUnion] = {"docs.summarize": _pipe(hints={"task": task_word}, inputs={"brief": "Text"})}
         assert build_hint_warnings(qualify_crate(_crate(pipes=pipes))) == []
 
     @pytest.mark.parametrize(

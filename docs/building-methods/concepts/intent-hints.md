@@ -80,7 +80,7 @@ A concrete pipe carries a `hints` table of its own, with keys of its own, which 
 | Key | Words | Says |
 |---|---|---|
 | `stage` | `intake`, `research`, `analysis`, `judgment`, `drafting`, `delivery`, `review`, `support` | where the step sits in the method's arc |
-| `task` | `extraction`, `classification`, `scoring`, `comparison`, `decision`, `summarization`, `writing`, `translation`, `transformation`, `planning`, `verification`, `ranking`, `calculation`, `inspection` | what kind of work the step does |
+| `task` | `extraction`, `classification`, `scoring`, `comparison`, `decision`, `summarization`, `writing`, `translation`, `transformation`, `consolidation`, `planning`, `verification`, `ranking`, `calculation`, `inspection` | what kind of work the step does |
 | `focus` | `key`, `standard`, `minor` | how much the step matters to a person reading the method |
 | `stakes` | `high` | that a mistake at this step is costly; it asks for no approval and changes nothing a run does |
 

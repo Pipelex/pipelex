@@ -29,13 +29,13 @@ from mthds.protocol.problem.registry import CoreCode, RetryVerdict
 from pipelex_sdk.errors import (
     ApiResponseError,
     ApiUnreachableError,
+    ExecuteUnsupportedError,
     InputPreparationError,
     InvalidLocalSourceError,
     MethodFileTransferError,
     MethodFileTransferReason,
     MissingMainStuffError,
     PipelexRequestError,
-    PipelineExecuteTimeoutError,
     RejectedAssetError,
     RunLifecycleUnavailableError,
     RunTimeoutError,
@@ -306,14 +306,12 @@ def tailored_next_step(*, error: PipelineRequestError) -> str | None:
                 f"The run {error.run_id} completed, but the hosted API delivered no main output: look the run up by its id on "
                 "app.pipelex.com, and report it with the run id"
             )
-        case PipelineExecuteTimeoutError():
+        case ExecuteUnsupportedError():
             # A hosted run calls the blocking route only on a server that keeps no runs (its version handshake says so,
-            # or its start refused for a missing run store), so running again takes the same route and repeats a paid run.
+            # or its start refused for a missing run store), so a server declining that route too runs nothing either way.
             return (
-                "The server at the base URL keeps no runs to poll, so the run went through the blocking route and the connection "
-                "was cut before the result came back. The run may still be going there, and running the command again runs the "
-                "method again on the same route: raise the timeout of the proxy in front of that server, or point --base-url or "
-                f"{PIPELEX_BASE_URL_ENV_KEY} at a server that keeps runs, such as {HOSTED_API_DEFAULT_BASE_URL}"
+                "The server at the base URL keeps no runs to poll and declines the blocking route, so no run started: point "
+                f"--base-url or {PIPELEX_BASE_URL_ENV_KEY} at a server that keeps runs, such as {HOSTED_API_DEFAULT_BASE_URL}"
             )
         case ApiUnreachableError():
             # A request that may have started a run keeps its code's step, which reads the run rather than sends it again.
