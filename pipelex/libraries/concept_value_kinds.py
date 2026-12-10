@@ -104,6 +104,10 @@ class CrateConceptKinds:
                 held_concept = self._held_concepts.get(current_ref)
                 if held_concept is None:
                     return ConceptJudgment(kind=None, is_verdict=False)
+                if held_concept.is_described_only:
+                    # A description-only concept is text-valued, as the crate judges a declared one: its structure class
+                    # is a placeholder of its own, and a load that finds that class registered builds it with no `refines`.
+                    return ConceptJudgment(kind=HintSiteValueKind.TEXT_VALUED, is_verdict=False)
                 if held_concept.refines:
                     current_ref = _held_key_of_refined(refines=held_concept.refines, from_key=current_ref)
                     continue
