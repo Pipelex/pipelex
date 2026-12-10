@@ -136,3 +136,59 @@ class TestFileFormatsAcrossPackages:
     async def test_a_field_typed_by_a_dependency_s_image_takes_an_image_format(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """The same field listing `png` loads: the dependency's concept is known to hold an image."""
         assert _claim_slot_file_fields(tmp_path=tmp_path, mocker=mocker, dependency=_DEPENDENCY, consumer=_CONSUMER_FIELD_OF_ITS_CLASS) is None
+
+
+_DEPENDENCY_READING_ITS_CONTRACT = (
+    _DEPENDENCY.replace('pipes = ["entry"]', 'pipes = ["entry", "read_contract"]')
+    + """
+[pipe.read_contract]
+type        = "PipeCompose"
+description = "Read the package's contract"
+inputs      = { contract = "Contract" }
+output      = "Text"
+template    = "{{ contract.url }}"
+"""
+)
+_MANIFEST_READING_ITS_CONTRACT = _MANIFEST.replace('pipes = ["entry"]', 'pipes = ["entry", "read_contract"]')
+_HOST_CONTRACT = """domain      = "formats_dep"
+description = "A host batch declaring its own contract in the dependency's domain name, as a Word document"
+
+[concept.Contract]
+description  = "The host's own contract"
+refines      = "Document"
+file_formats = ["docx"]
+"""
+
+
+@pytest.mark.asyncio(loop_scope="class")
+class TestDependencyPipeSpecsAcrossBatches:
+    @pytest.mark.parametrize("is_host_contract_loaded_first", [True, False], ids=["host-batch-first", "dependency-first"])
+    async def test_a_dependency_pipe_s_slot_takes_its_own_package_s_concept(
+        self, tmp_path: Path, mocker: MockerFixture, is_host_contract_loaded_first: bool
+    ) -> None:
+        """A dependency's `read_contract` reads its own PDF-only `formats_dep.Contract`, whether or not a batch the host
+        loaded before declares a `formats_dep.Contract` of its own taking Word documents.
+        """
+        isolate_installed_methods(mocker=mocker, root=tmp_path)
+        install_package(
+            root=tmp_path,
+            method_name="formats",
+            manifest=_MANIFEST_READING_ITS_CONTRACT,
+            bundles={"formats_dep.mthds": _DEPENDENCY_READING_ITS_CONTRACT},
+        )
+        host_files = write_consumer(root=tmp_path, bundles={"host.mthds": _HOST_CONTRACT})
+        caller_files = write_consumer(
+            root=tmp_path,
+            bundles={"caller.mthds": 'domain = "formats_caller"\ndescription = "Calls the package"\n' + _CALL_THE_PACKAGE},
+        )
+        manager = get_library_manager()
+        library_id, library = manager.open_library()
+        try:
+            batches = [host_files, caller_files] if is_host_contract_loaded_first else [caller_files, host_files]
+            for batch in batches:
+                manager.load_libraries(library_id=library_id, library_file_paths=batch)
+            dependency_pipe = library.pipe_library.get_optional_pipe(f"{_ALIAS}->formats_dep.read_contract")
+            assert dependency_pipe is not None
+            assert dependency_pipe.inputs.root["contract"].file_formats == ["pdf"]
+        finally:
+            manager.teardown(library_id=library_id)

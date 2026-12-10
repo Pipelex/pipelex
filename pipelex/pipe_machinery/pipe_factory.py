@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeVar
 
 from kajson.exceptions import ClassRegistryInheritanceError, ClassRegistryNotFoundError
@@ -55,7 +56,19 @@ class PipeFactory(Generic[PipeAbstractType]):
         pipe_code: str,
         blueprint: PipeBlueprint,
         concept_codes_from_the_same_domain: list[str] | None = None,
+        package_concepts: Mapping[str, Concept] | None = None,
     ) -> PipeAbstractType:
+        """Build a pipe from its blueprint, its input and output specs resolved against the library's concepts.
+
+        Args:
+            domain_code: The pipe's domain.
+            pipe_code: The pipe's code.
+            blueprint: The pipe's blueprint, its concept refs qualified.
+            concept_codes_from_the_same_domain: The concept codes the pipe's domain declares, for a dot-free ref.
+            package_concepts: The concepts of the dependency package the pipe belongs to, by concept ref, which a spec's
+                concept resolves to before the library's: a host batch declaring a concept of the same ref must not lend
+                the package's pipe its own concept, nor its file formats. `None` for a pipe of the main package.
+        """
         if concept_codes_from_the_same_domain is None:
             concept_codes_from_the_same_domain = []
 
@@ -110,6 +123,10 @@ class PipeFactory(Generic[PipeAbstractType]):
             domain_code=domain_code,
             blueprint=blueprint.inputs_concept_specs or {},
         )
+        if package_concepts:
+            parsed_output = _with_package_concept(stuff_spec=parsed_output, package_concepts=package_concepts)
+            for slot_name, stuff_spec in parsed_inputs.root.items():
+                parsed_inputs.root[slot_name] = _with_package_concept(stuff_spec=stuff_spec, package_concepts=package_concepts)
         # An expanded slot's contract facts and options are normative: they ride the runtime spec so the input gate enforces
         # them and the slot's input JSON Schema states them. Its hints are not, and nothing on the execution path reads them:
         # they ride the spec only so the run's graph states them in its pipe registry (D12).
@@ -176,6 +193,14 @@ class PipeFactory(Generic[PipeAbstractType]):
                 }
             )
         return pipe
+
+
+def _with_package_concept(*, stuff_spec: StuffSpec, package_concepts: Mapping[str, Concept]) -> StuffSpec:
+    """The spec typed by its package's own concept of its concept's ref, when the package declares one."""
+    package_concept = package_concepts.get(stuff_spec.concept.concept_ref)
+    if package_concept is None or package_concept is stuff_spec.concept:
+        return stuff_spec
+    return stuff_spec.model_copy(update={"concept": package_concept})
 
 
 def _concept_file_formats(*, concept: Concept) -> list[str] | None:

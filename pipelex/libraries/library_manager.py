@@ -1914,6 +1914,10 @@ class LibraryManager(LibraryManagerAbstract):
                 library.concept_library.add_new_concept(concept=concept)
                 temp_concept_refs.append(concept.concept_ref)
 
+        # The package's own concepts, which its pipes' specs are typed by: one the host's library already holds under
+        # the same ref is not registered above, and a pipe built from it would carry the host's concept and formats.
+        package_concepts = {concept.concept_ref: concept for concept in dep_concepts}
+
         # Per-domain concept codes, mirroring load_from_crate — and VESTIGIAL for the same reason:
         # the qualification pass below rewrites every io ref to dotted form, and PipeFactory only
         # consults this parameter for dot-free refs. Kept until the deferred PipeFactory signature
@@ -1993,6 +1997,7 @@ class LibraryManager(LibraryManagerAbstract):
                             pipe_code=pipe_code,
                             blueprint=pipe_blueprint,
                             concept_codes_from_the_same_domain=domain_concept_codes.get(domain_code, []),
+                            package_concepts=package_concepts,
                         )
                     # What the pipe can tell is broken once built, such as a PipeFunc whose function the package does
                     # not hold, makes it a pipe the package could not build, refusing only a reference to it.
