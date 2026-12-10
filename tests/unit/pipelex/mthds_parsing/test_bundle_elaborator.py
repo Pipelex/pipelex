@@ -93,14 +93,16 @@ class TestBundleElaborator:
         assert "make_foo" not in elaborated.elaboration_metadata
 
     @pytest.mark.parametrize(
-        ("action", "hints"),
+        ("activity", "action", "hints"),
         [
-            pytest.param("Draft the foo", {"task": "generation", "stage": "delivery"}, id="action-and-hints"),
-            pytest.param(None, None, id="neither"),
+            pytest.param("Drafting the foo", "Draft the foo", {"task": "generation", "stage": "delivery"}, id="activity-action-and-hints"),
+            pytest.param(None, None, None, id="none"),
         ],
     )
-    def test_the_wrapping_sequence_keeps_the_authored_action_and_hints(self, action: str | None, hints: dict[str, str] | None):
-        """The sequence stands where the author wrote the pipe, so its `action` and own `hints` stay there; the
+    def test_the_wrapping_sequence_keeps_the_authored_activity_action_and_hints(
+        self, activity: str | None, action: str | None, hints: dict[str, str] | None
+    ):
+        """The sequence stands where the author wrote the pipe, so its `activity`, `action` and own `hints` stay there; the
         synthetic steps say nothing the author did not write on them.
         """
         bundle = PipelexBundleBlueprint(
@@ -111,6 +113,7 @@ class TestBundleElaborator:
                 "make_foo": PipeLLMBlueprint(
                     type="PipeLLM",
                     description="Make a Foo",
+                    activity=activity,
                     action=action,
                     hints=hints,
                     inputs={"topic": "Text"},
@@ -124,11 +127,36 @@ class TestBundleElaborator:
         assert elaborated.pipe is not None
         wrapping = elaborated.pipe["make_foo"]
         assert isinstance(wrapping, PipeSequenceBlueprint)
+        assert wrapping.activity == activity
         assert wrapping.action == action
         assert wrapping.hints == (dict(sorted(hints.items())) if hints else None)
         for synthetic_code in ("make_foo__draft_text", "make_foo__structure"):
+            assert elaborated.pipe[synthetic_code].activity is None
             assert elaborated.pipe[synthetic_code].action is None
             assert elaborated.pipe[synthetic_code].hints is None
+
+    def test_an_output_filename_on_a_preliminary_text_pipe_is_refused_rather_than_dropped(self):
+        """No pipe of the elaboration can carry `output_filename`: the sequence is a controller and the structuring step
+        reads only the draft, so the author's template is refused where it was written.
+        """
+        bundle = PipelexBundleBlueprint(
+            domain="my_domain",
+            description="With preliminary_text",
+            concept={"Foo": "A foo"},
+            pipe={
+                "make_foo": PipeLLMBlueprint(
+                    type="PipeLLM",
+                    description="Make a Foo",
+                    inputs={"topic": "Text"},
+                    output="Foo",
+                    prompt="Talk about $topic",
+                    output_filename="{{ topic }}.json",
+                    structuring_method=StructuringMethod.PRELIMINARY_TEXT,
+                ),
+            },
+        )
+        with pytest.raises(BundleElaboratorError, match=r"Pipe 'make_foo': `output_filename` cannot be used"):
+            BundleElaborator.elaborate(bundle=bundle)
 
     @pytest.mark.parametrize(("output_str", "expected_step1_output"), [("Foo", "Text"), ("Foo[]", "Text"), ("Foo[3]", "Text")])
     def test_step1_output_is_always_single_text(self, output_str: str, expected_step1_output: str):
