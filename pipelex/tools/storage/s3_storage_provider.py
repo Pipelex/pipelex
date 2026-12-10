@@ -42,11 +42,11 @@ def _code_for_s3_client_error(*, s3_error_code: str) -> ErrorCode:
     return PipelexErrorCode.STORAGE_UNAVAILABLE
 
 
-# What S3 answers a conditional write whose condition fails: `412` when the key holds an object (`If-None-Match: *`),
-# `409 ConditionalRequestConflict` when another conditional write to the same key is in flight.
 S3_DEFAULT_CONTENT_TYPE = "binary/octet-stream"
 """The type S3 answers for an object stored with no `ContentType`: no type was recorded."""
 
+# What S3 answers a conditional write whose condition fails: `412` when the key holds an object (`If-None-Match: *`),
+# `409 ConditionalRequestConflict` when another conditional write to the same key is in flight.
 _PRECONDITION_FAILED_CODES = frozenset({"412", "PreconditionFailed"})
 _CONDITIONAL_CONFLICT_CODES = frozenset({"409", "ConditionalRequestConflict"})
 # S3 documents a `409` on a conditional write as retryable: the write is sent again after each of these pauses, and a
