@@ -2,7 +2,7 @@ import asyncio
 import traceback
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, NamedTuple, Self, cast, final
+from typing import TYPE_CHECKING, Any, NamedTuple, Self, final
 
 import shortuuid
 from mthds.protocol.problem.registry import CoreCode
@@ -23,7 +23,7 @@ from pipelex.core.pipes.inputs.exceptions import OptionalValueAbsentError, PipeR
 from pipelex.core.pipes.inputs.input_contract_check import InputContractBreak, check_input_contracts_with_texts, make_input_contract_check
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs, NamedStuffSpec
 from pipelex.core.pipes.pipe_output import PipeOutput
-from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
+from pipelex.core.pipes.stuff_spec.stuff_spec import STUFF_SPEC_GRAPH_CONTEXT, StuffSpec
 from pipelex.core.pipes.variable_multiplicity import PresenceMarker
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.repeated_values import ensure_repeats_within_limits
@@ -295,15 +295,15 @@ class PipeAbstract(ABC, BaseModel):
 
     def _make_pipe_data_for_registry(self, *, library_crate: LibraryCrate | None) -> dict[str, Any]:
         """Serialize this pipe for the graph registry, including declaration source when known."""
-        pipe_data = self.model_dump(mode="json", serialize_as_any=True)
+        # The file fields a site carries for the checks are no member of the graph, whose concept registry states each
+        # field's formats: they are left out before anything is written (`STUFF_SPEC_GRAPH_CONTEXT`), since their subtrees
+        # are shared in memory and written out whole would repeat at every path reaching them.
+        pipe_data = self.model_dump(mode="json", serialize_as_any=True, context=STUFF_SPEC_GRAPH_CONTEXT)
         # The pipe's `action` and `hints` are members of its entry only when the method states them, so a method stating
         # neither keeps the entry it had before they were carried.
         for key in ("action", "hints"):
             if pipe_data.get(key) is None:
                 pipe_data.pop(key, None)
-        # The file fields a site carries for the checks are no member of the graph, whose concept registry states each
-        # field's formats: the entry stays the one the method's graph has always had.
-        _drop_file_format_fields(pipe_data=pipe_data)
         if library_crate is not None:
             source = library_crate.source_map.get(self.pipe_ref)
             if source:
@@ -1633,15 +1633,3 @@ class PipeAbstract(ABC, BaseModel):
             if is_root_span:
                 span.set_attribute(LangfuseSpanAttr.TRACE_OUTCOME, SpanOutcome.FAILURE)
         span.end(end_time=pipe_end.end_time_ns)
-
-
-def _drop_file_format_fields(*, pipe_data: dict[str, Any]) -> None:
-    """Remove the `file_format_fields` of each input slot and of the output from a pipe's registry entry, in place."""
-    sites: list[Any] = []
-    inputs = pipe_data.get("inputs")
-    if isinstance(inputs, dict):
-        sites.extend(cast("dict[str, Any]", inputs).values())
-    sites.append(pipe_data.get("output"))
-    for site in sites:
-        if isinstance(site, dict):
-            cast("dict[str, Any]", site).pop("file_format_fields", None)

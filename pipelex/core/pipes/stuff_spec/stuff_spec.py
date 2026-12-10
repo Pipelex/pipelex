@@ -1,6 +1,7 @@
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, Final, cast
 
-from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
+from pydantic import BaseModel, Field, SerializationInfo, SerializerFunctionWrapHandler, field_serializer, field_validator, model_serializer
 
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
@@ -12,6 +13,77 @@ from pipelex.core.pipes.variable_multiplicity import (
     format_concept_with_multiplicity,
     is_multiple_multiplicity,
 )
+
+STUFF_SPEC_GRAPH_CONTEXT: Final[Mapping[str, Any]] = {"is_for_graph": True}
+"""The serialization context of a spec written into the run's graph, which leaves its `file_format_fields` out unwritten."""
+
+# The members of the transport form of a site's file fields: each distinct node once, children before their parents, and the
+# site's own fields as indexes into that list.
+_FILE_FIELD_NODES: Final[str] = "nodes"
+_FILE_FIELD_ROOT: Final[str] = "root"
+
+
+def _encode_file_format_fields(*, file_format_fields: Mapping[str, FileFormatField]) -> dict[str, Any]:
+    """The transport form of a site's file fields, each node written once however many fields share it.
+
+    The tree shares subtrees in memory, a concept held by several fields being one node, so writing it out whole would
+    repeat a node at every path reaching it, which a few concepts each holding the next one twice multiply at every level.
+    """
+    nodes: list[dict[str, Any]] = []
+    index_by_node: dict[int, int] = {}
+
+    def encode(node: FileFormatField) -> int:
+        if (known_index := index_by_node.get(id(node))) is not None:
+            return known_index
+        entry: dict[str, Any] = {}
+        if node.formats is not None:
+            entry["formats"] = list(node.formats)
+        if node.fields:
+            entry["fields"] = {field_name: encode(child) for field_name, child in node.fields.items()}
+        index_by_node[id(node)] = len(nodes)
+        nodes.append(entry)
+        return index_by_node[id(node)]
+
+    root = {field_name: encode(node) for field_name, node in file_format_fields.items()}
+    return {_FILE_FIELD_NODES: nodes, _FILE_FIELD_ROOT: root}
+
+
+def _is_encoded_file_format_fields(*, value: Any) -> bool:
+    """Whether `value` is the transport form: a written-out tree never holds a list under a field's name."""
+    if not isinstance(value, dict):
+        return False
+    members = cast("dict[str, Any]", value)
+    return set(members) == {_FILE_FIELD_NODES, _FILE_FIELD_ROOT} and isinstance(members[_FILE_FIELD_NODES], list)
+
+
+def _decode_file_format_fields(*, encoded: dict[str, Any]) -> dict[str, FileFormatField]:
+    """A site's file fields read back from their transport form, each node built once and shared again.
+
+    Raises:
+        ValueError: A node names a child that is not written before it, or the form is not one this module writes.
+    """
+    built: list[FileFormatField] = []
+    for entry in encoded[_FILE_FIELD_NODES]:
+        try:
+            child_indexes: dict[str, Any] = dict(entry.get("fields") or {})
+            formats = entry.get("formats")
+        except (AttributeError, TypeError, ValueError) as exc:
+            msg = "A node of a site's file fields must be an object whose fields name nodes"
+            raise ValueError(msg) from exc
+        children: dict[str, FileFormatField] = {}
+        for field_name, child_index in child_indexes.items():
+            if not isinstance(child_index, int) or not 0 <= child_index < len(built):
+                msg = f"The node of field '{field_name}' of a site's file fields names a node not written before it"
+                raise ValueError(msg)
+            children[field_name] = built[child_index]
+        built.append(FileFormatField(formats=formats, fields=children or None))
+    root: dict[str, FileFormatField] = {}
+    for field_name, node_index in dict(encoded[_FILE_FIELD_ROOT]).items():
+        if not isinstance(node_index, int) or not 0 <= node_index < len(built):
+            msg = f"Field '{field_name}' of a site's file fields names no written node"
+            raise ValueError(msg)
+        root[str(field_name)] = built[node_index]
+    return root
 
 
 class StuffSpec(BaseModel):
@@ -35,6 +107,27 @@ class StuffSpec(BaseModel):
     in the namespace of the concept declaring it when the library loaded (`pipelex.core.concepts.file_format_fields`).
     Normative, as `file_formats` is, and carried here so a check in another process reads it without the concept's
     structure, which never travels. Never stated in the run's graph, whose concept registry states each field's formats."""
+
+    @field_validator("file_format_fields", mode="before")
+    @classmethod
+    def read_file_format_fields(cls, value: Any) -> Any:
+        """Read the transport form back into the tree, its shared nodes shared again; anything else is left to the type."""
+        if _is_encoded_file_format_fields(value=value):
+            return _decode_file_format_fields(encoded=value)
+        return value
+
+    @field_serializer("file_format_fields", mode="plain")
+    def write_file_format_fields(self, file_format_fields: dict[str, FileFormatField] | None, info: SerializationInfo):
+        """Write the file fields in their transport form, each shared node once, and leave them out of the run's graph
+        (`STUFF_SPEC_GRAPH_CONTEXT`) before anything is written. The return is deliberately unannotated, as on
+        `ConceptBlueprint`.
+        """
+        if file_format_fields is None:
+            return None
+        context: Any = info.context
+        if isinstance(context, Mapping) and cast("Mapping[str, Any]", context).get("is_for_graph"):
+            return None
+        return _encode_file_format_fields(file_format_fields=file_format_fields)
 
     @model_serializer(mode="wrap")
     def serialize_without_absent_hints(self, handler: SerializerFunctionWrapHandler):
