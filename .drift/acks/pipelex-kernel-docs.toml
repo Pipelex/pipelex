@@ -1,8 +1,8 @@
 contract = "pipelex-kernel-docs"
-digest = "sha256:edf15b6ce779b10bdb1abfc316bdb85eccc94b1be1170772389b9662a09eaf46"
+digest = "sha256:af34370b88734653f597096685a1c2071d9c001eff7a6438adde037b8aff8372"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-07T20:39:50Z"
-rationale = "real-catch: the Recordings paragraph now says every PipelexError of a speech measurement delivers the speech without a length"
+reviewed_at = "2026-12-10T05:06:09Z"
+rationale = "real-catch: the kernel doc now lists pipelex.kernel.file_format_judgment and says what find_files_outside_their_formats judges and who refuses its verdicts"
 
 [trigger_files]
 "pipelex/kernel/__init__.py" = "blob:c4f1b0fe2ccc17db9110733f71b612f4ac1ba4ce"
@@ -13,6 +13,7 @@ rationale = "real-catch: the Recordings paragraph now says every PipelexError of
 "pipelex/kernel/exceptions.py" = "blob:b152dddb1e0c85a7e48bde9f34964d6f9d0f6900"
 "pipelex/kernel/extract_ops.py" = "blob:1182ef47793be696ce0c706dcb9d71bf05cd997c"
 "pipelex/kernel/extract_results.py" = "blob:79405a56760f3d4b483660d76441fff95f58c64d"
+"pipelex/kernel/file_format_judgment.py" = "blob:5a16ec5a7d654693950efa2f45d8c1e5c6a60a35"
 "pipelex/kernel/func_ops.py" = "blob:7bac824ea53a9571bf3f21855100dc3277f0ab4f"
 "pipelex/kernel/func_results.py" = "blob:a7425a0ddc21571f23c53b92f5d7559ffdd08b71"
 "pipelex/kernel/img_gen_ops.py" = "blob:42858061ef4a9a162bb79281a5a44799268613d4"

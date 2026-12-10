@@ -32,19 +32,19 @@ def _encode_file_format_fields(*, file_format_fields: Mapping[str, FileFormatFie
     nodes: list[dict[str, Any]] = []
     index_by_node: dict[int, int] = {}
 
-    def encode(node: FileFormatField) -> int:
+    def encode(*, node: FileFormatField) -> int:
         if (known_index := index_by_node.get(id(node))) is not None:
             return known_index
         entry: dict[str, Any] = {}
         if node.formats is not None:
             entry["formats"] = list(node.formats)
         if node.fields:
-            entry["fields"] = {field_name: encode(child) for field_name, child in node.fields.items()}
+            entry["fields"] = {field_name: encode(node=child) for field_name, child in node.fields.items()}
         index_by_node[id(node)] = len(nodes)
         nodes.append(entry)
         return index_by_node[id(node)]
 
-    root = {field_name: encode(node) for field_name, node in file_format_fields.items()}
+    root = {field_name: encode(node=node) for field_name, node in file_format_fields.items()}
     return {_FILE_FIELD_NODES: nodes, _FILE_FIELD_ROOT: root}
 
 

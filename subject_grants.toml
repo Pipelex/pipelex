@@ -3772,10 +3772,6 @@ rationale = "Builds the message for the colliding pipe ref; the declarations sta
 param = "declaration"
 rationale = "Sort-key function over the declaration; single operand."
 
-["pipelex/libraries/library_crate_factory.py::LibraryCrateFactory._reconcile_pipe_collision"]
-param = "pipe_ref"
-rationale = "Verb-object: reconciles the collision at the pipe ref; the colliding declarations stay keyword."
-
 ["pipelex/libraries/library_crate_factory.py::LibraryCrateFactory.make_from_blueprints"]
 param = "blueprints"
 rationale = "Factory from source: builds the crate from the blueprints; single operand."
