@@ -10,7 +10,7 @@ from pipelex.cogt.content_generation.assignment_models import (
     TranscriptionAssignment,
 )
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
-from pipelex.cogt.content_generation.exceptions import AudioGeneratorMisconfiguredError
+from pipelex.cogt.content_generation.exceptions import AudioGeneratorMisconfiguredError, FileHeadReaderMisconfiguredError
 from pipelex.cogt.doc_gen.doc_gen_setting import DocGenSetting
 from pipelex.cogt.doc_gen.document_composition import DocumentComposition
 from pipelex.cogt.extract.extract_input import ExtractInput
@@ -179,22 +179,33 @@ class ContentGeneratorProtocol(Protocol):
     def read_file_heads(
         self,
         *,
-        job_metadata: JobMetadata,
-        cogt_run_params: CogtRunParams,
-        uri_references: list[UriReference],
+        job_metadata: JobMetadata,  # ruff: ignore[unused-method-argument] - the default refuses whatever it is given
+        cogt_run_params: CogtRunParams,  # ruff: ignore[unused-method-argument]
+        uri_references: list[UriReference],  # ruff: ignore[unused-method-argument]
     ) -> Coroutine[Any, Any, list[FileHead | None]]:
-        """Read the first bytes of the stored and local files at the given URLs, under the run's read scope.
+        """Read the first bytes of the stored, local and http(s) files at the given URLs, under the run's read scope.
 
-        A leaf operation, since it reads storage and the filesystem: a step checking the files it produced against its
-        output's `file_formats` (`pipelex.pipe_operators.produced_file_formats`), which on a host runtime runs in workflow
-        code, hands the URLs here. Every URL is authorized against ``job_metadata.run_metadata.read_scope`` before any is
-        read, a refusal being the method's (``security.method_url_refused``), and each head comes back with the media
-        type its read reports, a stored object's recorded type (`pipelex.tools.uri.file_heads`).
+        A leaf operation, since it reads storage, the filesystem and the network: a step checking the files it produced
+        against its output's `file_formats` (`pipelex.pipe_operators.produced_file_formats`), or the files a nested step
+        receives against its slots' (`PipeReadingStoredInputs`), which on a host runtime runs in workflow code, hands the
+        URLs here. Every URL is authorized against ``job_metadata.run_metadata.read_scope`` before any is read, a refusal
+        being the method's (``security.method_url_refused``), and each head comes back with the media type its read
+        reports: a stored object's recorded type, or an http(s) response's `Content-Type`, read through the runtime's
+        guarded fetch, its first bytes only (`pipelex.tools.uri.file_heads`). This body is what a content generator gets
+        that does not implement it, a host runtime's included until it does: the step asked for a read its orchestrator
+        cannot run, a fault of the deployment, whose orchestrator plugin predates the leaf.
 
         Returns:
-            The head of each reference, in their order, `None` for a file the leaf does not or cannot read.
+            The head of each reference, in their order, `None` for a data URL, whose bytes the step decodes itself.
+
+        Raises:
+            FileHeadReaderMisconfiguredError: This content generator does not read file heads.
         """
-        ...
+        msg = (
+            f"The content generator '{type(self).__name__}' cannot read the first bytes of a file, which a step judging file formats asked for: "
+            "update the plugin providing the orchestrator, or run on an orchestrator whose content generator reads file heads."
+        )
+        raise FileHeadReaderMisconfiguredError(msg)
 
     def check_input_contracts(
         self,
