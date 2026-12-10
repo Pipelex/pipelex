@@ -5,12 +5,17 @@ before any template renders. Since prompts render in their content-generation le
 activity, the registration happens in the operator, where working memory is, and its result travels to the leaf in
 this shape: the leaf rebuilds the same registry from it, so the numbering it renders is the one the operator decided.
 It carries no file's bytes, only the contents and documents the operator found, which name their files by URL.
+
+Each image crosses as a plain `ImageContent`, never as the class a concept refining `Image` generated for the run: a
+leaf on a host runtime decodes its assignment where the method's bundle was never loaded, so a generated class name
+would not resolve there, and the leaf reads nothing but the native fields (`native_content_of`).
 """
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from pipelex.cogt.document.prompt_document import PromptDocument
 from pipelex.core.stuffs.image_content import ImageContent
+from pipelex.core.stuffs.native_content import native_content_of
 from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 
 
@@ -18,7 +23,8 @@ class PromptFileRegistrations(BaseModel):
     """The state of a prompt's file registry once every reference was registered and before any template rendered.
 
     Attributes:
-        images: Every directly referenced image, in registry order, deduplicated by URL.
+        images: Every directly referenced image, in registry order, deduplicated by URL, each as a plain `ImageContent`
+            whatever concept refining `Image` it had in the run.
         image_registry_indices: Each directly referenced image's 0-based registry index, keyed by its variable path,
             a list's items keyed `album[1]`, `album[2]`.
         list_image_paths: The variable paths of the image lists the prompt references.
@@ -33,6 +39,12 @@ class PromptFileRegistrations(BaseModel):
     list_image_paths: list[str] = Field(default_factory=list)
     documents: dict[str, PromptDocument] = Field(default_factory=dict)
     list_document_paths: list[str] = Field(default_factory=list)
+
+    @field_validator("images", mode="after")
+    @classmethod
+    def _carry_each_image_as_its_native_class(cls, images: list[ImageContent]) -> list[ImageContent]:
+        """Each image as a plain `ImageContent`, so a worker that never loaded the method's bundle decodes it."""
+        return [native_content_of(content=image, native_class=ImageContent) for image in images]
 
     def with_documents(self, *, documents: list[PromptDocument]) -> "PromptFileRegistrations":
         """The same registrations with each document replaced by the one at its position, such as its readable PDF.

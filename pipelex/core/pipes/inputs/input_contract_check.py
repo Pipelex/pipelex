@@ -20,12 +20,13 @@ it loaded as before, but has nothing to check.
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from pipelex.core.concepts.contract_fact_projection import carried_field_name, contract_break
 from pipelex.core.pipes.run_input_threads import run_input_work
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.native_content import native_content_of
 from pipelex.core.stuffs.number_content import NumberContent
 from pipelex.core.stuffs.stored_value_content import STORED_VALUE_REFERENCE_FIELDS
 from pipelex.core.stuffs.text_content import TextContent
@@ -45,7 +46,8 @@ class InputContractSlot(BaseModel):
     Attributes:
         contract_facts: The slot's contract facts.
         choice_values: The slot's option values, `None` when it declares none.
-        values: The slot's values that carry something to check, in order: one, or each item of a list.
+        values: The slot's values that carry something to check, in order: one, or each item of a list, each as a
+            plain `TextContent` or `NumberContent` holding only what the check reads (`_checked_value_of`).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -53,6 +55,12 @@ class InputContractSlot(BaseModel):
     contract_facts: dict[str, Any] = Field(default_factory=dict)
     choice_values: list[str] | None = None
     values: list[TextContent | NumberContent]
+
+    @field_validator("values", mode="after")
+    @classmethod
+    def _carry_each_value_as_its_native_class(cls, values: list[TextContent | NumberContent]) -> list[TextContent | NumberContent]:
+        """Each value as the check carries it, so a worker that never loaded the method's bundle decodes it."""
+        return [_checked_value_of(content=content) for content in values]
 
 
 class InputContractCheck(BaseModel):
@@ -117,7 +125,7 @@ def make_input_contract_check(
         slots[input_name] = InputContractSlot(
             contract_facts=stuff_spec.contract_facts,
             choice_values=stuff_spec.choice_values,
-            values=[_checked_value_of(content=content) for content in contents if isinstance(content, TextContent | NumberContent)],
+            values=[content for content in contents if isinstance(content, TextContent | NumberContent)],
         )
     return InputContractCheck(uri_references=uri_references, slots=slots)
 
@@ -126,10 +134,12 @@ def _checked_value_of(*, content: TextContent | NumberContent) -> TextContent | 
     """The value as the check carries it: a plain `TextContent` or `NumberContent`, inline when this process holds its value.
 
     A content of a class the method's bundle generated would not decode in another process, and a stored text loaded
-    here would arrive there as a reference with no text, so neither is carried as it is.
+    here would arrive there as a reference with no text, so neither is carried as it is. A number is rebuilt as the
+    native class (`native_content_of`); a text keeps only its value or its reference, since a loaded text's value is in a
+    private attribute the native rebuild would not carry.
     """
     if isinstance(content, NumberContent):
-        return NumberContent(number=content.number)
+        return native_content_of(content=content, native_class=NumberContent)
     if content.is_loaded:
         return TextContent(text=content.require_text())
     return TextContent.model_validate({field_name: getattr(content, field_name) for field_name in STORED_VALUE_REFERENCE_FIELDS})
