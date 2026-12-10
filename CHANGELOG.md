@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **A pipe's `action` (MTHDS standard 11.2.0)**: a concrete pipe may state its task in the imperative, `action = "Read the NDA"`, one line and never empty, which a drawing of the method titles the step with. The blueprint carries it right after `activity`, the run's graph carries it on the pipe's node and in its `pipe_registry` entry, and a contract-only signature carrying it is refused as `method.pipe_type_invalid`.
+- **A pipe's own `hints` (MTHDS standard 11.2.0)**: a concrete pipe may carry `hints = { stage = "judgment", task = "decision", focus = "key", stakes = "high" }`, carried sorted on its blueprint and in its `pipe_registry` entry. They are non-normative: an unknown word warns `hint_unknown_stage`, `hint_unknown_task`, `hint_unknown_focus` or `hint_unknown_stakes`, one of those keys on a concept, field or slot warns `hint_inapplicable_<key>`, and `intent`, `role` or `part` on a pipe warns `hint_inapplicable_<key>`, each reported as `method.hint_invalid`.
+- **`file_formats` on concepts, fields and input slots (MTHDS standard 11.2.0)**: a concept refining `Document`, `Image` or `Audio`, a field holding one and an input slot holding one may list the formats its file may be, `file_formats = ["pdf", "docx"]`, inherited whole along `refines` and only ever narrowed. Validation refuses a malformed list, a list on a site holding no file or with a token of the wrong class, a list widening the one it replaces, and a `PipeImgGen` or `PipeSpeechGen` `output_format` or a `PipeDocGen` `format` or `template_input` its output's list excludes, each as `method.contract_fact_invalid` with the reason `malformed`, `inapplicable` or `contradictory`.
+- **Files are checked against their `file_formats` once read**: a file input whose bytes the run's setup reads (a data URL, a local path, a file in storage) and whose type, as the read decides it, is in none of its site's formats is refused before the run as `input.invalid`, its `field` the dotted path to the file's `mime_type`; a file an operator produces outside its output's formats fails the step as `pipe.output_invalid`. A file is never refused on its declared type alone when its bytes were not read.
+- **The descriptors and the run's graph state the effective `file_formats`**: a `document`, `image` or `audio` node of the input-form and output-form descriptors carries its site's effective list, and the GraphSpec's `concept_registry` carries a concept's and each field's, and its `pipe_registry` each slot's and the output's, each absent when the method states none.
+
+### Changed
+
+- **The vendored MTHDS error registry is the standard's 11.2.0 text**: `method.hint_invalid` names the pipe keys' reasons, `method.contract_fact_invalid` names `file_formats`, and the media-type precedence of `input.invalid` and `pipe.output_invalid` follows the standard.
+
 ## [v0.133.3] - 2026-12-09
 
 ### Added

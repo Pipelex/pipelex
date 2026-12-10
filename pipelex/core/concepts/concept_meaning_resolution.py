@@ -26,13 +26,23 @@ from pipelex.core.qualified_ref import QualifiedRef
 
 
 class _InheritedFacts(NamedTuple):
-    """What a concept passes to the concepts refining it and to the fields holding it: its resolved unit and fields."""
+    """What a concept passes to the concepts refining it and to the fields holding it: its resolved unit, file formats and fields."""
 
     unit: str | None
     fields: dict[str, ConceptFieldFacts] | None
+    file_formats: list[str] | None = None
 
 
 _NOTHING_INHERITED = _InheritedFacts(unit=None, fields=None)
+
+
+def library_key_of_concept_ref(*, concept_ref: str, from_domain: str) -> str | None:
+    """The library key a concept reference written in `from_domain` names, `None` for a native, which states no meaning facts."""
+    if NativeConceptCode.is_native_concept_ref_or_code(concept_ref_or_code=concept_ref):
+        return None
+    if not QualifiedRef.has_cross_package_prefix(concept_ref) and "." not in concept_ref:
+        return f"{from_domain}.{concept_ref}"
+    return concept_ref
 
 
 class _MeaningResolver:
@@ -46,12 +56,7 @@ class _MeaningResolver:
 
     @staticmethod
     def _key_of(*, concept_ref: str, from_domain: str) -> str | None:
-        """The library key a reference written in `from_domain` names, `None` for a native, which states nothing."""
-        if NativeConceptCode.is_native_concept_ref_or_code(concept_ref_or_code=concept_ref):
-            return None
-        if not QualifiedRef.has_cross_package_prefix(concept_ref) and "." not in concept_ref:
-            return f"{from_domain}.{concept_ref}"
-        return concept_ref
+        return library_key_of_concept_ref(concept_ref=concept_ref, from_domain=from_domain)
 
     def inherited(self, *, key: str | None) -> _InheritedFacts:
         """The resolved unit and fields of the concept under `key`: read from a held concept, worked out for a loaded one."""
@@ -63,7 +68,9 @@ class _MeaningResolver:
         if loaded_concept is None:
             held_concept = self._held_by_key.get(key)
             held_facts = held_concept.meaning_facts if held_concept is not None else None
-            return _InheritedFacts(unit=held_facts.unit, fields=held_facts.fields) if held_facts is not None else _NOTHING_INHERITED
+            if held_facts is None:
+                return _NOTHING_INHERITED
+            return _InheritedFacts(unit=held_facts.unit, fields=held_facts.fields, file_formats=held_facts.file_formats)
         if key in self._in_progress:
             # A refinement cycle, which the load refuses on its own; it contributes nothing here.
             return _NOTHING_INHERITED
@@ -80,24 +87,31 @@ class _MeaningResolver:
         if concept.refines is not None:
             base = self.inherited(key=self._key_of(concept_ref=concept.refines, from_domain=concept.domain_code))
         unit = concept.unit or base.unit
+        file_formats = concept.file_formats if concept.file_formats is not None else base.file_formats
         if concept.declared_structure is None:
-            return _InheritedFacts(unit=unit, fields=base.fields)
+            return _InheritedFacts(unit=unit, fields=base.fields, file_formats=file_formats)
         fields: dict[str, ConceptFieldFacts] = {}
         for field_name, field in concept.declared_structure.items():
             if field_facts := self._field_facts(field=field, declaring_concept=concept):
                 fields[field_name] = field_facts
-        return _InheritedFacts(unit=unit, fields=fields or None)
+        return _InheritedFacts(unit=unit, fields=fields or None, file_formats=file_formats)
 
     def _field_facts(self, *, field: ConceptStructureBlueprint, declaring_concept: Concept) -> ConceptFieldFacts | None:
-        """A field's facts: its own hints and choices, and its own unit, else the unit of the concept a `concept` field holds."""
+        """A field's facts: its own hints and choices, and its own unit and file formats, else those of the concept a `concept`
+        field holds.
+        """
         unit = field.unit
-        if unit is None and field.is_concept_typed and field.concept_ref is not None:
-            unit = self.inherited(key=self._key_of(concept_ref=field.concept_ref, from_domain=declaring_concept.domain_code)).unit
-        return ConceptFieldFacts.make(hints=field.hints, unit=unit, choices=field.choices)
+        file_formats = field.file_formats
+        if (unit is None or file_formats is None) and field.is_concept_typed and field.concept_ref is not None:
+            held = self.inherited(key=self._key_of(concept_ref=field.concept_ref, from_domain=declaring_concept.domain_code))
+            unit = unit or held.unit
+            if file_formats is None:
+                file_formats = held.file_formats
+        return ConceptFieldFacts.make(hints=field.hints, unit=unit, choices=field.choices, file_formats=file_formats)
 
     def meaning_facts(self, *, key: str, concept: Concept) -> ConceptMeaningFacts | None:
         inherited = self.inherited(key=key)
-        return ConceptMeaningFacts.make(hints=concept.hints, unit=inherited.unit, fields=inherited.fields)
+        return ConceptMeaningFacts.make(hints=concept.hints, unit=inherited.unit, fields=inherited.fields, file_formats=inherited.file_formats)
 
 
 def resolve_meaning_facts(*, concepts: list[Concept], visible_concepts_by_ref: Mapping[str, Concept]) -> list[Concept]:

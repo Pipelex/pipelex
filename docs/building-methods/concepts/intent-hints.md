@@ -73,11 +73,35 @@ prompt = "Write a review of @topic"
 
 A slot table with no `hints`, `description`, contract fact or `choices` is the same slot as the plain string: `x = { concept = "Text" }` and `x = "Text"` parse to identical blueprints and hash identically in the crate.
 
+## Hints on a pipe
+
+A concrete pipe carries a `hints` table of its own, with four keys of their own, which say what part the step plays in the method rather than how a value is presented. They apply to a pipe only, and a pipe takes none of `intent`, `role` and `part`.
+
+| Key | Words | Says |
+|---|---|---|
+| `stage` | `intake`, `research`, `analysis`, `judgment`, `drafting`, `delivery`, `review`, `support` | where the step sits in the method's arc |
+| `task` | `extraction`, `classification`, `scoring`, `comparison`, `decision`, `summarization`, `writing`, `translation`, `transformation`, `planning`, `verification`, `ranking`, `calculation`, `inspection` | what kind of work the step does |
+| `focus` | `key`, `standard`, `minor` | how much the step matters to a person reading the method |
+| `stakes` | `high` | that a mistake at this step is costly; it asks for no approval and changes nothing a run does |
+
+```toml
+[pipe.decide_on_supplier]
+type        = "PipeLLM"
+description = "Decide whether to work with the supplier"
+action      = "Decide on the supplier"
+hints       = { stage = "judgment", task = "decision", focus = "key", stakes = "high" }
+inputs      = { summary = "Text" }
+output      = "Text"
+prompt      = "Should we work with this supplier? $summary"
+```
+
+A pipe's hints are carried as written on its blueprint, sorted by key, and on the run's graph in the pipe's `pipe_registry` entry; an empty table is no table. A contract-only signature carries none.
+
 ## Shape is strict, content is lenient
 
 The *shape* of a `hints` table is enforced: it must be a flat string-to-string table, and the expanded slot form admits only `concept`, `hints`, `description`, the [contract facts](inline-structures.md#contract-facts) and `choices` — anything else (a non-table `hints`, a number value, a nested table, an unknown slot-table key like `placeholder`) is a structural validation error.
 
-The *content* is lenient: an unknown hint key or an unknown `intent` word parses, is preserved through the crate and onto the descriptor, and is only **warned** about. Validation emits advisory warnings (never errors) on the report's `warnings` array, each naming its site: an unknown hint key (`hint_unknown_key`), an unknown `intent`, `role` or `part` word (`hint_unknown_intent`, `hint_unknown_role`, `hint_unknown_part`), a known word on a site it does not apply to (`hint_inapplicable_intent`, `hint_inapplicable_role`, `hint_inapplicable_part`) — for example `rating` on a text field, or `role` on a structure field — and a `part` held once per record (`title`, `summary`, `verdict`) that two fields of one structure claim (`hint_duplicate_part`). This is what lets the vocabulary grow between standard versions without breaking older validators.
+The *content* is lenient: an unknown hint key or an unknown `intent` word parses, is preserved through the crate and onto the descriptor, and is only **warned** about. Validation emits advisory warnings (never errors) on the report's `warnings` array, each naming its site: an unknown hint key (`hint_unknown_key`), an unknown `intent`, `role` or `part` word (`hint_unknown_intent`, `hint_unknown_role`, `hint_unknown_part`), a known word on a site it does not apply to (`hint_inapplicable_intent`, `hint_inapplicable_role`, `hint_inapplicable_part`) — for example `rating` on a text field, or `role` on a structure field — a `part` held once per record (`title`, `summary`, `verdict`) that two fields of one structure claim (`hint_duplicate_part`), an unknown `stage`, `task`, `focus` or `stakes` word (`hint_unknown_stage`, `hint_unknown_task`, `hint_unknown_focus`, `hint_unknown_stakes`), one of those four keys written on a concept, a field or a slot (`hint_inapplicable_stage`, `hint_inapplicable_task`, `hint_inapplicable_focus`, `hint_inapplicable_stakes`), and `intent`, `role` or `part` written on a pipe (`hint_inapplicable_intent`, `hint_inapplicable_role`, `hint_inapplicable_part`). This is what lets the vocabulary grow between standard versions without breaking older validators.
 
 ## Precedence and inheritance
 

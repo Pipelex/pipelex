@@ -708,6 +708,24 @@ class PipelineInputNotAnImageError(PipelineInputFormatError):
     )
 
 
+class PipelineInputFileFormatError(PipelineInputFormatError):
+    """A file input, once its bytes were read, is in none of the formats its site's `file_formats` list.
+
+    `input.invalid`, its `field` the dotted path from the input to the file's `mime_type`: `mime_type` when the input is the
+    file, an item of a plural input included, and `contract.mime_type` for a file a structured input holds in its
+    `contract` field. The type judged is the one the read decides, the caller's declaration only when the read gives none,
+    and a file whose type is still unknown is in none of the formats (spec: mthds-format.md, "File Formats"). The message
+    names the type found and the formats the site takes, which the caller supplied and the method declares.
+    """
+
+    error_code = CoreCode.INPUT_INVALID
+
+    user_action = UserAction(
+        kind=UserActionKind.CHANGE_INPUT,
+        detail="Give the input a file in one of the formats the method lists for it.",
+    )
+
+
 class PipelineInputNotAnAudioError(PipelineInputFormatError):
     """An Audio input holds a file whose bytes identify it as something other than a recording.
 

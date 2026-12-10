@@ -1,0 +1,19 @@
+name = "feature_flowchart_claim_triage"
+description = "Triaging a home insurance claim from the claimant's scanned form, the photos of the damage and the policy, then answering the claimant"
+
+validity = "valid"
+tier = "inference"
+granularity = "composite"
+
+covers = [
+  "feature.action",
+  "feature.pipe_hints",
+  "feature.file_formats",
+  "feature.activity",
+  "feature.intent_hints",
+  "controller.condition",
+  "operator.doc_gen",
+  "operator.extract",
+  "operator.llm",
+  "controller.sequence",
+]

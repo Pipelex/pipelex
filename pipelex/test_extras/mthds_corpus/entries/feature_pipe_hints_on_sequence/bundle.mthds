@@ -1,0 +1,33 @@
+domain      = "supplier_vetting"
+description = "Vetting a supplier, each step saying where it sits in the method and how much it matters"
+main_pipe   = "vet_supplier"
+
+[pipe.vet_supplier]
+type = "PipeSequence"
+description = "Read the supplier's file, then decide whether to work with them"
+action = "Vet the supplier"
+hints = { stage = "judgment", focus = "key" }
+inputs = { supplier_file = "Text" }
+output = "Text"
+steps = [
+  { pipe = "summarize_file", result = "summary" },
+  { pipe = "decide_on_supplier", result = "decision" },
+]
+
+[pipe.summarize_file]
+type        = "PipeLLM"
+description = "Summarize the supplier's file"
+action      = "Summarize the file"
+hints       = { stage = "intake", task = "summarization", focus = "minor" }
+inputs      = { supplier_file = "Text" }
+output      = "Text"
+prompt      = "Summarize this supplier file: $supplier_file"
+
+[pipe.decide_on_supplier]
+type        = "PipeLLM"
+description = "Decide whether to work with the supplier"
+action      = "Decide on the supplier"
+hints       = { stage = "judgment", task = "decision", focus = "key", stakes = "high" }
+inputs      = { summary = "Text" }
+output      = "Text"
+prompt      = "Should we work with this supplier? $summary"

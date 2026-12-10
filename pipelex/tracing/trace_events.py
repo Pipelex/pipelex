@@ -286,6 +286,8 @@ class PipeStartEvent(TraceEvent):
     description: str | None = None
     activity: str | None = None
     """The pipe's `activity`, the words a run view shows for the step in place of its description; None when it has none."""
+    action: str | None = None
+    """The pipe's `action`, its task in the imperative, which a drawing of the method titles the step with; None when it has none."""
     domain_code: str | None = None
     input_specs: list[IOSpec] = Field(default_factory=empty_list_factory_of(IOSpec))
     pipe_data: dict[str, Any] = Field(default_factory=dict)

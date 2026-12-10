@@ -584,12 +584,20 @@ class ConceptFactory:
         concept = cls._make_concept_from_blueprint(
             domain_code=domain_code, concept_code=concept_code, blueprint_or_string_description=blueprint_or_string_description
         )
-        # The concept's own hints and declared unit ride the runtime concept for the run's graph alone; what it inherits
-        # along `refines` is resolved once its library's concepts are all loaded (`resolve_meaning_facts`).
+        # The concept's own hints, declared unit and declared file formats ride the runtime concept; what it inherits along
+        # `refines` is resolved once its library's concepts are all loaded (`resolve_meaning_facts`).
         if isinstance(blueprint_or_string_description, ConceptBlueprint) and (
-            blueprint_or_string_description.hints or blueprint_or_string_description.unit is not None
+            blueprint_or_string_description.hints
+            or blueprint_or_string_description.unit is not None
+            or blueprint_or_string_description.file_formats is not None
         ):
-            concept = concept.model_copy(update={"hints": blueprint_or_string_description.hints, "unit": blueprint_or_string_description.unit})
+            concept = concept.model_copy(
+                update={
+                    "hints": blueprint_or_string_description.hints,
+                    "unit": blueprint_or_string_description.unit,
+                    "file_formats": blueprint_or_string_description.file_formats,
+                }
+            )
         return concept
 
     @classmethod

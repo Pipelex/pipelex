@@ -133,6 +133,20 @@ _FEATURE_TAGS: dict[str, str] = {
         "A pipe's `activity`, the short phrase a person watching a run reads while the step works, "
         '`activity = "Reading the lease"`, one line and never on a signature.'
     ),
+    "action": (
+        'A pipe\'s `action`, its task in the imperative for a person reading the method, `action = "Read the NDA"`, '
+        "one line, never derived from `activity`, and never on a signature."
+    ),
+    "pipe_hints": (
+        "A pipe's own `hints` table, saying where the step sits in the method's arc (`stage`), what kind of work it does "
+        "(`task`), how much it matters to a reader (`focus`) and what a mistake there costs (`stakes`): non-normative, "
+        "never on a signature."
+    ),
+    "file_formats": (
+        "A `file_formats` list on a concept refining Document, Image or Audio, on a field holding one, or on an input "
+        "slot holding one, naming the formats its file may be: inherited along `refines` and only ever narrowed, checked "
+        "on a file's media type when its bytes are read, and held against a step naming the format of the file it writes."
+    ),
     "output_filename": (
         "An `output_filename` template on an operator whose output is an Image, a Document or an Audio, naming the file it "
         "writes from the inputs it reads, each optional one guarded."
@@ -222,6 +236,14 @@ _ERROR_TYPE_EXCLUSIONS: dict[ValidationErrorType, str] = {
     HintLintErrorType.HINT_UNKNOWN_PART: _ADVISORY_HINT_LINT_EXCLUSION,
     HintLintErrorType.HINT_INAPPLICABLE_PART: _ADVISORY_HINT_LINT_EXCLUSION,
     HintLintErrorType.HINT_DUPLICATE_PART: _ADVISORY_HINT_LINT_EXCLUSION,
+    HintLintErrorType.HINT_UNKNOWN_STAGE: _ADVISORY_HINT_LINT_EXCLUSION,
+    HintLintErrorType.HINT_INAPPLICABLE_STAGE: _ADVISORY_HINT_LINT_EXCLUSION,
+    HintLintErrorType.HINT_UNKNOWN_TASK: _ADVISORY_HINT_LINT_EXCLUSION,
+    HintLintErrorType.HINT_INAPPLICABLE_TASK: _ADVISORY_HINT_LINT_EXCLUSION,
+    HintLintErrorType.HINT_UNKNOWN_FOCUS: _ADVISORY_HINT_LINT_EXCLUSION,
+    HintLintErrorType.HINT_INAPPLICABLE_FOCUS: _ADVISORY_HINT_LINT_EXCLUSION,
+    HintLintErrorType.HINT_UNKNOWN_STAKES: _ADVISORY_HINT_LINT_EXCLUSION,
+    HintLintErrorType.HINT_INAPPLICABLE_STAKES: _ADVISORY_HINT_LINT_EXCLUSION,
     PipeValidationErrorType.CHOICE_OPTION_DUBIOUS: (
         "Advisory-only, for the same reason as `optional_force_redundant`: an empty or repeated string choice option rides "
         "the validation report's `warnings` array and never makes a verdict invalid, and an entry asserts a verdict, not "

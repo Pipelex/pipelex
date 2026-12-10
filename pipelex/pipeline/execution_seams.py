@@ -29,6 +29,7 @@ from mthds.protocol.pipeline_inputs import PipelineInputs
 
 from pipelex import log
 from pipelex.base_exceptions import PipelexUnexpectedError
+from pipelex.core.concepts.file_format_sites import input_file_format_sites
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.working_memory import WorkingMemory
@@ -582,6 +583,9 @@ async def prepare_pipe_job(
             read_scope=read_scope,
             is_relocation_enabled=execution_config.is_normalize_data_urls_to_storage,
             is_dry_run=resolve_effective_run_mode(requested=pipe_run_mode, is_mock_usage=is_mock_usage).is_dry,
+            # A file read at setup is checked against its slot's file formats: the slot's own list, else its concept's,
+            # and for a file a structured input holds, the formats of the field holding it.
+            file_format_sites=input_file_format_sites(input_specs=pipe.inputs, lookup=get_concept_library().get_optional_concept),
         )
         file_inputs = collect_file_inputs(working_memory)
         # Refuse the run now, rather than at the step that would fail mid-run, when a file input is

@@ -1,0 +1,16 @@
+domain      = "shop_sign_jpeg"
+description = "Drawing a shop sign as a JPEG though its output concept takes PNG alone"
+main_pipe   = "draw_sign"
+
+[concept.SignPicture]
+description  = "A picture of a shop sign"
+refines      = "Image"
+file_formats = ["png"]
+
+[pipe.draw_sign]
+type          = "PipeImgGen"
+description   = "Draw the shop's sign"
+inputs        = { shop_name = "Text" }
+output        = "SignPicture"
+prompt        = "A painted wooden sign reading $shop_name"
+output_format = "jpeg"

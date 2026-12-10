@@ -9,8 +9,10 @@ from pipelex.cogt.exceptions import ModelChoiceNotFoundError, ModelDeckChoiceUnr
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.pipes.exceptions import PipeOperatorModelChoiceError
 from pipelex.core.pipes.pipe_output import PipeOutput
+from pipelex.interpreter_hub import get_concept_library
 from pipelex.pipe_machinery.pipe_reading_stored_inputs import PipeReadingStoredInputs
 from pipelex.pipe_operators.exceptions import PipeOperatorModelAvailabilityError
+from pipelex.pipe_operators.produced_file_formats import ensure_produced_files_in_formats
 from pipelex.pipe_operators.produced_file_naming import name_produced_files, prepare_naming_context
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.system.job_metadata import JobMetadata
@@ -77,6 +79,14 @@ class PipeOperator(PipeReadingStoredInputs, Generic[PipeOperatorOutputType]):
                 job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params, output_name=output_name
             )
             await self._name_produced_files(pipe_output=pipe_output, naming_context=naming_context)
+            # A produced file is checked against its output's file formats once named, before any step reads it. The
+            # library is read only when a produced file sits in a field, so an output holding no file needs none.
+            await ensure_produced_files_in_formats(
+                pipe_code=self.code,
+                output_spec=self.output,
+                content=pipe_output.main_stuff.content,
+                lookup=lambda concept_ref: get_concept_library().get_optional_concept(concept_ref),
+            )
 
             main_stuff = pipe_output.main_stuff
             # Read the concept from main_stuff, not self.output: when the pipe declares

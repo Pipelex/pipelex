@@ -1,0 +1,12 @@
+name = "invalid_file_formats_img_gen_output_format"
+description = "Drawing a shop sign as a JPEG though its output concept takes PNG alone"
+
+validity = "invalid"
+tier = "static"
+granularity = "focused"
+
+covers = [
+  "error.contract_fact_invalid",
+]
+
+expected_error = "contract_fact_invalid"

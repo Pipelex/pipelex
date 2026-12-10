@@ -30,6 +30,7 @@ from pipelex.language.contract_facts import (
     ContractFactReason,
     contradiction_findings,
 )
+from pipelex.language.file_formats import FILE_FORMATS_KEY
 from pipelex.pipe_machinery.validation import check_variables_are_declared, validate_input_names
 from pipelex.tools.jinja2.exceptions import Jinja2TemplateSyntaxError
 from pipelex.tools.jinja2.jinja2_parsing import check_jinja2_parsing
@@ -270,8 +271,10 @@ class InputSlotBlueprint(ContractFactsBlueprint):
 
     @property
     def carries_meaning(self) -> bool:
-        """Whether the slot carries anything beyond its concept: hints, a description, a contract fact or `choices`."""
-        return bool(self.hints) or self.description is not None or bool(self.contract_facts) or self.choices is not None
+        """Whether the slot carries anything beyond its concept: hints, a description, a contract fact, `choices` or `file_formats`."""
+        return (
+            bool(self.hints) or self.description is not None or bool(self.contract_facts) or self.choices is not None or self.file_formats is not None
+        )
 
     @property
     def choice_values(self) -> list[str] | None:
@@ -286,7 +289,7 @@ class InputSlotBlueprint(ContractFactsBlueprint):
         an annotation here becomes the model's serialization JSON Schema and erases its shape.
         """
         dumped: dict[str, Any] = handler(self)
-        return drop_absent_members(dumped=dumped, keys=("hints", "description", "choices", *CONTRACT_FACT_KEY_NAMES))
+        return drop_absent_members(dumped=dumped, keys=("hints", "description", "choices", *CONTRACT_FACT_KEY_NAMES, FILE_FORMATS_KEY))
 
 
 def slot_concept_spec(slot_value: "str | InputSlotBlueprint") -> str:
@@ -312,6 +315,15 @@ class PipeBlueprint(ABC, BaseModel):
     activity: str | None = None
     """What the pipe is doing, in the present tense, for a person watching a run (spec: mthds-format.md, "What a Run
     Shows"). Plain text, never a template. A contract-only signature does not carry it."""
+    action: str | None = None
+    """The pipe's task, in the imperative, for a person reading the method (spec: mthds-format.md, "What a Step Does"):
+    `"Read the NDA"` beside the activity `"Reading the NDA"`. Plain text, never a template, and never derived from
+    `activity`, nor `activity` from it. A contract-only signature does not carry it."""
+    hints: dict[str, str] | None = None
+    """The pipe's own intent hints (spec: intent-hints.md, "The Pipe Vocabularies"): its `stage`, `task`, `focus` and
+    `stakes`. Shape is strict (flat string->string table), content is lenient: an unknown key or word, or a value key
+    such as `intent`, is preserved and warned about (`pipelex.pipeline.hint_warnings`). Nothing inherits them and they
+    inherit nothing. An empty table is equivalent to no hints and normalizes to absence. A signature does not carry them."""
     output_filename: str | None = None
     """A Jinja2 template naming the file an operator with a file-valued output writes (spec: "Naming Produced Files"). It
     reads the pipe's inputs, so it counts as reading them; a controller writes no file and refuses it. Naming the file is
@@ -319,11 +331,12 @@ class PipeBlueprint(ABC, BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_without_absent_presentation(self, handler: SerializerFunctionWrapHandler):
-        """An absent `activity` or `output_filename` is an absent member, never `null`, so a library that authors neither
-        keeps its fingerprint. The return is deliberately unannotated — see `ConceptBlueprint.serialize_without_absent_hints`.
+        """An absent `activity`, `action`, `hints` or `output_filename` is an absent member, never `null`, so a library that
+        authors none of them keeps its fingerprint. The return is deliberately unannotated — see
+        `ConceptBlueprint.serialize_without_absent_hints`.
         """
         dumped: dict[str, Any] = handler(self)
-        return drop_absent_members(dumped=dumped, keys=("activity", "output_filename"))
+        return drop_absent_members(dumped=dumped, keys=("activity", "action", "hints", "output_filename"))
 
     @field_validator("activity", mode="before")
     @classmethod
@@ -337,6 +350,27 @@ class PipeBlueprint(ABC, BaseModel):
             msg = "A pipe's activity must hold no line break: it is a short phrase for a person watching a run"
             raise ValueError(msg)
         return activity
+
+    @field_validator("action", mode="before")
+    @classmethod
+    def validate_action(cls, action: Any) -> Any:
+        """`action` follows `activity`'s rules: a non-empty string holding no line break (a non-string is refused by its type)."""
+        if action is None or not isinstance(action, str):
+            return action
+        if not action.strip():
+            msg = "A pipe's action must not be empty"
+            raise ValueError(msg)
+        if "\n" in action or "\r" in action:
+            msg = "A pipe's action must hold no line break: it is a short phrase naming the step's task, such as 'Read the NDA'"
+            raise ValueError(msg)
+        return action
+
+    @field_validator("hints", mode="after")
+    @classmethod
+    def normalize_empty_hints(cls, hints: dict[str, str] | None) -> dict[str, str] | None:
+        # Sorted here so every serialization is canonical (spec: a pipe's hints are emitted sorted by key, an empty
+        # table removed); hint key order is not semantic.
+        return dict(sorted(hints.items())) if hints else None
 
     @model_validator(mode="after")
     def validate_output_filename_site(self) -> Self:

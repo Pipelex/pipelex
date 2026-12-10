@@ -1,0 +1,192 @@
+# The flowchart spike's method, its document steps printing PDF: the one format the built-in document engine
+# prints, so the corpus gate validates it with no engine plugin installed.
+domain      = "nda_redline"
+description = "Reviewing a counterparty's NDA clause by clause against the company playbook, deciding whether to sign, and sending back a redline as a PDF"
+main_pipe   = "redline_nda"
+
+# ─── What comes in ──────────────────────────────────────────────────────────
+
+[concept.Nda]
+description  = "The non-disclosure agreement the counterparty sent"
+refines      = "Document"
+file_formats = ["docx", "pdf"]
+
+[concept.Playbook]
+description  = "The legal team's playbook: the positions the company takes on each kind of clause"
+refines      = "Document"
+file_formats = ["pdf", "docx"]
+
+# ─── What the method works out ──────────────────────────────────────────────
+
+[concept.ReviewBrief]
+description = "The few facts about this deal every clause is read against"
+refines     = "Text"
+
+[concept.Clause]
+description = "One clause of the NDA, as written"
+
+[concept.Clause.structure]
+number  = { type = "text", description = "The clause's number in the agreement", required = true, hints = { intent = "identifier" } }
+heading = { type = "text", description = "The clause's heading", required = true, hints = { part = "title", intent = "label" } }
+wording = { type = "text", description = "The clause's wording", required = true, hints = { part = "body", intent = "prose" } }
+
+[concept.ClauseFinding]
+description = "How one clause compares with the playbook, and the wording to propose instead"
+
+[concept.ClauseFinding.structure]
+heading = { type = "text", description = "The clause's heading", required = true, hints = { part = "title", intent = "label" } }
+risk = { description = "How far the clause strays from the playbook", required = true, hints = { part = "verdict" }, choices = [
+  { value = "acceptable", label = "Acceptable", tone = "positive" },
+  { value = "negotiable", label = "Negotiable", tone = "caution" },
+  { value = "unacceptable", label = "Unacceptable", tone = "negative" },
+] }
+quote = { type = "text", description = "The words of the clause that cause the risk", hints = { part = "evidence" } }
+playbook_position = { type = "text", description = "What the playbook says about this kind of clause", hints = { part = "evidence" } }
+proposed_wording = { type = "text", description = "The wording to propose instead", hints = { part = "body", intent = "prose" } }
+
+[concept.NdaReview]
+description = "The verdict on the whole NDA"
+
+[concept.NdaReview.structure]
+headline = { type = "text", description = "The review in a few words", required = true, hints = { part = "title", intent = "label" } }
+decision = { description = "Whether to sign", required = true, hints = { part = "verdict" }, choices = [
+  { value = "sign", label = "Sign", tone = "positive" },
+  { value = "negotiate", label = "Negotiate", tone = "caution", description = "Sign once the redlined clauses change" },
+  { value = "refuse", label = "Refuse", tone = "negative" },
+] }
+risk_summary = { type = "text", description = "The risks in two sentences", required = true, hints = { part = "summary" } }
+unacceptable_count = { type = "integer", description = "How many clauses are unacceptable as written", required = true, hints = { part = "metric", intent = "quantity" } }
+
+[concept.Redline]
+description  = "The NDA with each clause's proposed wording, ready to send back"
+refines      = "Document"
+file_formats = ["pdf"]
+
+# ─── The method ─────────────────────────────────────────────────────────────
+
+[pipe.redline_nda]
+type = "PipeSequence"
+description = "Reads the NDA and the playbook, reviews each clause, decides, and lays the redline out"
+activity = "Redlining the NDA"
+action = "Redline the NDA"
+output = "Redline"
+steps = [
+  { pipe = "read_nda", result = "nda_pages" },
+  { pipe = "read_playbook", result = "playbook_pages" },
+  { pipe = "compose_brief", result = "brief" },
+  { pipe = "split_clauses", result = "clauses" },
+  { pipe = "review_clause", batch_over = "clauses", batch_as = "clause", result = "findings" },
+  { pipe = "decide_on_nda", result = "review" },
+  { from = "review.headline", result = "headline" },
+  { from = "review.decision", result = "decision" },
+  { pipe = "compose_cover_note", result = "cover_note" },
+  { pipe = "print_redline", result = "redline" },
+]
+
+[pipe.redline_nda.inputs]
+nda          = { concept = "Nda", hints = { role = "subject" } }
+counterparty = { concept = "Text", hints = { role = "context", intent = "label" } }
+deal_value   = { concept = "Number", hints = { role = "context", intent = "quantity" } }
+request      = { concept = "Text", hints = { role = "guidance", intent = "question" } }
+playbook     = { concept = "Playbook", hints = { role = "reference" } }
+
+[pipe.read_nda]
+type        = "PipeExtract"
+description = "Reads the pages of the NDA"
+activity    = "Reading the NDA"
+action      = "Read the NDA"
+inputs      = { nda = "Nda" }
+output      = "Page[]"
+
+[pipe.read_playbook]
+type        = "PipeExtract"
+description = "Reads the pages of the playbook"
+activity    = "Reading the playbook"
+action      = "Read the playbook"
+inputs      = { playbook = "Playbook" }
+output      = "Page[]"
+
+[pipe.compose_brief]
+type = "PipeCompose"
+description = "Puts the deal's facts and the reviewer's request into one brief"
+activity = "Putting the brief together"
+action = "Put the brief together"
+inputs = { counterparty = "Text", deal_value = "Number", request = "Text" }
+output = "ReviewBrief"
+template = """
+Counterparty: $counterparty
+Deal value: $deal_value euros
+Reviewer's request: $request
+"""
+
+[pipe.split_clauses]
+type = "PipeLLM"
+description = "Splits the NDA into its clauses, keeping each one's wording"
+activity = "Finding the clauses"
+action = "Find the clauses"
+hints = { stage = "intake", task = "extraction" }
+inputs = { nda_pages = "Page[]" }
+output = "Clause[]"
+prompt = """
+Split this agreement into its clauses, keeping each clause's number, heading and exact wording:
+
+@nda_pages
+"""
+
+[pipe.review_clause]
+type = "PipeLLM"
+description = "Compares one clause with the playbook's position and proposes better wording when it strays"
+activity = "Checking a clause against the playbook"
+action = "Check a clause against the playbook"
+hints = { task = "comparison" }
+inputs = { clause = "Clause", playbook_pages = "Page[]", brief = "ReviewBrief" }
+output = "ClauseFinding"
+prompt = """
+Compare this clause with the playbook. Say how far it strays, quote the words that cause the risk,
+and propose wording the company could sign.
+
+@brief
+
+The clause:
+@clause
+
+The playbook:
+@playbook_pages
+"""
+
+[pipe.decide_on_nda]
+type = "PipeLLM"
+description = "Weighs every clause's finding and decides whether to sign"
+activity = "Deciding whether to sign"
+action = "Decide whether to sign"
+hints = { task = "decision", focus = "key", stakes = "high" }
+inputs = { findings = "ClauseFinding[]", brief = "ReviewBrief" }
+output = "NdaReview"
+prompt = """
+Given these clause findings, decide whether to sign the NDA, negotiate, or refuse, and count the unacceptable clauses.
+
+@brief
+
+@findings
+"""
+
+[pipe.compose_cover_note]
+type = "PipeCompose"
+description = "Writes the one-paragraph note that goes on top of the redline"
+activity = "Putting the cover note together"
+action = "Put the cover note together"
+inputs = { headline = "Text", decision = "Text", counterparty = "Text" }
+output = "Text"
+template = """
+To $counterparty — $headline. Our position: $decision. Our proposed wording follows, clause by clause.
+"""
+
+[pipe.print_redline]
+type        = "PipeDocGen"
+description = "Lays the cover note, the verdict and every clause's proposed wording out as a PDF"
+activity    = "Laying out the redline"
+action      = "Lay out the redline"
+inputs      = { cover_note = "Text", review = "NdaReview", findings = "ClauseFinding[]" }
+output      = "Redline"
+format      = "pdf"
+filename    = "nda-redline"

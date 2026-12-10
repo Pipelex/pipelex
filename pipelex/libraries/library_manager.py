@@ -1090,7 +1090,16 @@ class LibraryManager(LibraryManagerAbstract):
             # are judged here, where the batch's concepts are merged and before any pipe is built. A prevalidated crate
             # passed this check where its library was validated.
             if not is_crate_prevalidated:
-                ensure_contract_fact_sites_valid(qualified=qualified_crate, source_map=crate.source_map)
+                ensure_contract_fact_sites_valid(
+                    qualified=qualified_crate,
+                    source_map=crate.source_map,
+                    # A concept another batch or a dependency declared is read as its own load resolved it.
+                    held_file_formats={
+                        concept_key: held_concept.meaning_facts.file_formats
+                        for concept_key, held_concept in library.concept_library.root.items()
+                        if held_concept.meaning_facts is not None and held_concept.meaning_facts.file_formats is not None
+                    },
+                )
 
             # Load pipes with domain-filtered concept codes
             all_pipes: list[PipeAbstract] = []

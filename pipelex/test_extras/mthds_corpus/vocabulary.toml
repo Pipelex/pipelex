@@ -295,9 +295,44 @@ excluded = "Advisory-only: the intent-hints lint rides the validation report's `
 code = "hint_duplicate_part"
 excluded = "Advisory-only: the intent-hints lint rides the validation report's `warnings` array and never makes a verdict invalid (hints are non-normative; well-formed unknown content is preserved). Same shape problem as `optional_force_redundant`: an entry contract keyed on `expected_error` has nowhere to put a warning on a valid entry. Revisit if the manifest ever grows a warnings axis."
 
+[error.hint_unknown_stage]
+code = "hint_unknown_stage"
+excluded = "Advisory-only: the intent-hints lint rides the validation report's `warnings` array and never makes a verdict invalid (hints are non-normative; well-formed unknown content is preserved). Same shape problem as `optional_force_redundant`: an entry contract keyed on `expected_error` has nowhere to put a warning on a valid entry. Revisit if the manifest ever grows a warnings axis."
+
+[error.hint_inapplicable_stage]
+code = "hint_inapplicable_stage"
+excluded = "Advisory-only: the intent-hints lint rides the validation report's `warnings` array and never makes a verdict invalid (hints are non-normative; well-formed unknown content is preserved). Same shape problem as `optional_force_redundant`: an entry contract keyed on `expected_error` has nowhere to put a warning on a valid entry. Revisit if the manifest ever grows a warnings axis."
+
+[error.hint_unknown_task]
+code = "hint_unknown_task"
+excluded = "Advisory-only: the intent-hints lint rides the validation report's `warnings` array and never makes a verdict invalid (hints are non-normative; well-formed unknown content is preserved). Same shape problem as `optional_force_redundant`: an entry contract keyed on `expected_error` has nowhere to put a warning on a valid entry. Revisit if the manifest ever grows a warnings axis."
+
+[error.hint_inapplicable_task]
+code = "hint_inapplicable_task"
+excluded = "Advisory-only: the intent-hints lint rides the validation report's `warnings` array and never makes a verdict invalid (hints are non-normative; well-formed unknown content is preserved). Same shape problem as `optional_force_redundant`: an entry contract keyed on `expected_error` has nowhere to put a warning on a valid entry. Revisit if the manifest ever grows a warnings axis."
+
+[error.hint_unknown_focus]
+code = "hint_unknown_focus"
+excluded = "Advisory-only: the intent-hints lint rides the validation report's `warnings` array and never makes a verdict invalid (hints are non-normative; well-formed unknown content is preserved). Same shape problem as `optional_force_redundant`: an entry contract keyed on `expected_error` has nowhere to put a warning on a valid entry. Revisit if the manifest ever grows a warnings axis."
+
+[error.hint_inapplicable_focus]
+code = "hint_inapplicable_focus"
+excluded = "Advisory-only: the intent-hints lint rides the validation report's `warnings` array and never makes a verdict invalid (hints are non-normative; well-formed unknown content is preserved). Same shape problem as `optional_force_redundant`: an entry contract keyed on `expected_error` has nowhere to put a warning on a valid entry. Revisit if the manifest ever grows a warnings axis."
+
+[error.hint_unknown_stakes]
+code = "hint_unknown_stakes"
+excluded = "Advisory-only: the intent-hints lint rides the validation report's `warnings` array and never makes a verdict invalid (hints are non-normative; well-formed unknown content is preserved). Same shape problem as `optional_force_redundant`: an entry contract keyed on `expected_error` has nowhere to put a warning on a valid entry. Revisit if the manifest ever grows a warnings axis."
+
+[error.hint_inapplicable_stakes]
+code = "hint_inapplicable_stakes"
+excluded = "Advisory-only: the intent-hints lint rides the validation report's `warnings` array and never makes a verdict invalid (hints are non-normative; well-formed unknown content is preserved). Same shape problem as `optional_force_redundant`: an entry contract keyed on `expected_error` has nowhere to put a warning on a valid entry. Revisit if the manifest ever grows a warnings axis."
+
 [error.template_check_warning]
 code = "template_check_warning"
 excluded = "Advisory-only, for the same reason as `optional_force_redundant`: a warning of a PipeDocGen step's template check rides the validation report's `warnings` array and never makes a verdict invalid. It also needs what a focused entry cannot carry: a template file beside the bundle, an office format, and an engine that reads that format, which no consumer but a runtime holding the document generation plugin has. Revisit if the manifest ever grows a warnings axis and an entry can carry its template files."
+
+[feature.action]
+description = "A pipe's `action`, its task in the imperative for a person reading the method, `action = \"Read the NDA\"`, one line, never derived from `activity`, and never on a signature."
 
 [feature.activity]
 description = "A pipe's `activity`, the short phrase a person watching a run reads while the step works, `activity = \"Reading the lease\"`, one line and never on a signature."
@@ -310,6 +345,9 @@ description = "A `choices` list whose options are plain strings or option tables
 
 [feature.contract_facts]
 description = "The contract facts a structure field, an expanded input slot, or a concept refining Number states about its value: the constraints that refuse a value (bounds, lengths, `pattern`, `format`), which the runtime enforces, and the descriptions that never do (`unit`, `aggregate`, `examples`)."
+
+[feature.file_formats]
+description = "A `file_formats` list on a concept refining Document, Image or Audio, on a field holding one, or on an input slot holding one, naming the formats its file may be: inherited along `refines` and only ever narrowed, checked on a file's media type when its bytes are read, and held against a step naming the format of the file it writes."
 
 [feature.intent_hints]
 description = "A `hints` table — on a concept, a structure field, or an expanded input slot — carrying non-normative presentation intent that renderers may honor and every other consumer safely ignores: an `intent` saying what kind of value it is (`prose`, `label`, `code`, `photo`...), an input's `role` (`subject`, `context`, `guidance`...), or a field's `part` in the record (`title`, `verdict`, `summary`...)."
@@ -328,6 +366,9 @@ description = "A PipeCondition outcome written as a table, `high = { pipe = \"de
 
 [feature.output_filename]
 description = "An `output_filename` template on an operator whose output is an Image, a Document or an Audio, naming the file it writes from the inputs it reads, each optional one guarded."
+
+[feature.pipe_hints]
+description = "A pipe's own `hints` table, saying where the step sits in the method's arc (`stage`), what kind of work it does (`task`), how much it matters to a reader (`focus`) and what a mistake there costs (`stakes`): non-normative, never on a signature."
 
 [feature.smart_inputs]
 description = "Bare caller values — a string, a number, a dict, a list — interpreted top-down against the entry pipe's declared signature, so a caller need not wrap each one in its concept envelope."

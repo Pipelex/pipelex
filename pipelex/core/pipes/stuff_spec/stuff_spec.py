@@ -25,15 +25,20 @@ class StuffSpec(BaseModel):
     hints: dict[str, str] | None = None
     """The intent hints an expanded input slot authors, `None` elsewhere. Non-normative: nothing on the execution path reads
     them. They ride the runtime spec only so the run's graph states them, in its pipe registry (D12)."""
+    file_formats: list[str] | None = None
+    """The effective file formats of a file-valued site, `None` when it has none: an input slot's own `file_formats`, else its
+    concept's, resolved along `refines`; an output's, its concept's. Normative: the input gate checks a caller's file against
+    an input's, and an operator checks the file it produces against its output's (spec: mthds-format.md, "File Formats")."""
 
     @model_serializer(mode="wrap")
     def serialize_without_absent_hints(self, handler: SerializerFunctionWrapHandler):
-        """Absent hints are an absent member, never `null`, so a slot that states none serializes as it did before hints
-        were carried. The return is deliberately unannotated, as on `ConceptBlueprint`.
+        """Absent hints and file formats are absent members, never `null`, so a slot that states neither serializes as it did
+        before they were carried. The return is deliberately unannotated, as on `ConceptBlueprint`.
         """
         dumped: dict[str, Any] = handler(self)
-        if dumped.get("hints") is None:
-            dumped.pop("hints", None)
+        for key in ("hints", "file_formats"):
+            if dumped.get(key) is None:
+                dumped.pop(key, None)
         return dumped
 
     def is_multiple(self) -> bool:

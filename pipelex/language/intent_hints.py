@@ -1,7 +1,8 @@
 """Intent hints — the language-standard knowledge shared by every hints consumer.
 
 Single owner, inside pipelex, of the MTHDS hints vocabularies (spec: `mthds/docs/spec/intent-hints.md`):
-the three defined keys, `intent`, `role` and `part`, the closed word list of each, the one precedence
+the seven defined keys, `intent`, `role` and `part` for a value and `stage`, `task`, `focus` and `stakes` for a
+step, the closed word list of each, the one precedence
 implementation (`merge_hints`), and the applicability judgments. The refinement-chain walks stay where
 they are (crate normalization, the input-form deriver); they all call the merge defined here so the
 standard's key-by-key precedence has exactly one implementation.
@@ -9,14 +10,14 @@ standard's key-by-key precedence has exactly one implementation.
 The `intent` vocabulary and the value classes each of its words applies to are the `mthds` package's
 (`mthds.protocol.intent_hints`), read here rather than copied: this module re-exports its `IntentWord`
 and maps pipelex's own site classification, `HintSiteValueKind`, onto its `IntentSiteClass`. The
-vocabularies are the ones the standard pinned at 11.1.0, which added `webpage` for a document-valued
-site. Hints are non-normative: nothing in this module participates in any verdict or execution decision.
+vocabularies are the ones the standard pinned at 11.2.0, which added the four pipe keys; 11.1.0 had added
+`webpage` for a document-valued site. Hints are non-normative: nothing in this module participates in any verdict or execution decision.
 """
 
 from collections.abc import Sequence
 from enum import StrEnum
 
-from mthds.protocol.intent_hints import IntentSiteClass, IntentWord
+from mthds.protocol.intent_hints import FocusWord, IntentSiteClass, IntentWord, StageWord, StakesWord, TaskWord
 
 INTENT_HINT_KEY = "intent"
 """The key whose word says what a value is: prose, a label, a rating, a photo..."""
@@ -27,7 +28,25 @@ ROLE_HINT_KEY = "role"
 PART_HINT_KEY = "part"
 """The key whose word says what part of its record a structure field is."""
 
-KNOWN_HINT_KEYS = frozenset({INTENT_HINT_KEY, ROLE_HINT_KEY, PART_HINT_KEY})
+STAGE_HINT_KEY = "stage"
+"""The pipe key whose word says where a step sits in the method's arc: intake, analysis, judgment, delivery..."""
+
+TASK_HINT_KEY = "task"
+"""The pipe key whose word says what kind of work a step does: extraction, scoring, decision, writing..."""
+
+FOCUS_HINT_KEY = "focus"
+"""The pipe key whose word says how much a step matters to a person reading the method."""
+
+STAKES_HINT_KEY = "stakes"
+"""The pipe key whose word says what a mistake at a step costs."""
+
+VALUE_HINT_KEYS = frozenset({INTENT_HINT_KEY, ROLE_HINT_KEY, PART_HINT_KEY})
+"""The keys that describe a value, which apply to a concept, a structure field or an input slot, never to a pipe."""
+
+PIPE_HINT_KEYS = frozenset({STAGE_HINT_KEY, TASK_HINT_KEY, FOCUS_HINT_KEY, STAKES_HINT_KEY})
+"""The keys that describe a step, which apply to a pipe only (spec: intent-hints.md, "The Pipe Vocabularies")."""
+
+KNOWN_HINT_KEYS = VALUE_HINT_KEYS | PIPE_HINT_KEYS
 """Keys defined by the pinned standard version; anything else is preserved-but-warned content."""
 
 
@@ -60,6 +79,15 @@ class PartWord(StrEnum):
                 return True
             case PartWord.METRIC | PartWord.BODY | PartWord.EVIDENCE | PartWord.DETAIL:
                 return False
+
+
+PIPE_HINT_VOCABULARIES: dict[str, tuple[str, ...]] = {
+    STAGE_HINT_KEY: tuple(StageWord),
+    TASK_HINT_KEY: tuple(TaskWord),
+    FOCUS_HINT_KEY: tuple(FocusWord),
+    STAKES_HINT_KEY: tuple(StakesWord),
+}
+"""The words of each pipe key, in the standard's order, from the protocol's closed vocabularies (`mthds.protocol.intent_hints`)."""
 
 
 class HintSiteValueKind(StrEnum):

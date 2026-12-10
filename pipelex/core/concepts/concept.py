@@ -64,6 +64,9 @@ class Concept(ConceptAbstract):
     unit: str | None = Field(default=None, exclude=True)
     """The unit the concept's blueprint declares, `None` when it declares none; the unit it inherits along `refines` is
     resolved into `meaning_facts`. Excluded from serialization, like `declared_structure`."""
+    file_formats: list[str] | None = Field(default=None, exclude=True)
+    """The file formats the concept's blueprint declares, `None` when it declares none; the list it inherits along
+    `refines` is resolved into `meaning_facts`. Excluded from serialization, like `declared_structure`."""
     meaning_facts: ConceptMeaningFacts | None = Field(default=None, exclude=True)
     """The meaning facts the run's graph states for this concept in its concept registry (`ConceptMeaningFacts`): its own
     hints, its resolved unit and its fields' facts; `None` when it states none. Resolved once its library's concepts are

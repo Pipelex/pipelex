@@ -1,5 +1,5 @@
 {
-  "version": "11.1.0",
+  "version": "11.2.0",
   "base_url": "https://mthds.ai/errors",
   "extension_prefixes": [
     {
@@ -832,7 +832,7 @@
           "description": "The field of the input that fails, as a dotted path."
         }
       },
-      "meaning": "An input's value fails its concept's structure, such as a required field that is missing or a value of the wrong type, or breaks the rules of its content type. The problem names the field and never what the check found in the value, which a validator's message can quote and which is the content of the run's input.",
+      "meaning": "An input's value fails its concept's structure, such as a required field that is missing or a value of the wrong type, breaks the rules of its content type, or is a file in none of the formats its site's `file_formats` list, judged on the media type learned when its bytes are read, its declared `mime_type` deciding only when the read gives none, and a file whose media type is still unknown then included. Such a file is named by the dotted path to its `mime_type`: `mime_type` when the input is the file, an item of a plural input included, and the path of the field holding it followed by `mime_type` otherwise, such as `contract.mime_type`. The problem names the field and never what the check found in the value, which a validator's message can quote and which is the content of the run's input.",
       "what_to_do": "Compare the input with its concept's structure at the field `params.field` names, and correct the value.",
       "see": [
         {
@@ -2457,7 +2457,7 @@
         },
         "field_path": {
           "type": "identifier",
-          "description": "The key path of the field, input slot or concept that declares it."
+          "description": "The key path of the field, input slot or concept that declares it, or, when a step names a file format that the file formats of its output or of its template input do not hold, the key path of the step's format key, its `output_format` or its `format`."
         },
         "reason": {
           "type": "enum",
@@ -2469,10 +2469,10 @@
             "value_breaks_contract",
             "duplicate_option"
           ],
-          "description": "Whether the key does not apply to its site's value class, sits on an input slot whose concept holds no plain value, has a value outside its rules, contradicts another fact of the site, is broken by an example or a default of the site, or gives an option table a value another option of its list holds, or a label another option carries."
+          "description": "Whether the key does not apply to its site's value class, or names a file format the site's file class does not take; sits on an input slot whose concept holds no plain value; has a value outside its rules; contradicts another fact of the site, lists a file format that the concept it refines or the concept typing its site excludes, or does not hold the format a step names for the file it writes or the template it fills; is broken by an example or a default of the site; or gives an option table a value another option of its list holds, or a label another option carries."
         }
       },
-      "meaning": "A field, an input slot or a concept declares a contract fact, such as a bound, a length, a pattern, a format, a unit, an aggregate, examples or choice options, that does not apply where it is written or whose value breaks the language's rules for it.",
+      "meaning": "A field, an input slot or a concept declares a contract fact, such as a bound, a length, a pattern, a format, a unit, an aggregate, examples, file formats or choice options, that does not apply where it is written or whose value breaks the language's rules for it, file formats that widen those of the concept it refines or of the concept typing its site, or a step names a file format that the file formats of its output, or of its template input, do not hold.",
       "what_to_do": "Check the key against the contract facts the `.mthds` file format defines for the site's value class, then correct its value, move it to a field it applies to, or remove it.",
       "see": [
         {
@@ -2605,16 +2605,24 @@
             "inapplicable_role",
             "unknown_part",
             "inapplicable_part",
-            "duplicate_part"
+            "duplicate_part",
+            "unknown_stage",
+            "inapplicable_stage",
+            "unknown_task",
+            "inapplicable_task",
+            "unknown_focus",
+            "inapplicable_focus",
+            "unknown_stakes",
+            "inapplicable_stakes"
           ],
-          "description": "Whether the hint's key is unknown; its intent, role or part word is unknown; its word does not apply where it is written; or a second field of one structure holds a part that one field at most should hold."
+          "description": "Whether the hint's key is unknown; its intent, role, part, stage, task, focus or stakes word is unknown; its key or word does not apply where it is written; or a second field of one structure holds a part that one field at most should hold."
         },
         "hint": {
           "type": "caller_text",
           "description": "The hint as the method writes it."
         }
       },
-      "meaning": "An advisory finding: a hint's key or word is unknown, its word does not apply where it is written, such as a `role` on a structure field or a `part` on an input slot, or two fields of one structure hold the `title`, the `summary` or the `verdict`. It never makes a method invalid.",
+      "meaning": "An advisory finding: a hint's key or word is unknown, its key or word does not apply where it is written, such as a `role` on a structure field, a `part` on an input slot, a `stage` on a concept or an `intent` on a pipe, or two fields of one structure hold the `title`, the `summary` or the `verdict`. It never makes a method invalid.",
       "what_to_do": "Check the hint against the intent hints the standard defines, and correct or remove it.",
       "see": [
         {
@@ -2784,10 +2792,10 @@
           "items": {
             "type": "identifier"
           },
-          "description": "The fields of the output that fail the concept's structure."
+          "description": "The fields of the output that fail the concept's structure, a produced file in none of its formats named by the dotted path to its `mime_type`: `mime_type` when the output is the file, and the path of the field holding it followed by `mime_type` otherwise, such as `report.mime_type`."
         }
       },
-      "meaning": "What a pipe produced fails its declared concept's structure, such as a required field that is missing or a value of the wrong type.",
+      "meaning": "What a pipe produced fails its declared concept's structure, such as a required field that is missing or a value of the wrong type, or is a file in none of the formats its site's `file_formats` list, judged on the media type learned when its bytes are read before its declared `mime_type`, or of a media type the runtime cannot determine, which names the file by the dotted path to its `mime_type`.",
       "what_to_do": "Compare the pipe's output with the concept's structure at `params.fields`, then change the pipe, its prompt or its function, or the concept, so that they agree.",
       "see": [
         {

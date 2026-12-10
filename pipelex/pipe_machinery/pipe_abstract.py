@@ -170,6 +170,12 @@ class PipeAbstract(ABC, BaseModel):
     # What the pipe is doing, for a person watching a run (spec: mthds-format.md, "What a Run Shows"); a run view shows it
     # in place of `description`. Plain text, never a template.
     activity: str | None = None
+    # The pipe's task in the imperative, for a person reading the method (spec: mthds-format.md, "What a Step Does"); a
+    # drawing of the method titles the step with it. Plain text, never derived from `activity`, nor `activity` from it.
+    action: str | None = None
+    # The pipe's own intent hints, its `stage`, `task`, `focus` and `stakes`, as the method writes them. Non-normative:
+    # nothing on the execution path reads them; they ride the pipe so the run's graph states them in its pipe registry.
+    hints: dict[str, str] | None = None
     # The Jinja2 template naming each file the pipe produces (spec: "Naming Produced Files"), set on an operator whose
     # output is file-valued; `PipeOperator` renders it with the pipe's inputs once the output is produced.
     output_filename: str | None = None
@@ -288,6 +294,11 @@ class PipeAbstract(ABC, BaseModel):
     def _make_pipe_data_for_registry(self, *, library_crate: LibraryCrate | None) -> dict[str, Any]:
         """Serialize this pipe for the graph registry, including declaration source when known."""
         pipe_data = self.model_dump(mode="json", serialize_as_any=True)
+        # The pipe's `action` and `hints` are members of its entry only when the method states them, so a method stating
+        # neither keeps the entry it had before they were carried.
+        for key in ("action", "hints"):
+            if pipe_data.get(key) is None:
+                pipe_data.pop(key, None)
         if library_crate is not None:
             source = library_crate.source_map.get(self.pipe_ref)
             if source:
@@ -975,6 +986,7 @@ class PipeAbstract(ABC, BaseModel):
                     concept_data=concept_data,
                     description=self.description,
                     activity=self.activity,
+                    action=self.action,
                     domain_code=self.domain_code,
                     step_count=self.traced_step_count(),
                     branch_count=self.traced_branch_count(),

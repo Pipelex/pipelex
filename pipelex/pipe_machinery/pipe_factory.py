@@ -4,6 +4,7 @@ from kajson.exceptions import ClassRegistryInheritanceError, ClassRegistryNotFou
 from mthds.protocol.problem.registry import CoreCode
 from typing_extensions import runtime_checkable
 
+from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.helpers import strip_markers_from_concept_ref_or_code
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.exceptions import PipeFactoryError
@@ -120,8 +121,17 @@ class PipeFactory(Generic[PipeAbstractType]):
                 slot_update.update(contract_facts=slot_value.contract_facts, choice_values=slot_value.choice_values)
             if slot_value.hints:
                 slot_update["hints"] = slot_value.hints
+            if slot_value.file_formats is not None:
+                slot_update["file_formats"] = slot_value.file_formats
             if slot_update:
                 parsed_inputs.root[slot_name] = parsed_inputs.root[slot_name].model_copy(update=slot_update)
+        # A file-valued site's effective formats are normative: the input gate checks a caller's file against an input's, and
+        # the operator checks its produced file against its output's. A slot's own list replaces its concept's whole.
+        for slot_name, stuff_spec in parsed_inputs.root.items():
+            if stuff_spec.file_formats is None and (concept_formats := _concept_file_formats(concept=stuff_spec.concept)) is not None:
+                parsed_inputs.root[slot_name] = stuff_spec.model_copy(update={"file_formats": concept_formats})
+        if (output_formats := _concept_file_formats(concept=parsed_output.concept)) is not None:
+            parsed_output = parsed_output.model_copy(update={"file_formats": output_formats})
 
         # The factory class name for that specific type of Pipe is the pipe class name with "Factory" suffix.
         # A signature is outside the executable taxonomy: its `type` ("PipeSignature") is not a `PipeType`
@@ -157,6 +167,20 @@ class PipeFactory(Generic[PipeAbstractType]):
             blueprint=blueprint,
         )
         # The presentation keys every pipe type carries alike are set here, once, rather than by each type's factory.
-        if blueprint.activity is not None or blueprint.output_filename is not None:
-            pipe = pipe.model_copy(update={"activity": blueprint.activity, "output_filename": blueprint.output_filename})
+        if blueprint.activity is not None or blueprint.action is not None or blueprint.hints or blueprint.output_filename is not None:
+            pipe = pipe.model_copy(
+                update={
+                    "activity": blueprint.activity,
+                    "action": blueprint.action,
+                    "hints": blueprint.hints,
+                    "output_filename": blueprint.output_filename,
+                }
+            )
         return pipe
+
+
+def _concept_file_formats(*, concept: Concept) -> list[str] | None:
+    """A concept's effective file formats, as its library's load resolved them along `refines`, `None` when it has none."""
+    if concept.meaning_facts is None:
+        return None
+    return concept.meaning_facts.file_formats

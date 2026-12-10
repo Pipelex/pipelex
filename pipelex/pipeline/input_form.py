@@ -47,6 +47,7 @@ from enum import StrEnum
 from typing import Any, NamedTuple, cast, get_origin
 
 from annotated_types import Ge, Gt, Le, Lt, MaxLen, MinLen
+from mthds.protocol.file_formats import FileFormat
 from mthds.protocol.input_form import (
     Aggregate,
     AudioField,
@@ -61,6 +62,7 @@ from mthds.protocol.input_form import (
     EnumField,
     EnumItem,
     FieldKind,
+    FileValuedItemBase,
     ImageField,
     ImageItem,
     InputForm,
@@ -475,6 +477,8 @@ class InputFormDeriver:
             # The qualified crate carries a concept's unit inherited along refinement, so this is the concept's effective
             # unit, which a field's or a slot's own `unit` replaces when the site states one (`_with_contract_facts`).
             node = node.model_copy(update={"unit": blueprint.unit})
+        # Likewise its effective file formats, the nearest list along refinement, which a field's or a slot's own list replaces.
+        node = _with_file_formats(node=node, file_formats=self._effective_file_formats(concept_ref=concept_ref, chain=chain))
         # The concept's effective hints: its refinement chain merged nearer-wins, computed with the
         # same `_refines_chain` walk the structure merge uses. Carried on the node WITHOUT feeding
         # `kind` yet: this node may still receive a site layer (a slot's or a field's hints), and
@@ -490,6 +494,18 @@ class InputFormDeriver:
             if isinstance(entry, ConceptBlueprint):
                 layers.append(entry.hints)
         return merge_hints(layers)
+
+    def _effective_file_formats(self, *, concept_ref: str, chain: list[str]) -> list[str] | None:
+        """The concept's effective file formats: its own list, else the nearest one along its refinement chain.
+
+        The qualified crate keeps refinement unflattened, so the walk is done here, with the chain the structure merge
+        reads; a list is inherited whole and never merged (spec: mthds-format.md, "File Formats").
+        """
+        for ref in [concept_ref, *chain]:
+            entry = self._concepts.get(ref)
+            if isinstance(entry, ConceptBlueprint) and entry.file_formats is not None:
+                return entry.file_formats
+        return None
 
     def _blueprint_node_for_chain(
         self, *, name: str, concept_ref: str, blueprint: ConceptBlueprint, chain: list[str], seen: frozenset[str]
@@ -836,6 +852,7 @@ class InputFormDeriver:
                 node = self._concept_node(name=name, concept_ref=field.concept_ref, seen=seen)
                 node = _with_effective_hints(node=node, hints=merge_hints([node.hints, field.hints]))
                 node = _with_contract_facts(node=node, facts=field.contract_facts)
+                node = _with_file_formats(node=node, file_formats=field.file_formats)
                 return node.model_copy(update={"description": field.description, "required": field.required})
             case ConceptStructureBlueprintFieldType.LIST:
                 item = self._list_item(name=name, field=field, seen=seen)
@@ -1035,7 +1052,7 @@ def descriptor_options(*, options: Sequence[ChoiceOptionValue]) -> list[Descript
 
 
 def _with_slot_meaning(*, node: InputFormField, slot: InputSlotBlueprint) -> InputFormField:
-    """A slot's concept node with the slot's own description, contract facts and options stated on it."""
+    """A slot's concept node with the slot's own description, file formats, contract facts and options stated on it."""
     if slot.description is not None:
         node = node.model_copy(update={"description": slot.description})
     option_values = slot.choice_values
@@ -1051,7 +1068,19 @@ def _with_slot_meaning(*, node: InputFormField, slot: InputSlotBlueprint) -> Inp
             choices=option_values,
             options=descriptor_options(options=slot.choices or []),
         )
+    node = _with_file_formats(node=node, file_formats=slot.file_formats)
     return _with_contract_facts(node=node, facts=slot.contract_facts)
+
+
+def _with_file_formats(*, node: InputFormField, file_formats: Sequence[str] | None) -> InputFormField:
+    """The node with a site's file formats, its effective list in declared order, on a `document`, `image` or `audio` node.
+
+    A site's own list replaces the one its concept gave the node whole. Absent when the site has none, which leaves the
+    node's own list. On a plural slot the list rides the `item`, since the slot's node is stamped before it is wrapped.
+    """
+    if file_formats is None or not isinstance(node, FileValuedItemBase):
+        return node
+    return node.model_copy(update={"file_formats": [FileFormat(token) for token in file_formats]})
 
 
 def _node_site_kind(node: InputFormField) -> HintSiteValueKind:

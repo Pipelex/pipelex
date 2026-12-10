@@ -1,0 +1,19 @@
+domain      = "lease_formats"
+description = "Reading a lease given as a PDF or a Word file, one step taking the PDF alone"
+main_pipe   = "read_lease"
+
+[concept.Lease]
+description  = "A residential lease"
+refines      = "Document"
+file_formats = ["pdf", "docx"]
+
+[concept.ScannedLease]
+description  = "A lease a landlord scanned"
+refines      = "Lease"
+file_formats = ["pdf"]
+
+[pipe.read_lease]
+type        = "PipeExtract"
+description = "Read the lease's pages"
+inputs      = { lease = { concept = "Lease", file_formats = ["pdf"] } }
+output      = "Page[]"

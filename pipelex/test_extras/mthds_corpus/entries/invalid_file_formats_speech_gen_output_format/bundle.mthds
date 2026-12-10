@@ -1,0 +1,16 @@
+domain      = "notice_reading"
+description = "Reading a notice aloud as Ogg Opus though its output concept takes MP3 alone"
+main_pipe   = "read_notice_aloud"
+
+[concept.NoticeRecording]
+description  = "The notice, read aloud"
+refines      = "Audio"
+file_formats = ["mp3"]
+
+[pipe.read_notice_aloud]
+type          = "PipeSpeechGen"
+description   = "Read the notice aloud"
+inputs        = { notice = "Text" }
+output        = "NoticeRecording"
+text          = "$notice"
+output_format = "ogg_opus"

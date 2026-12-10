@@ -3616,10 +3616,6 @@ rationale = "Verb-object: walks the schema node tree; the visitor stays keyword.
 param = "text"
 rationale = "Verb-object: formats the text; formatting options stay keyword."
 
-["pipelex/libraries/concept/concept_library.py::ConceptLibrary.get_optional_concept"]
-param = "concept_ref"
-rationale = "Library getter keyed by the concept ref; single operand."
-
 ["pipelex/libraries/concept/concept_library.py::ConceptLibrary.get_optional_entry_concept"]
 param = "concept_ref_or_code"
 rationale = "Entry affordance keyed by the human-supplied concept string; single operand, mirroring get_optional_entry_pipe."
@@ -3639,6 +3635,10 @@ rationale = "Verb-object: adds the concepts; single operand."
 ["pipelex/libraries/concept/concept_library_abstract.py::ConceptLibraryAbstract.add_new_concept"]
 param = "concept"
 rationale = "Verb-object: adds the concept; single operand."
+
+["pipelex/libraries/concept/concept_library_abstract.py::ConceptLibraryAbstract.get_optional_concept"]
+param = "concept_ref"
+rationale = "Library getter keyed by the concept ref; single operand, matching the granted ConceptLibrary override and used as a lookup callable."
 
 ["pipelex/libraries/concept/concept_library_abstract.py::ConceptLibraryAbstract.list_concepts_by_domain"]
 param = "domain_code"

@@ -1,0 +1,11 @@
+name = "feature_pipe_hints_on_sequence"
+description = "Vetting a supplier, each step saying where it sits in the method and how much it matters"
+
+validity = "valid"
+tier = "static"
+granularity = "focused"
+
+covers = [
+  "feature.pipe_hints",
+  "feature.action",
+]

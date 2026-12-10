@@ -1,0 +1,17 @@
+name = "feature_flowchart_candidate_shortlist"
+description = "Screening every CV sent for a job against its description and the hiring manager's priorities, and handing back a ranked shortlist as a PDF"
+
+validity = "valid"
+tier = "inference"
+granularity = "composite"
+
+covers = [
+  "feature.action",
+  "feature.file_formats",
+  "feature.activity",
+  "feature.intent_hints",
+  "operator.doc_gen",
+  "operator.extract",
+  "operator.llm",
+  "controller.sequence",
+]
