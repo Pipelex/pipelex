@@ -40,7 +40,7 @@ def _judgment_of_class(*, structure_class_name: str) -> ConceptJudgment:
     return ConceptJudgment(kind=class_native.site_value_kind, is_verdict=class_native.is_verdict_native)
 
 
-def _held_key_of_refined(*, refines: str, from_key: str) -> str:
+def held_key_of_refined(*, refines: str, from_key: str) -> str:
     """The key the library holds the base of a held concept under: a dependency's concept refines one of its own package,
     held under the same alias, unless it names a native or another package itself.
     """
@@ -109,7 +109,7 @@ class CrateConceptKinds:
                     # is a placeholder of its own, and a load that finds that class registered builds it with no `refines`.
                     return ConceptJudgment(kind=HintSiteValueKind.TEXT_VALUED, is_verdict=False)
                 if held_concept.refines:
-                    current_ref = _held_key_of_refined(refines=held_concept.refines, from_key=current_ref)
+                    current_ref = held_key_of_refined(refines=held_concept.refines, from_key=current_ref)
                     continue
                 return _judgment_of_class(structure_class_name=held_concept.structure_class_name)
             if value.refines:

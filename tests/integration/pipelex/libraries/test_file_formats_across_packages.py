@@ -6,11 +6,14 @@ concept holds keeps the formats of the package's own concept.
 from pathlib import Path
 
 import pytest
+from mthds.protocol.file_formats import FileFormat
+from mthds.protocol.input_form import DocumentField, ObjectField
 from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.file_format_fields import FileFormatField
-from pipelex.interpreter_hub import get_library_manager
+from pipelex.interpreter_hub import get_library_manager, scoped_current_library
 from pipelex.libraries.concept.exceptions import ConceptLibraryError
+from pipelex.pipeline.input_form import build_input_form
 from tests.integration.pipelex.libraries.installed_packages import install_package, isolate_installed_methods, write_consumer
 
 _ALIAS = "github.com/invented/formats-lib/formats"
@@ -192,3 +195,57 @@ class TestDependencyPipeSpecsAcrossBatches:
             assert dependency_pipe.inputs.root["contract"].file_formats == ["pdf"]
         finally:
             manager.teardown(library_id=library_id)
+
+
+_FORM_CONSUMER = f"""domain      = "formats_form"
+description = "A consumer whose forms hold the dependency's PDF-only contract"
+
+[concept.Folder]
+description = "A folder holding the package's contract"
+
+[concept.Folder.structure]
+contract = {{ type = "concept", concept_ref = "{_ALIAS}->formats_dep.Contract", description = "The contract", required = true }}
+
+[concept.LocalContract]
+description = "A contract refining the package's"
+refines     = "{_ALIAS}->formats_dep.Contract"
+
+[pipe.read_folder]
+type        = "PipeCompose"
+description = "Read the folder"
+inputs      = {{ folder = "Folder", local = "LocalContract" }}
+output      = "Text"
+template    = "{{{{ folder.contract.url }}}} {{{{ local.url }}}}"
+"""
+
+
+@pytest.mark.asyncio(loop_scope="class")
+class TestFormDescriptorsOfADependencyConcept:
+    @pytest.mark.parametrize("is_same_named_host_concept_declared", [False, True], ids=["no-host-contract", "host-contract-of-the-same-ref"])
+    async def test_a_site_holding_a_dependency_s_pdf_only_concept_is_a_document_taking_pdf(
+        self, tmp_path: Path, mocker: MockerFixture, is_same_named_host_concept_declared: bool
+    ) -> None:
+        """A field holding the package's PDF-only `Contract` and a slot typed by a host concept refining it are each a
+        `document` node taking `pdf`, read from the package's own concept even beside a host `formats_dep.Contract`.
+        """
+        isolate_installed_methods(mocker=mocker, root=tmp_path)
+        install_package(root=tmp_path, method_name="formats", manifest=_MANIFEST, bundles={"formats_dep.mthds": _DEPENDENCY})
+        bundles = {"consumer.mthds": _FORM_CONSUMER + _CALL_THE_PACKAGE}
+        if is_same_named_host_concept_declared:
+            bundles["host.mthds"] = _HOST_CONTRACT
+        files = write_consumer(root=tmp_path, bundles=bundles)
+        manager = get_library_manager()
+        library_id, library = manager.open_library()
+        try:
+            manager.load_libraries(library_id=library_id, library_file_paths=files)
+            with scoped_current_library(library_id=library_id):
+                pipe = library.pipe_library.get_required_pipe(pipe_code="formats_form.read_folder")
+                descriptor = build_input_form([pipe])[pipe.pipe_ref]
+        finally:
+            manager.teardown(library_id=library_id)
+        nodes = {node.name: node for node in descriptor.fields}
+        folder = nodes["folder"]
+        assert isinstance(folder, ObjectField)
+        for node in (folder.fields[0], nodes["local"]):
+            assert isinstance(node, DocumentField), node
+            assert node.file_formats == [FileFormat.PDF]
