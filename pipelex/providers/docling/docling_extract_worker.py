@@ -96,7 +96,8 @@ class DoclingExtractWorker(ExtractWorkerAbstract):
                 return await self._convert(docling_source=resolved_uri.path)
             case ResolvedHttpUrl():
                 download_url = self._export_url_for_google_link(url=resolved_uri.url)
-                raw_bytes, media_type = await fetch_file_and_content_type_from_url_httpx(download_url)
+                # The checks in force know the file by the URL the value carried, whichever address serves it.
+                raw_bytes, media_type = await fetch_file_and_content_type_from_url_httpx(download_url, checked_as=resolved_uri.url)
                 named_after = download_url
             case ResolvedPipelexStorage():
                 raw_bytes, media_type = await get_storage_provider().load_with_metadata(uri=resolved_uri.storage_uri)

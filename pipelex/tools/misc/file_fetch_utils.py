@@ -70,6 +70,7 @@ async def fetch_file_and_content_type_from_url_httpx(
     max_bytes: int | None = None,
     request_timeout: int | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    checked_as: str | None = None,
 ) -> tuple[bytes, str | None]:
     """Fetch the bytes at ``url`` along with the media type the server declared for them.
 
@@ -106,6 +107,9 @@ async def fetch_file_and_content_type_from_url_httpx(
             httpx's default.
         transport: A test seam, for a ``MockTransport``. Production code never passes it:
             passing one replaces the guard.
+        checked_as: The URL the value carried, when the caller fetches another address for it, such as the export
+            address of a Google Docs link: the checks in force judge the response as the file at that URL
+            (`pipelex.tools.misc.fetched_file_checks`). ``None`` when ``url`` is the value's own.
 
     Returns:
         The response body, and the declared media type or ``None``.
@@ -186,7 +190,7 @@ async def fetch_file_and_content_type_from_url_httpx(
     media_type = reported_media_type(media_type=declared_content_type)
     # The pipes running judge the response against the file formats of the slots the URL fills, before anything parses
     # it (`pipelex.tools.misc.fetched_file_checks`).
-    run_fetched_file_checks(url=url, head=raw_bytes[:FILE_HEAD_NB_BYTES], media_type=media_type)
+    run_fetched_file_checks(url=checked_as or url, head=raw_bytes[:FILE_HEAD_NB_BYTES], media_type=media_type)
     return raw_bytes, media_type
 
 
