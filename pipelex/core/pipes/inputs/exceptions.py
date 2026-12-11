@@ -54,6 +54,16 @@ class PipeRunInputsError(PipeRunError):
         self.concept_code = concept_code
         super().__init__(message, run_mode, pipe_code)
 
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        """The pipe, and the names it could not read as the parameter its code declares for them.
+
+        ``pipe.input_unresolved`` names them ``variable`` and the ``input.*`` codes ``input``; a raise site that gives
+        neither with :meth:`with_params` still renders its code's sentence whole, rather than falling back on its title.
+        """
+        unread_names = ", ".join(self.missing_inputs) if self.missing_inputs else self.variable_name
+        return {**super().problem_params(), "variable": unread_names, "input": unread_names}
+
 
 class OptionalValueAbsentError(PipeRunError):
     """A force-marked (`!`) input was fed a recorded absence at run time (D9).

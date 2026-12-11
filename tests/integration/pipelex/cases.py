@@ -547,3 +547,110 @@ steps = [
 ]
 """
     CALLER_SOURCE = "api://bundle-0.mthds"
+
+
+class InputUnresolvedBundles:
+    """A bundle batching a sequence that routes each item through a condition whose outcomes are sequences."""
+
+    DOMAIN = "cv_screening"
+    SOURCE = "main.mthds"
+
+    # `screen_cvs` batches `screen_cv` over the CVs. `screen_cv` routes each CV through the condition `route_candidate`
+    # to one of two sequences, then `polish_reply` reads `routed`, the condition step's result. Each outcome sequence
+    # stores its reply under its own last step's result, `invitation` or `rejection`, and the outcome's output under the
+    # condition step's result, `routed`, so the bundle validates. A method whose dry run misses a value is refused at load
+    # before then, so the test reading this bundle makes the miss itself: it stops the outcome sequences from storing
+    # their output under `routed`, as a runtime failing to store a value the method's flow promised would.
+    BATCH_OVER_CONDITION = """
+domain      = "cv_screening"
+description = "Screen every CV, inviting or rejecting each candidate"
+main_pipe   = "screen_cvs"
+
+[concept]
+Resume = "The text of one candidate's CV"
+Reply  = "A reply to a candidate"
+
+[pipe.screen_cvs]
+type        = "PipeSequence"
+description = "Screen every CV"
+inputs      = { cvs = "Resume[]" }
+output      = "Reply[]"
+steps = [
+  { pipe = "screen_cv", batch_over = "cvs", batch_as = "cv", result = "replies" },
+]
+
+[pipe.screen_cv]
+type        = "PipeSequence"
+description = "Assess one CV, route it, then polish the reply"
+inputs      = { cv = "Resume" }
+output      = "Reply"
+steps = [
+  { pipe = "assess_cv", result = "assessment" },
+  { pipe = "route_candidate", result = "routed" },
+  { pipe = "polish_reply", result = "reply" },
+]
+
+[pipe.assess_cv]
+type        = "PipeLLM"
+description = "Decide whether the candidate fits"
+inputs      = { cv = "Resume" }
+output      = "Text"
+prompt      = "Answer fit or no_fit for this CV: $cv"
+
+[pipe.route_candidate]
+type        = "PipeCondition"
+description = "Invite a candidate who fits, reject one who does not"
+inputs      = { cv = "Resume", assessment = "Text" }
+output      = "Reply"
+expression  = "assessment"
+outcomes    = { fit = "invite", no_fit = "reject" }
+default_outcome = "fail"
+
+[pipe.invite]
+type        = "PipeSequence"
+description = "Write notes, then an invitation"
+inputs      = { cv = "Resume", assessment = "Text" }
+output      = "Reply"
+steps = [
+  { pipe = "write_notes", result = "notes" },
+  { pipe = "write_invitation", result = "invitation" },
+]
+
+[pipe.reject]
+type        = "PipeSequence"
+description = "Write notes, then a rejection"
+inputs      = { cv = "Resume", assessment = "Text" }
+output      = "Reply"
+steps = [
+  { pipe = "write_notes", result = "notes" },
+  { pipe = "write_rejection", result = "rejection" },
+]
+
+[pipe.write_notes]
+type        = "PipeLLM"
+description = "Write notes on the candidate"
+inputs      = { cv = "Resume", assessment = "Text" }
+output      = "Text"
+prompt      = "Write notes on this CV: $cv, given this assessment: $assessment"
+
+[pipe.write_invitation]
+type        = "PipeLLM"
+description = "Write an interview invitation"
+inputs      = { cv = "Resume", notes = "Text" }
+output      = "Reply"
+prompt      = "Invite the author of this CV to an interview: $cv, using these notes: $notes"
+
+[pipe.write_rejection]
+type        = "PipeLLM"
+description = "Write a rejection email"
+inputs      = { cv = "Resume", notes = "Text" }
+output      = "Reply"
+prompt      = "Decline the author of this CV politely: $cv, using these notes: $notes"
+
+[pipe.polish_reply]
+type        = "PipeLLM"
+description = "Polish the reply"
+inputs      = { routed = "Reply" }
+output      = "Reply"
+prompt      = "Polish this reply: $routed"
+"""
