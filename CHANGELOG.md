@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **The README's quick start saves the key with a login and adds Mistral Vibe**: a new step has you run `npx -y @pipelex/mcp@latest login` once, which saves a Pipelex key on your machine for the Pipelex tools in every agent, so Claude Code no longer asks for a key when you enable the plugin and Codex no longer needs `PIPELEX_API_KEY` exported for its tools; a key you give either agent is now only needed for the hook to validate your methods. Codex installs the plugin with `codex plugin add pipelex@pipelex-plugins` instead of `/plugins`, and a Mistral Vibe install sits beside the other two, so the plugin's line in **The ecosystem** names all three agents.
+
 ## [v0.134.1] - 2026-12-10
 
 ### Fixed
