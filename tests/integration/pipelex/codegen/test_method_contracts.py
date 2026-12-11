@@ -12,12 +12,15 @@ import json
 from typing import TYPE_CHECKING
 
 import pytest
+from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.cli.exceptions import BundleClosureEmptyError
 from pipelex.codegen.contracts import generate_method_contracts
 from pipelex.config import get_config
+from pipelex.errors.problem import ProblemView
 from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager, get_own_pipes
 from pipelex.pipeline.build_pipe_io_artifacts import build_pipe_io_artifacts
+from pipelex.pipeline.exceptions import MethodEntryError
 from pipelex.pipeline.execution_seams import load_libraries_and_activate
 from pipelex.tools.misc.package_utils import get_package_version
 
@@ -80,6 +83,46 @@ prompt      = "Shorten $text."
 """
 
 
+# A manifest naming the concrete step as the method's main pipe, where the bundle declares the sequence.
+MANIFEST_TOML = """\
+[package]
+address     = "github.com/example/contracts-probe"
+version     = "1.0.0"
+description = "Contracts probe"
+main_pipe   = "{main_pipe}"
+
+[exports.contracts_probe]
+pipes = ["{main_pipe}"]
+"""
+
+# A second domain declaring its own main pipe, so the closure declares two.
+OTHER_DOMAIN_MTHDS = """\
+domain    = "contracts_other"
+main_pipe = "shorten"
+
+[pipe.shorten]
+type        = "PipeLLM"
+description = "Shorten text."
+inputs      = { text = "Text" }
+output      = "Text"
+prompt      = "Shorten $text."
+"""
+
+
+def _method_folder(*, tmp_path: Path, manifest_main_pipe: str | None = None) -> Path:
+    """A method folder holding the mixed bundle, with a manifest naming `manifest_main_pipe` when given.
+
+    A `.git` entry beside it stops the manifest discovery there, so no manifest above the test's folder is read.
+    """
+    method_dir = tmp_path / "method"
+    method_dir.mkdir()
+    (method_dir / ".git").mkdir()
+    (method_dir / "probe.mthds").write_text(MIXED_MTHDS, encoding="utf-8")
+    if manifest_main_pipe is not None:
+        (method_dir / "METHODS.toml").write_text(MANIFEST_TOML.format(main_pipe=manifest_main_pipe), encoding="utf-8")
+    return method_dir
+
+
 class TestGenerateMethodContracts:
     def test_describes_every_pipe_with_the_pipe_io_builder_s_artifacts(self, tmp_path: Path) -> None:
         bundle = tmp_path / "probe.mthds"
@@ -132,12 +175,12 @@ class TestGenerateMethodContracts:
         assert contracts.output_form == expected.output_form
 
     def test_a_file_and_its_directory_render_the_same_bytes_every_time(self, tmp_path: Path) -> None:
-        bundle = tmp_path / "probe.mthds"
-        bundle.write_text(MIXED_MTHDS, encoding="utf-8")
+        method_dir = _method_folder(tmp_path=tmp_path)
+        bundle = method_dir / "probe.mthds"
 
         first = generate_method_contracts(library_dirs=[bundle]).render()
 
-        assert generate_method_contracts(library_dirs=[tmp_path]).render() == first
+        assert generate_method_contracts(library_dirs=[method_dir]).render() == first
         assert generate_method_contracts(library_dirs=[bundle]).render() == first
         assert json.loads(first)["default_pipe_ref"] == "contracts_probe.process_doc"
 
@@ -146,6 +189,49 @@ class TestGenerateMethodContracts:
         bundle.write_text(MIXED_MTHDS.replace('main_pipe = "process_doc"\n', ""), encoding="utf-8")
 
         assert generate_method_contracts(library_dirs=[bundle]).default_pipe_ref is None
+
+    def test_no_default_pipe_when_the_closure_declares_several(self, tmp_path: Path) -> None:
+        method_dir = _method_folder(tmp_path=tmp_path)
+        (method_dir / "other.mthds").write_text(OTHER_DOMAIN_MTHDS, encoding="utf-8")
+
+        assert generate_method_contracts(library_dirs=[method_dir]).default_pipe_ref is None
+
+    def test_the_manifest_main_pipe_wins_over_the_bundle_s(self, tmp_path: Path) -> None:
+        method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="extract_doc")
+
+        assert generate_method_contracts(library_dirs=[method_dir]).default_pipe_ref == "contracts_probe.extract_doc"
+
+    def test_the_manifest_settles_a_closure_declaring_several_main_pipes(self, tmp_path: Path) -> None:
+        method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="process_doc")
+        (method_dir / "other.mthds").write_text(OTHER_DOMAIN_MTHDS, encoding="utf-8")
+
+        assert generate_method_contracts(library_dirs=[method_dir]).default_pipe_ref == "contracts_probe.process_doc"
+
+    def test_the_manifest_of_a_folder_above_the_one_given_is_read(self, tmp_path: Path) -> None:
+        """A folder is rooted at the nearest `METHODS.toml` at or above it, as `pipelex run` roots it."""
+        method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="extract_doc")
+        steps_dir = method_dir / "steps"
+        steps_dir.mkdir()
+        (method_dir / "probe.mthds").rename(steps_dir / "probe.mthds")
+
+        assert generate_method_contracts(library_dirs=[method_dir / "steps"]).default_pipe_ref == "contracts_probe.extract_doc"
+
+    def test_a_lone_bundle_file_reads_no_manifest(self, tmp_path: Path) -> None:
+        """A run of a lone file starts at its own `main_pipe`, so the manifest beside it does not decide."""
+        method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="extract_doc")
+
+        assert generate_method_contracts(library_dirs=[method_dir / "probe.mthds"]).default_pipe_ref == "contracts_probe.process_doc"
+
+    def test_a_manifest_main_pipe_naming_no_pipe_of_the_closure_is_refused(self, tmp_path: Path) -> None:
+        method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="ghost_pipe")
+        previous_library_id = get_current_library_id_or_none()
+
+        with pytest.raises(MethodEntryError) as exc_info:
+            generate_method_contracts(library_dirs=[method_dir])
+
+        assert exc_info.value.to_problem(view=ProblemView.CALLER).code == CoreCode.METHOD_PIPE_UNRESOLVED
+        assert "ghost_pipe" in exc_info.value.message
+        assert get_current_library_id_or_none() == previous_library_id
 
     def test_restores_the_caller_s_current_library(self, tmp_path: Path, load_empty_library: Callable[[], str]) -> None:
         bundle = tmp_path / "probe.mthds"
@@ -158,6 +244,7 @@ class TestGenerateMethodContracts:
 
     def test_an_empty_closure_is_refused_and_leaves_no_current_library(self, tmp_path: Path) -> None:
         previous_library_id = get_current_library_id_or_none()
+        (tmp_path / ".git").mkdir()
 
         with pytest.raises(BundleClosureEmptyError):
             generate_method_contracts(library_dirs=[tmp_path])

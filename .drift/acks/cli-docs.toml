@@ -1,8 +1,8 @@
 contract = "cli-docs"
-digest = "sha256:dee6882600ff69c8bed95b03f2fc8d25082c57cbf07e465d667203558b7ba924"
+digest = "sha256:7359644d4385b2eb077215131f0ef88b1948272801cc9390c55688356c7a6dca"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-11T17:45:29Z"
-rationale = "real-catch: the new pipelex codegen contracts command is documented in the codegen CLI reference (under-the-hood/codegen-projections.md), and the CLI index, which listed no codegen group at all, now links to it; the agent CLI gains no mirror, so its contract doc stays as it is"
+reviewed_at = "2026-12-11T18:11:40Z"
+rationale = "clean-pass: codegen contracts now reads the method folder's METHODS.toml main_pipe for its default pipe and refuses one selecting no pipe with exit 1; the command's flags are unchanged, the CLI index row still holds, and the behaviour is documented in under-the-hood/codegen-projections.md"
 
 [trigger_files]
 "pipelex/cli/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
@@ -72,7 +72,7 @@ rationale = "real-catch: the new pipelex codegen contracts command is documented
 "pipelex/cli/commands/codegen/__init__.py" = "blob:e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 "pipelex/cli/commands/codegen/app.py" = "blob:120a11e0f7e137194a4838a360386fdfac0b4c6b"
 "pipelex/cli/commands/codegen/check_cmd.py" = "blob:329f410bca90eb022fad2abc729e8b5203138c02"
-"pipelex/cli/commands/codegen/contracts_cmd.py" = "blob:02047a030c16da5588ee53a9598f0ad3f6496033"
+"pipelex/cli/commands/codegen/contracts_cmd.py" = "blob:0cb895c9cb267c8ce0c3ef3c4748a66341d74ab7"
 "pipelex/cli/commands/codegen/inputs_cmd.py" = "blob:7e1db7c76857e77c1af2c68d0c8a14d52746fc73"
 "pipelex/cli/commands/codegen/types_cmd.py" = "blob:23ad05431006dfe74ad7840b916eab74d769cebe"
 "pipelex/cli/commands/crate_loading.py" = "blob:d7bc8e226945cd9ee8fe443adbf252fb0bb14831"

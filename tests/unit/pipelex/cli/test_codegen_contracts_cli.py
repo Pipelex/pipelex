@@ -17,6 +17,7 @@ import typer
 from pipelex.cli.commands.codegen.contracts_cmd import codegen_contracts_cmd
 from pipelex.codegen.contracts import DEFAULT_CONTRACTS_FILE_NAME, MethodContracts
 from pipelex.libraries.library_crate import LibraryCrate
+from pipelex.pipeline.exceptions import MethodEntryError
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture, MockType
@@ -38,6 +39,11 @@ def _contracts() -> MethodContracts:
     )
 
 
+def _given_roots(library_dirs: list[Path] | None) -> tuple[list[Path], str]:
+    """The closure's roots as `resolve_library_dirs` resolves paths given explicitly."""
+    return list(library_dirs or []), "per-call"
+
+
 class TestCodegenContractsCli:
     def _neutralize_boot(self, mocker: MockerFixture) -> MockType:
         boot = mocker.patch(f"{CONTRACTS}.make_pipelex_for_cli")
@@ -45,6 +51,9 @@ class TestCodegenContractsCli:
         mocker.patch(f"{CONTRACTS}.tag")
         telemetry_manager = mocker.patch(f"{CONTRACTS}.get_telemetry_manager").return_value
         telemetry_manager.telemetry_context.return_value = contextlib.nullcontext()
+        # The closure's roots are the paths given, and no manifest is found unless a test says so.
+        mocker.patch(f"{CONTRACTS}.resolve_library_dirs", side_effect=_given_roots)
+        mocker.patch(f"{CONTRACTS}.find_method_manifest", return_value=None)
         return boot
 
     def test_writes_the_rendered_document_offline(self, mocker: MockerFixture, tmp_path: Path) -> None:
@@ -78,6 +87,31 @@ class TestCodegenContractsCli:
         codegen_contracts_cmd(paths=None, output=str(tmp_path / "c.json"), library_dir=None)
 
         assert load.call_args.kwargs["library_dirs"] is None
+
+    def test_the_method_folder_s_manifest_reaches_the_derivation(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        self._neutralize_boot(mocker)
+        mocker.patch(f"{CONTRACTS}.load_normalized_crate_or_exit", return_value=LibraryCrate())
+        manifest = mocker.sentinel.manifest
+        find_manifest = mocker.patch(f"{CONTRACTS}.find_method_manifest", return_value=manifest)
+        build = mocker.patch(f"{CONTRACTS}.build_method_contracts", return_value=_contracts())
+        method_dir = tmp_path / "method"
+
+        codegen_contracts_cmd(paths=[method_dir], output=str(tmp_path / "c.json"), library_dir=None)
+
+        assert find_manifest.call_args.kwargs["library_dirs"] == [method_dir]
+        assert build.call_args.kwargs["manifest"] is manifest
+
+    def test_a_manifest_main_pipe_selecting_no_pipe_is_exit_1_and_nothing_is_written(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        self._neutralize_boot(mocker)
+        mocker.patch(f"{CONTRACTS}.load_normalized_crate_or_exit", return_value=LibraryCrate())
+        mocker.patch(f"{CONTRACTS}.build_method_contracts", side_effect=MethodEntryError("no pipe of the closure defines 'ghost'"))
+        destination = tmp_path / "contracts.json"
+
+        with pytest.raises(typer.Exit) as exc_info:
+            codegen_contracts_cmd(paths=[tmp_path], output=str(destination), library_dir=None)
+
+        assert exc_info.value.exit_code == 1
+        assert not destination.exists()
 
     def test_write_if_changed_leaves_a_current_document_untouched(self, mocker: MockerFixture, tmp_path: Path) -> None:
         self._neutralize_boot(mocker)

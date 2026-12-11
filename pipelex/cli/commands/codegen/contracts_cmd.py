@@ -4,7 +4,8 @@ Thin wiring over `build_method_contracts` (`pipelex/codegen/contracts.py`): load
 crate, derive the trio the hosted `/v1/pipe-io` route answers (`pipe_io_contracts`, `input_form`, `output_form`)
 for every pipe the closure declares, with the default pipe and the runnability facts, and write the rendered JSON
 document. The verdict (resolved / invalid library) rides the resolve exit codes via `load_normalized_crate_or_exit`;
-the success stream names the written file.
+the success stream names the written file. When the closure is one method folder, its `METHODS.toml` `main_pipe` is
+the default pipe, and one that selects no single pipe is the negative verdict, exit 1.
 
 A host embedding Pipelex gets the same document in process through `generate_method_contracts`.
 """
@@ -18,8 +19,10 @@ from posthog import tag
 from pipelex.cli.cli_factory import make_pipelex_for_cli
 from pipelex.cli.commands.crate_loading import load_normalized_crate_or_exit
 from pipelex.cli.error_handlers import ErrorContext
-from pipelex.codegen.contracts import DEFAULT_CONTRACTS_FILE_NAME, build_method_contracts
+from pipelex.codegen.contracts import DEFAULT_CONTRACTS_FILE_NAME, build_method_contracts, find_method_manifest
+from pipelex.interpreter_hub import resolve_library_dirs
 from pipelex.pipelex import Pipelex
+from pipelex.pipeline.exceptions import MethodEntryError
 from pipelex.pipeline.usage_stats_reporting import CodeGenerationReport
 from pipelex.runtime_hub import get_telemetry_manager
 from pipelex.system.runtime import IntegrationMode
@@ -61,7 +64,15 @@ def codegen_contracts_cmd(
             crate = load_normalized_crate_or_exit(library_dirs=combined_dirs or None)
             generation_report.describe(crate=crate)
 
-            content = build_method_contracts(crate=crate).render()
+            # The closure's roots as the load resolved them: the paths given, else the default library directories.
+            closure_roots, _ = resolve_library_dirs(combined_dirs or None)
+            try:
+                contracts = build_method_contracts(crate=crate, manifest=find_method_manifest(library_dirs=closure_roots))
+            except MethodEntryError as exc:
+                # A negative verdict on the method: its manifest cannot be read, or its `main_pipe` selects no single pipe.
+                typer.secho(f"Cannot write the contracts — {exc.message}", fg=typer.colors.RED, err=True)
+                raise typer.Exit(1) from exc
+            content = contracts.render()
             # Write-if-changed, like `codegen types` and `codegen inputs`: no mtime churn and a truthful verdict
             # when the committed document is already current.
             if failable_load_text_from_path(destination) == content:
