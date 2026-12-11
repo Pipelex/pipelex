@@ -111,8 +111,12 @@ def build_method_contracts(*, crate: LibraryCrate) -> MethodContracts:
     Raises:
         PipeIOContractError: A pipe's input or output JSON Schema cannot be rendered.
     """
-    described_pipes = sorted(get_own_pipes(), key=lambda pipe: pipe.pipe_ref)
-    artifacts = build_pipe_io_artifacts(described_pipes)
+    # Derived over the pipes in load order, as `/v1/pipe-io` derives them: the form builders share one
+    # description budget across the pipes, so past it the order decides which members read `unknown`.
+    # Only the maps are sorted by `pipe_ref`, once derived.
+    own_pipes = get_own_pipes()
+    artifacts = build_pipe_io_artifacts(own_pipes)
+    described_pipes = sorted(own_pipes, key=lambda pipe: pipe.pipe_ref)
     pending_signatures = build_pending_signatures(get_pipe_library().get_pipes_dict())
     return MethodContracts(
         engine_version=get_package_version(),
@@ -121,9 +125,9 @@ def build_method_contracts(*, crate: LibraryCrate) -> MethodContracts:
         pending_signatures=pending_signatures,
         is_runnable=not pending_signatures,
         is_runnable_by_pipe={pipe.pipe_ref: not collect_signature_refs(pipe=pipe) for pipe in described_pipes},
-        pipe_io_contracts=artifacts.pipe_io_contracts,
-        input_form=artifacts.input_form,
-        output_form=artifacts.output_form,
+        pipe_io_contracts={pipe_ref: artifacts.pipe_io_contracts[pipe_ref] for pipe_ref in sorted(artifacts.pipe_io_contracts)},
+        input_form={pipe_ref: artifacts.input_form[pipe_ref] for pipe_ref in sorted(artifacts.input_form)},
+        output_form={pipe_ref: artifacts.output_form[pipe_ref] for pipe_ref in sorted(artifacts.output_form)},
     )
 
 

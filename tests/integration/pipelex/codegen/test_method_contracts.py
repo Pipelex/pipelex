@@ -15,6 +15,7 @@ import pytest
 
 from pipelex.cli.exceptions import BundleClosureEmptyError
 from pipelex.codegen.contracts import generate_method_contracts
+from pipelex.config import get_config
 from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager, get_own_pipes
 from pipelex.pipeline.build_pipe_io_artifacts import build_pipe_io_artifacts
 from pipelex.pipeline.execution_seams import load_libraries_and_activate
@@ -23,6 +24,8 @@ from pipelex.tools.misc.package_utils import get_package_version
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from pytest_mock import MockerFixture
 
 # A main pipe that reaches a signature through its second step, beside a concrete step that runs on its own.
 MIXED_MTHDS = """\
@@ -57,6 +60,25 @@ steps = [
 
 EXPECTED_PIPE_REFS = ["contracts_probe.extract_doc", "contracts_probe.process_doc", "contracts_probe.summarize_extracted"]
 
+# Two pipes declared against their pipe-ref order, so the load order and the sorted order differ.
+REVERSED_MTHDS = """\
+domain = "order_probe"
+
+[pipe.zeta]
+type        = "PipeLLM"
+description = "Rewrite text."
+inputs      = { text = "Text" }
+output      = "Text"
+prompt      = "Rewrite $text."
+
+[pipe.alpha]
+type        = "PipeLLM"
+description = "Shorten text."
+inputs      = { text = "Text" }
+output      = "Text"
+prompt      = "Shorten $text."
+"""
+
 
 class TestGenerateMethodContracts:
     def test_describes_every_pipe_with_the_pipe_io_builder_s_artifacts(self, tmp_path: Path) -> None:
@@ -88,6 +110,24 @@ class TestGenerateMethodContracts:
             clear_current_library()
             get_library_manager().teardown(library_id=library_id)
         assert contracts.pipe_io_contracts == expected.pipe_io_contracts
+        assert contracts.input_form == expected.input_form
+        assert contracts.output_form == expected.output_form
+
+    def test_past_the_description_budget_the_forms_still_equal_the_route_s(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """The forms are derived in load order, as `/v1/pipe-io` derives them, and only the maps are sorted afterwards."""
+        bundle = tmp_path / "order.mthds"
+        bundle.write_text(REVERSED_MTHDS, encoding="utf-8")
+        mocker.patch.object(get_config().interpreter.method_limits, "max_shape_description_nodes", 1)
+
+        contracts = generate_method_contracts(library_dirs=[bundle])
+
+        assert list(contracts.input_form) == ["order_probe.alpha", "order_probe.zeta"]
+        library_id = load_libraries_and_activate([bundle])
+        try:
+            expected = build_pipe_io_artifacts(get_own_pipes())
+        finally:
+            clear_current_library()
+            get_library_manager().teardown(library_id=library_id)
         assert contracts.input_form == expected.input_form
         assert contracts.output_form == expected.output_form
 
