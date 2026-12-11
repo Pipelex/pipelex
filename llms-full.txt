@@ -11516,6 +11516,7 @@ The Pipelex CLI is organized into several command groups:
 | [**run**](run.md) | Execute pipelines, on this machine or on the hosted Pipelex API |
 | [**run method by address**](run-by-address.md) | Fetch and run a method straight from a public GitHub repository |
 | [**build**](build/index.md) | Generate concept structures and example inputs and outputs for a pipe |
+| [**codegen**](../../under-the-hood/codegen-projections.md#the-cli-surface) | Generate typed models, inputs templates and a method's contracts document from its bundles, and check generated code for drift offline |
 | [**usage-stats**](usage-stats.md) | See and change the anonymous usage statistics of every Pipelex tool on the machine |
 
 ## Global flags
@@ -19427,10 +19428,72 @@ Two command families drive the engine:
 - **`pipelex codegen <kind> …`** — the two-axis projection family (`kind` × `--target`):
     - `pipelex codegen types --target ts-zod|python-pydantic|python-structures [-o DIR] [PATH]… [-L DIR]…` — projects the crate's concept set for a target and writes each emitted file under the output directory.
     - `pipelex codegen inputs [--pipe <ref>] [-f json|toml] [--explicit] [-o FILE] [PATH]… [-L DIR]…` — projects a runnable inputs template for one pipe (Smart Inputs light shape by default, `--explicit` for the envelope), selected by qualified `--pipe` and defaulting to the closure's declared `main_pipe`.
+    - `pipelex codegen contracts [-o FILE] [PATH]… [-L DIR]…` — writes the method's [contracts document](#the-contracts-document): the pipe I/O contracts, input form and output form of every pipe the closure declares, keyed by pipe ref, with the default pipe and the runnability facts, to `contracts.json` unless `-o` names another file.
 
-Both codegen commands load and normalize the crate through the same shared helper the resolver uses (`pipelex/cli/commands/crate_loading.py`), so they share the resolve/validate exit-code contract.
+Every codegen command that reads a bundle loads and normalizes the crate through the same shared helper the resolver uses (`pipelex/cli/commands/crate_loading.py`), so all share the resolve/validate exit-code contract. Each `PATH` is a `.mthds` file or a directory of them, and with no `PATH` and no `-L` the default library directories apply, as for `pipelex resolve`.
 
-The **agent CLI mirrors** the family for machine consumers: `pipelex-agent codegen types --target <flavor>` runs the same engine and emission layer but presents through the agent CLI's two-stream envelopes (`--format markdown|json` on stdout for success, `--error-format` on stderr for errors — markdown default), and `pipelex-agent codegen check` is the same offline drift check with the verdict as a structured envelope: up-to-date is a success envelope, drift is the problem `pipelex.codegen.drifted`, its `params.artifacts` naming the drifted files and a `drifts[]` member beside it enumerating them by category (exit `1`), and a missing or unreadable lock is a no-verdict problem, `pipelex.codegen.lock_not_found` or `pipelex.codegen.lock_invalid` (exit `2`). There is no `pipelex-agent codegen inputs` — the existing `pipelex-agent inputs` group already surfaces that projection. The legacy `build` family rides the same engine: `pipelex build inputs` renders through the same `input_renderer` engine as `codegen inputs` (they cannot diverge), and `pipelex build structures` is a thin alias of `codegen types --target python-structures` (the old always-qualified per-file generator is gone — the alias emits the single stamped `structures.py` + `codegen.lock`, bare-when-unique names).
+The **agent CLI mirrors** the family for machine consumers: `pipelex-agent codegen types --target <flavor>` runs the same engine and emission layer but presents through the agent CLI's two-stream envelopes (`--format markdown|json` on stdout for success, `--error-format` on stderr for errors — markdown default), and `pipelex-agent codegen check` is the same offline drift check with the verdict as a structured envelope: up-to-date is a success envelope, drift is the problem `pipelex.codegen.drifted`, its `params.artifacts` naming the drifted files and a `drifts[]` member beside it enumerating them by category (exit `1`), and a missing or unreadable lock is a no-verdict problem, `pipelex.codegen.lock_not_found` or `pipelex.codegen.lock_invalid` (exit `2`). There is no `pipelex-agent codegen inputs` — the existing `pipelex-agent inputs` group already surfaces that projection — and no `pipelex-agent codegen contracts`: the document is JSON, the contract itself, meant for a build step or a host embedding Pipelex rather than for an agent to read. The legacy `build` family rides the same engine: `pipelex build inputs` renders through the same `input_renderer` engine as `codegen inputs` (they cannot diverge), and `pipelex build structures` is a thin alias of `codegen types --target python-structures` (the old always-qualified per-file generator is gone — the alias emits the single stamped `structures.py` + `codegen.lock`, bare-when-unique names).
+
+## The contracts document
+
+`pipelex codegen contracts` writes what the hosted [`POST /v1/pipe-io`](../api-server/pipe-io.md) route answers for the whole method, derived locally, with no API key and no model call. A project that generates code from a method, such as a typed client or a workflow wrapping it, runs it at build time and commits the result, instead of calling the hosted plane for its contracts. The three artifact maps are the standard's own, derived by `build_pipe_io_artifacts`, the builder the route, `/v1/validate` and every run call, so for a closure the route also accepts they equal the route's maps under `all_pipes: true`.
+
+It loads the closure as the other codegen commands and `pipelex resolve` do, so a package the bundles call by address is read from the methods vendored beside them or installed on this machine, and one found in neither is fetched from its repository and installed while fetch-on-miss is on, which is the default. A method that calls no package by address, or ships the ones it calls, needs no network; a build that must never reach it turns fetch-on-miss off (`PIPELEX_METHODS_FETCH_ON_MISS=0`, or `[interpreter.methods] fetch_on_miss = false`), and a missing package then fails the command instead. Such a build also turns off the [usage statistics](../setup/usage-statistics.md) every Pipelex command sends unless told otherwise (`DO_NOT_TRACK=1`). The hosted route reads only the packages shipped with the request, so a closure that resolves here only through an installed or fetched package is one the route refuses.
+
+The document is one JSON object, its members in this order:
+
+- `engine_version` and `crate_fingerprint`: the `pipelex` version that derived it and the semantic hash of the normalized crate it was derived from, so a lone file still says where it came from.
+- `default_pipe_ref` (string or `null`): the method's own entry pipe, qualified, read back off the pipe it selects, by the `/v1/pipe-io` selection chain, save for a closure of one `.mthds` file. When the closure is one method folder (a single `PATH`, a single `-L` directory, or, with neither, a single default library directory), the method is rooted, as `pipelex run` roots a folder, at the nearest directory at or above it holding a `METHODS.toml`, the walk stopping at a `.git` entry; when that manifest declares a `main_pipe`, it is the default, and the chain stops there: a manifest `main_pipe` that names no pipe of the closure, or matches pipes in several domains, leaves the default `null`, as on the route under `all_pipes: true`, and never falls through to the bundles' declarations. A manifest that cannot be read is refused (`method.package_invalid`, exit `1`). When the closure is one `.mthds` file, the default is that file's own `main_pipe`, as a run of the file starts there, and `null` when it declares none: the manifest and the sibling bundles loaded with a file inside a package never decide. Otherwise, for several roots or a method folder whose manifest declares no `main_pipe`, the default is the closure's single declared `main_pipe`, as `pipelex codegen inputs` defaults, and `null` when the closure declares none or declares several across its domains.
+- `pending_signatures` and `is_runnable`: what they mean on `/v1/validate` and `/v1/pipe-io` — the qualified refs of the pipes still declared as signatures, sorted, and `not pending_signatures`. No dry run backs them.
+- `is_runnable_by_pipe`: whether each pipe can run, `false` for a signature and for a pipe that reaches one through the pipes it calls. A dependency package's signature counts here, though `pending_signatures` leaves it out.
+- `pipe_io_contracts`, `input_form` and `output_form`: the standard's three artifacts, keyed by qualified pipe ref.
+
+```json
+{
+  "engine_version": "0.134.2",
+  "crate_fingerprint": "9b6fd57c…d3d9e7",
+  "default_pipe_ref": "summaries.process_doc",
+  "pending_signatures": ["summaries.summarize_extracted"],
+  "is_runnable": false,
+  "is_runnable_by_pipe": {
+    "summaries.extract_doc": true,
+    "summaries.process_doc": false,
+    "summaries.summarize_extracted": false
+  },
+  "pipe_io_contracts": { "summaries.extract_doc": { "inputs": { … }, "output": { … } }, … },
+  "input_form": { "summaries.extract_doc": { … }, … },
+  "output_form": { "summaries.extract_doc": { … }, … }
+}
+```
+
+The pipe maps share one key set, every pipe the closure itself declares, its dependency packages' pipes left out, and they are ordered by pipe ref, whatever order the bundles declare their pipes in or the file system lists them. Inside an artifact, members keep the standard model's field order, and an input form keeps the inputs in the order their author wrote them, so nothing is sorted that carries meaning. The artifacts themselves are derived over the pipes in the order the library loaded them, as the route derives them, and only then sorted: the form builders share one description budget across the pipes (`[interpreter.method_limits] max_shape_description_nodes`), so for a method large enough to exhaust it, which members read `unknown` follows that order, as it does on the route. The text follows the projection corpus's byte discipline: two-space indent, non-ASCII characters written as they are, one trailing newline, and null members kept, such as a contract's `item_count: null`. The same bundle under the same engine version therefore renders the same bytes, and the command writes the file only when its content changed, as `codegen types` and `codegen inputs` do.
+
+The document is JSON, which carries no comment, so it is neither stamped nor recorded in `codegen.lock`, and `pipelex codegen check` does not cover it. A project that commits it detects drift by regenerating it and comparing, or by recording its hash itself.
+
+### Generating the document in process
+
+A host that embeds Pipelex gets the same document without a subprocess through `pipelex.codegen.contracts`, the supported Python entry point:
+
+- **`generate_method_contracts(*, library_dirs: Sequence[Path]) -> MethodContracts`** loads the closure of `library_dirs` (each a `.mthds` file or a directory of them) into a library of its own, derives the document and tears the library down, leaving the caller's current library current again. When `library_dirs` is a single directory, it reads the method's manifest with `find_method_manifest`, so its default pipe is the command's. Pipelex must already be booted, and inference is never needed, so a host boots it with `Pipelex.make(needs_inference=False)`, which resolves no model credentials, where a bare `Pipelex.make()` refuses to start without them. It raises `MethodEntryError` when the method's manifest cannot be read, `HostLibraryLoadRefusalError` when the closure is invalid and `HostLibraryTreeError` when a directory of it cannot be read as a method tree (the shared loader reports the directories it loads under these classes, whoever they belong to), `BundleClosureEmptyError` when it holds no bundle, and `PipeIOContractError` when a pipe's JSON Schema cannot be rendered.
+- **`MethodContracts`** is the document as a frozen pydantic model, its fields the members above, and **`MethodContracts.render()`** returns the exact text the command writes.
+- **`build_method_contracts(*, crate: LibraryCrate, library_dirs: Sequence[Path], manifest: MethodsManifest | None) -> MethodContracts`** is the derivation alone, for a caller that already holds the closure's library loaded and current with its normalized crate, as the command does. `library_dirs` are the roots the library was loaded from and `manifest` is the method's `METHODS.toml`, or `None`; they decide the default pipe as above.
+- **`find_method_manifest(*, library_dirs: Sequence[Path]) -> MethodsManifest | None`** reads the manifest the command reads: `None` unless `library_dirs` is a single directory, else the nearest `METHODS.toml` at or above it, refused as `MethodEntryError` (`method.package_invalid`) when it cannot be read.
+
+```python
+from pathlib import Path
+
+from pipelex.codegen.contracts import generate_method_contracts
+from pipelex.pipelex import Pipelex
+
+Pipelex.make(needs_inference=False)
+try:
+    contracts = generate_method_contracts(library_dirs=[Path("method/")])
+finally:
+    Pipelex.teardown_if_needed()
+destination = Path("generated/contracts.json")
+destination.parent.mkdir(parents=True, exist_ok=True)
+destination.write_text(contracts.render(), encoding="utf-8", newline="\n")
+```
 
 ## The trust chain: stamps, lock, and the offline check
 
@@ -26891,7 +26954,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.134.2` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.135.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -32110,6 +32173,8 @@ A bare `pipe_ref` that matches one pipe (`echo` where `smoke.echo` is meant) is 
 - `files` (object, only with `include_files: true`): the text of each `.mthds` bundle of the method's own tree, keyed by its tree path. For a tree sent in `files`, it is the request's bundles, whatever entry form carried them; for a `method_ref`, the fetched package's bundles, each keyed by its path from the package root. The tree's other files and the bundles of its dependencies are never included. Without `include_files` the field is absent, not empty.
 
 **The artifacts are pinned to `/v1/validate`.** For a closure both routes accept, each artifact map equals the same-named field of `/v1/validate`'s valid arm (requested with `views: ["input_form", "output_form"]`) restricted to the same keys: both routes derive them with the one builder and dump them the same way, keeping null members such as a contract's `item_count: null`. Both routes read the same tree, but they do not accept exactly the same methods: this route loads a package the method calls by its address only from what was shipped with it (see [Resolve & Codegen](codegen.md#selecting-the-method)), where `/v1/validate` also looks among the methods installed on the runner and fetches one on a miss; `/v1/validate` refuses a method whose dry run fails, which this route accepts, and checks the tree's Python by syntax and a `method_ref` package's `requirements.txt`, which this route does not; this route refuses a root `METHODS.toml` it cannot read when the request names no pipe, since its selection chain then reads the manifest, where `/v1/validate` still answers a verdict.
+
+**The same maps, derived locally.** [`pipelex codegen contracts`](../under-the-hood/codegen-projections.md#the-contracts-document) writes, for a bundle on disk, what this route answers under `all_pipes: true`, the method's root `METHODS.toml` included when it is handed one method folder: the three artifact maps over every pipe the closure declares, with `default_pipe_ref`, `pending_signatures` and `is_runnable`, plus whether each pipe can run. It derives them with the same builder, with no API key and no model call, so a project can generate its contracts at build time and commit them. Unlike this route, it may read a package the bundles call by address from the methods installed on the machine, or fetch it (see [the contracts document](../under-the-hood/codegen-projections.md#the-contracts-document)).
 
 `default_pipe_ref` is **not** `/v1/validate`'s field of the same name. That one is the run default: where several domains declare a `main_pipe`, it names the first declaring blueprint's, because a run would take it, while this route refuses to choose and states `null`.
 
