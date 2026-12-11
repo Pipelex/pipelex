@@ -9,7 +9,7 @@ state as it found it.
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
@@ -19,6 +19,7 @@ from pipelex.codegen.contracts import generate_method_contracts
 from pipelex.config import get_config
 from pipelex.errors.problem import ProblemView
 from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager, get_own_pipes
+from pipelex.libraries.crate_normalization import normalize_crate
 from pipelex.pipeline.build_pipe_io_artifacts import build_pipe_io_artifacts
 from pipelex.pipeline.exceptions import MethodEntryError
 from pipelex.pipeline.execution_seams import load_libraries_and_activate
@@ -231,6 +232,21 @@ class TestGenerateMethodContracts:
             pytest.skip("this file system tells letter case apart, so the other spelling names no file")
 
         assert generate_method_contracts(library_dirs=[other_case]).default_pipe_ref == "contracts_probe.process_doc"
+
+    def test_a_sibling_removed_after_the_load_leaves_the_lone_file_s_main_pipe(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """A sibling bundle deleted between the load and the derivation, by another process, is no match rather than a crash."""
+        method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="extract_doc")
+        sibling = method_dir / "other.mthds"
+        sibling.write_text(OTHER_DOMAIN_MTHDS, encoding="utf-8")
+        real_normalize_crate = normalize_crate
+
+        def removing_the_sibling_first(*args: Any, **kwargs: Any) -> Any:
+            sibling.unlink()
+            return real_normalize_crate(*args, **kwargs)
+
+        mocker.patch("pipelex.codegen.contracts.normalize_crate", side_effect=removing_the_sibling_first)
+
+        assert generate_method_contracts(library_dirs=[method_dir / "probe.mthds"]).default_pipe_ref == "contracts_probe.process_doc"
 
     def test_a_lone_bundle_file_reads_no_manifest(self, tmp_path: Path) -> None:
         """A run of a lone file starts at its own `main_pipe`, so the manifest beside it does not decide."""

@@ -272,10 +272,19 @@ def _main_pipe_refs_of_file(*, bundle_file: Path) -> list[str]:
 
     A file of a method tree loads with its sibling bundles, so the closure's declarations are not the file's own.
     The files are compared by identity: the load names a bundle as the disk spells it, where the path given may
-    spell it in another letter case on a file system that ignores case.
+    spell it in another letter case on a file system that ignores case. A bundle whose file is gone by now, removed
+    by another process since the load, is not the one given.
     """
     return [
         f"{blueprint.domain}.{blueprint.main_pipe}"
         for blueprint in get_library_manager().get_accumulated_blueprints(get_current_library())
-        if blueprint.main_pipe and blueprint.host_bundle_file is not None and blueprint.host_bundle_file.samefile(bundle_file)
+        if blueprint.main_pipe and blueprint.host_bundle_file is not None and _is_same_file(path=blueprint.host_bundle_file, other=bundle_file)
     ]
+
+
+def _is_same_file(*, path: Path, other: Path) -> bool:
+    """Whether two paths name one file, `False` when either cannot be read from the disk."""
+    try:
+        return path.samefile(other)
+    except OSError:
+        return False
