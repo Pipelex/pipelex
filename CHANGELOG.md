@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.135.0] - 2026-12-11
+
+### Added
+
+- **`pipelex codegen contracts`**: writes a method's contracts document, `contracts.json` unless `-o` names another file, from `.mthds` files or directories given as paths or `-L`: the pipe I/O contracts, input form and output form of every pipe the closure declares, keyed by pipe ref, exactly as the hosted `/v1/pipe-io` route derives them under `all_pipes`, beside the default pipe (the `main_pipe` of the method's `METHODS.toml` when the command is handed one method folder, a lone file's own `main_pipe` when it is handed one file, else the closure's single declared `main_pipe`, and `null` when the one that decides selects no single pipe), `pending_signatures`, `is_runnable`, whether each pipe can run (`is_runnable_by_pipe`), the engine version and the crate fingerprint. It needs no API key and calls no model, loads the closure as the other codegen commands do (a package the bundles call by address that is neither vendored nor installed is fetched unless fetch-on-miss is off), renders byte-identical JSON for a given bundle and engine version, and rewrites the file only when its content changed. A host embedding Pipelex gets the same document in process with `pipelex.codegen.contracts.generate_method_contracts(library_dirs=…)`, whose `MethodContracts.render()` returns the text the command writes.
+
 ## [v0.134.2] - 2026-12-11
 
 ### Changed
