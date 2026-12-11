@@ -1,3 +1,4 @@
+import json
 from typing import Any, cast
 
 from kajson.exceptions import KajsonException
@@ -26,6 +27,20 @@ from pipelex.runtime_hub import get_class_registry
 from pipelex.tools.typing.pydantic_utils import describe_exception_without_input
 
 
+def _validate_wire_mapping(*, content_class: type[StuffContent], raw_mapping: dict[str, Any]) -> StuffContent:
+    """Validate one content's transport mapping into its class.
+
+    The dump is JSON, so a class declaring a field ``strict``, as a user-written one may, refuses in
+    Python mode the form JSON gives the value, a ``date``'s ISO 8601 string for one. Such a mapping
+    is validated again as the JSON it is, where a strict field accepts that form. Python mode comes
+    first because it carries what a JSON parser refuses, such as a lone surrogate in a text.
+    """
+    try:
+        return content_class.model_validate(raw_mapping)
+    except ValidationError:
+        return content_class.model_validate_json(json.dumps(raw_mapping))
+
+
 def _validate_as_known_class(*, item_class: type[StuffContent], raw_item: StuffContent | dict[str, Any]) -> StuffContent:
     """Validate raw_item into item_class, tolerating cross-exec instances.
 
@@ -45,7 +60,7 @@ def _validate_as_known_class(*, item_class: type[StuffContent], raw_item: StuffC
         else:
             return item_class.model_validate(raw_item.smart_dump())
     else:
-        return item_class.model_validate(raw_item)
+        return _validate_wire_mapping(content_class=item_class, raw_mapping=raw_item)
 
 
 def _hydrate_list_item(raw_item: dict[str, Any] | str | StuffContent) -> StuffContent:
@@ -77,8 +92,9 @@ def _hydrate_list_item(raw_item: dict[str, Any] | str | StuffContent) -> StuffCo
         if issubclass(item_class, CompositeContent):
             # A composite's components are extra="allow" fields with no annotations to drive
             # validation, so each is rebuilt from its own markers first, at any depth.
-            clean_item = {component_name: _hydrate_composite_component(raw_value) for component_name, raw_value in clean_item.items()}
-        return cast("StuffContent", item_class.model_validate(clean_item))
+            hydrated_components = {component_name: _hydrate_composite_component(raw_value) for component_name, raw_value in clean_item.items()}
+            return item_class.model_validate(hydrated_components)
+        return _validate_wire_mapping(content_class=item_class, raw_mapping=clean_item)
 
     # No __class__ metadata — fall back to TextContent for marker-less simple text dicts.
     if "text" in raw_item:
@@ -96,7 +112,9 @@ def _hydrate_composite_component(raw_value: Any) -> Any:
     value is a single StuffContent stamped with pipelex-private ``__pipelex_class__``
     / ``__pipelex_module__`` markers. Anything else (plain scalars, marker-less
     legacy payloads, instances already rebuilt by kajson) passes through unchanged —
-    CompositeContent is untyped by design, so there is no concept to fall back on.
+    CompositeContent is untyped by design, so there is no concept to fall back on. A plain
+    component travels as its JSON form, so a ``date`` the producer set comes back as its
+    ISO 8601 string.
     """
     if isinstance(raw_value, list):
         raw_items = cast("list[dict[str, Any] | str | StuffContent]", raw_value)
@@ -149,6 +167,8 @@ def hydrate_content(raw_content: list[Any] | dict[str, Any] | str, *, concept: C
             # validating the composite, so typed access survives transport.
             components = {component_name: _hydrate_composite_component(raw_value) for component_name, raw_value in raw_content.items()}
             return structure_class.model_validate(components)
+        content_class = get_class_registry().get_required_subclass(name=concept.structure_class_name, base_class=StuffContent)
+        return _validate_wire_mapping(content_class=content_class, raw_mapping=raw_content)
 
     return StuffContentFactory.make_stuff_content_from_concept_required(
         concept=concept,

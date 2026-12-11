@@ -1,10 +1,9 @@
 """The transport dump is JSON-safe, and a structure holding temporal fields hydrates back equal.
 
 `WorkingMemory.dump_for_transport` is what crosses every process boundary: a run's `PipelexPipeRunOutput.output_dict`,
-a job's `working_memory_raw`, a leaf's transported memory. A host runtime hands it to a plain JSON encoder (the
-Mistral Workflows SDK's payload converter, for one), so a raw `datetime.date` left in it fails the encoding, and a
-workflow task failed that way is retried forever. The dump writes temporal values as ISO 8601 strings, and the
-hydrator reads them back through the content class the concept names.
+a job's `working_memory_raw`, a leaf's transported memory. `serialize_pipe_output` promises a JSON-safe dict, which a
+plain JSON encoder carries with no fallback, so the dump writes temporal values as ISO 8601 strings, and the hydrator
+reads them back through the content class the concept names.
 """
 
 import datetime
@@ -13,6 +12,7 @@ from collections.abc import Callable, Generator
 from typing import Any, cast
 
 import pytest
+from pydantic import Field
 
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
@@ -22,8 +22,10 @@ from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff import Stuff
 from pipelex.core.stuffs.stuff_content import StuffContent
+from pipelex.core.stuffs.text_content import TextContent
 from pipelex.interpreter_hub import get_concept_library
 from pipelex.runtime_bridge.primitives.hydration import hydrate_working_memory
 from pipelex.runtime_hub import get_class_registry
@@ -31,6 +33,8 @@ from pipelex.runtime_hub import get_class_registry
 _DOMAIN = "transport_json_safe"
 _CONCEPT_CODE = "Appointment"
 _CONCEPT_REF = f"{_DOMAIN}.{_CONCEPT_CODE}"
+_STRICT_CONCEPT_CODE = "StrictAppointment"
+_STRICT_CONCEPT_REF = f"{_DOMAIN}.{_STRICT_CONCEPT_CODE}"
 
 _OFFSET = datetime.timezone(datetime.timedelta(hours=2))
 _FIELD_VALUES: dict[str, Any] = {
@@ -58,6 +62,15 @@ def _appointment_blueprint() -> ConceptBlueprint:
     )
 
 
+class StrictAppointmentContent(StructuredContent):
+    """A user-written class whose temporal fields are strict: in Python mode, such a field refuses its ISO string."""
+
+    title: str
+    day: datetime.date = Field(strict=True)
+    starts_at: datetime.datetime = Field(strict=True)
+    reminder_time: datetime.time = Field(strict=True)
+
+
 class TestTransportDumpJsonSafe:
     @pytest.fixture(scope="class", autouse=True)
     def _open_library(self, load_empty_library: Callable[[], str]) -> None:
@@ -72,6 +85,21 @@ class TestTransportDumpJsonSafe:
         get_concept_library().add_new_concept(concept)
         yield concept
         get_concept_library().remove_concepts_by_concept_refs([_CONCEPT_REF])
+
+    @pytest.fixture
+    def strict_appointment_concept(self) -> Generator[Concept, None, None]:
+        """A concept whose content class is the user-written strict one."""
+        get_class_registry().register_class(StrictAppointmentContent)
+        concept = Concept(
+            code=_STRICT_CONCEPT_CODE,
+            domain_code=_DOMAIN,
+            description="An appointment whose temporal fields are strict",
+            structure_class_name=StrictAppointmentContent.__name__,
+        )
+        get_concept_library().add_new_concept(concept)
+        yield concept
+        get_concept_library().remove_concepts_by_concept_refs([_STRICT_CONCEPT_REF])
+        get_class_registry().unregister_class(StrictAppointmentContent)
 
     def _make_appointment(self, concept: Concept) -> StuffContent:
         content_class = get_class_registry().get_required_subclass(name=concept.structure_class_name, base_class=StuffContent)
@@ -134,3 +162,41 @@ class TestTransportDumpJsonSafe:
         hydrated_content = hydrate_working_memory(wire).root["bundle"].content
         assert isinstance(hydrated_content, CompositeContent)
         assert hydrated_content.components["appointment"] == appointment
+
+    def test_strict_temporal_fields_hydrate_back_equal(self, strict_appointment_concept: Concept) -> None:
+        appointment = StrictAppointmentContent.model_validate(_FIELD_VALUES)
+        working_memory = WorkingMemory()
+        working_memory.root["single"] = Stuff(stuff_code="s1", stuff_name="single", concept=strict_appointment_concept, content=appointment)
+        working_memory.root["several"] = Stuff(
+            stuff_code="s2", stuff_name="several", concept=strict_appointment_concept, content=ListContent(items=[appointment])
+        )
+        working_memory.root["bundle"] = Stuff(
+            stuff_code="s3",
+            stuff_name="bundle",
+            concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.COMPOSITE),
+            content=CompositeContent.model_validate({"appointment": appointment}),
+        )
+
+        hydrated = hydrate_working_memory(json.loads(json.dumps(working_memory.dump_for_transport())))
+
+        assert hydrated.root["single"].content == appointment
+        hydrated_list = hydrated.root["several"].content
+        assert isinstance(hydrated_list, ListContent)
+        assert cast("ListContent[StuffContent]", hydrated_list).items == [appointment]
+        hydrated_composite = hydrated.root["bundle"].content
+        assert isinstance(hydrated_composite, CompositeContent)
+        assert hydrated_composite.components["appointment"] == appointment
+
+    def test_a_text_no_json_parser_accepts_still_hydrates(self) -> None:
+        """A lone surrogate, which text extracted from a document can hold, crosses the dump and the hydrator unchanged."""
+        working_memory = WorkingMemory()
+        working_memory.root["text"] = Stuff(
+            stuff_code="t1",
+            stuff_name="text",
+            concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.TEXT),
+            content=TextContent(text="broken \ud800 text"),
+        )
+
+        hydrated = hydrate_working_memory(json.loads(json.dumps(working_memory.dump_for_transport())))
+
+        assert hydrated.root["text"].content == TextContent(text="broken \ud800 text")
