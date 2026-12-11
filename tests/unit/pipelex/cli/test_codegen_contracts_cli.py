@@ -100,11 +100,12 @@ class TestCodegenContractsCli:
 
         assert find_manifest.call_args.kwargs["library_dirs"] == [method_dir]
         assert build.call_args.kwargs["manifest"] is manifest
+        assert build.call_args.kwargs["library_dirs"] == [method_dir]
 
-    def test_a_manifest_main_pipe_selecting_no_pipe_is_exit_1_and_nothing_is_written(self, mocker: MockerFixture, tmp_path: Path) -> None:
+    def test_an_unreadable_manifest_is_exit_1_before_the_load_and_nothing_is_written(self, mocker: MockerFixture, tmp_path: Path) -> None:
         self._neutralize_boot(mocker)
-        mocker.patch(f"{CONTRACTS}.load_normalized_crate_or_exit", return_value=LibraryCrate())
-        mocker.patch(f"{CONTRACTS}.build_method_contracts", side_effect=MethodEntryError("no pipe of the closure defines 'ghost'"))
+        load = mocker.patch(f"{CONTRACTS}.load_normalized_crate_or_exit", return_value=LibraryCrate())
+        mocker.patch(f"{CONTRACTS}.find_method_manifest", side_effect=MethodEntryError("the METHODS.toml cannot be read"))
         destination = tmp_path / "contracts.json"
 
         with pytest.raises(typer.Exit) as exc_info:
@@ -112,6 +113,8 @@ class TestCodegenContractsCli:
 
         assert exc_info.value.exit_code == 1
         assert not destination.exists()
+        # The load reads the same manifest, and would report it as a fault of this host's library.
+        load.assert_not_called()
 
     def test_write_if_changed_leaves_a_current_document_untouched(self, mocker: MockerFixture, tmp_path: Path) -> None:
         self._neutralize_boot(mocker)

@@ -61,17 +61,19 @@ def codegen_contracts_cmd(
             tag(name=EventProperty.CLI_COMMAND, value=f"{COMMAND} {SUB_COMMAND}")
 
             combined_dirs: list[Path] = [*(paths or []), *(library_dir or [])]
+            # The closure's roots as the load resolves them: the paths given, else the default library directories.
+            closure_roots, _ = resolve_library_dirs(combined_dirs or None)
+            try:
+                # Read before the load, which reports a manifest it cannot read as a fault of this host's library.
+                manifest = find_method_manifest(library_dirs=closure_roots)
+            except MethodEntryError as exc:
+                # A negative verdict on the method: its manifest cannot be read.
+                typer.secho(f"Cannot write the contracts — {exc.message}", fg=typer.colors.RED, err=True)
+                raise typer.Exit(1) from exc
             crate = load_normalized_crate_or_exit(library_dirs=combined_dirs or None)
             generation_report.describe(crate=crate)
 
-            # The closure's roots as the load resolved them: the paths given, else the default library directories.
-            closure_roots, _ = resolve_library_dirs(combined_dirs or None)
-            try:
-                contracts = build_method_contracts(crate=crate, manifest=find_method_manifest(library_dirs=closure_roots))
-            except MethodEntryError as exc:
-                # A negative verdict on the method: its manifest cannot be read, or its `main_pipe` selects no single pipe.
-                typer.secho(f"Cannot write the contracts — {exc.message}", fg=typer.colors.RED, err=True)
-                raise typer.Exit(1) from exc
+            contracts = build_method_contracts(crate=crate, library_dirs=closure_roots, manifest=manifest)
             content = contracts.render()
             # Write-if-changed, like `codegen types` and `codegen inputs`: no mtime churn and a truthful verdict
             # when the committed document is already current.

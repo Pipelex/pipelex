@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pipelex.cli.exceptions import BundleClosureEmptyError
 from pipelex.interpreter_hub import (
     clear_current_library,
+    get_current_library,
     get_current_library_id_or_none,
     get_library_manager,
     get_own_pipes,
@@ -45,7 +46,6 @@ from pipelex.interpreter_hub import (
 )
 from pipelex.libraries.crate_normalization import normalize_crate
 from pipelex.libraries.pipe.exceptions import EntryPipeAmbiguousError, PipeNotFoundError
-from pipelex.libraries.pipe.pipe_suggestions import MAIN_PIPE_DECLARATION, close_pipe_refs
 from pipelex.methods.package_reason import MethodPackageReason
 from pipelex.pipe_signature.signature_walk import collect_signature_refs
 from pipelex.pipeline.build_pipe_io_artifacts import build_pipe_io_artifacts
@@ -83,8 +83,8 @@ class MethodContracts(BaseModel):
         ...,
         description=(
             "The method's own entry pipe, qualified: the `main_pipe` of the method's `METHODS.toml` when it declares one, "
-            "else the closure's single declared `main_pipe`. `null` without a manifest `main_pipe` when the closure "
-            "declares none, declares several, or declares one that selects no pipe."
+            "else the `main_pipe` of the one `.mthds` file the closure names, else the closure's single declared `main_pipe`. "
+            "`null` when the one that decides is absent, when several are declared, or when it selects no single pipe."
         ),
     )
     pending_signatures: list[str] = Field(
@@ -113,18 +113,17 @@ class MethodContracts(BaseModel):
         return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
 
 
-def build_method_contracts(*, crate: LibraryCrate, manifest: MethodsManifest | None) -> MethodContracts:
+def build_method_contracts(*, crate: LibraryCrate, library_dirs: Sequence[Path], manifest: MethodsManifest | None) -> MethodContracts:
     """Derive the contracts document of the library that is loaded and current, whose normalized crate is `crate`.
 
     Must run inside that library's window, before its teardown: the artifact builders render bundle-defined
     structure classes through the live library. `generate_method_contracts` opens and closes the window itself;
     a caller already holding a loaded library (the `pipelex codegen contracts` command) calls this directly.
-    `manifest` is the method's `METHODS.toml`, as `find_method_manifest` reads it, or `None` when it has none: its
-    `main_pipe`, when it declares one, is the method's default pipe.
+    `library_dirs` are the closure's roots, the files and directories the library was loaded from, and `manifest` is
+    the method's `METHODS.toml`, as `find_method_manifest` reads it from them, or `None` when it has none: together
+    they decide the method's default pipe.
 
     Raises:
-        MethodEntryError: The manifest's `main_pipe` selects no pipe of the closure (`method.pipe_unresolved`), or
-            matches pipes in several of its domains (`method.ref_ambiguous`).
         PipeIOContractError: A pipe's input or output JSON Schema cannot be rendered.
     """
     # Derived over the pipes in load order, as `/v1/pipe-io` derives them: the form builders share one
@@ -137,7 +136,7 @@ def build_method_contracts(*, crate: LibraryCrate, manifest: MethodsManifest | N
     return MethodContracts(
         engine_version=get_package_version(),
         crate_fingerprint=crate.fingerprint,
-        default_pipe_ref=_default_pipe_ref(crate=crate, manifest=manifest),
+        default_pipe_ref=_default_pipe_ref(crate=crate, library_dirs=library_dirs, manifest=manifest),
         pending_signatures=pending_signatures,
         is_runnable=not pending_signatures,
         is_runnable_by_pipe={pipe.pipe_ref: not collect_signature_refs(pipe=pipe) for pipe in described_pipes},
@@ -154,20 +153,23 @@ def generate_method_contracts(*, library_dirs: Sequence[Path]) -> MethodContract
     Pipelex and wants the document without a subprocess. Pipelex must already be booted; inference is never needed,
     so `Pipelex.make(needs_inference=False)` boots it with no model credentials. Each entry of `library_dirs` is a
     `.mthds` file or a directory of them, resolved as `pipelex codegen types` resolves its paths. When `library_dirs`
-    is a single directory, the method's `METHODS.toml` is read as `find_method_manifest` reads it, and its `main_pipe`
-    is the default pipe. The library is opened for this call alone: on return, the caller's current library, if any, is current again and the one
-    opened here is torn down. Render the result with `MethodContracts.render()` to get the bytes the command writes.
+    is a single directory, the method's `METHODS.toml` is read as `find_method_manifest` reads it, before the closure
+    loads, and its `main_pipe` is the default pipe. The library is opened for this call alone: on return, the caller's
+    current library, if any, is current again and the one opened here is torn down. Render the result with
+    `MethodContracts.render()` to get the bytes the command writes.
 
     Raises:
-        LibraryLoadingError: The library is structurally invalid (a negative verdict).
-        PipeLibraryError: A pipe conflicts across bundles (a negative verdict).
-        FileNotFoundError: The closure could not be assembled (no verdict).
-        BundleClosureEmptyError: The closure holds no `.mthds` bundle (no verdict).
-        MethodEntryError: The method's `METHODS.toml` cannot be read (`method.package_invalid`), or its `main_pipe`
-            selects no single pipe of the closure (see `build_method_contracts`).
+        MethodEntryError: The method's `METHODS.toml` cannot be read (`method.package_invalid`, a negative verdict).
+        HostLibraryLoadRefusalError: The closure is invalid, such as a bundle naming an unknown concept (a negative
+            verdict): the shared loader reports a refusal of the directories it loads under this class.
+        HostLibraryTreeError: A directory of the closure cannot be read as a method tree.
+        BundleClosureEmptyError: The closure holds no `.mthds` bundle, as when a path does not exist (no verdict).
         PipeIOContractError: A pipe's input or output JSON Schema cannot be rendered.
     """
     expanded_dirs = [library_dir.expanduser() for library_dir in library_dirs]
+    # Read before the load, which reads the same manifest for its exclude patterns: one that cannot be read is
+    # refused here as the method's own fault, where the load would report it as a fault of the host's library.
+    manifest = find_method_manifest(library_dirs=expanded_dirs)
     previous_library_id = get_current_library_id_or_none()
     # On a failed load the library is torn down and the caller's current library restored before the error leaves.
     library_id = load_libraries_and_activate(expanded_dirs)
@@ -178,7 +180,7 @@ def generate_method_contracts(*, library_dirs: Sequence[Path]) -> MethodContract
             raise BundleClosureEmptyError(msg).with_params(method_ref=", ".join(str(library_dir) for library_dir in expanded_dirs))
         # CrateNormalizationError (an internal invariant) is deliberately not caught — it must surface.
         normalized_crate = normalize_crate(crate, mthds_version=MTHDS_STANDARD_VERSION)
-        return build_method_contracts(crate=normalized_crate, manifest=find_method_manifest(library_dirs=expanded_dirs))
+        return build_method_contracts(crate=normalized_crate, library_dirs=expanded_dirs, manifest=manifest)
     finally:
         # Restore the caller's current library first, so the guarantee holds even when the teardown raises.
         if previous_library_id is not None:
@@ -227,21 +229,22 @@ def find_method_manifest(*, library_dirs: Sequence[Path]) -> MethodsManifest | N
         ) from exc
 
 
-def _default_pipe_ref(*, crate: LibraryCrate, manifest: MethodsManifest | None) -> str | None:
+def _default_pipe_ref(*, crate: LibraryCrate, library_dirs: Sequence[Path], manifest: MethodsManifest | None) -> str | None:
     """The method's own entry pipe, read back qualified off the pipe it selects, or `None`.
 
-    The `/v1/pipe-io` route's selection chain: the manifest's `main_pipe` first, when it declares one, and the chain
-    stops there, so one that selects no single pipe is refused rather than falling through to the bundles'
-    declarations. Without it, the closure's single declared `main_pipe`, as `pipelex codegen inputs` defaults: a
-    closure declaring no `main_pipe`, or several across its domains, has no default, and neither has one whose
-    `main_pipe` selects no pipe.
-
-    Raises:
-        MethodEntryError: The manifest's `main_pipe` selects no pipe of the closure, or matches pipes in several domains.
+    The manifest's `main_pipe` decides when it declares one, as on the `/v1/pipe-io` route: one that selects no pipe,
+    or matches pipes in several domains, leaves the method with no default, never falling through to the bundles'
+    declarations. Without it, a closure naming one `.mthds` file starts at that file's own `main_pipe`, as a run of the
+    file does, whatever the bundles loaded beside it declare. Any other closure starts at its single declared
+    `main_pipe`, as `pipelex codegen inputs` defaults: one declaring none, or several across its domains, has no default.
     """
+    lone_file = _lone_bundle_file(library_dirs=library_dirs)
     if manifest is not None and manifest.main_pipe:
-        return _manifest_main_pipe_ref(main_pipe=manifest.main_pipe)
-    candidates = [f"{domain_code}.{domain.main_pipe}" for domain_code, domain in crate.domains.items() if domain.main_pipe]
+        candidates = [manifest.main_pipe]
+    elif lone_file is not None:
+        candidates = _main_pipe_refs_of_file(bundle_file=lone_file)
+    else:
+        candidates = [f"{domain_code}.{domain.main_pipe}" for domain_code, domain in crate.domains.items() if domain.main_pipe]
     if len(candidates) != 1:
         return None
     try:
@@ -250,23 +253,22 @@ def _default_pipe_ref(*, crate: LibraryCrate, manifest: MethodsManifest | None) 
         return None
 
 
-def _manifest_main_pipe_ref(*, main_pipe: str) -> str:
-    """The qualified ref of the pipe a manifest's `main_pipe` selects, through the engine's entry lookup, as the route does.
+def _lone_bundle_file(*, library_dirs: Sequence[Path]) -> Path | None:
+    """The `.mthds` file a closure names when it is exactly one, or `None`."""
+    if len(library_dirs) != 1:
+        return None
+    path = library_dirs[0].expanduser()
+    return path if path.is_file() else None
 
-    Raises:
-        MethodEntryError: It selects no pipe of the closure, or matches pipes in several of its domains.
+
+def _main_pipe_refs_of_file(*, bundle_file: Path) -> list[str]:
+    """The qualified `main_pipe` the loaded library's bundle read from `bundle_file` declares, or none.
+
+    A file of a method tree loads with its sibling bundles, so the closure's declarations are not the file's own.
     """
-    try:
-        return get_required_entry_pipe(pipe_code=main_pipe).pipe_ref
-    except EntryPipeAmbiguousError as exc:
-        candidates = exc.given_params.get("candidates")
-        msg = f"The {MANIFEST_NAME} of the method declares the main_pipe '{main_pipe}', which matches pipes in several of its domains: {exc}"
-        raise MethodEntryError(msg).with_error_code(CoreCode.METHOD_REF_AMBIGUOUS).with_params(ref=main_pipe, candidates=candidates) from exc
-    except PipeNotFoundError as exc:
-        own_pipe_refs = sorted(pipe.pipe_ref for pipe in get_own_pipes())
-        msg = f"The {MANIFEST_NAME} of the method declares the main_pipe '{main_pipe}', which no pipe of the closure defines."
-        raise (
-            MethodEntryError(msg)
-            .with_error_code(CoreCode.METHOD_PIPE_UNRESOLVED)
-            .with_params(pipe=MAIN_PIPE_DECLARATION, missing=main_pipe, candidates=close_pipe_refs(name=main_pipe, pipe_refs=own_pipe_refs))
-        ) from exc
+    resolved_file = bundle_file.resolve()
+    return [
+        f"{blueprint.domain}.{blueprint.main_pipe}"
+        for blueprint in get_library_manager().get_accumulated_blueprints(get_current_library())
+        if blueprint.main_pipe and blueprint.host_bundle_file is not None and blueprint.host_bundle_file.resolve() == resolved_file
+    ]

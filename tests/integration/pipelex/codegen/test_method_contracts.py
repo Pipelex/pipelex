@@ -222,15 +222,53 @@ class TestGenerateMethodContracts:
 
         assert generate_method_contracts(library_dirs=[method_dir / "probe.mthds"]).default_pipe_ref == "contracts_probe.process_doc"
 
-    def test_a_manifest_main_pipe_naming_no_pipe_of_the_closure_is_refused(self, tmp_path: Path) -> None:
+    def test_a_lone_bundle_file_starts_at_its_own_main_pipe_beside_a_sibling_s(self, tmp_path: Path) -> None:
+        """A file inside a package loads with its sibling bundles, whose `main_pipe` never decides the file's default."""
+        method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="extract_doc")
+        (method_dir / "other.mthds").write_text(OTHER_DOMAIN_MTHDS, encoding="utf-8")
+
+        contracts = generate_method_contracts(library_dirs=[method_dir / "probe.mthds"])
+
+        # The sibling did load, so the closure declares two main pipes.
+        assert "contracts_other.shorten" in contracts.pipe_io_contracts
+        assert contracts.default_pipe_ref == "contracts_probe.process_doc"
+
+    def test_a_lone_bundle_file_declaring_no_main_pipe_never_takes_a_sibling_s(self, tmp_path: Path) -> None:
+        method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="extract_doc")
+        bundle = method_dir / "probe.mthds"
+        bundle.write_text(MIXED_MTHDS.replace('main_pipe = "process_doc"\n', ""), encoding="utf-8")
+        (method_dir / "other.mthds").write_text(OTHER_DOMAIN_MTHDS, encoding="utf-8")
+
+        contracts = generate_method_contracts(library_dirs=[bundle])
+
+        assert "contracts_other.shorten" in contracts.pipe_io_contracts
+        assert contracts.default_pipe_ref is None
+
+    def test_a_manifest_main_pipe_naming_no_pipe_of_the_closure_leaves_no_default(self, tmp_path: Path) -> None:
+        """As `/v1/pipe-io` answers under `all_pipes`: every pipe described, no default, the bundle's own `main_pipe` not taken."""
         method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="ghost_pipe")
+
+        contracts = generate_method_contracts(library_dirs=[method_dir])
+
+        assert contracts.default_pipe_ref is None
+        assert list(contracts.pipe_io_contracts) == EXPECTED_PIPE_REFS
+
+    def test_a_manifest_main_pipe_in_several_domains_leaves_no_default(self, tmp_path: Path) -> None:
+        method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="extract_doc")
+        (method_dir / "other.mthds").write_text(OTHER_DOMAIN_MTHDS.replace("shorten", "extract_doc"), encoding="utf-8")
+
+        assert generate_method_contracts(library_dirs=[method_dir]).default_pipe_ref is None
+
+    @pytest.mark.parametrize("manifest_bytes", [b"[package\n", b'[package]\naddress = "\xff"\n'])
+    def test_an_unreadable_manifest_is_the_method_s_fault(self, tmp_path: Path, manifest_bytes: bytes) -> None:
+        method_dir = _method_folder(tmp_path=tmp_path)
+        (method_dir / "METHODS.toml").write_bytes(manifest_bytes)
         previous_library_id = get_current_library_id_or_none()
 
         with pytest.raises(MethodEntryError) as exc_info:
             generate_method_contracts(library_dirs=[method_dir])
 
-        assert exc_info.value.to_problem(view=ProblemView.CALLER).code == CoreCode.METHOD_PIPE_UNRESOLVED
-        assert "ghost_pipe" in exc_info.value.message
+        assert exc_info.value.to_problem(view=ProblemView.CALLER).code == CoreCode.METHOD_PACKAGE_INVALID
         assert get_current_library_id_or_none() == previous_library_id
 
     def test_restores_the_caller_s_current_library(self, tmp_path: Path, load_empty_library: Callable[[], str]) -> None:
