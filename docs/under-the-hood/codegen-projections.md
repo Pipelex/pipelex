@@ -140,7 +140,7 @@ The document is JSON, which carries no comment, so it is neither stamped nor rec
 
 A host that embeds Pipelex gets the same document without a subprocess through `pipelex.codegen.contracts`, the supported Python entry point:
 
-- **`generate_method_contracts(*, library_dirs: Sequence[Path]) -> MethodContracts`** loads the closure of `library_dirs` (each a `.mthds` file or a directory of them) into a library of its own, derives the document and tears the library down, leaving the caller's current library current again. Pipelex must already be booted with `Pipelex.make`; inference is never needed. It raises what the command's loader maps to its exit codes: `LibraryLoadingError` or `PipeLibraryError` for an invalid library, `FileNotFoundError` or `BundleClosureEmptyError` for a closure that could not be assembled, and `PipeIOContractError` when a pipe's JSON Schema cannot be rendered.
+- **`generate_method_contracts(*, library_dirs: Sequence[Path]) -> MethodContracts`** loads the closure of `library_dirs` (each a `.mthds` file or a directory of them) into a library of its own, derives the document and tears the library down, leaving the caller's current library current again. Pipelex must already be booted, and inference is never needed, so a host boots it with `Pipelex.make(needs_inference=False)`, which resolves no model credentials, where a bare `Pipelex.make()` refuses to start without them. It raises what the command's loader maps to its exit codes: `LibraryLoadingError` or `PipeLibraryError` for an invalid library, `FileNotFoundError` or `BundleClosureEmptyError` for a closure that could not be assembled, and `PipeIOContractError` when a pipe's JSON Schema cannot be rendered.
 - **`MethodContracts`** is the document as a frozen pydantic model, its fields the members above, and **`MethodContracts.render()`** returns the exact text the command writes.
 - **`build_method_contracts(*, crate: LibraryCrate) -> MethodContracts`** is the derivation alone, for a caller that already holds the closure's library loaded and current with its normalized crate, as the command does.
 
@@ -150,9 +150,14 @@ from pathlib import Path
 from pipelex.codegen.contracts import generate_method_contracts
 from pipelex.pipelex import Pipelex
 
-Pipelex.make()
-contracts = generate_method_contracts(library_dirs=[Path("method/")])
-Path("generated/contracts.json").write_text(contracts.render(), encoding="utf-8", newline="\n")
+Pipelex.make(needs_inference=False)
+try:
+    contracts = generate_method_contracts(library_dirs=[Path("method/")])
+finally:
+    Pipelex.teardown_if_needed()
+destination = Path("generated/contracts.json")
+destination.parent.mkdir(parents=True, exist_ok=True)
+destination.write_text(contracts.render(), encoding="utf-8", newline="\n")
 ```
 
 ## The trust chain: stamps, lock, and the offline check

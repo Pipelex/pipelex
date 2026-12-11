@@ -135,11 +135,11 @@ def generate_method_contracts(*, library_dirs: Sequence[Path]) -> MethodContract
     """Load the closure of `library_dirs`, derive its contracts document, and unload it: the in-process entry point.
 
     This is the supported Python entry point to what `pipelex codegen contracts` writes, for a host that embeds
-    Pipelex and wants the document without a subprocess. Pipelex must already be booted (`Pipelex.make`); inference
-    is never needed. Each entry of `library_dirs` is a `.mthds` file or a directory of them, resolved as
-    `pipelex codegen types` resolves its paths. The library is opened for this call alone: on return, the caller's
-    current library, if any, is current again and the one opened here is torn down. Render the result with
-    `MethodContracts.render()` to get the bytes the command writes.
+    Pipelex and wants the document without a subprocess. Pipelex must already be booted; inference is never needed,
+    so `Pipelex.make(needs_inference=False)` boots it with no model credentials. Each entry of `library_dirs` is a
+    `.mthds` file or a directory of them, resolved as `pipelex codegen types` resolves its paths. The library is
+    opened for this call alone: on return, the caller's current library, if any, is current again and the one
+    opened here is torn down. Render the result with `MethodContracts.render()` to get the bytes the command writes.
 
     Raises:
         LibraryLoadingError: The library is structurally invalid (a negative verdict).
