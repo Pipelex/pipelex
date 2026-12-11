@@ -63,6 +63,8 @@ Then start Codex. Its first session with the plugin opens a **Hooks need review*
 
 <details open><summary><b>Mistral Vibe</b></summary>
 
+If you set `PIPELEX_HOME`, add `--env PIPELEX_HOME=<folder>` to the `vibe mcp add` line before you run it: Vibe hands the Pipelex tools none of your shell's variables, and a second `vibe mcp add pipelex` is refused.
+
 ```bash
 # Get the plugin and link it into Vibe's plugins folder
 git clone https://github.com/Pipelex/pipelex-plugins.git ~/.local/share/pipelex-plugins

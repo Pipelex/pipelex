@@ -5,7 +5,7 @@ description: "The Pipelex plugin for Claude Code, Codex and Mistral Vibe: skills
 
 <!--
 The install commands and the sentences around them are adapted from the onboarding source's
-front-door assembly, last re-read against the rendered file at Pipelex/.github@f3e6062
+front-door assembly, last re-read against the rendered file at Pipelex/.github@938c4de
 (onboarding/rendered/front-door.md): the blocks login.md, install/claude-code.md, install/codex.md and
 install/mistral-vibe.md, copied verbatim, the Node.js requirement included, and agent-short.md's
 sentence naming Mistral Vibe's skills. The skills, the hook and the tools summarize the plugin's own README, which stays their
@@ -50,6 +50,8 @@ It opens [app.pipelex.com](https://app.pipelex.com) in your browser, creates a k
 
 === "Mistral Vibe"
 
+    If you set `PIPELEX_HOME`, add `--env PIPELEX_HOME=<folder>` to the `vibe mcp add` line before you run it: Vibe hands the Pipelex tools none of your shell's variables, and a second `vibe mcp add pipelex` is refused.
+
     ```bash
     # Get the plugin and link it into Vibe's plugins folder
     git clone https://github.com/Pipelex/pipelex-plugins.git ~/.local/share/pipelex-plugins
@@ -86,7 +88,7 @@ Your agent picks the skill your request calls for, and you can also name one you
 
 ## The hook
 
-After every edit to a `.mthds` file, the hook lints it and formats it in place on your machine, offline, then validates the whole method on the hosted Pipelex API when a key is set. A failed check returns to your agent with the line to fix. Without a key, the hook still lints and formats every edit and skips only the validation. [How the hook works](https://github.com/Pipelex/pipelex-plugins/blob/main/docs/hooks.md).
+After every edit to a `.mthds` file, the hook lints it and formats it in place on your machine, offline, then validates the whole method on the hosted Pipelex API when you have given your agent a key (the key the login saved does not reach the hook). A failed check returns to your agent with the line to fix. Without one, the hook still lints and formats every edit and skips only the validation. [How the hook works](https://github.com/Pipelex/pipelex-plugins/blob/main/docs/hooks.md).
 
 ## The Pipelex tools
 

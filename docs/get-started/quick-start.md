@@ -5,7 +5,7 @@ description: "Pipelex lets you build AI methods with your coding agent and run t
 
 <!--
 Adapted from the onboarding source's front-door assembly, last re-read against the rendered file at
-Pipelex/.github@f3e6062 (onboarding/rendered/front-door.md). Every paragraph and every command is a
+Pipelex/.github@938c4de (onboarding/rendered/front-door.md). Every paragraph and every command is a
 block's own words, so a change lands in the blocks first and is then carried here. Step 4 takes the
 longer first-run/agent.md rather than the assembly's agent-short.md, plus agent-short.md's sentence
 naming Mistral Vibe's skills, and the webapp and API sections
@@ -60,6 +60,8 @@ The plugin gives your agent the skills that build methods, run them and put them
     Then start Codex. Its first session with the plugin opens a **Hooks need review** screen, because Codex runs no hook until you trust it: choose **Review hooks** to read the Pipelex hook and trust it, or **Trust all and continue**. The Pipelex tools use the key the login saved. To have the hook validate your methods too, export a key in your shell profile, `export PIPELEX_API_KEY=plx_sk_...` (create one in your console at [app.pipelex.com](https://app.pipelex.com)): Codex hands it to the hook and to the Pipelex tools, in place of the login's key. Requires Codex 0.141 or later, on macOS or Linux. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
 
 === "Mistral Vibe"
+
+    If you set `PIPELEX_HOME`, add `--env PIPELEX_HOME=<folder>` to the `vibe mcp add` line before you run it: Vibe hands the Pipelex tools none of your shell's variables, and a second `vibe mcp add pipelex` is refused.
 
     ```bash
     # Get the plugin and link it into Vibe's plugins folder
