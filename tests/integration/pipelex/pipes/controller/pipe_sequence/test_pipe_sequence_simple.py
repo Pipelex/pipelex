@@ -134,9 +134,11 @@ class TestPipeSequenceSimple:
         if pipe_run_mode.is_live:
             assert final_result_in_memory.content.require_text() == "PROCESSED: HELLO WORLD"
 
+        # The sequence's output is also stored under the result its caller asked for, the same stuff as the last step's
+        sequence_result = final_working_memory.get_stuff("sequence_result")
+        assert sequence_result.stuff_code == final_result_in_memory.stuff_code
+        assert sequence_result.content == final_result_in_memory.content
+
         # Verify working memory structure
-        assert len(final_working_memory.root) == 3  # input, intermediate, final
-        assert "input_text" in final_working_memory.root
-        assert "capitalized_text" in final_working_memory.root
-        assert "final_text" in final_working_memory.root
-        assert final_working_memory.aliases["main_stuff"] == "final_text"
+        assert set(final_working_memory.root) == {"input_text", "capitalized_text", "final_text", "sequence_result"}
+        assert final_working_memory.aliases["main_stuff"] == "sequence_result"
