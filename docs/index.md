@@ -21,7 +21,7 @@ Describe how the work gets done in plain English, and your coding agent builds i
 
 -   :material-rocket-launch: **[Quick Start](./get-started/quick-start.md)**
 
-    Sign up, install the Pipelex plugin in Claude Code or Codex, and ask your agent for the method you want — then run it from your chatbot, as a webapp, or via API.
+    Sign up, save your Pipelex key, install the Pipelex plugin in Claude Code, Codex or Mistral Vibe, and ask your agent for the method you want — then run it from your chatbot, as a webapp, or via API.
 
 -   :material-laptop: **[Run It Yourself](./get-started/run-it-yourself.md)**
 
@@ -124,5 +124,5 @@ MTHDS is the open standard behind Pipelex methods. It defines the language, the 
 
 !!! info "Build and run methods with Pipelex"
 
-    - **[Pipelex plugin](./features/pipelex-plugin.md)** — The Pipelex plugin for Claude Code and Codex: skills that build and run methods, a hook that checks every edit, and the Pipelex tools
+    - **[Pipelex plugin](./features/pipelex-plugin.md)** — The Pipelex plugin for Claude Code, Codex and Mistral Vibe: skills that build and run methods, a hook that checks every edit, and the Pipelex tools
     - **[Pipelex MCP](https://github.com/Pipelex/pipelex-mcp)** — The Pipelex MCP, which ChatGPT or Claude adds to run the methods saved in your account
