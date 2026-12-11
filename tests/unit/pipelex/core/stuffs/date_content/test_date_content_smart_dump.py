@@ -3,7 +3,7 @@ from tests.unit.pipelex.core.stuffs.date_content.cases import DateContentCases
 
 
 class TestDateContentSmartDump:
-    """smart_dump keeps real date/time objects (python mode) — the shape that rides dump_for_transport."""
+    """smart_dump keeps real date/time objects (python mode); dump_for_transport writes them as ISO strings (JSON mode)."""
 
     def test_smart_dump_date_only(self):
         content = DateContent(date=DateContentCases.SAMPLE_DATE)

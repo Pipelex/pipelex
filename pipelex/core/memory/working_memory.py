@@ -5,6 +5,7 @@ from typing import Any, Self, cast
 from mthds.protocol.problem.registry import CoreCode
 from mthds.protocol.working_memory import WorkingMemoryAbstract
 from pydantic import Field, model_validator
+from pydantic_core import to_jsonable_python
 from typing_extensions import override
 
 from pipelex import log, pretty_print
@@ -709,9 +710,14 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         data-converter boundary — pipelex's hydrator binds the class against
         the per-workflow ``ClassRegistry`` instead, which is the only place
         dynamic-concept classes are registered in a true 3-process topology.
+
+        The dump is JSON-safe: it is taken in pydantic's JSON mode, so a ``date``, ``datetime`` or
+        ``time`` (or any other value JSON has no type for) is written as its JSON form, an ISO 8601
+        string for the temporal ones, and any JSON encoder can carry it. The hydrator reads such a
+        value back through the content class the concept names, whose fields parse it again.
         """
         self.ensure_contents_repeats_within_limits()
-        raw = self.model_dump(serialize_as_any=True)
+        raw = self.model_dump(mode="json", serialize_as_any=True)
         raw_root = raw.get("root", {})
         for stuff_name, stuff in self.root.items():
             content = stuff.content
@@ -747,7 +753,7 @@ def _encode_content_with_class_markers(content: StuffContent) -> dict[str, Any]:
     if isinstance(content, CompositeContent):
         content_dict = _encode_composite_for_transport(content)
     else:
-        content_dict = content.model_dump(serialize_as_any=True)
+        content_dict = content.model_dump(mode="json", serialize_as_any=True)
     content_dict["__pipelex_class__"] = type(content).__name__
     content_dict["__pipelex_module__"] = type(content).__module__
     return content_dict
@@ -769,5 +775,6 @@ def _encode_composite_for_transport(composite: CompositeContent) -> dict[str, An
         elif isinstance(component_value, StuffContent):
             encoded[component_name] = _encode_content_with_class_markers(component_value)
         else:
-            encoded[component_name] = component_value
+            # A plain component has no class to stamp, but the dump stays JSON-safe all the same.
+            encoded[component_name] = to_jsonable_python(component_value)
     return encoded
