@@ -10,7 +10,7 @@ class DateContentCases:
     SAMPLE_TIME_NAIVE = datetime.time(15, 40, 0)
     SAMPLE_TIME_OFFSET = datetime.time(15, 40, 0, tzinfo=OFFSET_PLUS_2)
 
-    # Expected smart_dump (python mode keeps real objects; the transport dump uses JSON mode and writes ISO strings)
+    # Expected smart_dump (python mode keeps real objects; the transport dump writes ISO strings)
     EXPECTED_SMART_DUMP_DATE_ONLY: ClassVar[dict[str, Any]] = {"date": SAMPLE_DATE, "time": None}
     EXPECTED_SMART_DUMP_WITH_TIME: ClassVar[dict[str, Any]] = {"date": SAMPLE_DATE, "time": SAMPLE_TIME_NAIVE}
 

@@ -711,16 +711,21 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         the per-workflow ``ClassRegistry`` instead, which is the only place
         dynamic-concept classes are registered in a true 3-process topology.
 
-        The dump is JSON-safe: it is taken in pydantic's JSON mode, so a ``date``, ``datetime`` or
-        ``time`` (or any other value pydantic's JSON mode converts) is written as its JSON form, an
-        ISO 8601 string for the temporal ones, and any JSON encoder can carry it. The hydrator reads
-        such a value back through the content class the concept names, whose fields parse it again.
-        A value no declared type stands behind, a plain component of a ``CompositeContent`` or a
-        field typed ``Any``, has nothing to parse it again, so it comes back as its JSON form: a
-        ``date`` there arrives as its ISO 8601 string.
+        The dump holds only JSON values: a ``date``, ``datetime`` or ``time``, or any other value JSON
+        has no type for, is written as its JSON form, an ISO 8601 string for the temporal ones. The
+        hydrator reads such a value back through the content class the concept names, whose fields
+        parse it again. A value no declared type stands behind, a plain component of a
+        ``CompositeContent`` or a field typed ``Any``, has nothing to parse it again, so it comes
+        back as its JSON form: a ``date`` there arrives as its ISO 8601 string, and so does one in a
+        field whose type accepts a string too, such as ``date | str``.
+
+        A non-finite float, a NaN or an infinity, stays a float, so that it hydrates back: Python's
+        JSON encoder writes it as ``NaN`` or ``Infinity``, which a strict JSON parser refuses. The
+        dump is taken in Python mode and converted afterwards for that reason: pydantic's own JSON
+        mode, with ``serialize_as_any``, writes such a float as a null, losing it.
         """
         self.ensure_contents_repeats_within_limits()
-        raw = self.model_dump(mode="json", serialize_as_any=True)
+        raw = self.model_dump(serialize_as_any=True)
         raw_root = raw.get("root", {})
         for stuff_name, stuff in self.root.items():
             content = stuff.content
@@ -748,7 +753,7 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
                 # markers as list items. The nesting convention mirrors the top level:
                 # a list value is a ListContent, a dict value is a single StuffContent.
                 raw_root[stuff_name]["content"] = _encode_composite_for_transport(content)
-        return raw
+        return cast("dict[str, Any]", to_jsonable_python(raw))
 
 
 def _encode_content_with_class_markers(content: StuffContent) -> dict[str, Any]:
@@ -756,7 +761,7 @@ def _encode_content_with_class_markers(content: StuffContent) -> dict[str, Any]:
     if isinstance(content, CompositeContent):
         content_dict = _encode_composite_for_transport(content)
     else:
-        content_dict = content.model_dump(mode="json", serialize_as_any=True)
+        content_dict = content.model_dump(serialize_as_any=True)
     content_dict["__pipelex_class__"] = type(content).__name__
     content_dict["__pipelex_module__"] = type(content).__module__
     return content_dict
@@ -769,8 +774,8 @@ def _encode_composite_for_transport(composite: CompositeContent) -> dict[str, An
     (same shape rule as the top-level transport format: list ⇒ ListContent, dict ⇒
     single StuffContent), so the hydration side rebuilds typed contents without
     heuristics. A plain component, one that is not a StuffContent, carries no class to rebuild it
-    from, so it is written as its JSON form and hydrates as that form: a ``date`` comes back as
-    its ISO 8601 string.
+    from, so the dump writes it as its JSON form and it hydrates as that form: a ``date`` comes back
+    as its ISO 8601 string.
     """
     encoded: dict[str, Any] = {}
     for component_name, component_value in composite.components.items():
@@ -780,6 +785,5 @@ def _encode_composite_for_transport(composite: CompositeContent) -> dict[str, An
         elif isinstance(component_value, StuffContent):
             encoded[component_name] = _encode_content_with_class_markers(component_value)
         else:
-            # A plain component has no class to stamp, but the dump stays JSON-safe all the same.
-            encoded[component_name] = to_jsonable_python(component_value)
+            encoded[component_name] = component_value
     return encoded

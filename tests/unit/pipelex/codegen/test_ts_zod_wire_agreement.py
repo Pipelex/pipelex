@@ -2,7 +2,7 @@
 
 The two sides read one authored crate. `ConceptFactory` builds the class an interpreted run stores in
 memory, and that class annotates every field that may hold nothing `X | None`; the transport dump keeps nulls on
-purpose (`dump_for_transport()` is a `model_dump(mode="json", serialize_as_any=True)` with no `exclude_none`, and the
+purpose (`dump_for_transport()` is a `model_dump(serialize_as_any=True)` with no `exclude_none`, and the
 composer spells `exclude_none=False` at its dump sites). So an unset optional field reaches a consumer as
 an explicit `"key": null`. `emit_ts_zod` writes the schema that consumer parses it with — and `.optional()`
 means `T | undefined` in zod, which *rejects* an explicit null. A projection that spelled it that way would
@@ -118,10 +118,8 @@ class TestTsZodWireAgreement:
         produced — and so takes the defaulted field's default. The second sets the defaulted field.
         """
         return [
-            payload_class.model_validate({"title": "Everything optional left unset"}).model_dump(mode="json", serialize_as_any=True),
-            payload_class.model_validate({"title": "A producer setting the defaulted field", "status": "final"}).model_dump(
-                mode="json", serialize_as_any=True
-            ),
+            payload_class.model_validate({"title": "Everything optional left unset"}).model_dump(serialize_as_any=True),
+            payload_class.model_validate({"title": "A producer setting the defaulted field", "status": "final"}).model_dump(serialize_as_any=True),
         ]
 
     def test_the_wire_carries_unset_optionals_as_explicit_nulls(self, wire_payloads: list[dict[str, Any]]):

@@ -1,13 +1,14 @@
-"""The transport dump is JSON-safe, and a structure holding temporal fields hydrates back equal.
+"""The transport dump is JSON-safe, and a structure holding temporal or numeric fields hydrates back equal.
 
 `WorkingMemory.dump_for_transport` is what crosses every process boundary: a run's `PipelexPipeRunOutput.output_dict`,
 a job's `working_memory_raw`, a leaf's transported memory. `serialize_pipe_output` promises a JSON-safe dict, which a
 plain JSON encoder carries with no fallback, so the dump writes temporal values as ISO 8601 strings, and the hydrator
-reads them back through the content class the concept names.
+reads them back through the content class the concept names. A non-finite float crosses as a float, never as a null.
 """
 
 import datetime
 import json
+import math
 from collections.abc import Callable, Generator
 from typing import Any, cast
 
@@ -35,6 +36,8 @@ _CONCEPT_CODE = "Appointment"
 _CONCEPT_REF = f"{_DOMAIN}.{_CONCEPT_CODE}"
 _STRICT_CONCEPT_CODE = "StrictAppointment"
 _STRICT_CONCEPT_REF = f"{_DOMAIN}.{_STRICT_CONCEPT_CODE}"
+_MEASURE_CONCEPT_CODE = "Measure"
+_MEASURE_CONCEPT_REF = f"{_DOMAIN}.{_MEASURE_CONCEPT_CODE}"
 
 _OFFSET = datetime.timezone(datetime.timedelta(hours=2))
 _FIELD_VALUES: dict[str, Any] = {
@@ -58,6 +61,16 @@ def _appointment_blueprint() -> ConceptBlueprint:
             "day": ConceptStructureBlueprint(description="The day", type=ConceptStructureBlueprintFieldType.DATE, required=True),
             "starts_at": ConceptStructureBlueprint(description="When it starts", type=ConceptStructureBlueprintFieldType.DATETIME, required=True),
             "reminder_time": ConceptStructureBlueprint(description="When to remind", type=ConceptStructureBlueprintFieldType.TIME, required=True),
+        },
+    )
+
+
+def _measure_blueprint() -> ConceptBlueprint:
+    return ConceptBlueprint(
+        description="A measure, whose generated number fields accept any float",
+        structure={
+            "ratio": ConceptStructureBlueprint(description="The ratio", type=ConceptStructureBlueprintFieldType.NUMBER, required=True),
+            "mean": ConceptStructureBlueprint(description="The mean", type=ConceptStructureBlueprintFieldType.NUMBER),
         },
     )
 
@@ -100,6 +113,16 @@ class TestTransportDumpJsonSafe:
         yield concept
         get_concept_library().remove_concepts_by_concept_refs([_STRICT_CONCEPT_REF])
         get_class_registry().unregister_class(StrictAppointmentContent)
+
+    @pytest.fixture
+    def measure_concept(self) -> Generator[Concept, None, None]:
+        """A concept with a required and an optional number field, and its generated class."""
+        concept = ConceptFactory.make_from_blueprint(
+            domain_code=_DOMAIN, concept_code=_MEASURE_CONCEPT_CODE, blueprint_or_string_description=_measure_blueprint()
+        )
+        get_concept_library().add_new_concept(concept)
+        yield concept
+        get_concept_library().remove_concepts_by_concept_refs([_MEASURE_CONCEPT_REF])
 
     def _make_appointment(self, concept: Concept) -> StuffContent:
         content_class = get_class_registry().get_required_subclass(name=concept.structure_class_name, base_class=StuffContent)
@@ -186,6 +209,23 @@ class TestTransportDumpJsonSafe:
         hydrated_composite = hydrated.root["bundle"].content
         assert isinstance(hydrated_composite, CompositeContent)
         assert hydrated_composite.components["appointment"] == appointment
+
+    @pytest.mark.parametrize(("topic", "value"), [("nan", math.nan), ("infinity", math.inf), ("minus infinity", -math.inf)])
+    def test_non_finite_floats_hydrate_back_as_they_were(self, measure_concept: Concept, topic: str, value: float) -> None:
+        """A PipeFunc's ratio can be a NaN: written as a null, it would fail a required field and silently empty an optional one."""
+        content_class = get_class_registry().get_required_subclass(name=measure_concept.structure_class_name, base_class=StuffContent)
+        measure: StuffContent = content_class.model_validate({"ratio": value, "mean": value})
+        working_memory = WorkingMemory()
+        working_memory.root["single"] = Stuff(stuff_code="m1", stuff_name="single", concept=measure_concept, content=measure)
+        working_memory.root["several"] = Stuff(stuff_code="m2", stuff_name="several", concept=measure_concept, content=ListContent(items=[measure]))
+
+        hydrated = hydrate_working_memory(json.loads(json.dumps(working_memory.dump_for_transport())))
+
+        hydrated_list = hydrated.root["several"].content
+        assert isinstance(hydrated_list, ListContent)
+        for hydrated_measure in [hydrated.root["single"].content, *cast("ListContent[StuffContent]", hydrated_list).items]:
+            # A NaN equals nothing, itself included, so the spellings are compared.
+            assert repr(hydrated_measure.model_dump()) == repr({"ratio": value, "mean": value}), topic
 
     def test_a_text_no_json_parser_accepts_still_hydrates(self) -> None:
         """A lone surrogate, which text extracted from a document can hold, crosses the dump and the hydrator unchanged."""

@@ -157,7 +157,7 @@ class TestHydrateWorkingMemory:
     def test_hydrate_date_with_offset_preserved(self) -> None:
         """A Date stuff with an offset-carrying time survives the transport round-trip, offset intact.
 
-        The transport dump writes the date and the time as ISO 8601 strings (pydantic's JSON mode), and
+        The transport dump writes the date and the time as ISO 8601 strings, and
         hydration parses them back through the content class.
         """
         working_memory = WorkingMemory()
