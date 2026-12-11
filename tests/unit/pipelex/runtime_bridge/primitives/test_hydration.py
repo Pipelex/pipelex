@@ -157,8 +157,8 @@ class TestHydrateWorkingMemory:
     def test_hydrate_date_with_offset_preserved(self) -> None:
         """A Date stuff with an offset-carrying time survives the transport round-trip, offset intact.
 
-        Transport dumps in pydantic python mode, so real date/time objects sit in the dict; hydration
-        goes back through model_validate (the kajson road). A decode failure here would hang a workflow.
+        The transport dump writes the date and the time as ISO 8601 strings (pydantic's JSON mode), and
+        hydration parses them back through the content class.
         """
         working_memory = WorkingMemory()
         offset = datetime.timezone(datetime.timedelta(hours=2))
@@ -202,9 +202,8 @@ class TestHydrateWorkingMemory:
         assert list_content.items[1].time == datetime.time(9, 0)
 
     def test_hydrate_date_from_iso_string_wire(self) -> None:
-        """The ISO-string road: a json-mode transport dict (dates/times become ISO strings, as a
-        non-kajson wire such as pydantic json-mode or a FastAPI encoder delivers them) must still
-        hydrate — model_validate parses the ISO strings back to typed objects, offset preserved.
+        """The plain-JSON wire: the transport dump crosses a plain JSON encoder with no `default=` fallback
+        and still hydrates, the ISO strings parsed back to typed objects, offset preserved.
         """
         working_memory = WorkingMemory()
         offset = datetime.timezone(datetime.timedelta(hours=2))
@@ -215,8 +214,8 @@ class TestHydrateWorkingMemory:
             content=DateContent(date=datetime.date(2026, 7, 7), time=datetime.time(15, 40, tzinfo=offset)),
         )
 
-        # Force every value through JSON so real date/time objects become ISO strings on the wire.
-        raw = json.loads(json.dumps(working_memory.dump_for_transport(), default=str))
+        # A plain JSON encoder carries the dump as it is: its date and time are already ISO strings.
+        raw = json.loads(json.dumps(working_memory.dump_for_transport()))
         hydrated = hydrate_working_memory(raw)
 
         stuff = hydrated.root["departure"]

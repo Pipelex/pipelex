@@ -712,9 +712,12 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         dynamic-concept classes are registered in a true 3-process topology.
 
         The dump is JSON-safe: it is taken in pydantic's JSON mode, so a ``date``, ``datetime`` or
-        ``time`` (or any other value JSON has no type for) is written as its JSON form, an ISO 8601
-        string for the temporal ones, and any JSON encoder can carry it. The hydrator reads such a
-        value back through the content class the concept names, whose fields parse it again.
+        ``time`` (or any other value pydantic's JSON mode converts) is written as its JSON form, an
+        ISO 8601 string for the temporal ones, and any JSON encoder can carry it. The hydrator reads
+        such a value back through the content class the concept names, whose fields parse it again.
+        A value no declared type stands behind, a plain component of a ``CompositeContent`` or a
+        field typed ``Any``, has nothing to parse it again, so it comes back as its JSON form: a
+        ``date`` there arrives as its ISO 8601 string.
         """
         self.ensure_contents_repeats_within_limits()
         raw = self.model_dump(mode="json", serialize_as_any=True)
@@ -765,7 +768,9 @@ def _encode_composite_for_transport(composite: CompositeContent) -> dict[str, An
     A ListContent component is encoded as a plain list of marker-stamped item dicts
     (same shape rule as the top-level transport format: list ⇒ ListContent, dict ⇒
     single StuffContent), so the hydration side rebuilds typed contents without
-    heuristics.
+    heuristics. A plain component, one that is not a StuffContent, carries no class to rebuild it
+    from, so it is written as its JSON form and hydrates as that form: a ``date`` comes back as
+    its ISO 8601 string.
     """
     encoded: dict[str, Any] = {}
     for component_name, component_value in composite.components.items():

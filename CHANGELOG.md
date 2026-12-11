@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **The transport dump of a working memory is JSON-safe**: `WorkingMemory.dump_for_transport()`, and so a run's `PipelexPipeRunOutput.output_dict`, used to keep a `date`, `datetime` or `time` field as a Python object, which a plain JSON encoder refuses, so a run on a host runtime that encodes its result as JSON, such as Mistral Workflows, never finished when its output held one. The dump now writes such a value as its ISO 8601 string, and `hydrate_working_memory` reads it back into the typed field through the concept's content class.
+- **The transport dump of a working memory is JSON-safe**: `WorkingMemory.dump_for_transport()`, and so a run's `PipelexPipeRunOutput.output_dict`, now writes a `date`, `datetime` or `time` as its ISO 8601 string instead of keeping the Python object, which a plain JSON encoder refuses. `hydrate_working_memory` reads the string back into the typed field of the concept's content class; a value with no declared type, a plain component of a `CompositeContent` or a field typed `Any`, stays a string.
 
 ## [v0.134.2] - 2026-12-11
 
