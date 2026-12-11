@@ -6,6 +6,10 @@
 
 - **The quick start saves the key with a login and adds Mistral Vibe**: the README's quick start and the documentation's **Quick Start** and **Pipelex Plugin** pages now have you run `npx -y @pipelex/mcp@latest login` once, which saves a Pipelex key on your machine for the Pipelex tools in every agent, so Claude Code no longer needs a key when you enable the plugin (leave its key field empty) and Codex no longer needs `PIPELEX_API_KEY` exported for its tools; a key you give either agent is now only needed for the hook to validate your methods. Codex installs the plugin with `codex plugin add pipelex@pipelex-plugins` instead of `/plugins`, a Mistral Vibe install sits beside the other two and says a custom `PIPELEX_HOME` goes on its `vibe mcp add` as `--env`, and the README and the documentation name all three agents wherever they list the agents the plugin works in.
 
+### Fixed
+
+- **A step that cannot read a value names it**: a `pipe.input_unresolved` failure met inside a sequence, such as a step of a batch's branch reading a value an earlier step never stored, used to reach the validation verdict and its Markdown with no `variable`, so its sentence fell back on the code's title, "A step could not read a value it needs"; it now reads "Pipe '<pipe>' could not read '<variable>', which an earlier step should have produced.", and an `input.reference_not_found` failure names its `input` the same way.
+
 ## [v0.134.1] - 2026-12-10
 
 ### Fixed

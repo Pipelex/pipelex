@@ -199,6 +199,7 @@ class SubPipe(BaseModel):
                     message=msg,
                     run_mode=sub_pipe_run_params.run_mode,
                     pipe_code=self.pipe_code,
+                    missing_inputs=missing_names,
                     variable_name=missing_names[0],
                     concept_code=None,
                 )
