@@ -9,6 +9,7 @@
 ### Fixed
 
 - **A step running a nested `PipeSequence` stores its output under the step's `result`**: a step `{ pipe = "inner_sequence", result = "x" }`, or a `PipeCondition` step whose chosen outcome is a `PipeSequence`, used to leave `x` unset, so a later step reading `x` failed as `pipe.input_unresolved`, in a dry run and a live run alike, or silently read a value an earlier step had stored under `x`. The nested sequence's output, the result of its last step, is now stored under `x` beside the nested steps' own results, an absent output records `x` absent, and a sequence run directly with an `output_name` stores its output under that name too.
+- **A step whose `result` is `main_stuff` runs**: a step naming its result `main_stuff` used to fail with `Cannot create alias 'main_stuff' pointing to itself`; its output is now stored as the main stuff.
 
 ## [v0.134.1] - 2026-12-10
 

@@ -239,6 +239,27 @@ class TestNestedSequenceResult:
         assert memory.get_main_stuff().as_str == "Polished: Invitation after Notes on hello"
 
     @pytest.mark.asyncio(loop_scope="class")
+    @pytest.mark.parametrize("run_mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
+    @pytest.mark.parametrize(
+        ("pipe_code", "expected_output"),
+        [
+            pytest.param("invite", "Invitation after Notes on hello", id="a-nested-sequence-step"),
+            pytest.param("draft_notes", "Notes on hello", id="an-operator-step"),
+        ],
+    )
+    async def test_a_step_result_named_main_stuff(self, run_mode: PipeRunMode, pipe_code: str, expected_output: str) -> None:
+        """Regression: a step whose result is named `main_stuff` stores its output as the main stuff, rather than failing to alias
+        `main_stuff` to itself.
+        """
+        mthds_content = _bundle(inputs='letter = "Text"', output="Text", steps=[f'{{ pipe = "{pipe_code}", result = "main_stuff" }}'])
+
+        memory = await _run(mthds_content=mthds_content, inputs={"letter": "hello"}, run_mode=run_mode)
+
+        assert "main_stuff" in memory.root
+        if run_mode.is_live:
+            assert memory.get_main_stuff().as_str == expected_output
+
+    @pytest.mark.asyncio(loop_scope="class")
     async def test_an_absent_nested_output_replaces_a_stale_value(self) -> None:
         """Regression (L-261005-675170): a nested sequence whose output is absent resolves the step's result as absent, rather than
         leaving the value an earlier step stored under that name for the next step to read.
