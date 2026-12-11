@@ -100,10 +100,11 @@ class SubPipe(BaseModel):
                     f"The list '{list_label}' that the step running pipe '{self.pipe_code}' of pipe '{calling_pipe_code}' batches over "
                     "is not in working memory."
                 )
+                # The calling pipe's step reads the list, never the branch pipe, which reads one item of it.
                 raise PipeRunInputsError(
                     message=msg,
                     run_mode=sub_pipe_run_params.run_mode,
-                    pipe_code=self.pipe_code,
+                    pipe_code=calling_pipe_code,
                     variable_name=list_label,
                     concept_code=None,
                 ) from exc
@@ -112,13 +113,17 @@ class SubPipe(BaseModel):
                     f"The value '{list_label}' that the step running pipe '{self.pipe_code}' of pipe '{calling_pipe_code}' batches over "
                     "is not a list: a batch runs its pipe once per item of a list."
                 )
-                raise PipeRunInputsError(
-                    message=msg,
-                    run_mode=sub_pipe_run_params.run_mode,
-                    pipe_code=self.pipe_code,
-                    variable_name=list_label,
-                    concept_code=None,
-                ).with_error_code(CoreCode.METHOD_WIRING_INVALID) from exc
+                raise (
+                    PipeRunInputsError(
+                        message=msg,
+                        run_mode=sub_pipe_run_params.run_mode,
+                        pipe_code=calling_pipe_code,
+                        variable_name=list_label,
+                        concept_code=None,
+                    )
+                    .with_error_code(CoreCode.METHOD_WIRING_INVALID)
+                    .with_params(variable_path=list_label, finding="it batches over a value that is not a list")
+                ) from exc
 
             try:
                 item_stuff_spec = sub_pipe.inputs.get_required_stuff_spec(variable_name=batch_params.input_item_stuff_name)
@@ -127,13 +132,20 @@ class SubPipe(BaseModel):
                     f"Batch input item named '{batch_params.input_item_stuff_name}' from '{calling_pipe_code}' is not "
                     f"in SubPipe '{self.pipe_code}' input stuff specs: {sub_pipe.inputs}"
                 )
-                raise PipeRunInputsError(
-                    message=msg,
-                    run_mode=sub_pipe_run_params.run_mode,
-                    pipe_code=self.pipe_code,
-                    variable_name=batch_params.input_item_stuff_name,
-                    concept_code=None,
-                ).with_error_code(CoreCode.METHOD_WIRING_INVALID) from exc
+                raise (
+                    PipeRunInputsError(
+                        message=msg,
+                        run_mode=sub_pipe_run_params.run_mode,
+                        pipe_code=self.pipe_code,
+                        variable_name=batch_params.input_item_stuff_name,
+                        concept_code=None,
+                    )
+                    .with_error_code(CoreCode.METHOD_WIRING_INVALID)
+                    .with_params(
+                        variable_path=batch_params.input_item_stuff_name,
+                        finding="the batch hands it each item under this name, which none of its inputs declares",
+                    )
+                ) from exc
             # The batch is built as the runtime pipe, not from a blueprint: its list is a name of the calling sequence's memory,
             # a private one for a dotted `batch_over` the sequence rewrote, or any name a step stores under, never an input
             # name an author declares, so the input-name grammar a blueprint enforces does not apply to it.
