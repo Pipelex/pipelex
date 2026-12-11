@@ -286,7 +286,8 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         # A real main output supersedes any positional main-stuff absence record; named-slot
         # records for other variables stay (they remain genuinely absent).
         self.absences.pop(MAIN_STUFF_NAME, None)
-        if name:
+        # A result named `main_stuff` is the main stuff itself: written under its own name, never as an alias to itself.
+        if name and name != MAIN_STUFF_NAME:
             self.remove_main_stuff()
             self.add_new_stuff(name=name, stuff=stuff, aliases=[MAIN_STUFF_NAME])
         else:

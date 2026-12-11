@@ -106,7 +106,7 @@ class _OrderedDependencySet(set[str]):
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestDryRunConditionBranchOrder:
-    async def _graph_output_names(self, *, mocker: MockerFixture, reverse: bool) -> dict[str, list[str]]:
+    async def _graph_output_names(self, *, mocker: MockerFixture, reverse: bool) -> list[tuple[str, list[str]]]:
         """Dry-run the bundle with the condition's dependency set iterating in a pinned order.
 
         Two things this must NOT do, both learned the hard way:
@@ -132,7 +132,7 @@ class TestDryRunConditionBranchOrder:
 
         mocker.patch.object(PipeCondition, "pipe_dependencies", ordered_dependencies)
         graph_spec, _ = await dry_run_pipeline(mthds_contents=[_CONDITION_MTHDS])
-        return {node.pipe_code: [output.name for output in node.node_io.outputs] for node in graph_spec.nodes if node.pipe_code}
+        return [(node.pipe_code, [output.name for output in node.node_io.outputs]) for node in graph_spec.nodes if node.pipe_code]
 
     async def test_branch_iteration_order_does_not_change_the_graph(self, mocker: MockerFixture) -> None:
         """Both iteration orders must yield the same graph — that is what sorting buys."""
@@ -142,5 +142,15 @@ class TestDryRunConditionBranchOrder:
         assert forward == reverse
         # Pin the value too, not just the agreement: the loop ends on the default outcome's pipe,
         # so the enclosing sequence's output is always alpha's stuff, although alpha sorts first.
-        # Following set iteration order instead, these two runs disagree.
-        assert forward["respond"] == ["alpha_result"]
+        # Following set iteration order instead, these two runs disagree. Every branch stores its
+        # output under the condition step's result, `response`, so the order of the branches' nodes
+        # says which ran last.
+        assert forward == [
+            ("respond", ["response"]),
+            ("classify", ["classified"]),
+            ("route", ["response"]),
+            ("beta_branch", ["response"]),
+            ("write_beta", ["beta_result"]),
+            ("alpha_branch", ["response"]),
+            ("write_alpha", ["alpha_result"]),
+        ]

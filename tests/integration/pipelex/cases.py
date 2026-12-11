@@ -550,16 +550,17 @@ steps = [
 
 
 class InputUnresolvedBundles:
-    """A bundle whose dry run fails on ``pipe.input_unresolved`` inside a batch's branch, past every load check."""
+    """A bundle batching a sequence that routes each item through a condition whose outcomes are sequences."""
 
     DOMAIN = "cv_screening"
     SOURCE = "main.mthds"
 
     # `screen_cvs` batches `screen_cv` over the CVs. `screen_cv` routes each CV through the condition `route_candidate`
     # to one of two sequences, then `polish_reply` reads `routed`, the condition step's result. Each outcome sequence
-    # stores its reply under its own last step's result, `invitation` or `rejection`, and none under `routed`: a nested
-    # sequence never stores its result under the outer step's result name (L-261005-675170), so `polish_reply` cannot
-    # read `routed`. When that item is fixed this bundle validates, and the test reading it needs another miss.
+    # stores its reply under its own last step's result, `invitation` or `rejection`, and the outcome's output under the
+    # condition step's result, `routed`, so the bundle validates. A method whose dry run misses a value is refused at load
+    # before then, so the test reading this bundle makes the miss itself: it stops the outcome sequences from storing
+    # their output under `routed`, as a runtime failing to store a value the method's flow promised would.
     BATCH_OVER_CONDITION = """
 domain      = "cv_screening"
 description = "Screen every CV, inviting or rejecting each candidate"
