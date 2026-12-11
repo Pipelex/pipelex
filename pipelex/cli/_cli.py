@@ -339,7 +339,9 @@ app.add_typer(
     help="Apply deterministic safe fixes to a bundle (.mthds) and re-validate until valid, or migrate a method's function names",
 )
 app.command(name="resolve", help="Resolve a bundle closure into the normalized library crate (JSON or TOML) on stdout")(resolve_cmd)
-app.add_typer(codegen_app, name="codegen", help="Project the resolved crate into typed, runnable artifacts (types, inputs) and check for drift")
+app.add_typer(
+    codegen_app, name="codegen", help="Project the resolved crate into typed, runnable artifacts (types, inputs, contracts) and check for drift"
+)
 app.add_typer(run_app, name="run", help="Run a method, a pipe, or a bundle (.mthds), on this machine or on the hosted Pipelex API (--hosted)")
 app.add_typer(graph_app, name="graph", help="Generate and render execution graphs")
 app.add_typer(show_app, name="show", help="Show configuration, pipes, and list AI models")

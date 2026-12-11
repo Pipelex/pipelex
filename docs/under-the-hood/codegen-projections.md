@@ -96,10 +96,64 @@ Two command families drive the engine:
 - **`pipelex codegen <kind> …`** — the two-axis projection family (`kind` × `--target`):
     - `pipelex codegen types --target ts-zod|python-pydantic|python-structures [-o DIR] [PATH]… [-L DIR]…` — projects the crate's concept set for a target and writes each emitted file under the output directory.
     - `pipelex codegen inputs [--pipe <ref>] [-f json|toml] [--explicit] [-o FILE] [PATH]… [-L DIR]…` — projects a runnable inputs template for one pipe (Smart Inputs light shape by default, `--explicit` for the envelope), selected by qualified `--pipe` and defaulting to the closure's declared `main_pipe`.
+    - `pipelex codegen contracts [-o FILE] [PATH]… [-L DIR]…` — writes the method's [contracts document](#the-contracts-document): the pipe I/O contracts, input form and output form of every pipe the closure declares, keyed by pipe ref, with the default pipe and the runnability facts, to `contracts.json` unless `-o` names another file.
 
-Both codegen commands load and normalize the crate through the same shared helper the resolver uses (`pipelex/cli/commands/crate_loading.py`), so they share the resolve/validate exit-code contract.
+The three codegen commands that read a bundle load and normalize the crate through the same shared helper the resolver uses (`pipelex/cli/commands/crate_loading.py`), so they share the resolve/validate exit-code contract. Each `PATH` is a `.mthds` file or a directory of them, and with no `PATH` and no `-L` the default library directories apply, as for `pipelex resolve`.
 
-The **agent CLI mirrors** the family for machine consumers: `pipelex-agent codegen types --target <flavor>` runs the same engine and emission layer but presents through the agent CLI's two-stream envelopes (`--format markdown|json` on stdout for success, `--error-format` on stderr for errors — markdown default), and `pipelex-agent codegen check` is the same offline drift check with the verdict as a structured envelope: up-to-date is a success envelope, drift is the problem `pipelex.codegen.drifted`, its `params.artifacts` naming the drifted files and a `drifts[]` member beside it enumerating them by category (exit `1`), and a missing or unreadable lock is a no-verdict problem, `pipelex.codegen.lock_not_found` or `pipelex.codegen.lock_invalid` (exit `2`). There is no `pipelex-agent codegen inputs` — the existing `pipelex-agent inputs` group already surfaces that projection. The legacy `build` family rides the same engine: `pipelex build inputs` renders through the same `input_renderer` engine as `codegen inputs` (they cannot diverge), and `pipelex build structures` is a thin alias of `codegen types --target python-structures` (the old always-qualified per-file generator is gone — the alias emits the single stamped `structures.py` + `codegen.lock`, bare-when-unique names).
+The **agent CLI mirrors** the family for machine consumers: `pipelex-agent codegen types --target <flavor>` runs the same engine and emission layer but presents through the agent CLI's two-stream envelopes (`--format markdown|json` on stdout for success, `--error-format` on stderr for errors — markdown default), and `pipelex-agent codegen check` is the same offline drift check with the verdict as a structured envelope: up-to-date is a success envelope, drift is the problem `pipelex.codegen.drifted`, its `params.artifacts` naming the drifted files and a `drifts[]` member beside it enumerating them by category (exit `1`), and a missing or unreadable lock is a no-verdict problem, `pipelex.codegen.lock_not_found` or `pipelex.codegen.lock_invalid` (exit `2`). There is no `pipelex-agent codegen inputs` — the existing `pipelex-agent inputs` group already surfaces that projection — and no `pipelex-agent codegen contracts`: the document is JSON, the contract itself, meant for a build step or a host embedding Pipelex rather than for an agent to read. The legacy `build` family rides the same engine: `pipelex build inputs` renders through the same `input_renderer` engine as `codegen inputs` (they cannot diverge), and `pipelex build structures` is a thin alias of `codegen types --target python-structures` (the old always-qualified per-file generator is gone — the alias emits the single stamped `structures.py` + `codegen.lock`, bare-when-unique names).
+
+## The contracts document
+
+`pipelex codegen contracts` writes what the hosted [`POST /v1/pipe-io`](../api-server/pipe-io.md) route answers for the whole method, derived locally: no API key, no network. A project that generates code from a method, such as a typed client or a workflow wrapping it, runs it at build time and commits the result, instead of calling the hosted plane for its contracts. The three artifact maps are the standard's own, derived by `build_pipe_io_artifacts`, the builder the route, `/v1/validate` and every run call, so for a closure the route also accepts they equal the route's maps under `all_pipes: true`.
+
+The document is one JSON object, its members in this order:
+
+- `engine_version` and `crate_fingerprint`: the `pipelex` version that derived it and the semantic hash of the normalized crate it was derived from, so a lone file still says where it came from.
+- `default_pipe_ref` (string or `null`): the closure's single declared `main_pipe`, qualified, read back off the pipe it selects. It is `null` when the closure declares none, declares several across its domains, or declares one that selects no pipe. This is the `/v1/pipe-io` selection chain for a method sent without a root `METHODS.toml`, and the default of `pipelex codegen inputs`; the manifest's `main_pipe` is not read.
+- `pending_signatures` and `is_runnable`: what they mean on `/v1/validate` and `/v1/pipe-io` — the qualified refs of the pipes still declared as signatures, sorted, and `not pending_signatures`. No dry run backs them.
+- `is_runnable_by_pipe`: whether each pipe can run, `false` for a signature and for a pipe that reaches one through the pipes it calls. A dependency package's signature counts here, though `pending_signatures` leaves it out.
+- `pipe_io_contracts`, `input_form` and `output_form`: the standard's three artifacts, keyed by qualified pipe ref.
+
+```json
+{
+  "engine_version": "0.134.2",
+  "crate_fingerprint": "9b6fd57c…d3d9e7",
+  "default_pipe_ref": "summaries.process_doc",
+  "pending_signatures": ["summaries.summarize_extracted"],
+  "is_runnable": false,
+  "is_runnable_by_pipe": {
+    "summaries.extract_doc": true,
+    "summaries.process_doc": false,
+    "summaries.summarize_extracted": false
+  },
+  "pipe_io_contracts": { "summaries.extract_doc": { "inputs": { … }, "output": { … } }, … },
+  "input_form": { "summaries.extract_doc": { … }, … },
+  "output_form": { "summaries.extract_doc": { … }, … }
+}
+```
+
+The four pipe maps share one key set, every pipe the closure itself declares, its dependency packages' pipes left out, and they are ordered by pipe ref, whatever order the bundles declare their pipes in or the file system lists them. Inside an artifact, members keep the standard model's field order, and an input form keeps the inputs in the order their author wrote them, so nothing is sorted that carries meaning. The text follows the projection corpus's byte discipline: two-space indent, non-ASCII characters written as they are, one trailing newline, and null members kept, such as a contract's `item_count: null`. The same bundle under the same engine version therefore renders the same bytes, and the command writes the file only when its content changed, as `codegen types` and `codegen inputs` do.
+
+The document is JSON, which carries no comment, so it is neither stamped nor recorded in `codegen.lock`, and `pipelex codegen check` does not cover it. A project that commits it detects drift by regenerating it and comparing, or by recording its hash itself.
+
+### Generating the document in process
+
+A host that embeds Pipelex gets the same document without a subprocess through `pipelex.codegen.contracts`, the supported Python entry point:
+
+- **`generate_method_contracts(*, library_dirs: Sequence[Path]) -> MethodContracts`** loads the closure of `library_dirs` (each a `.mthds` file or a directory of them) into a library of its own, derives the document and tears the library down, leaving the caller's current library current again. Pipelex must already be booted with `Pipelex.make`; inference is never needed. It raises what the command's loader maps to its exit codes: `LibraryLoadingError` or `PipeLibraryError` for an invalid library, `FileNotFoundError` or `BundleClosureEmptyError` for a closure that could not be assembled, and `PipeIOContractError` when a pipe's JSON Schema cannot be rendered.
+- **`MethodContracts`** is the document as a frozen pydantic model, its fields the members above, and **`MethodContracts.render()`** returns the exact text the command writes.
+- **`build_method_contracts(*, crate: LibraryCrate) -> MethodContracts`** is the derivation alone, for a caller that already holds the closure's library loaded and current with its normalized crate, as the command does.
+
+```python
+from pathlib import Path
+
+from pipelex.codegen.contracts import generate_method_contracts
+from pipelex.pipelex import Pipelex
+
+Pipelex.make()
+contracts = generate_method_contracts(library_dirs=[Path("method/")])
+Path("generated/contracts.json").write_text(contracts.render(), encoding="utf-8", newline="\n")
+```
 
 ## The trust chain: stamps, lock, and the offline check
 

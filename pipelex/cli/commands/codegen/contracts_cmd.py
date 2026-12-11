@@ -1,0 +1,74 @@
+"""CLI command `pipelex codegen contracts`: write a method's I/O contracts document.
+
+Thin wiring over `build_method_contracts` (`pipelex/codegen/contracts.py`): load and normalize the closure into a
+crate, derive the trio the hosted `/v1/pipe-io` route answers (`pipe_io_contracts`, `input_form`, `output_form`)
+for every pipe the closure declares, with the default pipe and the runnability facts, and write the rendered JSON
+document. The verdict (resolved / invalid library) rides the resolve exit codes via `load_normalized_crate_or_exit`;
+the success stream names the written file.
+
+A host embedding Pipelex gets the same document in process through `generate_method_contracts`.
+"""
+
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from posthog import tag
+
+from pipelex.cli.cli_factory import make_pipelex_for_cli
+from pipelex.cli.commands.crate_loading import load_normalized_crate_or_exit
+from pipelex.cli.error_handlers import ErrorContext
+from pipelex.codegen.contracts import DEFAULT_CONTRACTS_FILE_NAME, build_method_contracts
+from pipelex.pipelex import Pipelex
+from pipelex.pipeline.usage_stats_reporting import CodeGenerationReport
+from pipelex.runtime_hub import get_telemetry_manager
+from pipelex.system.runtime import IntegrationMode
+from pipelex.system.telemetry.events import EventProperty
+from pipelex.system.usage_stats.usage_stats_contract import UsageStatsCodegenArtifact
+from pipelex.tools.misc.file_utils import ensure_directory_for_file_path, failable_load_text_from_path, save_text_to_path
+from pipelex.tools.misc.package_utils import get_package_version
+
+COMMAND = "codegen"
+SUB_COMMAND = "contracts"
+
+
+def codegen_contracts_cmd(
+    paths: Annotated[
+        list[Path] | None,
+        typer.Argument(help=".mthds bundles, or directories of them, to resolve into the closure (added to --library-dir)."),
+    ] = None,
+    output: Annotated[
+        str,
+        typer.Option("--output", "-o", help=f"Path of the contracts document to write (default: {DEFAULT_CONTRACTS_FILE_NAME})."),
+    ] = DEFAULT_CONTRACTS_FILE_NAME,
+    library_dir: Annotated[
+        list[Path] | None,
+        typer.Option("--library-dir", "-L", help="Directory of .mthds bundles to load (repeatable)."),
+    ] = None,
+) -> None:
+    """Write the closure's I/O contracts, input form and output form, keyed by pipe ref, as one JSON document."""
+    make_pipelex_for_cli(context=ErrorContext.VALIDATION, needs_inference=False)
+    destination = Path(output).expanduser()
+
+    try:
+        # The usage statistics vocabulary names no contracts artifact, so the generation is reported as `other`.
+        with get_telemetry_manager().telemetry_context(), CodeGenerationReport(artifact=UsageStatsCodegenArtifact.OTHER) as generation_report:
+            tag(name=EventProperty.INTEGRATION, value=IntegrationMode.CLI)
+            tag(name=EventProperty.PIPELEX_VERSION, value=get_package_version())
+            tag(name=EventProperty.CLI_COMMAND, value=f"{COMMAND} {SUB_COMMAND}")
+
+            combined_dirs: list[Path] = [*(paths or []), *(library_dir or [])]
+            crate = load_normalized_crate_or_exit(library_dirs=combined_dirs or None)
+            generation_report.describe(crate=crate)
+
+            content = build_method_contracts(crate=crate).render()
+            # Write-if-changed, like `codegen types` and `codegen inputs`: no mtime churn and a truthful verdict
+            # when the committed document is already current.
+            if failable_load_text_from_path(destination) == content:
+                typer.secho(f"Unchanged {destination}", fg=typer.colors.BLUE)
+            else:
+                ensure_directory_for_file_path(file_path=destination)
+                save_text_to_path(text=content, path=destination)
+                typer.secho(f"Generated {destination}", fg=typer.colors.GREEN)
+    finally:
+        Pipelex.teardown_if_needed()
