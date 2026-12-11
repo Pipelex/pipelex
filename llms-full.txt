@@ -24,7 +24,7 @@ Describe how the work gets done in plain English, and your coding agent builds i
 
 -   :material-rocket-launch: **[Quick Start](./get-started/quick-start.md)**
 
-    Sign up, install the Pipelex plugin in Claude Code or Codex, and ask your agent for the method you want — then run it from your chatbot, as a webapp, or via API.
+    Sign up, save your Pipelex key, install the Pipelex plugin in Claude Code, Codex or Mistral Vibe, and ask your agent for the method you want — then run it from your chatbot, as a webapp, or via API.
 
 -   :material-laptop: **[Run It Yourself](./get-started/run-it-yourself.md)**
 
@@ -127,7 +127,7 @@ MTHDS is the open standard behind Pipelex methods. It defines the language, the 
 
 !!! info "Build and run methods with Pipelex"
 
-    - **[Pipelex plugin](./features/pipelex-plugin.md)** — The Pipelex plugin for Claude Code and Codex: skills that build and run methods, a hook that checks every edit, and the Pipelex tools
+    - **[Pipelex plugin](./features/pipelex-plugin.md)** — The Pipelex plugin for Claude Code, Codex and Mistral Vibe: skills that build and run methods, a hook that checks every edit, and the Pipelex tools
     - **[Pipelex MCP](https://github.com/Pipelex/pipelex-mcp)** — The Pipelex MCP, which ChatGPT or Claude adds to run the methods saved in your account
 
 
@@ -135,9 +135,10 @@ MTHDS is the open standard behind Pipelex methods. It defines the language, the 
 
 <!--
 Adapted from the onboarding source's front-door assembly, last re-read against the rendered file at
-Pipelex/.github@50bb5ba (onboarding/rendered/front-door.md). Every paragraph and every command is a
-block's own words, so a change lands in the blocks first and is then carried here. Step 3 takes the
-longer first-run/agent.md rather than the assembly's agent-short.md, and the webapp and API sections
+Pipelex/.github@938c4de (onboarding/rendered/front-door.md). Every paragraph and every command is a
+block's own words, so a change lands in the blocks first and is then carried here. Step 4 takes the
+longer first-run/agent.md rather than the assembly's agent-short.md, plus agent-short.md's sentence
+naming Mistral Vibe's skills, and the webapp and API sections
 take first-run/webapp.md, key.md, first-run/api-http.md, first-run/api-typescript.md and
 first-run/api-python.md, where the assembly only links to them. This page's own are the headings, the
 content tabs standing in for the assembly's <details> wrappers, the sentences pointing at other pages (the SDK references are the links-tail blocks), and the closing section, since the assembly's
@@ -154,7 +155,17 @@ Pipelex lets you build AI methods with your coding agent and run them anywhere: 
 
 Sign up at [app.pipelex.com](https://app.pipelex.com).
 
-## 2. Install the Pipelex plugin in your coding agent
+## 2. Save your Pipelex key
+
+Run this once in a terminal, for every agent:
+
+```bash
+npx -y @pipelex/mcp@latest login
+```
+
+It opens [app.pipelex.com](https://app.pipelex.com) in your browser, creates a key for your organization and saves it on your machine, where the Pipelex tools find it in every agent. It needs Node.js 24.14.1 or later on your `PATH`, as the plugin does, so check with `node --version` first. In Windows PowerShell, type `npx.cmd` where this line says `npx`.
+
+## 3. Install the Pipelex plugin in your coding agent
 
 The plugin gives your agent the skills that build methods, run them and put them in your software, a hook that checks every edit, and the Pipelex tools.
 
@@ -165,7 +176,7 @@ The plugin gives your agent the skills that build methods, run them and put them
     claude plugin install pipelex@pipelex-plugins
     ```
 
-    Claude Code asks for an API key when you enable the plugin, and stores it in your OS keychain — create one in your console at [app.pipelex.com](https://app.pipelex.com). The skills, the hook that checks every edit and the Pipelex tools load with it. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js on your `PATH`.
+    The plugin loads in your next Claude Code session; in a session already open, run `/reload-plugins`. The skills, the hook that checks every edit and the Pipelex tools load with it. The Pipelex tools use the key the login saved. To have the hook validate your methods too, run `/plugin configure pipelex@pipelex-plugins` in a session and paste a key (create one in your console at [app.pipelex.com](https://app.pipelex.com)): Claude Code stores it in your system keychain and hands it to the hook and to the Pipelex tools, in place of the login's key. Requires Claude Code 2.1.139 or later. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
 
     Claude Code also loads what you have added to your Claude account, so if you added the Pipelex MCP to Claude, Claude Code has it too. An agent with the plugin does not need the Pipelex MCP, and there is nothing to turn off: when both are present, the Pipelex MCP defers to the plugin's tools.
 
@@ -173,22 +184,38 @@ The plugin gives your agent the skills that build methods, run them and put them
 
     ```bash
     codex plugin marketplace add Pipelex/pipelex-plugins
-    export PIPELEX_API_KEY=plx_sk_...     # create one in your console at app.pipelex.com
+    codex plugin add pipelex@pipelex-plugins
     ```
 
-    Restart Codex, run `/plugins` to install `pipelex`, and trust the plugin hook on first run. Requires Codex 0.141 or later. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js on your `PATH`.
+    Then start Codex. Its first session with the plugin opens a **Hooks need review** screen, because Codex runs no hook until you trust it: choose **Review hooks** to read the Pipelex hook and trust it, or **Trust all and continue**. The Pipelex tools use the key the login saved. To have the hook validate your methods too, export a key in your shell profile, `export PIPELEX_API_KEY=plx_sk_...` (create one in your console at [app.pipelex.com](https://app.pipelex.com)): Codex hands it to the hook and to the Pipelex tools, in place of the login's key. Requires Codex 0.141 or later, on macOS or Linux. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
+
+=== "Mistral Vibe"
+
+    If you set `PIPELEX_HOME`, add `--env PIPELEX_HOME=<folder>` to the `vibe mcp add` line before you run it: Vibe hands the Pipelex tools none of your shell's variables, and a second `vibe mcp add pipelex` is refused.
+
+    ```bash
+    # Get the plugin and link it into Vibe's plugins folder
+    git clone https://github.com/Pipelex/pipelex-plugins.git ~/.local/share/pipelex-plugins
+    mkdir -p "${VIBE_HOME:-$HOME/.vibe}/plugins"
+    ln -s ~/.local/share/pipelex-plugins/pipelex-vibe "${VIBE_HOME:-$HOME/.vibe}/plugins/pipelex"
+
+    # Add the Pipelex tools to Vibe
+    vibe mcp add pipelex --transport stdio --command npx --arg=-y --arg @pipelex/mcp@latest --startup-timeout-sec 60
+    ```
+
+    Then start a new Vibe session, where `/plugins` lists the plugin. Vibe has no plugin marketplace, so it loads the plugin from your copy of its repository, and the Pipelex tools go in your Vibe configuration, which starts them in your project. The tools use the key the login saved; to have the hook validate your methods too, export the key in the shell you start Vibe from, `export PIPELEX_API_KEY=plx_sk_...` (create one in your console at [app.pipelex.com](https://app.pipelex.com)). Requires Mistral Vibe 3.0.4 or later, on macOS or Linux. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
 
 What the plugin holds, skill by skill, is on the [Pipelex Plugin](../features/pipelex-plugin.md) page.
 
-## 3. Ask your agent for the method you want
+## 4. Ask your agent for the method you want
 
 > Design a method that reads an invoice PDF and returns the supplier, the total and the line items. Then run it on `~/Downloads/invoice.pdf` and save it to my Pipelex account.
 
-`/pipelex-design` writes the method, the hook checks it on every edit, `/pipelex-inputs` gets your file ready, and `/pipelex-run` starts it and prints a run id. Come back to that id for the status, the results or the files it produced, days later if you want. `/pipelex-catalog` saves the method to your account, where your chatbot can run it too.
+`/pipelex-design` writes the method, the hook checks it on every edit, `/pipelex-inputs` gets your file ready, and `/pipelex-run` starts it and prints a run id. Come back to that id for the status, the results or the files it produced, days later if you want. `/pipelex-catalog` saves the method to your account, where your chatbot can run it too. Mistral Vibe names the plugin's skills after it: `/pipelex:pipelex-design` and so on.
 
 ## Run your methods from your chatbot
 
-The Pipelex MCP is a connector for your chatbot (ChatGPT, Claude): it gives it access to the Pipelex service, so it can list the methods saved in your account and run them right in the conversation. Your methods become your chatbot's tools. To build a method, use the Pipelex plugin in a coding agent such as Claude Code or Codex, as in steps 2 and 3 above.
+The Pipelex MCP is a connector for your chatbot (ChatGPT, Claude): it gives it access to the Pipelex service, so it can list the methods saved in your account and run them right in the conversation. Your methods become your chatbot's tools. To build a method, use the Pipelex plugin in a coding agent such as Claude Code, Codex or Mistral Vibe, as in steps 2 to 4 above.
 
 Add the Pipelex MCP in your chatbot's settings by the address below — in Claude, that is **Add custom connector** — then sign in with your Pipelex account when asked. Nothing to install and no key: the Pipelex MCP runs on your signed-in session.
 
@@ -1351,7 +1378,7 @@ This section covers all Pipelex capabilities, organized by area.
 
 -   **[Pipelex Plugin](pipelex-plugin.md)**
 
-    The Pipelex plugin for Claude Code and Codex: skills that build and run methods, a hook that checks every edit, and the Pipelex tools.
+    The Pipelex plugin for Claude Code, Codex and Mistral Vibe: skills that build and run methods, a hook that checks every edit, and the Pipelex tools.
 
 -   **[CLI](cli.md)**
 
@@ -1837,19 +1864,28 @@ No judgment model is served out of the box: a judgment names its model, such as 
 
 <!--
 The install commands and the sentences around them are adapted from the onboarding source's
-front-door assembly, last re-read against the rendered file at Pipelex/.github@50bb5ba
-(onboarding/rendered/front-door.md): the blocks install/claude-code.md and install/codex.md, copied
-verbatim, the Node.js requirement included. The skills, the hook and the tools summarize the plugin's own README, which stays their
+front-door assembly, last re-read against the rendered file at Pipelex/.github@938c4de
+(onboarding/rendered/front-door.md): the blocks login.md, install/claude-code.md, install/codex.md and
+install/mistral-vibe.md, copied verbatim, the Node.js requirement included, and agent-short.md's
+sentence naming Mistral Vibe's skills. The skills, the hook and the tools summarize the plugin's own README, which stays their
 reference.
 -->
 
 # Pipelex Plugin
 
-The Pipelex plugin is how you build methods with your coding agent, Claude Code or Codex: it gives your agent the skills that write and run them, a hook that checks every edit, and the Pipelex tools. It works against the hosted Pipelex API, so you need an account at [app.pipelex.com](https://app.pipelex.com) and an API key from your console there.
+The Pipelex plugin is how you build methods with your coding agent, Claude Code, Codex or Mistral Vibe: it gives your agent the skills that write and run them, a hook that checks every edit, and the Pipelex tools. It works against the hosted Pipelex API, so you need an account at [app.pipelex.com](https://app.pipelex.com) and the Pipelex key you save once with the login below.
 
 Its source, its full documentation and its release notes are at [github.com/Pipelex/pipelex-plugins](https://github.com/Pipelex/pipelex-plugins).
 
 ## Install
+
+First save your Pipelex key. Run this once in a terminal, for every agent:
+
+```bash
+npx -y @pipelex/mcp@latest login
+```
+
+It opens [app.pipelex.com](https://app.pipelex.com) in your browser, creates a key for your organization and saves it on your machine, where the Pipelex tools find it in every agent. It needs Node.js 24.14.1 or later on your `PATH`, as the plugin does, so check with `node --version` first. In Windows PowerShell, type `npx.cmd` where this line says `npx`.
 
 === "Claude Code"
 
@@ -1858,7 +1894,7 @@ Its source, its full documentation and its release notes are at [github.com/Pipe
     claude plugin install pipelex@pipelex-plugins
     ```
 
-    Claude Code asks for an API key when you enable the plugin, and stores it in your OS keychain — create one in your console at [app.pipelex.com](https://app.pipelex.com). The skills, the hook that checks every edit and the Pipelex tools load with it. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js on your `PATH`.
+    The plugin loads in your next Claude Code session; in a session already open, run `/reload-plugins`. The skills, the hook that checks every edit and the Pipelex tools load with it. The Pipelex tools use the key the login saved. To have the hook validate your methods too, run `/plugin configure pipelex@pipelex-plugins` in a session and paste a key (create one in your console at [app.pipelex.com](https://app.pipelex.com)): Claude Code stores it in your system keychain and hands it to the hook and to the Pipelex tools, in place of the login's key. Requires Claude Code 2.1.139 or later. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
 
     Claude Code also loads what you have added to your Claude account, so if you added the Pipelex MCP to Claude, Claude Code has it too. An agent with the plugin does not need the Pipelex MCP, and there is nothing to turn off: when both are present, the Pipelex MCP defers to the plugin's tools.
 
@@ -1866,16 +1902,32 @@ Its source, its full documentation and its release notes are at [github.com/Pipe
 
     ```bash
     codex plugin marketplace add Pipelex/pipelex-plugins
-    export PIPELEX_API_KEY=plx_sk_...     # create one in your console at app.pipelex.com
+    codex plugin add pipelex@pipelex-plugins
     ```
 
-    Restart Codex, run `/plugins` to install `pipelex`, and trust the plugin hook on first run. Requires Codex 0.141 or later. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js on your `PATH`.
+    Then start Codex. Its first session with the plugin opens a **Hooks need review** screen, because Codex runs no hook until you trust it: choose **Review hooks** to read the Pipelex hook and trust it, or **Trust all and continue**. The Pipelex tools use the key the login saved. To have the hook validate your methods too, export a key in your shell profile, `export PIPELEX_API_KEY=plx_sk_...` (create one in your console at [app.pipelex.com](https://app.pipelex.com)): Codex hands it to the hook and to the Pipelex tools, in place of the login's key. Requires Codex 0.141 or later, on macOS or Linux. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
 
-Then ask your agent for the method you want, as in step 3 of the [Quick Start](../get-started/quick-start.md#3-ask-your-agent-for-the-method-you-want).
+=== "Mistral Vibe"
+
+    If you set `PIPELEX_HOME`, add `--env PIPELEX_HOME=<folder>` to the `vibe mcp add` line before you run it: Vibe hands the Pipelex tools none of your shell's variables, and a second `vibe mcp add pipelex` is refused.
+
+    ```bash
+    # Get the plugin and link it into Vibe's plugins folder
+    git clone https://github.com/Pipelex/pipelex-plugins.git ~/.local/share/pipelex-plugins
+    mkdir -p "${VIBE_HOME:-$HOME/.vibe}/plugins"
+    ln -s ~/.local/share/pipelex-plugins/pipelex-vibe "${VIBE_HOME:-$HOME/.vibe}/plugins/pipelex"
+
+    # Add the Pipelex tools to Vibe
+    vibe mcp add pipelex --transport stdio --command npx --arg=-y --arg @pipelex/mcp@latest --startup-timeout-sec 60
+    ```
+
+    Then start a new Vibe session, where `/plugins` lists the plugin. Vibe has no plugin marketplace, so it loads the plugin from your copy of its repository, and the Pipelex tools go in your Vibe configuration, which starts them in your project. The tools use the key the login saved; to have the hook validate your methods too, export the key in the shell you start Vibe from, `export PIPELEX_API_KEY=plx_sk_...` (create one in your console at [app.pipelex.com](https://app.pipelex.com)). Requires Mistral Vibe 3.0.4 or later, on macOS or Linux. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
+
+Then ask your agent for the method you want, as in step 4 of the [Quick Start](../get-started/quick-start.md#4-ask-your-agent-for-the-method-you-want).
 
 ## Skills
 
-Your agent picks the skill your request calls for, and you can also name one yourself.
+Your agent picks the skill your request calls for, and you can also name one yourself. Mistral Vibe names the plugin's skills after it: `/pipelex:pipelex-design` and so on.
 
 | Skill | What it does |
 |-------|--------------|
@@ -1895,7 +1947,7 @@ Your agent picks the skill your request calls for, and you can also name one you
 
 ## The hook
 
-After every edit to a `.mthds` file, the hook lints it and formats it in place on your machine, offline, then validates the whole method on the hosted Pipelex API when a key is set. A failed check returns to your agent with the line to fix. Without a key, the hook still lints and formats every edit and skips only the validation. [How the hook works](https://github.com/Pipelex/pipelex-plugins/blob/main/docs/hooks.md).
+After every edit to a `.mthds` file, the hook lints it and formats it in place on your machine, offline, then validates the whole method on the hosted Pipelex API when you have given your agent a key (the key the login saved does not reach the hook). A failed check returns to your agent with the line to fix. Without one, the hook still lints and formats every edit and skips only the validation. [How the hook works](https://github.com/Pipelex/pipelex-plugins/blob/main/docs/hooks.md).
 
 ## The Pipelex tools
 
@@ -9920,6 +9972,7 @@ A `PipeSequence` defines a list of `steps`. A step is either a **pipe step**, wh
 -   The `input` of the `PipeSequence` is passed to the first pipe in the sequence.
 -   The `output` of each intermediate step is named via the `result` key and becomes available in the working memory for all subsequent steps.
 -   The final `output` of the `PipeSequence` is the output produced by the very last step in the sequence, a pipe step's output or the value a binding step binds.
+-   A step whose pipe is itself a `PipeSequence`, or a `PipeCondition` whose chosen outcome is one, stores that nested sequence's output under the step's own `result`, beside every name the nested steps store in the caller's working memory. A nested sequence ending with `{ pipe = "write_invitation", result = "invitation" }`, called as `{ pipe = "invite", result = "routed" }`, leaves both `invitation` and `routed`, holding the same value. A value an earlier step stored under `routed` is replaced, and when the nested output is absent, `routed` is recorded absent.
 
 ## Configuration
 
@@ -26398,14 +26451,10 @@ It decides nothing. The HTTP status is the code's own, declared in its registry 
 The code says who must act and what the reader is told, so the raise site that knows which code applies, and holds the facts its sentences need, says so where it raises. A class whose raise sites need different readings declares a set, and each site chooses its code with `with_error_code()` and gives the parameters only it knows with `with_params()`:
 
 ```python
-raise (
-    PipeRunInputsError(message=msg, run_mode=run_mode, pipe_code=pipe_code, missing_inputs=missing_names)
-    .with_error_code(CoreCode.INPUT_MISSING)
-    .with_params(input=missing_inputs_str)
-)
+raise PipeRunInputsError(message=msg, run_mode=run_mode, pipe_code=pipe_code, missing_inputs=missing_names).with_error_code(CoreCode.INPUT_MISSING)
 ```
 
-A pipe checking that its required inputs are present tells the two cases apart by its stack: at the entry pipe, a missing input is one the request left out, `input.missing` with its `input` parameter; below it, it is one an earlier step of the method did not produce, `pipe.input_unresolved` with its `variable` parameter. The message, which also lists the inputs that may be omitted, is the operator's diagnostics; the caller reads `The request does not give the input 'name', which the method requires.` and the step `Add the input 'name' to the request, then send it again.`
+A pipe checking that its required inputs are present tells the two cases apart by its stack: at the entry pipe, a missing input is one the request left out, `input.missing` with its `input` parameter; below it, it is one an earlier step of the method did not produce, `pipe.input_unresolved` with its `variable` parameter. The site needs no `with_params()` for either: `PipeRunInputsError` holds the names it could not read, its `missing_inputs` or else its `variable_name`, and its `problem_params()` gives them as both `variable` and `input`, the code keeping the one it declares, so every site raising it under one of those codes, a sequence step or a batch whose list is missing included, renders its code's sentence whole rather than falling back on its title. A site choosing `method.wiring_invalid` still gives that code's `variable_path` and `finding` with `with_params()`, which no fact of the class holds. The message, which also lists the inputs that may be omitted, is the operator's diagnostics; the caller reads `The request does not give the input 'name', which the method requires.` and the step `Add the input 'name' to the request, then send it again.`
 
 Because no caller reads a message, a raise site vouches for its message only toward the operator, and it carries no run's data even there ([What a message may carry](#what-a-message-may-carry)): a model output that does not fit its structure is named by its fields and the reasons it was refused, a `PipeFunc` crash by the class of what the function raised, a template that fails to render by a fixed sentence naming the class Jinja2 raised and its line, and an input resource by the input it was given as, while their caller reads the code's sentences. A raise site's only duty toward the caller is its parameters, which the caller view shows: it gives only the caller's own names and values (pipe codes, concept codes, variable names, the model as the method wrote it), and a fact only an operator may read is a parameter the registry marks `operator_only`.
 
@@ -26842,7 +26891,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.134.1` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.134.2` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
