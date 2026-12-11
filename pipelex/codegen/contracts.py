@@ -71,8 +71,9 @@ class MethodContracts(BaseModel):
     """A method's I/O contracts: the standard's three artifacts keyed by `pipe_ref`, with the facts that select a pipe.
 
     The three artifact maps and `is_runnable_by_pipe` share one key set, every pipe the closure declares, its
-    dependency packages' pipes left out. `default_pipe_ref`, `pending_signatures` and `is_runnable` mean what they
-    mean on the `/v1/pipe-io` route's valid arm, the method's `METHODS.toml` being the one `find_method_manifest` reads.
+    dependency packages' pipes left out. `pending_signatures` and `is_runnable` mean what they mean on the
+    `/v1/pipe-io` route's valid arm, and so does `default_pipe_ref`, the method's `METHODS.toml` being the one
+    `find_method_manifest` reads, except for a closure of one `.mthds` file, which starts at that file's own `main_pipe`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -193,7 +194,7 @@ def generate_method_contracts(*, library_dirs: Sequence[Path]) -> MethodContract
 def find_method_manifest(*, library_dirs: Sequence[Path]) -> MethodsManifest | None:
     """The `METHODS.toml` of the method a closure names, or `None` when it names no single method folder.
 
-    A closure names a method folder when it is exactly one directory. Its method is then rooted, as `pipelex run`
+    A closure names a method folder when it is exactly one directory, however many times it names it. Its method is then rooted, as `pipelex run`
     roots a folder it is handed, at the nearest directory at or above it holding a `METHODS.toml`, the walk stopping
     at a `.git` entry or the file system's root (the standard's manifest discovery), and that manifest is read. A
     closure of one `.mthds` file, of several paths, or of none has no manifest here: a run of a lone file starts at
@@ -202,10 +203,8 @@ def find_method_manifest(*, library_dirs: Sequence[Path]) -> MethodsManifest | N
     Raises:
         MethodEntryError: The manifest found cannot be read (`method.package_invalid`).
     """
-    if len(library_dirs) != 1:
-        return None
-    directory = library_dirs[0].expanduser()
-    if not directory.is_dir():
+    directory = _lone_root(library_dirs=library_dirs)
+    if directory is None or not directory.is_dir():
         return None
     try:
         manifest_directory = find_manifest_directory(directory.resolve())
@@ -255,20 +254,28 @@ def _default_pipe_ref(*, crate: LibraryCrate, library_dirs: Sequence[Path], mani
 
 def _lone_bundle_file(*, library_dirs: Sequence[Path]) -> Path | None:
     """The `.mthds` file a closure names when it is exactly one, or `None`."""
-    if len(library_dirs) != 1:
-        return None
-    path = library_dirs[0].expanduser()
-    return path if path.is_file() else None
+    path = _lone_root(library_dirs=library_dirs)
+    return path if path is not None and path.is_file() else None
+
+
+def _lone_root(*, library_dirs: Sequence[Path]) -> Path | None:
+    """The one path a closure names, or `None` when it names several or none.
+
+    A path named twice, such as a folder given both as a path and as a `-L` directory, is one root: it loads once.
+    """
+    roots = [library_dir.expanduser() for library_dir in library_dirs]
+    return roots[0] if len({root.resolve() for root in roots}) == 1 else None
 
 
 def _main_pipe_refs_of_file(*, bundle_file: Path) -> list[str]:
     """The qualified `main_pipe` the loaded library's bundle read from `bundle_file` declares, or none.
 
     A file of a method tree loads with its sibling bundles, so the closure's declarations are not the file's own.
+    The files are compared by identity: the load names a bundle as the disk spells it, where the path given may
+    spell it in another letter case on a file system that ignores case.
     """
-    resolved_file = bundle_file.resolve()
     return [
         f"{blueprint.domain}.{blueprint.main_pipe}"
         for blueprint in get_library_manager().get_accumulated_blueprints(get_current_library())
-        if blueprint.main_pipe and blueprint.host_bundle_file is not None and blueprint.host_bundle_file.resolve() == resolved_file
+        if blueprint.main_pipe and blueprint.host_bundle_file is not None and blueprint.host_bundle_file.samefile(bundle_file)
     ]

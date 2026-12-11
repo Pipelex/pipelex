@@ -185,10 +185,10 @@ class TestGenerateMethodContracts:
         assert json.loads(first)["default_pipe_ref"] == "contracts_probe.process_doc"
 
     def test_no_default_pipe_when_the_closure_declares_none(self, tmp_path: Path) -> None:
-        bundle = tmp_path / "probe.mthds"
-        bundle.write_text(MIXED_MTHDS.replace('main_pipe = "process_doc"\n', ""), encoding="utf-8")
+        method_dir = _method_folder(tmp_path=tmp_path)
+        (method_dir / "probe.mthds").write_text(MIXED_MTHDS.replace('main_pipe = "process_doc"\n', ""), encoding="utf-8")
 
-        assert generate_method_contracts(library_dirs=[bundle]).default_pipe_ref is None
+        assert generate_method_contracts(library_dirs=[method_dir]).default_pipe_ref is None
 
     def test_no_default_pipe_when_the_closure_declares_several(self, tmp_path: Path) -> None:
         method_dir = _method_folder(tmp_path=tmp_path)
@@ -215,6 +215,22 @@ class TestGenerateMethodContracts:
         (method_dir / "probe.mthds").rename(steps_dir / "probe.mthds")
 
         assert generate_method_contracts(library_dirs=[method_dir / "steps"]).default_pipe_ref == "contracts_probe.extract_doc"
+
+    def test_a_method_folder_named_twice_is_one_method(self, tmp_path: Path) -> None:
+        """A folder given both as a path and as a `-L` directory loads once, so its manifest still decides."""
+        method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="extract_doc")
+
+        contracts = generate_method_contracts(library_dirs=[method_dir, method_dir.parent / "." / "method"])
+
+        assert contracts.default_pipe_ref == "contracts_probe.extract_doc"
+
+    def test_a_lone_bundle_file_named_in_another_letter_case_keeps_its_main_pipe(self, tmp_path: Path) -> None:
+        method_dir = _method_folder(tmp_path=tmp_path)
+        other_case = method_dir / "PROBE.mthds"
+        if not other_case.exists():
+            pytest.skip("this file system tells letter case apart, so the other spelling names no file")
+
+        assert generate_method_contracts(library_dirs=[other_case]).default_pipe_ref == "contracts_probe.process_doc"
 
     def test_a_lone_bundle_file_reads_no_manifest(self, tmp_path: Path) -> None:
         """A run of a lone file starts at its own `main_pipe`, so the manifest beside it does not decide."""

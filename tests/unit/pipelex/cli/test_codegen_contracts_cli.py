@@ -17,7 +17,7 @@ import typer
 from pipelex.cli.commands.codegen.contracts_cmd import codegen_contracts_cmd
 from pipelex.codegen.contracts import DEFAULT_CONTRACTS_FILE_NAME, MethodContracts
 from pipelex.libraries.library_crate import LibraryCrate
-from pipelex.pipeline.exceptions import MethodEntryError
+from pipelex.pipeline.exceptions import MethodEntryError, PipeIOContractError
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture, MockType
@@ -115,6 +115,18 @@ class TestCodegenContractsCli:
         assert not destination.exists()
         # The load reads the same manifest, and would report it as a fault of this host's library.
         load.assert_not_called()
+
+    def test_a_json_schema_that_cannot_be_rendered_is_exit_2_and_nothing_is_written(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        self._neutralize_boot(mocker)
+        mocker.patch(f"{CONTRACTS}.load_normalized_crate_or_exit", return_value=LibraryCrate())
+        mocker.patch(f"{CONTRACTS}.build_method_contracts", side_effect=PipeIOContractError("no JSON Schema for 'ProbeThing'"))
+        destination = tmp_path / "contracts.json"
+
+        with pytest.raises(typer.Exit) as exc_info:
+            codegen_contracts_cmd(paths=[tmp_path], output=str(destination), library_dir=None)
+
+        assert exc_info.value.exit_code == 2
+        assert not destination.exists()
 
     def test_write_if_changed_leaves_a_current_document_untouched(self, mocker: MockerFixture, tmp_path: Path) -> None:
         self._neutralize_boot(mocker)

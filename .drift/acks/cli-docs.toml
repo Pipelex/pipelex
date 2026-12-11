@@ -1,8 +1,8 @@
 contract = "cli-docs"
-digest = "sha256:264974385c1487e5bcdbbaeb1f387012a14c36401959cb20d41d8bd1a1fdd0a5"
+digest = "sha256:9eaa3232e21fc2d9163bbad859ef34fed87ca8dc87fa007379179769e16b2cb8"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-11T18:31:10Z"
-rationale = "clean-pass: codegen contracts reads the method's METHODS.toml before loading and refuses one it cannot read with exit 1, and a default pipe that selects no single pipe is null; the command's flags are unchanged, the CLI index row still holds, and the behaviour is documented in under-the-hood/codegen-projections.md"
+reviewed_at = "2026-12-11T18:45:32Z"
+rationale = "clean-pass: codegen contracts reports a pipe whose JSON Schema cannot be rendered as no verdict, exit 2, as the codegen family's exit-code contract says; its flags are unchanged, the CLI index row still holds, and the document is described in under-the-hood/codegen-projections.md"
 
 [trigger_files]
 "pipelex/cli/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
@@ -72,7 +72,7 @@ rationale = "clean-pass: codegen contracts reads the method's METHODS.toml befor
 "pipelex/cli/commands/codegen/__init__.py" = "blob:e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 "pipelex/cli/commands/codegen/app.py" = "blob:120a11e0f7e137194a4838a360386fdfac0b4c6b"
 "pipelex/cli/commands/codegen/check_cmd.py" = "blob:329f410bca90eb022fad2abc729e8b5203138c02"
-"pipelex/cli/commands/codegen/contracts_cmd.py" = "blob:c7c6a960c45ef327b10972e8ee34c5ebd25ba1a7"
+"pipelex/cli/commands/codegen/contracts_cmd.py" = "blob:fc024c3b3974aed3a4c63d886c329998243f33c6"
 "pipelex/cli/commands/codegen/inputs_cmd.py" = "blob:7e1db7c76857e77c1af2c68d0c8a14d52746fc73"
 "pipelex/cli/commands/codegen/types_cmd.py" = "blob:23ad05431006dfe74ad7840b916eab74d769cebe"
 "pipelex/cli/commands/crate_loading.py" = "blob:d7bc8e226945cd9ee8fe443adbf252fb0bb14831"
