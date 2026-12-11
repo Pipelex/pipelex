@@ -658,26 +658,15 @@ class PipeAbstract(ABC, BaseModel):
             # The run's entry pipe reads what the caller sent, so a name missing there is an input the caller left
             # out of the request; a nested pipe reads what earlier steps of the method produced, so a name missing
             # there is the method's wiring. The pipe stack tells them apart: it holds this pipe alone at the entry.
-            # Either way the message names only the pipe and its input names.
-            missing_inputs_str = ", ".join(presence_scan.missing_names)
-            missing_inputs_code: CoreCode
-            missing_inputs_params: dict[str, str]
-            if len(pipe_run_params.pipe_stack) <= 1:
-                missing_inputs_code = CoreCode.INPUT_MISSING
-                missing_inputs_params = {"input": missing_inputs_str}
-            else:
-                missing_inputs_code = CoreCode.PIPE_INPUT_UNRESOLVED
-                missing_inputs_params = {"variable": missing_inputs_str}
-            raise (
-                PipeRunInputsError(
-                    message=msg,
-                    run_mode=pipe_run_params.run_mode,
-                    pipe_code=self.code,
-                    missing_inputs=presence_scan.missing_names,
-                )
-                .with_error_code(missing_inputs_code)
-                .with_params(**missing_inputs_params)
-            )
+            # Either way the message names only the pipe and its input names, and the error names them as the parameter
+            # its code declares (`PipeRunInputsError.problem_params`).
+            missing_inputs_code = CoreCode.INPUT_MISSING if len(pipe_run_params.pipe_stack) <= 1 else CoreCode.PIPE_INPUT_UNRESOLVED
+            raise PipeRunInputsError(
+                message=msg,
+                run_mode=pipe_run_params.run_mode,
+                pipe_code=self.code,
+                missing_inputs=presence_scan.missing_names,
+            ).with_error_code(missing_inputs_code)
 
         # The pipe is about to be lifted (skipped): per-pipe validation and resource checks are
         # moot — they would inspect inputs the pipe will never consume.

@@ -16,6 +16,7 @@ from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
+from pipelex.errors.problem import ProblemView
 from pipelex.graph.graph_tracer import GraphTracer
 from pipelex.graph.graphspec import EdgeKind, GraphSpec, NodeKind, NodeSpec
 from pipelex.interpreter_hub import get_library_manager, get_native_concept
@@ -324,8 +325,15 @@ class TestDottedBatchOver:
         assert "'catalog.pages'" in message
         assert PRIVATE_BINDING_NAME_PREFIX not in message
         assert exc_info.value.variable_name == "catalog.pages"
+        # The caller's sentence names the list and the pipe whose step reads it, never the branch pipe, which reads one item.
+        caller_detail = exc_info.value.to_problem(view=ProblemView.CALLER).detail
         if holds_a_single_value:
             assert "is not a list" in message
+            assert caller_detail == (
+                "Pipe 'index_pages' reads 'catalog.pages' in a shape its wiring does not give it (it batches over a value that is not a list)."
+            )
+        else:
+            assert caller_detail == "Pipe 'index_pages' could not read 'catalog.pages', which an earlier step should have produced."
 
     @pytest.mark.parametrize(
         ("input_names", "holds_a_single_value", "message_fragment"),
