@@ -8,7 +8,7 @@
 
 ### Fixed
 
-- **A step that cannot read a value names it**: a `pipe.input_unresolved` failure met inside a sequence, such as a step of a batch's branch reading a value an earlier step never stored, used to reach the validation verdict and its Markdown with no `variable`, so its sentence fell back on the code's title, "A step could not read a value it needs"; it now reads "Pipe '<pipe>' could not read '<variable>', which an earlier step should have produced.", and an `input.reference_not_found` failure names its `input` the same way.
+- **A step that cannot read a value names it**: a `pipe.input_unresolved` failure met inside a sequence, such as a step of a batch's branch reading a value an earlier step never stored, used to reach the validation verdict and its Markdown with no `variable`, so its sentence fell back on the code's title, "A step could not read a value it needs"; it now reads "Pipe '<pipe>' could not read '<variable>', which an earlier step should have produced.", an `input.reference_not_found` failure names its `input` the same way, a batch whose list is missing is reported at the pipe whose step reads the list rather than at the pipe it runs per item, and a batch step's `method.wiring_invalid` refusals, a value that is not a list or an item name no input declares, say which name and why instead of repeating their title.
 
 ## [v0.134.1] - 2026-12-10
 
