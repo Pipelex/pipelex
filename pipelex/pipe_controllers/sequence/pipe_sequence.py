@@ -6,6 +6,7 @@ from pydantic import PrivateAttr, field_validator
 from typing_extensions import override
 
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
+from pipelex.core.memory.absence import AbsenceRecord
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.pipes.exceptions import PipeValidationError
 from pipelex.core.pipes.inputs.exceptions import InputStuffSpecNotFoundError
@@ -1089,10 +1090,35 @@ class PipeSequence(PipeController):
             )
             evolving_memory = pipe_output.working_memory
 
+        if output_name:
+            self._store_output_under_result(working_memory=evolving_memory, output_name=output_name)
         return PipeOutput(
             working_memory=evolving_memory,
             pipeline_run_id=job_metadata.run_metadata.pipeline_run_id,
         )
+
+    def _store_output_under_result(self, *, working_memory: WorkingMemory, output_name: str) -> None:
+        """Store the sequence's output, what its last step left as the main stuff, under the result of the step that ran it.
+
+        The steps store their own results in the caller's memory, the last one's included, and the caller's step stores the
+        sequence's output under its own result as well, as the typed flow and the needed-input walk of the caller say it does
+        (`build_sequence_typed_flow`): a value an earlier step stored under that name is replaced, never left for the next
+        step to read. An absent output resolves the result as absent, which removes such a value too. The stored value is the
+        output itself, the same stuff code, so the run's graph shows the step reading it as reading the last step's output.
+
+        Args:
+            working_memory: The memory the steps ran on, the caller's.
+            output_name: The result of the caller's step running this sequence.
+        """
+        main_resolved = working_memory.resolve_main_stuff()
+        if isinstance(main_resolved, AbsenceRecord):
+            record = main_resolved if main_resolved.variable_name == output_name else main_resolved.model_copy(update={"variable_name": output_name})
+            working_memory.record_new_main_absence(record)
+            return
+        if working_memory.root.get(output_name) is main_resolved:
+            return
+        working_memory.remove_alias(alias=output_name)
+        working_memory.set_new_main_stuff(stuff=main_resolved.model_copy(update={"stuff_name": output_name}), name=output_name)
 
     def _run_binding_step(
         self,

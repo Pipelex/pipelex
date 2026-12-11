@@ -13,6 +13,7 @@ A `PipeSequence` defines a list of `steps`. A step is either a **pipe step**, wh
 -   The `input` of the `PipeSequence` is passed to the first pipe in the sequence.
 -   The `output` of each intermediate step is named via the `result` key and becomes available in the working memory for all subsequent steps.
 -   The final `output` of the `PipeSequence` is the output produced by the very last step in the sequence, a pipe step's output or the value a binding step binds.
+-   A step whose pipe is itself a `PipeSequence`, or a `PipeCondition` whose chosen outcome is one, stores that nested sequence's output under the step's own `result`, beside every name the nested steps store in the caller's working memory. A nested sequence ending with `{ pipe = "write_invitation", result = "invitation" }`, called as `{ pipe = "invite", result = "routed" }`, leaves both `invitation` and `routed`, holding the same value. A value an earlier step stored under `routed` is replaced, and when the nested output is absent, `routed` is recorded absent.
 
 ## Configuration
 
