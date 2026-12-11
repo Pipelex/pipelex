@@ -26,6 +26,9 @@ from pipelex.pipe_run.exceptions import PipeJobError
 from pipelex.runtime_hub import get_class_registry
 from pipelex.tools.typing.pydantic_utils import describe_exception_without_input
 
+# The class markers the transport dump stamps on a content, which are never fields of its class.
+_CLASS_MARKER_KEYS = frozenset({"__pipelex_class__", "__pipelex_module__"})
+
 
 def _validate_wire_mapping(*, content_class: type[StuffContent], raw_mapping: dict[str, Any]) -> StuffContent:
     """Validate one content's transport mapping into its class.
@@ -41,7 +44,20 @@ def _validate_wire_mapping(*, content_class: type[StuffContent], raw_mapping: di
         return content_class.model_validate_json(json.dumps(raw_mapping))
 
 
-def _validate_as_known_class(*, item_class: type[StuffContent], raw_item: StuffContent | dict[str, Any]) -> StuffContent:
+def _hydrate_mapping(*, content_class: type[StuffContent], raw_mapping: dict[str, Any]) -> StuffContent:
+    """Build one content of a known class from its transport mapping, the class markers it may carry left out.
+
+    A composite's components are extra="allow" fields, with no annotations to drive validation, so each is rebuilt
+    from its own markers first, at any depth.
+    """
+    clean_mapping = {key: value for key, value in raw_mapping.items() if key not in _CLASS_MARKER_KEYS}
+    if issubclass(content_class, CompositeContent):
+        components = {component_name: _hydrate_composite_component(raw_value) for component_name, raw_value in clean_mapping.items()}
+        return content_class.model_validate(components)
+    return _validate_wire_mapping(content_class=content_class, raw_mapping=clean_mapping)
+
+
+def _validate_as_known_class(*, item_class: type[StuffContent], raw_item: Any) -> StuffContent:
     """Validate raw_item into item_class, tolerating cross-exec instances.
 
     The transport format ships ListContent items as plain dicts with
@@ -59,8 +75,11 @@ def _validate_as_known_class(*, item_class: type[StuffContent], raw_item: StuffC
             return raw_item
         else:
             return item_class.model_validate(raw_item.smart_dump())
+    elif isinstance(raw_item, dict):
+        return _hydrate_mapping(content_class=item_class, raw_mapping=cast("dict[str, Any]", raw_item))
     else:
-        return _validate_wire_mapping(content_class=item_class, raw_mapping=raw_item)
+        # Neither shape the dump writes, so the class refuses it.
+        return item_class.model_validate(raw_item)
 
 
 def _hydrate_list_item(raw_item: dict[str, Any] | str | StuffContent) -> StuffContent:
@@ -88,13 +107,7 @@ def _hydrate_list_item(raw_item: dict[str, Any] | str | StuffContent) -> StuffCo
     class_name = raw_item.get("__pipelex_class__")
     if class_name is not None:
         item_class = get_class_registry().get_required_subclass(name=class_name, base_class=StuffContent)
-        clean_item = {key: val for key, val in raw_item.items() if key not in {"__pipelex_class__", "__pipelex_module__"}}
-        if issubclass(item_class, CompositeContent):
-            # A composite's components are extra="allow" fields with no annotations to drive
-            # validation, so each is rebuilt from its own markers first, at any depth.
-            hydrated_components = {component_name: _hydrate_composite_component(raw_value) for component_name, raw_value in clean_item.items()}
-            return item_class.model_validate(hydrated_components)
-        return _validate_wire_mapping(content_class=item_class, raw_mapping=clean_item)
+        return _hydrate_mapping(content_class=item_class, raw_mapping=raw_item)
 
     # No __class__ metadata — fall back to TextContent for marker-less simple text dicts.
     if "text" in raw_item:
@@ -104,21 +117,31 @@ def _hydrate_list_item(raw_item: dict[str, Any] | str | StuffContent) -> StuffCo
     raise PipeJobError(msg)
 
 
+def _is_hydratable_item(*, raw_item: Any) -> bool:
+    """Whether `_hydrate_list_item` can build a content from a list item: a text, a content, or a mapping it can tell the class of."""
+    if isinstance(raw_item, dict):
+        raw_mapping = cast("dict[str, Any]", raw_item)
+        return "__pipelex_class__" in raw_mapping or "text" in raw_mapping
+    return isinstance(raw_item, (str, StuffContent))
+
+
 def _hydrate_composite_component(raw_value: Any) -> Any:
     """Hydrate one component of a CompositeContent from its transport encoding.
 
     ``dump_for_transport`` encodes composite components with the same convention as
     the top level: a list value is a ListContent (marker-stamped item dicts), a dict
     value is a single StuffContent stamped with pipelex-private ``__pipelex_class__``
-    / ``__pipelex_module__`` markers. Anything else (plain scalars, marker-less
-    legacy payloads, instances already rebuilt by kajson) passes through unchanged —
-    CompositeContent is untyped by design, so there is no concept to fall back on. A plain
-    component travels as its JSON form, so a ``date`` the producer set comes back as its
-    ISO 8601 string.
+    / ``__pipelex_module__`` markers. Anything else (plain scalars, a list of plain
+    values such as numbers, marker-less legacy payloads, instances already rebuilt by
+    kajson) passes through unchanged — CompositeContent is untyped by design, so there
+    is no concept to fall back on. A plain component travels as its JSON form, so a
+    ``date`` the producer set comes back as its ISO 8601 string.
     """
     if isinstance(raw_value, list):
-        raw_items = cast("list[dict[str, Any] | str | StuffContent]", raw_value)
-        return ListContent(items=[_hydrate_list_item(raw_item) for raw_item in raw_items])
+        raw_items = cast("list[Any]", raw_value)
+        if all(_is_hydratable_item(raw_item=raw_item) for raw_item in raw_items):
+            return ListContent(items=[_hydrate_list_item(raw_item) for raw_item in raw_items])
+        return raw_items
     if isinstance(raw_value, dict):
         raw_dict = cast("dict[str, Any]", raw_value)
         if "__pipelex_class__" in raw_dict:
@@ -160,15 +183,8 @@ def hydrate_content(raw_content: list[Any] | dict[str, Any] | str, *, concept: C
         return _hydrate_list_item(raw_content)
 
     if isinstance(raw_content, dict):
-        structure_class = get_class_registry().get_class(name=concept.structure_class_name)
-        if structure_class is not None and issubclass(structure_class, CompositeContent):
-            # Composite components carry their own class markers (extra="allow" fields
-            # have no annotations to drive validation) — rebuild each one before
-            # validating the composite, so typed access survives transport.
-            components = {component_name: _hydrate_composite_component(raw_value) for component_name, raw_value in raw_content.items()}
-            return structure_class.model_validate(components)
         content_class = get_class_registry().get_required_subclass(name=concept.structure_class_name, base_class=StuffContent)
-        return _validate_wire_mapping(content_class=content_class, raw_mapping=raw_content)
+        return _hydrate_mapping(content_class=content_class, raw_mapping=raw_content)
 
     return StuffContentFactory.make_stuff_content_from_concept_required(
         concept=concept,

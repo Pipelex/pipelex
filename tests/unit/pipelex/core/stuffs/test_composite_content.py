@@ -1,3 +1,4 @@
+import json
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -157,6 +158,49 @@ class TestCompositeContent:
         typed_highlights = cast("ListContent[TextContent]", highlights)
         assert [type(item) for item in typed_highlights.items] == [TextContent, TextContent]
         assert [item.text for item in typed_highlights.items] == ["first", "second"]
+
+    def test_transport_round_trip_of_a_list_of_composites(self):
+        """A list of composites, which a PipeBatch over a PipeParallel produces, hydrates to composites with typed components."""
+        first = CompositeContent.model_validate({"tone": TextContent(text="cheerful"), "score": NumberContent(number=42)})
+        second = CompositeContent.model_validate({"tone": TextContent(text="gloomy"), "score": NumberContent(number=7)})
+        concept = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.COMPOSITE)
+        stuff = StuffFactory.make_stuff(concept=concept, content=ListContent[CompositeContent](items=[first, second]), name="combos")
+        working_memory = WorkingMemoryFactory.make_from_single_stuff(stuff)
+
+        hydrated_memory = hydrate_working_memory(json.loads(json.dumps(working_memory.dump_for_transport())))
+
+        hydrated_content = hydrated_memory.get_stuff("combos").content
+        assert isinstance(hydrated_content, ListContent)
+        hydrated_items = cast("ListContent[CompositeContent]", hydrated_content).items
+        assert [type(item) for item in hydrated_items] == [CompositeContent, CompositeContent]
+        assert [item.components for item in hydrated_items] == [first.components, second.components]
+
+    @pytest.mark.parametrize(
+        ("topic", "plain_value", "expected_value"),
+        [
+            ("list of numbers", [1, 2], [1, 2]),
+            ("tuple of numbers", (1, 2), [1, 2]),
+            ("list of plain mappings", [{"latitude": 48.8}], [{"latitude": 48.8}]),
+            (
+                "list of contents",
+                [NumberContent(number=1), NumberContent(number=2)],
+                ListContent(items=[NumberContent(number=1), NumberContent(number=2)]),
+            ),
+            ("tuple of contents", (TextContent(text="a"),), ListContent(items=[TextContent(text="a")])),
+        ],
+    )
+    def test_transport_round_trip_of_a_plain_list_component(self, topic: str, plain_value: Any, expected_value: Any):
+        """A plain list of contents hydrates as the typed list, and a list of anything else stays a list rather than failing."""
+        composite = CompositeContent.model_validate({"component": plain_value})
+        concept = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.COMPOSITE)
+        stuff = StuffFactory.make_stuff(concept=concept, content=composite, name="combo")
+        working_memory = WorkingMemoryFactory.make_from_single_stuff(stuff)
+
+        hydrated_memory = hydrate_working_memory(json.loads(json.dumps(working_memory.dump_for_transport())))
+
+        hydrated_content = hydrated_memory.get_stuff("combo").content
+        assert isinstance(hydrated_content, CompositeContent)
+        assert hydrated_content.components == {"component": expected_value}, topic
 
     def test_rendered_markdown_surfaces_named_sub_contents(self):
         composite = CompositeContent.model_validate(

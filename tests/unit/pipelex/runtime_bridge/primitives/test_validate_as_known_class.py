@@ -1,4 +1,7 @@
-from pydantic import ConfigDict
+from typing import Any
+
+import pytest
+from pydantic import ConfigDict, ValidationError
 
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.text_content import TextContent
@@ -27,6 +30,12 @@ class _RebuiltOuterContent(StuffContent):
     meta: _StuffContentAllowExtra
 
 
+class _ContentForbidExtra(StuffContent):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+
+
 class TestValidateAsKnownClass:
     def test_returns_instance_when_class_identity_matches(self) -> None:
         """When type(raw_item) is item_class, return the instance as-is (no round-trip)."""
@@ -39,6 +48,22 @@ class TestValidateAsKnownClass:
         result = _validate_as_known_class(item_class=TextContent, raw_item={"text": "hello"})
         assert isinstance(result, TextContent)
         assert result.text == "hello"
+
+    def test_a_dict_class_markers_never_reach_the_class(self) -> None:
+        """The transport's class markers are not fields: a class forbidding extra fields accepts the item, one allowing them holds no marker."""
+        markers = {"__pipelex_class__": "AnyContent", "__pipelex_module__": "any_module"}
+
+        forbidding = _validate_as_known_class(item_class=_ContentForbidExtra, raw_item={"text": "hello", **markers})
+        allowing = _validate_as_known_class(item_class=_StuffContentAllowExtra, raw_item={"flavor": "vanilla", **markers})
+
+        assert forbidding == _ContentForbidExtra(text="hello")
+        assert allowing.model_extra == {"flavor": "vanilla"}
+
+    @pytest.mark.parametrize("raw_item", ["hello", 3, None])
+    def test_an_item_that_is_no_mapping_is_refused_by_the_class(self, raw_item: Any) -> None:
+        """A malformed item raises the ValidationError the hydrator turns into a PipeJobError, never a raw error."""
+        with pytest.raises(ValidationError):
+            _validate_as_known_class(item_class=TextContent, raw_item=raw_item)
 
     def test_cross_exec_round_trip_basic(self) -> None:
         """Cross-exec instance (different class identity, same shape) round-trips correctly."""

@@ -5,6 +5,8 @@
 ### Fixed
 
 - **The transport dump of a working memory is JSON-safe**: `WorkingMemory.dump_for_transport()`, and so a run's `PipelexPipeRunOutput.output_dict`, now writes a `date`, `datetime` or `time` as its ISO 8601 string instead of keeping the Python object, which a plain JSON encoder refuses. `hydrate_working_memory` reads the string back into the typed field of the concept's content class; a value with no declared type, a plain component of a `CompositeContent` or a field typed `Any`, stays a string.
+- **A list of composites keeps its typed components across the transport**: hydrating a list whose concept is `native.Composite`, which a `PipeBatch` over a `PipeParallel` produces, rebuilds each component as the content it was instead of leaving a raw dict, and no longer adds the dump's `__pipelex_class__` and `__pipelex_module__` markers to it. The markers no longer reach a user-written content class either, so a list of a class declaring `extra="forbid"` hydrates instead of failing.
+- **A composite holding a plain list hydrates**: a `CompositeContent` with a component such as `[1, 2]`, neither texts nor contents, keeps the list instead of failing the hydration with an `AttributeError`.
 
 ## [v0.134.2] - 2026-12-11
 

@@ -773,9 +773,10 @@ def _encode_composite_for_transport(composite: CompositeContent) -> dict[str, An
     A ListContent component is encoded as a plain list of marker-stamped item dicts
     (same shape rule as the top-level transport format: list ⇒ ListContent, dict ⇒
     single StuffContent), so the hydration side rebuilds typed contents without
-    heuristics. A plain component, one that is not a StuffContent, carries no class to rebuild it
-    from, so the dump writes it as its JSON form and it hydrates as that form: a ``date`` comes back
-    as its ISO 8601 string.
+    heuristics. A plain list or tuple holding only StuffContents is encoded the same way, and so
+    hydrates as a ListContent of the same typed items. Any other plain component carries no class to
+    rebuild it from, so the dump writes it as its JSON form and it hydrates as that form: a ``date``
+    comes back as its ISO 8601 string.
     """
     encoded: dict[str, Any] = {}
     for component_name, component_value in composite.components.items():
@@ -784,6 +785,17 @@ def _encode_composite_for_transport(composite: CompositeContent) -> dict[str, An
             encoded[component_name] = [_encode_content_with_class_markers(item) for item in list_component.items]
         elif isinstance(component_value, StuffContent):
             encoded[component_name] = _encode_content_with_class_markers(component_value)
+        elif isinstance(component_value, (list, tuple)):
+            plain_items = cast("list[Any] | tuple[Any, ...]", component_value)
+            encoded[component_name] = _encode_plain_items_for_transport(plain_items=plain_items)
         else:
             encoded[component_name] = component_value
     return encoded
+
+
+def _encode_plain_items_for_transport(*, plain_items: list[Any] | tuple[Any, ...]) -> list[Any]:
+    """Encode a composite's plain list or tuple: its items stamped when all are StuffContents, left as they are otherwise."""
+    contents = [item for item in plain_items if isinstance(item, StuffContent)]
+    if len(contents) < len(plain_items):
+        return list(plain_items)
+    return [_encode_content_with_class_markers(content) for content in contents]
