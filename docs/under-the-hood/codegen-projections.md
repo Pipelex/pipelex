@@ -104,7 +104,9 @@ The **agent CLI mirrors** the family for machine consumers: `pipelex-agent codeg
 
 ## The contracts document
 
-`pipelex codegen contracts` writes what the hosted [`POST /v1/pipe-io`](../api-server/pipe-io.md) route answers for the whole method, derived locally: no API key, no network. A project that generates code from a method, such as a typed client or a workflow wrapping it, runs it at build time and commits the result, instead of calling the hosted plane for its contracts. The three artifact maps are the standard's own, derived by `build_pipe_io_artifacts`, the builder the route, `/v1/validate` and every run call, so for a closure the route also accepts they equal the route's maps under `all_pipes: true`.
+`pipelex codegen contracts` writes what the hosted [`POST /v1/pipe-io`](../api-server/pipe-io.md) route answers for the whole method, derived locally, with no API key and no model call. A project that generates code from a method, such as a typed client or a workflow wrapping it, runs it at build time and commits the result, instead of calling the hosted plane for its contracts. The three artifact maps are the standard's own, derived by `build_pipe_io_artifacts`, the builder the route, `/v1/validate` and every run call, so for a closure the route also accepts they equal the route's maps under `all_pipes: true`.
+
+It loads the closure as the other codegen commands and `pipelex resolve` do, so a package the bundles call by address is read from the methods vendored beside them or installed on this machine, and one found in neither is fetched from its repository and installed while fetch-on-miss is on, which is the default. A method that calls no package by address, or ships the ones it calls, needs no network; a build that must never reach it turns fetch-on-miss off (`PIPELEX_METHODS_FETCH_ON_MISS=0`, or `[interpreter.methods] fetch_on_miss = false`), and a missing package then fails the command instead. The hosted route reads only the packages shipped with the request, so a closure that resolves here only through an installed or fetched package is one the route refuses.
 
 The document is one JSON object, its members in this order:
 
