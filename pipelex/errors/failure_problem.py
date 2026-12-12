@@ -86,9 +86,9 @@ def _frame_labels(*, traceback: TracebackType | None) -> list[str]:
     """Each frame of a traceback as ``module:line in function``, outermost first: no source line, no local, no text.
 
     The module is the one the frame's code ran in, so a path naming the machine's directories never reaches the line;
-    a frame of code no module holds is named by its file's name (:func:`~pipelex.errors.code_location.frame_location`).
+    a frame of code no module holds is named by its file's name (:func:`~pipelex.errors.code_location.traceback_locations`).
     """
-    return [f"{location.module}:{location.line} in {location.function}" for location in traceback_locations(traceback=traceback)]
+    return [location.label for location in traceback_locations(traceback=traceback)]
 
 
 def failure_frames(*, error: BaseException) -> list[str]:

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from typing import Any
+import sys
+from pathlib import Path
+from types import ModuleType, TracebackType
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
@@ -10,6 +13,9 @@ from pipelex.errors.code_location import CodeLocation, RaiseSite, find_raise_sit
 from pipelex.errors.failure_problem import failure_problem
 from pipelex.errors.problem import PipelexProblem, ProblemView
 from pipelex.errors.unexpected_failure import make_unexpected_failure
+
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
 
 # A value a run carries, which a frame's local holds and no code location may.
 _PLANTED_RUN_DATA = "invoice-9921-iban-FR7630006000011234567890189"
@@ -179,28 +185,110 @@ class TestCodeLocation:
             runtime=CodeLocation(module="pipelex.pipe_operators.func.pipe_func_transported_entrypoint", function="<module>", line=None),
         )
 
-        assert reported_raise_site(written=written) == written
+        assert reported_raise_site(written=written.model_dump()) == written
 
     @pytest.mark.parametrize(
-        "forged_module",
-        ["cannot file the note 'confidential-patient-diagnosis'", "/Users/jane/acme/filing.py", "x" * 300],
-        ids=["sentence", "path", "past_the_bound"],
+        "forged_innermost",
+        [
+            {"module": "cannot file the note 'confidential-patient-diagnosis'", "function": "file_note", "line": 8},
+            {"module": "/Users/jane/acme/filing.py", "function": "file_note", "line": 8},
+            {"module": "x" * 300, "function": "file_note", "line": 8},
+            {"module": "filing.py", "function": "file_note", "line": "eight"},
+            {"module": "filing.py"},
+            "filing.py:8 in file_note",
+        ],
+        ids=["sentence", "path", "past_the_bound", "line_not_a_number", "members_missing", "not_an_object"],
     )
-    def test_an_innermost_frame_written_another_way_drops_the_raise_site(self, forged_module: str) -> None:
-        written = RaiseSite(innermost=CodeLocation(module=forged_module, function="file_note", line=8))
+    def test_an_innermost_frame_written_another_way_drops_the_raise_site(self, forged_innermost: Any) -> None:
+        assert reported_raise_site(written={"innermost": forged_innermost}) is None
 
-        assert reported_raise_site(written=written) is None
+    @pytest.mark.parametrize(
+        "forged_runtime",
+        [
+            {"module": "pipelex.x", "function": "file note for jane", "line": 4},
+            {"module": "pipelex.x", "function": "run", "line": -4},
+            {"module": "pipelex.x", "function": "run", "line": "x"},
+            "junk",
+        ],
+        ids=["sentence", "negative_line", "line_not_a_number", "not_an_object"],
+    )
+    def test_a_runtime_frame_written_another_way_is_dropped_alone(self, forged_runtime: Any) -> None:
+        innermost = {"module": "filing.py", "function": "file_note", "line": 8}
 
-    def test_a_runtime_frame_written_another_way_is_dropped_alone(self) -> None:
-        innermost = CodeLocation(module="filing.py", function="file_note", line=8)
-        written = RaiseSite(innermost=innermost, runtime=CodeLocation(module="pipelex.x", function="file note for jane", line=-4))
+        kept = reported_raise_site(written={"innermost": innermost, "runtime": forged_runtime})
 
-        assert reported_raise_site(written=written) == RaiseSite(innermost=innermost)
+        assert kept == RaiseSite(innermost=CodeLocation(module="filing.py", function="file_note", line=8))
 
     def test_members_a_far_process_added_are_not_kept(self) -> None:
-        written = RaiseSite.model_validate({"innermost": {"module": "filing.py", "function": "file_note", "line": 8, "locals": {"value": "x"}}})
+        written = {"innermost": {"module": "filing.py", "function": "file_note", "line": 8, "locals": {"value": "x"}}}
 
         kept = reported_raise_site(written=written)
 
         assert kept is not None
         assert kept.model_dump() == {"innermost": {"module": "filing.py", "function": "file_note", "line": 8}, "runtime": None}
+
+    def test_a_frame_with_no_line_reads_with_none(self) -> None:
+        """The interpreter gives no line for an instruction that has none, and reading such a frame must not raise."""
+        error = _caught(function=_library()["parse_amount"], value=_PLANTED_RUN_DATA)
+        assert error.__traceback__ is not None
+        last = error.__traceback__
+        while last.tb_next is not None:
+            last = last.tb_next
+        # An instruction offset past the code's line table, with no line given, reads as no line at all.
+        lineless = TracebackType(None, last.tb_frame, 10**6, -1)
+        assert lineless.tb_lineno is None  # type: ignore[comparison-overlap]
+
+        raised_at = find_raise_site(chain=[error.with_traceback(lineless)])
+
+        assert raised_at == RaiseSite(innermost=CodeLocation(module="acme_amounts.parsing", function="parse_amount", line=None))
+        assert raised_at is not None
+        assert raised_at.innermost.label == "acme_amounts.parsing in parse_amount"
+
+    @pytest.mark.parametrize("filename", ["", ".", "/"], ids=["empty", "dot", "root"])
+    def test_code_compiled_with_no_file_name_reads_as_generated(self, filename: str) -> None:
+        namespace = _module_namespace(source=_LIBRARY_SOURCE, module="acme_amounts.parsing", filename=filename)
+        error = _caught(function=namespace["parse_amount"], value=_PLANTED_RUN_DATA)
+
+        raised_at = find_raise_site(chain=iter_cause_chain(error))
+
+        assert raised_at == RaiseSite(innermost=CodeLocation(module="<generated>", function="parse_amount", line=3))
+
+    def test_generated_code_in_a_module_named_from_its_files_path_names_no_path(self, mocker: MockerFixture) -> None:
+        """A dataclass's generated methods run as `<string>` in the globals of a method file named from its absolute path."""
+        path_named = "_Users_jane_acme_methods_note_funcs_filing"
+        method_module = ModuleType(path_named)
+        method_module.__file__ = "/Users/jane/acme/methods/note_funcs/filing.py"
+        mocker.patch.dict(sys.modules, {path_named: method_module})
+        namespace = _module_namespace(source=_LIBRARY_SOURCE, module=path_named, filename="<string>")
+        error = _caught(function=namespace["parse_amount"], value=_PLANTED_RUN_DATA)
+
+        raised_at = find_raise_site(chain=iter_cause_chain(error))
+
+        assert raised_at == RaiseSite(innermost=CodeLocation(module="<string>", function="parse_amount", line=3))
+
+    def test_generated_code_in_an_imported_module_keeps_the_modules_name(self, mocker: MockerFixture) -> None:
+        library_module = ModuleType("acme_amounts.parsing")
+        library_module.__file__ = "/opt/venv/lib/site-packages/acme_amounts/parsing.py"
+        mocker.patch.dict(sys.modules, {"acme_amounts.parsing": library_module})
+        namespace = _module_namespace(source=_LIBRARY_SOURCE, module="acme_amounts.parsing", filename="<string>")
+        error = _caught(function=namespace["parse_amount"], value=_PLANTED_RUN_DATA)
+
+        raised_at = find_raise_site(chain=iter_cause_chain(error))
+
+        assert raised_at is not None
+        assert raised_at.innermost.module == "acme_amounts.parsing"
+
+    @pytest.mark.parametrize("file_name", ["pipelex_helpers.py", "pipelex.py"])
+    def test_a_method_file_named_like_the_runtime_is_not_the_runtime(self, file_name: str) -> None:
+        """A method file named by its base name is user code, whatever that name reads."""
+        namespace = _module_namespace(
+            source=_RUNTIME_SOURCE,
+            module=f"_Users_jane_acme_{Path(file_name).stem}",
+            filename=f"/Users/jane/acme/{file_name}",
+            extra={"parse_amount": _library()["parse_amount"]},
+        )
+        error = _caught(function=namespace["render_step"], value=_PLANTED_RUN_DATA)
+
+        raised_at = find_raise_site(chain=iter_cause_chain(error))
+
+        assert raised_at == RaiseSite(innermost=CodeLocation(module="acme_amounts.parsing", function="parse_amount", line=3))

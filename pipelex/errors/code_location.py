@@ -9,11 +9,13 @@ problem as plain members, so a problem packed on a worker and recovered across a
 """
 
 import re
+import sys
 from collections.abc import Iterable
 from pathlib import Path
 from types import FrameType, TracebackType
+from typing import Any, NamedTuple, cast
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 #: The top-level packages of the runtime's own code: ``pipelex`` and its sibling distributions, ``pipelex_*``.
 _RUNTIME_PACKAGE = "pipelex"
@@ -23,6 +25,10 @@ _RUNTIME_SIBLING_PREFIX = "pipelex_"
 #: angle brackets of a name such as ``<module>``, up to a bound; no space, quote, slash or other text that could carry
 #: anything but a name.
 _CODE_NAME_PATTERN = re.compile(r"[\w.<>-]{1,256}")
+
+#: The label of a frame whose file is named by no path and no plain name: generated code whose pseudo-file name holds
+#: a separator, which can be a path, or code compiled with an empty file name.
+_UNNAMED_CODE = "<generated>"
 
 
 class CodeLocation(BaseModel):
@@ -40,6 +46,12 @@ class CodeLocation(BaseModel):
     module: str
     function: str
     line: int | None = None
+
+    @property
+    def label(self) -> str:
+        """The location as ``module:line in function``, the line left out when the interpreter knew none."""
+        where = self.module if self.line is None else f"{self.module}:{self.line}"
+        return f"{where} in {self.function}"
 
 
 class RaiseSite(BaseModel):
@@ -59,50 +71,86 @@ class RaiseSite(BaseModel):
     runtime: CodeLocation | None = None
 
 
+class _FrameReading(NamedTuple):
+    """One frame of a traceback as a code location, and whether its code is the runtime's own."""
+
+    location: CodeLocation
+    is_runtime: bool
+
+
 def _module_names_its_file(*, module: str, filename: str) -> bool:
-    """Whether a module's dotted name is the tail of the path of the file its code came from, or the file is no path.
+    """Whether a module's dotted name is the tail of the path of the file its code came from.
 
     An imported module's name is its file's path below the directory it was imported from, ``asyncio.events`` for
     ``…/asyncio/events.py`` and ``pipelex.tools`` for ``…/pipelex/tools/__init__.py``, so the name says nothing of where
     the machine keeps it. A module loaded from a file under a name of the loader's choosing, as a method's Python file
     is under a name spelled from its absolute path, or a script run as ``__main__``, has a name that is no such tail.
-    Code of no file, ``<frozen importlib._bootstrap>`` or ``<string>``, has no path to give away.
+    Code with a pseudo-file name, ``<string>`` for the methods a dataclass generates or ``<frozen …>``, runs in its
+    module's globals, so its name is checked against the file of that module, and is kept with no check only for a
+    module that has no file at all.
     """
     if filename.startswith("<"):
-        return True
-    parts = list(Path(filename).with_suffix("").parts)
-    if parts and parts[-1] == "__init__":
+        module_object = sys.modules.get(module)
+        if module_object is None:
+            return False
+        module_file = getattr(module_object, "__file__", None)
+        if module_file is None:
+            return True
+        if not isinstance(module_file, str):
+            return False
+        filename = module_file
+    path = Path(filename)
+    if not path.name:
+        return False
+    parts = [*path.parent.parts, path.stem]
+    if parts[-1] == "__init__":
         parts.pop()
     names = module.split(".")
     return parts[-len(names) :] == names
 
 
-def frame_location(*, frame: FrameType, line: int) -> CodeLocation:
-    """The code location of a frame at ``line``: its module, else its file's base name, its function and the line.
+def _file_label(*, filename: str) -> str:
+    """A frame's file named without its directories: its base name, a pseudo-file name such as ``<string>`` as it is."""
+    if filename.startswith("<"):
+        return filename if "/" not in filename and "\\" not in filename else _UNNAMED_CODE
+    return Path(filename).name or _UNNAMED_CODE
+
+
+def _frame_reading(*, frame: FrameType, line: int | None) -> _FrameReading:
+    """A frame at ``line`` as a code location, and whether its code is the runtime's own.
 
     The module is the one the frame's code ran in, read from the frame's globals, when its name is the tail of its
-    file's path, so the name is the module-relative path and never names the machine's directories; a frame of code no
-    module holds, or of a module named another way, such as a method's Python file whose name is spelled from its
-    absolute path, is named by its file's base name.
+    file's path (:func:`_module_names_its_file`), so the name is the module-relative path and never names the machine's
+    directories; any other frame, such as one of a method's Python file whose module name is spelled from its absolute
+    path, is named by its file's base name, and is never the runtime's, whatever that name reads. The interpreter gives
+    no line for an instruction it has none for, and the location then has none.
     """
     code = frame.f_code
     module = frame.f_globals.get("__name__")
-    where: str
-    if isinstance(module, str) and _module_names_its_file(module=module, filename=code.co_filename):
-        where = module
-    else:
-        where = Path(code.co_filename).name
-    return CodeLocation(module=where, function=code.co_name, line=line if line >= 0 else None)
+    verified = module if isinstance(module, str) and _module_names_its_file(module=module, filename=code.co_filename) else None
+    location = CodeLocation(
+        module=verified or _file_label(filename=code.co_filename),
+        function=code.co_name,
+        line=line if line is not None and line >= 0 else None,
+    )
+    return _FrameReading(location=location, is_runtime=verified is not None and is_runtime_module(module=verified))
+
+
+def _traceback_readings(*, traceback: TracebackType | None) -> list[_FrameReading]:
+    """Each frame of a traceback read as a code location, outermost first."""
+    readings: list[_FrameReading] = []
+    node = traceback
+    while node is not None:
+        # `tb_lineno` is `None` for an instruction with no line, whatever its stub says.
+        line: int | None = node.tb_lineno
+        readings.append(_frame_reading(frame=node.tb_frame, line=line))
+        node = node.tb_next
+    return readings
 
 
 def traceback_locations(*, traceback: TracebackType | None) -> list[CodeLocation]:
     """Each frame of a traceback as a code location, outermost first."""
-    locations: list[CodeLocation] = []
-    node = traceback
-    while node is not None:
-        locations.append(frame_location(frame=node.tb_frame, line=node.tb_lineno))
-        node = node.tb_next
-    return locations
+    return [reading.location for reading in _traceback_readings(traceback=traceback)]
 
 
 def is_runtime_module(*, module: str) -> bool:
@@ -125,42 +173,52 @@ def find_raise_site(*, chain: Iterable[BaseException]) -> RaiseSite | None:
     Returns:
         The raise site, or ``None`` when no exception of the chain was ever raised.
     """
-    locations: list[CodeLocation] = []
+    readings: list[_FrameReading] = []
     for node in chain:
-        locations += traceback_locations(traceback=node.__traceback__)
-    if not locations:
+        readings += _traceback_readings(traceback=node.__traceback__)
+    if not readings:
         return None
-    innermost = locations[-1]
-    runtime = next((location for location in reversed(locations) if is_runtime_module(module=location.module)), None)
-    if runtime is innermost:
-        runtime = None
-    return RaiseSite(innermost=innermost, runtime=runtime)
+    innermost = readings[-1]
+    runtime = next((reading for reading in reversed(readings) if reading.is_runtime), None)
+    if runtime is None or runtime is innermost:
+        return RaiseSite(innermost=innermost.location)
+    return RaiseSite(innermost=innermost.location, runtime=runtime.location)
 
 
-def _is_code_location_shaped(*, location: CodeLocation) -> bool:
-    """Whether a location a far process wrote names a module and a function by names alone, at a line no less than 0."""
-    names_hold_only_names = bool(_CODE_NAME_PATTERN.fullmatch(location.module) and _CODE_NAME_PATTERN.fullmatch(location.function))
-    return names_hold_only_names and (location.line is None or location.line >= 0)
+def _reported_location(*, written: Any) -> CodeLocation | None:
+    """A location a far process wrote, kept only when it names a module and a function by names, at a line no less than 0."""
+    try:
+        location = CodeLocation.model_validate(written)
+    except ValidationError:
+        return None
+    if not (_CODE_NAME_PATTERN.fullmatch(location.module) and _CODE_NAME_PATTERN.fullmatch(location.function)):
+        return None
+    if location.line is not None and location.line < 0:
+        return None
+    return CodeLocation(module=location.module, function=location.function, line=location.line)
 
 
-def reported_raise_site(*, written: RaiseSite | None) -> RaiseSite | None:
+def reported_raise_site(*, written: Any) -> RaiseSite | None:
     """The raise site a report a far process wrote names, kept only as far as it names code by names and lines.
 
-    A sandboxed function's report is a file the function can write itself, so a location is kept only when its module
-    and its function are names, as :data:`_CODE_NAME_PATTERN` reads them, and its line a line, and nothing else of it
-    is kept: a location written another way could carry a run's data. An innermost frame written another way drops the
-    whole raise site; a runtime frame written another way drops that frame alone.
+    A sandboxed function's report is a file the function can write itself, so the raise site is read from the report
+    as it was written, before the problem around it is validated, and a location is kept only when its module and its
+    function are names, as :data:`_CODE_NAME_PATTERN` reads them, and its line a line; nothing else of it is kept, since
+    a location written another way could carry a run's data. An innermost frame written another way drops the whole
+    raise site; a runtime frame written another way drops that frame alone; neither makes the report around it unread.
 
     Args:
-        written: The raise site the report holds.
+        written: The ``raised_at`` member the report holds, as it was written.
 
     Returns:
         The raise site kept, or ``None`` when the report holds none worth keeping.
     """
-    if written is None or not _is_code_location_shaped(location=written.innermost):
+    if not isinstance(written, dict):
         return None
-    innermost = CodeLocation(module=written.innermost.module, function=written.innermost.function, line=written.innermost.line)
-    runtime: CodeLocation | None = None
-    if written.runtime is not None and _is_code_location_shaped(location=written.runtime):
-        runtime = CodeLocation(module=written.runtime.module, function=written.runtime.function, line=written.runtime.line)
+    members = cast("dict[str, Any]", written)
+    innermost = _reported_location(written=members.get("innermost"))
+    if innermost is None:
+        return None
+    runtime_written = members.get("runtime")
+    runtime = _reported_location(written=runtime_written) if runtime_written is not None else None
     return RaiseSite(innermost=innermost, runtime=runtime)

@@ -26,7 +26,8 @@ from pipelex.cli.agent_cli.commands.agent_output import (
 )
 from pipelex.cli.commands.run.exceptions import AmbiguousInputsFilesError
 from pipelex.cogt.exceptions import InferenceBackendCredentialsError, InferenceBackendCredentialsErrorType
-from pipelex.errors.problem import MigrationErrorBlock, ProblemView, make_location, make_problem, make_problem_item
+from pipelex.errors.code_location import CodeLocation, RaiseSite
+from pipelex.errors.problem import MigrationErrorBlock, ProblemDiagnostics, ProblemView, make_location, make_problem, make_problem_item
 from pipelex.errors.unexpected_failure import make_unexpected_failure
 from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.system.usage_stats.usage_stats_contract import UsageStatsError, UsageStatsErrorDomain
@@ -368,6 +369,23 @@ class TestAgentOutput:
         innermost = problem.diagnostics.raised_at.innermost
         assert innermost.module == "json.decoder"
         assert f"- Raised at: `json.decoder:{innermost.line} in {innermost.function}`" in rendered
+        assert "- Raised from the runtime at:" not in rendered
+
+    def test_render_problem_markdown_names_the_runtimes_call_into_the_failing_code(self) -> None:
+        raised_at = RaiseSite(
+            innermost=CodeLocation(module="asyncio.events", function="run_in_executor", line=304),
+            runtime=CodeLocation(module="pipelex.tools.jinja2.jinja2_rendering", function="render_jinja2_async", line=None),
+        )
+        problem = make_problem(
+            code=CoreCode.RUNTIME_UNEXPECTED,
+            view=ProblemView.OPERATOR,
+            diagnostics=ProblemDiagnostics(error_class="PipelexUnexpectedError", message="NotImplementedError", raised_at=raised_at),
+        )
+
+        rendered = render_problem_markdown(problem=problem)
+
+        assert "- Raised at: `asyncio.events:304 in run_in_executor`" in rendered
+        assert "- Raised from the runtime at: `pipelex.tools.jinja2.jinja2_rendering in render_jinja2_async`" in rendered
 
     # -------------------------------------------------------------------------
     # The error format: the command's, the program's, the command's --format

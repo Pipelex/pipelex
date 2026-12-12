@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from mthds.protocol.problem.registry import CoreCode
 from packaging.version import InvalidVersion, Version
 from pydantic import ValidationError
@@ -206,7 +208,18 @@ def read_pipe_func_raised_report(*, result_json: str | bytes) -> PipelexProblem 
     """
     try:
         report = PipeFuncRaisedReport.model_validate_json(result_json)
-        written = PipelexProblem.model_validate(report.problem)
+    except ValidationError:
+        return None
+    # The raise site is read apart, as it was written, so a malformed location drops itself and never the report.
+    written_problem = dict(report.problem)
+    written_diagnostics: Any = written_problem.get("diagnostics")
+    written_raised_at: Any = None
+    if isinstance(written_diagnostics, dict):
+        kept_diagnostics = dict(cast("dict[str, Any]", written_diagnostics))
+        written_raised_at = kept_diagnostics.pop("raised_at", None)
+        written_problem["diagnostics"] = kept_diagnostics
+    try:
+        written = PipelexProblem.model_validate(written_problem)
     except ValidationError:
         return None
     if written.code != CoreCode.PIPE_FUNCTION_RAISED:
@@ -221,7 +234,7 @@ def read_pipe_func_raised_report(*, result_json: str | bytes) -> PipelexProblem 
             error_class=cap_problem_text(text=written.diagnostics.error_class),
             message=cap_problem_text(text=written.diagnostics.message),
             causes=causes or None,
-            raised_at=reported_raise_site(written=written.diagnostics.raised_at),
+            raised_at=reported_raise_site(written=written_raised_at),
             runtime_version=_reported_runtime_version(written=written.diagnostics.runtime_version),
         )
     return make_problem(

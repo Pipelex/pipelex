@@ -245,7 +245,7 @@ def _chain_fields(error: BaseException, *, with_frames: bool) -> dict[str, Any]:
         deepest = chain[-1]
         # Each frame by its module, never its file's path, which names the server's directories (`traceback_locations`).
         locations = traceback_locations(traceback=deepest.__traceback__)
-        fields[ERROR_FRAMES_FIELD] = [f"{location.module}:{location.line} in {location.function}" for location in locations]
+        fields[ERROR_FRAMES_FIELD] = [location.label for location in locations]
     return fields
 
 
