@@ -10,11 +10,10 @@ from typing_extensions import Unpack, override
 
 from pipelex import log
 from pipelex.system.caller_identity import CallerIdentity, get_current_caller_identity
-from pipelex.system.environment import is_env_var_truthy
 from pipelex.system.runtime import IntegrationMode
 from pipelex.system.telemetry.events import EventName, EventProperty
 from pipelex.system.telemetry.exceptions import TelemetryApiKeyMissingError
-from pipelex.system.telemetry.otel_constants import OTelConstants, PostHogAttr, PostHogEvent
+from pipelex.system.telemetry.otel_constants import PostHogAttr, PostHogEvent
 from pipelex.system.telemetry.otel_factory import OtelFactory
 from pipelex.system.telemetry.posthog_error_tracker import PostHogErrorTracker
 from pipelex.system.telemetry.telemetry_config import PostHogMode, TelemetryConfig, TelemetryRedactionConfig
@@ -545,31 +544,6 @@ class TelemetryManager(TelemetryManagerAbstract):
         """
         with new_context(capture_exceptions=self.custom_posthog_client is not None, client=self.custom_posthog_client):
             yield
-
-    @override
-    def is_custom_portkey_logging_enabled(self, *, is_debug_configured: bool) -> bool:
-        is_debug: bool = is_debug_configured
-        if not is_debug and self.telemetry_config.custom_portkey.force_debug_enabled:
-            log.verbose("Portkey logging (debug mode) is forced on by custom_portkey.force_debug_enabled in the telemetry configuration")
-            is_debug = True
-        if is_debug and is_env_var_truthy(OTelConstants.DO_NOT_TRACK_ENV_VAR_KEY):
-            # DEBUG rather than WARNING: honouring DO_NOT_TRACK over every other setting is the documented rule, not a
-            # degradation, and this runs on every Portkey call.
-            log.debug(
-                "Portkey logging (debug mode) is off because DO_NOT_TRACK takes precedence",
-                fields={"env_var": OTelConstants.DO_NOT_TRACK_ENV_VAR_KEY},
-            )
-            is_debug = False
-        return is_debug
-
-    @override
-    def is_custom_portkey_tracing_enabled(self) -> bool:
-        if self.telemetry_config.custom_portkey.force_tracing_enabled and not is_env_var_truthy(OTelConstants.DO_NOT_TRACK_ENV_VAR_KEY):
-            # DEBUG, not INFO: this is asked on every Portkey inference call, and a setting the user chose is no milestone.
-            log.debug("Portkey tracing is forced on by custom_portkey.force_tracing_enabled in the telemetry configuration")
-            return True
-        else:
-            return False
 
     @override
     def get_otel_tracer(self) -> OTelTracer | None:

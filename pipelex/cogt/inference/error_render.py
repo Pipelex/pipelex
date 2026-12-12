@@ -83,13 +83,13 @@ def _render_model_not_allowed_detail(*, model_handle: str) -> str:
     to. Both halves are conditional because the Render step cannot tell the cases apart: the handle
     may be one the pipe named or the deck's default, and leaving the model unset only helps in the
     first case; and a deck listing a model the allow-list refuses is the gateway operator's to settle
-    on a hosted gateway, and the caller's on a Portkey workspace of their own.
+    on a hosted gateway, and the caller's on a gateway of their own.
     """
     return (
         f"The inference gateway does not allow the model '{model_handle}' for this account — pick another model for the "
         "pipe; if the pipe named this one, leaving its model unset uses the default instead. If your model deck lists "
         "it as available, the deck and the gateway's allow-list disagree: on a hosted gateway, contact support; on "
-        "a Portkey workspace of your own, allow the model in the integration that serves it."
+        "a gateway you run yourself, allow the model in the integration that serves it."
     )
 
 

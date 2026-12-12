@@ -138,12 +138,12 @@ class TestCheckModels:
         assert reports["openai"].error_message == "cannot resolve model"
 
     def test_backend_library_error_spares_backend_named_only_in_prose(self, mocker: MockerFixture, models_manager: Any) -> None:
-        """The loader's unknown-key advice names `x-portkey-provider`, so portkey's name rides in every
-        such message. Only the backend the error declares records it — portkey's file is untouched.
+        """The loader's unknown-key advice can name another backend in prose, as a header such as `anthropic-beta`
+        does. Only the backend the error declares records it — anthropic's file is untouched.
         """
         reports_in = {
             "openai": BackendFileReport(backend_name="openai", file_path="/cfg/inference/backends/openai.toml", is_valid=True),
-            "portkey": BackendFileReport(backend_name="portkey", file_path="/cfg/inference/backends/portkey.toml", is_valid=True),
+            "anthropic": BackendFileReport(backend_name="anthropic", file_path="/cfg/inference/backends/anthropic.toml", is_valid=True),
         }
         mocker.patch(
             "pipelex.cli.commands.doctor_cmd.check_backend_files",
@@ -151,7 +151,7 @@ class TestCheckModels:
         )
         models_manager.setup.side_effect = InferenceBackendLibraryError(
             "Unknown key 'maxtokens' on model 'gpt-5' for backend 'openai': a per-model key that is not a "
-            "model-spec field is sent as a request header and must contain a hyphen (e.g. 'x-portkey-provider')",
+            "model-spec field is sent as a request header and must contain a hyphen (e.g. 'anthropic-beta')",
             backend_name="openai",
         )
 
@@ -159,8 +159,8 @@ class TestCheckModels:
 
         assert healthy is False
         assert reports["openai"].is_valid is False
-        assert reports["portkey"].is_valid is True
-        assert reports["portkey"].error_message is None
+        assert reports["anthropic"].is_valid is True
+        assert reports["anthropic"].error_message is None
 
     @pytest.mark.usefixtures("healthy_backend_files")
     def test_an_active_profile_naming_no_profile_is_a_reported_finding(self, models_manager: Any) -> None:

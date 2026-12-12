@@ -321,7 +321,7 @@ def _plant_a_stale_backend_directory(*, hermetic_home: Path) -> tuple[Path, Path
     """
     backends_dir = _backends_dir(hermetic_home=hermetic_home)
     openai_file = backends_dir / "openai.toml"
-    portkey_file = backends_dir / "portkey.toml"
+    google_file = backends_dir / "google.toml"
 
     in_defaults = openai_file.read_text(encoding="utf-8")
     aged_defaults = in_defaults.replace("[defaults]\n", f'[defaults]\n{RETIRED_BACKEND_KEY} = "{PLANTED_BACKEND_VALUE}"\n', 1)
@@ -330,16 +330,16 @@ def _plant_a_stale_backend_directory(*, hermetic_home: Path) -> tuple[Path, Path
         raise AssertionError(msg)
     openai_file.write_text(aged_defaults, encoding="utf-8")
 
-    per_model = portkey_file.read_text(encoding="utf-8")
+    per_model = google_file.read_text(encoding="utf-8")
     aged_models = per_model
-    for table_header in ('["gpt-4.1"]', '["gemini-3.1-pro"]'):
+    for table_header in ('["gemini-3.0-flash"]', '["gemini-3.1-pro"]'):
         aged_models = aged_models.replace(f"{table_header}\n", f'{table_header}\n{RETIRED_BACKEND_KEY} = "{PLANTED_BACKEND_VALUE}"\n', 1)
     if aged_models == per_model:
-        msg = f"the kit's portkey.toml no longer has the model tables this fixture ages: {portkey_file}"
+        msg = f"the kit's google.toml no longer has the model tables this fixture ages: {google_file}"
         raise AssertionError(msg)
-    portkey_file.write_text(aged_models, encoding="utf-8")
+    google_file.write_text(aged_models, encoding="utf-8")
 
-    return openai_file, portkey_file
+    return openai_file, google_file
 
 
 def _run(*, args: list[str], env: dict[str, str], cwd: Path, answers: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -1199,9 +1199,9 @@ class TestAStaleBackendDirectory:
         hermetic_home: Path,
         offline_subprocess_env: dict[str, str],
     ) -> None:
-        openai_file, portkey_file = _plant_a_stale_backend_directory(hermetic_home=hermetic_home)
-        originals = {path: path.read_text(encoding="utf-8") for path in (openai_file, portkey_file)}
-        neighbours = self._untouched_neighbours(hermetic_home=hermetic_home, migrated=(openai_file, portkey_file))
+        openai_file, google_file = _plant_a_stale_backend_directory(hermetic_home=hermetic_home)
+        originals = {path: path.read_text(encoding="utf-8") for path in (openai_file, google_file)}
+        neighbours = self._untouched_neighbours(hermetic_home=hermetic_home, migrated=(openai_file, google_file))
 
         _assert_boots(env=offline_subprocess_env, cwd=hermetic_home)
 
@@ -1210,7 +1210,7 @@ class TestAStaleBackendDirectory:
         assert migrated.returncode == 0, migrated.stdout + migrated.stderr
         report = migrated.stdout + migrated.stderr
         assert str(openai_file) in report
-        assert str(portkey_file) in report
+        assert str(google_file) in report
 
         for path, original in originals.items():
             assert RETIRED_BACKEND_KEY not in path.read_text(encoding="utf-8"), f"{path} still carries the retired key"
@@ -1231,7 +1231,7 @@ class TestAStaleBackendDirectory:
         Every file of the surface is replayed on every run — twenty of them here — so a run that
         was not neutral would show up as twenty backups of files nothing was ever wrong with.
         """
-        openai_file, portkey_file = _plant_a_stale_backend_directory(hermetic_home=hermetic_home)
+        openai_file, google_file = _plant_a_stale_backend_directory(hermetic_home=hermetic_home)
 
         first = _run(args=[str(PIPELEX_AGENT_BIN), "migrate", "--yes", "--format", "json"], env=offline_subprocess_env, cwd=hermetic_home)
         assert first.returncode == 0, first.stderr
@@ -1245,7 +1245,7 @@ class TestAStaleBackendDirectory:
         assert outcome["is_clean"] is True
         assert outcome["summary"]["files_written"] == 0
         assert {path: path.read_bytes() for path in sorted(_backends_dir(hermetic_home=hermetic_home).iterdir())} == after_first
-        for path in (openai_file, portkey_file):
+        for path in (openai_file, google_file):
             assert len(existing_backups_of(path=path)) == 1
 
     def test_the_agent_loop_names_both_files_the_entry_and_its_operation(
@@ -1253,7 +1253,7 @@ class TestAStaleBackendDirectory:
         hermetic_home: Path,
         offline_subprocess_env: dict[str, str],
     ) -> None:
-        openai_file, portkey_file = _plant_a_stale_backend_directory(hermetic_home=hermetic_home)
+        openai_file, google_file = _plant_a_stale_backend_directory(hermetic_home=hermetic_home)
         original = openai_file.read_text(encoding="utf-8")
 
         planned = _run(
@@ -1269,7 +1269,7 @@ class TestAStaleBackendDirectory:
         assert plan["summary"]["files_changed"] == 2
 
         changed = {plan_dict["file_path"]: plan_dict for plan_dict in plan["plans"] if plan_dict["steps"]}
-        assert set(changed) == {str(openai_file), str(portkey_file)}
+        assert set(changed) == {str(openai_file), str(google_file)}
         for plan_dict in changed.values():
             assert [step["entry_id"] for step in plan_dict["steps"]] == [f"{INFERENCE_BACKEND_CONFIG_SURFACE_ID}@2"]
             ops = [op for step in plan_dict["steps"] for op in step["applied_ops"]]
@@ -1315,13 +1315,13 @@ class TestAStaleBackendDirectory:
         offline_subprocess_env: dict[str, str],
     ) -> None:
         """The one channel a machine has for a pending migration, now that a stale directory boots."""
-        openai_file, portkey_file = _plant_a_stale_backend_directory(hermetic_home=hermetic_home)
+        openai_file, google_file = _plant_a_stale_backend_directory(hermetic_home=hermetic_home)
 
         checked = _run(args=[str(PIPELEX_AGENT_BIN), "doctor", "--format", "json"], env=offline_subprocess_env, cwd=hermetic_home)
         row: dict[str, Any] = json.loads(checked.stdout)["checks"]["pending_migrations"]
 
         assert row["finding"] == "pending"
-        assert sorted(row["migratable_files"]) == sorted([str(openai_file), str(portkey_file)])
+        assert sorted(row["migratable_files"]) == sorted([str(openai_file), str(google_file)])
 
         _run(args=[str(PIPELEX_AGENT_BIN), "migrate", "--yes", "--format", "json"], env=offline_subprocess_env, cwd=hermetic_home)
 
@@ -1340,7 +1340,7 @@ class TestAStaleBackendDirectory:
         forward is reported. The second run is what makes it a warning about staleness rather than
         a line the command always prints.
         """
-        openai_file, portkey_file = _plant_a_stale_backend_directory(hermetic_home=hermetic_home)
+        openai_file, google_file = _plant_a_stale_backend_directory(hermetic_home=hermetic_home)
 
         booted = _run(args=[str(PIPELEX_BIN), "--no-logo", "show", "backends"], env=offline_subprocess_env, cwd=hermetic_home)
 
@@ -1351,7 +1351,7 @@ class TestAStaleBackendDirectory:
         assert STALE_CONFIGURATION_OPENING in printed
         assert "pipelex migrate" in printed
         assert PLANTED_BACKEND_VALUE not in printed
-        for path in (openai_file, portkey_file):
+        for path in (openai_file, google_file):
             assert existing_backups_of(path=path) == [], "a boot writes nothing"
 
         _run(args=[str(PIPELEX_AGENT_BIN), "migrate", "--yes", "--format", "json"], env=offline_subprocess_env, cwd=hermetic_home)

@@ -39,7 +39,7 @@ class TestABackendFileIsADocumentNotAModel:
         document: dict[str, Any] = {
             "defaults": {"sdk": "openai", "model_type": "llm"},
             "gpt-4o": {"model_id": "gpt-4o-2024-11-20", "max_tokens": 4096},
-            "o3": {"thinking_mode": "adaptive", "x-portkey-provider": "openai"},
+            "o3": {"thinking_mode": "adaptive", "x-gateway-provider": "openai"},
         }
 
         assert describe_model_spec_document_rejection(document=document) is None
@@ -78,7 +78,7 @@ class TestABackendFileIsADocumentNotAModel:
         """The keys this surface must never touch: they are the author's headers, and the loader sends them."""
         document: dict[str, Any] = {
             "defaults": {"sdk": "openai"},
-            "gpt-4o": {"x-portkey-config": "cfg-123", "anthropic-beta": "output-128k"},
+            "gpt-4o": {"x-gateway-config": "cfg-123", "anthropic-beta": "output-128k"},
         }
 
         assert describe_model_spec_document_rejection(document=document) is None

@@ -47,8 +47,6 @@ class TestLLMRequestChecks:
             ("azure_openai", OpenAICompletionsLLMWorker),
             ("openai_responses", OpenAIResponsesLLMWorker),
             ("azure_openai_responses", OpenAIResponsesLLMWorker),
-            ("portkey_completions", OpenAICompletionsLLMWorker),
-            ("portkey_responses", OpenAIResponsesLLMWorker),
             ("anthropic", AnthropicLLMWorker),
             ("bedrock_anthropic", AnthropicLLMWorker),
             ("mistral", MistralLLMWorker),

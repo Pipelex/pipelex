@@ -133,7 +133,7 @@ class TestMalformedConfigurationIsFatalInBothModes:
         assert "no leading or trailing whitespace" in message
 
     def test_a_header_shaped_per_model_key_still_becomes_a_request_header(self, tmp_path: Path) -> None:
-        """The regression that matters: `x-portkey-provider` in the local portkey.toml keeps working."""
+        """The regression that matters: a gateway's routing header on a model keeps working."""
         library = load_library(
             tmp_path,
             backends_toml=BackendLibraryTomls.BACKENDS_TOML,
@@ -143,7 +143,7 @@ class TestMalformedConfigurationIsFatalInBothModes:
 
         model_spec = required_backend(library).get_model_spec(model_type=ModelType.LLM, handle="acme-one")
         assert model_spec is not None
-        assert model_spec.extra_headers == {"x-portkey-provider": "@openai"}
+        assert model_spec.extra_headers == {"x-gateway-provider": "@openai"}
         assert model_spec.model_id == "acme-one"
 
     @pytest.mark.parametrize("credentials", BOTH_MODES)

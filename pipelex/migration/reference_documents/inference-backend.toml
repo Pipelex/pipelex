@@ -1,17 +1,11 @@
 ################################################################################
-# Portkey Configuration
+# Reference document of the inference-backend migration surface
 ################################################################################
 #
-# This file defines the model specifications for the Portkey backend.
-# It contains model definitions for various AI models.
-#
-# Configuration structure:
-# - Each model is defined in its own section with the model name as the header
-# - Headers with dots must be quoted (e.g., ["gpt-4.1"])
-# - Model costs are in USD per million tokens (input/output)
-#
-# Documentation: https://docs.pipelex.com
-# Support: https://go.pipelex.com/discord
+# Not a backend anyone runs: the starting document the migration ledger's later entries are replayed
+# over (`pipelex/migration/surfaces.py`, the `inference-backend` surface). It exercises both halves of a
+# backend file's shape, a `[defaults]` block and header-shaped per-model keys, which no backend file the
+# kit ships carries together.
 #
 ################################################################################
 
@@ -21,7 +15,7 @@
 
 [defaults]
 model_type = "llm"
-sdk = "portkey_completions"
+sdk = "openai"
 structure_method = "instructor/openai_tools"
 thinking_mode = "none"
 
@@ -34,19 +28,19 @@ thinking_mode = "none"
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 0.4, output = 1.6 }
-sdk = "portkey_responses"
+sdk = "openai_responses"
 structure_method = "instructor/openai_responses_tools"
 thinking_mode = "none"
-x-portkey-provider = "@openai"
+x-gateway-provider = "@openai"
 
 ["gpt-4.1"]
 inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 2, output = 8 }
-sdk = "portkey_responses"
+sdk = "openai_responses"
 structure_method = "instructor/openai_responses_tools"
 thinking_mode = "none"
-x-portkey-provider = "@openai"
+x-gateway-provider = "@openai"
 
 [o3]
 inputs = ["text", "images", "pdf"]
@@ -57,10 +51,10 @@ valued_constraints = { fixed_temperature = 1, reasoning_levels = [
   "medium",
   "high",
 ] }
-sdk = "portkey_responses"
+sdk = "openai_responses"
 structure_method = "instructor/openai_responses_tools"
 thinking_mode = "manual"
-x-portkey-provider = "@openai"
+x-gateway-provider = "@openai"
 
 [gpt-5-nano]
 inputs = ["text", "images", "pdf"]
@@ -72,10 +66,10 @@ valued_constraints = { fixed_temperature = 1, reasoning_levels = [
   "medium",
   "high",
 ] }
-sdk = "portkey_responses"
+sdk = "openai_responses"
 structure_method = "instructor/openai_responses_tools"
 thinking_mode = "manual"
-x-portkey-provider = "@openai"
+x-gateway-provider = "@openai"
 
 [gpt-5-mini]
 inputs = ["text", "images", "pdf"]
@@ -87,10 +81,10 @@ valued_constraints = { fixed_temperature = 1, reasoning_levels = [
   "medium",
   "high",
 ] }
-sdk = "portkey_responses"
+sdk = "openai_responses"
 structure_method = "instructor/openai_responses_tools"
 thinking_mode = "manual"
-x-portkey-provider = "@openai"
+x-gateway-provider = "@openai"
 
 [gpt-5]
 inputs = ["text", "images", "pdf"]
@@ -102,10 +96,10 @@ valued_constraints = { fixed_temperature = 1, reasoning_levels = [
   "medium",
   "high",
 ] }
-sdk = "portkey_responses"
+sdk = "openai_responses"
 structure_method = "instructor/openai_responses_tools"
 thinking_mode = "manual"
-x-portkey-provider = "@openai"
+x-gateway-provider = "@openai"
 
 ["gpt-5.1"]
 inputs = ["text", "images", "pdf"]
@@ -117,10 +111,10 @@ valued_constraints = { fixed_temperature = 1, reasoning_levels = [
   "medium",
   "high",
 ] }
-sdk = "portkey_responses"
+sdk = "openai_responses"
 structure_method = "instructor/openai_responses_tools"
 thinking_mode = "manual"
-x-portkey-provider = "@openai"
+x-gateway-provider = "@openai"
 
 # --- Claude LLMs --------------------------------------------------------------
 ["claude-4.5-haiku"]
@@ -139,7 +133,7 @@ valued_constraints = { reasoning_levels = [
   "xhigh",
 ] }
 thinking_mode = "manual"
-x-portkey-provider = "@anthropic"
+x-gateway-provider = "@anthropic"
 
 ["claude-4.5-opus"]
 model_id = "claude-opus-4-5-20251101"
@@ -157,7 +151,7 @@ valued_constraints = { reasoning_levels = [
   "xhigh",
 ] }
 thinking_mode = "manual"
-x-portkey-provider = "@anthropic"
+x-gateway-provider = "@anthropic"
 
 ["claude-4.6-opus"]
 model_id = "claude-opus-4-6"
@@ -167,7 +161,7 @@ outputs = ["text", "structured"]
 max_prompt_images = 100
 costs = { input = 5.0, output = 25.0 }
 thinking_mode = "adaptive"
-x-portkey-provider = "@anthropic"
+x-gateway-provider = "@anthropic"
 
 # --- Gemini LLMs --------------------------------------------------------------
 ["gemini-3.1-pro"]
@@ -177,7 +171,7 @@ outputs = ["text", "structured"]
 max_prompt_images = 3000
 costs = { input = 2, output = 12.0 }
 thinking_mode = "adaptive"
-x-portkey-provider = "@google"
+x-gateway-provider = "@google"
 
 ["gemini-3.0-flash"]
 model_id = "gemini-3-flash-preview"
@@ -186,4 +180,4 @@ outputs = ["text", "structured"]
 max_prompt_images = 3000
 costs = { input = 0.5, output = 3.0 }
 thinking_mode = "adaptive"
-x-portkey-provider = "@google"
+x-gateway-provider = "@google"

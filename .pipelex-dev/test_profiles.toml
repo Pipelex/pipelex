@@ -43,7 +43,6 @@ all = [
   "mistral",
   "ollama",
   "openai",
-  "portkey",
   "scaleway",
   "vertexai",
   "xai",

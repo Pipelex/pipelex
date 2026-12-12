@@ -7,7 +7,7 @@ id = "telemetry-config"
 title = "Telemetry destinations and capture settings"
 base_file = "telemetry.toml"
 tier_glob = "telemetry_*.toml"
-current_schema_version = 3
+current_schema_version = 4
 min_supported_schema_version = 0
 
 [[migration]]
@@ -143,3 +143,25 @@ and the stream it configured no longer exists. Your own telemetry destinations a
 [[migration.ops]]
 kind = "delete_table"
 table_path = ["pipelex_gateway"]
+
+[[migration]]
+id = "telemetry-config@4"
+to_schema_version = 4
+introduced_in = "0.136.0"
+breaking = true
+safety = "safe"
+title = "Drop the [custom_portkey] telemetry section"
+description = """
+Portkey stopped providing its cloud AI gateway, and the `portkey` backend left the runtime with its \
+SDK. `[custom_portkey]` forced that SDK's debug logging and tracing on, and nothing reads it any more, \
+so a file carrying it loses the section; every other destination (`[custom_posthog]`, `[langfuse]`, \
+`[[otlp]]`) is untouched.
+"""
+guidance = """
+Nothing to decide: the section only switched on the Portkey SDK's own logging and tracing, and that \
+SDK is no longer used. Your other telemetry destinations are kept as they were.
+"""
+
+[[migration.ops]]
+kind = "delete_table"
+table_path = ["custom_portkey"]
