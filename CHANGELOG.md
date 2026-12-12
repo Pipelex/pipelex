@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [v0.136.0] - 2026-12-12
 
 ### Added
 
@@ -18,7 +18,7 @@
 
 ### Removed
 
-- **The `portkey` inference backend (Breaking)**: Portkey stopped providing its cloud AI gateway, so the backend, its `portkey_completions` and `portkey_responses` SDKs, the `portkey-ai` dependency and the `[custom_portkey]` section of `telemetry.toml` are gone. `pipelex migrate` drops `[custom_portkey]` from an existing `telemetry.toml`; remove the `[portkey]` table from `inference/backends.toml`, `inference/backends/portkey.toml` and the `all_portkey` profile of `inference/routing_profiles.toml` by hand, since a model routed to `portkey` now fails when its worker is built. When `active` names `all_portkey`, which `pipelex init` writes for a Portkey-only setup, point it at another profile first, or the boot refuses the missing profile.
+- **The `portkey` inference backend (Breaking)**: Portkey stopped providing its cloud AI gateway, so the backend, its `portkey_completions` and `portkey_responses` SDKs, the `portkey-ai` dependency and the `[custom_portkey]` section of `telemetry.toml` are gone. **Migration:** run `pipelex migrate`, which deletes `[custom_portkey]` from every `telemetry.toml` and `telemetry_*.toml` file on disk (ledger entry `telemetry-config@4`); remove the `[portkey]` table from `inference/backends.toml`, `inference/backends/portkey.toml` and the `all_portkey` profile of `inference/routing_profiles.toml` by hand, since a model routed to `portkey` now fails when its worker is built. When `active` names `all_portkey`, which `pipelex init` writes for a Portkey-only setup, point it at another profile first, or the boot refuses the missing profile.
 - **`extract_gateway_metadata`, plugin API version 18 (Breaking)**: the Inference SPI no longer carries a distiller for the Portkey SDK's exceptions. A plugin speaking to a gateway reads its failures with its own distiller and reports `ProviderName.GATEWAY`, which stays. `PLUGIN_API_VERSION` moves to 18, so a plugin declaring `targets_api = 17` is refused at discovery with `PluginApiVersionMismatchError`.
 
 ## [v0.135.0] - 2026-12-11
