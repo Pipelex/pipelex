@@ -255,6 +255,8 @@ class UsageStatsProvider(StrEnum):
     OLLAMA = "ollama"
     OPENAI = "openai"
     OPENROUTER = "openrouter"
+    # The `portkey` backend left the runtime, so nothing sends this value any more. The contract keeps it while a
+    # release that sends it is in use, since its schema only grows, and this enum mirrors the schema.
     PORTKEY = "portkey"
     SCALEWAY = "scaleway"
     TYPESAFE = "typesafe"

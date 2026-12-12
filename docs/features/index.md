@@ -67,9 +67,9 @@ This section covers all Pipelex capabilities, organized by area.
 
 <div class="grid cards" markdown>
 
--   **[Pipelex Plugin](pipelex-plugin.md)**
+-   **[Pipelex Code Plugin](pipelex-plugin.md)**
 
-    The Pipelex plugin for Claude Code, Codex and Mistral Vibe: skills that build and run methods, a hook that checks every edit, and the Pipelex tools.
+    The Pipelex Code plugin for Claude Code, Codex and Mistral Vibe: skills that build and run methods, a hook that checks every edit, and the Pipelex tools.
 
 -   **[CLI](cli.md)**
 

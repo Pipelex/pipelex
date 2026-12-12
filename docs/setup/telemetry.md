@@ -199,7 +199,7 @@ The `DO_NOT_TRACK` environment variable provides a universal way to disable **al
 export DO_NOT_TRACK=1
 ```
 
-When set, it disables every telemetry destination, whatever `telemetry.toml` says, and the request logging and tracing of your own Portkey backend too, `[custom_portkey]`'s force flags included.
+When set, it disables every telemetry destination, whatever `telemetry.toml` says.
 
 ## Attaching your own labels to a run
 
@@ -270,7 +270,7 @@ A host that stores methods can name the stored method a run belongs to by passin
 
 The `[custom_posthog.tracing.capture]` settings `pipe_codes` and `output_class_names` hold for the whole deployment. A host serving several customers may need to decide per run instead, for instance per organization. A run may carry its own `capture_pipe_codes`, passed to `PipelexMTHDSProtocol(capture_pipe_codes=...)` or as the `capture_pipe_codes` field of a run request to the API server:
 
-- **`true`** sends the real pipe codes and output class names for this run, in span and trace names, the `pipe_code` property and Portkey's span names.
+- **`true`** sends the real pipe codes and output class names for this run, in span and trace names and the `pipe_code` property.
 - **`false`** sends the redaction marker for this run, whatever the deployment says.
 - **Absent** keeps the deployment's settings.
 

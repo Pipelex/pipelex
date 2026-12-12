@@ -127,14 +127,6 @@ class PostHogConfig(BaseModel):
         return self
 
 
-class PortkeyConfig(BaseModel):
-    """Portkey SDK configuration for logging and tracing."""
-
-    model_config = ConfigDict(extra="forbid")
-    force_debug_enabled: bool = Field(default=False, description="Force-enable Portkey SDK debug mode regardless of backend setting")
-    force_tracing_enabled: bool = Field(default=False, description="Force-enable Portkey SDK tracing regardless of backend setting")
-
-
 class LangfuseConfig(BaseModel):
     """Langfuse integration configuration."""
 
@@ -164,7 +156,6 @@ class TelemetryConfig(ConfigModel):
     model_config = ConfigDict(hide_input_in_errors=True)
 
     custom_posthog: PostHogConfig = Field(default_factory=PostHogConfig, description="PostHog configuration")
-    custom_portkey: PortkeyConfig = Field(default_factory=PortkeyConfig, description="Custom Portkey SDK configuration")
     langfuse: LangfuseConfig = Field(default_factory=LangfuseConfig, description="Langfuse configuration")
     otlp: list[OtlpExporterConfig] = Field(default_factory=empty_list_factory_of(OtlpExporterConfig), description="Additional OTLP exporters")
     join_host_trace: bool = Field(

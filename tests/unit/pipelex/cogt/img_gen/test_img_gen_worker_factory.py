@@ -270,5 +270,7 @@ class TestImgGenWorkerFactory:
             ImgGenWorkerFactory.make_img_gen_worker(inference_model=inference_model)
 
         assert exc_info.value.sdk == "definitely_not_an_sdk"
+        assert exc_info.value.model == inference_model.name
+        assert exc_info.value.model_type == ModelType.IMG_GEN
         assert "definitely_not_an_sdk" in str(exc_info.value)
         assert "Is its plugin installed and enabled?" in str(exc_info.value)

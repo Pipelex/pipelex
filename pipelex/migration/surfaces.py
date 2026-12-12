@@ -51,6 +51,7 @@ RETIRED_CONFIG_FILE_NAMES: frozenset[str] = frozenset({RETIRED_SERVICE_FILE_NAME
 # The package directory, `pipelex/` — this module sits one level under it.
 _PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 _KIT_CONFIGS_DIR = _PACKAGE_ROOT / "kit" / "configs"
+_MIGRATION_DIR = Path(__file__).resolve().parent
 
 
 class DefaultsLayerKind(StrEnum):
@@ -265,7 +266,7 @@ class Surface(BaseModel):
 
         The diagnosis reports every path a migrated file carries that the current schema cannot
         explain, on **every** run, so a key class we ship and endorse must not be reported. A backend
-        file has exactly one: a per-model request header (`x-portkey-provider`), which is a legal key
+        file has exactly one: a per-model request header (`x-gateway-provider`), which is a legal key
         by *shape* rather than by name and therefore resolves against no recorded path.
 
         Deliberately narrower than "the model allows extras": a typo (`promting_target`) is still
@@ -610,12 +611,11 @@ def build_config_surface_registry() -> SurfaceRegistry:
                 config_model=InferenceModelSpecFileNode,
                 document_shape=DocumentShape.MODEL_SPEC_TABLES,
                 defaults_layer_kind=DefaultsLayerKind.COPIED_DOCUMENT,
-                # `portkey.toml` of the kit, because it is the one shipped backend file that
-                # exercises both halves of the document shape — a `[defaults]` block *and*
-                # header-shaped per-model keys — and it is where the per-model occurrences of the key
-                # the first entry deletes actually were. A richer starting document is the one a
-                # later, non-pre-history entry is replayed over.
-                reference_document_path=_KIT_CONFIGS_DIR / INFERENCE_DIR_NAME / BACKENDS_DIR_NAME / "portkey.toml",
+                # A document of the migration package's own rather than a kit file, because no
+                # backend file the kit ships exercises both halves of the document shape — a
+                # `[defaults]` block *and* header-shaped per-model keys. A richer starting document
+                # is the one a later, non-pre-history entry is replayed over.
+                reference_document_path=_MIGRATION_DIR / "reference_documents" / "inference-backend.toml",
                 kit_template_dir=_KIT_CONFIGS_DIR / INFERENCE_DIR_NAME / BACKENDS_DIR_NAME,
             ),
         ]

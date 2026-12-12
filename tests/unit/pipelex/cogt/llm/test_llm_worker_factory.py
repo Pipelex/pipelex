@@ -26,8 +26,6 @@ from pipelex.plugins.sdk_client_registry import SdkClientRegistry
 from pipelex.providers.mistral.mistral_factory import MistralFactory
 from pipelex.providers.openai.openai_completions_factory import OpenAICompletionsFactory
 from pipelex.providers.openai.openai_responses_factory import OpenAIResponsesFactory
-from pipelex.providers.portkey.portkey_completions_factory import PortkeyCompletionsFactory
-from pipelex.providers.portkey.portkey_responses_factory import PortkeyResponsesFactory
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -53,10 +51,6 @@ def build_builtin_inference_backend_registry() -> InferenceBackendRegistry:
 
 FACTORY_MODULE = "pipelex.cogt.llm.llm_worker_factory"
 
-PORTKEY_COMPLETIONS_CLIENT = (
-    "pipelex.providers.portkey.portkey_completions_factory.PortkeyCompletionsFactory.make_portkey_openai_client_for_completions"
-)
-PORTKEY_RESPONSES_CLIENT = "pipelex.providers.portkey.portkey_responses_factory.PortkeyResponsesFactory.make_portkey_openai_client_for_responses"
 OPENAI_CLIENT = "pipelex.providers.openai.openai_client_factory.OpenAIClientFactory.make_openai_client"
 ANTHROPIC_CLIENT = "pipelex.providers.anthropic.anthropic_factory.AnthropicFactory.make_anthropic_client"
 MISTRAL_CLIENT = "pipelex.providers.mistral.mistral_factory.MistralFactory.make_mistral_client"
@@ -115,28 +109,6 @@ class TestLLMWorkerFactory:
     @pytest.mark.parametrize(
         ("sdk", "client_target", "worker_target", "factory_field", "factory_cls", "http_flag", "passes_model_handle", "expects_extra_config"),
         [
-            pytest.param(
-                "portkey_completions",
-                PORTKEY_COMPLETIONS_CLIENT,
-                COMPLETIONS_WORKER,
-                "openai_completions_factory",
-                PortkeyCompletionsFactory,
-                False,
-                True,
-                False,
-                id="portkey_completions",
-            ),
-            pytest.param(
-                "portkey_responses",
-                PORTKEY_RESPONSES_CLIENT,
-                RESPONSES_WORKER,
-                "openai_responses_factory",
-                PortkeyResponsesFactory,
-                False,
-                True,
-                False,
-                id="portkey_responses",
-            ),
             pytest.param(
                 "openai",
                 OPENAI_CLIENT,
@@ -289,6 +261,8 @@ class TestLLMWorkerFactory:
             LLMWorkerFactory.make_llm_worker(inference_model=inference_model)
 
         assert exc_info.value.sdk == "definitely_not_an_sdk"
+        assert exc_info.value.model == inference_model.name
+        assert exc_info.value.model_type == ModelType.LLM
         assert "definitely_not_an_sdk" in str(exc_info.value)
         assert "Is its plugin installed and enabled?" in str(exc_info.value)
         assert "`pipelex migrate` reports each backend file that still sets a retired handle" in str(exc_info.value)

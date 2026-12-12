@@ -157,7 +157,7 @@ class TestPluginDiscovery:
         from pipelex.plugins.inference_backend_registry import InferenceBackendRegistry  # ruff: ignore[import-outside-top-level]
 
         registry = InferenceBackendRegistry(registrar.inference_backends)
-        assert registry.lookup(family=InferenceFamily.LLM, sdk="synthetic_sdk") is _noop_make_worker
+        assert registry.lookup(family=InferenceFamily.LLM, sdk="synthetic_sdk", model="synthetic-model") is _noop_make_worker
 
     def test_version_mismatch_fails_loud(self, mocker: MockerFixture) -> None:
         future_plugin = _InferencePlugin(name="from_the_future", sdk="future_sdk", targets_api=PLUGIN_API_VERSION + 1)
@@ -246,7 +246,15 @@ class TestPluginDiscovery:
         with pytest.raises(PluginApiVersionMismatchError) as exc_info:
             _build_registrar_with(mocker=mocker, plugins=[v16_plugin])
         assert "written_against_v16" in str(exc_info.value)
-        assert PLUGIN_API_VERSION == 17
+        assert PLUGIN_API_VERSION > 16
+
+    def test_a_plugin_written_while_the_spi_carried_the_gateway_distiller_is_refused(self, mocker: MockerFixture) -> None:
+        """Plugin API v17 still published `extract_gateway_metadata`, which the Inference SPI no longer carries."""
+        v17_plugin = _InferencePlugin(name="written_against_v17", sdk="v17_sdk", targets_api=17)
+        with pytest.raises(PluginApiVersionMismatchError) as exc_info:
+            _build_registrar_with(mocker=mocker, plugins=[v17_plugin])
+        assert "written_against_v17" in str(exc_info.value)
+        assert PLUGIN_API_VERSION == 18
 
     def test_duplicate_inference_backend_names_both(self, mocker: MockerFixture) -> None:
         with pytest.raises(DuplicateInferenceBackendError) as exc_info:

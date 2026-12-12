@@ -212,14 +212,6 @@ class TelemetryManagerAbstract(metaclass=ABCSingletonMeta):
         """Safe context manager for telemetry that works whether telemetry is enabled or not."""
 
     @abstractmethod
-    def is_custom_portkey_logging_enabled(self, *, is_debug_configured: bool) -> bool:
-        pass
-
-    @abstractmethod
-    def is_custom_portkey_tracing_enabled(self) -> bool:
-        pass
-
-    @abstractmethod
     def get_otel_tracer(self) -> "OTelTracer | None":
         """Get the OpenTelemetry tracer for GenAI spans, if configured."""
 
@@ -288,14 +280,6 @@ class TelemetryManagerNoOp(TelemetryManagerAbstract):
     def telemetry_context(self) -> Generator[None, None, None]:
         """No-op context manager that doesn't use PostHog."""
         yield
-
-    @override
-    def is_custom_portkey_logging_enabled(self, *, is_debug_configured: bool) -> bool:
-        return False
-
-    @override
-    def is_custom_portkey_tracing_enabled(self) -> bool:
-        return False
 
     @override
     def get_otel_tracer(self) -> "OTelTracer | None":

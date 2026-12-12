@@ -14,7 +14,7 @@ from tests.integration.pipelex.fixtures.model_combo import ModelCombo
 @pytest.mark.asyncio(loop_scope="class")
 class TestConfigCoverageLLM:
     async def test_gen_text(self, job_metadata: JobMetadata, llm_job_params: LLMJobParams, llm_combo: ModelCombo) -> None:
-        """Verify that text generation works for this Portkey config."""
+        """Verify that text generation works for this config."""
         log.info(f"Config coverage: testing LLM '{llm_combo.handle}'")
         llm_worker = get_inference_manager().get_llm_worker(llm_handle=llm_combo.handle)
         llm_job = LLMJobFactory.make_llm_job(

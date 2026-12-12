@@ -502,9 +502,9 @@ plugins:
         'errors/plugin-error.md': 'errors/index.md'
         'errors/plugin-layer-violation-error.md': 'errors/pipelex/plugin/broken.md'
         'errors/plugin-model-declaration-error.md': 'errors/pipelex/config/invalid.md'
-        'errors/portkey-credentials-error.md': 'errors/pipelex/config/credential_missing.md'
+        'errors/portkey-credentials-error.md': 'errors/index.md'
         'errors/portkey-error.md': 'errors/index.md'
-        'errors/portkey-factory-error.md': 'errors/pipelex/config/invalid.md'
+        'errors/portkey-factory-error.md': 'errors/index.md'
         'errors/prompt-document-factory-error.md': 'https://mthds.ai/errors/runtime.unexpected'
         'errors/prompt-document-format-error.md': 'https://mthds.ai/errors/input.file_type_unsupported'
         'errors/prompt-image-factory-error.md': 'https://mthds.ai/errors/runtime.unexpected'
@@ -625,7 +625,7 @@ plugins:
         - features/image-generation.md: "Image Generation"
         - features/web-search.md: "Web Search"
         - features/judgment.md: "Judgment"
-        - features/pipelex-plugin.md: "Pipelex Plugin"
+        - features/pipelex-plugin.md: "Pipelex Code Plugin"
         - features/cli.md: "CLI"
         - features/plxt.md: "plxt Formatter & Linter"
         - features/execution-graph.md: "Execution Graph Visualization"
@@ -863,7 +863,7 @@ nav:
         - Web Search: features/web-search.md
         - Judgment: features/judgment.md
       - Developer Tools:
-        - Pipelex Plugin: features/pipelex-plugin.md
+        - Pipelex Code Plugin: features/pipelex-plugin.md
         - CLI: features/cli.md
         - plxt Formatter & Linter: features/plxt.md
         - Execution Graph Visualization: features/execution-graph.md

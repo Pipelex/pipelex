@@ -1,26 +1,35 @@
+"""How core classifies a gateway's throttle: the metadata a gateway's distiller reports, read by the Classify step.
+
+The distiller itself belongs to the plugin whose gateway it reads (Pipelex Manifold's lives in its own package), so
+these tests build the metadata from core's public parsers, as that distiller does: the status, the delay from the
+response's headers, and the provider's code read off the body code first.
+"""
+
 from __future__ import annotations
 
 import copy
 import json
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import httpx
 import openai
 import pytest
 from mthds.protocol.problem.registry import CoreCode
-from portkey_ai import Portkey
-from portkey_ai._vendor import openai as portkey_vendored_openai
 
 from pipelex.cogt.exceptions import InferenceErrorCategory
-from pipelex.cogt.inference.error_classification import ProviderLimitVerdict, UserActionKind, extract_gateway_metadata, extract_openai_metadata
+from pipelex.cogt.inference.error_classification import (
+    ProviderErrorMetadata,
+    ProviderLimitVerdict,
+    UserActionKind,
+    error_code_from_body_code_first,
+    extract_openai_metadata,
+    retry_after_seconds_from_headers,
+)
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily, classify_inference_error
 from pipelex.cogt.inference.error_render import render_inference_error
 from pipelex.cogt.inference.provider_name import ProviderName
 from pipelex.errors.problem import ProblemView
 from tests.unit.pipelex.cogt.cases import GatewayThrottleCases
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 _ORIGIN = "https://gateway.example.com"
 
@@ -36,42 +45,30 @@ def _gateway_response(*, body: dict[str, Any], retry_after: str, extra_headers: 
     return request, response
 
 
-def _as_portkey_raises_it(*, body: dict[str, Any], retry_after: str, extra_headers: dict[str, str] | None = None) -> BaseException:
-    """Build the exception through Portkey's own factory, which keeps only the message string on ``body``."""
-    request, response = _gateway_response(body=body, retry_after=retry_after, extra_headers=extra_headers)
-    client = Portkey(api_key="unused-in-this-test", base_url=f"{_ORIGIN}/v1")
-    return client._make_status_error_from_response(request=request, response=response)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-
-def _as_portkey_s_vendored_openai_raises_it(*, body: dict[str, Any], retry_after: str, extra_headers: dict[str, str] | None = None) -> BaseException:
-    """Build the exception through the OpenAI client Portkey vendors, the hop a gateway's image call takes.
-
-    Its factory renders the whole body into the message and keeps the ``error`` section on ``body``, which is the
-    shape of the refusal's diagnostics on the hosted API.
-    """
+def _gateway_metadata(*, body: dict[str, Any], retry_after: str, extra_headers: dict[str, str] | None = None) -> ProviderErrorMetadata:
+    """The metadata a gateway's distiller reports for this refusal, built from the parsers core shares with it."""
     _, response = _gateway_response(body=body, retry_after=retry_after, extra_headers=extra_headers)
-    client = portkey_vendored_openai.OpenAI(api_key="unused-in-this-test", base_url=f"{_ORIGIN}/v1")
-    return client._make_status_error_from_response(response)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-
-_HOPS = [
-    pytest.param(_as_portkey_raises_it, id="portkey-factory"),
-    pytest.param(_as_portkey_s_vendored_openai_raises_it, id="portkey-vendored-openai"),
-]
+    error_section = body["error"]
+    return ProviderErrorMetadata(
+        provider=ProviderName.GATEWAY,
+        sdk_exception_type="RateLimitError",
+        message=error_section["message"],
+        status_code=response.status_code,
+        retry_after_seconds=retry_after_seconds_from_headers(headers=response.headers),
+        provider_error_code=error_code_from_body_code_first(error_section),
+        body=error_section,
+    )
 
 
 class TestGatewayThrottleClassification:
-    @pytest.mark.parametrize("raise_it", _HOPS)
-    def test_azure_s_throttle_is_a_rate_limit_waited_for_the_delay_it_asks(self, raise_it: Callable[..., BaseException]) -> None:
-        """Azure's refusal, verbatim, through each hop that raises a gateway's failure, is a retryable rate limit.
+    def test_azure_s_throttle_is_a_rate_limit_waited_for_the_delay_it_asks(self) -> None:
+        """Azure's refusal, verbatim, as a gateway reports it, is a retryable rate limit.
 
         The gateway's quota rule reads the status and the provider's code alone, so the message's link to Azure's
         quota-increase page decides nothing: the refusal is ``provider.rate_limited``, repeated within the run, and
         carries Azure's 57 seconds, where it used to fail at once as ``provider.quota_exhausted``.
         """
-        exc = raise_it(body=GatewayThrottleCases.AZURE_RATE_LIMIT_BODY, retry_after=GatewayThrottleCases.AZURE_RETRY_AFTER)
-
-        metadata = extract_gateway_metadata(exc)
+        metadata = _gateway_metadata(body=GatewayThrottleCases.AZURE_RATE_LIMIT_BODY, retry_after=GatewayThrottleCases.AZURE_RETRY_AFTER)
         classification = classify_inference_error(metadata, family=InferenceErrorFamily.IMG_GEN)
 
         assert metadata.provider == ProviderName.GATEWAY
@@ -100,22 +97,18 @@ class TestGatewayThrottleClassification:
         assert problem.is_retryable is True
         assert problem.retry_after == 57
 
-    @pytest.mark.parametrize("raise_it", _HOPS)
-    def test_azure_s_delay_in_milliseconds_is_read_before_its_seconds(self, raise_it: Callable[..., BaseException]) -> None:
+    def test_azure_s_delay_in_milliseconds_is_read_before_its_seconds(self) -> None:
         """Azure sends its delay twice, in milliseconds and in rounded seconds, and the milliseconds are the wait read."""
-        exc = raise_it(
+        metadata = _gateway_metadata(
             body=GatewayThrottleCases.AZURE_RATE_LIMIT_BODY,
             retry_after=GatewayThrottleCases.AZURE_RETRY_AFTER,
             extra_headers={"retry-after-ms": GatewayThrottleCases.AZURE_RETRY_AFTER_MS},
         )
 
-        metadata = extract_gateway_metadata(exc)
-
         assert metadata.retry_after_seconds == GatewayThrottleCases.AZURE_RETRY_AFTER_MS_SECONDS
         assert classify_inference_error(metadata, family=InferenceErrorFamily.IMG_GEN).error_code == CoreCode.PROVIDER_RATE_LIMITED
 
-    @pytest.mark.parametrize("raise_it", _HOPS)
-    def test_the_broad_quota_type_beside_another_code_reads_as_it_does_directly(self, raise_it: Callable[..., BaseException]) -> None:
+    def test_the_broad_quota_type_beside_another_code_reads_as_it_does_directly(self) -> None:
         """OpenAI's broad quota `type` beside a code the set does not hold is a spent quota through a gateway, as it is directly.
 
         The gateway's Extract step keeps the code and the OpenAI one the type, so the rule reads both off the body. The
@@ -128,7 +121,7 @@ class TestGatewayThrottleClassification:
         direct_client = openai.OpenAI(api_key="unused-in-this-test", base_url=f"{_ORIGIN}/v1")
         direct_metadata = extract_openai_metadata(direct_client._make_status_error_from_response(response))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-        gateway_metadata = extract_gateway_metadata(raise_it(body=body, retry_after=GatewayThrottleCases.AZURE_RETRY_AFTER))
+        gateway_metadata = _gateway_metadata(body=body, retry_after=GatewayThrottleCases.AZURE_RETRY_AFTER)
 
         assert gateway_metadata.provider_error_code == "quota_code_not_in_the_set"
         assert direct_metadata.provider_error_code == GatewayThrottleCases.OPENAI_QUOTA_CODE
@@ -148,17 +141,12 @@ class TestGatewayThrottleClassification:
             ),
         ],
     )
-    @pytest.mark.parametrize("raise_it", _HOPS)
-    def test_the_same_refusal_on_openai_s_quota_code_is_a_spent_quota(
-        self, raise_it: Callable[..., BaseException], error_type: str | None, error_code: str
-    ) -> None:
+    def test_the_same_refusal_on_openai_s_quota_code_is_a_spent_quota(self, error_type: str | None, error_code: str) -> None:
         """The contrast: only the provider's code changes, and the code alone makes the 429 a spent quota."""
         body = copy.deepcopy(GatewayThrottleCases.AZURE_RATE_LIMIT_BODY)
         body["error"]["type"] = error_type
         body["error"]["code"] = error_code
-        exc = raise_it(body=body, retry_after=GatewayThrottleCases.AZURE_RETRY_AFTER)
-
-        metadata = extract_gateway_metadata(exc)
+        metadata = _gateway_metadata(body=body, retry_after=GatewayThrottleCases.AZURE_RETRY_AFTER)
         classification = classify_inference_error(metadata, family=InferenceErrorFamily.IMG_GEN)
 
         assert metadata.provider_error_code == error_code

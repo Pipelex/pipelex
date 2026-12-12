@@ -10,7 +10,7 @@ from pipelex.cli.commands.login.command import KEY_LABEL_MAX_LENGTH, build_cli_a
 
 APP_URL = "https://app.test"
 STATE = "a-state_value.0~"
-#: The refusal sentences the workshop's `pipelex login` (`@pipelex/mcp`) prints too.
+#: The refusal sentences the workshop's `pipelex login` (`@pipelex/code-mcp`) prints too.
 EMPTY = "The key label is empty once trimmed: a label is 1 to 64 characters."
 TOO_LONG = "The key label is longer than 64 characters: a label is 1 to 64 characters."
 CONTROL_CHARACTER = "The key label holds a control character, such as a tab or a line break, which a key label cannot hold."

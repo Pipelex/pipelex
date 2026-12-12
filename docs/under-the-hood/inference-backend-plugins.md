@@ -7,7 +7,7 @@ description: "How Pipelex discovers inference backends through the plugin seam, 
 
 Every model call in Pipelex — an LLM completion, an image generation, a document extraction, a web search, a judgment, a transcription, a speech generation — is served by an **inference worker**. Which worker handles a given model is decided entirely by data: a model's `sdk` field selects a backend, and a **backend plugin** is what teaches Pipelex how to build the worker for that `sdk`.
 
-Core names no backend by import or by string. The built-in drivers (OpenAI, Anthropic, Mistral, Bedrock, Google, FAL, HuggingFace, OpenRouter, Portkey, Docling, …) are plugins too — they ride the exact same seam an out-of-tree plugin would. This page documents that seam, the **Inference SPI** a plugin compiles against, and how to write one.
+Core names no backend by import or by string. The built-in drivers (OpenAI, Anthropic, Mistral, Bedrock, Google, FAL, HuggingFace, OpenRouter, Docling, …) are plugins too — they ride the exact same seam an out-of-tree plugin would. This page documents that seam, the **Inference SPI** a plugin compiles against, and how to write one.
 
 ---
 
@@ -25,11 +25,11 @@ boot (Pipelex.setup)
 
 run time (e.g. LLMWorkerFactory.make_llm_worker)
   └─ model_handle = ModelHandle.make_for_inference_model(...)
-  └─ make_worker = get_inference_backend_registry().lookup(family=LLM, sdk=model_handle.sdk)
+  └─ make_worker = get_inference_backend_registry().lookup(family=LLM, sdk=model_handle.sdk, model=inference_model.name)
   └─ worker = make_worker(inference_model=…, backend=…, sdk_clients=…, reporting_delegate=…)
 ```
 
-The worker factories (`LLMWorkerFactory`, `ImgGenWorkerFactory`, `ExtractWorkerFactory`, `SearchWorkerFactory`, `DocGenWorkerFactory`, `JudgmentWorkerFactory`) hold **no** `match` over SDK strings. They build a `ModelHandle`, resolve the `InferenceBackend` config, look up the backend's `make_worker` by `(family, sdk)`, and call it. A lookup miss raises a friendly `InferenceBackendNotFoundError` ("… Is its plugin installed and enabled?").
+The worker factories (`LLMWorkerFactory`, `ImgGenWorkerFactory`, `ExtractWorkerFactory`, `SearchWorkerFactory`, `DocGenWorkerFactory`, `JudgmentWorkerFactory`) hold **no** `match` over SDK strings. They build a `ModelHandle`, resolve the `InferenceBackend` config, look up the backend's `make_worker` by `(family, sdk)`, and call it. A lookup miss raises a friendly `InferenceBackendNotFoundError` ("… Is its plugin installed and enabled?"), which reports `model.unavailable` with the model's handle, the family's model type (`InferenceFamily.model_type`, `text_extractor` for the extract family) and the reason `not_served`, since no backend serves the model.
 
 ---
 
@@ -358,7 +358,6 @@ A worker implements the provider half of a call, `_gen_text` or `_extract_pages`
 |--------|--------|------|
 | `ProviderErrorMetadata`, `UserAction`, `UserActionKind` | `pipelex.cogt.inference.error_classification` | the structured failure a worker distils, and the advice it carries |
 | `retry_after_seconds_from_headers`, `parse_retry_after_seconds`, `error_code_from_body_code_first` | `pipelex.cogt.inference.error_classification` | the parsers a distiller of a plain-HTTP failure shares: the delay from a response's headers (`retry-after-ms` first when it is above zero, then `Retry-After`), the delay from a lone `Retry-After` value, and the error code of an OpenAI-shaped body, read `code` first |
-| `extract_gateway_metadata` | `pipelex.cogt.inference.error_classification` | the distiller of a Portkey-substrate failure |
 | `ProviderName` | `pipelex.cogt.inference.provider_name` | which provider a distilled failure reports |
 | `classify_inference_error`, `InferenceErrorFamily`, `ClassificationResult` | `pipelex.cogt.inference.error_classify` | the shared Classify step, called with the family of the failed call (`classify_inference_error(metadata, family=InferenceErrorFamily.LLM)`), which picks the category and the registry code together |
 | `render_inference_error` | `pipelex.cogt.inference.error_render` | the shared Render step, which constructs the family's error with the code the Classify step picked |

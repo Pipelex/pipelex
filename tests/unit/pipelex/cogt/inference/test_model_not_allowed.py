@@ -1,10 +1,10 @@
 """A model an integration serves but does not allow for this caller, from the wire code to the rendered advice.
 
-``model_not_allowed_error`` comes from the Portkey substrate a hosted gateway is
-built on, not from any one service's own code namespace: its middleware answers it,
+``model_not_allowed_error`` comes from the open-source Portkey AI Gateway's middleware that
+gateways are built on, not from any one service's own code namespace: it answers it,
 at HTTP 412, when an integration serves the model but does not allow it for this
 caller, because the model is off the integration's allow-list or archived. The same
-code comes from a hosted gateway and from a user's own Portkey workspace, so the
+code comes from a hosted gateway and from a gateway a user runs themselves, so the
 runtime reads it in core, through ``ProviderErrorMetadata.is_model_not_allowed``,
 rather than through a plugin's service error vocabulary.
 
@@ -35,7 +35,6 @@ import httpx
 import pytest
 from mthds.protocol.problem.registry import CoreCode, ProblemDomain, StepKind
 from openai import OpenAI
-from portkey_ai import Portkey
 
 from pipelex.cogt.exceptions import (
     CogtError,
@@ -49,7 +48,6 @@ from pipelex.cogt.inference.error_classification import (
     ProviderErrorMetadata,
     UserActionKind,
     extract_anthropic_metadata,
-    extract_gateway_metadata,
     extract_openai_metadata,
 )
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily, classify_inference_error
@@ -82,19 +80,6 @@ _MODEL_NOT_ALLOWED_BODY: dict[str, Any] = {
         "code": None,
     }
 }
-
-
-def _as_the_portkey_sdk_raises_it(*, status_code: int, body: dict[str, Any]) -> BaseException:
-    """Build the exception through Portkey's own factory, which keeps only the message string on ``body``."""
-    request = httpx.Request("POST", f"{_ORIGIN}/v1/chat/completions")
-    response = httpx.Response(
-        status_code=status_code,
-        request=request,
-        content=json.dumps(body).encode(),
-        headers={"content-type": "application/json"},
-    )
-    client = Portkey(api_key="unused-in-this-test", base_url=f"{_ORIGIN}/v1")
-    return client._make_status_error_from_response(request=request, response=response)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
 
 def _as_the_openai_sdk_raises_it(*, status_code: int, body: dict[str, Any]) -> BaseException:
@@ -184,7 +169,6 @@ class TestTheCodeSurvivesEveryExtractHop:
         [
             pytest.param(_as_the_openai_sdk_raises_it, extract_openai_metadata, id="openai-substrate"),
             pytest.param(_as_the_anthropic_sdk_raises_it, extract_anthropic_metadata, id="anthropic-driver"),
-            pytest.param(_as_the_portkey_sdk_raises_it, extract_gateway_metadata, id="portkey-substrate"),
         ],
     )
     def test_the_refusal_through_every_hop(
@@ -277,17 +261,17 @@ class TestRenderedAdvice:
         assert "if the pipe named this one, leaving its model unset uses the default" in detail
 
     def test_the_advice_says_who_settles_a_deck_disagreement_on_either_kind_of_gateway(self) -> None:
-        """The same code comes from a hosted gateway and from a user's own Portkey workspace.
+        """The same code comes from a hosted gateway and from a gateway a user runs themselves.
 
         Nothing on the wire tells them apart, so advice that only said "contact
-        support" would send the owner of a Portkey workspace to support for a setting
-        in their own dashboard.
+        support" would send the operator of their own gateway to support for a setting
+        in their own configuration.
         """
         detail = _rendered_detail(_envelope(MODEL_NOT_ALLOWED_ERROR_CODE))
 
         assert "model deck" in detail
         assert "on a hosted gateway, contact support" in detail
-        assert "on a Portkey workspace of your own, allow the model in the integration that serves it" in detail
+        assert "on a gateway you run yourself, allow the model in the integration that serves it" in detail
 
     def test_the_advice_reads_the_same_on_an_extract(self) -> None:
         metadata = _envelope(MODEL_NOT_ALLOWED_ERROR_CODE)

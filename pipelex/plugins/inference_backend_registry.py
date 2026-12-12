@@ -27,6 +27,27 @@ class InferenceFamily(StrEnum):
     TRANSCRIPTION = "transcription"
     SPEECH_GEN = "speech_gen"
 
+    @property
+    def model_type(self) -> ModelType:
+        """The kind of model this family's worker calls, which a model the family cannot serve is named as."""
+        match self:
+            case InferenceFamily.LLM:
+                return ModelType.LLM
+            case InferenceFamily.IMG_GEN:
+                return ModelType.IMG_GEN
+            case InferenceFamily.EXTRACT:
+                return ModelType.TEXT_EXTRACTOR
+            case InferenceFamily.SEARCH:
+                return ModelType.SEARCH
+            case InferenceFamily.DOC_GEN:
+                return ModelType.DOC_GEN
+            case InferenceFamily.JUDGMENT:
+                return ModelType.JUDGMENT
+            case InferenceFamily.TRANSCRIPTION:
+                return ModelType.TRANSCRIPTION
+            case InferenceFamily.SPEECH_GEN:
+                return ModelType.SPEECH_GEN
+
 
 # The uniform inference-backend factory. A backend plugin registers one of these
 # per (family, sdk) it serves. It is import-light to *reference* (a plain
@@ -130,10 +151,20 @@ class InferenceBackendRegistry:
         self._llm_request_checks: dict[str, LLMRequestCheck] = dict(llm_request_checks or {})
         self._llm_reasoning_levels: dict[str, ReasoningLevelVocabulary] = dict(llm_reasoning_levels or {})
 
-    def lookup(self, *, family: InferenceFamily, sdk: str) -> MakeWorkerFn:
+    def lookup(self, *, family: InferenceFamily, sdk: str, model: str) -> MakeWorkerFn:
+        """The `make_worker` a plugin registered for `(family, sdk)`.
+
+        Args:
+            family: The inference family of the worker to build.
+            sdk: The sdk the model deck names for the model.
+            model: The deck's handle for the model the worker is built for, which a miss names beside the family's model type.
+
+        Raises:
+            InferenceBackendNotFoundError: No plugin registered a backend for `(family, sdk)`, so no backend serves the model.
+        """
         make_worker = self._backends.get((family, sdk))
         if make_worker is None:
-            raise InferenceBackendNotFoundError(family=family, sdk=sdk)
+            raise InferenceBackendNotFoundError(family=family, sdk=sdk, model=model, model_type=family.model_type)
         return make_worker
 
     def lookup_llm_request_check(self, *, sdk: str) -> LLMRequestCheck | None:

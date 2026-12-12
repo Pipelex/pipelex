@@ -1,5 +1,25 @@
 # Changelog
 
+## [v0.136.0] - 2026-12-12
+
+### Added
+
+- **`nano-banana-3` on the `google` backend**: Gemini Nano Banana 3 (`gemini-nano-banana-3`), at $1.50 per million input tokens and $30 per million image tokens, generates at 1K, 2K and 4K in every Gemini 3 Flash aspect ratio, banners included, and edits from up to 14 reference images; the 8K size Gemini also offers for it is not reachable yet.
+
+### Changed
+
+- **The quick start installs the Pipelex Code plugin**: the coding plugin is now `pipelex-code` in `pipelex-plugins` and its server's npm package `@pipelex/code-mcp`, so the README's quick start and the documentation's **Quick Start** and **Pipelex Code Plugin** pages (the page was titled **Pipelex Plugin**, at the same address) now have you run `npx -y @pipelex/code-mcp@latest login`, install the plugin with `claude plugin install pipelex-code@pipelex-plugins` or `codex plugin add pipelex-code@pipelex-plugins`, give Claude Code its key with `/plugin configure pipelex-code@pipelex-plugins`, and in Mistral Vibe link `pipelex-code-vibe` as `plugins/pipelex-code` and add the tools with `vibe mcp add pipelex-code … --arg @pipelex/code-mcp@latest`, its skills being named `/pipelex-code:pipelex-design` and so on; a plugin installed under its old name, `pipelex`, gets no update and is replaced once, as the Pipelex Code Plugin page says. The README, the documentation's home page and the cookbook's introduction call it the Pipelex Code plugin, and the README and the home page now link the Pipelex MCP to the quick start's section on running methods from your chatbot instead of to a GitHub repository.
+- **`InferenceBackendRegistry.lookup` names the model it looks up (Breaking)**: it now takes `model`, the model's handle in the model deck, beside `family` and `sdk`, and its miss, `InferenceBackendNotFoundError`, carries that model and the family's model type, which the new `InferenceFamily.model_type` gives, so a caller of the registry passes the model.
+
+### Fixed
+
+- **Every `model.unavailable` names its model, model type and reason**: a refusal a gateway reports under a service error code meaning `model.unavailable` without meaning the model is unknown, such as a gateway whose integration for the model is disabled, and a model whose sdk no installed plugin serves, used to reach the caller with no `model`, `model_type` or `reason`, so its sentence fell back on the code's title and Pipelex logged a missing parameter. Both now read "The <model_type> model '<model>' exists, but this deployment does not serve it (reason: not_served).", the model named by its handle in the model deck; a model the provider does not know keeps the reason `unknown_at_provider` and one the gateway does not allow for this account `not_allowed`.
+
+### Removed
+
+- **The `portkey` inference backend (Breaking)**: Portkey stopped providing its cloud AI gateway, so the backend, its `portkey_completions` and `portkey_responses` SDKs, the `portkey-ai` dependency and the `[custom_portkey]` section of `telemetry.toml` are gone. **Migration:** run `pipelex migrate`, which deletes `[custom_portkey]` from every `telemetry.toml` and `telemetry_*.toml` file on disk (ledger entry `telemetry-config@4`); remove the `[portkey]` table from `inference/backends.toml`, `inference/backends/portkey.toml` and the `all_portkey` profile of `inference/routing_profiles.toml` by hand, since a model routed to `portkey` now fails when its worker is built. When `active` names `all_portkey`, which `pipelex init` writes for a Portkey-only setup, point it at another profile first, or the boot refuses the missing profile.
+- **`extract_gateway_metadata`, plugin API version 18 (Breaking)**: the Inference SPI no longer carries a distiller for the Portkey SDK's exceptions. A plugin speaking to a gateway reads its failures with its own distiller and reports `ProviderName.GATEWAY`, which stays. `PLUGIN_API_VERSION` moves to 18, so a plugin declaring `targets_api = 17` is refused at discovery with `PluginApiVersionMismatchError`.
+
 ## [v0.135.0] - 2026-12-11
 
 ### Added

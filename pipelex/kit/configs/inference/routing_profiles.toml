@@ -41,7 +41,6 @@ fallback_order = [
   "huggingface",
   "linkup",
   "openrouter",
-  "portkey",
   "blackboxai",
   "minimax",
   "scaleway",
@@ -109,10 +108,6 @@ default = "openai"
 [profiles.all_openrouter]
 description = "Use OpenRouter backend for all its supported models"
 default = "openrouter"
-
-[profiles.all_portkey]
-description = "Use Portkey backend for all its supported models"
-default = "portkey"
 
 [profiles.all_scaleway]
 description = "Use Scaleway backend for all its supported models"

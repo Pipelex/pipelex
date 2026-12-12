@@ -4,7 +4,7 @@ The fixtures mirror the levels the providers' APIs accepted when they were probe
 Argon take `low`, `medium` and `high`; Gemini 4 Hydrogen and Neon add `xhigh`; Gemini 3.8 Flash refuses `minimal` and
 `xhigh`; `gpt-6.2-astra` and `gpt-6.2-sol` take `low` to `max` and refuse `none` and `minimal`. A model that declares no
 `reasoning_levels` is held to its provider's `default_reasoning_levels`, which for OpenAI leaves out `minimal`, since no
-GPT model from 5.1 on accepts it; the gpt-5 models that do, on Portkey, declare their own levels. The provider configs
+GPT model from 5.1 on accepts it. The provider configs
 are read from the shipped `pipelex/pipelex.toml`, so the shipped maps and defaults are what these tests check.
 """
 
@@ -21,14 +21,7 @@ from pipelex.providers.openai.openai_responses_llm_worker import OpenAIResponses
 from tests.helpers.reasoning_levels import GPT_6_2_LEVELS, completions_effort, make_llm_spec, responses_effort
 
 # The SDKs whose workers send a manual model an OpenAI reasoning effort, held to its `reasoning_levels`
-OPENAI_EFFORT_SDKS = frozenset({"openai", "azure_openai", "openai_responses", "azure_openai_responses", "portkey_completions", "portkey_responses"})
-
-
-def _kit_portkey_levels(*, model_name: str) -> list[str]:
-    backend_text = (get_kit_configs_dir() / "inference" / "backends" / "portkey.toml").read_text(encoding="utf-8")
-    model_table: dict[str, Any] = tomllib.loads(backend_text)[model_name]
-    reasoning_levels: list[str] = model_table["valued_constraints"]["reasoning_levels"]
-    return reasoning_levels
+OPENAI_EFFORT_SDKS = frozenset({"openai", "azure_openai", "openai_responses", "azure_openai_responses"})
 
 
 @pytest.mark.usefixtures("shipped_openai_config")
@@ -69,28 +62,6 @@ class TestOpenAIReasoningLevels:
         inference_model = make_llm_spec(sdk="openai_responses", thinking_mode=ThinkingMode.MANUAL, reasoning_levels=None)
         assert responses_effort(inference_model=inference_model, effort=effort) == expected_effort
         assert completions_effort(inference_model=inference_model, effort=effort) == expected_effort
-
-    @pytest.mark.parametrize(
-        ("model_name", "effort", "expected_effort"),
-        [
-            # The gpt-5 generation takes minimal to high and refuses none
-            pytest.param("gpt-5", ReasoningEffort.MINIMAL, "minimal", id="gpt_5_keeps_minimal"),
-            pytest.param("gpt-5-mini", ReasoningEffort.NONE, "minimal", id="gpt_5_mini_none_goes_up_to_minimal"),
-            pytest.param("gpt-5-nano", ReasoningEffort.XHIGH, "high", id="gpt_5_nano_xhigh_goes_down_to_high"),
-            # gpt-5.1 takes none to high and refuses minimal
-            pytest.param("gpt-5.1", ReasoningEffort.NONE, "none", id="gpt_5_1_keeps_none"),
-            pytest.param("gpt-5.1", ReasoningEffort.MINIMAL, "low", id="gpt_5_1_minimal_goes_up_to_low"),
-            # o3 takes low to high only
-            pytest.param("o3", ReasoningEffort.NONE, "low", id="o3_none_goes_up_to_low"),
-        ],
-    )
-    def test_the_portkey_gpt_models_send_the_levels_openai_accepts_from_them(
-        self, model_name: str, effort: ReasoningEffort, expected_effort: str
-    ) -> None:
-        inference_model = make_llm_spec(
-            sdk="portkey_responses", thinking_mode=ThinkingMode.MANUAL, reasoning_levels=_kit_portkey_levels(model_name=model_name)
-        )
-        assert responses_effort(inference_model=inference_model, effort=effort) == expected_effort
 
     def test_every_kit_model_sent_an_openai_effort_declares_its_levels(self) -> None:
         """No shipped model relies on `default_reasoning_levels`, so a change to the default moves no shipped model."""

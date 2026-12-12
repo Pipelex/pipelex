@@ -58,14 +58,15 @@ BACKENDS_TOML = """
 enabled = true
 api_key = "sk-not-a-real-key"
 
-[portkey]
+[google]
 enabled = true
 api_key = "sk-not-a-real-key-either"
 """
 
 # The previous release's kit copies of `backends.toml` and `routing_profiles.toml`, as `pipelex init` left
-# them on every machine set up with it, plus the per-backend file that kit shipped for an enabled backend
-# the current kit no longer carries: a missing per-backend file is fatal for an enabled backend.
+# them on every machine set up with it, plus the per-backend files that kit shipped for the enabled backends
+# the current kit no longer carries, the Pipelex Gateway's and Portkey's: a missing per-backend file is fatal
+# for an enabled backend.
 PREVIOUS_RELEASE_KIT_DIR = Path("tests/data/inference/previous_release_kit")
 
 # The disabled table in the previous kit, a backend the current kit no longer carries, under a neutral
@@ -143,11 +144,11 @@ class TestAStaleBackendDirectory:
         """`prompting_target` back where an upgrade leaves it: in one file's defaults, on another's models."""
         backends_dir = self._backends_dir(machine)
         openai_file = backends_dir / "openai.toml"
-        portkey_file = backends_dir / "portkey.toml"
+        google_file = backends_dir / "google.toml"
         plant_in_defaults(path=openai_file)
-        plant_on_model(path=portkey_file, table_header='["gpt-4.1"]')
-        plant_on_model(path=portkey_file, table_header='["gemini-3.1-pro"]')
-        return openai_file, portkey_file
+        plant_on_model(path=google_file, table_header='["gemini-3.0-flash"]')
+        plant_on_model(path=google_file, table_header='["gemini-3.1-pro"]')
+        return openai_file, google_file
 
     def _load(self, machine: Path, *, credentials: CredentialResolution) -> InferenceBackendLibrary:
         library_path = self._write_library(machine)
@@ -165,7 +166,7 @@ class TestAStaleBackendDirectory:
         """The control. Without it every case below would pass on a library that loaded nothing."""
         library = self._load(machine, credentials=credentials)
 
-        assert set(library.root) == {"openai", "portkey"}
+        assert set(library.root) == {"openai", "google"}
         assert library.take_stale_configuration_warning() is None
 
     @pytest.mark.parametrize("credentials", [CredentialResolution.SKIP, CredentialResolution.REQUIRE])
@@ -184,13 +185,13 @@ class TestAStaleBackendDirectory:
 
     @pytest.mark.parametrize("credentials", [CredentialResolution.SKIP, CredentialResolution.REQUIRE])
     def test_it_parks_one_warning_naming_every_stale_file_and_the_remedy(self, machine: Path, credentials: CredentialResolution) -> None:
-        openai_file, portkey_file = self._make_stale(machine)
+        openai_file, google_file = self._make_stale(machine)
 
         library = self._load(machine, credentials=credentials)
 
         warning = library.take_stale_configuration_warning()
         assert warning is not None
-        assert sorted(stale_file.file_path for stale_file in warning.files) == sorted([openai_file, portkey_file])
+        assert sorted(stale_file.file_path for stale_file in warning.files) == sorted([openai_file, google_file])
         for stale_file in warning.files:
             assert stale_file.migration_steps == ["Drop prompting_target from every backend definition"]
             assert stale_file.is_reached_by_migrate
@@ -206,7 +207,6 @@ class TestAStaleBackendDirectory:
         assert warning is not None
         logged = repr([stale_file.log_fields() for stale_file in warning.files])
         assert "gemini" not in logged
-        assert "gpt-4.1" not in logged
 
     def test_nothing_is_written_to_disk(self, machine: Path) -> None:
         """Boot never writes — no rewrite, and no backup beside the file either."""

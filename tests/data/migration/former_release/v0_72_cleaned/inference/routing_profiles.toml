@@ -33,7 +33,6 @@ fallback_order = [
   "huggingface",
   "linkup",
   "openrouter",
-  "portkey",
   "blackboxai",
   "minimax",
   "scaleway",

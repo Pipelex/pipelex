@@ -16,7 +16,6 @@ from pipelex.cogt.inference.error_classification import (
     extract_azure_metadata,
     extract_bedrock_metadata,
     extract_fal_metadata,
-    extract_gateway_metadata,
     extract_google_metadata,
     extract_huggingface_metadata,
     extract_linkup_metadata,
@@ -30,6 +29,11 @@ from pipelex.cogt.inference.provider_name import ProviderName
 # One ``extract_*_metadata`` function per provider. Local file extractors share
 # ``extract_local_extract_metadata`` because they all surface builtin exceptions
 # rather than SDK objects.
+#
+# ``ProviderName.GATEWAY`` has no extract function in core: the gateway's own wire is
+# read by the plugin that speaks to it, which reports this provider name, so the
+# function belongs to that plugin rather than to this registry.
+_PROVIDERS_EXTRACTED_BY_A_PLUGIN = frozenset({ProviderName.GATEWAY})
 _PROVIDER_TO_EXTRACT_FN: dict[ProviderName, Callable[..., ProviderErrorMetadata]] = {
     ProviderName.OPENAI: extract_openai_metadata,
     ProviderName.ANTHROPIC: extract_anthropic_metadata,
@@ -39,7 +43,6 @@ _PROVIDER_TO_EXTRACT_FN: dict[ProviderName, Callable[..., ProviderErrorMetadata]
     ProviderName.BEDROCK: extract_bedrock_metadata,
     ProviderName.FAL: extract_fal_metadata,
     ProviderName.HUGGINGFACE: extract_huggingface_metadata,
-    ProviderName.GATEWAY: extract_gateway_metadata,
     ProviderName.LINKUP: extract_linkup_metadata,
     ProviderName.TYPESAFE: extract_typesafe_metadata,
     ProviderName.DOCLING: extract_local_extract_metadata,
@@ -62,10 +65,11 @@ class TestProviderClassificationParity:
 
     def test_every_provider_name_has_an_extract_fn(self) -> None:
         """Every ``ProviderName`` value must map to an ``extract_*_metadata`` function."""
-        missing = sorted(provider for provider in ProviderName if provider not in _PROVIDER_TO_EXTRACT_FN)
+        wired = _PROVIDER_TO_EXTRACT_FN.keys() | _PROVIDERS_EXTRACTED_BY_A_PLUGIN
+        missing = sorted(provider for provider in ProviderName if provider not in wired)
         assert not missing, f"ProviderName values missing from _PROVIDER_TO_EXTRACT_FN: {missing}"
 
-    @pytest.mark.parametrize("provider", list(ProviderName))
+    @pytest.mark.parametrize("provider", list(_PROVIDER_TO_EXTRACT_FN))
     def test_extract_fn_populates_envelope_for_each_provider(self, provider: ProviderName) -> None:
         """Each ``extract_*_metadata`` function must populate provider, sdk_exception_type, and message."""
         extract_fn = _PROVIDER_TO_EXTRACT_FN[provider]
@@ -75,7 +79,7 @@ class TestProviderClassificationParity:
         assert metadata.sdk_exception_type == "RuntimeError"
         assert metadata.message == "synthetic SDK error for parity check"
 
-    @pytest.mark.parametrize("provider", list(ProviderName))
+    @pytest.mark.parametrize("provider", list(_PROVIDER_TO_EXTRACT_FN))
     def test_extract_fn_writes_a_refused_answer_without_the_answer(self, provider: ProviderName) -> None:
         """The validation error that ends instructor's re-asks quotes the model's answer, which the message never carries.
 

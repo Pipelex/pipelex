@@ -15,7 +15,7 @@ from tests.integration.pipelex.fixtures.model_combo import ModelCombo
 @pytest.mark.asyncio(loop_scope="class")
 class TestConfigCoverageExtract:
     async def test_extract_pdf(self, job_metadata: JobMetadata, extract_combo: ModelCombo, extract_job_params: ExtractJobParams) -> None:
-        """Verify that PDF extraction works for this Portkey config."""
+        """Verify that PDF extraction works for this config."""
         log.info(f"Config coverage: testing extract '{extract_combo.handle}'")
         extract_worker = get_extract_worker(extract_handle=extract_combo.handle)
         if not extract_worker.is_pdf_supported:

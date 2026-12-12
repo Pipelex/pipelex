@@ -7,7 +7,7 @@ description: "Pipelex lets you build AI methods with your coding agent and run t
 
 # Turn your expertise into an AI-powered App, MCP or API
 
-Describe how the work gets done in plain English, and your coding agent builds it into a method with the Pipelex plugin. A method is a multi-step, deterministic AI procedure that chains LLMs, OCR, image generation and more. Then run it as a webapp for your team or as SaaS for your customers, as an MCP for chatbots, or via API for your software.
+Describe how the work gets done in plain English, and your coding agent builds it into a method with the Pipelex Code plugin. A method is a multi-step, deterministic AI procedure that chains LLMs, OCR, image generation and more. Then run it as a webapp for your team or as SaaS for your customers, as an MCP for chatbots, or via API for your software.
 
 [:material-rocket-launch: Quick Start](./get-started/quick-start.md){ .md-button .md-button--primary }
 [:material-account-plus: Sign up at app.pipelex.com](https://app.pipelex.com){ .md-button }
@@ -21,7 +21,7 @@ Describe how the work gets done in plain English, and your coding agent builds i
 
 -   :material-rocket-launch: **[Quick Start](./get-started/quick-start.md)**
 
-    Sign up, save your Pipelex key, install the Pipelex plugin in Claude Code, Codex or Mistral Vibe, and ask your agent for the method you want — then run it from your chatbot, as a webapp, or via API.
+    Sign up, save your Pipelex key, install the Pipelex Code plugin in Claude Code, Codex or Mistral Vibe, and ask your agent for the method you want — then run it from your chatbot, as a webapp, or via API.
 
 -   :material-laptop: **[Run It Yourself](./get-started/run-it-yourself.md)**
 
@@ -124,5 +124,5 @@ MTHDS is the open standard behind Pipelex methods. It defines the language, the 
 
 !!! info "Build and run methods with Pipelex"
 
-    - **[Pipelex plugin](./features/pipelex-plugin.md)** — The Pipelex plugin for Claude Code, Codex and Mistral Vibe: skills that build and run methods, a hook that checks every edit, and the Pipelex tools
-    - **[Pipelex MCP](https://github.com/Pipelex/pipelex-mcp)** — The Pipelex MCP, which ChatGPT or Claude adds to run the methods saved in your account
+    - **[Pipelex Code plugin](./features/pipelex-plugin.md)** — The Pipelex Code plugin for Claude Code, Codex and Mistral Vibe: skills that build and run methods, a hook that checks every edit, and the Pipelex tools
+    - **[Pipelex MCP](./get-started/quick-start.md#run-your-methods-from-your-chatbot)** — The Pipelex MCP, which ChatGPT or Claude adds to run the methods saved in your account

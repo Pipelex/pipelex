@@ -77,8 +77,6 @@ class TestReasoningLevelVocabularies:
             ("azure_openai", _OPENAI),
             ("openai_responses", _OPENAI),
             ("azure_openai_responses", _OPENAI),
-            ("portkey_completions", _OPENAI),
-            ("portkey_responses", _OPENAI),
             ("google", _GOOGLE),
             ("anthropic", None),
             ("bedrock_anthropic", None),
@@ -106,7 +104,7 @@ class TestReasoningLevelVocabularies:
             ("google", ["low", "medium", "high"], ThinkingMode.ADAPTIVE),
             ("google", ["low", "high", "xhigh"], ThinkingMode.ADAPTIVE),
             ("openai_responses", ["low", "medium", "high", "xhigh", "max"], ThinkingMode.MANUAL),
-            ("portkey_completions", ["none", "low"], ThinkingMode.MANUAL),
+            ("openai", ["none", "low"], ThinkingMode.MANUAL),
             ("anthropic", None, ThinkingMode.ADAPTIVE),
             ("google", None, ThinkingMode.MANUAL),
             # An SDK no plugin registered: its backend's plugin is not installed, which the run reports

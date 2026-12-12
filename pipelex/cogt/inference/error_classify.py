@@ -31,8 +31,10 @@ from pydantic import BaseModel, model_validator
 from pipelex.cogt.exceptions import INFERENCE_FAILURE_CODES, InferenceErrorCategory
 from pipelex.cogt.inference.error_classification import ProviderLimitVerdict, SDKErrorEnvelope, UserActionKind
 from pipelex.cogt.inference.service_error_vocabulary import ServiceErrorCode
+from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.errors.error_codes import ErrorCode, error_code_spec
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
+from pipelex.plugins.inference_backend_registry import InferenceFamily
 from pipelex.runtime_hub import get_optional_service_error_vocabulary
 
 
@@ -67,6 +69,11 @@ class InferenceErrorFamily(StrEnum):
                 return True
             case InferenceErrorFamily.IMG_GEN | InferenceErrorFamily.SPEECH_GEN:
                 return False
+
+    @property
+    def model_type(self) -> ModelType:
+        """The kind of model this family's worker calls, which `model.unavailable` names, as its inference family says."""
+        return InferenceFamily(self).model_type
 
 
 class ClassificationResult(BaseModel):

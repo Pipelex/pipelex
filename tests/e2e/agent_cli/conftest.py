@@ -117,7 +117,6 @@ def offline_subprocess_env(hermetic_home: Path) -> dict[str, str]:
         "MISTRAL_API_KEY": "dummy-mistral-key",
         "OPENAI_API_KEY": "dummy-openai-key",
         "OPENROUTER_API_KEY": "dummy-openrouter-key",
-        "PORTKEY_API_KEY": "dummy-portkey-key",
         "SCALEWAY_API_KEY": "dummy-scaleway-key",
         "SCALEWAY_ENDPOINT": "https://example.invalid",
         "TYPESAFE_API_KEY": "dummy-typesafe-key",
