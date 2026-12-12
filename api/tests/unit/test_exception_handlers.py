@@ -609,10 +609,17 @@ class TestExceptionHandlers:
 
     @pytest.mark.parametrize("as_operator", [True, False], ids=["operator", "caller"])
     def test_unexpected_error_never_leaks_a_traceback(self, as_operator: bool):
-        # The operator reads the message, never the stack: a traceback stays an operator-log artifact in both views.
+        # Neither view reads the stack: a traceback stays an operator-log artifact. The operator reads where the failure
+        # was raised, as a code location in `diagnostics.raised_at`, and the caller reads no frame at all.
         response = _build_client(raise_server_exceptions=False, as_operator=as_operator).get("/unexpected-error")
         assert "Traceback" not in response.text
-        assert "unexpected_error_route" not in response.text
+        if as_operator:
+            raised_at = response.json()["diagnostics"]["raised_at"]
+            assert raised_at["innermost"]["function"] == "unexpected_error_route"
+            assert set(raised_at["innermost"]) == {"module", "function", "line"}
+            assert "/" not in raised_at["innermost"]["module"]
+        else:
+            assert "unexpected_error_route" not in response.text
 
     def test_orchestrator_error_dispatch(self):
         # The plugin seam: a synthetic plugin contributes a transport mapper through the registrar SPI, the app registers

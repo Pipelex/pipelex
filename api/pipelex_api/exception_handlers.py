@@ -34,7 +34,6 @@ router wiring), so a misconfigured env var can't crash test collection of
 every module that imports a handler at once.
 """
 
-import traceback
 from collections.abc import Awaitable, Callable
 from enum import StrEnum, unique
 from http import HTTPStatus
@@ -47,6 +46,7 @@ from mthds.protocol.problem.registry import CoreCode, ProblemDomain
 from pipelex import log
 from pipelex.base_exceptions import ErrorDomain, PipelexError, iter_traceback_chain
 from pipelex.cogt.exceptions import find_inference_error_category_in_chain
+from pipelex.errors.code_location import traceback_locations
 from pipelex.errors.problem import PipelexProblem, ProblemDiagnostics, ProblemView
 from pipelex.errors.security_event import emit_security_event
 from pipelex.errors.unexpected_failure import make_unexpected_failure
@@ -243,8 +243,9 @@ def _chain_fields(error: BaseException, *, with_frames: bool) -> dict[str, Any]:
     fields: dict[str, Any] = {ERROR_CHAIN_FIELD: [type(link).__name__ for link in chain]}
     if with_frames:
         deepest = chain[-1]
-        frames = traceback.StackSummary.extract(traceback.walk_tb(deepest.__traceback__), lookup_lines=False)
-        fields[ERROR_FRAMES_FIELD] = [f"{frame.filename}:{frame.lineno} in {frame.name}" for frame in frames]
+        # Each frame by its module, never its file's path, which names the server's directories (`traceback_locations`).
+        locations = traceback_locations(traceback=deepest.__traceback__)
+        fields[ERROR_FRAMES_FIELD] = [location.label for location in locations]
     return fields
 
 

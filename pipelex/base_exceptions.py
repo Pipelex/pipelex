@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import override
 
 from pipelex.cogt.inference.error_classification import UserAction, UserActionKind
+from pipelex.errors.code_location import find_raise_site
 from pipelex.errors.error_code_declaration import (
     ABSTRACT_ERROR,
     AbstractError,
@@ -593,7 +594,7 @@ class PipelexError(Exception):
         return ProblemFacts(model=model, provider=provider, migration=migration, retry_after=retry_after)
 
     def _diagnostics(self, *, facts: ProblemFacts) -> ProblemDiagnostics:
-        """The operator's diagnostics of this error: its class, its message capped, its causes and its facts."""
+        """The operator's diagnostics of this error: its class, its message capped, its causes, where it was raised and its facts."""
         causes: list[DiagnosticCause] = []
         for node in iter_cause_chain(self):
             if node is self:
@@ -605,6 +606,7 @@ class PipelexError(Exception):
             error_class=type(self).__name__,
             message=cap_problem_text(text=self.message),
             causes=causes or None,
+            raised_at=find_raise_site(chain=iter_cause_chain(self)),
             model=facts.model,
             provider=facts.provider,
             migration=facts.migration,

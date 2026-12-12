@@ -258,10 +258,15 @@ def _migration_lines(*, migration: MigrationErrorBlock) -> list[str]:
 
 
 def _diagnostics_lines(*, diagnostics: ProblemDiagnostics | None) -> list[str]:
-    """What the operator's diagnostics add for an agent: the error's class, the model and provider, and a migration."""
+    """What the operator's diagnostics add for an agent: the error's class, where it was raised, the model and provider, and a migration."""
     if diagnostics is None:
         return []
     lines = ["", "### Diagnostics", "", f"- Error class: `{diagnostics.error_class}`"]
+    raised_at = diagnostics.raised_at
+    if raised_at is not None:
+        lines.append(f"- Raised at: `{raised_at.innermost.label}`")
+        if raised_at.runtime is not None:
+            lines.append(f"- Raised from the runtime at: `{raised_at.runtime.label}`")
     if diagnostics.model:
         lines.append(f"- Model: `{diagnostics.model}`")
     provider = diagnostics.provider

@@ -3053,6 +3053,30 @@ components:
       - value
       title: ChoiceOptionTable
       description: 'An option of a `choices` list written as a table: its value, and the words for the people who read it.'
+    CodeLocation:
+      properties:
+        module:
+          type: string
+          title: Module
+        function:
+          type: string
+          title: Function
+        line:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Line
+      additionalProperties: true
+      type: object
+      required:
+      - module
+      - function
+      title: CodeLocation
+      description: "One frame of a traceback, by its module, its function and its line.\n\nAttributes:\n    module: The dotted\
+        \ name of the module the frame ran in, such as ``pipelex.tools.jinja2.jinja2_rendering``, or\n        the base name\
+        \ of its file when no module holds the code, such as code compiled from a string.\n    function: The name of the function\
+        \ the frame ran, such as ``render_jinja2_async``, or ``<module>``.\n    line: The line the frame was at when the exception\
+        \ passed through it; absent when the interpreter knows none."
     CodegenRequest:
       properties:
         files:
@@ -9574,6 +9598,10 @@ components:
             type: array
           - type: 'null'
           title: Causes
+        raised_at:
+          anyOf:
+          - $ref: '#/components/schemas/RaiseSite'
+          - type: 'null'
         params:
           anyOf:
           - additionalProperties: true
@@ -9616,7 +9644,9 @@ components:
       title: ProblemDiagnostics
       description: "What only an operator reads of a problem: the operator view's ``diagnostics`` member.\n\nAttributes:\n\
         \    error_class: The class of the error the problem was built from, the identity ``error_type`` once was.\n    message:\
-        \ The error's own message, capped.\n    causes: The errors below it on its cause chain, by class and code.\n    params:\
+        \ The error's own message, capped.\n    causes: The errors below it on its cause chain, by class and code.\n    raised_at:\
+        \ Where the failure was raised, by module, function and line, never a value: the innermost frame of\n        its traceback\
+        \ and the innermost frame in the runtime's own code (:class:`~pipelex.errors.code_location.RaiseSite`).\n    params:\
         \ The parameters the code declares operator-only.\n    model: The model a failed inference call addressed.\n    provider:\
         \ What the provider said about the call.\n    migration: A pending configuration migration that explains the failure.\n\
         \    runtime_version: The version of the Pipelex runtime that built the problem.\n    trace_id: The trace of the Pipelex\
@@ -10288,6 +10318,24 @@ components:
       - medium
       - high
       title: Quality
+    RaiseSite:
+      properties:
+        innermost:
+          $ref: '#/components/schemas/CodeLocation'
+        runtime:
+          anyOf:
+          - $ref: '#/components/schemas/CodeLocation'
+          - type: 'null'
+      additionalProperties: true
+      type: object
+      required:
+      - innermost
+      title: RaiseSite
+      description: "Where a failure was raised: the innermost frame of its traceback, and the innermost frame in the runtime's\
+        \ own code.\n\nAttributes:\n    innermost: The frame the first exception of the failure's cause chain was raised from,\
+        \ which can be in the\n        standard library or a third-party package, such as ``asyncio.events``.\n    runtime:\
+        \ The innermost frame in the runtime's own code, the ``pipelex`` package or a ``pipelex_*`` one, which\n        called\
+        \ into that code; absent when it is ``innermost`` itself, or when no frame of the traceback is the\n        runtime's."
     Range:
       properties:
         start_offset:

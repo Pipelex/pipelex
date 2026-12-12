@@ -21,7 +21,6 @@ the request body or any input or output of the run.
 """
 
 from enum import StrEnum
-from pathlib import Path
 from typing import Annotated, Any
 
 from mthds.protocol.problem.registry import CoreCode
@@ -31,6 +30,7 @@ from pydantic.dataclasses import dataclass
 
 from pipelex import log
 from pipelex.base_exceptions import PipelexError, iter_cause_chain
+from pipelex.errors.code_location import find_raise_site
 from pipelex.errors.failure_problem import ERROR_CHAIN_FIELD, failure_frames
 from pipelex.errors.problem import PipelexProblem, ProblemView, make_problem
 from pipelex.errors.unexpected_failure import make_unexpected_failure
@@ -206,18 +206,10 @@ def raise_site_of(*, exception: BaseException) -> str | None:
     exception was caught, so the deepest one is where the fault began. The module is the one the frame ran in, so no
     path naming the machine's directories is written.
     """
-    innermost_traceback = None
-    for node in iter_cause_chain(exception):
-        if node.__traceback__ is not None:
-            innermost_traceback = node.__traceback__
-    if innermost_traceback is None:
+    raised_at = find_raise_site(chain=iter_cause_chain(exception))
+    if raised_at is None:
         return None
-    while innermost_traceback.tb_next is not None:
-        innermost_traceback = innermost_traceback.tb_next
-    frame = innermost_traceback.tb_frame
-    module = frame.f_globals.get("__name__")
-    where = module if isinstance(module, str) else Path(frame.f_code.co_filename).name
-    return f"{where}:{frame.f_code.co_name}"
+    return f"{raised_at.innermost.module}:{raised_at.innermost.function}"
 
 
 def _raising_span_ids(*, exception: BaseException | None, problem: PipelexProblem) -> tuple[str | None, str | None]:
