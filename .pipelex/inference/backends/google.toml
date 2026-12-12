@@ -238,6 +238,19 @@ costs = { input = 1.50, output = 30 }
 ["nano-banana-2.1".rules]
 aspect_ratio = "gemini_3_flash"
 
+# Gemini also serves it at 8K, which the gemini_3_flash grid does not reach: it runs at 1K, 2K and 4K here
+[nano-banana-3]
+model_type = "img_gen"
+model_id = "gemini-nano-banana-3"
+inputs = ["text", "images"]
+outputs = ["image"]
+thinking_mode = "none"
+max_prompt_images = 14
+costs = { input = 1.50, output = 30 }
+
+[nano-banana-3.rules]
+aspect_ratio = "gemini_3_flash"
+
 # Gemini 3.1 Flash-Lite Image is held to 1K: Gemini refuses 4K for it
 [nano-banana-2-lite]
 model_type = "img_gen"
