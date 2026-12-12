@@ -190,8 +190,11 @@ class TestWebhookRecoveryCrossPath:
         assert notice["pipeline_run_id"] == _RUN_ID
         assert notice["state"] == DeliveryStatus.FAILED
         operator_body = _synchronous_body(failure=failure, view=ProblemView.OPERATOR)
+        # Where the failure was raised is the one member the hops cannot share: the synchronous path raises the failure in
+        # its route and names that frame, while the delivered failure here was built and never raised, so it names none.
+        assert operator_body["diagnostics"].pop("raised_at")["innermost"]["function"] == "fail"
+        assert "raised_at" not in notice["error"]["diagnostics"]
         assert notice["error"] == {member: value for member, value in operator_body.items() if member != "status"}
-        assert "diagnostics" in notice["error"]
 
     def test_a_caller_never_receives_the_diagnostics_over_the_webhook(self, mocker: MockerFixture) -> None:
         """What the caller's synchronous view withholds, the provider's own answer included, its webhook withholds too, even

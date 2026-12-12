@@ -97,11 +97,14 @@ class TestCodeLocation:
     def test_an_error_never_raised_has_no_raise_site(self) -> None:
         assert find_raise_site(chain=iter_cause_chain(make_unexpected_failure(error=KeyError("never raised")))) is None
 
-    def test_a_module_named_from_its_files_path_is_named_by_the_files_base_name(self) -> None:
+    @pytest.mark.parametrize(
+        "filename",
+        ["/Users/jane/acme/methods/note_funcs/filing.py", "C:\\Users\\jane\\acme\\methods\\note_funcs\\filing.py"],
+        ids=["posix", "windows"],
+    )
+    def test_a_module_named_from_its_files_path_is_named_by_the_files_base_name(self, filename: str) -> None:
         """A method's Python file is imported under a name spelled from its absolute path, which names the machine's directories."""
-        namespace = _module_namespace(
-            source=_LIBRARY_SOURCE, module="_Users_jane_acme_methods_note_funcs_filing", filename="/Users/jane/acme/methods/note_funcs/filing.py"
-        )
+        namespace = _module_namespace(source=_LIBRARY_SOURCE, module="_Users_jane_acme_methods_note_funcs_filing", filename=filename)
         error = _caught(function=namespace["parse_amount"], value=_PLANTED_RUN_DATA)
 
         raised_at = find_raise_site(chain=iter_cause_chain(error))
@@ -188,29 +191,52 @@ class TestCodeLocation:
         assert reported_raise_site(written=written.model_dump()) == written
 
     @pytest.mark.parametrize(
+        ("written_innermost", "kept_innermost"),
+        [
+            (
+                {"module": "cannot file the note 'confidential-patient-diagnosis'", "function": "file_note", "line": 8},
+                CodeLocation(module="<unreadable>", function="file_note", line=8),
+            ),
+            ({"module": "/Users/jane/acme/filing.py", "function": "file_note", "line": 8}, CodeLocation(module="<unreadable>", function="file_note", line=8)),
+            ({"module": "x" * 300, "function": "file_note", "line": 8}, CodeLocation(module="<unreadable>", function="file_note", line=8)),
+            (
+                {"module": "report.html", "function": "top-level template code", "line": 3},
+                CodeLocation(module="report.html", function="<unreadable>", line=3),
+            ),
+        ],
+        ids=["sentence", "path", "past_the_bound", "jinja_template_frame"],
+    )
+    def test_a_name_that_is_no_plain_name_is_kept_as_unreadable(self, written_innermost: dict[str, Any], kept_innermost: CodeLocation) -> None:
+        """A name written another way is replaced, and the location keeps its line, its other name and the runtime frame beside it."""
+        runtime = {"module": "pipelex.pipe_operators.func.pipe_func_transported_entrypoint", "function": "main", "line": 40}
+
+        kept = reported_raise_site(written={"innermost": written_innermost, "runtime": runtime})
+
+        assert kept == RaiseSite(innermost=kept_innermost, runtime=CodeLocation.model_validate(runtime))
+        assert "confidential" not in str(kept)
+        assert "jane" not in str(kept)
+
+    @pytest.mark.parametrize(
         "forged_innermost",
         [
-            {"module": "cannot file the note 'confidential-patient-diagnosis'", "function": "file_note", "line": 8},
-            {"module": "/Users/jane/acme/filing.py", "function": "file_note", "line": 8},
-            {"module": "x" * 300, "function": "file_note", "line": 8},
             {"module": "filing.py", "function": "file_note", "line": "eight"},
+            {"module": "filing.py", "function": "file_note", "line": -8},
             {"module": "filing.py"},
             "filing.py:8 in file_note",
         ],
-        ids=["sentence", "path", "past_the_bound", "line_not_a_number", "members_missing", "not_an_object"],
+        ids=["line_not_a_number", "negative_line", "members_missing", "not_an_object"],
     )
-    def test_an_innermost_frame_written_another_way_drops_the_raise_site(self, forged_innermost: Any) -> None:
+    def test_an_innermost_frame_that_is_no_location_drops_the_raise_site(self, forged_innermost: Any) -> None:
         assert reported_raise_site(written={"innermost": forged_innermost}) is None
 
     @pytest.mark.parametrize(
         "forged_runtime",
         [
-            {"module": "pipelex.x", "function": "file note for jane", "line": 4},
             {"module": "pipelex.x", "function": "run", "line": -4},
             {"module": "pipelex.x", "function": "run", "line": "x"},
             "junk",
         ],
-        ids=["sentence", "negative_line", "line_not_a_number", "not_an_object"],
+        ids=["negative_line", "line_not_a_number", "not_an_object"],
     )
     def test_a_runtime_frame_written_another_way_is_dropped_alone(self, forged_runtime: Any) -> None:
         innermost = {"module": "filing.py", "function": "file_note", "line": 8}
@@ -278,17 +304,37 @@ class TestCodeLocation:
         assert raised_at is not None
         assert raised_at.innermost.module == "acme_amounts.parsing"
 
-    @pytest.mark.parametrize("file_name", ["pipelex_helpers.py", "pipelex.py"])
-    def test_a_method_file_named_like_the_runtime_is_not_the_runtime(self, file_name: str) -> None:
-        """A method file named by its base name is user code, whatever that name reads."""
+    @pytest.mark.parametrize(
+        ("module", "filename"),
+        [
+            ("_Users_jane_acme_pipelex_helpers", "/Users/jane/acme/pipelex_helpers.py"),
+            ("_Users_jane_acme_pipelex", "/Users/jane/acme/pipelex.py"),
+            ("pipelex_helpers", "/Users/jane/acme/pipelex_helpers.py"),
+        ],
+        ids=["path_named_sibling_prefix", "path_named_package_name", "imported_by_its_name"],
+    )
+    def test_a_method_file_named_like_the_runtime_is_not_the_runtime(self, module: str, filename: str) -> None:
+        """A method file is user code, whatever its name reads, even imported by a name its file's path checks out."""
+        namespace = _module_namespace(source=_RUNTIME_SOURCE, module=module, filename=filename, extra={"parse_amount": _library()["parse_amount"]})
+        error = _caught(function=namespace["render_step"], value=_PLANTED_RUN_DATA)
+
+        raised_at = find_raise_site(chain=iter_cause_chain(error))
+
+        assert raised_at == RaiseSite(innermost=CodeLocation(module="acme_amounts.parsing", function="parse_amount", line=3))
+
+    def test_a_sibling_distributions_package_is_the_runtime(self, mocker: MockerFixture) -> None:
+        sibling_package = ModuleType("pipelex_acme_plugin")
+        sibling_package.__path__ = ["/opt/venv/lib/site-packages/pipelex_acme_plugin"]
+        mocker.patch.dict(sys.modules, {"pipelex_acme_plugin": sibling_package})
         namespace = _module_namespace(
             source=_RUNTIME_SOURCE,
-            module=f"_Users_jane_acme_{Path(file_name).stem}",
-            filename=f"/Users/jane/acme/{file_name}",
+            module="pipelex_acme_plugin.steps",
+            filename="/opt/venv/lib/site-packages/pipelex_acme_plugin/steps.py",
             extra={"parse_amount": _library()["parse_amount"]},
         )
         error = _caught(function=namespace["render_step"], value=_PLANTED_RUN_DATA)
 
         raised_at = find_raise_site(chain=iter_cause_chain(error))
 
-        assert raised_at == RaiseSite(innermost=CodeLocation(module="acme_amounts.parsing", function="parse_amount", line=3))
+        assert raised_at is not None
+        assert raised_at.runtime == CodeLocation(module="pipelex_acme_plugin.steps", function="render_step", line=2)

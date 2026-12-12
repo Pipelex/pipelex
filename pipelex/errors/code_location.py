@@ -30,6 +30,13 @@ _CODE_NAME_PATTERN = re.compile(r"[\w.<>-]{1,256}")
 #: a separator, which can be a path, or code compiled with an empty file name.
 _UNNAMED_CODE = "<generated>"
 
+#: What stands for a module or a function name a far process wrote that is no plain name, such as the
+#: ``top-level template code`` Jinja gives a template's frames: the location keeps its line and its other name.
+_UNREADABLE_NAME = "<unreadable>"
+
+#: The separators of a file's path, on any system the file's code was compiled on.
+_PATH_SEPARATORS = re.compile(r"[/\\]")
+
 
 class CodeLocation(BaseModel):
     """One frame of a traceback, by its module, its function and its line.
@@ -112,8 +119,10 @@ def _module_names_its_file(*, module: str, filename: str) -> bool:
 def _file_label(*, filename: str) -> str:
     """A frame's file named without its directories: its base name, a pseudo-file name such as ``<string>`` as it is."""
     if filename.startswith("<"):
-        return filename if "/" not in filename and "\\" not in filename else _UNNAMED_CODE
-    return Path(filename).name or _UNNAMED_CODE
+        return _UNNAMED_CODE if _PATH_SEPARATORS.search(filename) else filename
+    base_name = _PATH_SEPARATORS.split(filename)[-1]
+    # A base name of dots alone, `.` or `..`, names a directory and no file.
+    return base_name if base_name.strip(".") else _UNNAMED_CODE
 
 
 def _frame_reading(*, frame: FrameType, line: int | None) -> _FrameReading:
@@ -133,7 +142,19 @@ def _frame_reading(*, frame: FrameType, line: int | None) -> _FrameReading:
         function=code.co_name,
         line=line if line is not None and line >= 0 else None,
     )
-    return _FrameReading(location=location, is_runtime=verified is not None and is_runtime_module(module=verified))
+    return _FrameReading(location=location, is_runtime=verified is not None and _is_runtime_code(module=verified))
+
+
+def _is_runtime_code(*, module: str) -> bool:
+    """Whether a loaded module, its name checked against its file, is the runtime's own code.
+
+    The runtime's ``pipelex_*`` distributions are packages, so a top-level ``pipelex_*`` module that is no package, such
+    as a method's ``pipelex_helpers.py`` imported by its name, is the method's code and not the runtime's.
+    """
+    if not is_runtime_module(module=module):
+        return False
+    top_level = module.split(".", 1)[0]
+    return top_level == _RUNTIME_PACKAGE or hasattr(sys.modules.get(top_level), "__path__")
 
 
 def _traceback_readings(*, traceback: TracebackType | None) -> list[_FrameReading]:
@@ -185,17 +206,28 @@ def find_raise_site(*, chain: Iterable[BaseException]) -> RaiseSite | None:
     return RaiseSite(innermost=innermost.location, runtime=runtime.location)
 
 
+def _reported_name(*, written: str) -> str:
+    """A module or a function name a far process wrote, as it was when it is a plain name, else :data:`_UNREADABLE_NAME`."""
+    return written if _CODE_NAME_PATTERN.fullmatch(written) else _UNREADABLE_NAME
+
+
 def _reported_location(*, written: Any) -> CodeLocation | None:
-    """A location a far process wrote, kept only when it names a module and a function by names, at a line no less than 0."""
+    """A location a far process wrote, its names kept only as plain names, at a line no less than 0.
+
+    A module or a function written as anything but a plain name is kept as :data:`_UNREADABLE_NAME`, so the location
+    keeps its line and its other name; a location that is no module, function and line at all is not kept.
+    """
     try:
         location = CodeLocation.model_validate(written)
     except ValidationError:
         return None
-    if not (_CODE_NAME_PATTERN.fullmatch(location.module) and _CODE_NAME_PATTERN.fullmatch(location.function)):
-        return None
     if location.line is not None and location.line < 0:
         return None
-    return CodeLocation(module=location.module, function=location.function, line=location.line)
+    return CodeLocation(
+        module=_reported_name(written=location.module),
+        function=_reported_name(written=location.function),
+        line=location.line,
+    )
 
 
 def reported_raise_site(*, written: Any) -> RaiseSite | None:
@@ -204,8 +236,10 @@ def reported_raise_site(*, written: Any) -> RaiseSite | None:
     A sandboxed function's report is a file the function can write itself, so the raise site is read from the report
     as it was written, before the problem around it is validated, and a location is kept only when its module and its
     function are names, as :data:`_CODE_NAME_PATTERN` reads them, and its line a line; nothing else of it is kept, since
-    a location written another way could carry a run's data. An innermost frame written another way drops the whole
-    raise site; a runtime frame written another way drops that frame alone; neither makes the report around it unread.
+    a location written another way could carry a run's data. A name that is no plain name, such as the
+    ``top-level template code`` of a Jinja template's frame, is kept as :data:`_UNREADABLE_NAME`; an innermost frame
+    that is no location at all drops the whole raise site, a runtime frame that is none drops that frame alone, and
+    neither makes the report around it unread.
 
     Args:
         written: The ``raised_at`` member the report holds, as it was written.
