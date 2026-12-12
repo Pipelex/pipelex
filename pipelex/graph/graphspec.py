@@ -17,6 +17,8 @@ from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 # Redaction limits
 MAX_PREVIEW_LENGTH = 200
 MAX_STACK_LENGTH = 2000
+# Opens a stack trace capped at MAX_STACK_LENGTH: the cap keeps the innermost frames and drops the outer ones.
+STACK_CUT_MARKER = "[outer frames cut]\n"
 
 # Format tag stored in GraphSpec.meta so external tooling (e.g. the VS Code
 # graph viewer) can recognize a JSON file as a Pipelex execution graph.
@@ -173,8 +175,16 @@ def _truncate_string(value: str | None, *, max_length: int) -> str | None:
 
 
 def cap_error_stack(*, stack: str | None) -> str | None:
-    """A failed pipe's stack trace, capped at MAX_STACK_LENGTH, as every record of it carries it: the node and its event."""
-    return _truncate_string(stack, max_length=MAX_STACK_LENGTH)
+    """A failed pipe's stack trace, capped at MAX_STACK_LENGTH, as every record of it carries it: the node and its event.
+
+    A Python traceback runs from the outermost frame to the innermost and ends on the exception line, so the cap keeps the
+    end of the stack: the frame that raised and what it raised. It keeps the stack's last characters, the cut falling
+    wherever they start, behind STACK_CUT_MARKER, so the result is exactly MAX_STACK_LENGTH long. A stack within the cap, a
+    capped one included, is kept as it is, so capping twice changes nothing.
+    """
+    if stack is None or len(stack) <= MAX_STACK_LENGTH:
+        return stack
+    return STACK_CUT_MARKER + stack[len(stack) - (MAX_STACK_LENGTH - len(STACK_CUT_MARKER)) :]
 
 
 class PipelineRef(BaseModel):
@@ -494,8 +504,8 @@ class NodeSpec(BaseModel):
     # The problem that ended a failed node, in the caller's view, located at the node's own pipe; None for every other
     # status.
     error: PipelexProblem | None = None
-    # The stack trace of the error that ended a failed node, when the graph's data inclusion asks for it, truncated to
-    # MAX_STACK_LENGTH.
+    # The stack trace of the error that ended a failed node, when the graph's data inclusion asks for it, capped at
+    # MAX_STACK_LENGTH by cap_error_stack, which keeps its innermost frames.
     error_stack: str | None = None
     tags: dict[str, str] = Field(default_factory=dict)
     metrics: dict[str, float] = Field(default_factory=dict)
@@ -516,7 +526,7 @@ class NodeSpec(BaseModel):
     @field_validator("error_stack", mode="after")
     @classmethod
     def truncate_error_stack(cls, value: str | None) -> str | None:
-        """Truncate the stack trace to MAX_STACK_LENGTH."""
+        """Cap the stack trace at MAX_STACK_LENGTH, keeping its innermost frames."""
         return cap_error_stack(stack=value)
 
 

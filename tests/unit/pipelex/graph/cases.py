@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 
-from pipelex.graph.graphspec import EdgeKind, NodeKind, NodeStatus
+from pipelex.graph.graphspec import STACK_CUT_MARKER, EdgeKind, NodeKind, NodeStatus
 
 
 class ValidGraphData:
@@ -234,7 +234,8 @@ class PreviewTruncationData:
     EXPECTED_TRUNCATED_PREVIEW: ClassVar[str] = "A" * 197 + "..."
 
     LONG_STACK_TEXT: ClassVar[str] = "S" * 5000
-    EXPECTED_TRUNCATED_STACK: ClassVar[str] = "S" * 1997 + "..."
+    # A capped stack keeps its last characters, behind the marker.
+    EXPECTED_TRUNCATED_STACK: ClassVar[str] = STACK_CUT_MARKER + "S" * (2000 - len(STACK_CUT_MARKER))
 
 
 class MermaidCases:

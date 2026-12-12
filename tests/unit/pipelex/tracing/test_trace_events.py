@@ -15,7 +15,7 @@ from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.cogt.usage.token_category import TokenCategory
 from pipelex.errors.problem import PipelexProblem, ProblemView, make_location, make_problem
 from pipelex.graph.condition_output_merge import ConditionOutputMerge, ConditionOutputTyping
-from pipelex.graph.graphspec import MAX_STACK_LENGTH, EdgeKind, IOSpec, NodeKind
+from pipelex.graph.graphspec import MAX_STACK_LENGTH, STACK_CUT_MARKER, EdgeKind, IOSpec, NodeKind, cap_error_stack
 from pipelex.system.execution_chain import ExecutionAttempt
 from pipelex.system.job_metadata import JobCategory, JobMetadata, RunMetadata, UnitJobId
 from pipelex.system.pipe_run_mode import PipeRunMode
@@ -462,7 +462,8 @@ class TestTraceEvents:
 
         assert event.error_stack is not None
         assert len(event.error_stack) == MAX_STACK_LENGTH
-        assert event.error_stack == long_stack[: MAX_STACK_LENGTH - 3] + "..."
+        assert event.error_stack.startswith(STACK_CUT_MARKER)
+        assert event.error_stack == cap_error_stack(stack=long_stack)
 
     def test_usage_report_with_llm_tokens_round_trip(self) -> None:
         """UsageReportEvent with LLMTokensUsage survives round-trip via AnyTokensUsage discriminator."""

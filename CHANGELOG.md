@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- **A failed node's `error_stack` keeps where the error was raised**: a stack trace longer than 2000 characters, on a graph's failed node and on its `pipe_end_error` trace event, used to keep its first characters, so it lost the innermost frames and the exception line; it now keeps its last characters, behind a first line reading `[outer frames cut]`.
 - **Every `model.unavailable` names its model, model type and reason**: a refusal a gateway reports under a service error code meaning `model.unavailable` without meaning the model is unknown, such as a gateway whose integration for the model is disabled, and a model whose sdk no installed plugin serves, used to reach the caller with no `model`, `model_type` or `reason`, so its sentence fell back on the code's title and Pipelex logged a missing parameter. Both now read "The <model_type> model '<model>' exists, but this deployment does not serve it (reason: not_served).", the model named by its handle in the model deck; a model the provider does not know keeps the reason `unknown_at_provider` and one the gateway does not allow for this account `not_allowed`.
 
 ### Removed
