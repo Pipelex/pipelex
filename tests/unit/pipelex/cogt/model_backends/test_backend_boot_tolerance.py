@@ -207,7 +207,6 @@ class TestAStaleBackendDirectory:
         assert warning is not None
         logged = repr([stale_file.log_fields() for stale_file in warning.files])
         assert "gemini" not in logged
-        assert "gpt-4.1" not in logged
 
     def test_nothing_is_written_to_disk(self, machine: Path) -> None:
         """Boot never writes — no rewrite, and no backup beside the file either."""

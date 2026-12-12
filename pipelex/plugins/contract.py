@@ -187,7 +187,11 @@ if TYPE_CHECKING:
 # through to the protocol's default body and fail the step with a deployment fault; the bump turns that into a
 # discovery-time mismatch naming the plugin, so a host dispatches the leaf before it serves a method stating
 # ``file_formats``.
-PLUGIN_API_VERSION: int = 17
+#
+# v18 removed ``extract_gateway_metadata`` from the Inference SPI, with the Portkey backend whose SDK exceptions it
+# distilled. A plugin written against v17 that imports it lazily would pass discovery and then fail the first call that
+# reached the import; the bump turns that into a discovery-time mismatch naming the plugin.
+PLUGIN_API_VERSION: int = 18
 
 
 @runtime_checkable

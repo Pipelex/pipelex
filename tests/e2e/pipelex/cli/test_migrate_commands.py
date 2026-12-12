@@ -1228,8 +1228,8 @@ class TestAStaleBackendDirectory:
     ) -> None:
         """Replay neutrality over a directory, which is where it is easiest to get wrong.
 
-        Every file of the surface is replayed on every run — twenty of them here — so a run that
-        was not neutral would show up as twenty backups of files nothing was ever wrong with.
+        Every file of the surface is replayed on every run — every backend file the kit ships — so a run
+        that was not neutral would show up as a backup of each file nothing was ever wrong with.
         """
         openai_file, google_file = _plant_a_stale_backend_directory(hermetic_home=hermetic_home)
 
