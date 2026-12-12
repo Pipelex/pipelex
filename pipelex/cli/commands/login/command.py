@@ -174,7 +174,7 @@ def trim_key_label(*, label: str) -> str:
 def key_label_refusal(*, label: str) -> str | None:
     """Why a trimmed key label cannot be sent, in a sentence that never quotes it, or `None` when it can.
 
-    The workshop's `pipelex login` (`@pipelex/mcp`) refuses the same labels with the same sentences, so both logins hold
+    The workshop's `pipelex login` (`@pipelex/code-mcp`) refuses the same labels with the same sentences, so both logins hold
     a label to one rule, the Studio's, plus the stricter checks each states its reason beside.
     """
     # The Studio's rule (`cliKeyLabelSchema`): a link whose label it refuses mints nothing, and only the page would say why.

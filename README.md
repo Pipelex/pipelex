@@ -30,7 +30,7 @@ Pipelex lets you build AI methods with your coding agent and run them anywhere: 
 **2. Save your Pipelex key.** Run this once in a terminal, for every agent:
 
 ```bash
-npx -y @pipelex/mcp@latest login
+npx -y @pipelex/code-mcp@latest login
 ```
 
 It opens [app.pipelex.com](https://app.pipelex.com) in your browser, creates a key for your organization and saves it on your machine, where the Pipelex tools find it in every agent. It needs Node.js 24.14.1 or later on your `PATH`, as the plugin does, so check with `node --version` first. In Windows PowerShell, type `npx.cmd` where this line says `npx`.
@@ -72,7 +72,7 @@ mkdir -p "${VIBE_HOME:-$HOME/.vibe}/plugins"
 ln -s ~/.local/share/pipelex-plugins/pipelex-vibe "${VIBE_HOME:-$HOME/.vibe}/plugins/pipelex"
 
 # Add the Pipelex tools to Vibe
-vibe mcp add pipelex --transport stdio --command npx --arg=-y --arg @pipelex/mcp@latest --startup-timeout-sec 60
+vibe mcp add pipelex --transport stdio --command npx --arg=-y --arg @pipelex/code-mcp@latest --startup-timeout-sec 60
 ```
 
 Then start a new Vibe session, where `/plugins` lists the plugin. Vibe has no plugin marketplace, so it loads the plugin from your copy of its repository, and the Pipelex tools go in your Vibe configuration, which starts them in your project. The tools use the key the login saved; to have the hook validate your methods too, export the key in the shell you start Vibe from, `export PIPELEX_API_KEY=plx_sk_...` (create one in your console at [app.pipelex.com](https://app.pipelex.com)). Requires Mistral Vibe 3.0.4 or later, on macOS or Linux. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
@@ -226,7 +226,7 @@ The same `.mthds` file runs from multiple execution targets:
 | **Python** | `PipelexMTHDSProtocol().execute(...)` in your process, or [`pipelex-sdk`](https://pypi.org/project/pipelex-sdk/)'s `PipelexAPIClient` against the hosted API |
 | **TypeScript / Node** | [`@pipelex/sdk`](https://www.npmjs.com/package/@pipelex/sdk) against the hosted API, or [`mthds`](https://www.npmjs.com/package/mthds) against any MTHDS API |
 | **REST API** | Self-host the [`pipelex/pipelex-api`](https://hub.docker.com/r/pipelex/pipelex-api) image, built from this repository's [`api/`](https://github.com/Pipelex/pipelex/tree/main/api) directory; the hosted API is the one in the Quick start above |
-| **MCP** | The [Pipelex MCP](https://github.com/Pipelex/pipelex-mcp): your chatbot runs the methods saved in your account |
+| **MCP** | The [Pipelex MCP](https://docs.pipelex.com/latest/get-started/quick-start/#run-your-methods-from-your-chatbot): your chatbot runs the methods saved in your account |
 | **n8n** | [`n8n-nodes-pipelex`](https://github.com/Pipelex/n8n-nodes-pipelex) for workflow automation |
 
 ## The ecosystem
@@ -236,7 +236,7 @@ The same `.mthds` file runs from multiple execution targets:
 | **MTHDS standard** | The open standard specification — language, package system, and typed concepts | [mthds.ai](https://mthds.ai/latest/) |
 | **MTHDS Hub** | Discover and share methods — browse packages, search by signature | [mthds.sh](https://mthds.sh) |
 | **Pipelex plugin** | The Pipelex plugin for Claude Code, Codex and Mistral Vibe: skills that build and run methods, a hook that checks every edit, and the Pipelex tools | [github.com/Pipelex/pipelex-plugins](https://github.com/Pipelex/pipelex-plugins) |
-| **Pipelex MCP** | The Pipelex MCP, which ChatGPT or Claude adds to run the methods saved in your account | [github.com/Pipelex/pipelex-mcp](https://github.com/Pipelex/pipelex-mcp) |
+| **Pipelex MCP** | The Pipelex MCP, which ChatGPT or Claude adds to run the methods saved in your account | [docs.pipelex.com](https://docs.pipelex.com/latest/get-started/quick-start/#run-your-methods-from-your-chatbot) |
 | **Method library** | Public methods to run by their address or to fork — `github.com/Pipelex/methods/<method_name>` | [github.com/Pipelex/methods](https://github.com/Pipelex/methods) |
 | **TypeScript starter** | A Next.js app that runs methods through `@pipelex/sdk`, with worked examples to copy | [github.com/Pipelex/pipelex-starter-js](https://github.com/Pipelex/pipelex-starter-js) |
 
