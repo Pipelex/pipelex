@@ -625,7 +625,7 @@ plugins:
         - features/image-generation.md: "Image Generation"
         - features/web-search.md: "Web Search"
         - features/judgment.md: "Judgment"
-        - features/pipelex-plugin.md: "Pipelex Plugin"
+        - features/pipelex-plugin.md: "Pipelex Code Plugin"
         - features/cli.md: "CLI"
         - features/plxt.md: "plxt Formatter & Linter"
         - features/execution-graph.md: "Execution Graph Visualization"
@@ -863,7 +863,7 @@ nav:
         - Web Search: features/web-search.md
         - Judgment: features/judgment.md
       - Developer Tools:
-        - Pipelex Plugin: features/pipelex-plugin.md
+        - Pipelex Code Plugin: features/pipelex-plugin.md
         - CLI: features/cli.md
         - plxt Formatter & Linter: features/plxt.md
         - Execution Graph Visualization: features/execution-graph.md
