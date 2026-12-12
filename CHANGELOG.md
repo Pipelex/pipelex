@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **The login line and the Mistral Vibe install name `@pipelex/code-mcp`**: the local MCP server's npm package is now `@pipelex/code-mcp`, so the README's quick start and the documentation's **Quick Start** and **Pipelex Plugin** pages now have you run `npx -y @pipelex/code-mcp@latest login` and add the Pipelex tools to Mistral Vibe with `--arg @pipelex/code-mcp@latest`. The README and the documentation's home page now link the Pipelex MCP to the quick start's section on running methods from your chatbot instead of to a GitHub repository.
+
 ## [v0.135.0] - 2026-12-11
 
 ### Added

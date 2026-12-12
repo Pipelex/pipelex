@@ -125,4 +125,4 @@ MTHDS is the open standard behind Pipelex methods. It defines the language, the 
 !!! info "Build and run methods with Pipelex"
 
     - **[Pipelex plugin](./features/pipelex-plugin.md)** — The Pipelex plugin for Claude Code, Codex and Mistral Vibe: skills that build and run methods, a hook that checks every edit, and the Pipelex tools
-    - **[Pipelex MCP](https://github.com/Pipelex/pipelex-mcp)** — The Pipelex MCP, which ChatGPT or Claude adds to run the methods saved in your account
+    - **[Pipelex MCP](./get-started/quick-start.md#run-your-methods-from-your-chatbot)** — The Pipelex MCP, which ChatGPT or Claude adds to run the methods saved in your account
