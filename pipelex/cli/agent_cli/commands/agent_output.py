@@ -36,6 +36,7 @@ from mthds.protocol.problem.models import FixSafety, ProblemItem, ProblemLocatio
 from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.base_exceptions import PipelexError, ValidationErrorItem
+from pipelex.errors.code_location import CodeLocation
 from pipelex.errors.error_codes import ErrorCode
 from pipelex.errors.failure_problem import failure_diagnostics, failure_problem, format_problem_location, format_problem_verdict
 from pipelex.errors.problem import (
@@ -257,11 +258,22 @@ def _migration_lines(*, migration: MigrationErrorBlock) -> list[str]:
     return lines
 
 
+def _code_location_label(*, location: CodeLocation) -> str:
+    """A code location as ``module:line in function``, the line left out when the interpreter knew none."""
+    where = location.module if location.line is None else f"{location.module}:{location.line}"
+    return f"{where} in {location.function}"
+
+
 def _diagnostics_lines(*, diagnostics: ProblemDiagnostics | None) -> list[str]:
-    """What the operator's diagnostics add for an agent: the error's class, the model and provider, and a migration."""
+    """What the operator's diagnostics add for an agent: the error's class, where it was raised, the model and provider, and a migration."""
     if diagnostics is None:
         return []
     lines = ["", "### Diagnostics", "", f"- Error class: `{diagnostics.error_class}`"]
+    raised_at = diagnostics.raised_at
+    if raised_at is not None:
+        lines.append(f"- Raised at: `{_code_location_label(location=raised_at.innermost)}`")
+        if raised_at.runtime is not None:
+            lines.append(f"- Raised from the runtime at: `{_code_location_label(location=raised_at.runtime)}`")
     if diagnostics.model:
         lines.append(f"- Model: `{diagnostics.model}`")
     provider = diagnostics.provider

@@ -62,6 +62,7 @@ from pydantic import BaseModel, ConfigDict, SerializerFunctionWrapHandler, Valid
 from pydantic_core import to_jsonable_python
 from typing_extensions import override
 
+from pipelex.errors.code_location import RaiseSite
 from pipelex.errors.error_codes import ErrorCode, ErrorCodeSpec, error_code_spec, parse_error_code
 from pipelex.migration.plan import MigrationPlan
 from pipelex.tools.log.log_context import get_log_context
@@ -180,6 +181,8 @@ class ProblemDiagnostics(BaseModel):
         error_class: The class of the error the problem was built from, the identity ``error_type`` once was.
         message: The error's own message, capped.
         causes: The errors below it on its cause chain, by class and code.
+        raised_at: Where the failure was raised, by module, function and line, never a value: the innermost frame of
+            its traceback and the innermost frame in the runtime's own code (:class:`~pipelex.errors.code_location.RaiseSite`).
         params: The parameters the code declares operator-only.
         model: The model a failed inference call addressed.
         provider: What the provider said about the call.
@@ -194,6 +197,7 @@ class ProblemDiagnostics(BaseModel):
     error_class: str
     message: str
     causes: list[DiagnosticCause] | None = None
+    raised_at: RaiseSite | None = None
     params: dict[str, Any] | None = None
     model: str | None = None
     provider: ProviderDiagnostics | None = None

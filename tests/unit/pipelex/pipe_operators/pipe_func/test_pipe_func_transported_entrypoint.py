@@ -140,6 +140,13 @@ class TestPipeFuncTransportedEntrypoint:
         assert problem.diagnostics.error_class == "PipeFuncRaisedError"
         assert problem.diagnostics.message == "The function raised KeyError"
         assert [cause.error_class for cause in problem.diagnostics.causes or []] == ["KeyError"]
+        # Where the function raised, by its module below the call's tree, and the runtime's call into it: no machine path.
+        raised_at = problem.diagnostics.raised_at
+        assert raised_at is not None
+        assert (raised_at.innermost.module, raised_at.innermost.function) == ("note_funcs.filing", "file_note")
+        assert raised_at.runtime is not None
+        assert raised_at.runtime.module.startswith("pipelex.")
+        assert str(tmp_path) not in result_json
         # What the function raised can quote the run's inputs: its class names it, and its text never reaches the file.
         assert _FUNCTION_TEXT not in result_json
         # A reader of the response alone refuses the report rather than misread it.

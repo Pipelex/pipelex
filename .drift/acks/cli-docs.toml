@@ -1,8 +1,8 @@
 contract = "cli-docs"
-digest = "sha256:090a227f5e4e7417b63702e3d89e995d599f307910571bde318cc4fbd45752e7"
+digest = "sha256:4043561e659709e642737b454e4b9b5b325344d1bb5b8ca9cbc2a025a101fa91"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-12T01:03:24Z"
-rationale = "clean-pass: the login module's docstrings now name the workshop's package @pipelex/code-mcp, and docs/tools/cli/login.md names it the same in this change; no flag, output or exit code moved"
+reviewed_at = "2026-12-12T17:57:39Z"
+rationale = "real-catch: the agent CLI's Markdown diagnostics now print where a failure was raised (diagnostics.raised_at); docs/tools/cli/agent-cli.md and the agent CLI guide now name the new lines and the JSON member"
 
 [trigger_files]
 "pipelex/cli/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
@@ -11,7 +11,7 @@ rationale = "clean-pass: the login module's docstrings now name the workshop's p
 "pipelex/cli/agent_cli/_agent_cli.py" = "blob:3d46a1eb5afc34834de17c46ed8b468c67cc4624"
 "pipelex/cli/agent_cli/commands/__init__.py" = "blob:e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 "pipelex/cli/agent_cli/commands/agent_cli_factory.py" = "blob:275ceed1288f7c0d10c1e9fbdf2d756f88dc6553"
-"pipelex/cli/agent_cli/commands/agent_output.py" = "blob:03307ca018ed9f93f3c4aeeb164eb12032306dc8"
+"pipelex/cli/agent_cli/commands/agent_output.py" = "blob:e87bdb989fd3578bd01ffd419d09aa6bdfc2734d"
 "pipelex/cli/agent_cli/commands/bundle_path_resolver.py" = "blob:3dddbb7f22e929c17af5964f6a79dc4d62778369"
 "pipelex/cli/agent_cli/commands/check_model_cmd.py" = "blob:a81af13534b488c0fbd5db7680b7cf29e3e88029"
 "pipelex/cli/agent_cli/commands/codegen/__init__.py" = "blob:e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"

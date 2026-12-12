@@ -16,7 +16,6 @@ only when the person running the command asked for it. A frame is named without 
 locals, which can hold a run's data as well as the text can.
 """
 
-from pathlib import Path
 from types import TracebackType
 from typing import Any
 
@@ -24,6 +23,7 @@ from mthds.protocol.problem.models import ProblemLocation
 from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.base_exceptions import PipelexError, iter_cause_chain
+from pipelex.errors.code_location import find_raise_site, traceback_locations
 from pipelex.errors.problem import (
     DiagnosticCause,
     PipelexProblem,
@@ -48,12 +48,13 @@ MAX_LOGGED_FRAMES = 40
 
 
 def foreign_failure_diagnostics(*, error: BaseException) -> ProblemDiagnostics:
-    """The operator's diagnostics of an error that is no Pipelex error: its class, its message capped and its causes."""
+    """The operator's diagnostics of an error that is no Pipelex error: its class, its message capped, its causes and where it was raised."""
     causes = [DiagnosticCause(error_class=type(node).__name__) for node in iter_cause_chain(error) if node is not error]
     return ProblemDiagnostics(
         error_class=type(error).__name__,
         message=cap_problem_text(text=str(error) or repr(error)),
         causes=causes or None,
+        raised_at=find_raise_site(chain=iter_cause_chain(error)),
         runtime_version=runtime_version(),
     )
 
@@ -85,18 +86,9 @@ def _frame_labels(*, traceback: TracebackType | None) -> list[str]:
     """Each frame of a traceback as ``module:line in function``, outermost first: no source line, no local, no text.
 
     The module is the one the frame's code ran in, so a path naming the machine's directories never reaches the line;
-    a frame of code no module holds is named by its file's name.
+    a frame of code no module holds is named by its file's name (:func:`~pipelex.errors.code_location.frame_location`).
     """
-    labels: list[str] = []
-    node = traceback
-    while node is not None:
-        frame = node.tb_frame
-        code = frame.f_code
-        module = frame.f_globals.get("__name__")
-        where = module if isinstance(module, str) else Path(code.co_filename).name
-        labels.append(f"{where}:{node.tb_lineno} in {code.co_name}")
-        node = node.tb_next
-    return labels
+    return [f"{location.module}:{location.line} in {location.function}" for location in traceback_locations(traceback=traceback)]
 
 
 def failure_frames(*, error: BaseException) -> list[str]:

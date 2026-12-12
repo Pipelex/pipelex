@@ -7,6 +7,7 @@ from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.stuffs.stored_value_loader import load_stored_values
 from pipelex.core.stuffs.stored_value_storer import store_large_values
 from pipelex.core.stuffs.stored_value_walker import find_unloaded_stored_values
+from pipelex.errors.code_location import reported_raise_site
 from pipelex.errors.problem import DiagnosticCause, PipelexProblem, ProblemDiagnostics, ProblemView, cap_problem_text, make_problem
 from pipelex.interpreter_hub import get_current_library, get_library_manager
 from pipelex.libraries.concepts_libraries import typed_by_crate_concepts
@@ -193,8 +194,9 @@ def read_pipe_func_raised_report(*, result_json: str | bytes) -> PipelexProblem 
     lets it say is kept: a report of another code is no report, the sentences, the domain, the verdict and the step
     are rendered again from the registry with the parameters the code declares, and the diagnostics keep the class of
     the error, its message, the classes and codes of its first :data:`MAX_REPORTED_CAUSES` causes, every one of these
-    texts capped at :data:`~pipelex.errors.problem.MAX_PROBLEM_TEXT_LENGTH` characters, and the runtime's version when
-    it is a public version number (:func:`_reported_runtime_version`).
+    texts capped at :data:`~pipelex.errors.problem.MAX_PROBLEM_TEXT_LENGTH` characters, where it was raised as far as
+    each location names code by names and lines (:func:`~pipelex.errors.code_location.reported_raise_site`), and the
+    runtime's version when it is a public version number (:func:`_reported_runtime_version`).
 
     Args:
         result_json: The content of the result file.
@@ -219,6 +221,7 @@ def read_pipe_func_raised_report(*, result_json: str | bytes) -> PipelexProblem 
             error_class=cap_problem_text(text=written.diagnostics.error_class),
             message=cap_problem_text(text=written.diagnostics.message),
             causes=causes or None,
+            raised_at=reported_raise_site(written=written.diagnostics.raised_at),
             runtime_version=_reported_runtime_version(written=written.diagnostics.runtime_version),
         )
     return make_problem(

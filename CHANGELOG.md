@@ -5,6 +5,7 @@
 ### Added
 
 - **`nano-banana-3` on the `google` backend**: Gemini Nano Banana 3 (`gemini-nano-banana-3`), at $1.50 per million input tokens and $30 per million image tokens, generates at 1K, 2K and 4K in every Gemini 3 Flash aspect ratio, banners included, and edits from up to 14 reference images; the 8K size Gemini also offers for it is not reachable yet.
+- **`diagnostics.raised_at` says where a failure was raised**: the operator view's diagnostics of every problem built from a raised exception, `runtime.unexpected` included, now carry `raised_at`, whose `innermost` is the frame the first exception of the cause chain was raised from and whose `runtime` is the innermost frame in Pipelex's own code when it differs, each a `module`, a `function` and a `line` and never a value or a machine path; it travels with a problem packed on a worker, and a sandboxed `PipeFunc` call's report keeps it only as far as it names code by names and lines.
 
 ### Changed
 
@@ -13,6 +14,7 @@
 
 ### Fixed
 
+- **Logged frames name no machine path**: the API server's `error.frames` now names each frame `module:line in function` instead of by its file's absolute path, and a frame of a method's Python file, imported under a name spelled from its absolute path, is named by its file's base name in `error.frames`, `error.raise_site` and the error trackers' grouping, so no log line or report names the host's directories.
 - **Every `model.unavailable` names its model, model type and reason**: a refusal a gateway reports under a service error code meaning `model.unavailable` without meaning the model is unknown, such as a gateway whose integration for the model is disabled, and a model whose sdk no installed plugin serves, used to reach the caller with no `model`, `model_type` or `reason`, so its sentence fell back on the code's title and Pipelex logged a missing parameter. Both now read "The <model_type> model '<model>' exists, but this deployment does not serve it (reason: not_served).", the model named by its handle in the model deck; a model the provider does not know keeps the reason `unknown_at_provider` and one the gateway does not allow for this account `not_allowed`.
 
 ### Removed

@@ -352,6 +352,23 @@ class TestAgentOutput:
         assert "- Error class: `InferenceBackendCredentialsError`" in rendered
         assert "- Provider: `openai`" in rendered
 
+    def test_render_problem_markdown_says_where_the_failure_was_raised(self) -> None:
+        foreign: json.JSONDecodeError | None = None
+        try:
+            json.loads("{not json")
+        except json.JSONDecodeError as exc:
+            foreign = exc
+        assert foreign is not None
+        problem = make_unexpected_failure(error=foreign).to_problem(view=ProblemView.OPERATOR)
+
+        rendered = render_problem_markdown(problem=problem)
+
+        assert problem.diagnostics is not None
+        assert problem.diagnostics.raised_at is not None
+        innermost = problem.diagnostics.raised_at.innermost
+        assert innermost.module == "json.decoder"
+        assert f"- Raised at: `json.decoder:{innermost.line} in {innermost.function}`" in rendered
+
     # -------------------------------------------------------------------------
     # The error format: the command's, the program's, the command's --format
     # -------------------------------------------------------------------------
