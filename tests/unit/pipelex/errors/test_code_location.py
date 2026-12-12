@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 from types import ModuleType, TracebackType
 from typing import TYPE_CHECKING, Any
 
@@ -197,7 +196,10 @@ class TestCodeLocation:
                 {"module": "cannot file the note 'confidential-patient-diagnosis'", "function": "file_note", "line": 8},
                 CodeLocation(module="<unreadable>", function="file_note", line=8),
             ),
-            ({"module": "/Users/jane/acme/filing.py", "function": "file_note", "line": 8}, CodeLocation(module="<unreadable>", function="file_note", line=8)),
+            (
+                {"module": "/Users/jane/acme/filing.py", "function": "file_note", "line": 8},
+                CodeLocation(module="<unreadable>", function="file_note", line=8),
+            ),
             ({"module": "x" * 300, "function": "file_note", "line": 8}, CodeLocation(module="<unreadable>", function="file_note", line=8)),
             (
                 {"module": "report.html", "function": "top-level template code", "line": 3},
