@@ -2,7 +2,6 @@ from typing import cast
 
 from pipelex.cogt.doc_gen.doc_gen_worker_abstract import DocGenWorkerAbstract
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
-from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.plugins.inference_backend_registry import InferenceFamily
 from pipelex.plugins.model_handle import ModelHandle
 from pipelex.reporting.reporting_protocol import ReportingProtocol
@@ -23,7 +22,6 @@ class DocGenWorkerFactory:
             family=InferenceFamily.DOC_GEN,
             sdk=model_handle.sdk,
             model=inference_model.name,
-            model_type=ModelType.DOC_GEN,
         )
         worker = make_worker(
             inference_model=inference_model,

@@ -2,7 +2,6 @@ from typing import cast
 
 from pipelex.cogt.judgment.judgment_worker_abstract import JudgmentWorkerAbstract
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
-from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.plugins.inference_backend_registry import InferenceFamily
 from pipelex.plugins.model_handle import ModelHandle
 from pipelex.reporting.reporting_protocol import ReportingProtocol
@@ -33,7 +32,6 @@ class JudgmentWorkerFactory:
             family=InferenceFamily.JUDGMENT,
             sdk=model_handle.sdk,
             model=inference_model.name,
-            model_type=ModelType.JUDGMENT,
         )
         worker = make_worker(
             inference_model=inference_model,

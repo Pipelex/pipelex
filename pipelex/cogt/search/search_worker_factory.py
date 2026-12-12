@@ -1,7 +1,6 @@
 from typing import cast
 
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
-from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.search.search_worker_abstract import SearchWorkerAbstract
 from pipelex.plugins.inference_backend_registry import InferenceFamily
 from pipelex.plugins.model_handle import ModelHandle
@@ -33,7 +32,6 @@ class SearchWorkerFactory:
             family=InferenceFamily.SEARCH,
             sdk=model_handle.sdk,
             model=inference_model.name,
-            model_type=ModelType.SEARCH,
         )
         worker = make_worker(
             inference_model=inference_model,

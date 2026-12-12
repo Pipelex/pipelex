@@ -2,7 +2,6 @@ from typing import cast
 
 from pipelex.cogt.extract.extract_worker_abstract import ExtractWorkerAbstract
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
-from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.plugins.inference_backend_registry import InferenceFamily
 from pipelex.plugins.model_handle import ModelHandle
 from pipelex.reporting.reporting_protocol import ReportingProtocol
@@ -23,7 +22,6 @@ class ExtractWorkerFactory:
             family=InferenceFamily.EXTRACT,
             sdk=model_handle.sdk,
             model=inference_model.name,
-            model_type=ModelType.TEXT_EXTRACTOR,
         )
         worker = make_worker(
             inference_model=inference_model,

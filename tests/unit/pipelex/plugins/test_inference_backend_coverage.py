@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.interpreter_plugins.builtins import BUILTIN_PLUGINS
 from pipelex.plugins.inference_backend_registry import InferenceBackendRegistry, InferenceFamily
 from pipelex.plugins.registrar import PluginRegistrar
@@ -66,26 +65,13 @@ EXPECTED_BACKENDS: list[tuple[InferenceFamily, str]] = [
 ]
 
 
-# The kind of model each family's worker calls, which a lookup names.
-_FAMILY_MODEL_TYPES: dict[InferenceFamily, ModelType] = {
-    InferenceFamily.LLM: ModelType.LLM,
-    InferenceFamily.IMG_GEN: ModelType.IMG_GEN,
-    InferenceFamily.EXTRACT: ModelType.TEXT_EXTRACTOR,
-    InferenceFamily.SEARCH: ModelType.SEARCH,
-    InferenceFamily.DOC_GEN: ModelType.DOC_GEN,
-    InferenceFamily.JUDGMENT: ModelType.JUDGMENT,
-    InferenceFamily.TRANSCRIPTION: ModelType.TRANSCRIPTION,
-    InferenceFamily.SPEECH_GEN: ModelType.SPEECH_GEN,
-}
-
-
 class TestInferenceBackendCoverage:
     @pytest.mark.parametrize(("family", "sdk"), EXPECTED_BACKENDS, ids=[f"{family}:{sdk}" for family, sdk in EXPECTED_BACKENDS])
     def test_backend_is_registered(self, family: InferenceFamily, sdk: str) -> None:
         """Each migrated (family, sdk) resolves to a make_worker via the built-in registry."""
         registry = _build_registry()
         assert registry.has(family=family, sdk=sdk), f"missing backend {family}:{sdk}"
-        assert registry.lookup(family=family, sdk=sdk, model=f"some-{sdk}-model", model_type=_FAMILY_MODEL_TYPES[family]) is not None
+        assert registry.lookup(family=family, sdk=sdk, model=f"some-{sdk}-model") is not None
 
     @pytest.mark.parametrize(
         ("vendor_families", "vendor"),

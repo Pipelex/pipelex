@@ -36,7 +36,6 @@ from pipelex.cogt.exceptions import (
 )
 from pipelex.cogt.inference.error_classification import SDKErrorEnvelope, UserAction, UserActionKind
 from pipelex.cogt.inference.error_classify import ClassificationResult, InferenceErrorFamily
-from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 
 # Generic failure error class per family — used when the error is not a missing model.
@@ -59,18 +58,6 @@ _NOT_FOUND_CLASSES: dict[InferenceErrorFamily, type[ModelNotFoundError]] = {
     InferenceErrorFamily.JUDGMENT: JudgmentModelNotFoundError,
     InferenceErrorFamily.TRANSCRIPTION: TranscriptionModelNotFoundError,
     InferenceErrorFamily.SPEECH_GEN: SpeechGenModelNotFoundError,
-}
-
-
-# The kind of model each family's worker calls, which `model.unavailable` names.
-_FAMILY_MODEL_TYPES: dict[InferenceErrorFamily, ModelType] = {
-    InferenceErrorFamily.LLM: ModelType.LLM,
-    InferenceErrorFamily.IMG_GEN: ModelType.IMG_GEN,
-    InferenceErrorFamily.EXTRACT: ModelType.TEXT_EXTRACTOR,
-    InferenceErrorFamily.SEARCH: ModelType.SEARCH,
-    InferenceErrorFamily.JUDGMENT: ModelType.JUDGMENT,
-    InferenceErrorFamily.TRANSCRIPTION: ModelType.TRANSCRIPTION,
-    InferenceErrorFamily.SPEECH_GEN: ModelType.SPEECH_GEN,
 }
 
 
@@ -275,7 +262,7 @@ def render_inference_error(
             # The model is named by the deck's handle, which the method's author wrote, never by the provider's id for it.
             rendered.with_params(
                 model=model_handle,
-                model_type=_FAMILY_MODEL_TYPES[family],
+                model_type=family.model_type,
                 reason=_model_unavailable_reason(classification),
             )
         case CoreCode.MODEL_CONTEXT_EXCEEDED:

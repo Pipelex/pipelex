@@ -25,8 +25,8 @@ from pipelex.cogt.inference.error_classify import InferenceErrorFamily, classify
 from pipelex.cogt.inference.error_render import render_inference_error
 from pipelex.cogt.inference.provider_name import ProviderName
 from pipelex.cogt.inference.service_error_vocabulary import ServiceErrorCode, ServiceErrorVocabulary
-from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.errors.problem import ProblemView, missing_required_params
+from pipelex.plugins.inference_backend_registry import InferenceFamily
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -36,17 +36,6 @@ _ACCESSOR = "pipelex.cogt.inference.error_classify.get_optional_service_error_vo
 # The deck's handle for the model, which the parameters name, and the backend's own id for it, which they never name.
 _MODEL_HANDLE = "nano-banana-3"
 _MODEL_WIRE_ID = "gemini-3-pro-image-preview"
-
-# The kind of model each family's worker calls.
-_FAMILY_MODEL_TYPES: dict[InferenceErrorFamily, ModelType] = {
-    InferenceErrorFamily.LLM: ModelType.LLM,
-    InferenceErrorFamily.IMG_GEN: ModelType.IMG_GEN,
-    InferenceErrorFamily.EXTRACT: ModelType.TEXT_EXTRACTOR,
-    InferenceErrorFamily.SEARCH: ModelType.SEARCH,
-    InferenceErrorFamily.JUDGMENT: ModelType.JUDGMENT,
-    InferenceErrorFamily.TRANSCRIPTION: ModelType.TRANSCRIPTION,
-    InferenceErrorFamily.SPEECH_GEN: ModelType.SPEECH_GEN,
-}
 
 # A gateway entry reporting the code without the not-found flag: the gateway knows the model, but the integration
 # that serves it is disabled, as when the integration's credentials are unset.
@@ -101,12 +90,16 @@ def _caller_params(error: CogtError) -> dict[str, Any]:
 
 def _assert_states_the_model(*, error: CogtError, family: InferenceErrorFamily, reason: ModelUnavailableReason) -> None:
     params = _caller_params(error)
-    assert params == {"model": _MODEL_HANDLE, "model_type": _FAMILY_MODEL_TYPES[family], "reason": reason}
+    assert params == {"model": _MODEL_HANDLE, "model_type": family.model_type, "reason": reason}
     assert missing_required_params(code=CoreCode.MODEL_UNAVAILABLE, params=params) == []
 
 
 @pytest.mark.parametrize("family", list(InferenceErrorFamily))
 class TestEveryPathToModelUnavailable:
+    def test_the_family_names_the_model_type_its_inference_family_names(self, family: InferenceErrorFamily) -> None:
+        """The error family reads the one mapping the backend registry's families hold, rather than a copy of it."""
+        assert family.model_type == InferenceFamily(family).model_type
+
     def test_a_service_entry_without_the_not_found_flag_states_not_served(self, mocker: MockerFixture, family: InferenceErrorFamily) -> None:
         """The path that stated nothing: the entry may not state the parameters, so the runtime must."""
         mocker.patch(_ACCESSOR, return_value=_vocabulary())

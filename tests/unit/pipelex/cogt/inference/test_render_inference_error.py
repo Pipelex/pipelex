@@ -28,7 +28,7 @@ from pipelex.cogt.exceptions import (
 )
 from pipelex.cogt.inference.error_classification import ProviderErrorMetadata, UserActionKind
 from pipelex.cogt.inference.error_classify import ClassificationResult, InferenceErrorFamily
-from pipelex.cogt.inference.error_render import _FAMILY_MODEL_TYPES, render_inference_error  # pyright: ignore[reportPrivateUsage]
+from pipelex.cogt.inference.error_render import render_inference_error
 from pipelex.cogt.inference.provider_name import ProviderName
 from pipelex.errors.problem import ProblemView
 from pipelex.pipe_run.exceptions import PipeRouterError
@@ -129,7 +129,7 @@ class TestRenderInferenceError:
         # The provider does not know the model the deck resolved, which the problem names with the family's kind of model.
         caller = rendered.to_problem(view=ProblemView.CALLER)
         assert caller.params is not None
-        assert caller.params.as_wire() == {"model": "fake-handle", "model_type": _FAMILY_MODEL_TYPES[family], "reason": "unknown_at_provider"}
+        assert caller.params.as_wire() == {"model": "fake-handle", "model_type": family.model_type, "reason": "unknown_at_provider"}
 
     def test_content_policy_detail_when_violation_present(self) -> None:
         metadata = ProviderErrorMetadata(
