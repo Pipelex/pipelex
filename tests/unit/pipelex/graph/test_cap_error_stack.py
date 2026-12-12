@@ -39,8 +39,9 @@ class TestCapErrorStack:
         capped = cap_error_stack(stack=stack)
 
         assert capped is not None
-        assert len(capped) == MAX_STACK_LENGTH
-        assert capped.startswith(STACK_CUT_MARKER)
+        assert len(capped) <= MAX_STACK_LENGTH
+        # The kept frames start at a whole frame, right behind the marker.
+        assert capped.startswith(STACK_CUT_MARKER + '  File "')
         assert capped.endswith(self.RAISE_FRAME + self.EXCEPTION_LINE)
         assert TRACEBACK_HEADER not in capped
         assert self.OUTER_FRAME not in capped
@@ -130,3 +131,50 @@ class TestCapErrorStack:
         assert len(capped) <= MAX_STACK_LENGTH
         assert capped.endswith(MESSAGE_CUT_MARKER)
         assert raise_frame + "pydantic_core._pydantic_core.ValidationError: 40 validation errors for Invoice\n" in capped
+
+    def test_a_long_root_cause_beside_a_short_last_exception_takes_the_room_the_last_leaves(self) -> None:
+        root_cause = _section(frame_count=40, function="render_template", raise_frame=self.RAISE_FRAME, exception_line=self.EXCEPTION_LINE)
+        last = _section(frame_count=1, function="live_run_pipe", raise_frame=self.ROUTER_RAISE_FRAME, exception_line=self.ROUTER_EXCEPTION_LINE)
+        stack = root_cause + CAUSE_SEPARATOR + last
+
+        capped = cap_error_stack(stack=stack)
+
+        assert capped is not None
+        assert len(capped) <= MAX_STACK_LENGTH
+        root_part, last_part = capped.split(CAUSE_SEPARATOR)
+        assert root_part.startswith(STACK_CUT_MARKER)
+        assert root_part.endswith(self.RAISE_FRAME + self.EXCEPTION_LINE)
+        assert last_part == last
+        assert len(root_part) > MAX_STACK_LENGTH // 2
+
+    def test_a_cause_with_no_traceback_keeps_its_exception_class(self) -> None:
+        """A cause rebuilt from a remote failure, as Temporal rebuilds one, was never raised: it prints no frame."""
+        remote_cause = "temporalio.exceptions.ApplicationError: the structured output is invalid: " + "missing field; " * 200 + "\n"
+        last = _section(frame_count=15, function="execute_activity", raise_frame=self.ROUTER_RAISE_FRAME, exception_line=self.ROUTER_EXCEPTION_LINE)
+        stack = remote_cause + CAUSE_SEPARATOR + last
+        assert len(stack) > MAX_STACK_LENGTH
+
+        capped = cap_error_stack(stack=stack)
+
+        assert capped is not None
+        assert len(capped) <= MAX_STACK_LENGTH
+        root_part, last_part = capped.split(CAUSE_SEPARATOR)
+        assert root_part.startswith("temporalio.exceptions.ApplicationError: the structured output is invalid: ")
+        assert root_part.endswith(MESSAGE_CUT_MARKER)
+        assert STACK_CUT_MARKER not in root_part
+        assert last_part.endswith(self.ROUTER_RAISE_FRAME + self.ROUTER_EXCEPTION_LINE)
+
+    def test_a_traceback_quoted_in_a_message_stays_in_the_message(self) -> None:
+        """A message quoting a child process's traceback never passes for the frames of the exception that carries it."""
+        child_traceback = _section(frame_count=25, function="child_step", raise_frame=self.RAISE_FRAME, exception_line="KeyError: 'boom'\n")
+        message = "pipelex.tools.ToolFailedError: the helper script exited with code 1:\n" + child_traceback
+        raise_frame = '  File "/app/pipelex/pipe_operators/func/runner.py", line 42, in runner_raise\n    raise ToolFailedError(message)\n'
+        stack = _section(frame_count=10, function="run_helper", raise_frame=raise_frame, exception_line=message)
+        assert len(stack) > MAX_STACK_LENGTH
+
+        capped = cap_error_stack(stack=stack)
+
+        assert capped is not None
+        assert len(capped) <= MAX_STACK_LENGTH
+        assert raise_frame + "pipelex.tools.ToolFailedError: the helper script exited with code 1:\n" in capped
+        assert capped.endswith(MESSAGE_CUT_MARKER)

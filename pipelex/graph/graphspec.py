@@ -29,6 +29,7 @@ _TRACEBACK_CHAIN_SEPARATORS = (
     "\nThe above exception was the direct cause of the following exception:\n\n",
     "\nDuring handling of the above exception, another exception occurred:\n\n",
 )
+_TRACEBACK_HEADER = "Traceback (most recent call last):\n"
 _TRACEBACK_FRAME_PREFIX = '  File "'
 
 # Format tag stored in GraphSpec.meta so external tooling (e.g. the VS Code
@@ -193,8 +194,13 @@ def cap_error_stack(*, stack: str | None) -> str | None:
     exception that ended the pipe last. So the cap keeps, in that order of priority, the root cause's innermost frames and
     exception line and the last exception's: it drops the chain's middle exceptions, behind CHAIN_CUT_MARKER, before it
     shares what is left between those two, and each one it cuts keeps its innermost frames behind STACK_CUT_MARKER and the
-    start of its exception's message, ending on MESSAGE_CUT_MARKER where the message alone would crowd the frames out. A
-    stack within the cap, a capped one included, is kept as it is, so capping twice changes nothing.
+    start of its exception's message, ending on MESSAGE_CUT_MARKER where the message alone would crowd the frames out; an
+    exception that was never raised, such as a cause rebuilt from a remote failure, has no frame and keeps the start of
+    its message. A stack within the cap, a capped one included, is kept as it is, so capping twice changes nothing.
+
+    The chain and its frames are read off the formatted text, as a stack reaches the node and its event: a message that
+    quotes a traceback stays in the message, but one that quotes the line Python prints between two exceptions of a chain
+    is read as such a link.
     """
     if stack is None or len(stack) <= MAX_STACK_LENGTH:
         return stack
@@ -245,8 +251,9 @@ def _split_traceback_chain(*, stack: str) -> list[tuple[str, str]]:
 
 
 def _cap_traceback_section(*, section: str, budget: int) -> str:
-    """One exception's traceback, within budget: its innermost frames behind STACK_CUT_MARKER, and its exception's text,
-    cut short behind MESSAGE_CUT_MARKER only when it would take more than half the budget and crowd the frames out.
+    """One exception's traceback, within budget: its innermost frames behind STACK_CUT_MARKER, starting at a whole frame
+    when the cut leaves one to start at, and its exception's text, cut short behind MESSAGE_CUT_MARKER only when it would
+    take more than half the budget and crowd the frames out.
     """
     if len(section) <= budget:
         return section
@@ -256,19 +263,27 @@ def _cap_traceback_section(*, section: str, budget: int) -> str:
         exception_text = exception_text[: max(kept_length, 0)] + MESSAGE_CUT_MARKER
     room = budget - len(exception_text)
     if len(frames) > room:
-        frames = STACK_CUT_MARKER + frames[len(frames) - max(room - len(STACK_CUT_MARKER), 0) :]
+        cut = len(frames) - max(room - len(STACK_CUT_MARKER), 0)
+        if not (frames[cut - 1] == "\n" and frames.startswith(_TRACEBACK_FRAME_PREFIX, cut)):
+            # The cut falls inside a frame: start at the next frame whole, when one is left to start at.
+            next_frame = frames.find("\n" + _TRACEBACK_FRAME_PREFIX, cut)
+            if next_frame >= 0:
+                cut = next_frame + 1
+        frames = STACK_CUT_MARKER + frames[cut:]
     return frames + exception_text
 
 
 def _split_exception_text(*, section: str) -> tuple[str, str]:
-    """One exception's traceback split into its frames and the text naming the exception, which follows the last frame
-    and its indented source lines; a section with no frame is all frames, as nothing in it can be told apart.
+    """One exception's traceback split into its frames and the text naming the exception.
+
+    Python prints a traceback's header, then its frames, every line of which is indented, then the exception's text from
+    its first unindented line on, so a traceback quoted in the exception's message stays in its text. An exception that
+    was never raised, such as a cause rebuilt from a remote failure, prints no header and no frame: it is all text.
     """
+    if not section.startswith(_TRACEBACK_HEADER):
+        return "", section
     lines = section.splitlines(keepends=True)
-    last_frame = max((index for index, line in enumerate(lines) if line.startswith(_TRACEBACK_FRAME_PREFIX)), default=-1)
-    if last_frame < 0:
-        return section, ""
-    first_exception_line = last_frame + 1
+    first_exception_line = 1
     while first_exception_line < len(lines) and lines[first_exception_line].startswith(" "):
         first_exception_line += 1
     split_at = sum(len(line) for line in lines[:first_exception_line])
