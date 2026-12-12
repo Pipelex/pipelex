@@ -5,8 +5,8 @@ description: "The Pipelex Code plugin for Claude Code, Codex and Mistral Vibe: s
 
 <!--
 The install commands and the sentences around them are adapted from the onboarding source's
-front-door assembly, last re-read against the onboarding source at pipelex-workspace@4758b308
-(docs/marketing/onboarding/, rendered into onboarding/rendered/front-door.md): the blocks login.md, install/claude-code.md, install/codex.md and
+front-door assembly, last re-read against the rendered file at Pipelex/.github@50ebd3d
+(onboarding/rendered/front-door.md): the blocks login.md, install/claude-code.md, install/codex.md and
 install/mistral-vibe.md, copied verbatim, the Node.js requirement included, and agent-short.md's
 sentence naming Mistral Vibe's skills. The skills, the hook and the tools summarize the plugin's own README, which stays their
 reference.
@@ -27,6 +27,8 @@ npx -y @pipelex/code-mcp@latest login
 ```
 
 It opens [app.pipelex.com](https://app.pipelex.com) in your browser, creates a key for your organization and saves it on your machine, where the Pipelex tools find it in every agent. It needs Node.js 24.14.1 or later on your `PATH`, as the plugin does, so check with `node --version` first. In Windows PowerShell, type `npx.cmd` where this line says `npx`.
+
+The plugin was called `pipelex` before `pipelex-plugins` v0.29.0, and no update reaches a copy installed under that name. If you installed it then, replace it once, as the plugin's install guide says for [Claude Code](https://github.com/Pipelex/pipelex-plugins/blob/main/docs/install.md#updating-in-claude-code), [Codex](https://github.com/Pipelex/pipelex-plugins/blob/main/docs/install.md#updating-in-codex) and [Mistral Vibe](https://github.com/Pipelex/pipelex-plugins/blob/main/docs/install.md#coming-from-an-earlier-setup), instead of running the commands below over it.
 
 === "Claude Code"
 
@@ -64,8 +66,6 @@ It opens [app.pipelex.com](https://app.pipelex.com) in your browser, creates a k
 
     Then start a new Vibe session, where `/plugins` lists the plugin. Vibe has no plugin marketplace, so it loads the plugin from your copy of its repository, and the Pipelex tools go in your Vibe configuration, which starts them in your project. The tools use the key the login saved; to have the hook validate your methods too, export the key in the shell you start Vibe from, `export PIPELEX_API_KEY=plx_sk_...` (create one in your console at [app.pipelex.com](https://app.pipelex.com)). Requires Mistral Vibe 3.0.4 or later, on macOS or Linux. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
 
-The plugin was called `pipelex` before `pipelex-plugins` v0.29.0, and no update reaches a copy installed under that name. If you installed it then, replace it once, as the plugin's install guide says for [Claude Code](https://github.com/Pipelex/pipelex-plugins/blob/main/docs/install.md#updating-in-claude-code), [Codex](https://github.com/Pipelex/pipelex-plugins/blob/main/docs/install.md#updating-in-codex) and [Mistral Vibe](https://github.com/Pipelex/pipelex-plugins/blob/main/docs/install.md#coming-from-an-earlier-setup).
-
 Then ask your agent for the method you want, as in step 4 of the [Quick Start](../get-started/quick-start.md#4-ask-your-agent-for-the-method-you-want).
 
 ## Skills
@@ -76,6 +76,7 @@ Your agent picks the skill your request calls for, and you can also name one you
 |-------|--------------|
 | `/pipelex-design` | Designs a method contract-first and writes it as `.mthds` files |
 | `/pipelex-edit` | Makes an edit that keeps a method's contract, and proves it with a validation before and after |
+| `/pipelex-meaning` | Writes a method's meaning once it validates, so its form and its results read well |
 | `/pipelex-organize` | Regroups a method's files into a layout you can browse, without changing what the method does |
 | `/pipelex-explain` | Explains a method in plain language — its contract, its flow and every pipe — and writes nothing |
 | `/pipelex-inputs` | Prepares a method's inputs from your files, from synthetic data or from a template |

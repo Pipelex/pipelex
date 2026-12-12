@@ -4,8 +4,8 @@ description: "Pipelex lets you build AI methods with your coding agent and run t
 ---
 
 <!--
-Adapted from the onboarding source's front-door assembly, last re-read against the onboarding source at
-pipelex-workspace@4758b308 (docs/marketing/onboarding/, rendered into onboarding/rendered/front-door.md). Every paragraph and every command is a
+Adapted from the onboarding source's front-door assembly, last re-read against the rendered file at
+Pipelex/.github@50ebd3d (onboarding/rendered/front-door.md). Every paragraph and every command is a
 block's own words, so a change lands in the blocks first and is then carried here. Step 4 takes the
 longer first-run/agent.md rather than the assembly's agent-short.md, plus agent-short.md's sentence
 naming Mistral Vibe's skills, and the webapp and API sections
@@ -38,6 +38,8 @@ It opens [app.pipelex.com](https://app.pipelex.com) in your browser, creates a k
 ## 3. Install the Pipelex Code plugin in your coding agent
 
 The plugin gives your agent the skills that build methods, run them and put them in your software, a hook that checks every edit, and the Pipelex tools.
+
+If you installed the plugin before it was renamed, under the name `pipelex`, replace it once as the [Pipelex Code Plugin](../features/pipelex-plugin.md#install) page says rather than running these commands over it.
 
 === "Claude Code"
 
