@@ -35,6 +35,7 @@ from pipelex.system.configuration.config_loader import (
     config_manager,
 )
 from pipelex.system.environment import CONFIG_DIR_NAME
+from pipelex.tools.misc.placeholder import make_placeholder_value
 from pipelex.tools.secrets.env_secrets_provider import EnvSecretsProvider
 
 if TYPE_CHECKING:
@@ -44,6 +45,9 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.usefixtures("no_pipelex_home")
 
 V0_72_CONFIG_DIR = Path("tests/data/migration/former_release/v0_72")
+
+# The key the v0.72 kit's `portkey` table reads, a backend that kit enables and this release no longer ships.
+PORTKEY_API_KEY_VAR = "PORTKEY_API_KEY"
 
 # The line of the v0.72 kit's `backends.toml` that enables the Pipelex Gateway.
 GATEWAY_ENABLED_LINE = "enabled = true                         # Enable after accepting terms via `pipelex init config`"
@@ -73,6 +77,9 @@ class TestAFormerReleaseHomeAtBoot:
         mocker.patch.object(Path, "cwd", return_value=project_root)
         # The Gateway's own key is unset, so a boot that resolved credentials first would stop on it instead.
         monkeypatch.delenv("PIPELEX_GATEWAY_API_KEY", raising=False)
+        # The v0.72 kit enables Portkey, whose backend this release no longer has, so the CI placeholders stopped
+        # covering its key. `pipelex migrate` leaves the table to the user, who enabled it only with the key in hand.
+        monkeypatch.setenv(PORTKEY_API_KEY_VAR, make_placeholder_value(PORTKEY_API_KEY_VAR))
         return config_dir
 
     @pytest.mark.parametrize("needs_inference", [False, True])
