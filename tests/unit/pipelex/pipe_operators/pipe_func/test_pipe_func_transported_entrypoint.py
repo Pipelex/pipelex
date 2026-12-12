@@ -140,6 +140,13 @@ class TestPipeFuncTransportedEntrypoint:
         assert problem.diagnostics.error_class == "PipeFuncRaisedError"
         assert problem.diagnostics.message == "The function raised KeyError"
         assert [cause.error_class for cause in problem.diagnostics.causes or []] == ["KeyError"]
+        # Where the function raised, by its module below the call's tree, and the runtime's call into it: no machine path.
+        raised_at = problem.diagnostics.raised_at
+        assert raised_at is not None
+        assert (raised_at.innermost.module, raised_at.innermost.function) == ("note_funcs.filing", "file_note")
+        assert raised_at.runtime is not None
+        assert raised_at.runtime.module.startswith("pipelex.")
+        assert str(tmp_path) not in result_json
         # What the function raised can quote the run's inputs: its class names it, and its text never reaches the file.
         assert _FUNCTION_TEXT not in result_json
         # A reader of the response alone refuses the report rather than misread it.
@@ -215,6 +222,23 @@ class TestPipeFuncTransportedEntrypoint:
         assert forged_wire == genuine_wire
         assert set(forged_diagnostics) == {"error_class", "message", "causes", "runtime_version"}
         assert len(forged_diagnostics["message"]) == MAX_PROBLEM_TEXT_LENGTH
+
+    def test_a_malformed_raise_site_drops_itself_and_never_the_report(self) -> None:
+        """The function can write the raise site too, and a location written another way never unclassifies its failure."""
+        genuine = _genuine_report_problem()
+        innermost = {"module": "note_funcs.filing", "function": "file_note", "line": 8}
+        forged = {
+            **genuine,
+            "diagnostics": {**genuine["diagnostics"], "raised_at": {"innermost": innermost, "runtime": {"module": "m", "line": "x"}}},
+        }
+
+        problem = read_pipe_func_raised_report(result_json=PipeFuncRaisedReport(problem=forged).model_dump_json())
+
+        assert problem is not None
+        assert problem.code == CoreCode.PIPE_FUNCTION_RAISED
+        assert problem.diagnostics is not None
+        assert problem.diagnostics.raised_at is not None
+        assert problem.diagnostics.raised_at.model_dump() == {"innermost": innermost, "runtime": None}
 
     def test_every_diagnostics_text_of_a_report_is_capped_and_its_causes_bounded(self) -> None:
         """The function can write any text and any number of causes into the file, and none of it travels whole."""

@@ -1,5 +1,16 @@
 # Changelog
 
+## [v0.136.1] - 2026-12-12
+
+### Added
+
+- **`diagnostics.raised_at` says where a failure was raised**: the operator view's diagnostics of every problem built from a raised exception, `runtime.unexpected` included, now carry `raised_at`, whose `innermost` is the frame the first exception of the cause chain was raised from and whose `runtime` is the innermost frame in Pipelex's own code when it differs, each a `module`, a `function` and a `line` and never a value or a machine path; it travels with a problem packed on a worker, and a sandboxed `PipeFunc` call's report keeps it only as far as it names code by names and lines.
+
+### Fixed
+
+- **Logged frames name no machine path**: the API server's `error.frames` now names each frame `module:line in function` instead of by its file's absolute path, and a frame of a method's Python file, imported under a name spelled from its absolute path, is named by its file's base name in `error.frames`, `error.raise_site` and the error trackers' grouping, so no log line or report names the host's directories.
+- **A failed node's `error_stack` keeps where the error was raised**: a stack trace longer than 2000 characters, on a graph's failed node and on its `pipe_end_error` trace event, used to keep its first characters, so it lost the innermost frames and the exception line. It now keeps the innermost frames and the exception line of the root cause and of the error that ended the pipe, marking what it drops with `[outer frames cut]`, `[chained exceptions cut]` or, for a message too long to leave room for its frames, `... [message cut]`.
+
 ## [v0.136.0] - 2026-12-12
 
 ### Added
