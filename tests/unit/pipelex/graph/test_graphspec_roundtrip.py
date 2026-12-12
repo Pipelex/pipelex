@@ -299,8 +299,7 @@ class TestGraphSpecRoundtrip:
 
         assert len(long_stack) > PreviewTruncationData.MAX_STACK_LENGTH
         assert node.error_stack is not None
-        assert len(node.error_stack) <= PreviewTruncationData.MAX_STACK_LENGTH
-        assert node.error_stack.endswith("...")
+        assert node.error_stack == PreviewTruncationData.EXPECTED_TRUNCATED_STACK
 
     def test_roundtrip_with_usage_preserves_none_cost(self) -> None:
         """An unrated node round-trips as unrated — never as $0.00 (NodeUsageSpec invariant 2)."""

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **A failed node's `error_stack` keeps where the error was raised**: a stack trace longer than 2000 characters, on a graph's failed node and on its `pipe_end_error` trace event, used to keep its first characters, so it lost the innermost frames and the exception line. It now keeps the innermost frames and the exception line of the root cause and of the error that ended the pipe, marking what it drops with `[outer frames cut]`, `[chained exceptions cut]` or, for a message too long to leave room for its frames, `... [message cut]`.
+
+## [v0.136.0] - 2026-12-12
+
 ### Added
 
 - **`nano-banana-3` on the `google` backend**: Gemini Nano Banana 3 (`gemini-nano-banana-3`), at $1.50 per million input tokens and $30 per million image tokens, generates at 1K, 2K and 4K in every Gemini 3 Flash aspect ratio, banners included, and edits from up to 14 reference images; the 8K size Gemini also offers for it is not reachable yet.
@@ -19,7 +25,7 @@
 
 ### Removed
 
-- **The `portkey` inference backend (Breaking)**: Portkey stopped providing its cloud AI gateway, so the backend, its `portkey_completions` and `portkey_responses` SDKs, the `portkey-ai` dependency and the `[custom_portkey]` section of `telemetry.toml` are gone. `pipelex migrate` drops `[custom_portkey]` from an existing `telemetry.toml`; remove the `[portkey]` table from `inference/backends.toml`, `inference/backends/portkey.toml` and the `all_portkey` profile of `inference/routing_profiles.toml` by hand, since a model routed to `portkey` now fails when its worker is built. When `active` names `all_portkey`, which `pipelex init` writes for a Portkey-only setup, point it at another profile first, or the boot refuses the missing profile.
+- **The `portkey` inference backend (Breaking)**: Portkey stopped providing its cloud AI gateway, so the backend, its `portkey_completions` and `portkey_responses` SDKs, the `portkey-ai` dependency and the `[custom_portkey]` section of `telemetry.toml` are gone. **Migration:** run `pipelex migrate`, which deletes `[custom_portkey]` from every `telemetry.toml` and `telemetry_*.toml` file on disk (ledger entry `telemetry-config@4`); remove the `[portkey]` table from `inference/backends.toml`, `inference/backends/portkey.toml` and the `all_portkey` profile of `inference/routing_profiles.toml` by hand, since a model routed to `portkey` now fails when its worker is built. When `active` names `all_portkey`, which `pipelex init` writes for a Portkey-only setup, point it at another profile first, or the boot refuses the missing profile.
 - **`extract_gateway_metadata`, plugin API version 18 (Breaking)**: the Inference SPI no longer carries a distiller for the Portkey SDK's exceptions. A plugin speaking to a gateway reads its failures with its own distiller and reports `ProviderName.GATEWAY`, which stays. `PLUGIN_API_VERSION` moves to 18, so a plugin declaring `targets_api = 17` is refused at discovery with `PluginApiVersionMismatchError`.
 
 ## [v0.135.0] - 2026-12-11

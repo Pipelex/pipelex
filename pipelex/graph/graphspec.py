@@ -17,6 +17,20 @@ from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 # Redaction limits
 MAX_PREVIEW_LENGTH = 200
 MAX_STACK_LENGTH = 2000
+# Where a stack trace capped at MAX_STACK_LENGTH dropped something: a traceback's outer frames, which the cap drops before
+# its innermost ones; the end of an exception's message, too long to leave room for the frames; and the middle of a chain
+# of exceptions, between its root cause and the exception that ended the pipe.
+STACK_CUT_MARKER = "[outer frames cut]\n"
+MESSAGE_CUT_MARKER = "... [message cut]\n"
+CHAIN_CUT_MARKER = "\n[chained exceptions cut]\n"
+# The lines Python's traceback module writes between two exceptions of a chain, the one above being the cause or the
+# context of the one below.
+_TRACEBACK_CHAIN_SEPARATORS = (
+    "\nThe above exception was the direct cause of the following exception:\n\n",
+    "\nDuring handling of the above exception, another exception occurred:\n\n",
+)
+_TRACEBACK_HEADER = "Traceback (most recent call last):\n"
+_TRACEBACK_FRAME_PREFIX = '  File "'
 
 # Format tag stored in GraphSpec.meta so external tooling (e.g. the VS Code
 # graph viewer) can recognize a JSON file as a Pipelex execution graph.
@@ -173,8 +187,107 @@ def _truncate_string(value: str | None, *, max_length: int) -> str | None:
 
 
 def cap_error_stack(*, stack: str | None) -> str | None:
-    """A failed pipe's stack trace, capped at MAX_STACK_LENGTH, as every record of it carries it: the node and its event."""
-    return _truncate_string(stack, max_length=MAX_STACK_LENGTH)
+    """A failed pipe's stack trace, capped at MAX_STACK_LENGTH, as every record of it carries it: the node and its event.
+
+    A Python traceback runs from the outermost frame to the innermost and ends on the exception line, and a chain of
+    exceptions (`raise ... from`, or an exception raised while handling another) prints its root cause first and the
+    exception that ended the pipe last. So the cap keeps, in that order of priority, the root cause's innermost frames and
+    exception line and the last exception's: it drops the chain's middle exceptions, behind CHAIN_CUT_MARKER, before it
+    shares what is left between those two, and each one it cuts keeps its innermost frames behind STACK_CUT_MARKER and the
+    start of its exception's message, ending on MESSAGE_CUT_MARKER where the message alone would crowd the frames out; an
+    exception that was never raised, such as a cause rebuilt from a remote failure, has no frame and keeps the start of
+    its message. A stack within the cap, a capped one included, is kept as it is, so capping twice changes nothing.
+
+    The chain and its frames are read off the formatted text, as a stack reaches the node and its event: a message that
+    quotes a traceback stays in the message, but one that quotes the line Python prints between two exceptions of a chain
+    is read as such a link.
+    """
+    if stack is None or len(stack) <= MAX_STACK_LENGTH:
+        return stack
+    sections = _split_traceback_chain(stack=stack)
+    if len(sections) == 1:
+        return _cap_traceback_section(section=stack, budget=MAX_STACK_LENGTH)
+    (_, root_cause), middle, (last_separator, last) = sections[0], sections[1:-1], sections[-1]
+    budget = MAX_STACK_LENGTH - len(last_separator) - (len(CHAIN_CUT_MARKER) if middle else 0)
+    if len(root_cause) + len(last) <= budget:
+        # Both ends fit whole, so the chain has middle exceptions, the stack being over the cap: keep as many of them as
+        # fit, the ones nearest the last first.
+        kept_middle: list[tuple[str, str]] = []
+        room = budget - len(root_cause) - len(last)
+        for separator, section in reversed(middle):
+            if len(separator) + len(section) > room:
+                break
+            kept_middle.insert(0, (separator, section))
+            room -= len(separator) + len(section)
+        middle_text = "".join(separator + section for separator, section in kept_middle)
+        return root_cause + CHAIN_CUT_MARKER + middle_text + last_separator + last
+    half = budget // 2
+    if len(root_cause) <= half:
+        root_budget = len(root_cause)
+    elif len(last) <= half:
+        root_budget = budget - len(last)
+    else:
+        root_budget = half
+    capped_root_cause = _cap_traceback_section(section=root_cause, budget=root_budget)
+    capped_last = _cap_traceback_section(section=last, budget=budget - root_budget)
+    return capped_root_cause + (CHAIN_CUT_MARKER if middle else "") + last_separator + capped_last
+
+
+def _split_traceback_chain(*, stack: str) -> list[tuple[str, str]]:
+    """The exceptions of a formatted traceback's chain, root cause first, each with the separator line printed above it."""
+    sections: list[tuple[str, str]] = []
+    separator = ""
+    rest = stack
+    while True:
+        positions = [(rest.find(candidate), candidate) for candidate in _TRACEBACK_CHAIN_SEPARATORS]
+        found = [(position, candidate) for position, candidate in positions if position >= 0]
+        if not found:
+            sections.append((separator, rest))
+            return sections
+        position, next_separator = min(found)
+        sections.append((separator, rest[:position]))
+        separator = next_separator
+        rest = rest[position + len(next_separator) :]
+
+
+def _cap_traceback_section(*, section: str, budget: int) -> str:
+    """One exception's traceback, within budget: its innermost frames behind STACK_CUT_MARKER, starting at a whole frame
+    when the cut leaves one to start at, and its exception's text, cut short behind MESSAGE_CUT_MARKER only when it would
+    take more than half the budget and crowd the frames out.
+    """
+    if len(section) <= budget:
+        return section
+    frames, exception_text = _split_exception_text(section=section)
+    if len(exception_text) > budget // 2 and len(frames) + len(exception_text) > budget:
+        kept_length = max(budget // 2, budget - len(frames)) - len(MESSAGE_CUT_MARKER)
+        exception_text = exception_text[: max(kept_length, 0)] + MESSAGE_CUT_MARKER
+    room = budget - len(exception_text)
+    if len(frames) > room:
+        cut = len(frames) - max(room - len(STACK_CUT_MARKER), 0)
+        if not (frames[cut - 1] == "\n" and frames.startswith(_TRACEBACK_FRAME_PREFIX, cut)):
+            # The cut falls inside a frame: start at the next frame whole, when one is left to start at.
+            next_frame = frames.find("\n" + _TRACEBACK_FRAME_PREFIX, cut)
+            if next_frame >= 0:
+                cut = next_frame + 1
+        frames = STACK_CUT_MARKER + frames[cut:]
+    return frames + exception_text
+
+
+def _split_exception_text(*, section: str) -> tuple[str, str]:
+    """One exception's traceback split into its frames and the text naming the exception.
+
+    Python prints a traceback's header, then its frames, every line of which is indented, then the exception's text from
+    its first unindented line on, so a traceback quoted in the exception's message stays in its text. An exception that
+    was never raised, such as a cause rebuilt from a remote failure, prints no header and no frame: it is all text.
+    """
+    if not section.startswith(_TRACEBACK_HEADER):
+        return "", section
+    lines = section.splitlines(keepends=True)
+    first_exception_line = 1
+    while first_exception_line < len(lines) and lines[first_exception_line].startswith(" "):
+        first_exception_line += 1
+    split_at = sum(len(line) for line in lines[:first_exception_line])
+    return section[:split_at], section[split_at:]
 
 
 class PipelineRef(BaseModel):
@@ -494,8 +607,8 @@ class NodeSpec(BaseModel):
     # The problem that ended a failed node, in the caller's view, located at the node's own pipe; None for every other
     # status.
     error: PipelexProblem | None = None
-    # The stack trace of the error that ended a failed node, when the graph's data inclusion asks for it, truncated to
-    # MAX_STACK_LENGTH.
+    # The stack trace of the error that ended a failed node, when the graph's data inclusion asks for it, capped at
+    # MAX_STACK_LENGTH by cap_error_stack, which keeps its innermost frames.
     error_stack: str | None = None
     tags: dict[str, str] = Field(default_factory=dict)
     metrics: dict[str, float] = Field(default_factory=dict)
@@ -516,7 +629,7 @@ class NodeSpec(BaseModel):
     @field_validator("error_stack", mode="after")
     @classmethod
     def truncate_error_stack(cls, value: str | None) -> str | None:
-        """Truncate the stack trace to MAX_STACK_LENGTH."""
+        """Cap the stack trace at MAX_STACK_LENGTH, keeping its innermost frames."""
         return cap_error_stack(stack=value)
 
 
