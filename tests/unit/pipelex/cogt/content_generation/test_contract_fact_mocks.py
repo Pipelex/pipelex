@@ -166,18 +166,27 @@ class TestContractFactMocks:
         assert constraint_break_message(value=text, facts=facts) is None
 
     @pytest.mark.parametrize("negation", ["", "^"])
-    def test_a_class_written_with_many_characters_is_drawn_from_quickly(self, negation: str) -> None:
-        """A class written with thousands of characters, plain or negated, open-repeated, is drawn from at about the
-        generator's own pace, each draw reading the class once for all its visits and keeping nothing once it ends.
+    def test_a_class_written_with_many_characters_is_read_once_per_draw(self, negation: str, mocker: MockerFixture) -> None:
+        """A class written with thousands of characters, plain or negated, open-repeated, is read once per draw for all
+        its visits, and nothing is kept once the draw ends.
+
+        Reading such a class costs as much as one of the generator's own visits to it, so a class read on every visit
+        would draw at a fraction of the generator's pace. The reads are counted rather than timed: the regression costs
+        only a few times the draw's time, less than a loaded shared runner's own slowdown, so no wall-clock bound tells
+        the two apart.
         """
         written = "".join(chr(0x4E00 + index_character) for index_character in range(4000))
         pattern = f"^[{negation}{written}]+$"
         assert pattern_compile_error(pattern=pattern) is None
+        # The generator binds its handlers when it is built, so the visits are counted on the class before that.
+        visits = mocker.spy(_ClassDrawingRegexFactory, "_handle_in")  # pyright: ignore[reportPrivateUsage]
+        reads = mocker.spy(_ClassDrawingRegexFactory, "_read_class")  # pyright: ignore[reportPrivateUsage]
         generator = _ClassDrawingRegexFactory(generator_random=random.Random(0), limit=10)  # pyright: ignore[reportPrivateUsage]
-        started = time.perf_counter()
-        texts = [generator(pattern) for _ in range(20)]
-        assert time.perf_counter() - started < 1.0
+        nb_draws = 20
+        texts = [generator(pattern) for _ in range(nb_draws)]
         assert all(re.fullmatch(pattern, text) for text in texts)
+        assert visits.call_count > nb_draws, "the draws must visit the class more often than once each for the count to mean anything"
+        assert reads.call_count == nb_draws
         assert not generator._read_classes  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
 
     def test_every_mock_text_adds_its_length_to_the_dry_runs_text_budget(self) -> None:
