@@ -10,7 +10,7 @@
 
 # Turn your expertise into an AI-powered App, MCP or API
 
-Describe how the work gets done in plain English, and your coding agent builds it into a method with the Pipelex plugin. A method is a multi-step, deterministic AI procedure that chains LLMs, OCR, image generation and more. Then run it as a webapp for your team or as SaaS for your customers, as an MCP for chatbots, or via API for your software.
+Describe how the work gets done in plain English, and your coding agent builds it into a method with the Pipelex Code plugin. A method is a multi-step, deterministic AI procedure that chains LLMs, OCR, image generation and more. Then run it as a webapp for your team or as SaaS for your customers, as an MCP for chatbots, or via API for your software.
 
 [:material-rocket-launch: Quick Start](./get-started/quick-start.md){ .md-button .md-button--primary }
 [:material-account-plus: Sign up at app.pipelex.com](https://app.pipelex.com){ .md-button }
@@ -24,7 +24,7 @@ Describe how the work gets done in plain English, and your coding agent builds i
 
 -   :material-rocket-launch: **[Quick Start](./get-started/quick-start.md)**
 
-    Sign up, save your Pipelex key, install the Pipelex plugin in Claude Code, Codex or Mistral Vibe, and ask your agent for the method you want — then run it from your chatbot, as a webapp, or via API.
+    Sign up, save your Pipelex key, install the Pipelex Code plugin in Claude Code, Codex or Mistral Vibe, and ask your agent for the method you want — then run it from your chatbot, as a webapp, or via API.
 
 -   :material-laptop: **[Run It Yourself](./get-started/run-it-yourself.md)**
 
@@ -127,15 +127,15 @@ MTHDS is the open standard behind Pipelex methods. It defines the language, the 
 
 !!! info "Build and run methods with Pipelex"
 
-    - **[Pipelex plugin](./features/pipelex-plugin.md)** — The Pipelex plugin for Claude Code, Codex and Mistral Vibe: skills that build and run methods, a hook that checks every edit, and the Pipelex tools
-    - **[Pipelex MCP](https://github.com/Pipelex/pipelex-mcp)** — The Pipelex MCP, which ChatGPT or Claude adds to run the methods saved in your account
+    - **[Pipelex Code plugin](./features/pipelex-plugin.md)** — The Pipelex Code plugin for Claude Code, Codex and Mistral Vibe: skills that build and run methods, a hook that checks every edit, and the Pipelex tools
+    - **[Pipelex MCP](./get-started/quick-start.md#run-your-methods-from-your-chatbot)** — The Pipelex MCP, which ChatGPT or Claude adds to run the methods saved in your account
 
 
 ## Quick Start
 
 <!--
 Adapted from the onboarding source's front-door assembly, last re-read against the rendered file at
-Pipelex/.github@938c4de (onboarding/rendered/front-door.md). Every paragraph and every command is a
+Pipelex/.github@50ebd3d (onboarding/rendered/front-door.md). Every paragraph and every command is a
 block's own words, so a change lands in the blocks first and is then carried here. Step 4 takes the
 longer first-run/agent.md rather than the assembly's agent-short.md, plus agent-short.md's sentence
 naming Mistral Vibe's skills, and the webapp and API sections
@@ -160,23 +160,25 @@ Sign up at [app.pipelex.com](https://app.pipelex.com).
 Run this once in a terminal, for every agent:
 
 ```bash
-npx -y @pipelex/mcp@latest login
+npx -y @pipelex/code-mcp@latest login
 ```
 
 It opens [app.pipelex.com](https://app.pipelex.com) in your browser, creates a key for your organization and saves it on your machine, where the Pipelex tools find it in every agent. It needs Node.js 24.14.1 or later on your `PATH`, as the plugin does, so check with `node --version` first. In Windows PowerShell, type `npx.cmd` where this line says `npx`.
 
-## 3. Install the Pipelex plugin in your coding agent
+## 3. Install the Pipelex Code plugin in your coding agent
 
 The plugin gives your agent the skills that build methods, run them and put them in your software, a hook that checks every edit, and the Pipelex tools.
+
+If you installed the plugin before it was renamed, under the name `pipelex`, replace it once as the [Pipelex Code Plugin](../features/pipelex-plugin.md#install) page says rather than running these commands over it.
 
 === "Claude Code"
 
     ```bash
     claude plugin marketplace add Pipelex/pipelex-plugins
-    claude plugin install pipelex@pipelex-plugins
+    claude plugin install pipelex-code@pipelex-plugins
     ```
 
-    The plugin loads in your next Claude Code session; in a session already open, run `/reload-plugins`. The skills, the hook that checks every edit and the Pipelex tools load with it. The Pipelex tools use the key the login saved. To have the hook validate your methods too, run `/plugin configure pipelex@pipelex-plugins` in a session and paste a key (create one in your console at [app.pipelex.com](https://app.pipelex.com)): Claude Code stores it in your system keychain and hands it to the hook and to the Pipelex tools, in place of the login's key. Requires Claude Code 2.1.139 or later. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
+    The plugin loads in your next Claude Code session; in a session already open, run `/reload-plugins`. The skills, the hook that checks every edit and the Pipelex tools load with it. The Pipelex tools use the key the login saved. To have the hook validate your methods too, run `/plugin configure pipelex-code@pipelex-plugins` in a session and paste a key (create one in your console at [app.pipelex.com](https://app.pipelex.com)): Claude Code stores it in your system keychain and hands it to the hook and to the Pipelex tools, in place of the login's key. Requires Claude Code 2.1.139 or later. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
 
     Claude Code also loads what you have added to your Claude account, so if you added the Pipelex MCP to Claude, Claude Code has it too. An agent with the plugin does not need the Pipelex MCP, and there is nothing to turn off: when both are present, the Pipelex MCP defers to the plugin's tools.
 
@@ -184,38 +186,38 @@ The plugin gives your agent the skills that build methods, run them and put them
 
     ```bash
     codex plugin marketplace add Pipelex/pipelex-plugins
-    codex plugin add pipelex@pipelex-plugins
+    codex plugin add pipelex-code@pipelex-plugins
     ```
 
     Then start Codex. Its first session with the plugin opens a **Hooks need review** screen, because Codex runs no hook until you trust it: choose **Review hooks** to read the Pipelex hook and trust it, or **Trust all and continue**. The Pipelex tools use the key the login saved. To have the hook validate your methods too, export a key in your shell profile, `export PIPELEX_API_KEY=plx_sk_...` (create one in your console at [app.pipelex.com](https://app.pipelex.com)): Codex hands it to the hook and to the Pipelex tools, in place of the login's key. Requires Codex 0.141 or later, on macOS or Linux. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
 
 === "Mistral Vibe"
 
-    If you set `PIPELEX_HOME`, add `--env PIPELEX_HOME=<folder>` to the `vibe mcp add` line before you run it: Vibe hands the Pipelex tools none of your shell's variables, and a second `vibe mcp add pipelex` is refused.
+    If you set `PIPELEX_HOME`, add `--env PIPELEX_HOME=<folder>` to the `vibe mcp add` line before you run it: Vibe hands the Pipelex tools none of your shell's variables, and a second `vibe mcp add pipelex-code` is refused.
 
     ```bash
     # Get the plugin and link it into Vibe's plugins folder
     git clone https://github.com/Pipelex/pipelex-plugins.git ~/.local/share/pipelex-plugins
     mkdir -p "${VIBE_HOME:-$HOME/.vibe}/plugins"
-    ln -s ~/.local/share/pipelex-plugins/pipelex-vibe "${VIBE_HOME:-$HOME/.vibe}/plugins/pipelex"
+    ln -s ~/.local/share/pipelex-plugins/pipelex-code-vibe "${VIBE_HOME:-$HOME/.vibe}/plugins/pipelex-code"
 
     # Add the Pipelex tools to Vibe
-    vibe mcp add pipelex --transport stdio --command npx --arg=-y --arg @pipelex/mcp@latest --startup-timeout-sec 60
+    vibe mcp add pipelex-code --transport stdio --command npx --arg=-y --arg @pipelex/code-mcp@latest --startup-timeout-sec 60
     ```
 
     Then start a new Vibe session, where `/plugins` lists the plugin. Vibe has no plugin marketplace, so it loads the plugin from your copy of its repository, and the Pipelex tools go in your Vibe configuration, which starts them in your project. The tools use the key the login saved; to have the hook validate your methods too, export the key in the shell you start Vibe from, `export PIPELEX_API_KEY=plx_sk_...` (create one in your console at [app.pipelex.com](https://app.pipelex.com)). Requires Mistral Vibe 3.0.4 or later, on macOS or Linux. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
 
-What the plugin holds, skill by skill, is on the [Pipelex Plugin](../features/pipelex-plugin.md) page.
+What the plugin holds, skill by skill, is on the [Pipelex Code Plugin](../features/pipelex-plugin.md) page.
 
 ## 4. Ask your agent for the method you want
 
 > Design a method that reads an invoice PDF and returns the supplier, the total and the line items. Then run it on `~/Downloads/invoice.pdf` and save it to my Pipelex account.
 
-`/pipelex-design` writes the method, the hook checks it on every edit, `/pipelex-inputs` gets your file ready, and `/pipelex-run` starts it and prints a run id. Come back to that id for the status, the results or the files it produced, days later if you want. `/pipelex-catalog` saves the method to your account, where your chatbot can run it too. Mistral Vibe names the plugin's skills after it: `/pipelex:pipelex-design` and so on.
+`/pipelex-design` writes the method, the hook checks it on every edit, `/pipelex-inputs` gets your file ready, and `/pipelex-run` starts it and prints a run id. Come back to that id for the status, the results or the files it produced, days later if you want. `/pipelex-catalog` saves the method to your account, where your chatbot can run it too. Mistral Vibe names the plugin's skills after it: `/pipelex-code:pipelex-design` and so on.
 
 ## Run your methods from your chatbot
 
-The Pipelex MCP is a connector for your chatbot (ChatGPT, Claude): it gives it access to the Pipelex service, so it can list the methods saved in your account and run them right in the conversation. Your methods become your chatbot's tools. To build a method, use the Pipelex plugin in a coding agent such as Claude Code, Codex or Mistral Vibe, as in steps 2 to 4 above.
+The Pipelex MCP is a connector for your chatbot (ChatGPT, Claude): it gives it access to the Pipelex service, so it can list the methods saved in your account and run them right in the conversation. Your methods become your chatbot's tools. To build a method, use the Pipelex Code plugin in a coding agent such as Claude Code, Codex or Mistral Vibe, as in steps 2 to 4 above.
 
 Add the Pipelex MCP in your chatbot's settings by the address below — in Claude, that is **Add custom connector** — then sign in with your Pipelex account when asked. Nothing to install and no key: the Pipelex MCP runs on your signed-in session.
 
@@ -1174,13 +1176,13 @@ asyncio.run(run_pipeline())
 
 The [Pipelex Cookbook](https://github.com/Pipelex/pipelex-cookbook) holds Pipelex's example methods. Each one is a package that runs by its address on the hosted Pipelex API, `github.com/Pipelex/pipelex-cookbook/<method>@<release>`, so there is nothing to clone and nothing to install before you try it. Each method's page gives its address at the cookbook's latest release.
 
-Every method has its own page in the cookbook, and every page shows the same ways to use it: in your chatbot through the Pipelex MCP, in your coding agent through the Pipelex plugin, in your code through the TypeScript or Python SDK or over HTTP, as a web app made from the method-app template, and how to make it yours by copying it, changing it and saving it to your account. The [list of methods](https://github.com/Pipelex/pipelex-cookbook#methods-you-can-run-by-address) on the cookbook's front page links to each page, and the page for [Gantt chart extraction](https://github.com/Pipelex/pipelex-cookbook/tree/main/methods/extract_gantt) is a good one to start with. From your terminal, `pipelex run method <address> --hosted` runs any of them on the hosted Pipelex API once [`pipelex login`](../tools/cli/login.md) has saved your key (see [Running on the Hosted API](../tools/cli/run.md#running-on-the-hosted-api)).
+Every method has its own page in the cookbook, and every page shows the same ways to use it: in your chatbot through the Pipelex MCP, in your coding agent through the Pipelex Code plugin, in your code through the TypeScript or Python SDK or over HTTP, as a web app made from the method-app template, and how to make it yours by copying it, changing it and saving it to your account. The [list of methods](https://github.com/Pipelex/pipelex-cookbook#methods-you-can-run-by-address) on the cookbook's front page links to each page, and the page for [Gantt chart extraction](https://github.com/Pipelex/pipelex-cookbook/tree/main/methods/extract_gantt) is a good one to start with. From your terminal, `pipelex run method <address> --hosted` runs any of them on the hosted Pipelex API once [`pipelex login`](../tools/cli/login.md) has saved your key (see [Running on the Hosted API](../tools/cli/run.md#running-on-the-hosted-api)).
 
 The cookbook also has [recipes](https://github.com/Pipelex/pipelex-cookbook/tree/main/recipes), each of which takes one way of using a method further on a real case, such as a FastAPI endpoint, a Next.js server action or a web app you deploy. Its [tutorial](https://github.com/Pipelex/pipelex-cookbook/tree/main/tutorial) teaches you to write methods in MTHDS by hand and to run them on your own machine.
 
 The methods Pipelex publishes as reusable building blocks, such as invoice extraction and table extraction, live in the [method library](https://github.com/Pipelex/methods) instead, and they run by their address in the same way.
 
-This documentation explains each part of Pipelex once, as a reference, and the cookbook shows each of them working on a real method. If you have not used Pipelex yet, the [Quick Start](../get-started/quick-start.md) sets up the Pipelex plugin and the Pipelex MCP that the cookbook's pages rely on.
+This documentation explains each part of Pipelex once, as a reference, and the cookbook shows each of them working on a real method. If you have not used Pipelex yet, the [Quick Start](../get-started/quick-start.md) sets up the Pipelex Code plugin and the Pipelex MCP that the cookbook's pages rely on.
 
 
 # Viewpoint
@@ -1376,9 +1378,9 @@ This section covers all Pipelex capabilities, organized by area.
 
 <div class="grid cards" markdown>
 
--   **[Pipelex Plugin](pipelex-plugin.md)**
+-   **[Pipelex Code Plugin](pipelex-plugin.md)**
 
-    The Pipelex plugin for Claude Code, Codex and Mistral Vibe: skills that build and run methods, a hook that checks every edit, and the Pipelex tools.
+    The Pipelex Code plugin for Claude Code, Codex and Mistral Vibe: skills that build and run methods, a hook that checks every edit, and the Pipelex tools.
 
 -   **[CLI](cli.md)**
 
@@ -1860,20 +1862,20 @@ No judgment model is served out of the box: a judgment names its model, such as 
 - [Pipeline Orchestration](./pipeline-orchestration.md) - Route and gate steps on a verdict
 
 
-## Pipelex Plugin
+## Pipelex Code Plugin
 
 <!--
 The install commands and the sentences around them are adapted from the onboarding source's
-front-door assembly, last re-read against the rendered file at Pipelex/.github@938c4de
+front-door assembly, last re-read against the rendered file at Pipelex/.github@50ebd3d
 (onboarding/rendered/front-door.md): the blocks login.md, install/claude-code.md, install/codex.md and
 install/mistral-vibe.md, copied verbatim, the Node.js requirement included, and agent-short.md's
 sentence naming Mistral Vibe's skills. The skills, the hook and the tools summarize the plugin's own README, which stays their
 reference.
 -->
 
-# Pipelex Plugin
+# Pipelex Code Plugin
 
-The Pipelex plugin is how you build methods with your coding agent, Claude Code, Codex or Mistral Vibe: it gives your agent the skills that write and run them, a hook that checks every edit, and the Pipelex tools. It works against the hosted Pipelex API, so you need an account at [app.pipelex.com](https://app.pipelex.com) and the Pipelex key you save once with the login below.
+The Pipelex Code plugin is how you build methods with your coding agent, Claude Code, Codex or Mistral Vibe: it gives your agent the skills that write and run them, a hook that checks every edit, and the Pipelex tools. It works against the hosted Pipelex API, so you need an account at [app.pipelex.com](https://app.pipelex.com) and the Pipelex key you save once with the login below.
 
 Its source, its full documentation and its release notes are at [github.com/Pipelex/pipelex-plugins](https://github.com/Pipelex/pipelex-plugins).
 
@@ -1882,19 +1884,21 @@ Its source, its full documentation and its release notes are at [github.com/Pipe
 First save your Pipelex key. Run this once in a terminal, for every agent:
 
 ```bash
-npx -y @pipelex/mcp@latest login
+npx -y @pipelex/code-mcp@latest login
 ```
 
 It opens [app.pipelex.com](https://app.pipelex.com) in your browser, creates a key for your organization and saves it on your machine, where the Pipelex tools find it in every agent. It needs Node.js 24.14.1 or later on your `PATH`, as the plugin does, so check with `node --version` first. In Windows PowerShell, type `npx.cmd` where this line says `npx`.
+
+The plugin was called `pipelex` before `pipelex-plugins` v0.29.0, and no update reaches a copy installed under that name. If you installed it then, replace it once, as the plugin's install guide says for [Claude Code](https://github.com/Pipelex/pipelex-plugins/blob/main/docs/install.md#updating-in-claude-code), [Codex](https://github.com/Pipelex/pipelex-plugins/blob/main/docs/install.md#updating-in-codex) and [Mistral Vibe](https://github.com/Pipelex/pipelex-plugins/blob/main/docs/install.md#coming-from-an-earlier-setup), instead of running the commands below over it.
 
 === "Claude Code"
 
     ```bash
     claude plugin marketplace add Pipelex/pipelex-plugins
-    claude plugin install pipelex@pipelex-plugins
+    claude plugin install pipelex-code@pipelex-plugins
     ```
 
-    The plugin loads in your next Claude Code session; in a session already open, run `/reload-plugins`. The skills, the hook that checks every edit and the Pipelex tools load with it. The Pipelex tools use the key the login saved. To have the hook validate your methods too, run `/plugin configure pipelex@pipelex-plugins` in a session and paste a key (create one in your console at [app.pipelex.com](https://app.pipelex.com)): Claude Code stores it in your system keychain and hands it to the hook and to the Pipelex tools, in place of the login's key. Requires Claude Code 2.1.139 or later. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
+    The plugin loads in your next Claude Code session; in a session already open, run `/reload-plugins`. The skills, the hook that checks every edit and the Pipelex tools load with it. The Pipelex tools use the key the login saved. To have the hook validate your methods too, run `/plugin configure pipelex-code@pipelex-plugins` in a session and paste a key (create one in your console at [app.pipelex.com](https://app.pipelex.com)): Claude Code stores it in your system keychain and hands it to the hook and to the Pipelex tools, in place of the login's key. Requires Claude Code 2.1.139 or later. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
 
     Claude Code also loads what you have added to your Claude account, so if you added the Pipelex MCP to Claude, Claude Code has it too. An agent with the plugin does not need the Pipelex MCP, and there is nothing to turn off: when both are present, the Pipelex MCP defers to the plugin's tools.
 
@@ -1902,23 +1906,23 @@ It opens [app.pipelex.com](https://app.pipelex.com) in your browser, creates a k
 
     ```bash
     codex plugin marketplace add Pipelex/pipelex-plugins
-    codex plugin add pipelex@pipelex-plugins
+    codex plugin add pipelex-code@pipelex-plugins
     ```
 
     Then start Codex. Its first session with the plugin opens a **Hooks need review** screen, because Codex runs no hook until you trust it: choose **Review hooks** to read the Pipelex hook and trust it, or **Trust all and continue**. The Pipelex tools use the key the login saved. To have the hook validate your methods too, export a key in your shell profile, `export PIPELEX_API_KEY=plx_sk_...` (create one in your console at [app.pipelex.com](https://app.pipelex.com)): Codex hands it to the hook and to the Pipelex tools, in place of the login's key. Requires Codex 0.141 or later, on macOS or Linux. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
 
 === "Mistral Vibe"
 
-    If you set `PIPELEX_HOME`, add `--env PIPELEX_HOME=<folder>` to the `vibe mcp add` line before you run it: Vibe hands the Pipelex tools none of your shell's variables, and a second `vibe mcp add pipelex` is refused.
+    If you set `PIPELEX_HOME`, add `--env PIPELEX_HOME=<folder>` to the `vibe mcp add` line before you run it: Vibe hands the Pipelex tools none of your shell's variables, and a second `vibe mcp add pipelex-code` is refused.
 
     ```bash
     # Get the plugin and link it into Vibe's plugins folder
     git clone https://github.com/Pipelex/pipelex-plugins.git ~/.local/share/pipelex-plugins
     mkdir -p "${VIBE_HOME:-$HOME/.vibe}/plugins"
-    ln -s ~/.local/share/pipelex-plugins/pipelex-vibe "${VIBE_HOME:-$HOME/.vibe}/plugins/pipelex"
+    ln -s ~/.local/share/pipelex-plugins/pipelex-code-vibe "${VIBE_HOME:-$HOME/.vibe}/plugins/pipelex-code"
 
     # Add the Pipelex tools to Vibe
-    vibe mcp add pipelex --transport stdio --command npx --arg=-y --arg @pipelex/mcp@latest --startup-timeout-sec 60
+    vibe mcp add pipelex-code --transport stdio --command npx --arg=-y --arg @pipelex/code-mcp@latest --startup-timeout-sec 60
     ```
 
     Then start a new Vibe session, where `/plugins` lists the plugin. Vibe has no plugin marketplace, so it loads the plugin from your copy of its repository, and the Pipelex tools go in your Vibe configuration, which starts them in your project. The tools use the key the login saved; to have the hook validate your methods too, export the key in the shell you start Vibe from, `export PIPELEX_API_KEY=plx_sk_...` (create one in your console at [app.pipelex.com](https://app.pipelex.com)). Requires Mistral Vibe 3.0.4 or later, on macOS or Linux. The plugin's hook and the Pipelex tools run on Node.js, so you need Node.js 24.14.1 or later on your `PATH`.
@@ -1927,12 +1931,13 @@ Then ask your agent for the method you want, as in step 4 of the [Quick Start](.
 
 ## Skills
 
-Your agent picks the skill your request calls for, and you can also name one yourself. Mistral Vibe names the plugin's skills after it: `/pipelex:pipelex-design` and so on.
+Your agent picks the skill your request calls for, and you can also name one yourself. Mistral Vibe names the plugin's skills after it: `/pipelex-code:pipelex-design` and so on.
 
 | Skill | What it does |
 |-------|--------------|
 | `/pipelex-design` | Designs a method contract-first and writes it as `.mthds` files |
 | `/pipelex-edit` | Makes an edit that keeps a method's contract, and proves it with a validation before and after |
+| `/pipelex-meaning` | Writes a method's meaning once it validates, so its form and its results read well |
 | `/pipelex-organize` | Regroups a method's files into a layout you can browse, without changing what the method does |
 | `/pipelex-explain` | Explains a method in plain language — its contract, its flow and every pipe — and writes nothing |
 | `/pipelex-inputs` | Prepares a method's inputs from your files, from synthetic data or from a template |
@@ -8604,6 +8609,7 @@ Per-model support:
 | `nano-banana-pro` (Gemini 3 Pro Image) | `1k`, `2k`, `4k` | matching grid cells only |
 | `nano-banana-2` (Gemini 3.1 Flash Image) | `1k`, `2k`, `4k` (all ratios incl. banners) | matching grid cells only |
 | `nano-banana-2.1` (Gemini Nano Banana 2.1) | `1k`, `2k`, `4k` (all ratios incl. banners) | matching grid cells only |
+| `nano-banana-3` (Gemini Nano Banana 3) | `1k`, `2k`, `4k` (all ratios incl. banners) | matching grid cells only |
 | `nano-banana-2-lite` (Gemini 3.1 Flash Lite) | `1k` | matching grid cells only |
 | `gpt-image-2`, `gpt-image-2.5-sunburst` / `-flare`, `gpt-image-2.6-sunburst` / `-flare` | `1k`, `2k` | arbitrary within OpenAI's constraints (multiples of 16, ≤ 3:1 ratio, 0.65–8.29 MP) |
 | `gpt-image-1-mini` / `-1.5` (legacy, Azure OpenAI only) | `1k` | the fixed OpenAI sizes only |
@@ -11814,7 +11820,7 @@ pipelex login --label "my laptop"
 
 Without `--label`, each browser login adds a key, labelled `Pipelex CLI`, or `Pipelex CLI` followed by the date and time once you already hold a key of that name, so repeated logins pile up keys on the Developer page of the Studio. With `--label`, the login names its key: when you already hold a key of that label in your active organization, the Studio replaces it, the old key stopping working as the new one is created with the same label, and otherwise it creates a key of that label. Logging in again under the same label, on the same machine or for the same job, therefore keeps one key. Labels are shared with the keys you create on the Developer page, so a login can also replace one made there; it only ever replaces a key of your own, never another member's.
 
-A label is trimmed of leading and trailing spaces, then holds 1 to 64 characters, as on the Developer page. It holds no control character, such as a tab or a line break, since the platform stores some of them otherwise than the login names them and the terminal would print them, and it does not start with `plx_sk_`, since a key given as a label would travel in plain text in the printed link and in your browser's history. Any other label is refused before the browser opens, with the reason, and the command exits with code `1`; the workshop's `pipelex login` (`@pipelex/mcp`) holds a label to the same rule. When the login fails afterwards, the command it tells you to run again names the same label, quoted for your shell, since logging in again without it would add a key rather than replace the labelled one. On Windows, a label holding `"`, `%`, `$` or a backtick has no quoting both cmd.exe and PowerShell read as written, so the command names `<the same label>` instead.
+A label is trimmed of leading and trailing spaces, then holds 1 to 64 characters, as on the Developer page. It holds no control character, such as a tab or a line break, since the platform stores some of them otherwise than the login names them and the terminal would print them, and it does not start with `plx_sk_`, since a key given as a label would travel in plain text in the printed link and in your browser's history. Any other label is refused before the browser opens, with the reason, and the command exits with code `1`; the workshop's `pipelex login` (`@pipelex/code-mcp`) holds a label to the same rule. When the login fails afterwards, the command it tells you to run again names the same label, quoted for your shell, since logging in again without it would add a key rather than replace the labelled one. On Windows, a label holding `"`, `%`, `$` or a backtick has no quoting both cmd.exe and PowerShell read as written, so the command names `<the same label>` instead.
 
 `--label` applies to the key a browser login creates, so `--paste` takes none: a pasted key already exists, with the label it was created with, and the command refuses the two together, before it asks for anything, with exit code `1`.
 
@@ -11826,7 +11832,7 @@ A key belongs to one Pipelex deployment. When the key was checked against anothe
 PIPELEX_APP_URL=https://app-dev.pipelex.com PIPELEX_BASE_URL=https://api-dev.pipelex.com pipelex login
 ```
 
-A command started without that shell's variables, such as a new terminal or an application launched from the desktop, then sends the key to the API it belongs to, where it would have sent it to `https://api.pipelex.com` and been refused. The Pipelex workshop (`@pipelex/mcp`) reads and writes the same file under the same rule.
+A command started without that shell's variables, such as a new terminal or an application launched from the desktop, then sends the key to the API it belongs to, where it would have sent it to `https://api.pipelex.com` and been refused. The Pipelex workshop (`@pipelex/code-mcp`) reads and writes the same file under the same rule.
 
 Since `~/.pipelex/.env` wins over your shell, a `PIPELEX_BASE_URL` exported afterwards no longer changes where Pipelex commands send the saved key, and a later `pipelex login` checks its key against the file's API too. To use another API, change or remove the `PIPELEX_BASE_URL` line in that file first, then log in again. A `PIPELEX_BASE_URL` in the file that refers to another variable, such as `${DEV_API_URL}`, names an API only where that variable is set, so the login replaces it with the URL that checked the key. A base URL that holds whitespace, a quote, `#`, `$` or a backslash cannot be written to a `.env` file unquoted, so it is left out, with a warning.
 
@@ -14941,11 +14947,6 @@ content_max_length = 1000                            # Max length for captured c
 pipe_codes = true                                    # Include pipe codes in span names
 output_class_names = true                            # Include output class names in spans
 
-# Portkey SDK Configuration
-[custom_portkey]
-force_debug_enabled = false                          # Force-enable Portkey SDK debug mode
-force_tracing_enabled = false                        # Force-enable Portkey SDK tracing
-
 # Langfuse Integration (receives FULL span data, no redaction)
 [langfuse]
 enabled = true
@@ -15055,22 +15056,6 @@ A run may override `pipe_codes` and `output_class_names` together with its own `
     These capture settings only affect data sent to **your** PostHog. Langfuse and OTLP exporters always receive full span data without redaction.
 
 The capture settings never redact what a generation names about its model and its usage: the serving provider, the model id and handle, the tokens, the cost, the attempt count and the failure's category always reach your PostHog, since none of them is content. A generation's span name keeps its output type, `Text`, `Image`, `Pages`, `Audio`, `Document`, or a judgment's or a transcription's `Object`, when the pipe code is redacted; only a structured output's class name is redacted with `output_class_names`. [Telemetry Setup](../../setup/telemetry.md#what-an-inference-call-reports) lists every property a generation carries.
-
----
-
-## Portkey SDK Configuration
-
-The `[custom_portkey]` section configures the Portkey SDK behavior when using the Portkey backend.
-
-### `[custom_portkey]` Settings
-
-| Setting | Type | Default | Description |
-|---------|------|---------|-------------|
-| `force_debug_enabled` | boolean | `false` | Force-enable Portkey SDK debug mode regardless of backend setting |
-| `force_tracing_enabled` | boolean | `false` | Force-enable Portkey SDK tracing regardless of backend setting |
-
-!!! info "When to Use"
-    These settings are useful when you want to enable Portkey debugging or tracing globally without modifying individual backend configurations.
 
 ---
 
@@ -15347,7 +15332,7 @@ transport_max_retries = 2
 
 - `transport_max_retries` (int, `0`–`10`, default `2`): the number of retries attempted **on top of** the initial request when a transport-level failure occurs — a connection error, or an HTTP `408` / `409` / `429` / `5xx` response. A value of `2` therefore allows up to 3 attempts total. Retries honor a `Retry-After` response header when present.
 
-This is "Tier 1" of the retry model. It is wired uniformly into every inference SDK client factory — Anthropic, OpenAI / Azure OpenAI and the other backends reached through the OpenAI SDK, Portkey, Mistral, Google, and TypeSafe — as well as the raw-`httpx` Azure image-generation path, so the retry posture is a deliberate, uniform policy rather than a per-provider SDK default.
+This is "Tier 1" of the retry model. It is wired uniformly into every inference SDK client factory — Anthropic, OpenAI / Azure OpenAI and the other backends reached through the OpenAI SDK, Mistral, Google, and TypeSafe — as well as the raw-`httpx` Azure image-generation path, so the retry posture is a deliberate, uniform policy rather than a per-provider SDK default.
 
 It is distinct from `inference.llm.schema_reask_max_attempts`, which is `instructor`'s schema re-ask count for structured-output validation failures — a different concern.
 
@@ -15890,24 +15875,24 @@ The words are the levels sent to the provider: Gemini's thinking levels on the `
 
 #### Sending extra request headers per model
 
-A model table may carry keys beyond the model-spec fields. A key shaped like a request header — it contains a hyphen and its value is a string — is sent to the provider **as an HTTP request header** on each call to that model; this is how, for example, the Portkey backend routes each model to its upstream provider:
+A model table may carry keys beyond the model-spec fields. A key shaped like a request header — it contains a hyphen and its value is a string — is sent to the provider **as an HTTP request header** on each call to that model; this is how, for example, a backend file of your own for a gateway can tell the gateway which upstream provider serves each model:
 
 ```toml
-# portkey.toml
+# my_gateway.toml
 [gpt-4o-mini]
 model_id = "gpt-4o-mini"
-x-portkey-provider = "@openai"   # forwarded as the `x-portkey-provider` request header
+x-gateway-provider = "openai"   # forwarded as the `x-gateway-provider` request header
 ```
 
 **A header belongs on a model table and cannot go in `[defaults]`.** The two tables are read differently and it matters here: a model table has its header-shaped keys split off before validation, while `[defaults]` is copied into every model of the file as-is — so a header put there is not a shared header, it is an unknown model-spec field on every model at once, and the backend fails to load naming a model that never mentioned it. To apply the same header to several models, repeat it on each.
 
-Because these strings go out over the network, an extra key is accepted as a header **only if it is shaped like one — it must contain a hyphen** (`x-portkey-provider`, `anthropic-beta`, `api-version`) **and its value must be a string** (quote it in TOML). Model-spec field names never contain a hyphen, so an unknown key without one is a misspelled setting or a field that no longer exists, and it is a configuration error rather than a header: the backend fails to load and the error names the key, the model and the file. A hyphenated spelling of a real field (`max-tokens` for `max_tokens`) is rejected the same way, with the field it resembles, and so is a header-shaped key whose value is not a string (`x-foo = 3`) — it is never stringified onto the wire. This holds in every boot mode, including the credential-free one used by `pipelex validate` and dry runs — a typo must never silently drop a backend and surface later as "model not found".
+Because these strings go out over the network, an extra key is accepted as a header **only if it is shaped like one — it must contain a hyphen** (`x-gateway-provider`, `anthropic-beta`, `api-version`) **and its value must be a string** (quote it in TOML). Model-spec field names never contain a hyphen, so an unknown key without one is a misspelled setting or a field that no longer exists, and it is a configuration error rather than a header: the backend fails to load and the error names the key, the model and the file. A hyphenated spelling of a real field (`max-tokens` for `max_tokens`) is rejected the same way, with the field it resembles, and so is a header-shaped key whose value is not a string (`x-foo = 3`) — it is never stringified onto the wire. This holds in every boot mode, including the credential-free one used by `pipelex validate` and dry runs — a typo must never silently drop a backend and surface later as "model not found".
 
 ```text
 Unknown key on model 'gpt-6-luna' for backend 'openai' from file '.pipelex/inference/backends/openai.toml':
 'max_tokns' is not a known model-spec field, and not header-shaped. A per-model key that is not a
 model-spec field is sent to the provider as a request header and must contain a hyphen
-(e.g. 'x-portkey-provider'): fix the typo, or name the key like a header if that is what it is meant to be.
+(e.g. 'x-gateway-provider'): fix the typo, or name the key like a header if that is what it is meant to be.
 ```
 
 A key that clears that gate must also be *usable* as a header, so the name and the value are checked against what HTTP itself allows. A header name may contain only letters, digits and the characters ``!#$%&'*+-.^_`|~`` — so a quoted key like `"x-foo bar"` is rejected — and a header value must be printable ASCII on a single line with no leading or trailing whitespace, which rules out a line break, a control character, an accented letter, and the invisible trailing space in `x-foo = "value "`. Without this check the backend loaded happily and the HTTP client refused the request on the first call to that model, far from the file that caused it.
@@ -18173,7 +18158,7 @@ The `DO_NOT_TRACK` environment variable provides a universal way to disable **al
 export DO_NOT_TRACK=1
 ```
 
-When set, it disables every telemetry destination, whatever `telemetry.toml` says, and the request logging and tracing of your own Portkey backend too, `[custom_portkey]`'s force flags included.
+When set, it disables every telemetry destination, whatever `telemetry.toml` says.
 
 ## Attaching your own labels to a run
 
@@ -18244,7 +18229,7 @@ A host that stores methods can name the stored method a run belongs to by passin
 
 The `[custom_posthog.tracing.capture]` settings `pipe_codes` and `output_class_names` hold for the whole deployment. A host serving several customers may need to decide per run instead, for instance per organization. A run may carry its own `capture_pipe_codes`, passed to `PipelexMTHDSProtocol(capture_pipe_codes=...)` or as the `capture_pipe_codes` field of a run request to the API server:
 
-- **`true`** sends the real pipe codes and output class names for this run, in span and trace names, the `pipe_code` property and Portkey's span names.
+- **`true`** sends the real pipe codes and output class names for this run, in span and trace names and the `pipe_code` property.
 - **`false`** sends the redaction marker for this run, whatever the deployment says.
 - **Absent** keeps the deployment's settings.
 
@@ -21944,10 +21929,9 @@ Bedrock native models using the `bedrock_aioboto` SDK do not support reasoning p
 
 ### Gateway and Proxy Backends
 
-Gateway and proxy backends (Azure OpenAI, Portkey, BlackBoxAI, OpenRouter) route API calls through an intermediary but use the same provider worker classes as direct backends. Their reasoning capabilities depend on the `sdk` field in each model's backend TOML, which determines which worker handles the request.
+Gateway and proxy backends (Azure OpenAI, BlackBoxAI, OpenRouter) route API calls through an intermediary but use the same provider worker classes as direct backends. Their reasoning capabilities depend on the `sdk` field in each model's backend TOML, which determines which worker handles the request.
 
 - **Azure OpenAI** uses `sdk = "azure_openai_responses"`, routing through the OpenAI Responses worker. Reasoning models declare `thinking_mode = "manual"` and use OpenAI-style `reasoning_effort`.
-- **Portkey** uses `portkey_completions` or `portkey_responses` SDKs, both routing through OpenAI workers. All models — including Anthropic and Google models proxied via Portkey — follow OpenAI reasoning semantics.
 - **BlackBoxAI** uses `sdk = "openai"` or `"openai_responses"`. Proxied models follow OpenAI reasoning semantics.
 - **OpenRouter** uses `sdk = "openai"` for its language models, which declare `thinking_mode = "none"`, so the kit's OpenRouter models take no reasoning controls.
 
@@ -21986,7 +21970,7 @@ default_reasoning_levels = ["none", "low", "medium", "high", "xhigh"]
 default_reasoning_levels = ["minimal", "low", "medium", "high"]
 ```
 
-The clamping applies where a level is sent: the OpenAI Responses and Chat Completions workers, which also serve Azure OpenAI, Portkey and the other OpenAI-compatible backends, and the Google worker in adaptive mode. A Gemini model in manual mode thinks on a budget, which its `min_thinking_budget` and `max_thinking_budget` bound instead. On the `google` SDK, effort `none` is never a level: it turns thinking off, and a model listing `thinking_cannot_be_disabled` still refuses it. The Anthropic and Mistral workers do not read `reasoning_levels`. Each worker that does registers the levels it sends and the thinking mode it sends them in, and the boot refuses a model whose declaration would be ignored or could not be sent: one whose SDK's worker does not read the levels, one in another thinking mode, such as a manual Gemini model, and one naming a level its provider has no word for.
+The clamping applies where a level is sent: the OpenAI Responses and Chat Completions workers, which also serve Azure OpenAI and the other OpenAI-compatible backends, and the Google worker in adaptive mode. A Gemini model in manual mode thinks on a budget, which its `min_thinking_budget` and `max_thinking_budget` bound instead. On the `google` SDK, effort `none` is never a level: it turns thinking off, and a model listing `thinking_cannot_be_disabled` still refuses it. The Anthropic and Mistral workers do not read `reasoning_levels`. Each worker that does registers the levels it sends and the thinking mode it sends them in, and the boot refuses a model whose declaration would be ignored or could not be sent: one whose SDK's worker does not read the levels, one in another thinking mode, such as a manual Gemini model, and one naming a level its provider has no word for.
 
 ---
 
@@ -22075,7 +22059,7 @@ Reasoning parameters apply to structured generation (`_gen_object`) exactly as t
 
 How each provider carries the setting beside its structuring path:
 
-- **OpenAI Responses** (`openai_responses`, `azure_openai_responses`, `portkey_responses` and the hosted gateway) sends `reasoning={"effort": …}` beside the function tool and drops `temperature`, as on text.
+- **OpenAI Responses** (`openai_responses`, `azure_openai_responses` and the hosted gateway) sends `reasoning={"effort": …}` beside the function tool and drops `temperature`, as on text.
 - **OpenAI chat completions** sends `reasoning_effort` beside the tool or JSON schema and drops `temperature`. Whether the server accepts a reasoning effort beside a function tool is its own decision: OpenAI's own chat-completions endpoint refuses it on GPT-5 models ("Function tools with reasoning_effort are not supported"), and accepts it with the `instructor/json_schema` structure method or on the Responses SDK, which every OpenAI model in the kit uses. Gemini's OpenAI-compatible endpoint accepts it beside a function tool.
 - **Anthropic** sends `thinking` (and `output_config` for adaptive models). On the tool structure methods it leaves the tool choice to the model whenever thinking is on, with parallel tool use disabled and a system line steering it to the tool call. A forced tool choice cannot carry thinking: Anthropic refuses it beside manual thinking, and under adaptive thinking it accepts it and the model silently does not think. The same request is what `instructor/anthropic_reasoning_tools` sends without thinking, for a model that refuses a forced choice outright. `instructor/anthropic_json` defines no tool, so its request carries thinking and nothing about a tool choice.
 - **Google** passes the same `ThinkingConfig` as on text, under both `instructor/genai_structured_outputs` and `instructor/genai_tools`.
@@ -23964,7 +23948,7 @@ The first two are `LibraryLoadingError`s carrying one blueprint validation item 
 
 Every model call in Pipelex — an LLM completion, an image generation, a document extraction, a web search, a judgment, a transcription, a speech generation — is served by an **inference worker**. Which worker handles a given model is decided entirely by data: a model's `sdk` field selects a backend, and a **backend plugin** is what teaches Pipelex how to build the worker for that `sdk`.
 
-Core names no backend by import or by string. The built-in drivers (OpenAI, Anthropic, Mistral, Bedrock, Google, FAL, HuggingFace, OpenRouter, Portkey, Docling, …) are plugins too — they ride the exact same seam an out-of-tree plugin would. This page documents that seam, the **Inference SPI** a plugin compiles against, and how to write one.
+Core names no backend by import or by string. The built-in drivers (OpenAI, Anthropic, Mistral, Bedrock, Google, FAL, HuggingFace, OpenRouter, Docling, …) are plugins too — they ride the exact same seam an out-of-tree plugin would. This page documents that seam, the **Inference SPI** a plugin compiles against, and how to write one.
 
 ---
 
@@ -23982,11 +23966,11 @@ boot (Pipelex.setup)
 
 run time (e.g. LLMWorkerFactory.make_llm_worker)
   └─ model_handle = ModelHandle.make_for_inference_model(...)
-  └─ make_worker = get_inference_backend_registry().lookup(family=LLM, sdk=model_handle.sdk)
+  └─ make_worker = get_inference_backend_registry().lookup(family=LLM, sdk=model_handle.sdk, model=inference_model.name)
   └─ worker = make_worker(inference_model=…, backend=…, sdk_clients=…, reporting_delegate=…)
 ```
 
-The worker factories (`LLMWorkerFactory`, `ImgGenWorkerFactory`, `ExtractWorkerFactory`, `SearchWorkerFactory`, `DocGenWorkerFactory`, `JudgmentWorkerFactory`) hold **no** `match` over SDK strings. They build a `ModelHandle`, resolve the `InferenceBackend` config, look up the backend's `make_worker` by `(family, sdk)`, and call it. A lookup miss raises a friendly `InferenceBackendNotFoundError` ("… Is its plugin installed and enabled?").
+The worker factories (`LLMWorkerFactory`, `ImgGenWorkerFactory`, `ExtractWorkerFactory`, `SearchWorkerFactory`, `DocGenWorkerFactory`, `JudgmentWorkerFactory`) hold **no** `match` over SDK strings. They build a `ModelHandle`, resolve the `InferenceBackend` config, look up the backend's `make_worker` by `(family, sdk)`, and call it. A lookup miss raises a friendly `InferenceBackendNotFoundError` ("… Is its plugin installed and enabled?"), which reports `model.unavailable` with the model's handle, the family's model type (`InferenceFamily.model_type`, `text_extractor` for the extract family) and the reason `not_served`, since no backend serves the model.
 
 ---
 
@@ -24315,7 +24299,6 @@ A worker implements the provider half of a call, `_gen_text` or `_extract_pages`
 |--------|--------|------|
 | `ProviderErrorMetadata`, `UserAction`, `UserActionKind` | `pipelex.cogt.inference.error_classification` | the structured failure a worker distils, and the advice it carries |
 | `retry_after_seconds_from_headers`, `parse_retry_after_seconds`, `error_code_from_body_code_first` | `pipelex.cogt.inference.error_classification` | the parsers a distiller of a plain-HTTP failure shares: the delay from a response's headers (`retry-after-ms` first when it is above zero, then `Retry-After`), the delay from a lone `Retry-After` value, and the error code of an OpenAI-shaped body, read `code` first |
-| `extract_gateway_metadata` | `pipelex.cogt.inference.error_classification` | the distiller of a Portkey-substrate failure |
 | `ProviderName` | `pipelex.cogt.inference.provider_name` | which provider a distilled failure reports |
 | `classify_inference_error`, `InferenceErrorFamily`, `ClassificationResult` | `pipelex.cogt.inference.error_classify` | the shared Classify step, called with the family of the failed call (`classify_inference_error(metadata, family=InferenceErrorFamily.LLM)`), which picks the category and the registry code together |
 | `render_inference_error` | `pipelex.cogt.inference.error_render` | the shared Render step, which constructs the family's error with the code the Classify step picked |
@@ -24477,7 +24460,7 @@ class HelloInferencePlugin:
     name = "hello_inference"
     # The plugin API version this plugin was written against, as a literal: never import the
     # runtime's PLUGIN_API_VERSION here, or the check that catches a breaking runtime upgrade always passes.
-    targets_api = 17
+    targets_api = 18
 
     def register(self, registrar: PluginRegistrar) -> None:
         registrar.add_inference_backend(family=InferenceFamily.LLM, sdk="hello", make_worker=_make_hello_llm_worker)
@@ -24791,7 +24774,7 @@ ServiceErrorCode(
 
 A parameter that is the same on every occurrence of the code, and that the body therefore never states, the entry gives itself in `stated_params`, by its registry name: here the `unit` of `input.too_large`, since this service counts every size in bytes. The rendered error is given the stated parameters on every occurrence, beside whatever the body holds.
 
-When a refusal matches the entry, `render_inference_error` reads each field from the body the worker's Extract step kept (`ProviderErrorMetadata.body`), in its `error` section first and then at its top level, where the OpenAI client leaves the section's fields (`error_body_sections` in `pipelex.cogt.inference.error_classification`), and gives the values it finds to the error with `with_params`. A field the body does not hold, or holds as `null` or an empty string, is left out, and the problem renders the sentences its code has for the parameters it was given; a value of the wrong type is dropped and logged by the problem builder, as for any raise site. An entry naming a parameter its `error_code` does not declare is refused when it is built. So is an entry that reads a parameter the runtime states itself: `model`, `model_type`, `reason`, `provider` and `pipe` everywhere, since the caller knows a model by the handle the method named rather than by a service's own id for it, `limit` on `model.context_exceeded`, whose bound the renderer names, and any parameter at all on an entry that means the model is not found. A service rarely knows which method input a file came from, so its `input` is whatever names the file to the caller, such as the reference the method's input held.
+When a refusal matches the entry, `render_inference_error` reads each field from the body the worker's Extract step kept (`ProviderErrorMetadata.body`), in its `error` section first and then at its top level, where the OpenAI client leaves the section's fields (`error_body_sections` in `pipelex.cogt.inference.error_classification`), and gives the values it finds to the error with `with_params`. A field the body does not hold, or holds as `null` or an empty string, is left out, and the problem renders the sentences its code has for the parameters it was given; a value of the wrong type is dropped and logged by the problem builder, as for any raise site. An entry naming a parameter its `error_code` does not declare is refused when it is built. So is an entry that reads a parameter the runtime states itself: `model`, `model_type`, `reason`, `provider` and `pipe` everywhere, since the caller knows a model by the handle the method named rather than by a service's own id for it, `limit` on `model.context_exceeded`, whose bound the renderer names, and any parameter at all on an entry that means the model is not found. The runtime states `model`, `model_type` and `reason` on every refusal rendered as `model.unavailable`, whatever entry reports it: the model is named by the handle the deck resolved, the type is the one the family's worker calls, and the reason is `unknown_at_provider` for an entry that means the model is not found and `not_served` for any other, such as a gateway whose integration for the model is disabled. A service rarely knows which method input a file came from, so its `input` is whatever names the file to the caller, such as the reference the method's input held.
 
 ## How the runtime reads them
 
@@ -26550,7 +26533,7 @@ The three steps live in three modules. Only the per-provider Extract functions s
 |--------|------|--------------|
 | `pipelex/cogt/inference/error_classification.py` | Extract | `ProviderErrorMetadata`, `SDKErrorEnvelope`, `UserAction`, `UserActionKind`, the `extract_*_metadata` functions and the parsers they share (`parse_retry_after_seconds`, `retry_after_seconds_from_headers`, `error_code_from_body_code_first`), plus pure discriminators (`limit_verdict`, a `ProviderLimitVerdict` and the one entry point to the spent-quota and rate-limit verdicts, `is_throttle_on_another_status`, `is_content_policy_violation`, `is_context_window_exceeded`, `is_network_error`, `is_model_not_allowed`) exposed as `@property` on the metadata |
 | `pipelex/cogt/inference/error_classify.py` | Classify | `classify_inference_error()` — provider-blind mapping from `ProviderErrorMetadata` → `ClassificationResult(category, user_action_kind, is_model_not_found, service_error_code, is_model_not_allowed)`, consulting the booted plugins' service error vocabulary ahead of the status ladder |
-| `pipelex/cogt/inference/error_render.py` | Render | `render_inference_error()` — picks the `CogtError` subclass from `InferenceErrorFamily` plus `is_model_not_found` (e.g. `LLMModelNotFoundError` vs `LLMCompletionError`) |
+| `pipelex/cogt/inference/error_render.py` | Render | `render_inference_error()` — picks the `CogtError` subclass from `InferenceErrorFamily` plus `is_model_not_found` (e.g. `LLMModelNotFoundError` vs `LLMCompletionError`), and states the parameters the runtime reserves: every `model.unavailable`, whichever path chose it, carries `model` (the deck's handle), `model_type` and the `reason` its classification implies (`unknown_at_provider`, `not_allowed` or `not_served`) |
 
 Provider-specific nuance is normalized away in Extract (e.g. Google's `code` becomes `status_code`; AWS Bedrock error codes are mapped to HTTP statuses), so Classify has no provider branching. HTTP status drives classification; status-less errors dispatch on the SDK exception type name. The `tests/unit/pipelex/cogt/inference/test_provider_classification_parity.py` meta-test walks every `ProviderName` against the extract-fn registry so adding a new provider without wiring it fails fast.
 
@@ -26583,14 +26566,14 @@ Not every failure on an inference call comes from a provider. A gateway or a hos
 
 ### A Model the Integration Does Not Allow
 
-One refusal outside any service's own namespace is classified by the runtime itself: `model_not_allowed_error`, Portkey's answer, at 412, when an integration serves the model but does not allow it for this caller, because the model is off the integration's allow-list or archived. Portkey's cloud emits it for a user's own workspace behind the `portkey` backend, and so does any gateway built on Portkey's middleware; the refusal means the same thing and calls for the same move from any of them, so it is matched on the code alone (`MODEL_NOT_ALLOWED_ERROR_CODE`). It carries its code in `error.type` with `error.code` null, and every Extract hop recovers it from there.
+One refusal outside any service's own namespace is classified by the runtime itself: `model_not_allowed_error`, at 412, when an integration serves the model but does not allow it for this caller, because the model is off the integration's allow-list or archived. It comes from the open-source Portkey AI Gateway's middleware, so every gateway built on it emits it, a hosted one and one a user runs themselves alike; the refusal means the same thing and calls for the same move from any of them, so it is matched on the code alone (`MODEL_NOT_ALLOWED_ERROR_CODE`). It carries its code in `error.type` with `error.code` null, and every Extract hop recovers it from there.
 
 | Code | HTTP | Category / action | What the caller is told |
 |------|------|-------------------|-------------------------|
 | `model_not_allowed_error` | 412 | `CONFIGURATION` / `CHANGE_MODEL` | the gateway does not allow the model, named by its handle, for this account — pick another; if the pipe named it, leaving the pipe's model unset uses the default |
 
 - **It is not a model-not-found.** The model exists and an integration serves it, only not for this caller, so `ClassificationResult.is_model_not_allowed` is set and `is_model_not_found` is not: the error stays on the family's generic failure class and carries the distinction in its advice. The ladder's generic 4xx arm would have given it the right category and advice sending the caller to edit their inputs.
-- **Its advice names the model.** The refusal's message names only the backend's wire id (`us.anthropic.claude-sonnet-4-5-20250929-v1:0`), which the method's author never wrote, so the advice names the model handle the deck resolved the pipe's model to. Both of its hints are conditional, because the Render step cannot tell the cases apart: leaving the pipe's model unset helps only when the pipe named the refused model rather than falling back to it as the default, and a model deck that lists a model the allow-list refuses is the operator's to settle on a hosted gateway and the user's own on a Portkey workspace of theirs.
+- **Its advice names the model.** The refusal's message names only the backend's wire id (`us.anthropic.claude-sonnet-4-5-20250929-v1:0`), which the method's author never wrote, so the advice names the model handle the deck resolved the pipe's model to. Both of its hints are conditional, because the Render step cannot tell the cases apart: leaving the pipe's model unset helps only when the pipe named the refused model rather than falling back to it as the default, and a model deck that lists a model the allow-list refuses is the operator's to settle on a hosted gateway and the user's own on a gateway they run themselves.
 - **It answers 501 on an HTTP surface.** It carries `model.unavailable`, a code in the operator's domain whose registry status is 501: it lands in server-error alerting, its verdict tells a client not to retry, since an outer retry earns an identical refusal, and its caller view's step tells the caller to choose another model while the operator's tells the operator to fix the configuration.
 
 ### The `instructor` Unwrap
@@ -26954,7 +26937,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.135.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.136.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -29531,7 +29514,7 @@ A **surface** is one artifact family with one schema version and one ledger. The
 |---|---|---|---|---|---|
 | `pipelex-config` | — | `pipelex.toml` | `pipelex_*.toml` | `PipelexConfig` | Packaged document (`pipelex/pipelex.toml`) |
 | `telemetry-config` | — | `telemetry.toml` | `telemetry_*.toml` | `TelemetryConfig` | Model defaults |
-| `inference-backend` | `inference/backends/` | — | `*.toml` | `InferenceModelSpecFileNode`, one root table at a time | Copied document (the kit's `inference/backends/portkey.toml`) |
+| `inference-backend` | `inference/backends/` | — | `*.toml` | `InferenceModelSpecFileNode`, one root table at a time | Copied document (`pipelex/migration/reference_documents/inference-backend.toml`) |
 
 Paths are relative to a configuration directory, and every surface spans exactly two of them: the global `~/.pipelex/` and the project's `.pipelex/`. `pipelex migrate` walks both, and only those. Two paths that look like configuration are outside the walk by design: the unit-testing tier `./tests/pipelex_unit_test.toml`, and a directory an embedder hands `Pipelex.make(config_dir=…)` that is neither of the two. Boot tolerance and the error-path diagnosis still read such a directory (see [Boot tolerance](#boot-tolerance)), but its files are the embedder's to bring up to date: `pipelex migrate` has no way to be pointed at them, and does not pretend otherwise.
 
@@ -29563,7 +29546,7 @@ The inverse is worth stating with equal force, because it is the tempting mistak
 
 **If a surface ever appears to need an additive migration, the defect is a missing defaults layer on that surface, and the fix is to give it one.** The rule is enforced rather than trusted: the coverage check refuses an added path that has no value in its surface's defaults layer, and names the only remedy the vocabulary allows.
 
-**One surface's files are copied rather than layered, and it keeps the rule for a different reason.** `pipelex init` copies the kit's backend definitions into a configuration directory, and nothing merges beneath them afterwards: what a backend file does not say, no packaged document supplies. That surface therefore has no defaults layer under the user's file, and none is synthesized — a document nothing reads would be a fiction the gates then went on to depend on. What absorbs an additive change there is the shape of the file. A backend file is `[defaults]` plus one root table per model, and no single root table has to carry anything, because only the *merge* of `[defaults]` with a model's own table is a complete model specification. A key we add is therefore a key every existing file was already free to omit, and the required-path rule is satisfied by a surface that has no required path rather than by a value sitting beneath one — which is the same fact that makes [the fingerprint's document root an open node](#the-fingerprint). The kit document such a surface names is still read, for two purposes that are not this one: it is the starting document a transform golden replays an entry over, and it and its neighbours in that directory are [convergence witnesses](#convergence-replay-is-neutral-on-the-witnesses).
+**One surface's files are copied rather than layered, and it keeps the rule for a different reason.** `pipelex init` copies the kit's backend definitions into a configuration directory, and nothing merges beneath them afterwards: what a backend file does not say, no packaged document supplies. That surface therefore has no defaults layer under the user's file, and none is synthesized — a document nothing reads would be a fiction the gates then went on to depend on. What absorbs an additive change there is the shape of the file. A backend file is `[defaults]` plus one root table per model, and no single root table has to carry anything, because only the *merge* of `[defaults]` with a model's own table is a complete model specification. A key we add is therefore a key every existing file was already free to omit, and the required-path rule is satisfied by a surface that has no required path rather than by a value sitting beneath one — which is the same fact that makes [the fingerprint's document root an open node](#the-fingerprint). The reference document such a surface names, kept with the migration ledgers rather than in the kit, is still read, for two purposes that are not this one: it is the starting document a transform golden replays an entry over, and it is a [convergence witness](#convergence-replay-is-neutral-on-the-witnesses), beside every backend file the kit ships.
 
 ## Schema versions, and why every run replays everything
 
@@ -30070,7 +30053,7 @@ The rules this encodes:
 
 **The helper owns the failure path, not the load.** The loaders do different things between their merge and their validate — the main configuration deep-merges programmatic overrides, telemetry substitutes `${VAR}` placeholders, the service configuration does nothing, and the inference backend loader does the most of any of them: it pops `[defaults]` out of the document, splits the header-shaped keys off each remaining root table, and validates the *merge* of the two rather than the document. A helper that owned the whole load would have to be told about every one of them. It is given the surface id and the same ordered path list the loader merged, and it hands back the migrated merge plus a `MigrationPlan` per file; each loader re-runs its own step over that and re-validates. The overrides in particular have to be re-applied by the caller: they are a layer of the *load*, and the replay only ever sees the *files*.
 
-> **A surface whose files are independent documents calls the helper once per file.** The helper deep-merges the paths it is given, which is exactly right for a tier stack: `pipelex.toml` beneath `pipelex_local.toml` beneath `pipelex_override.toml` are layers of one configuration, and the thing that has to validate is their merge. Backend definitions are not layers of anything — `openai.toml` and `portkey.toml` are separate documents that happen to share a directory, and merging them would produce a backend nobody has. So that loader passes one path per call and keeps the results apart, and parks one warning covering every file the round recovered.
+> **A surface whose files are independent documents calls the helper once per file.** The helper deep-merges the paths it is given, which is exactly right for a tier stack: `pipelex.toml` beneath `pipelex_local.toml` beneath `pipelex_override.toml` are layers of one configuration, and the thing that has to validate is their merge. Backend definitions are not layers of anything — `openai.toml` and `anthropic.toml` are separate documents that happen to share a directory, and merging them would produce a backend nobody has. So that loader passes one path per call and keeps the results apart, and parks one warning covering every file the round recovered.
 
 > **The migration engine is imported inside the retry, not at the top of the module, and that is what makes "the healthy path is untouched" literal rather than approximate.** It is not what keeps the boot inside the kernel layer: the engine and the applier it uses (`pipelex.fix_ops`) are both kernel-layer, because the retry runs inside every kernel-layer boot that meets a stale file, so the replay path must load zero interpreter modules just as the healthy one does (see [`hub-layering.md`](contribute/hub-layering.md)). `tests/unit/pipelex/test_runtime_boot_closure.py` boots over a stale file to hold it to that.
 
