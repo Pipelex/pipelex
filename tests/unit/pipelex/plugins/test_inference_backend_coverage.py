@@ -69,7 +69,7 @@ class TestInferenceBackendCoverage:
         """Each migrated (family, sdk) resolves to a make_worker via the built-in registry."""
         registry = _build_registry()
         assert registry.has(family=family, sdk=sdk), f"missing backend {family}:{sdk}"
-        assert registry.lookup(family=family, sdk=sdk) is not None
+        assert registry.lookup(family=family, sdk=sdk, model=f"some-{sdk}-model") is not None
 
     @pytest.mark.parametrize(
         ("vendor_families", "vendor"),

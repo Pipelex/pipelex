@@ -28,7 +28,11 @@ class TranscriptionWorkerFactory:
         """
         model_handle = ModelHandle.make_for_inference_model(inference_model=inference_model)
         backend = get_models_manager().get_required_inference_backend(inference_model.backend_name)
-        make_worker = get_inference_backend_registry().lookup(family=InferenceFamily.TRANSCRIPTION, sdk=model_handle.sdk)
+        make_worker = get_inference_backend_registry().lookup(
+            family=InferenceFamily.TRANSCRIPTION,
+            sdk=model_handle.sdk,
+            model=inference_model.name,
+        )
         worker = make_worker(
             inference_model=inference_model,
             backend=backend,

@@ -1,8 +1,10 @@
-from typing import ClassVar
+from typing import Any, ClassVar
 
-from mthds.protocol.problem.registry import CoreCode
+from mthds.protocol.problem.registry import CoreCode, ModelUnavailableReason
+from typing_extensions import override
 
 from pipelex.base_exceptions import PipelexError
+from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.errors.error_code_declaration import ABSTRACT_ERROR, ErrorCodeDeclaration
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 
@@ -41,15 +43,27 @@ class InferenceBackendNotFoundError(PluginError):
 
     error_code = CoreCode.MODEL_UNAVAILABLE
 
-    def __init__(self, *, family: str, sdk: str):
+    def __init__(self, *, family: str, sdk: str, model: str, model_type: ModelType):
         self.family = family
         self.sdk = sdk
+        self.model = model
+        self.model_type = model_type
         message = (
             f"No inference backend registered for sdk '{sdk}' in the {family} family. Is its plugin installed and enabled? "
             f"If it is, '{sdk}' may be a handle a release renamed: `pipelex migrate` reports each backend file "
             "that still sets a retired handle."
         )
         super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        # No backend is registered for the sdk the deck names for the model, so no backend serves it.
+        return {
+            **super().problem_params(),
+            "model": self.model,
+            "model_type": self.model_type,
+            "reason": ModelUnavailableReason.NOT_SERVED,
+        }
 
 
 class DuplicateInferenceBackendError(PluginError):

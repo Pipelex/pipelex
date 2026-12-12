@@ -25,11 +25,11 @@ boot (Pipelex.setup)
 
 run time (e.g. LLMWorkerFactory.make_llm_worker)
   └─ model_handle = ModelHandle.make_for_inference_model(...)
-  └─ make_worker = get_inference_backend_registry().lookup(family=LLM, sdk=model_handle.sdk)
+  └─ make_worker = get_inference_backend_registry().lookup(family=LLM, sdk=model_handle.sdk, model=inference_model.name)
   └─ worker = make_worker(inference_model=…, backend=…, sdk_clients=…, reporting_delegate=…)
 ```
 
-The worker factories (`LLMWorkerFactory`, `ImgGenWorkerFactory`, `ExtractWorkerFactory`, `SearchWorkerFactory`, `DocGenWorkerFactory`, `JudgmentWorkerFactory`) hold **no** `match` over SDK strings. They build a `ModelHandle`, resolve the `InferenceBackend` config, look up the backend's `make_worker` by `(family, sdk)`, and call it. A lookup miss raises a friendly `InferenceBackendNotFoundError` ("… Is its plugin installed and enabled?").
+The worker factories (`LLMWorkerFactory`, `ImgGenWorkerFactory`, `ExtractWorkerFactory`, `SearchWorkerFactory`, `DocGenWorkerFactory`, `JudgmentWorkerFactory`) hold **no** `match` over SDK strings. They build a `ModelHandle`, resolve the `InferenceBackend` config, look up the backend's `make_worker` by `(family, sdk)`, and call it. A lookup miss raises a friendly `InferenceBackendNotFoundError` ("… Is its plugin installed and enabled?"), which reports `model.unavailable` with the model's handle, the family's model type (`InferenceFamily.model_type`, `text_extractor` for the extract family) and the reason `not_served`, since no backend serves the model.
 
 ---
 

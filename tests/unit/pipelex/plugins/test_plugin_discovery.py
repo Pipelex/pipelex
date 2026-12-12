@@ -157,7 +157,7 @@ class TestPluginDiscovery:
         from pipelex.plugins.inference_backend_registry import InferenceBackendRegistry  # ruff: ignore[import-outside-top-level]
 
         registry = InferenceBackendRegistry(registrar.inference_backends)
-        assert registry.lookup(family=InferenceFamily.LLM, sdk="synthetic_sdk") is _noop_make_worker
+        assert registry.lookup(family=InferenceFamily.LLM, sdk="synthetic_sdk", model="synthetic-model") is _noop_make_worker
 
     def test_version_mismatch_fails_loud(self, mocker: MockerFixture) -> None:
         future_plugin = _InferencePlugin(name="from_the_future", sdk="future_sdk", targets_api=PLUGIN_API_VERSION + 1)
