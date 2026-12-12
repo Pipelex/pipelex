@@ -2,6 +2,7 @@ from typing import cast
 
 from pipelex.cogt.img_gen.img_gen_worker_abstract import ImgGenWorkerAbstract
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
+from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.plugins.inference_backend_registry import InferenceFamily
 from pipelex.plugins.model_handle import ModelHandle
 from pipelex.reporting.reporting_protocol import ReportingProtocol
@@ -18,7 +19,12 @@ class ImgGenWorkerFactory:
     ) -> ImgGenWorkerAbstract:
         model_handle = ModelHandle.make_for_inference_model(inference_model=inference_model)
         backend = get_models_manager().get_required_inference_backend(inference_model.backend_name)
-        make_worker = get_inference_backend_registry().lookup(family=InferenceFamily.IMG_GEN, sdk=model_handle.sdk)
+        make_worker = get_inference_backend_registry().lookup(
+            family=InferenceFamily.IMG_GEN,
+            sdk=model_handle.sdk,
+            model=inference_model.name,
+            model_type=ModelType.IMG_GEN,
+        )
         worker = make_worker(
             inference_model=inference_model,
             backend=backend,

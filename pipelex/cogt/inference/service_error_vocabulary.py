@@ -37,7 +37,8 @@ from pipelex.errors.error_codes import ErrorCode, error_code_spec
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 
 # The parameters the runtime states from what it knows rather than from a service's body: the model handle the
-# method named, never a service's own id for it, and the bound the renderer names for a context overflow.
+# method named, never a service's own id for it, and the bound the renderer names for a context overflow. The Render
+# step states `model`, `model_type` and `reason` for every `model.unavailable`, whichever entry or path reports it.
 _PARAMS_THE_RUNTIME_STATES = frozenset({"model", "model_type", "reason", "provider", "pipe"})
 
 

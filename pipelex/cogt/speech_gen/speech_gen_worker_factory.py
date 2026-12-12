@@ -1,6 +1,7 @@
 from typing import cast
 
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
+from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.speech_gen.speech_gen_worker_abstract import SpeechGenWorkerAbstract
 from pipelex.plugins.inference_backend_registry import InferenceFamily
 from pipelex.plugins.model_handle import ModelHandle
@@ -28,7 +29,12 @@ class SpeechGenWorkerFactory:
         """
         model_handle = ModelHandle.make_for_inference_model(inference_model=inference_model)
         backend = get_models_manager().get_required_inference_backend(inference_model.backend_name)
-        make_worker = get_inference_backend_registry().lookup(family=InferenceFamily.SPEECH_GEN, sdk=model_handle.sdk)
+        make_worker = get_inference_backend_registry().lookup(
+            family=InferenceFamily.SPEECH_GEN,
+            sdk=model_handle.sdk,
+            model=inference_model.name,
+            model_type=ModelType.SPEECH_GEN,
+        )
         worker = make_worker(
             inference_model=inference_model,
             backend=backend,

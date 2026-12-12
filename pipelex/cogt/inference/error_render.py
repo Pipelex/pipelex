@@ -5,6 +5,11 @@ Extract / Classify / Render pipeline: it turns a ``ProviderErrorMetadata`` plus
 a ``ClassificationResult`` into the appropriate ``CogtError`` subclass for the
 worker's error family, with a human-readable message and a structured
 ``UserAction``.
+
+The runtime states the parameters it reserves from what it knows: every failure
+rendered as ``model.unavailable``, whichever path chose the code, carries the
+``model`` (the deck's handle), its ``model_type`` and the ``reason`` the
+classification implies, and a context overflow carries its ``model`` and ``limit``.
 """
 
 import math
@@ -67,6 +72,22 @@ _FAMILY_MODEL_TYPES: dict[InferenceErrorFamily, ModelType] = {
     InferenceErrorFamily.TRANSCRIPTION: ModelType.TRANSCRIPTION,
     InferenceErrorFamily.SPEECH_GEN: ModelType.SPEECH_GEN,
 }
+
+
+def _model_unavailable_reason(classification: ClassificationResult) -> ModelUnavailableReason:
+    """The reason a failure the classification reports as ``model.unavailable`` gives for the model being unavailable.
+
+    A model the provider does not know is ``unknown_at_provider``, and one an integration serves but does not allow
+    for this caller is ``not_allowed``. Any other ``model.unavailable``, such as a service entry for a gateway whose
+    integration for the model is disabled, or which does not serve it on the protocol or for the capability the
+    request used, is ``not_served``: no backend of this deployment serves the model for this request. The gateway's
+    own message and the entry's advice carry the precise cause to the operator.
+    """
+    if classification.is_model_not_found:
+        return ModelUnavailableReason.UNKNOWN_AT_PROVIDER
+    if classification.is_model_not_allowed:
+        return ModelUnavailableReason.NOT_ALLOWED
+    return ModelUnavailableReason.NOT_SERVED
 
 
 def _format_message(metadata: SDKErrorEnvelope, *, model_desc: str) -> str:
@@ -216,44 +237,52 @@ def render_inference_error(
         kind=classification.user_action_kind,
         detail=_render_detail(metadata, classification=classification, family=family, model_handle=model_handle),
     )
+    rendered: CogtError
     if classification.is_model_not_found:
+        # The not-found classes report ``model.unavailable`` alone, which the classification guarantees.
         not_found_class = _NOT_FOUND_CLASSES[family]
-        return not_found_class(
+        rendered = not_found_class(
             message=message,
             model_handle=model_handle,
             error_category=classification.category,
             user_action=user_action,
             provider_metadata=metadata,
-        ).with_params(model=model_handle, model_type=_FAMILY_MODEL_TYPES[family], reason=ModelUnavailableReason.UNKNOWN_AT_PROVIDER)
-    # The not-found classes report ``model.unavailable`` alone, which the classification guarantees. A failure
-    # class declares every classified code, and its code is chosen here rather than inherited, since the
-    # provider's exception it is raised from carries none.
-    failure_class = _FAILURE_CLASSES[family]
-    failure = failure_class(
-        message,
-        error_category=classification.category,
-        user_action=user_action,
-        provider_metadata=metadata,
-    ).with_error_code(classification.error_code)
-    if classification.service_error_code is not None:
-        # The facts the service stated in its error body, which the code's sentences name, beside those the entry
-        # states for every occurrence: its message rides the diagnostics alone, so without them a caller reads the
-        # code's title.
-        service_params = {
-            **classification.service_error_code.stated_params,
-            **classification.service_error_code.params_from_body(body=metadata.body),
-        }
-        if service_params:
-            failure.with_params(**service_params)
-    if classification.is_model_not_allowed:
-        # The provider serves the model but does not allow it for this caller.
-        failure.with_params(model=model_handle, model_type=_FAMILY_MODEL_TYPES[family], reason=ModelUnavailableReason.NOT_ALLOWED)
+        )
+    else:
+        # A failure class declares every classified code, and its code is chosen here rather than inherited, since the
+        # provider's exception it is raised from carries none.
+        failure_class = _FAILURE_CLASSES[family]
+        rendered = failure_class(
+            message,
+            error_category=classification.category,
+            user_action=user_action,
+            provider_metadata=metadata,
+        ).with_error_code(classification.error_code)
+        if classification.service_error_code is not None:
+            # The facts the service stated in its error body, which the code's sentences name, beside those the entry
+            # states for every occurrence: its message rides the diagnostics alone, so without them a caller reads the
+            # code's title.
+            service_params = {
+                **classification.service_error_code.stated_params,
+                **classification.service_error_code.params_from_body(body=metadata.body),
+            }
+            if service_params:
+                rendered.with_params(**service_params)
+    # The parameters the runtime states itself, from the code the classification chose rather than from the path that
+    # chose it, so a path added later that picks the code states them too. A service entry may not state them.
     match classification.error_code:
+        case CoreCode.MODEL_UNAVAILABLE:
+            # The model is named by the deck's handle, which the method's author wrote, never by the provider's id for it.
+            rendered.with_params(
+                model=model_handle,
+                model_type=_FAMILY_MODEL_TYPES[family],
+                reason=_model_unavailable_reason(classification),
+            )
         case CoreCode.MODEL_CONTEXT_EXCEEDED:
             # The provider's refusal says the inputs are over the model's context window, the bound it names, and
             # never as numbers the runtime can read, so the prompt's size and the window's are given only when a
             # service's body states them; a service entry may not read `model` or `limit`, which these values set.
-            failure.with_params(model=model_handle, limit=ModelContextExceededLimit.CONTEXT_WINDOW)
+            rendered.with_params(model=model_handle, limit=ModelContextExceededLimit.CONTEXT_WINDOW)
         case CoreCode() | PipelexErrorCode():
             pass
-    return failure
+    return rendered

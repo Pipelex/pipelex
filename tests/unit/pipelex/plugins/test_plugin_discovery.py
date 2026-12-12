@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.plugins.contract import PLUGIN_API_VERSION, PipelexPlugin
 from pipelex.plugins.discovery import GroupedEntryPoint, build_registrar
 from pipelex.plugins.exceptions import (
@@ -157,7 +158,9 @@ class TestPluginDiscovery:
         from pipelex.plugins.inference_backend_registry import InferenceBackendRegistry  # ruff: ignore[import-outside-top-level]
 
         registry = InferenceBackendRegistry(registrar.inference_backends)
-        assert registry.lookup(family=InferenceFamily.LLM, sdk="synthetic_sdk") is _noop_make_worker
+        assert (
+            registry.lookup(family=InferenceFamily.LLM, sdk="synthetic_sdk", model="synthetic-model", model_type=ModelType.LLM) is _noop_make_worker
+        )
 
     def test_version_mismatch_fails_loud(self, mocker: MockerFixture) -> None:
         future_plugin = _InferencePlugin(name="from_the_future", sdk="future_sdk", targets_api=PLUGIN_API_VERSION + 1)

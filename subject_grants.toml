@@ -1744,6 +1744,10 @@ rationale = "Classifies the metadata; single operand."
 param = "metadata"
 rationale = "Transforms/renders the metadata; single operand."
 
+["pipelex/cogt/inference/error_render.py::_model_unavailable_reason"]
+param = "classification"
+rationale = "Reads as a verb-object sentence over the one classification it derives the reason from."
+
 ["pipelex/cogt/inference/error_render.py::_render_detail"]
 param = "metadata"
 rationale = "Transforms/renders the metadata; single operand."

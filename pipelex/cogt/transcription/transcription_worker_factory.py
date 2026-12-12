@@ -1,6 +1,7 @@
 from typing import cast
 
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
+from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.transcription.transcription_worker_abstract import TranscriptionWorkerAbstract
 from pipelex.plugins.inference_backend_registry import InferenceFamily
 from pipelex.plugins.model_handle import ModelHandle
@@ -28,7 +29,12 @@ class TranscriptionWorkerFactory:
         """
         model_handle = ModelHandle.make_for_inference_model(inference_model=inference_model)
         backend = get_models_manager().get_required_inference_backend(inference_model.backend_name)
-        make_worker = get_inference_backend_registry().lookup(family=InferenceFamily.TRANSCRIPTION, sdk=model_handle.sdk)
+        make_worker = get_inference_backend_registry().lookup(
+            family=InferenceFamily.TRANSCRIPTION,
+            sdk=model_handle.sdk,
+            model=inference_model.name,
+            model_type=ModelType.TRANSCRIPTION,
+        )
         worker = make_worker(
             inference_model=inference_model,
             backend=backend,
