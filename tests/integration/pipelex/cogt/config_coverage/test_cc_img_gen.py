@@ -13,7 +13,7 @@ from tests.integration.pipelex.fixtures.model_combo import ModelCombo
 @pytest.mark.asyncio(loop_scope="class")
 class TestConfigCoverageImgGen:
     async def test_gen_image(self, job_metadata: JobMetadata, img_gen_combo: ModelCombo, img_gen_job_params: ImgGenJobParams) -> None:
-        """Verify that image generation works for this Portkey config."""
+        """Verify that image generation works for this config."""
         log.info(f"Config coverage: testing img_gen '{img_gen_combo.handle}'")
         img_gen_worker = get_img_gen_worker(img_gen_handle=img_gen_combo.handle)
         img_gen_job = ImgGenJobFactory.make_img_gen_job_from_prompt_contents(

@@ -57,8 +57,6 @@ make ukc   # up-kit-configs: .pipelex/ into pipelex/kit/configs/
 make ccs   # check-config-sync: the two must now match
 ```
 
-**If you edited `portkey.toml`, one migration golden moves with it.** The kit's `portkey.toml` is the reference document of the `inference-backend` migration surface, and the gates byte-compare `pipelex/migration/goldens/inference-backend/defaults@N.toml` against it, so `make check-migration-schemas` (`cmig`) turns red. That is the designed workflow: `make umig` rewrites the head goldens from the live source and `make cmig` is green again. No other backend file is coupled this way.
-
 ## 5. Add it to the test collections
 
 In `.pipelex-dev/test_profiles.toml`, add the handle to every collection list the sibling is in, next to it. `[collections.llm]`, `[collections.img_gen]` and `[collections.search]` are keyed by manufacturer; `[collections.extract]` is keyed by input kind (`from_web`, `from_pdf`, `from_image`), so an extractor that declares two inputs belongs in two lists, or the tests for the second input never select it. Profiles reference collections and globs, so a profile rarely needs editing.
@@ -86,7 +84,7 @@ Show this to the user at the end, each box ticked or explained:
 
 - [ ] Fact sheet, each fact with its source
 - [ ] Entry in every backend TOML of the agreed footprint, under `.pipelex/inference/backends/`
-- [ ] Kit synced (`make ukc`, `make ccs`), and the migration goldens if `portkey.toml` moved (`make umig`, `make cmig`)
+- [ ] Kit synced (`make ukc`, `make ccs`)
 - [ ] Handle in its test collection
 - [ ] Live tests pass on every backend in the footprint, for every capability declared
 - [ ] Deck left alone, or the promotion decided by the user, made after a shipped backend serves the model, and mirrored in `docs/`

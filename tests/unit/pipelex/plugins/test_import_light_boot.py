@@ -1,6 +1,6 @@
 """Import-light guard (codex C12): discovering and registering the built-in plugins must
 not import any backend SDK (whether an optional extra like anthropic/linkup or a heavy core
-dep like openai/portkey_ai/pypdfium2) — each plugin must defer its import into make_worker.
+dep like openai/pypdfium2) — each plugin must defer its import into make_worker.
 Enforced in a subprocess whose meta-path finder raises on those SDKs, which is deterministic
 where an in-process sys.modules check is not.
 """

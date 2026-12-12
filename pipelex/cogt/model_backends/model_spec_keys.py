@@ -2,7 +2,7 @@
 
 `InferenceModelSpecBlueprint` is strict, so a per-model key it does not know cannot simply be validated
 away. Historically every such key was moved to `extra_headers` and sent to the provider as a request
-header — which is right for `x-portkey-config` and wrong for a typo or a field deleted from the blueprint,
+header — which is right for a gateway's routing header and wrong for a typo or a field deleted from the blueprint,
 both of which then went out on the wire while the real setting stayed unset.
 
 The rule here is a shape rule, not a name allowlist, so a backend file can carry a new provider
@@ -35,7 +35,7 @@ from typing import Any, NamedTuple
 
 from pipelex.cogt.model_backends.model_spec_factory import InferenceModelSpecBlueprint
 
-HEADER_KEY_EXAMPLE = "x-portkey-provider"
+HEADER_KEY_EXAMPLE = "x-gateway-provider"
 HEADER_NAME_CHARACTERS = "letters, digits and the characters !#$%&'*+-.^_`|~"
 
 # An RFC 7230 header field name is a token, and a field value is printable ASCII on a single line.

@@ -1692,10 +1692,6 @@ rationale = "Extracts from the exc; single operand."
 param = "exc"
 rationale = "Extracts from the exc; single operand."
 
-["pipelex/cogt/inference/error_classification.py::extract_gateway_metadata"]
-param = "exc"
-rationale = "Extracts from the exc; single operand."
-
 ["pipelex/cogt/inference/error_classification.py::extract_google_metadata"]
 param = "exc"
 rationale = "Extracts from the exc; single operand."
@@ -5063,42 +5059,6 @@ rationale = "Factory from source: builds the result from the extra_config; singl
 ["pipelex/providers/openrouter/openrouter_plugin.py::OpenRouterPlugin.register"]
 param = "registrar"
 rationale = "Plugin protocol register: the registrar is the sole sink the plugin populates."
-
-["pipelex/providers/portkey/portkey_completions_factory.py::PortkeyCompletionsFactory.make_portkey_openai_client_for_completions"]
-param = "model_handle"
-rationale = "Factory from source: builds the result from the model_handle; single operand."
-
-["pipelex/providers/portkey/portkey_constants.py::PortkeyOpenAISdkVariant.is_completions"]
-param = "sdk"
-rationale = "Predicate on the sdk; single operand."
-
-["pipelex/providers/portkey/portkey_constants.py::PortkeyOpenAISdkVariant.is_responses"]
-param = "sdk"
-rationale = "Predicate on the sdk; single operand."
-
-["pipelex/providers/portkey/portkey_factory.py::PortkeyFactory.get_api_key"]
-param = "backend"
-rationale = "Derives the value from the backend config; single operand."
-
-["pipelex/providers/portkey/portkey_factory.py::PortkeyFactory.get_endpoint"]
-param = "backend"
-rationale = "Derives the value from the backend config; single operand."
-
-["pipelex/providers/portkey/portkey_factory.py::PortkeyFactory.is_debug_enabled"]
-param = "backend"
-rationale = "Predicate: reports whether debug logging is enabled for the backend; single operand."
-
-["pipelex/providers/portkey/portkey_factory.py::PortkeyFactory.make_extras"]
-param = "inference_model"
-rationale = "Factory from source: builds the result from the inference_model; single operand."
-
-["pipelex/providers/portkey/portkey_plugin.py::PortkeyPlugin.register"]
-param = "registrar"
-rationale = "Plugin protocol register: the registrar is the sole sink the plugin populates."
-
-["pipelex/providers/portkey/portkey_responses_factory.py::PortkeyResponsesFactory.make_portkey_openai_client_for_responses"]
-param = "model_handle"
-rationale = "Factory from source: builds the result from the model_handle; single operand."
 
 ["pipelex/providers/pypdfium2/pypdfium2_plugin.py::Pypdfium2Plugin.register"]
 param = "registrar"
