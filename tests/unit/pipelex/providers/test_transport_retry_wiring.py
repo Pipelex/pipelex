@@ -17,8 +17,6 @@ from pipelex.providers.anthropic.anthropic_factory import AnthropicFactory
 from pipelex.providers.google.google_factory import GoogleFactory
 from pipelex.providers.mistral.mistral_factory import MistralFactory
 from pipelex.providers.openai.openai_client_factory import OpenAIClientFactory
-from pipelex.providers.portkey.portkey_completions_factory import PortkeyCompletionsFactory
-from pipelex.providers.portkey.portkey_responses_factory import PortkeyResponsesFactory
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -130,35 +128,3 @@ class TestTransportRetryWiring:
         GoogleFactory.make_google_client(backend=mocker.MagicMock(), is_idempotent=True)
 
         assert mock_client.call_args.kwargs["http_options"].api_version == "v1beta"
-
-    def test_portkey_completions_factory_passes_max_retries(self, mocker: MockerFixture) -> None:
-        mocker.patch(
-            "pipelex.providers.portkey.portkey_completions_factory.get_config",
-            return_value=_config_with(mocker, 6),
-        )
-        mocker.patch("pipelex.providers.portkey.portkey_completions_factory.PortkeyFactory.is_debug_enabled", return_value=False)
-        mocker.patch("pipelex.providers.portkey.portkey_completions_factory.PortkeyFactory.get_endpoint", return_value="https://gateway.test")
-        mocker.patch("pipelex.providers.portkey.portkey_completions_factory.PortkeyFactory.get_api_key", return_value="pk-test")
-        mocker.patch("pipelex.providers.portkey.portkey_completions_factory.PortkeyOpenAISdkVariant.is_completions", return_value=True)
-        mock_client = mocker.patch("openai.AsyncOpenAI")
-
-        PortkeyCompletionsFactory.make_portkey_openai_client_for_completions(model_handle=mocker.MagicMock(), backend=mocker.MagicMock())
-
-        mock_client.assert_called_once()
-        assert mock_client.call_args.kwargs["max_retries"] == 6
-
-    def test_portkey_responses_factory_passes_max_retries(self, mocker: MockerFixture) -> None:
-        mocker.patch(
-            "pipelex.providers.portkey.portkey_responses_factory.get_config",
-            return_value=_config_with(mocker, 8),
-        )
-        mocker.patch("pipelex.providers.portkey.portkey_responses_factory.PortkeyFactory.is_debug_enabled", return_value=False)
-        mocker.patch("pipelex.providers.portkey.portkey_responses_factory.PortkeyFactory.get_endpoint", return_value="https://gateway.test")
-        mocker.patch("pipelex.providers.portkey.portkey_responses_factory.PortkeyFactory.get_api_key", return_value="pk-test")
-        mocker.patch("pipelex.providers.portkey.portkey_responses_factory.PortkeyOpenAISdkVariant.is_responses", return_value=True)
-        mock_client = mocker.patch("openai.AsyncOpenAI")
-
-        PortkeyResponsesFactory.make_portkey_openai_client_for_responses(model_handle=mocker.MagicMock(), backend=mocker.MagicMock())
-
-        mock_client.assert_called_once()
-        assert mock_client.call_args.kwargs["max_retries"] == 8

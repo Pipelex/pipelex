@@ -118,11 +118,11 @@ class TestWhatTheSchemaDoesNotKnow:
     def test_a_per_model_request_header_is_not_something_the_schema_cannot_explain(self, empty_ledger: MigrationLedger) -> None:
         """A backend file's headers are legal by *shape*, so they resolve against no recorded path.
 
-        Without this the diagnosis would report `x-portkey-provider` on **every** `pipelex migrate`
-        run over a machine that has a portkey backend — the kit's own file carries such keys — and the
-        report would be telling the user to fix a key we ship and endorse.
+        Without this the diagnosis would report `x-gateway-provider` on **every** `pipelex migrate`
+        run over a machine whose backend for a gateway carries such keys, and the report would be
+        telling the user to fix a key the loader accepts and sends.
         """
-        document = {"defaults": {"sdk": "openai"}, "gpt-4o": {"max_tokens": 1, "x-portkey-provider": "openai"}}
+        document = {"defaults": {"sdk": "openai"}, "gpt-4o": {"max_tokens": 1, "x-gateway-provider": "openai"}}
 
         assert _diagnose_backend_document(document=document, ledger=empty_ledger) == []
 
@@ -135,9 +135,9 @@ class TestWhatTheSchemaDoesNotKnow:
         one file that cannot start as the one file with nothing to explain — and on the command the
         boot error sends that reader to for the diagnosis.
         """
-        document = {"defaults": {"sdk": "openai", "x-portkey-provider": "openai"}, "gpt-4o": {"max_tokens": 1}}
+        document = {"defaults": {"sdk": "openai", "x-gateway-provider": "openai"}, "gpt-4o": {"max_tokens": 1}}
 
-        assert _diagnose_backend_document(document=document, ledger=empty_ledger) == ["*.x-portkey-provider"]
+        assert _diagnose_backend_document(document=document, ledger=empty_ledger) == ["*.x-gateway-provider"]
 
     def test_a_typo_inside_a_model_table_is_still_reported_at_the_wildcard(self, empty_ledger: MigrationLedger) -> None:
         """The other half: the admission is by shape, not by "the model allows extras".

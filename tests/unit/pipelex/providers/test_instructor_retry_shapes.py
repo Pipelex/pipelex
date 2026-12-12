@@ -219,7 +219,7 @@ def _make_openai_completions_worker(mocker: MockerFixture, *, client: openai.Asy
     inference_model = mocker.MagicMock()
     inference_model.name = _MODEL_HANDLE
     inference_model.model_id = _WIRE_ID
-    inference_model.desc = f"{_MODEL_HANDLE} → SDK[portkey_completions]•Backend[portkey]•Model[{_WIRE_ID}]"
+    inference_model.desc = f"{_MODEL_HANDLE} → SDK[openai]•Backend[openai]•Model[{_WIRE_ID}]"
     inference_model.thinking_mode = None
     inference_model.listed_constraints = []
     worker.inference_model = inference_model

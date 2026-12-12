@@ -37,8 +37,6 @@ EXPECTED_BACKENDS: list[tuple[InferenceFamily, str]] = [
     (InferenceFamily.LLM, "azure_openai"),
     (InferenceFamily.LLM, "openai_responses"),
     (InferenceFamily.LLM, "azure_openai_responses"),
-    (InferenceFamily.LLM, "portkey_completions"),
-    (InferenceFamily.LLM, "portkey_responses"),
     (InferenceFamily.LLM, "anthropic"),
     (InferenceFamily.LLM, "bedrock_anthropic"),
     (InferenceFamily.LLM, "mistral"),

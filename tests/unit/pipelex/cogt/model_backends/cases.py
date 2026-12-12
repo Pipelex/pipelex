@@ -83,7 +83,7 @@ sdk = "openai_responses"
 
 ["acme-one"]
 model_id = "acme-one"
-x-portkey-provider = "@openai"
+x-gateway-provider = "@openai"
 """
 
     MODEL_SPECS_TOML_WITH_NON_STRING_HEADER_VALUE = """

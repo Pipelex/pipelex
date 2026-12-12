@@ -15,7 +15,7 @@ from tests.integration.pipelex.fixtures.model_combo import ModelCombo
 @pytest.mark.asyncio(loop_scope="class")
 class TestConfigCoverageSearch:
     async def test_search(self, search_combo: ModelCombo, job_metadata: JobMetadata) -> None:
-        """Verify that search works for this Portkey config."""
+        """Verify that search works for this config."""
         log.info(f"Config coverage: testing search '{search_combo.handle}'")
         model_deck = get_model_deck()
         inference_model = model_deck.get_required_inference_model(model_handle=search_combo.handle, model_type=ModelType.SEARCH)

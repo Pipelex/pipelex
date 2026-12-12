@@ -11,7 +11,7 @@ declaration, so a BYOK backend takes the unchanged path.
 
 **The `base_url` here is the origin with no `/v1`, and that is the whole endpoint rule in one
 assertion.** `AsyncAnthropic` defaults to `https://api.anthropic.com` and appends `/v1/messages`
-itself, unlike the OpenAI and Portkey clients which expect the version segment in `base_url`. A
+itself, unlike the OpenAI client, which expects the version segment in `base_url`. A
 `/v1`-suffixed endpoint here produces `POST /v1/v1/messages`, which a gateway forwards and a
 provider answers with a 200-shaped failure — the class of bug that cost spike 5 a day.
 """

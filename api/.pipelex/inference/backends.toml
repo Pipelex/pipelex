@@ -88,12 +88,6 @@ enabled = false
 endpoint = "https://openrouter.ai/api/v1"
 api_key = "${OPENROUTER_API_KEY}"
 
-[portkey]
-display_name = "Portkey"
-enabled = false
-endpoint = "https://api.portkey.ai/v1"
-api_key = "${PORTKEY_API_KEY}"
-
 [scaleway]
 display_name = "Scaleway"
 enabled = false

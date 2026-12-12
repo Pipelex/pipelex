@@ -23,7 +23,7 @@ class TestSplitModelSpecKeys:
         assert split.headers == {}
         assert split.rejected == []
 
-    @pytest.mark.parametrize("header_key", ["x-portkey-provider", "x-portkey-config", "anthropic-beta", "api-version"])
+    @pytest.mark.parametrize("header_key", ["x-gateway-provider", "x-gateway-config", "anthropic-beta", "api-version"])
     def test_a_header_shaped_key_is_accepted_as_a_header(self, header_key: str) -> None:
         split = split_model_spec_keys(model_spec_dict={"model_id": "gpt-4o", header_key: "value"})
 
@@ -194,7 +194,7 @@ class TestSplitModelSpecKeys:
         assert description.count("must contain a hyphen") == expected_hyphen_rule_count
 
     def test_the_input_table_is_left_untouched(self) -> None:
-        model_spec_dict = {"model_id": "gpt-4o", "x-portkey-provider": "openai", "max_tokns": 4096}
+        model_spec_dict = {"model_id": "gpt-4o", "x-gateway-provider": "openai", "max_tokns": 4096}
         before = dict(model_spec_dict)
 
         split_model_spec_keys(model_spec_dict=model_spec_dict)

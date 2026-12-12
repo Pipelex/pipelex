@@ -63,11 +63,16 @@ class TestAFreshMachinesBackendDirectory:
         it reports each one clean is the property — nothing applied, nothing blocked, and nothing the
         current schema cannot explain. The last one is new here rather than a restatement of the
         gate's convergence check: that check compares text before and after a replay, and never asks
-        the diagnosis anything. A Portkey backend is full of `x-portkey-*` request headers, so a
-        surface that did not admit them by shape would pass every gate and then greet a fresh machine
-        with a page of unexplained paths.
+        the diagnosis anything. A backend a user writes for a gateway of their own carries per-model
+        request headers, so one is written beside the kit's files: a surface that did not admit them
+        by shape would pass every gate and then greet that machine with a page of unexplained paths.
         """
-        seeded = self._seed(root=tmp_path)
+        self._seed(root=tmp_path)
+        (tmp_path / INFERENCE_DIR_NAME / BACKENDS_DIR_NAME / "my_gateway.toml").write_text(
+            '[defaults]\nmodel_type = "llm"\nsdk = "openai"\n\n["gpt-4o"]\nx-gateway-provider = "@openai"\n',
+            encoding="utf-8",
+        )
+        seeded = sorted((tmp_path / INFERENCE_DIR_NAME / BACKENDS_DIR_NAME).iterdir())
 
         report = migrate_config_directories(config_dirs=[tmp_path], dry_run=True)
 

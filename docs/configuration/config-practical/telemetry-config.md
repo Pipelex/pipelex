@@ -78,11 +78,6 @@ content_max_length = 1000                            # Max length for captured c
 pipe_codes = true                                    # Include pipe codes in span names
 output_class_names = true                            # Include output class names in spans
 
-# Portkey SDK Configuration
-[custom_portkey]
-force_debug_enabled = false                          # Force-enable Portkey SDK debug mode
-force_tracing_enabled = false                        # Force-enable Portkey SDK tracing
-
 # Langfuse Integration (receives FULL span data, no redaction)
 [langfuse]
 enabled = true
@@ -192,22 +187,6 @@ A run may override `pipe_codes` and `output_class_names` together with its own `
     These capture settings only affect data sent to **your** PostHog. Langfuse and OTLP exporters always receive full span data without redaction.
 
 The capture settings never redact what a generation names about its model and its usage: the serving provider, the model id and handle, the tokens, the cost, the attempt count and the failure's category always reach your PostHog, since none of them is content. A generation's span name keeps its output type, `Text`, `Image`, `Pages`, `Audio`, `Document`, or a judgment's or a transcription's `Object`, when the pipe code is redacted; only a structured output's class name is redacted with `output_class_names`. [Telemetry Setup](../../setup/telemetry.md#what-an-inference-call-reports) lists every property a generation carries.
-
----
-
-## Portkey SDK Configuration
-
-The `[custom_portkey]` section configures the Portkey SDK behavior when using the Portkey backend.
-
-### `[custom_portkey]` Settings
-
-| Setting | Type | Default | Description |
-|---------|------|---------|-------------|
-| `force_debug_enabled` | boolean | `false` | Force-enable Portkey SDK debug mode regardless of backend setting |
-| `force_tracing_enabled` | boolean | `false` | Force-enable Portkey SDK tracing regardless of backend setting |
-
-!!! info "When to Use"
-    These settings are useful when you want to enable Portkey debugging or tracing globally without modifying individual backend configurations.
 
 ---
 

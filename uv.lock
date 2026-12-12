@@ -403,15 +403,6 @@ wheels = [
 ]
 
 [[package]]
-name = "cached-property"
-version = "2.0.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/76/4b/3d870836119dbe9a5e3c9a61af8cc1a8b69d75aea564572e385882d5aefb/cached_property-2.0.1.tar.gz", hash = "sha256:484d617105e3ee0e4f1f58725e72a8ef9e93deee462222dbd51cd91230897641", size = 10574, upload-time = "2024-10-25T15:43:55.667Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/11/0e/7d8225aab3bc1a0f5811f8e1b557aa034ac04bdf641925b30d3caf586b28/cached_property-2.0.1-py3-none-any.whl", hash = "sha256:f617d70ab1100b7bcf6e42228f9ddcb78c676ffa167278d9f730d1c2fba69ccb", size = 7428, upload-time = "2024-10-25T15:43:54.711Z" },
-]
-
-[[package]]
 name = "certifi"
 version = "2026.10.23"
 source = { registry = "https://pypi.org/simple" }
@@ -3494,7 +3485,6 @@ dependencies = [
     { name = "pipelex-sdk" },
     { name = "pipelex-tools-py" },
     { name = "polyfactory" },
-    { name = "portkey-ai" },
     { name = "posthog" },
     { name = "protobuf" },
     { name = "pydantic" },
@@ -3669,7 +3659,6 @@ requires-dist = [
     { name = "pipelex-tools", marker = "extra == 'dev'", specifier = ">=0.15.2" },
     { name = "pipelex-tools-py", specifier = ">=0.8.4" },
     { name = "polyfactory", specifier = ">=2.21.0" },
-    { name = "portkey-ai", specifier = ">=2.1.0" },
     { name = "posthog", specifier = ">=6.7.0" },
     { name = "protobuf", specifier = ">=6.33.5" },
     { name = "pydantic", specifier = ">=2.12.0,<3.0.0" },
@@ -3856,27 +3845,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/85/68/7717bd9e63ed254617a7d3dc9260904fb736d6ea203e58ffddcb186c64e4/polyfactory-3.3.0.tar.gz", hash = "sha256:237258b6ff43edf362ffd1f68086bb796466f786adfa002b0ac256dbf2246e9a", size = 348668, upload-time = "2026-02-22T09:46:28.01Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/dd/34/b6f19941adcdaf415b5e8a8d577499f5b6a76b59cbae37f9b125a9ffe9f2/polyfactory-3.3.0-py3-none-any.whl", hash = "sha256:686abcaa761930d3df87b91e95b26b8d8cb9fdbbbe0b03d5f918acff5c72606e", size = 62707, upload-time = "2026-02-22T09:46:25.985Z" },
-]
-
-[[package]]
-name = "portkey-ai"
-version = "2.3.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "anyio" },
-    { name = "cached-property" },
-    { name = "distro" },
-    { name = "httpx" },
-    { name = "jiter" },
-    { name = "pydantic" },
-    { name = "sniffio" },
-    { name = "tqdm" },
-    { name = "types-requests" },
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/53/e5/3f00930691693e91e62b259c6e2eb7f19ebf61e948726da486b4109ababf/portkey_ai-2.3.0.tar.gz", hash = "sha256:af3fde6a35fb12f7b646404bd6342d3b69bf5121f3073f603ceb5149150a5564", size = 650300, upload-time = "2026-04-20T06:53:50.631Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/07/fe/ec5156427482ebecdad8815f72783770b33891e8bc68212ef6415799db6e/portkey_ai-2.3.0-py3-none-any.whl", hash = "sha256:7afa492653cb343c06276223935495b381c3b4aafc711d1a4e16613fb6fe17d1", size = 1345822, upload-time = "2026-04-20T06:53:48.268Z" },
 ]
 
 [[package]]

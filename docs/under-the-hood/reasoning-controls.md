@@ -324,10 +324,9 @@ Bedrock native models using the `bedrock_aioboto` SDK do not support reasoning p
 
 ### Gateway and Proxy Backends
 
-Gateway and proxy backends (Azure OpenAI, Portkey, BlackBoxAI, OpenRouter) route API calls through an intermediary but use the same provider worker classes as direct backends. Their reasoning capabilities depend on the `sdk` field in each model's backend TOML, which determines which worker handles the request.
+Gateway and proxy backends (Azure OpenAI, BlackBoxAI, OpenRouter) route API calls through an intermediary but use the same provider worker classes as direct backends. Their reasoning capabilities depend on the `sdk` field in each model's backend TOML, which determines which worker handles the request.
 
 - **Azure OpenAI** uses `sdk = "azure_openai_responses"`, routing through the OpenAI Responses worker. Reasoning models declare `thinking_mode = "manual"` and use OpenAI-style `reasoning_effort`.
-- **Portkey** uses `portkey_completions` or `portkey_responses` SDKs, both routing through OpenAI workers. All models — including Anthropic and Google models proxied via Portkey — follow OpenAI reasoning semantics.
 - **BlackBoxAI** uses `sdk = "openai"` or `"openai_responses"`. Proxied models follow OpenAI reasoning semantics.
 - **OpenRouter** uses `sdk = "openai"` for its language models, which declare `thinking_mode = "none"`, so the kit's OpenRouter models take no reasoning controls.
 
@@ -366,7 +365,7 @@ default_reasoning_levels = ["none", "low", "medium", "high", "xhigh"]
 default_reasoning_levels = ["minimal", "low", "medium", "high"]
 ```
 
-The clamping applies where a level is sent: the OpenAI Responses and Chat Completions workers, which also serve Azure OpenAI, Portkey and the other OpenAI-compatible backends, and the Google worker in adaptive mode. A Gemini model in manual mode thinks on a budget, which its `min_thinking_budget` and `max_thinking_budget` bound instead. On the `google` SDK, effort `none` is never a level: it turns thinking off, and a model listing `thinking_cannot_be_disabled` still refuses it. The Anthropic and Mistral workers do not read `reasoning_levels`. Each worker that does registers the levels it sends and the thinking mode it sends them in, and the boot refuses a model whose declaration would be ignored or could not be sent: one whose SDK's worker does not read the levels, one in another thinking mode, such as a manual Gemini model, and one naming a level its provider has no word for.
+The clamping applies where a level is sent: the OpenAI Responses and Chat Completions workers, which also serve Azure OpenAI and the other OpenAI-compatible backends, and the Google worker in adaptive mode. A Gemini model in manual mode thinks on a budget, which its `min_thinking_budget` and `max_thinking_budget` bound instead. On the `google` SDK, effort `none` is never a level: it turns thinking off, and a model listing `thinking_cannot_be_disabled` still refuses it. The Anthropic and Mistral workers do not read `reasoning_levels`. Each worker that does registers the levels it sends and the thinking mode it sends them in, and the boot refuses a model whose declaration would be ignored or could not be sent: one whose SDK's worker does not read the levels, one in another thinking mode, such as a manual Gemini model, and one naming a level its provider has no word for.
 
 ---
 
@@ -455,7 +454,7 @@ Reasoning parameters apply to structured generation (`_gen_object`) exactly as t
 
 How each provider carries the setting beside its structuring path:
 
-- **OpenAI Responses** (`openai_responses`, `azure_openai_responses`, `portkey_responses` and the hosted gateway) sends `reasoning={"effort": …}` beside the function tool and drops `temperature`, as on text.
+- **OpenAI Responses** (`openai_responses`, `azure_openai_responses` and the hosted gateway) sends `reasoning={"effort": …}` beside the function tool and drops `temperature`, as on text.
 - **OpenAI chat completions** sends `reasoning_effort` beside the tool or JSON schema and drops `temperature`. Whether the server accepts a reasoning effort beside a function tool is its own decision: OpenAI's own chat-completions endpoint refuses it on GPT-5 models ("Function tools with reasoning_effort are not supported"), and accepts it with the `instructor/json_schema` structure method or on the Responses SDK, which every OpenAI model in the kit uses. Gemini's OpenAI-compatible endpoint accepts it beside a function tool.
 - **Anthropic** sends `thinking` (and `output_config` for adaptive models). On the tool structure methods it leaves the tool choice to the model whenever thinking is on, with parallel tool use disabled and a system line steering it to the tool call. A forced tool choice cannot carry thinking: Anthropic refuses it beside manual thinking, and under adaptive thinking it accepts it and the model silently does not think. The same request is what `instructor/anthropic_reasoning_tools` sends without thinking, for a model that refuses a forced choice outright. `instructor/anthropic_json` defines no tool, so its request carries thinking and nothing about a tool choice.
 - **Google** passes the same `ThinkingConfig` as on text, under both `instructor/genai_structured_outputs` and `instructor/genai_tools`.

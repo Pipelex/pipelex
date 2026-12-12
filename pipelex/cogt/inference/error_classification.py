@@ -62,12 +62,12 @@ class ProviderLimitVerdict(StrEnum):
 
 
 # The one error code outside any service's own namespace that the runtime classifies itself:
-# Portkey's refusal of a model an integration serves but does not allow for this caller, because the
-# model is off the integration's allow-list or archived. Portkey's cloud emits it for a caller's own
-# workspace behind the ``portkey`` backend, and so does any gateway built on Portkey's middleware. The
-# refusal means the same thing and calls for the same move whichever of them raised it, so it is
-# classified here rather than contributed by one service's plugin. Both raise sites answer 412, so
-# checking the status too would add nothing. It arrives with the code in ``type`` and ``code`` null,
+# a gateway's refusal of a model an integration serves but does not allow for this caller, because the
+# model is off the integration's allow-list or archived. Every gateway built on the open-source Portkey AI
+# Gateway's middleware emits it, whether we host it or the caller runs their own. The refusal means the
+# same thing and calls for the same move whichever of them raised it, so it is classified here rather
+# than contributed by one service's plugin. Every raise site answers 412, so checking the status too
+# would add nothing. It arrives with the code in ``type`` and ``code`` null,
 # and every Extract hop recovers it from there: the vendor-facing hops read ``type`` first, and the
 # code-first hops fall back to it.
 MODEL_NOT_ALLOWED_ERROR_CODE = "model_not_allowed_error"
@@ -1267,61 +1267,6 @@ def extract_huggingface_metadata(exc: BaseException) -> ProviderErrorMetadata:
     body, provider_error_code = _parse_response_text_body(response)
     return ProviderErrorMetadata(
         provider=ProviderName.HUGGINGFACE,
-        sdk_exception_type=type(exc).__name__,
-        message=describe_exception_without_input(exc=exc),
-        status_code=status_code,
-        request_id=request_id,
-        retry_after_seconds=retry_after_seconds,
-        provider_error_code=provider_error_code,
-        body=body,
-    )
-
-
-def extract_gateway_metadata(exc: BaseException) -> ProviderErrorMetadata:
-    """Distill a Portkey/Gateway SDK exception into a ``ProviderErrorMetadata``.
-
-    ``APIStatusError`` subclasses expose ``status_code``, ``response`` (httpx) and
-    ``body``. ``APIConnectionError`` / ``APITimeoutError`` carry only a request;
-    every status field comes back as ``None``.
-
-    **``body`` cannot be trusted to be the payload here**, and that is the whole
-    reason for the response fallback below. Portkey's own
-    ``_make_status_error_from_response`` sets ``body`` to
-    ``json.loads(text)["error"]["message"]`` — the *message string*, not the
-    document — so on every refusal the SDK itself raises there is no dict to read a
-    code from. Reading ``exc.body`` alone recovered ``provider_error_code = None``
-    for every Portkey-substrate error the runtime ever saw. A dict does reach here
-    on the paths that bypass Portkey's factory (the vendored OpenAI client the
-    image workers fall back to pre-unwraps ``body["error"]``), so the dict probe
-    stays first and the response is only re-parsed when it came up empty.
-    """
-    status_code = getattr(exc, "status_code", None)
-    if not isinstance(status_code, int):
-        status_code = None
-    response = getattr(exc, "response", None)
-    headers = getattr(response, "headers", None)
-    request_id: str | None = None
-    retry_after_seconds: float | None = None
-    if headers is not None:
-        request_id_value = headers.get("x-request-id") or headers.get("x-portkey-trace-id")
-        if isinstance(request_id_value, str):
-            request_id = request_id_value
-        retry_after_seconds = retry_after_seconds_from_headers(headers=headers)
-    body: Any = getattr(exc, "body", None)
-    provider_error_code = error_code_from_body_code_first(body)
-    if provider_error_code is None:
-        # The response is still buffered — the SDK just read ``.text`` off it to
-        # build the message — so the payload it discarded is recoverable here
-        # rather than lost. A recovered code means the helper parsed a document, so
-        # it also replaces the stringified ``body`` and the in-process
-        # content-policy scan gets structure back instead of one rendered sentence.
-        recovered_body, _ = _parse_response_text_body(response)
-        recovered_code = error_code_from_body_code_first(recovered_body)
-        provider_error_code = recovered_code
-        if recovered_code is not None:
-            body = recovered_body
-    return ProviderErrorMetadata(
-        provider=ProviderName.GATEWAY,
         sdk_exception_type=type(exc).__name__,
         message=describe_exception_without_input(exc=exc),
         status_code=status_code,

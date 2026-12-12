@@ -363,9 +363,6 @@ PluginError | abstract
 PluginErrorCodeNotRegisteredError | pipelex.plugin.broken
 PluginLayerViolationError | pipelex.plugin.broken
 PluginModelDeclarationError | pipelex.config.invalid
-PortkeyCredentialsError | pipelex.config.credential_missing
-PortkeyError | abstract
-PortkeyFactoryError | pipelex.config.invalid
 PromptContentError | one of runtime.unexpected, method.wiring_invalid
 PromptDocumentFactoryError | runtime.unexpected
 PromptDocumentFormatError | input.file_type_unsupported
