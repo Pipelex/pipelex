@@ -38,12 +38,14 @@ class TestAcceptedScopes:
             "tenant",
             "tenant/run_1",
             "org_acme/mt_x/run_1",
+            pytest.param("org_acme/ws_1/mt_x/run_1", id="workspace-method-run"),
+            pytest.param("org_acme/ws_1/runs/run_1", id="workspace-runs-run"),
             "A-Z_az-09",
             DRY_RUN_STORAGE_SCOPE,
             LOCAL_STORAGE_SCOPE,
         ],
     )
-    def test_one_to_three_path_safe_segments_are_accepted(self, scope: str) -> None:
+    def test_one_to_four_path_safe_segments_are_accepted(self, scope: str) -> None:
         assert _metadata(scope).run_metadata.storage_scope == scope
 
     def test_the_two_named_constants_are_valid_scopes(self) -> None:
@@ -70,7 +72,7 @@ class TestRefusedScopes:
             pytest.param("../other/run", id="traversal-leading"),
             pytest.param(".", id="current-dir-segment"),
             pytest.param("tenant/./run", id="current-dir-interior"),
-            pytest.param("a/b/c/d", id="four-segments-would-swallow-the-leaf"),
+            pytest.param("a/b/c/d/e", id="five-segments-would-swallow-the-leaf"),
             pytest.param("tenant run", id="space"),
             pytest.param("tenant?x=1", id="query-string"),
             pytest.param("tenant#frag", id="fragment"),

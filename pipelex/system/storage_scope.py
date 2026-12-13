@@ -6,12 +6,14 @@ writes to land inside that tenant's namespace; Pipelex needs to compose leaves
 (`assets/`, `results/`, `payloads/`) onto *something*. `storage_scope` is that
 something: an opaque, host-supplied prefix that the runtime treats as a unit.
 
-The hosted Pipelex platform fills it with `<org_id>/<method_id>/<run_id>`, but
+The hosted Pipelex platform fills it with `<org_id>/<workspace_id>/<method_id>/<run_id>`
+(or `<org_id>/<workspace_id>/runs/<run_id>` for a run of no saved method), but
 nothing here knows or checks that — a single-user deployment can pass
-`<user_id>/<run_id>` and a local one passes just `<run_id>`. Threading the
-host's own concepts through the transport instead was considered and rejected:
-`method_id` is a hosted catalog concept with no meaning in a source-available
-runtime, and `uri_format`'s placeholder set is closed by design.
+`<user_id>/<run_id>` and a local one passes just `<run_id>`. A storage scope
+takes one to four segments. Threading the host's own concepts through the
+transport instead was considered and rejected: `method_id` is a hosted catalog
+concept with no meaning in a source-available runtime, and `uri_format`'s
+placeholder set is closed by design.
 
 **Why the validation is here rather than at the call sites.** The value reaches
 `StorageProviderAbstract.store()` as a key prefix, so a `..` or a leading slash
@@ -30,14 +32,16 @@ key the storage provider reads with the process's bucket-wide credentials, or a
 path it reads from the worker's own disk. On a multi-tenant host that is a read
 of another tenant's file. So the host supplies a second prefix, the read scope:
 every storage key the run reads must lie under it, and the run reads nothing
-from the local disk. The hosted platform passes the organization id, which
-covers the organization's uploads and the outputs of its earlier runs, both
+from the local disk. The hosted platform passes `<org_id>/<workspace_id>`,
+which covers the workspace's uploads and the outputs of its earlier runs, both
 outside the current run's storage scope; a run without a read scope (a laptop, a
-single-tenant server) reads as it always did. The check itself lives in
+single-tenant server) reads as it always did. A read scope keeps the rule of one
+to three segments: it names the namespace a storage scope lies under, so its
+bound stays one below the storage scope's. The check itself lives in
 `pipelex.tools.uri.uri_read_scope`.
 
 It is a separate value supplied by the host, not a parse of the storage scope.
-Taking the first segment of `<org_id>/<method_id>/<run_id>` would teach the
+Taking the leading segments of `<org_id>/<workspace_id>/<method_id>/<run_id>` would teach the
 runtime the hosted layout this module exists to keep out, and it would be wrong
 everywhere else: a local run's storage scope is its run id, which would confine
 it to its own files.
@@ -49,16 +53,25 @@ import re
 
 from pipelex.system.exceptions import RunParameterError
 
-# One to three `[A-Za-z0-9_-]` segments joined by single slashes.
+# One to four `[A-Za-z0-9_-]` segments joined by single slashes.
 #
 # Applied with `fullmatch` (see below), it rejects in one rule: the empty string,
 # a leading or trailing slash, an empty
 # interior segment (`a//b`), `.` and `..` in any position, and any character
 # that could re-open a traversal or a query string once the value is pasted into
-# a URI. The upper bound of three segments is not cosmetic — it is what keeps a
-# scope from swallowing the leaf (`assets/`, `results/`, `payloads/`) that the
-# runtime appends to it.
-STORAGE_SCOPE_PATTERN = re.compile(r"^[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+){0,2}$")
+# a URI. The upper bound of four segments is not cosmetic — it is what keeps a
+# scope from swallowing the leaf (`assets/`, `generated/`, `results/`,
+# `payloads/`) that the runtime appends to it. Four is the hosted layout,
+# `<org>/<workspace>/<method>/<run>`, and the bound moves no further than it.
+STORAGE_SCOPE_PATTERN = re.compile(r"^[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+){0,3}$")
+
+# One to three `[A-Za-z0-9_-]` segments joined by single slashes, applied with
+# `fullmatch` for the reason `STORAGE_SCOPE_PATTERN` gives.
+#
+# One segment shorter than a storage scope, because a read scope names the
+# namespace a storage scope lies under (`<org>/<workspace>` on the hosted
+# platform), and a run's storage scope must lie under its read scope.
+READ_SCOPE_PATTERN = re.compile(r"^[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+){0,2}$")
 
 # The scope for a run that provably never stores anything: a dry run.
 #
@@ -152,7 +165,7 @@ def validate_storage_scope(*, value: str) -> str:
     """Return `value` if it is a usable storage scope, else raise `RunParameterError`.
 
     Raises:
-        RunParameterError: the scope is empty, has more than three segments, or
+        RunParameterError: the scope is empty, has more than four segments, or
             contains a segment that is not `[A-Za-z0-9_-]+` — which covers
             traversal (`..`), absolute paths, and empty segments.
     """
@@ -164,8 +177,8 @@ def validate_storage_scope(*, value: str) -> str:
     # pattern is also read on its own by the wire-level validators.
     if not STORAGE_SCOPE_PATTERN.fullmatch(value):
         msg = (
-            f"Invalid storage_scope {value!r}: expected one to three path-safe segments "
-            "separated by single slashes (e.g. 'tenant/run' or 'tenant/method/run'). "
+            f"Invalid storage_scope {value!r}: expected one to four path-safe segments "
+            "separated by single slashes (e.g. 'tenant/run' or 'tenant/workspace/method/run'). "
             "Empty segments, '.', '..' and leading or trailing slashes are refused — "
             "the value becomes a storage key prefix, so a traversal in it escapes the tenant."
         )
@@ -176,18 +189,19 @@ def validate_storage_scope(*, value: str) -> str:
 def validate_read_scope(*, value: str) -> str:
     """Return `value` if it is a usable read scope, else raise `RunParameterError`.
 
-    The same segment rule as the storage scope, which it must contain: one to
-    three `[A-Za-z0-9_-]+` segments joined by single slashes, applied with
-    `fullmatch` for the reason `validate_storage_scope` gives.
+    The storage scope's segment rule with one segment fewer, since the read
+    scope must contain the storage scope: one to three `[A-Za-z0-9_-]+` segments
+    joined by single slashes, applied with `fullmatch` for the reason
+    `validate_storage_scope` gives.
 
     Raises:
         RunParameterError: the scope is empty, has more than three segments, or
             contains a segment that is not `[A-Za-z0-9_-]+`.
     """
-    if not STORAGE_SCOPE_PATTERN.fullmatch(value):
+    if not READ_SCOPE_PATTERN.fullmatch(value):
         msg = (
             f"Invalid read_scope {value!r}: expected one to three path-safe segments "
-            "separated by single slashes (e.g. 'tenant'). Empty segments, '.', '..' and "
+            "separated by single slashes (e.g. 'tenant' or 'tenant/workspace'). Empty segments, '.', '..' and "
             "leading or trailing slashes are refused — the value bounds every storage key the run may read."
         )
         raise RunParameterError(msg)
