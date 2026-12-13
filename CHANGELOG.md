@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.136.2] - 2026-12-13
+
+### Changed
+
+- **A storage scope takes up to four segments**: `storage_scope`, on `JobMetadata`, the runtime bridge's payloads and the API server's run routes, now accepts one to four path-safe segments, so a host can put a workspace in every key it writes (`<org>/<workspace>/<method>/<run>`); a fifth segment is refused as a fourth used to be. A `read_scope` keeps its rule of one to three segments, a storage scope must still lie under it, and a key is still read only when it lies under the read scope segment by segment, so `<org>/<workspace>` reads nothing under a sibling workspace whose id starts with its own.
+
 ## [v0.136.1] - 2026-12-12
 
 ### Added

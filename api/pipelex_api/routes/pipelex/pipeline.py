@@ -136,7 +136,7 @@ def _resolve_storage_scope(request: Request, *, requested: str | None) -> str:
     **Scope is data, not identity**, which is why it arrives in the BODY while
     `user_id` arrives on a trusted header. The runtime needs to know where to
     write, not who to trust, so a multi-tenant host computes this where it knows
-    its own tenancy (`<org>/<method>/<run>` on hosted Pipelex) and sends it.
+    its own tenancy (`<org>/<workspace>/<method>/<run>` on hosted Pipelex) and sends it.
 
     The fallback is the CALLER'S OWN ID, deliberately, and not a shared constant.
     This runner used to derive the prefix from `user_id` internally; removing

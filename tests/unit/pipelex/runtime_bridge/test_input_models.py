@@ -138,7 +138,7 @@ class TestTheWireRefusesAnUnusableScope:
             pytest.param("/tenant/run", id="leading-slash-absolute-key"),
             pytest.param("tenant/run/", id="trailing-slash-empty-final-segment"),
             pytest.param("", id="empty"),
-            pytest.param("a/b/c/d", id="four-segments-would-swallow-the-leaf"),
+            pytest.param("a/b/c/d/e", id="five-segments-would-swallow-the-leaf"),
             pytest.param("tenant/run\n", id="trailing-newline"),
         ],
     )

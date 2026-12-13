@@ -509,7 +509,7 @@ class TestStorageScopeReachesTheRun:
 
     @pytest.mark.parametrize(
         "bad_scope",
-        ["../etc/passwd", "/absolute", "org//empty", "org/../escape", "", "a/b/c/d"],
+        ["../etc/passwd", "/absolute", "org//empty", "org/../escape", "", "a/b/c/d/e"],
     )
     def test_traversal_and_overlong_scopes_are_refused_at_the_wire(self, mocker: MockerFixture, bad_scope: str):
         # A 422 naming the field, not a 500 from deep inside the run: the value
