@@ -55,6 +55,24 @@ class TestAuthorizeUriRead:
         assert exc_info.value.security_target_class == SecurityTargetClass.FOREIGN_STORAGE_KEY
 
     @pytest.mark.parametrize(
+        ("uri", "allowed"),
+        [
+            pytest.param("pipelex-storage://org_abc/ws_1/uploads/photo.png", True, id="workspace-upload"),
+            pytest.param("pipelex-storage://org_abc/ws_1/mt_1/run_9/generated/image.png", True, id="workspace-run-output"),
+            pytest.param("pipelex-storage://org_abc/ws_2/uploads/photo.png", False, id="sibling-workspace"),
+            pytest.param("pipelex-storage://org_abc/ws_1x/uploads/photo.png", False, id="workspace-sharing-a-string-prefix"),
+            pytest.param("pipelex-storage://org_abc/uploads/photo.png", False, id="organization-level-key"),
+        ],
+    )
+    def test_a_workspace_read_scope_reads_only_its_workspace(self, uri: str, allowed: bool) -> None:
+        if allowed:
+            authorize_uri_read(uri=uri, read_scope="org_abc/ws_1", position="image 1 of the prompt")
+            return
+        with pytest.raises(UriReadRefusedError) as exc_info:
+            authorize_uri_read(uri=uri, read_scope="org_abc/ws_1", position="image 1 of the prompt")
+        assert exc_info.value.reason == UriReadRefusalReason.FOREIGN_STORAGE_KEY
+
+    @pytest.mark.parametrize(
         "uri",
         [
             "/etc/passwd",
