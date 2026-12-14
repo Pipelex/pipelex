@@ -33,8 +33,8 @@ domain = "note_routing"
 description = "Routes a topic to the pipes writing notes about it"
 main_pipe = "main"
 
-[concept]
-Letter = "A letter about a topic"
+[concept.Letter]
+description = "A letter about a topic"
 """
 
 _OUTCOME_PIPE = """
@@ -57,6 +57,32 @@ outcomes = { write = "one_note" }
 default_outcome = "continue"
 """
 
+# What takes the place of `continue` where the outcomes give lists: the notes of a topic nothing was written about.
+_NO_NOTE = """
+[concept.Silence]
+description = "Nothing to say about a topic"
+
+[concept.Silence.structure]
+notes = { type = "list", item_type = "concept", item_concept_ref = "native.Text", description = "No note at all" }
+
+[pipe.keep_silent]
+type = "PipeLLM"
+description = "Says nothing about a topic"
+inputs = { topic = "Text" }
+output = "Silence"
+prompt = "Say nothing about $topic"
+
+[pipe.no_note]
+type = "PipeSequence"
+description = "Gives the empty list of notes"
+inputs = { topic = "Text" }
+output = "Text[]"
+steps = [
+  { pipe = "keep_silent", result = "silence" },
+  { from = "silence.notes", result = "notes" },
+]
+"""
+
 _CALLER = """
 [pipe.main]
 type = "PipeSequence"
@@ -69,22 +95,31 @@ steps = [
 """
 
 
-def _condition(*, output: str, outcomes: list[str], default_outcome: str, code: str = "main") -> str:
-    """A bundle whose condition declares `output` over the outcome pipes named, each declared as `_OUTCOME_PIPES` says."""
+def _condition(*, output: str, outcomes: list[str], default_outcome: str, code: str = "main", topic: str = "Text") -> str:
+    """A bundle whose condition declares `output` over the outcome pipes named, each declared as `_OUTCOME_PIPES` says.
+
+    With `topic` optional, an outcome pipe, which reads it plainly, is skipped without it.
+    """
     outcome_pipes = "".join(
         _OUTCOME_PIPE.format(code=pipe_code, output=ref) for pipe_code, ref in _OUTCOME_PIPES.items() if pipe_code != "maybe_note"
     )
     outcomes_table = ", ".join(f'case_{index} = "{outcome}"' for index, outcome in enumerate(outcomes))
-    return f"""{_HEAD}{outcome_pipes}{_MAYBE_NOTE}
+    return f"""{_HEAD}{outcome_pipes}{_MAYBE_NOTE}{_NO_NOTE}
 [pipe.{code}]
 type = "PipeCondition"
 description = "Routes the topic"
-inputs = {{ topic = "Text" }}
+inputs = {{ topic = "{topic}" }}
 output = "{output}"
-expression = "topic"
+expression_template = "{{% if topic %}}{{{{ topic }}}}{{% else %}}none{{% endif %}}"
 outcomes = {{ {outcomes_table} }}
 default_outcome = "{default_outcome}"
 """
+
+
+_STATIC_ADVICE = (
+    "is not declared optional. Declare it as 'Text?' when every outcome pipe gives one value. A list cannot be marked optional, so when they "
+    "give lists, map that case to a pipe giving an empty list and declare 'Text[]'. 'Anything?' takes any outcome."
+)
 
 
 async def _refusal(*, bundle: str) -> "tuple[ValidationErrorItem, str]":
@@ -102,72 +137,87 @@ async def _refusal(*, bundle: str) -> "tuple[ValidationErrorItem, str]":
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeConditionOutputMultiplicity:
     @pytest.mark.parametrize(
-        ("bundle", "message"),
+        ("bundle", "message", "expected"),
         [
             pytest.param(
                 _condition(output="Text", outcomes=["many_notes"], default_outcome="many_notes"),
                 (
                     "PipeCondition 'main' declares its output as 'Text', but its outcome pipe 'many_notes' gives 'Text[]'. Declare the "
-                    "condition's output as 'Text[]', or map it only to pipes giving one value."
+                    "condition's output as 'Text[]'."
                 ),
+                "list",
                 id="one-value-over-a-list",
             ),
             pytest.param(
                 _condition(output="Text[]", outcomes=["many_notes"], default_outcome="one_note"),
                 (
-                    "PipeCondition 'main' declares its output as 'Text[]', but its outcome pipe 'one_note' gives 'Text'. Its outcomes give one "
-                    "value for some and a list for others: make every outcome give a list, or declare the condition's output as 'Anything'."
+                    "PipeCondition 'main' declares its output as 'Text[]', but its outcome pipe 'one_note' gives 'Text'. Declare the "
+                    "condition's output as 'Anything', which takes any outcome, or make every outcome give a list, and declare it as 'Text[]'."
                 ),
+                "single",
                 id="a-list-over-a-default-outcome-giving-one-value",
             ),
             pytest.param(
                 _condition(output="Text[]", outcomes=["one_note"], default_outcome="fail"),
-                "gives 'Text'. Declare the condition's output as 'Text', or map it only to pipes giving a list.",
+                "gives 'Text'. Declare the condition's output as 'Text'.",
+                "single",
                 id="a-list-over-one-value",
             ),
             pytest.param(
                 _condition(output="Text[]", outcomes=["maybe_note"], default_outcome="fail"),
-                "gives 'Text?'. Declare the condition's output as 'Text?', or map it only to pipes giving a list.",
+                "gives 'Text?'. Declare the condition's output as 'Text?'.",
+                "single",
                 id="a-list-over-one-optional-value",
             ),
             pytest.param(
                 _condition(output="Text[3]", outcomes=["many_notes"], default_outcome="fail"),
-                "gives 'Text[]'. Declare the condition's output as 'Text[]', or map it only to pipes giving 3 values.",
+                "gives 'Text[]'. Declare the condition's output as 'Text[]'.",
+                "list",
                 id="a-fixed-count-over-an-open-list",
             ),
             pytest.param(
                 _condition(output="Text", outcomes=["three_notes"], default_outcome="fail"),
-                "gives 'Text[3]'. Declare the condition's output as 'Text[3]', or map it only to pipes giving one value.",
+                "gives 'Text[3]'. Declare the condition's output as 'Text[]'.",
+                "list",
                 id="one-value-over-a-fixed-count",
             ),
             pytest.param(
                 _condition(output="Text", outcomes=["three_notes"], default_outcome="many_notes"),
-                "gives 'Text[]'. Declare the condition's output as 'Text[]', or map it only to pipes giving one value.",
+                "gives 'Text[]'. Declare the condition's output as 'Text[]'.",
+                "list",
                 id="one-value-over-a-fixed-count-and-an-open-list",
             ),
             pytest.param(
                 _condition(output="Text", outcomes=["many_letters"], default_outcome="many_notes"),
-                "Declare the condition's output as 'Anything[]', or map it only to pipes giving one value.",
+                "Declare the condition's output as 'Anything[]'.",
+                "list",
                 id="one-value-over-lists-of-different-concepts",
             ),
             pytest.param(
                 _condition(output="Anything[]", outcomes=["many_letters"], default_outcome="one_note"),
-                "make every outcome give a list, or declare the condition's output as 'Anything'.",
+                (
+                    "Declare the condition's output as 'Anything', which takes any outcome, or make every outcome give a list, and declare it as "
+                    "'Anything[]'."
+                ),
+                "single",
                 id="a-list-of-anything-over-one-value",
             ),
             pytest.param(
                 # What `continue` asks for, `?`, is there, and no list can carry it.
                 _condition(output="Text?", outcomes=["many_notes"], default_outcome="continue"),
                 (
-                    "PipeCondition 'main' declares its output as 'Text?', but its outcome pipe 'many_notes' gives 'Text[]'. A list cannot be "
-                    "marked optional, and the condition can resolve to 'continue', which gives nothing: route that case to a pipe that gives an "
-                    "empty list instead and declare the condition's output as 'Text[]', or declare it as 'Anything?'."
+                    "PipeCondition 'main' declares its output as 'Text?', but its outcome pipe 'many_notes' gives 'Text[]'. Declare the "
+                    "condition's output as 'Anything?', which takes any outcome, or make every outcome give a list, with a pipe giving an empty "
+                    "one in place of 'continue', and declare it as 'Text[]'."
                 ),
+                "list",
                 id="an-optional-value-over-a-list-beside-continue",
             ),
         ],
     )
-    async def test_an_outcome_of_another_multiplicity_is_refused(self, load_empty_library: Callable[[], str], bundle: str, message: str) -> None:
+    async def test_an_outcome_of_another_multiplicity_is_refused(
+        self, load_empty_library: Callable[[], str], bundle: str, message: str, expected: str
+    ) -> None:
         load_empty_library()
 
         refusal, error_code = await _refusal(bundle=bundle)
@@ -177,6 +227,8 @@ class TestPipeConditionOutputMultiplicity:
         assert error_code == CoreCode.METHOD_OUTPUT_MULTIPLICITY_MISMATCH
         assert refusal.pipe_code == "main"
         assert refusal.suggested_fix is None
+        assert refusal.params is not None
+        assert refusal.params["expected"] == expected
 
     @pytest.mark.parametrize(
         "bundle",
@@ -200,31 +252,96 @@ class TestPipeConditionOutputMultiplicity:
         assert "main" in {pipe.code for pipe in result.pipes}
 
     @pytest.mark.parametrize(
-        ("output", "advice"),
+        ("declared", "outcomes", "default_outcome", "advised", "advised_outcomes", "topic"),
         [
-            (
+            pytest.param("Text", ["many_notes"], "fail", "Text[]", None, "Text", id="lists"),
+            pytest.param("Text", ["three_notes"], "fail", "Text[]", None, "Text", id="lists-of-a-fixed-count"),
+            pytest.param("Text?", ["many_notes"], "fail", "Text[]", None, "Text", id="lists-declared-optional"),
+            pytest.param("Text", ["many_notes"], "many_letters", "Anything[]", None, "Text", id="lists-of-different-concepts"),
+            pytest.param("Text[]", ["one_note"], "fail", "Text", None, "Text", id="single-values"),
+            pytest.param("Text[]", ["one_note"], "one_letter", "Anything", None, "Text", id="single-values-of-different-concepts"),
+            pytest.param("Text[]", ["maybe_note"], "fail", "Text?", None, "Text", id="single-values-one-optional"),
+            pytest.param("Text[]", ["one_note"], "fail", "Text?", None, "Text?", id="single-values-one-skipped-without-the-topic"),
+            pytest.param("Text", ["many_notes"], "one_note", "Anything", None, "Text", id="a-mix"),
+            pytest.param("Text", ["many_notes"], "one_note", "Text[]", ["many_notes"], "Text", id="a-mix-made-lists"),
+            pytest.param("Text?", ["many_notes"], "one_note", "Anything?", None, "Text", id="a-mix-declared-optional"),
+            pytest.param("Text", ["many_notes"], "maybe_note", "Anything?", None, "Text", id="a-mix-one-optional"),
+            pytest.param("Text", ["many_notes"], "one_note", "Anything?", None, "Text?", id="a-mix-one-skipped-without-the-topic"),
+            pytest.param("Text?", ["many_notes"], "continue", "Anything?", None, "Text", id="lists-beside-continue"),
+            pytest.param("Text?", ["many_notes"], "continue", "Text[]", ["many_notes", "no_note"], "Text", id="lists-in-place-of-continue"),
+            pytest.param("Text?", ["many_notes", "one_note"], "continue", "Anything?", None, "Text", id="a-mix-beside-continue"),
+            pytest.param(
+                "Text?",
+                ["many_notes", "one_note"],
+                "continue",
                 "Text[]",
-                "A list cannot be marked optional: route that case to a pipe that gives an empty list, or declare the output as 'Anything?'.",
-            ),
-            (
+                ["many_notes", "no_note"],
                 "Text",
-                (
-                    "Declare the output optional ('native.Text?'), or remove the 'continue' outcome. When its outcomes give lists, which cannot "
-                    "be marked optional, route that case to a pipe that gives an empty list instead, or declare the output as 'Anything?'."
-                ),
+                id="a-mix-made-lists-in-place-of-continue",
             ),
         ],
     )
-    async def test_continue_beside_lists_is_not_told_to_mark_one_value_optional(
-        self, load_empty_library: Callable[[], str], output: str, advice: str
+    async def test_following_the_advice_loads(
+        self,
+        load_empty_library: Callable[[], str],
+        declared: str,
+        outcomes: list[str],
+        default_outcome: str,
+        advised: str,
+        advised_outcomes: list[str] | None,
+        topic: str,
     ) -> None:
-        """Declaring `Text?` over an outcome giving a list is refused in its turn, so the advice names what does load."""
+        """The advice names the declaration, and the bundle changed as it says loads: no advice leads to another refusal."""
         load_empty_library()
 
-        refusal, _ = await _refusal(bundle=_condition(output=output, outcomes=["many_notes"], default_outcome="continue"))
+        refusal, _ = await _refusal(bundle=_condition(output=declared, outcomes=outcomes, default_outcome=default_outcome, topic=topic))
+
+        assert refusal.error_type == PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY
+        advice = refusal.message.split("Declare the condition's output as", maxsplit=1)[1]
+        assert f" '{advised}'" in advice
+        assert ("make every outcome give a list" in advice) == ("which takes any outcome" in advice)
+        assert ("in place of 'continue'" in advice) == (default_outcome == "continue")
+
+        repaired_outcomes = advised_outcomes or outcomes
+        repaired = _condition(
+            output=advised, outcomes=repaired_outcomes, default_outcome=repaired_outcomes[0] if advised_outcomes else default_outcome, topic=topic
+        )
+        load_empty_library()
+        result = await validate_bundle(mthds_contents=[repaired])
+        assert "main" in {pipe.code for pipe in result.pipes}
+
+    @pytest.mark.parametrize(
+        ("declared", "advice"),
+        [
+            ("Text", _STATIC_ADVICE),
+            ("Text[]", _STATIC_ADVICE),
+            ("Anything", "is not declared optional. Declare it as 'Anything?'."),
+            ("Anything[]", "is not declared optional. Declare it as 'Anything?'."),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("advised", "outcomes", "default_outcome"),
+        [
+            pytest.param("Text?", ["one_note"], "continue", id="single-values"),
+            pytest.param("Text[]", ["many_notes"], "no_note", id="lists-in-place-of-continue"),
+            pytest.param("Anything?", ["many_notes"], "continue", id="lists"),
+            pytest.param("Anything?", ["many_notes", "one_letter"], "continue", id="a-mix"),
+        ],
+    )
+    async def test_following_the_advice_given_to_continue_loads(
+        self, load_empty_library: Callable[[], str], declared: str, advice: str, advised: str, outcomes: list[str], default_outcome: str
+    ) -> None:
+        """A condition that can continue without declaring `?` is told what loads for single values, for lists and for any outcome."""
+        load_empty_library()
+
+        refusal, _ = await _refusal(bundle=_condition(output=declared, outcomes=outcomes, default_outcome="continue"))
 
         assert refusal.error_type == PipeValidationErrorType.OPTIONAL_OUTPUT_REQUIRED
-        assert advice in refusal.message
+        assert refusal.message.endswith(advice)
+
+        load_empty_library()
+        result = await validate_bundle(mthds_contents=[_condition(output=advised, outcomes=outcomes, default_outcome=default_outcome)])
+        assert "main" in {pipe.code for pipe in result.pipes}
 
     async def test_the_condition_is_refused_before_the_sequence_ending_with_it(self, load_empty_library: Callable[[], str]) -> None:
         """The sequence, right to declare a list, would otherwise be told, with a fix applied without asking, to declare one value."""

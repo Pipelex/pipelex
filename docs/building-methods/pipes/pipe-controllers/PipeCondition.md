@@ -54,9 +54,9 @@ What reads a condition's result, a later step or a batch, is checked against the
 | `Anything[]` | a list, of any concept |
 | `Anything` | anything, one value or a list, of any concept |
 
-Declare what the outcomes give. When some give one value and others a list, have them all give the same, or declare `Anything`. The special outcomes `continue` and `fail` run no pipe, so they are not compared, and neither is the `?` marker, which has its own rules below.
+When every outcome gives a list, declare an open one, `Text[]`, which takes any count, and when every outcome gives one value, declare `Text`. When some give one value and others a list, declare `Anything`, or make every outcome give a list and declare `Text[]`. Where the concepts differ, `Anything` takes the place of `Text`. The special outcomes `continue` and `fail` run no pipe, so they are not compared, and neither is the `?` marker, which has its own rules below.
 
-A list cannot be marked optional, so a condition whose outcomes give lists cannot use `continue` and declare `Text[]`. Route the case with nothing to do to a pipe that gives an empty list, or declare the output as `Anything?`.
+A list cannot be marked optional, so a condition whose outcomes give lists cannot use `continue` and declare `Text[]`. Map the case with nothing to do to a pipe giving an empty list in place of `continue`, or declare the output as `Anything?`, which takes any outcome.
 
 ### Example: Simple routing based on category
 
