@@ -2,8 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A `PipeFunc` can open the files of its inputs**: `working_memory.file_path(document)` gives a function the path of a local copy of a document, an image or an audio, so `openpyxl`, `pandas` or the standard library can read it. It covers every file of the inputs the step declares, nested ones included, keeps the file's name and extension, and refuses any other file of the run with an error saying to declare the input. The copy is deleted when the call ends.
+- **A sandbox plugin can hand those files to its sandbox**: `write_input_files_for_sandbox(request=…, directory=…, max_file_bytes=…, max_total_bytes=…)`, beside `inline_stored_values_for_sandbox`, writes the files and a `manifest.json` into a directory of the host's, one at a time and under the run's read scope; `pipe_func_transported_entrypoint` takes the directory the plugin carried over as an optional fourth argument, and `run_pipe_func_transported_at` as `input_files_dir`.
+
 ### Changed
 
+- **A `PipeFunc` step reads the files of its declared inputs before its function runs (Breaking)**: a file that does not exist, does not answer, is past the size limit (`input.too_large`) or lies outside the run's read scope now fails the step before its function is called, with an error naming the input, even when the function never opens the file or only passes the document along. A dry run still reads none.
 - **A construct's template fields must guard optional inputs (Breaking)**: a template field of a `PipeCompose` construct, nested ones included, that reads a `?` input without a guard, such as `{ template = "Note: $note" }`, is now refused when the method loads, as `optional_input_unguarded` under `method.optional_unhandled`, as every other template already was. Guard it with `@?note`, `{% if note %}…{% endif %}` or an inline `… if note is defined else …`.
 
 ### Fixed

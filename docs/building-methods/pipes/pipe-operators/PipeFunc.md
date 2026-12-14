@@ -72,6 +72,66 @@ function_name = "funcs.totals.concatenate_texts"
 
 A folder of modules, such as `funcs/` here, is a package with or without an `__init__.py`.
 
+## Opening the file of an input
+
+A `Document`, an `Image` or an `Audio` reaches your function as a reference: its `url` names the file and does not open it. To read the file, ask the working memory for a local copy with `working_memory.file_path(document)`, which returns a `pathlib.Path` you hand to any library that opens a file. This function adds up a column of an Excel workbook:
+
+```python
+# budgeting/funcs/budget.py
+
+import openpyxl
+
+from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.text_content import TextContent
+from pipelex.system.registries.func_registry import pipe_func
+
+
+@pipe_func()
+def total_budget(working_memory: WorkingMemory) -> TextContent:
+    """Add up the amounts in the second column, below the header."""
+    document = working_memory.get_stuff_as_document(name="budget")
+    workbook = openpyxl.load_workbook(working_memory.file_path(document), data_only=True)
+    amounts = [row[1].value for row in workbook.worksheets[0].iter_rows(min_row=2)]
+    return TextContent(text=str(sum(amount for amount in amounts if amount is not None)))
+```
+
+```toml
+# budgeting/budgeting.mthds
+
+[pipe.total_budget]
+type          = "PipeFunc"
+description   = "Add up the amounts of the budget workbook"
+inputs        = { budget = "Document" }
+output        = "Text"
+function_name = "funcs.budget.total_budget"
+```
+
+`openpyxl` is a package beyond the standard library, so the method declares it in its [`requirements.txt`](#declaring-the-packages-your-functions-need).
+
+**Which files you can open.** Every file of the inputs the step declares in `inputs`, at any depth: each item of a `Document[]`, a document or an image held by a field of a structured concept, the images and the view of a `Page`. Pass the content as you read it from the memory, such as `working_memory.file_path(claim.photo)`. A file that only an undeclared input holds is refused with an error saying so, even though the function sees that input in its working memory: declare the input in the step's `inputs`. The sources of a `SearchResult` are web pages it cites rather than files, so they have no local copy.
+
+**What the path names.** A temporary copy made for this one call, whose name is the file's own with any unsafe character removed. The extension is kept, and added from the file's type when the name has none, since some libraries, `openpyxl` among them, refuse a path whose extension they do not know. The copy is deleted when the function returns, so return what you read from it and never its path, as a document's `url` for instance. Returning the document you were given is fine: it keeps its own `url`. Changing the copy changes nothing of the original, and two steps running at once each have their own.
+
+**When a file cannot be read.** Every file of the declared inputs is read before the function runs, whether or not the function opens it. A file that does not exist, a URL that does not answer, a file too large or a file the run may not read fails the step before any of your code runs, with an error naming the input, such as `claims[2].photo`. So a step that only passes a document along fails too when the document's file cannot be read.
+
+### How large a file can be
+
+- **Locally**, one file can hold up to `max_fetch_bytes` under `[runtime.network]`, 100 MB by default ([network configuration](../../../configuration/config-technical/network-config.md)), and the files of a call have no limit together.
+- **On a sandbox-hosted deployment**, the deployment sets the most one file may hold and the most the files of one call may hold together. The hosted Pipelex API allows 50 MiB for one file and 100 MiB for one call.
+
+A file past a limit fails the step with `input.too_large`, naming the input, the limit and the size.
+
+A workbook takes far more memory open than on disk. In its default mode, `openpyxl` holds every cell, and a densely filled workbook of 20 MiB needs about 800 MiB of memory, close to all that a Daytona sandbox of the hosted API has. For a large workbook, open it in read-only mode, which reads the rows one after the other and needs little memory whatever the size:
+
+```python
+workbook = openpyxl.load_workbook(working_memory.file_path(document), read_only=True, data_only=True)
+for row in workbook.worksheets[0].iter_rows(min_row=2, values_only=True):
+    ...
+workbook.close()
+```
+
+`pandas.read_excel` also stays well below the default mode. Read-only mode gives no links, though: its cells have no `hyperlink` attribute, so a function that reads the link behind a cell must use the default mode, and is the one memory limits. Reading every cell of a large workbook also takes time, whatever the mode, and a sandbox gives a function a short time limit, 60 seconds on the hosted API.
+
 ## The function name
 
 `function_name` is a dotted import path: the module's path from the tree's root, its folders and its file name without `.py` joined by dots, then the function's name. A `function_name` holding no dot names no module, and is refused as the bundle is read, the message naming the migration command below.
@@ -102,6 +162,8 @@ The guard covers imports only. A file your function reads with `open()` is not c
 
 On a sandbox-hosted deployment, the runner never imports a method's Python. Validation proves each function's form from the method's files, and each call of a `PipeFunc` step runs in a sandbox that receives every file of the step's tree except its `.mthds` files, written at their paths in the tree, the tree's root first on the import path. The run carries none of those files: it names the step's tree by its digest, and whoever runs the call reads the files through the deployment's method file store. A run handed to a worker goes on after the folder the runner read the method from is gone, because the orchestrator that hands it over first copies the trees of the run's steps into the store the worker reads. A structure class is refused wherever the load finds one, in the library directory's own tree or in a package or repository nested in it. The sandbox generates the `structures` module from the method's concepts, so a function can `from structures import <domain>__<Concept>` without the method shipping a copy.
 
+A sandbox has no network access and reaches no storage, so the deployment hands it the data of the call. It receives the run's working memory, the stored texts in it included, and [the files of the inputs the step declares](#opening-the-file-of-an-input), which the deployment reads itself, under the run's own read permissions, before it starts the sandbox. It receives no other file of the run, no credential and no signed link: a document of an undeclared input stays a reference. Opening a file works the same locally and there, so `working_memory.file_path(document)` needs no change between the two.
+
 ## Migrating flat function names
 
 A `PipeFunc` step used to name its function by a flat name, the key under which a process-wide function registry held every `@pipe_func` function of every scanned directory, and `@pipe_func(name="...")` gave a function another key. The registry is retired: a flat name is refused, and `@pipe_func()` takes no argument. One command rewrites a method:
@@ -127,6 +189,7 @@ When your functions import a package beyond Pipelex and the standard library, su
 | `description`   | string | A description of the function operation.                                                                         | Yes      |
 | `function_name` | string | The function's import path from the root of the method tree, such as `"funcs.totals.compute_totals"`.          | Yes      |
 | `output`        | string | The concept to associate with the function's return value.                                                       | Yes      |
+| `inputs`        | table  | The inputs the step reads, by name. Their files are the ones the function can open with `working_memory.file_path(...)`. | No       |
 
 ## Related Documentation
 
