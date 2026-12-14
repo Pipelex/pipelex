@@ -1,0 +1,45 @@
+domain      = "parcel_counter"
+description = "Writing the label of a parcel, where the sender may have left no note and no return address"
+main_pipe   = "write_label"
+
+[concept.Sender]
+description = "Who is sending a parcel"
+
+[concept.Sender.structure]
+name = { type = "text", description = "The sender's name", required = true }
+town = { type = "text", description = "The sender's town" }
+
+[concept.ReturnSlip]
+description = "The slip that brings a parcel back"
+
+[concept.ReturnSlip.structure]
+reason = { type = "text", description = "Why a parcel comes back", required = true }
+town   = { type = "text", description = "The town it comes back to" }
+
+[concept.ParcelLabel]
+description = "The label stuck on a parcel"
+
+[concept.ParcelLabel.structure]
+destination = { type = "text", description = "Where the parcel goes", required = true }
+note        = { type = "text", description = "The sender's note, when there is one" }
+handling    = { type = "text", description = "How to handle the parcel", default_value = "standard" }
+from_name   = { type = "text", description = "The sender's name, when it is known" }
+remark      = { type = "text", description = "A remark that names the note when there is one" }
+return_slip = { type = "concept", concept_ref = "parcel_counter.ReturnSlip", description = "The return slip" }
+
+[pipe.write_label]
+type        = "PipeCompose"
+description = "Puts the label together from what the sender gave"
+inputs      = { destination = "Text", note = "Text?", handling = "Text?", sender = "Sender?" }
+output      = "ParcelLabel"
+
+[pipe.write_label.construct]
+destination = { from = "destination" }
+note        = { from = "note" }
+handling    = { from = "handling" }
+from_name   = { from = "sender.name" }
+remark      = { template = "To $destination{% if note %}, note: $note{% endif %}" }
+
+[pipe.write_label.construct.return_slip]
+reason = "Not collected"
+town   = { from = "sender.town" }

@@ -1,0 +1,12 @@
+name = "invalid_optional_input_unguarded_construct"
+description = "An allotment card whose line names the crop without allowing for the gardener having given none"
+
+validity = "invalid"
+tier = "static"
+granularity = "focused"
+
+covers = [
+  "error.optional_input_unguarded",
+]
+
+expected_error = "optional_input_unguarded"

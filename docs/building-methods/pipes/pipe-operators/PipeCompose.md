@@ -166,7 +166,29 @@ The referenced value must be a list, and every item must carry the key attribute
 
 A `from` path and a `list_to_dict_keyed_by` name read public fields only: validation refuses a segment starting with an underscore, such as `{ from = "order._stuff" }`, for the reason the [Template Sandbox](../../../under-the-hood/template-sandbox.md) gives.
 
-A `from` path reaching a field that holds nothing, such as an optional `order.note` left unset, gives the target field nothing. A target field with a `default_value` is left unset and takes its default, since it never holds nothing; an optional one holds nothing; and a required one is refused. A Python class field typed `X | None` holds nothing whether it is required or defaulted. With `list_to_dict_keyed_by`, a path holding nothing is refused, since the modifier needs a list.
+A `from` path reaching a field that holds nothing, such as an optional `order.note` left unset, gives the target field nothing, and so does one crossing such a field, as `order.address.town` does when `address` is unset. A target field with a `default_value` is left unset and takes its default, since it never holds nothing; an optional one holds nothing; and a required one is refused. A Python class field typed `X | None` holds nothing whether it is required or defaulted. With `list_to_dict_keyed_by`, a path holding nothing is refused, since the modifier needs a list.
+
+A `from` path starting from an [optional input](../understanding-optionality.md) that is absent follows the same rule, whether it names the input alone or a field of it. Here the caller may leave out `note` and `sender`:
+
+```toml
+[concept.ParcelLabel.structure]
+destination = { type = "text", description = "Where the parcel goes", required = true }
+note        = { type = "text", description = "The sender's note, when there is one" }
+from_name   = { type = "text", description = "The sender's name", default_value = "unknown" }
+
+[pipe.write_label]
+type        = "PipeCompose"
+description = "Put the label together from what the sender gave"
+inputs      = { destination = "Text", note = "Text?", sender = "Sender?" }
+output      = "ParcelLabel"
+
+[pipe.write_label.construct]
+destination = { from = "destination" }
+note        = { from = "note" }
+from_name   = { from = "sender.name" }
+```
+
+Run with only a `destination`, the label holds no `note`, and its `from_name` is `"unknown"`. A required field, or a `list_to_dict_keyed_by`, cannot do without its value: fed from an optional input that is absent, it fails the run as `pipe.output_invalid`. Feed it from a plain input instead, whose absence skips the pipe. A template field reading an optional input must guard it, as `{ template = "To $destination{% if note %}, note: $note{% endif %}" }` does: validation refuses an unguarded reference as `optional_input_unguarded` (see [Guarding Templates Over Optional Inputs](../understanding-optionality.md#guarding-templates-over-optional-inputs)).
 
 A `Text`, `Markdown`, `Html` or `JSON` input whose value is held in storage, as a large text is, is read in full by a `from` field that takes its value: a whole `Text` copied into a `text` field, or a path ending on the value, such as `{ from = "report.text" }`. A `from` field copying the input into a field typed by its concept keeps it as it is, its value still in storage.
 
