@@ -9,20 +9,23 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
+from pydantic import Field
 from pytest_mock import MockerFixture
 
 from pipelex.config import get_config
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.pipes.exceptions import PipeRunError
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import ProblemView
 from pipelex.graph.graph_tracer import GraphTracer
 from pipelex.graph.graphspec import GraphSpec
+from pipelex.pipe_run.pipe_router_protocol import PipeRouterProtocol
 from pipelex.pipeline.exceptions import PipelineExecutionError
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
-from pipelex.runtime_hub import scoped_event_log
+from pipelex.runtime_hub import get_class_registry, scoped_event_log
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.registries.func_registry import pipe_func
 from pipelex.tracing.in_memory_event_log import InMemoryEventLog
@@ -103,16 +106,58 @@ inputs = {{ sentence = "Text" }}
 output = "Text[]"
 function_name = "{_MODULE}.flat_batch_break_its_promise"
 
-[pipe.route_to_one_word]
-type = "PipeCondition"
-description = "Declares a list, and routes to a pipe giving one text"
+[pipe.search_sentence]
+type = "PipeSearch"
+description = "Declares a list of results, and gives the one result a search gives"
 inputs = {{ sentence = "Text" }}
-output = "Text[]"
-expression = "'one'"
-default_outcome = "fail"
+output = "SearchResult[]"
+prompt = "What is said of $sentence"
 
-[pipe.route_to_one_word.outcomes]
-one = "guess_one_word"
+[pipe.promise_one_word]
+type = "PipeFunc"
+description = "Promises one text, and returns a list of words"
+inputs = {{ sentence = "Text" }}
+output = "Text"
+function_name = "{_MODULE}.flat_batch_return_a_list"
+
+[pipe.shout_word_of_group]
+type = "PipeCompose"
+description = "Writes a word beside the sentence it goes with"
+inputs = {{ word = "Text", sentence = "Text" }}
+output = "Text"
+template = "$sentence/$word"
+
+[pipe.shout_words_of_group]
+type = "PipeBatch"
+description = "Writes each word beside the sentence it goes with"
+inputs = {{ words = "Text[]", sentence = "Text" }}
+output = "Text[]"
+branch_pipe_code = "shout_word_of_group"
+input_list_name = "words"
+input_item_name = "word"
+
+[pipe.shout_words_through_a_sequence]
+type = "PipeSequence"
+description = "Runs the batch of the words as its only step"
+inputs = {{ words = "Text[]", sentence = "Text" }}
+output = "Text[]"
+steps = [
+  {{ pipe = "shout_words_of_group", result = "shouted" }},
+]
+"""
+
+# A concept whose Python class, registered by the test reading it, is itself a list.
+_BASKET_PIPES = """
+[concept.Basket]
+description = "A basket of apples, whose Python class is itself a list"
+structure = "FlatBatchBasket"
+
+[pipe.fill_basket]
+type = "PipeLLM"
+description = "Fills one basket with apples"
+inputs = { sentence = "Text" }
+output = "Basket"
+prompt = "Fill a basket after reading $sentence"
 """
 
 _PIPE_BATCH_MAIN = """
@@ -134,6 +179,18 @@ inputs = {{ sentences = "Text[]" }}
 output = "{output}"
 steps = [
   {{ pipe = "{branch}", batch_over = "sentences", batch_as = "sentence", result = "joined"{step_options} }},
+]
+"""
+
+# A step batching a pipe that is, or ends in, a declared `PipeBatch` over a list of its own.
+_NESTED_BATCH_MAIN = """
+[pipe.main]
+type = "PipeSequence"
+description = "Runs a batch on each sentence"
+inputs = {{ {inputs} }}
+output = "Text[]"
+steps = [
+  {{ pipe = "{branch}", batch_over = "{batch_over}", batch_as = "sentence", result = "joined" }},
 ]
 """
 
@@ -160,6 +217,7 @@ branches = [
 """
 
 _SENTENCES: "PipelineInputs" = {"sentences": ["one two", "three", "four five six"]}
+_RAISING = "raise"
 _WORDS = ["one", "two", "three", "four", "five", "six"]
 
 
@@ -175,8 +233,26 @@ def flat_batch_split_words(working_memory: WorkingMemory) -> ListContent[TextCon
 @pipe_func()
 def flat_batch_break_its_promise(working_memory: WorkingMemory) -> ListContent[TextContent]:
     the_text = TextContent(text=working_memory.get_stuff_as_str(name="sentence"))
+    if the_text.text == _RAISING:
+        msg = "This sentence makes the function raise"
+        raise ValueError(msg)
     # The annotation is what the load reads, and nothing holds the returned value to it.
     return cast("ListContent[TextContent]", the_text)
+
+
+@pipe_func()
+def flat_batch_return_a_list(working_memory: WorkingMemory) -> TextContent:
+    the_words = flat_batch_split_words(working_memory)
+    # As above, the other way round: the annotation says one text.
+    return cast("TextContent", the_words)
+
+
+class FlatBatchApple(StructuredContent):
+    variety: str = Field(description="The variety of the apple")
+
+
+class FlatBatchBasket(ListContent[FlatBatchApple]):
+    """A structure class that is itself a list, which a class-backed concept may name: one basket is one value."""
 
 
 def _main_items(*, content: StuffContent) -> list[StuffContent]:
@@ -255,31 +331,113 @@ class TestPipeBatchFlatResult:
 
         assert [_texts(items=_main_items(content=item)) for item in items] == [["one", "two"], ["three"], ["four", "five", "six"]]
 
+    async def test_a_concept_whose_class_is_a_list_gives_one_item(self) -> None:
+        """One `Basket` is one value, though its content is a list of apples, so a pipe declaring one gives one item."""
+        get_class_registry().register_class(FlatBatchApple)
+        get_class_registry().register_class(FlatBatchBasket)
+        try:
+            items = await _run_items(
+                bundle=_bundle(main=_PIPE_BATCH_MAIN, branch="fill_basket", output="Basket[]") + _BASKET_PIPES, mode=PipeRunMode.DRY
+            )
+        finally:
+            get_class_registry().unregister_class_by_name(FlatBatchBasket.__name__)
+            get_class_registry().unregister_class_by_name(FlatBatchApple.__name__)
+
+        assert [type(item).__name__ for item in items] == [FlatBatchBasket.__name__] * len(cast("list[str]", _SENTENCES["sentences"]))
+
+    @pytest.mark.parametrize("mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
     @pytest.mark.parametrize(
-        ("branch", "mode"),
+        ("branch", "inputs", "batch_over"),
         [
-            pytest.param("promise_words", PipeRunMode.LIVE, id="a-function-returning-one-value"),
-            pytest.param("route_to_one_word", PipeRunMode.DRY, id="a-condition-whose-outcome-gives-one-value"),
+            pytest.param("shout_words_of_group", {"sentences": ["s1", "s2"], "words": ["w1", "w2"]}, "sentences", id="a-batch-itself"),
+            pytest.param("shout_words_through_a_sequence", {"sentences": ["s1", "s2"], "words": ["w1", "w2"]}, "sentences", id="through-a-sequence"),
+            pytest.param("shout_words_of_group", {"words": ["s1", "s2"]}, "words", id="both-over-the-same-name"),
         ],
     )
-    async def test_a_branch_declaring_a_list_and_returning_one_value_fails_the_run(self, branch: str, mode: PipeRunMode) -> None:
+    async def test_a_batch_whose_pipe_is_a_batch_runs_each_over_its_own_list(
+        self, branch: str, inputs: "PipelineInputs", batch_over: str, mode: PipeRunMode
+    ) -> None:
+        """The inner batch reads its own list and item names, never the outer batch's, which its run is not handed."""
+        declared_inputs = ", ".join(f'{name} = "Text[]"' for name in inputs)
+        bundle = _BRANCH_PIPES + _NESTED_BATCH_MAIN.format(inputs=declared_inputs, branch=branch, batch_over=batch_over)
+
+        items = await _run_items(bundle=bundle, mode=mode, inputs=inputs)
+
+        outer_texts = cast("list[str]", inputs[batch_over])
+        inner_texts = cast("list[str]", inputs["words"])
+        assert len(items) == len(outer_texts) * len(inner_texts)
+        if mode.is_live:
+            assert _texts(items=items) == [f"{outer}/{inner}" for outer in outer_texts for inner in inner_texts]
+
+    @pytest.mark.parametrize(
+        ("branch", "output", "mode", "returned", "params"),
+        [
+            pytest.param(
+                "promise_words",
+                "Text[]",
+                PipeRunMode.LIVE,
+                "declares its output as 'Text[]', a list, but its run on item 1 of 'sentences' returned a single value",
+                {"declared": "list", "produced": "single"},
+                id="a-function-declaring-a-list-and-returning-one-value",
+            ),
+            pytest.param(
+                "search_sentence",
+                "SearchResult[]",
+                PipeRunMode.DRY,
+                "declares its output as 'SearchResult[]', a list, but its run on item 1 of 'sentences' returned a single value",
+                {"declared": "list", "produced": "single"},
+                id="a-search-declaring-a-list",
+            ),
+            pytest.param(
+                "promise_one_word",
+                "Text[]",
+                PipeRunMode.LIVE,
+                "declares its output as 'Text', a single value, but its run on item 1 of 'sentences' returned a list",
+                {"declared": "single", "produced": "list"},
+                id="a-function-declaring-one-value-and-returning-a-list",
+            ),
+        ],
+    )
+    async def test_a_branch_returning_another_multiplicity_than_it_declares_fails_the_run(
+        self, branch: str, output: str, mode: PipeRunMode, returned: str, params: dict[str, str]
+    ) -> None:
         """The batch fails rather than storing a value its type denies, and names the branch and what it declares."""
         with pytest.raises(PipelineExecutionError) as exc_info:
-            await _run_items(bundle=_bundle(main=_PIPE_BATCH_MAIN, branch=branch), mode=mode)
+            await _run_items(bundle=_bundle(main=_PIPE_BATCH_MAIN, branch=branch, output=output), mode=mode)
 
         cause: BaseException | None = exc_info.value
         while cause is not None and not isinstance(cause, PipeRunError):
             cause = cause.__cause__
         assert isinstance(cause, PipeRunError)
         assert cause.pipe_code == branch
-        assert (
-            f"Batched pipe '{branch}' declares its output as 'Text[]', a list, but its run on item 1 of 'sentences' returned a single value"
-            in str(cause)
-        )
+        assert f"Batched pipe '{branch}' {returned}" in str(cause)
         problem = exc_info.value.to_problem(view=ProblemView.CALLER)
         assert problem.code == CoreCode.PIPE_OUTPUT_MULTIPLICITY
         assert problem.params is not None
-        assert problem.params.as_wire() == {"pipe": branch, "output": "Text", "declared": "list", "produced": "single"}
+        assert problem.params.as_wire() == {"pipe": branch, "output": "output", **params}
+
+    @pytest.mark.parametrize("branch", ["promise_words", "promise_one_word"])
+    async def test_a_refused_result_starts_no_further_branch(self, mocker: MockerFixture, branch: str) -> None:
+        """Each result is checked as its branch ends, so no item after it is run, or billed, for a batch that fails anyway."""
+        mocker.patch("pipelex.pipe_run.pipe_run_params_factory.resolve_batch_max_concurrency", return_value=1)
+        router_spy = mocker.spy(PipeRouterProtocol, "run_batch_branch")
+
+        with pytest.raises(PipelineExecutionError) as exc_info:
+            await _run_items(bundle=_bundle(main=_PIPE_BATCH_MAIN, branch=branch), mode=PipeRunMode.LIVE)
+
+        assert exc_info.value.to_problem(view=ProblemView.CALLER).code == CoreCode.PIPE_OUTPUT_MULTIPLICITY
+        assert router_spy.call_count == 1
+
+    async def test_a_refused_result_is_reported_before_the_failure_of_a_later_branch(self, mocker: MockerFixture) -> None:
+        """Of the branches that fail, the batch reports the first in the list, a refused result included."""
+        mocker.patch("pipelex.pipe_run.pipe_run_params_factory.resolve_batch_max_concurrency", return_value=None)
+
+        with pytest.raises(PipelineExecutionError) as exc_info:
+            await _run_items(
+                bundle=_bundle(main=_PIPE_BATCH_MAIN, branch="promise_words"), mode=PipeRunMode.LIVE, inputs={"sentences": ["one two", _RAISING]}
+            )
+
+        assert exc_info.value.to_problem(view=ProblemView.CALLER).code == CoreCode.PIPE_OUTPUT_MULTIPLICITY
 
     async def test_the_graph_keeps_one_aggregation_edge_per_branch(self, mocker: MockerFixture) -> None:
         """Each edge leaves the branch whose list was joined, on the in-process tracer and on the event-replay assembler.

@@ -10,14 +10,11 @@ These checks belong to a pipe's validation with the library, never to its static
 
 from typing import TYPE_CHECKING
 
-from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.exceptions import PipeValidationError
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
-from pipelex.interpreter_hub import get_concept_library
 from pipelex.validation_error_types import PipeValidationErrorType
 
 if TYPE_CHECKING:
-    from pipelex.core.concepts.concept import Concept
     from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
     from pipelex.pipe_run.pipe_run_params import BatchParams
 
@@ -62,13 +59,3 @@ def listed_item_refusal(
         provided_concept_code=item_spec.concept.concept_ref,
         required_concept_codes=[item_spec.concept.concept_ref],
     ).with_params(pipe=batched_pipe.code, input=item_name, declared=declared_ref, expected=[single_ref])
-
-
-def is_list_readable_by_item(*, list_concept: "Concept", item_concept: "Concept") -> bool:
-    """Whether the items of a list of `list_concept` satisfy a batched pipe reading each one as `item_concept`.
-
-    An item read as `Anything` or `Dynamic` takes any value, and a refining concept satisfies the one it refines.
-    """
-    if item_concept.code in {NativeConceptCode.DYNAMIC, NativeConceptCode.ANYTHING}:
-        return True
-    return get_concept_library().is_compatible(tested_concept=list_concept, wanted_concept=item_concept)

@@ -34,7 +34,7 @@ from pipelex.pipe_controllers.absence_taint import (
     optional_input_taints,
     scan_taint_triggers,
 )
-from pipelex.pipe_controllers.batch.batch_contract import is_list_readable_by_item, listed_item_refusal
+from pipelex.pipe_controllers.batch.batch_contract import listed_item_refusal
 from pipelex.pipe_controllers.binding.binding_derivation import BindingDerivation
 from pipelex.pipe_controllers.binding.binding_step import BindingOutcome, BindingStep
 from pipelex.pipe_controllers.binding.exceptions import BindingStepRunError
@@ -662,7 +662,8 @@ class PipeSequence(PipeController):
                     declared=stored_ref,
                     expected=[self._render_spec(stuff_spec=StuffSpec(concept=stored_spec.concept, multiplicity=True))],
                 )
-            if item_need is None or is_list_readable_by_item(list_concept=stored_spec.concept, item_concept=item_need.concept):
+            # An item read as `Anything` or `Dynamic` is compatible with any concept.
+            if item_need is None or get_concept_library().is_compatible(tested_concept=stored_spec.concept, wanted_concept=item_need.concept):
                 continue
             if is_stored_by_pipe_step and self._is_concept_known_only_at_run(stuff_spec=stored_spec):
                 continue

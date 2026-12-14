@@ -175,7 +175,9 @@ class TestPipeBatchLoadRefusals:
         )
 
     @pytest.mark.parametrize("form", list(_GROUP_BATCHES))
-    @pytest.mark.parametrize(("item", "list_input"), [("Text", "Text[]"), ("Text[1]", "Text[]"), ("Anything", "Text[]"), ("Parcel", "Parcel[]")])
+    @pytest.mark.parametrize(
+        ("item", "list_input"), [("Text", "Text[]"), ("Text[1]", "Text[]"), ("Anything", "Text[]"), ("Dynamic", "Parcel[]"), ("Parcel", "Parcel[]")]
+    )
     async def test_an_item_declared_as_one_value_loads(self, load_empty_library: Callable[[], str], form: str, item: str, list_input: str) -> None:
         load_empty_library()
 
@@ -244,6 +246,14 @@ class TestPipeBatchLoadRefusals:
                 CoreCode.METHOD_OUTPUT_MULTIPLICITY_MISMATCH,
                 "Declare its output as 'Text[]'.",
                 id="one-value-of-another-concept-as-the-output",
+            ),
+            pytest.param(
+                # The declared concept is one the branch pipe's refines, so the remedy keeps it and changes the count alone.
+                _pipe_batch_bundle(branch="pack_parcel", list_input="Parcel[]", output="Parcel"),
+                PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY,
+                CoreCode.METHOD_OUTPUT_MULTIPLICITY_MISMATCH,
+                "Declare its output as 'Parcel[]'.",
+                id="one-value-of-the-parent-concept-as-the-output",
             ),
             pytest.param(
                 _pipe_batch_bundle(branch="label_parcel", list_input="Parcel[]", output="Parcel[]"),
