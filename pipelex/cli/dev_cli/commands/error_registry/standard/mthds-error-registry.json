@@ -1,5 +1,5 @@
 {
-  "version": "11.2.0",
+  "version": "12.0.0",
   "base_url": "https://mthds.ai/errors",
   "extension_prefixes": [
     {
@@ -2202,11 +2202,11 @@
       "steps": {
         "actor": {
           "kind": "change_method",
-          "detail": "Guard '{input}' where it is used, or declare the receiving side optional, then validate the method again."
+          "detail": "Guard '{input}' where it is used, declare the receiving side optional, or make '{input}' itself no longer optional, then validate the method again."
         },
         "other": {
           "kind": "contact_owner",
-          "detail": "Ask the method's owner to guard the optional '{input}' in pipe '{pipe}'."
+          "detail": "Ask the method's owner to handle the optional '{input}' in pipe '{pipe}': guard it where it is used, declare the receiving side optional, or make '{input}' itself no longer optional."
         }
       },
       "params": {
@@ -2225,17 +2225,22 @@
             "condition",
             "condition_output",
             "template",
-            "parallel_branch"
+            "parallel_branch",
+            "construct_field"
           ],
-          "description": "Where the value escapes: `sequence_step` when it escapes through a step or a sequence whose boundary is not optional, `condition` when it escapes through a condition whose boundary is not optional, `condition_output` when a `PipeCondition` can continue without producing its output while that output is not `?`, `template` when a template reads it without a guard, and `parallel_branch` when a maybe-absent PipeParallel branch feeds a required structured field."
+          "description": "Where the value escapes: `sequence_step` when it escapes through a step or a sequence whose boundary is not optional, `condition` when it escapes through a condition whose boundary is not optional, `condition_output` when a `PipeCondition` can continue without producing its output while that output is not `?`, `template` when a template reads it without a guard, `parallel_branch` when a maybe-absent PipeParallel branch feeds a required structured field, and `construct_field` when a `from` path of a PipeCompose construct reads an optional input into a required field or under `list_to_dict_keyed_by`."
         }
       },
-      "meaning": "A maybe-absent input or output is used where a value is required: it escapes through a step, a sequence or a condition whose boundary is not optional, a `PipeCondition` can continue without producing its output while that output is not `?`, a template reads it without a guard, or a maybe-absent PipeParallel branch feeds a required structured field.",
-      "what_to_do": "Guard the read, declare the receiving output or field optional with `?`, or force the input with `!` when it is always present at that point.",
+      "meaning": "A maybe-absent input or output is used where a value is required: it escapes through a step, a sequence or a condition whose boundary is not optional, a `PipeCondition` can continue without producing its output while that output is not `?`, a template reads it without a guard, a maybe-absent PipeParallel branch feeds a required structured field, or a `from` path of a PipeCompose construct reads an optional input into a required field or under `list_to_dict_keyed_by`.",
+      "what_to_do": "Guard the read, declare the receiving output optional with `?`, stop requiring the receiving structure field (and give it a default if you want one), or force the input with `!` when it is always present at that point. A construct field can also be written as a template that guards the read, or its input can drop the `?`, so that the pipe is skipped when the value is absent. Under `list_to_dict_keyed_by`, the input itself must stop being optional.",
       "see": [
         {
           "title": "Optionality",
           "href": "language/optionality.md#validation-surface"
+        },
+        {
+          "title": "Operator: PipeCompose, Construct Mode",
+          "href": "spec/mthds-format.md#construct-mode"
         }
       ]
     },
