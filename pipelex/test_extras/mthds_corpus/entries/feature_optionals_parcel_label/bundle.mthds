@@ -1,4 +1,4 @@
-domain      = "parcel_counter"
+domain      = "parcel_labelling"
 description = "Writing the label of a parcel, where the sender may have left no note and no return address"
 main_pipe   = "write_label"
 
@@ -25,7 +25,7 @@ note        = { type = "text", description = "The sender's note, when there is o
 handling    = { type = "text", description = "How to handle the parcel", default_value = "standard" }
 from_name   = { type = "text", description = "The sender's name, when it is known" }
 remark      = { type = "text", description = "A remark that names the note when there is one" }
-return_slip = { type = "concept", concept_ref = "parcel_counter.ReturnSlip", description = "The return slip" }
+return_slip = { type = "concept", concept_ref = "parcel_labelling.ReturnSlip", description = "The return slip" }
 
 [pipe.write_label]
 type        = "PipeCompose"
