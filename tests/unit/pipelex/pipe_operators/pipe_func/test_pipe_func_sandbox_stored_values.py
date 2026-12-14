@@ -6,6 +6,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
+import pytest
+from mthds.protocol.problem.registry import CoreCode
 from pytest_mock import MockerFixture
 
 from pipelex.config import get_config
@@ -29,9 +32,14 @@ from pipelex.pipe_operators.func.pipe_func_execution_transport import (
 )
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.pipelex import Pipelex
+from pipelex.pipeline.exceptions import PipelineInputFileFormatError
+from pipelex.system.entry_file_reads import entry_file_url_digest
+from pipelex.system.fetched_file_constraints import FetchedFileConstraint, FetchedFileConstraints
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.tools.misc.fetched_file_checks import fetched_file_constraints_in_force
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
+from tests.unit.pipelex.tools.misc.served_response import served_response
 
 READ_SCOPE = "org_abc"
 STORAGE_SCOPE = "org_abc/mt_1/run_1"
@@ -66,7 +74,7 @@ async def summarize_notes(working_memory: WorkingMemory) -> TextContent:
 
 
 @contextmanager
-def _notes_request(*, tmp_path: Path, notes_url: str) -> Generator[PipeFuncExecutionRequest, None, None]:
+def _notes_request(*, tmp_path: Path, notes_url: str, constraints: FetchedFileConstraints = ()) -> Generator[PipeFuncExecutionRequest, None, None]:
     """The request a sandbox-hosted deployment builds for the step, its notes a stored text, its library open while the call runs."""
     method_dir = tmp_path / "notes_method"
     (method_dir / "notes_funcs").mkdir(parents=True)
@@ -89,7 +97,8 @@ def _notes_request(*, tmp_path: Path, notes_url: str) -> Generator[PipeFuncExecu
                 )
                 yield build_pipe_func_execution_request(
                     job_metadata=JobMetadata(
-                        run_metadata=RunMetadata(storage_scope=STORAGE_SCOPE, read_scope=READ_SCOPE, user_id="user", pipeline_run_id="run")
+                        run_metadata=RunMetadata(storage_scope=STORAGE_SCOPE, read_scope=READ_SCOPE, user_id="user", pipeline_run_id="run"),
+                        fetched_file_constraints=constraints,
                     ),
                     pipe_code="notes_demo.summarize_notes",
                     function_name="notes_funcs.summary.summarize_notes",
@@ -173,3 +182,32 @@ class TestPipeFuncSandboxStoredValues:
         with _notes_request(tmp_path=tmp_path, notes_url=notes_url) as request:
             inline_request = asyncio.run(inline_stored_values_for_sandbox(request=request))
             assert asyncio.run(inline_stored_values_for_sandbox(request=inline_request)) is inline_request
+
+    @pytest.mark.parametrize(("content_type", "is_refused"), [("text/html", True), ("text/csv", False)])
+    def test_a_text_at_an_address_an_enclosing_slot_holds_is_held_to_that_slot(
+        self, tmp_path: Path, mocker: MockerFixture, content_type: str, is_refused: bool
+    ) -> None:
+        """The notes are a text at an http address the entry pipe also receives as a CSV file; the request alone says so."""
+        mocker.patch("pipelex.pipe_operators.func.pipe_func_execution_transport.get_storage_provider", return_value=InMemoryStorageProvider())
+        served = httpx.MockTransport(lambda _request: served_response(content=NOTES_TEXT.encode("utf-8"), headers={"Content-Type": content_type}))
+        mocker.patch("pipelex.tools.misc.file_fetch_utils.SsrfGuardedTransport", return_value=served)
+        notes_url = "https://example.com/notes.csv"
+        on_the_entry_slot = FetchedFileConstraint(
+            url_digest=entry_file_url_digest(url=notes_url),
+            pipe_code="main",
+            slot_name="source",
+            mime_type_path="mime_type",
+            formats=("csv",),
+            concept_ref="native.Document",
+            is_callers=True,
+        )
+        with _notes_request(tmp_path=tmp_path, notes_url=notes_url, constraints=(on_the_entry_slot,)) as request:
+            assert fetched_file_constraints_in_force() == ()
+            if is_refused:
+                with pytest.raises(PipelineInputFileFormatError) as exc_info:
+                    asyncio.run(inline_stored_values_for_sandbox(request=request))
+                assert exc_info.value.own_error_code == CoreCode.INPUT_INVALID
+                assert exc_info.value.problem_params() == {"input": "source", "field": "mime_type"}
+            else:
+                inline_request = asyncio.run(inline_stored_values_for_sandbox(request=request))
+                assert inline_request.working_memory_raw["root"]["notes"]["content"] == {"text": NOTES_TEXT}

@@ -7,7 +7,9 @@ import httpx
 import pytest
 
 from pipelex.providers.docling.docling_extract_worker import DoclingExtractWorker
-from pipelex.tools.misc.fetched_file_checks import checking_fetched_files
+from pipelex.system.entry_file_reads import entry_file_url_digest
+from pipelex.system.fetched_file_constraints import FetchedFileConstraint
+from pipelex.tools.misc.fetched_file_checks import judging_fetched_files
 from tests.unit.pipelex.tools.misc.served_response import served_response
 
 if TYPE_CHECKING:
@@ -44,17 +46,26 @@ class TestDoclingFetchCheckFollowsTheExport:
         convert = mocker.patch(f"{WORKER_MODULE}.asyncio.to_thread", new_callable=mocker.AsyncMock)
         checked: list[tuple[str, str | None]] = []
 
-        def _check(url: str, head: bytes, media_type: str | None) -> None:  # kw-only: ignore (called positionally by the fetch)
+        constraint = FetchedFileConstraint(
+            url_digest=entry_file_url_digest(url=DOCS_LINK),
+            pipe_code="read_contract",
+            slot_name="contract",
+            mime_type_path="mime_type",
+            formats=("docx",),
+            concept_ref="native.Document",
+            is_callers=True,
+        )
+
+        def _judge(*, constraint: FetchedFileConstraint, head: bytes, media_type: str | None) -> None:
             assert head == PNG_BYTES[: len(head)]
-            checked.append((url, media_type))
-            if url == DOCS_LINK:
-                msg = "the file at the link is in none of the slot's formats"
-                raise _RefusedFetchError(msg)
+            checked.append((constraint.url_digest, media_type))
+            msg = "the file at the link is in none of the slot's formats"
+            raise _RefusedFetchError(msg)
 
         worker = _make_worker(mocker)
-        with checking_fetched_files(check=_check), pytest.raises(_RefusedFetchError):
+        with judging_fetched_files(constraints=(constraint,), judge=_judge), pytest.raises(_RefusedFetchError):
             await worker._extract_from_source(source_uri=DOCS_LINK)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
         assert requested_urls == [EXPORT_URL]
-        assert checked == [(DOCS_LINK, "image/png")]
+        assert checked == [(entry_file_url_digest(url=DOCS_LINK), "image/png")]
         convert.assert_not_awaited()

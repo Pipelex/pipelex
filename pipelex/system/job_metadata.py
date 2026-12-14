@@ -1,3 +1,4 @@
+import operator
 import re
 from contextlib import AbstractContextManager
 from datetime import datetime
@@ -9,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from pipelex.core.pipes.declared_count_bounds import DECLARED_ITEM_COUNT_CEILING
 from pipelex.system.entry_file_reads import EntryFileRead
 from pipelex.system.exceptions import RunParameterError
+from pipelex.system.fetched_file_constraints import FetchedFileConstraints
 from pipelex.system.run_extras import validate_run_extras
 from pipelex.system.storage_scope import validate_read_scope, validate_storage_scope, validate_storage_scope_within_read_scope
 from pipelex.system.telemetry.otel_context import OtelContext
@@ -430,6 +432,12 @@ class JobMetadata(BaseModel):
 
     started_at: datetime | None = Field(default_factory=datetime.now)
     completed_at: datetime | None = None
+
+    # What the files this job fetches from http(s) addresses are held to: the file formats of the slots of the pipe
+    # running and of every pipe enclosing it, the outermost first (`pipelex.system.fetched_file_constraints`). Each
+    # pipe adds its own where it starts. The process that fetches puts them in force
+    # (`pipelex.pipe_machinery.received_file_formats.checking_fetched_files`). Left out of a dump when there is none.
+    fetched_file_constraints: FetchedFileConstraints = Field(default=(), exclude_if=operator.not_)
 
     @property
     def duration(self) -> float | None:
