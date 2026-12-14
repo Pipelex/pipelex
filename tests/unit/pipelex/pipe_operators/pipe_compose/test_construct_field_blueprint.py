@@ -336,6 +336,12 @@ class TestConstructFieldBlueprintValidation:
         with pytest.raises(ConstructFieldBlueprintValueError, match="starting with an underscore"):
             ConstructFieldBlueprint.make_from_raw({"from": "items", "list_to_dict_keyed_by": "__module__"})
 
+    @pytest.mark.parametrize("blank_name", ["", " ", "\t\n"])
+    def test_list_to_dict_keyed_by_blank_name_raises_value_error(self, blank_name: str):
+        """A blank name picks no field to key the dict by, so it is refused rather than read as no modifier."""
+        with pytest.raises(ConstructFieldBlueprintValueError, match="'list_to_dict_keyed_by' is blank: it needs the name of the field"):
+            ConstructFieldBlueprint.make_from_raw({"from": "box.lines", "list_to_dict_keyed_by": blank_name})
+
     def test_list_to_dict_keyed_by_not_string_raises_type_error(self):
         """'list_to_dict_keyed_by' value must be a string."""
         with pytest.raises(ConstructFieldBlueprintTypeError, match="string attribute name"):

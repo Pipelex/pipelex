@@ -155,6 +155,8 @@ A nested construct is written as a table whose keys are the sub-object's own fie
 customer = { name = { from = "order.customer_name" }, tier = "standard" }
 ```
 
+The field a nested table builds must hold one structure: a concept with a structure of its own, or, in a Python class, a model, optional or annotated ones included. Under any other field, such as a `dict`, a `list`, a `text` or a `native.Anything`, the table is refused as `method.schema_violation`, when the method is validated or when the pipe runs. Give such a field its whole value instead, with a single `{ from = "..." }` for instance, or make it a concept whose structure has the keys of the table.
+
 A `from` reference also accepts one modifier, `list_to_dict_keyed_by`: when the target field is a dict, it converts the referenced list into a dict keyed by the named attribute of each item:
 
 ```toml
@@ -162,7 +164,7 @@ A `from` reference also accepts one modifier, `list_to_dict_keyed_by`: when the 
 products_by_sku = { from = "products", list_to_dict_keyed_by = "sku" }
 ```
 
-The referenced value must be a list, and every item must carry the key attribute with a string value — otherwise the composer raises an error.
+The referenced value must be a list, and every item must carry the key attribute with a string value — otherwise the composer raises an error. The modifier needs that attribute's name, so validation refuses a blank one.
 
 A `from` path and a `list_to_dict_keyed_by` name read public fields only: validation refuses a segment starting with an underscore, such as `{ from = "order._stuff" }`, for the reason the [Template Sandbox](../../../under-the-hood/template-sandbox.md) gives.
 

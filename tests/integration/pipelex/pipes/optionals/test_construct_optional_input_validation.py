@@ -3,7 +3,7 @@ refused when it loads (`PipeCompose.validate_output_with_library`), as `optional
 nothing, or that has a default, takes the absence, and a plain input feeds any field.
 """
 
-from typing import Any, Callable, Literal
+from typing import Annotated, Any, Callable, Literal
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode, MethodOptionalUnhandledSite
@@ -47,6 +47,7 @@ class ConstructStaticLabel(StructuredContent):
     defaulted_nullable_note: str | None = Field(default="standard", description="Holds nothing over its default")
     slip: ConstructStaticSlip | None = Field(default=None, description="A nested structure")
     counter: ConstructStaticCounter | None = Field(default=None, description="A nested plain model")
+    annotated_slip: Annotated[ConstructStaticSlip, "the slip"] | None = Field(default=None, description="An annotated nested structure")
     details: dict[str, Any] = Field(default_factory=dict, description="A free dict, which no structure describes")
     optional_lines: dict[str, Any] | None = Field(default=None, description="Lines by their key, when there are some")
 
@@ -191,6 +192,7 @@ class TestConstructOptionalInputValidation:
         ("topic", "construct", "field_path"),
         [
             ("structured_concept", {"slip": {"reason": {"from": "note"}}}, "slip.reason"),
+            ("annotated_structure", {"annotated_slip": {"reason": {"from": "note"}}}, "annotated_slip.reason"),
             ("plain_model", {"counter": {"clerk": {"from": "note.text"}}}, "counter.clerk"),
         ],
     )
@@ -231,7 +233,9 @@ class TestConstructOptionalInputValidation:
         assert "make the field optional" not in refusal.message.lower(), topic
 
     def test_a_nested_table_under_a_dict_field_is_skipped(self, load_empty_library: Callable[[], str]):
-        """No structure says which keys of a free dict are required, so there is nothing to judge the table against."""
+        """This lint has nothing to judge the table against, since no structure says which keys of a free dict are required.
+        The composer refuses the table, whatever its inputs, when the pipe is dry run.
+        """
         load_empty_library()
         _make_compose(output_class=ConstructStaticLabel, construct={"details": {"reason": {"from": "note"}}}).validate_with_libraries()
 

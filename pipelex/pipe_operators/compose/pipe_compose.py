@@ -344,6 +344,7 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
             templating_style=resolve_templating_style(authored=self.templating_style),
             runtime_params=pipe_run_params.params if pipe_run_params else None,
             extra_context=self.extra_context,
+            construct_path=f"pipe.{self.code}.construct",
         )
         try:
             # The template fields render and the `from` fields extract here: the stored values they read are loaded first,

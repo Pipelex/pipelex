@@ -15,9 +15,8 @@ from pipelex.core.pipes.exceptions import PipeValidationError
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.stuffs.non_null_any import field_admits_none
 from pipelex.pipe_operators.compose.construct_blueprint import ConstructBlueprint, ConstructFieldMethod
-from pipelex.pipe_operators.compose.structured_content_composer import is_str_choice
+from pipelex.pipe_operators.compose.structured_content_composer import get_structure_class, is_str_choice
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
-from pipelex.tools.typing.annotation_utils import unwrap_optional
 from pipelex.validation_error_types import PipeValidationErrorType
 
 
@@ -95,9 +94,9 @@ def _find_optional_input_needing_a_value(
                     is_text_field = field_info is not None and _is_text_type(field_type=field_info.annotation)
                     return OptionalInputFinding(field_path=field_name, from_path=from_path, is_keyed=is_keyed, is_text_field=is_text_field)
             case ConstructFieldMethod.NESTED:
-                nested_class = unwrap_optional(field_info.annotation) if field_info is not None else None
-                if field_blueprint.nested is None or not inspect.isclass(nested_class) or not issubclass(nested_class, BaseModel):
-                    # No structure says what the keys of a free `dict` need.
+                nested_class = get_structure_class(annotation=field_info.annotation) if field_info is not None else None
+                if field_blueprint.nested is None or nested_class is None:
+                    # No structure says what the table's keys need. The composer refuses the table, whatever inputs it reads.
                     continue
                 nested_finding = _find_optional_input_needing_a_value(
                     construct_blueprint=field_blueprint.nested, structure_class=nested_class, optional_input_names=optional_input_names
