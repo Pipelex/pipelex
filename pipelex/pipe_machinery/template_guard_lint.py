@@ -1,6 +1,7 @@
 """Shared template lints, applied by every pipe that renders authored templates over its inputs
 (PipeLLM prompts, PipeCompose templates and construct templates, PipeImgGen and PipeSearch prompts,
-PipeJudge questions, PipeCondition expressions):
+PipeJudge prompts and questions, PipeCondition expressions, PipeSpeechGen texts, PipeDocGen HTML
+templates and filenames):
 
 - the guard-lint (optionals design D7): each reference to a declared-optional (`?`) input must be
   guarded, otherwise validation fails with `OPTIONAL_INPUT_UNGUARDED` and the precise fix;
