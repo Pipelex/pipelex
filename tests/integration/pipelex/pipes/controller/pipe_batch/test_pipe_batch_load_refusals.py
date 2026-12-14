@@ -121,6 +121,25 @@ branches = [
 """,
 }
 
+# A batched pipe of another domain than the batch's, each domain having a concept of its own.
+_WEIGHING_DOMAIN = """
+domain = "weighing"
+description = "Weighs what it is given"
+
+[concept.Load]
+description = "A load to weigh"
+
+[concept.Load.structure]
+bags = {{ type = "integer", description = "How many bags the load counts", required = true }}
+
+[pipe.weigh_group]
+type = "PipeLLM"
+description = "Weighs a load"
+inputs = {{ group = "{item}" }}
+output = "Text"
+prompt = "Weigh these: $group"
+"""
+
 _BATCH_LABELS = {"pipe-batch": "the batch", "sequence-step": "step 1", "parallel-branch": "branch 'weights'"}
 
 
@@ -141,10 +160,16 @@ input_item_name = "parcel"
 """
 
 
-async def _refusal(*, bundle: str) -> "tuple[ValidationErrorItem, str]":
+def _foreign_batch_bundles(*, form: str, item: str, list_input: str) -> list[str]:
+    """The batch of `form` over a pipe of the domain `weighing`, which reads each item as `item`."""
+    batch = _GROUP_BATCHES[form].format(list_input=list_input).replace('"weigh_group"', '"weighing.weigh_group"')
+    return [_DEPOT_PIPES + batch, _WEIGHING_DOMAIN.format(item=item)]
+
+
+async def _refusal(*, bundle: str | list[str]) -> "tuple[ValidationErrorItem, str]":
     """The one item of the verdict refusing the bundle, with the code its problem carries."""
     with pytest.raises(ValidateBundleError) as exc_info:
-        await validate_bundle(mthds_contents=[bundle])
+        await validate_bundle(mthds_contents=[bundle] if isinstance(bundle, str) else bundle)
     items = exc_info.value.validation_error_items()
     assert len(items) == 1
     problem = exc_info.value.to_problem(view=ProblemView.CALLER)
@@ -316,6 +341,38 @@ class TestPipeBatchLoadRefusals:
         result = await validate_bundle(mthds_contents=[bundle])
 
         assert "main" in {pipe.code for pipe in result.pipes}
+
+    @pytest.mark.parametrize("form", list(_GROUP_BATCHES))
+    @pytest.mark.parametrize(("item", "single_item"), [("Load[]", "Load"), ("depot_batches.Parcel[]", "depot_batches.Parcel")])
+    async def test_a_listed_item_is_named_as_its_own_bundle_writes_it(
+        self, load_empty_library: Callable[[], str], form: str, item: str, single_item: str
+    ) -> None:
+        """The declaration quoted, and the one advised, belong to the batched pipe's bundle: its own concepts bare, others qualified."""
+        load_empty_library()
+
+        list_input = "weighing.Load[]" if single_item == "Load" else "Parcel[]"
+        refusal, _ = await _refusal(bundle=_foreign_batch_bundles(form=form, item=item, list_input=list_input))
+
+        assert refusal.pipe_code == "main"
+        assert f"but that pipe declares 'group' as '{item}', a list. Declare 'group' as '{single_item}' in pipe 'weigh_group'" in refusal.message
+
+    @pytest.mark.parametrize("form", ["pipe-batch", "sequence-step"])
+    async def test_the_item_to_declare_is_named_as_the_batched_pipes_bundle_writes_it(self, load_empty_library: Callable[[], str], form: str) -> None:
+        """The list's concept is the batch's own, so the batched pipe's bundle names it qualified; the rest is the batch's to write."""
+        load_empty_library()
+        # A sequence whose step stores the list is checked against the flow; one declaring it is first asked for the step's need.
+        bundles = _foreign_batch_bundles(form=form, item="Load", list_input="Parcel[]")
+        if form == "sequence-step":
+            bundles[0] = (
+                bundles[0]
+                .replace('inputs = { groups = "Parcel[]" }', 'inputs = { parcel = "Parcel" }')
+                .replace("steps = [\n", 'steps = [\n  { pipe = "split_parcel", result = "groups" },\n')
+            )
+
+        refusal, _ = await _refusal(bundle=bundles)
+
+        assert "'group', as 'weighing.Load'. Declare 'group' as 'depot_batches.Parcel' in pipe 'weigh_group'" in refusal.message
+        assert "'weighing.Load" in refusal.message.split("in pipe 'weigh_group'", maxsplit=1)[1]
 
     @pytest.mark.parametrize("sequence_output", ["Text[]", "Text"])
     async def test_a_pipe_batch_declaring_one_value_is_refused_before_the_sequences_calling_it(

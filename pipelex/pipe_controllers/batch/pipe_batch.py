@@ -130,7 +130,8 @@ class PipeBatch(PipeController):
         item_concept = branch_pipe.inputs.get_required_stuff_spec(item_name).concept
         if get_concept_library().is_compatible(tested_concept=list_spec.concept, wanted_concept=item_concept):
             return
-        provided_ref = self._render_spec(concept=list_spec.concept)
+        # Written in the branch pipe's bundle, where the advice has its author declare it; the rest is written in this one's.
+        provided_ref = StuffSpec(concept=list_spec.concept).to_bundle_representation(relative_to_domain=branch_pipe.domain_code)
         needed_ref = self._render_spec(concept=item_concept)
         msg = (
             f"PipeBatch '{self.code}' batches over '{list_name}', which it declares as '{list_ref}', but pipe '{branch_pipe.code}' reads each item, "

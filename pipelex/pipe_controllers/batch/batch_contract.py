@@ -41,10 +41,11 @@ def listed_item_refusal(
     item_spec = batched_pipe.inputs.root.get(item_name)
     if item_spec is None or not item_spec.is_multiple():
         return None
+    # Written as in the batched pipe's bundle, which declares the item and which the advice has its author change.
     declared_ref = StuffSpec(concept=item_spec.concept, multiplicity=item_spec.multiplicity).to_bundle_representation(
-        relative_to_domain=calling_pipe.domain_code
+        relative_to_domain=batched_pipe.domain_code
     )
-    single_ref = StuffSpec(concept=item_spec.concept).to_bundle_representation(relative_to_domain=calling_pipe.domain_code)
+    single_ref = StuffSpec(concept=item_spec.concept).to_bundle_representation(relative_to_domain=batched_pipe.domain_code)
     msg = (
         f"In pipe '{calling_pipe.code}', {batch_label} batches over '{batch_params.input_list_label}' and hands pipe '{batched_pipe.code}' one "
         f"item per run, as '{item_name}', but that pipe declares '{item_name}' as '{declared_ref}', a list. Declare '{item_name}' as "

@@ -64,6 +64,7 @@ from pipelex.validation_error_types import PipeValidationErrorType
 if TYPE_CHECKING:
     from pipelex.core.concepts.concept import Concept
     from pipelex.libraries.library_crate import LibraryCrate
+    from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 
 
 class PipeSequence(PipeController):
@@ -392,7 +393,7 @@ class PipeSequence(PipeController):
             if list_slot is not None:
                 list_refusal = self._batched_list_refusal(
                     step_index=step_index,
-                    step_pipe_code=step_pipe.code,
+                    step_pipe=step_pipe,
                     batch_params=step.batch_params,
                     slot=list_slot,
                     item_need=step_contract.root.get(batch_item_name),
@@ -599,7 +600,7 @@ class PipeSequence(PipeController):
         return stuff_spec.concept.code in {NativeConceptCode.DYNAMIC, NativeConceptCode.ANYTHING}
 
     def _batched_list_refusal(
-        self, *, step_index: int, step_pipe_code: str, batch_params: BatchParams, slot: FlowSlot, item_need: StuffSpec | None
+        self, *, step_index: int, step_pipe: "PipeAbstract", batch_params: BatchParams, slot: FlowSlot, item_need: StuffSpec | None
     ) -> PipeValidationError | None:
         """The refusal of a step batching over a value that is not a list, or whose items its pipe reads as another concept,
         `None` when the value is a list of what the pipe reads.
@@ -616,7 +617,7 @@ class PipeSequence(PipeController):
         """
         list_name = batch_params.input_list_stuff_name
         item_name = batch_params.input_item_stuff_name
-        step_label = f"step {self._step_number(step_index=step_index)} (pipe '{step_pipe_code}')"
+        step_label = f"step {self._step_number(step_index=step_index)} (pipe '{step_pipe.code}')"
         binding_step = self.sequential_sub_pipes[slot.binding_step_index] if slot.binding_step_index is not None else None
         is_bound_list = isinstance(binding_step, BindingStep)
         # Each value the list may be, with whether a pipe step stored it: the slot's own provenance for a typed slot, and each
@@ -667,12 +668,13 @@ class PipeSequence(PipeController):
                 continue
             if is_stored_by_pipe_step and self._is_concept_known_only_at_run(stuff_spec=stored_spec):
                 continue
-            item_ref = StuffSpec(concept=stored_spec.concept).to_bundle_representation(relative_to_domain=self.domain_code)
+            # Written in the batched pipe's bundle, where the advice has its author declare it; the rest is written in this one's.
+            item_ref = StuffSpec(concept=stored_spec.concept).to_bundle_representation(relative_to_domain=step_pipe.domain_code)
             needed_ref = StuffSpec(concept=item_need.concept).to_bundle_representation(relative_to_domain=self.domain_code)
             list_remedy = "a path that reaches a list" if is_bound_list else "a list"
             msg = (
                 f"In pipe '{self.code}', {step_label} batches over {batched_phrase} '{stored_ref}', but its pipe reads each item, "
-                f"'{item_name}', as '{needed_ref}'. Declare '{item_name}' as '{item_ref}' in pipe '{step_pipe_code}', or batch over "
+                f"'{item_name}', as '{needed_ref}'. Declare '{item_name}' as '{item_ref}' in pipe '{step_pipe.code}', or batch over "
                 f"{list_remedy} of '{needed_ref}'."
             )
             return PipeValidationError(
@@ -683,7 +685,7 @@ class PipeSequence(PipeController):
                 variable_names=[item_name],
                 provided_concept_code=stored_spec.concept.concept_ref,
                 required_concept_codes=[item_need.concept.concept_ref],
-            ).with_params(pipe=step_pipe_code, input=item_name, declared=needed_ref, expected=[item_ref])
+            ).with_params(pipe=step_pipe.code, input=item_name, declared=needed_ref, expected=[item_ref])
         return None
 
     @override
