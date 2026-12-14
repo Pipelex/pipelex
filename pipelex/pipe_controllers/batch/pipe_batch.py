@@ -18,6 +18,7 @@ from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
 from pipelex.interpreter_hub import get_concept_library, get_pipe_router, get_required_pipe
 from pipelex.pipe_controllers.batch.batch_contract import listed_item_refusal
+from pipelex.pipe_controllers.batch.branch_file_constraints import BranchFileConstraints
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_run.exceptions import PipeRouterError
 from pipelex.pipe_run.pipe_job import PipeJob
@@ -259,6 +260,13 @@ class PipeBatch(PipeController):
         item_concept = self.inputs.get_required_stuff_spec(input_list_stuff_name).concept
         # Worked out once for the whole batch: every branch runs the same pipe, so every branch reads the same names.
         branch_read_names = names_read_by_branch(branch_pipe=sub_pipe, input_item_stuff_name=input_item_stuff_name)
+        # Worked out once as well: a branch that looked for its own among the constraints on every item's file would make
+        # a batch's start cost the square of its width.
+        branch_file_constraints = BranchFileConstraints.make(
+            constraints=job_metadata.fetched_file_constraints,
+            items=input_content.items,
+            shared_contents=[stuff.content for name in branch_read_names if (stuff := working_memory.get_optional_stuff(name)) is not None],
+        )
 
         def _branch_input_item_code(*, branch_index: int) -> str:
             return f"{input_stuff.stuff_code}-branch-{branch_index}"
@@ -300,10 +308,16 @@ class PipeBatch(PipeController):
             )
             # The item's pipe is named by its invocation path, whose `item_<n>` segment numbers the items from 1: the
             # item at index 0 of the list is `item_1`. A router that runs the item as an execution of its own hands it
-            # this metadata, so every path that execution stamps continues the item's.
+            # this metadata, so every path that execution stamps continues the item's. It leaves out the constraints on the
+            # files that only the other items hold, and no other.
+            branch_job_metadata = job_metadata.for_child_at(segment=item_segment(item_number=branch_index + 1))
+            if branch_job_metadata.fetched_file_constraints:
+                branch_job_metadata = branch_job_metadata.model_copy(
+                    update={"fetched_file_constraints": branch_file_constraints.for_branch(branch_index=branch_index)}
+                )
             return PipeJobFactory.make_pipe_job(
                 pipe=sub_pipe,
-                job_metadata=job_metadata.for_child_at(segment=item_segment(item_number=branch_index + 1)),
+                job_metadata=branch_job_metadata,
                 working_memory=branch_memory,
                 pipe_run_params=branch_pipe_run_params,
                 output_name=None,

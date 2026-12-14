@@ -13,8 +13,6 @@ from pipelex.core.concepts.concept_meaning_resolution import resolve_meaning_fac
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
 from pipelex.core.concepts.file_format_sites import FileFormatSites, deciding_media_type
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
-from pipelex.core.stuffs.audio_content import AudioContent
-from pipelex.core.stuffs.document_content import DocumentContent
 
 PDF_BYTES = Path("tests/data/documents/solar_system.pdf").read_bytes()
 PNG_BYTES = Path("tests/data/images/logo-tiny.png").read_bytes()
@@ -130,36 +128,33 @@ class TestFileFormatSites:
         assert sites.site_at(path=("photos", 3)) == (["pdf", "docx"], "photos.mime_type")
 
     def test_a_usable_type_the_read_reports_decides_first(self):
-        content = DocumentContent(url="data:application/pdf;base64,AAAA")
         decided = deciding_media_type(
-            content=content, head=PNG_BYTES[:64], read_media_type="application/pdf", declared_mime_type=None, file_name=None
+            is_recording=False, head=PNG_BYTES[:64], read_media_type="application/pdf", declared_mime_type=None, file_name=None
         )
         assert decided == "application/pdf"
 
     def test_the_bytes_decide_when_the_read_reports_octet_stream(self):
-        content = DocumentContent(url="data:application/octet-stream;base64,AAAA")
         decided = deciding_media_type(
-            content=content, head=PDF_BYTES[:64], read_media_type="application/octet-stream", declared_mime_type="image/png", file_name=None
+            is_recording=False, head=PDF_BYTES[:64], read_media_type="application/octet-stream", declared_mime_type="image/png", file_name=None
         )
         assert decided == "application/pdf"
 
     def test_the_declaration_decides_when_the_bytes_say_nothing(self):
-        content = DocumentContent(url="file.md")
-        decided = deciding_media_type(content=content, head=b"# Notes\n", read_media_type=None, declared_mime_type="text/markdown", file_name=None)
+        decided = deciding_media_type(is_recording=False, head=b"# Notes\n", read_media_type=None, declared_mime_type="text/markdown", file_name=None)
         assert decided == "text/markdown"
 
     def test_nothing_usable_is_unknown(self):
-        content = DocumentContent(url="file")
-        assert deciding_media_type(content=content, head=b"hello", read_media_type=None, declared_mime_type=None, file_name=None) is None
+        assert deciding_media_type(is_recording=False, head=b"hello", read_media_type=None, declared_mime_type=None, file_name=None) is None
         assert (
-            deciding_media_type(content=content, head=b"hello", read_media_type=None, declared_mime_type="application/octet-stream", file_name=None)
+            deciding_media_type(
+                is_recording=False, head=b"hello", read_media_type=None, declared_mime_type="application/octet-stream", file_name=None
+            )
             is None
         )
 
     def test_a_declared_codec_name_is_read_as_written(self):
         """Identification reads a declared `audio/opus` as `audio/ogg`; a format check reads it as no format (R9)."""
-        content = AudioContent(url="file.opus")
-        decided = deciding_media_type(content=content, head=b"\x00" * 16, read_media_type=None, declared_mime_type="audio/opus", file_name=None)
+        decided = deciding_media_type(is_recording=True, head=b"\x00" * 16, read_media_type=None, declared_mime_type="audio/opus", file_name=None)
         assert decided == "audio/opus"
 
     @pytest.mark.parametrize(
@@ -172,22 +167,19 @@ class TestFileFormatSites:
     )
     def test_the_name_decides_last_when_nothing_else_does(self, file_name: str, head: bytes, expected: str):
         """A text file's bytes identify nothing: given no declared type, its name's extension decides before unknown."""
-        content = DocumentContent(url=file_name)
-        assert deciding_media_type(content=content, head=head, read_media_type=None, declared_mime_type=None, file_name=file_name) == expected
+        assert deciding_media_type(is_recording=False, head=head, read_media_type=None, declared_mime_type=None, file_name=file_name) == expected
 
     def test_the_name_never_overrides_the_bytes_or_the_declaration(self):
-        content = DocumentContent(url="scan.md")
-        assert deciding_media_type(content=content, head=PDF_BYTES[:64], read_media_type=None, declared_mime_type=None, file_name="scan.md") == (
+        assert deciding_media_type(is_recording=False, head=PDF_BYTES[:64], read_media_type=None, declared_mime_type=None, file_name="scan.md") == (
             "application/pdf"
         )
         assert (
-            deciding_media_type(content=content, head=b"plain", read_media_type=None, declared_mime_type="text/csv", file_name="scan.md")
+            deciding_media_type(is_recording=False, head=b"plain", read_media_type=None, declared_mime_type="text/csv", file_name="scan.md")
             == "text/csv"
         )
 
     def test_no_head_falls_back_on_the_declaration(self):
-        content = DocumentContent(url="https://example.com/contract")
         assert (
-            deciding_media_type(content=content, head=None, read_media_type=None, declared_mime_type="application/pdf", file_name=None)
+            deciding_media_type(is_recording=False, head=None, read_media_type=None, declared_mime_type="application/pdf", file_name=None)
             == "application/pdf"
         )

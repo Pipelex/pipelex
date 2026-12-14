@@ -8,7 +8,7 @@ from mthds.protocol.problem.registry import CoreCode
 from pipelex.config import fetch_max_bytes, is_fetch_ssrf_guard_enabled
 from pipelex.tools.misc.bounded_body_decoder import ACCEPTED_CONTENT_CODINGS, BoundedBodyDecoder, content_coding_of
 from pipelex.tools.misc.exceptions import RemoteFileFetchError
-from pipelex.tools.misc.fetched_file_checks import run_fetched_file_checks
+from pipelex.tools.misc.fetched_file_checks import judge_fetched_file
 from pipelex.tools.misc.filetype_utils import FILE_HEAD_NB_BYTES, reported_media_type
 from pipelex.tools.misc.http_utils import get_user_agent
 from pipelex.tools.network.ssrf_guard import SsrfGuardedTransport
@@ -191,7 +191,7 @@ async def fetch_file_and_content_type_from_url_httpx(
         transport: A test seam, for a ``MockTransport``. Production code never passes it:
             passing one replaces the guard.
         checked_as: The URL the value carried, when the caller fetches another address for it, such as the export
-            address of a Google Docs link: the checks in force judge the response as the file at that URL
+            address of a Google Docs link: the constraints in force judge the response as the file at that URL
             (`pipelex.tools.misc.fetched_file_checks`). ``None`` when ``url`` is the value's own.
 
     Returns:
@@ -220,7 +220,7 @@ async def fetch_file_and_content_type_from_url_httpx(
     media_type = reported_media_type(media_type=declared_content_type)
     # The pipes running judge the response against the file formats of the slots the URL fills, before anything parses
     # it (`pipelex.tools.misc.fetched_file_checks`).
-    run_fetched_file_checks(url=checked_as or url, head=raw_bytes[:FILE_HEAD_NB_BYTES], media_type=media_type)
+    judge_fetched_file(url=checked_as or url, head=raw_bytes[:FILE_HEAD_NB_BYTES], media_type=media_type)
     return raw_bytes, media_type
 
 
@@ -234,8 +234,8 @@ async def fetch_file_head_from_url_httpx(
 
     The request is the one `fetch_file_and_content_type_from_url_httpx` sends, through the same SSRF guard and redirect
     handling and in the same content codings, but the body is read only until its decoded bytes hold the head
-    (``FILE_HEAD_NB_BYTES``), whatever its length, and the response is then closed. No fetched-file check runs: the
-    caller judges what it reads.
+    (``FILE_HEAD_NB_BYTES``), whatever its length, and the response is then closed. No constraint in force
+    is judged: the caller judges what it reads.
 
     Returns:
         The head, shorter when the file is, and the response's bare media type or ``None`` (``reported_media_type``).
