@@ -1,0 +1,56 @@
+domain      = "bakery_orders"
+description = "Writing up a cake order, with an allergy notice only when the customer named an allergy"
+main_pipe   = "write_order"
+
+[concept.CakeOrder]
+description = "A cake order as the customer gave it"
+
+[concept.CakeOrder.structure]
+cake        = { type = "text", description = "The cake ordered", required = true }
+has_allergy = { type = "boolean", description = "Whether the customer named an allergy", required = true }
+
+[concept.OrderSheet]
+description = "The sheet the kitchen works from"
+
+[concept.OrderSheet.structure]
+cake           = { type = "text", description = "The cake to bake", required = true }
+allergy_notice = { type = "text", description = "The allergy notice, when there is one" }
+
+[pipe.write_order]
+type = "PipeSequence"
+description = "Writes the notice when one is needed, then the sheet"
+inputs = { order = "CakeOrder" }
+output = "OrderSheet"
+steps = [
+  { pipe = "notice_if_needed", result = "allergy_notice" },
+  { pipe = "write_sheet", result = "sheet" },
+]
+
+[pipe.notice_if_needed]
+type            = "PipeCondition"
+description     = "Writes the allergy notice only when the order names one"
+inputs          = { order = "CakeOrder" }
+output          = "Text?"
+expression      = "order.has_allergy"
+default_outcome = "fail"
+
+[pipe.notice_if_needed.outcomes]
+True  = "write_notice"
+False = "continue"
+
+[pipe.write_notice]
+type        = "PipeCompose"
+description = "Writes the allergy notice"
+inputs      = { order = "CakeOrder" }
+output      = "Text"
+template    = "Allergy named for the $order.cake: keep the bench clean."
+
+[pipe.write_sheet]
+type        = "PipeCompose"
+description = "Puts the sheet together"
+inputs      = { order = "CakeOrder", allergy_notice = "Text?" }
+output      = "OrderSheet"
+
+[pipe.write_sheet.construct]
+cake           = { from = "order.cake" }
+allergy_notice = { from = "allergy_notice" }

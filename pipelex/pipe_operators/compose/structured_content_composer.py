@@ -26,7 +26,7 @@ from pipelex.pipe_operators.compose.exceptions import (
 from pipelex.tools.jinja2.exceptions import Jinja2TemplateSecurityError
 from pipelex.tools.jinja2.jinja2_rendering import locating_template_refusal
 from pipelex.tools.jinja2.template_category import TemplateCategory
-from pipelex.tools.misc.string_utils import find_private_path_segment
+from pipelex.tools.misc.string_utils import find_private_path_segment, get_root_from_dotted_path
 from pipelex.tools.templating.templating_style import TemplatingStyle
 from pipelex.tools.typing.annotation_utils import unwrap_optional
 from pipelex.tools.typing.class_utils import are_classes_equivalent
@@ -217,9 +217,10 @@ class StructuredContentComposer:
     def _takes_its_default_over_nothing(self, *, field_name: str) -> bool:
         """Whether a target field fed a source holding nothing is left unset, to take its default.
 
-        Only a path reaching a field that holds nothing resolves to `None`. A target field that refuses `None` but has
-        a default, as a generated defaulted field does, takes that default. One that admits `None`, as a Python class
-        may declare `str | None` with or without a default, keeps it, and a required one refusing it is refused.
+        Two sources resolve to `None`: a path reaching a field that holds nothing, and a path whose root is absent, as an
+        optional input nobody gave is (`_is_root_absent`). A target field that refuses `None` but has a default, as a
+        generated defaulted field does, takes that default. One that admits `None`, as a Python class may declare
+        `str | None` with or without a default, keeps it, and a required one refusing it is refused.
         """
         target_field = self.output_class.model_fields.get(field_name)
         return target_field is not None and not target_field.is_required() and not field_admits_none(field_info=target_field)
@@ -273,15 +274,17 @@ class StructuredContentComposer:
         - ListContent -> list[X]: extract items as dicts
         - ListContent -> ListContent: keep object
 
+        A path whose root is absent resolves to `None`, as one reaching a field that holds nothing does.
+
         If list_to_dict_keyed_by is set, converts the list to a dict using the specified
-        attribute as the key.
+        attribute as the key, and refuses a path that resolves to `None`.
 
         Args:
             field_blueprint: The field blueprint with from_path
             field_name: The name of the target field (for type lookup)
 
         Returns:
-            The value from working memory, converted as appropriate for the target field
+            The value from working memory, converted as appropriate for the target field, or `None` when there is none
         """
         if not field_blueprint.from_path:
             msg = "from_path is required for FROM_VAR method"
@@ -290,7 +293,10 @@ class StructuredContentComposer:
         path = field_blueprint.from_path
         expected_type: type[Any] | None = self._get_field_expected_type(field_name=field_name)
 
-        if "." in path:
+        resolved_value: Any
+        if self._is_root_absent(path=path):
+            resolved_value = None
+        elif "." in path:
             resolved_value = self._resolve_dotted_path(path=path, expected_type=expected_type)
         else:
             resolved_value = self._resolve_from_stuff_name(name=path, expected_type=expected_type)
@@ -303,6 +309,15 @@ class StructuredContentComposer:
             )
 
         return resolved_value
+
+    def _is_root_absent(self, *, path: str) -> bool:
+        """Whether the name a path starts with holds no value and has a recorded absence.
+
+        A value wins over an absence noted under the same name, as in `WorkingMemory.resolve_stuff`. A name with neither
+        is not absent: nothing ever produced it, and reading it raises.
+        """
+        root_name = get_root_from_dotted_path(path)
+        return self.working_memory.get_optional_stuff(root_name) is None and self.working_memory.get_optional_absence(root_name) is not None
 
     def _convert_list_to_dict_keyed_by(self, value: Any, *, key_attr: str) -> dict[str, Any]:
         """Convert a ListContent or list to a dict keyed by a specified attribute.

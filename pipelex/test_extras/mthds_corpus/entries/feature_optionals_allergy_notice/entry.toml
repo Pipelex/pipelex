@@ -1,0 +1,10 @@
+name = "feature_optionals_allergy_notice"
+description = "A cake order written up for the kitchen, with an allergy notice only when the customer named an allergy"
+
+validity = "valid"
+tier = "offline"
+granularity = "focused"
+
+covers = [
+  "feature.optionals",
+]
