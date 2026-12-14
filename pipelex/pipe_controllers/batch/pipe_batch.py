@@ -479,7 +479,8 @@ class PipeBatch(PipeController):
 
         A pipe declaring one `Anything` or `Dynamic` may return a list, which is one item. A concept's Python class may itself be a
         list, `structure = "Basket"` naming a `ListContent` subclass: an instance of it is one value, whatever it holds, and a list
-        of them is a plain `ListContent`.
+        of them is a plain `ListContent`. The class read is that of the concept the result carries, which a pipe may give in place
+        of an equivalent one it declares.
 
         Raises:
             PipeRouterError: The refusal, a `PipeRunError` coded `pipe.output_multiplicity`, located at the branch pipe, whose
@@ -490,7 +491,7 @@ class PipeBatch(PipeController):
         branch_concept = branch_pipe.output.concept
         if not is_list_declared and branch_concept.code in {NativeConceptCode.DYNAMIC, NativeConceptCode.ANYTHING}:
             return
-        structure_class = get_class_registry().get_class(name=branch_concept.structure_class_name)
+        structure_class = get_class_registry().get_class(name=branch_stuff.concept.structure_class_name)
         is_one_value_of_its_class = (
             structure_class is not None and issubclass(structure_class, ListContent) and isinstance(branch_stuff.content, structure_class)
         )
@@ -504,8 +505,8 @@ class PipeBatch(PipeController):
         )
         msg = (
             f"Batched pipe '{branch_pipe.code}' declares its output as '{declared_ref}', {declared_label}, but its run on item "
-            f"{branch_index + 1} of '{list_label}' returned {produced_label}. Declare its output as '{produced_ref}', or make it return "
-            f"{declared_label}."
+            f"{branch_index + 1} of '{list_label}' returned {produced_label}. Declare its output as '{produced_ref}', as must the "
+            f"inner pipe or the function's return type that gives it, or make it return {declared_label}."
         )
         failure = (
             PipeRunError(message=msg, run_mode=pipe_run_params.run_mode, pipe_code=branch_pipe.code)

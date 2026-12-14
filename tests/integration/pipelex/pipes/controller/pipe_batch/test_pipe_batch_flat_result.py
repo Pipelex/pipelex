@@ -162,6 +162,26 @@ inputs = { sentence = "Text" }
 output = "Basket"
 prompt = "Fill a basket after reading $sentence"
 
+[concept.OtherBasket]
+description = "A basket of apples of another class, equivalent to the first"
+structure = "FlatBatchOtherBasket"
+
+[pipe.fill_other_basket]
+type = "PipeLLM"
+description = "Fills one basket of the other class with apples"
+inputs = { sentence = "Text" }
+output = "OtherBasket"
+prompt = "Fill a basket after reading $sentence"
+
+[pipe.pass_other_basket]
+type = "PipeSequence"
+description = "Declares one basket, and passes on one of the other class"
+inputs = { sentence = "Text" }
+output = "Basket"
+steps = [
+  { pipe = "fill_other_basket", result = "basket" },
+]
+
 [pipe.fill_baskets]
 type = "PipeFunc"
 description = "Fills several baskets with apples, or a single one, as the sentence says"
@@ -266,12 +286,18 @@ class FlatBatchBasket(ListContent[FlatBatchApple]):
     """A structure class that is itself a list, which a class-backed concept may name: one basket is one value."""
 
 
+class FlatBatchOtherBasket(ListContent[FlatBatchApple]):
+    """Another such class, of the same structure, so a pipe declaring the first may give the second."""
+
+
 @pytest.fixture
 def basket_classes() -> Iterator[None]:
     """The structure classes `_BASKET_PIPES` names, registered for the test alone."""
     get_class_registry().register_class(FlatBatchApple)
     get_class_registry().register_class(FlatBatchBasket)
+    get_class_registry().register_class(FlatBatchOtherBasket)
     yield
+    get_class_registry().unregister_class_by_name(FlatBatchOtherBasket.__name__)
     get_class_registry().unregister_class_by_name(FlatBatchBasket.__name__)
     get_class_registry().unregister_class_by_name(FlatBatchApple.__name__)
 
@@ -366,11 +392,15 @@ class TestPipeBatchFlatResult:
         assert [_texts(items=_main_items(content=item)) for item in items] == [["one", "two"], ["three"], ["four", "five", "six"]]
 
     @pytest.mark.usefixtures("basket_classes")
-    async def test_a_concept_whose_class_is_a_list_gives_one_item(self) -> None:
-        """One `Basket` is one value, though its content is a list of apples, so a pipe declaring one gives one item."""
-        items = await _run_items(bundle=_bundle(main=_PIPE_BATCH_MAIN, branch="fill_basket", output="Basket[]") + _BASKET_PIPES, mode=PipeRunMode.DRY)
+    @pytest.mark.parametrize(("branch", "basket_class"), [("fill_basket", FlatBatchBasket), ("pass_other_basket", FlatBatchOtherBasket)])
+    async def test_a_concept_whose_class_is_a_list_gives_one_item(self, branch: str, basket_class: type[StuffContent]) -> None:
+        """One `Basket` is one value, though its content is a list of apples, so a pipe declaring one gives one item.
 
-        assert [type(item).__name__ for item in items] == [FlatBatchBasket.__name__] * len(cast("list[str]", _SENTENCES["sentences"]))
+        The class read is that of the concept the result carries, since a pipe may give an equivalent concept to the one it declares.
+        """
+        items = await _run_items(bundle=_bundle(main=_PIPE_BATCH_MAIN, branch=branch, output="Basket[]") + _BASKET_PIPES, mode=PipeRunMode.DRY)
+
+        assert [type(item).__name__ for item in items] == [basket_class.__name__] * len(cast("list[str]", _SENTENCES["sentences"]))
 
     @pytest.mark.usefixtures("basket_classes")
     async def test_lists_of_a_concept_whose_class_is_a_list_are_joined(self) -> None:
@@ -475,7 +505,10 @@ class TestPipeBatchFlatResult:
                 "promise_words",
                 "Text[]",
                 PipeRunMode.LIVE,
-                "declares its output as 'Text[]', a list, but its run on item 1 of 'sentences' returned a single value",
+                (
+                    "declares its output as 'Text[]', a list, but its run on item 1 of 'sentences' returned a single value. Declare its output as "
+                    "'Text', as must the inner pipe or the function's return type that gives it, or make it return a list."
+                ),
                 {"declared": "list", "produced": "single"},
                 id="a-function-declaring-a-list-and-returning-one-value",
             ),
