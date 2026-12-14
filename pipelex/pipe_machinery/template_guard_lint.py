@@ -89,7 +89,7 @@ def lint_optional_input_guards(
         template_source: The authored template source.
         template_category: The template's category (LLM_PROMPT, EXPRESSION, ...).
         template_label: Which template this is, for the message ("prompt", "system_prompt",
-            "template", "expression").
+            "template", "expression", "construct field 'x'").
     """
     if are_authored_templates_trusted():
         return

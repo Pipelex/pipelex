@@ -1,12 +1,14 @@
 """Template guard-lint (D7): every template reference to a declared-optional input must be
 guarded (`{% if var %}` block, inline `is defined` conditional, or `@?var`). An unguarded
 reference is a typed validation error (`OPTIONAL_INPUT_UNGUARDED`) with the precise fix.
-Covers PipeLLM prompts/system prompts, PipeCondition expressions, and PipeCompose templates.
+Covers PipeLLM prompts/system prompts, PipeCondition expressions, and PipeCompose templates,
+the template fields of a construct included.
 """
 
-from typing import Callable
+from typing import Any, Callable
 
 import pytest
+from mthds.protocol.problem.registry import MethodOptionalUnhandledSite
 from pydantic import ValidationError
 
 from pipelex.mthds_parsing.handle_pipe_errors import extract_wrapped_pipe_validation_error
@@ -36,6 +38,21 @@ def _make_pipe_llm(*, prompt: str, system_prompt: str | None = None) -> PipeLLM:
             output="Text",
             prompt=prompt,
             system_prompt=system_prompt,
+        ),
+    )
+
+
+def _make_construct_compose(*, construct: dict[str, Any]) -> PipeCompose:
+    return PipeFactory[PipeCompose].make_from_blueprint(
+        domain_code=_DOMAIN_CODE,
+        pipe_code="guard_lint_construct",
+        blueprint=PipeComposeBlueprint.model_validate(
+            {
+                "description": "Construct over a maybe-absent slot",
+                "inputs": {"destination": "Text", "maybe_note": "Text?"},
+                "output": "Text",
+                "construct": construct,
+            }
         ),
     )
 
@@ -147,6 +164,46 @@ class TestOptionalGuardLint:
         wrapped = extract_wrapped_pipe_validation_error(exc_info.value.errors()[0])
         assert wrapped is not None
         assert wrapped.error_type == PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
+
+    # ---- PipeCompose construct template fields ----
+
+    @pytest.mark.parametrize(
+        ("topic", "construct"),
+        [
+            ("at_optional_sigil", {"text": {"template": "To $destination\n@?maybe_note"}}),
+            ("if_block", {"text": {"template": "To $destination{% if maybe_note %}, note: $maybe_note{% endif %}"}}),
+            ("inline_cond", {"text": {"template": "To $destination, {{ maybe_note if maybe_note is defined else 'no note' }}"}}),
+            ("nested_if_block", {"slip": {"text": {"template": "To $destination{% if maybe_note %}, note: $maybe_note{% endif %}"}}}),
+            ("from_field", {"text": {"template": "To $destination"}, "note": {"from": "maybe_note"}}),
+        ],
+    )
+    def test_guarded_construct_templates_are_accepted(self, topic: str, construct: dict[str, Any], load_empty_library: Callable[[], None]):
+        load_empty_library()
+        compose = _make_construct_compose(construct=construct)
+        assert compose.code == "guard_lint_construct", f"{topic}: construction should pass the lint"
+
+    @pytest.mark.parametrize(
+        ("topic", "construct", "field_path"),
+        [
+            ("dollar_sigil", {"text": {"template": "To $destination, note: $maybe_note"}}, "text"),
+            ("plain_at_sigil", {"text": {"template": "To $destination\n@maybe_note"}}, "text"),
+            ("deep_access", {"text": {"template": "To $destination, note: {{ maybe_note.text }}"}}, "text"),
+            ("nested", {"text": {"from": "destination"}, "slip": {"text": {"template": "Note: $maybe_note"}}}, "slip.text"),
+        ],
+    )
+    def test_unguarded_construct_templates_are_rejected(
+        self, topic: str, construct: dict[str, Any], field_path: str, load_empty_library: Callable[[], None]
+    ):
+        load_empty_library()
+        with pytest.raises(ValidationError) as exc_info:
+            _make_construct_compose(construct=construct)
+        wrapped = extract_wrapped_pipe_validation_error(exc_info.value.errors()[0])
+        assert wrapped is not None, f"{topic}: expected a wrapped PipeValidationError"
+        assert wrapped.error_type == PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
+        assert wrapped.given_params["input"] == "maybe_note"
+        assert wrapped.given_params["site"] == MethodOptionalUnhandledSite.TEMPLATE
+        # The message says which field of the construct holds the template, by its path from the construct's root.
+        assert f"construct field '{field_path}'" in str(wrapped)
 
     # ---- PipeSearch / PipeImgGen templates ----
 

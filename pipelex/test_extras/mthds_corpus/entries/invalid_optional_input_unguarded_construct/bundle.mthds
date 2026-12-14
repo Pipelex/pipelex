@@ -1,0 +1,20 @@
+domain      = "allotments"
+description = "Writing the card of an allotment plot, naming the crop when the gardener gave one"
+main_pipe   = "write_plot_card"
+
+[concept.PlotCard]
+description = "The card pinned to an allotment plot"
+
+[concept.PlotCard.structure]
+plot = { type = "text", description = "The plot the card belongs to", required = true }
+line = { type = "text", description = "The line printed under the plot" }
+
+[pipe.write_plot_card]
+type        = "PipeCompose"
+description = "Puts the plot card together"
+inputs      = { plot = "Text", crop = "Text?" }
+output      = "PlotCard"
+
+[pipe.write_plot_card.construct]
+plot = { from = "plot" }
+line = { template = "Growing $crop this season" }
