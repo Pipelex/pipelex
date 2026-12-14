@@ -19,9 +19,11 @@ on the files that the other items of the batched list hold and that nothing in t
 (`pipelex.pipe_controllers.batch.branch_file_constraints`).
 """
 
-from typing import TypeAlias
+from collections.abc import Mapping
+from typing import Any, Self, TypeAlias
 
 from pydantic import BaseModel
+from typing_extensions import override
 
 
 class FetchedFileConstraint(BaseModel, frozen=True, extra="forbid"):
@@ -47,6 +49,22 @@ class FetchedFileConstraint(BaseModel, frozen=True, extra="forbid"):
     """The concept of the value the slot receives, which the refusal of a file a step produced names."""
     is_callers: bool
     """Whether the caller gave the file, as the run's setup recorded it, rather than an earlier step of the method."""
+
+    @override
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
+        """The constraint itself: it is frozen and holds only immutable values, so nothing done to a copy could reach it.
+
+        Every pipe start deep-copies its job's metadata, and a run over many files carries a constraint on each, so
+        rebuilding them there would hold up the event loop, or a host's workflow thread, for copies nobody needs.
+        """
+        return self
+
+    @override
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        """A copy with `update` applied, always a new object: pydantic writes the update into what `__deepcopy__` returns,
+        which is this very constraint, and a shallow copy of immutable values is as good as a deep one.
+        """
+        return super().model_copy(update=update)
 
 
 FetchedFileConstraints: TypeAlias = tuple[FetchedFileConstraint, ...]

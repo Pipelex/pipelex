@@ -128,6 +128,10 @@ async def inline_stored_values_for_sandbox(*, request: PipeFuncExecutionRequest)
     The memory is typed by the run's own library when this process holds it, such as in a local run, and otherwise by
     a library loaded from the crate's concepts (`typed_by_crate_concepts`).
 
+    A value may be given by an http(s) address rather than a storage URL, and is then fetched here. When an input of the
+    step or of an enclosing pipe holds a file at that same address, the response is judged against that input's
+    `file_formats`, on the constraints the request carries, as `write_input_files_for_sandbox` judges a file.
+
     Args:
         request: The call's request, as `build_pipe_func_execution_request` built it.
 
@@ -139,17 +143,21 @@ async def inline_stored_values_for_sandbox(*, request: PipeFuncExecutionRequest)
         UriTextTooLargeError: A stored value is past `[runtime.network] max_fetch_bytes`.
         UriTextNotUtf8Error: The stored bytes of a value are not UTF-8.
         StoredValueUnreadableError: A stored text is not a value of its content's kind.
+        PipelineInputFileFormatError: A value's address serves a file the caller also gave, in none of the formats an input
+            holding that file takes.
+        PipeReceivedFileFormatError: It serves one an earlier step produced, in none of them.
     """
     with typed_by_crate_concepts(crate=request.crate):
         working_memory = hydrate_working_memory(request.working_memory_raw)
         stored_values = find_unloaded_stored_values(roots={stuff_name: stuff.content for stuff_name, stuff in working_memory.root.items()})
         if not stored_values:
             return request
-        await load_stored_values(
-            stored_values=stored_values,
-            read_scope=request.job_metadata.run_metadata.read_scope,
-            storage_provider=get_storage_provider(),
-        )
+        with checking_fetched_files(constraints=request.job_metadata.fetched_file_constraints):
+            await load_stored_values(
+                stored_values=stored_values,
+                read_scope=request.job_metadata.run_metadata.read_scope,
+                storage_provider=get_storage_provider(),
+            )
         for stored_value in stored_values:
             stored_value.content.hold_value_inline()
         return request.model_copy(update={"working_memory_raw": working_memory.dump_for_transport()})

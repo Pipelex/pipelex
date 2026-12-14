@@ -3,6 +3,7 @@
 import pickle  # ruff: ignore[suspicious-pickle-import]
 
 import kajson
+import pytest
 
 from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.llm.llm_job_components import LLMJobConfig, LLMJobParams
@@ -59,6 +60,21 @@ class TestFetchedFileConstraints:
         dumped = _job_metadata().model_dump()
         assert "fetched_file_constraints" not in dumped
         assert JobMetadata.model_validate(dumped).fetched_file_constraints == ()
+
+    def test_a_deep_copy_of_a_job_s_metadata_shares_its_constraints(self):
+        """Every pipe start makes one, so a run over many files must not rebuild a constraint per file at each."""
+        job_metadata = _job_metadata(ON_SCORES, ON_ANNEX)
+        for copied in (job_metadata.model_copy(deep=True), job_metadata.copy_with_update(otel_context=None)):
+            assert copied is not job_metadata
+            assert all(
+                copy is original for copy, original in zip(copied.fetched_file_constraints, job_metadata.fetched_file_constraints, strict=True)
+            )
+
+    @pytest.mark.parametrize("deep", [False, True])
+    def test_an_updated_copy_of_a_constraint_leaves_the_constraint_as_it_was(self, deep: bool):
+        constraint = _constraint()
+        updated = constraint.model_copy(update={"slot_name": "other"}, deep=deep)
+        assert (updated.slot_name, constraint.slot_name) == ("other", "table")
 
     def test_joining_keeps_the_enclosing_first_and_each_once(self):
         enclosing = _constraint(pipe_code="main")
