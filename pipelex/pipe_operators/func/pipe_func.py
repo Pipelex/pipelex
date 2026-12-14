@@ -383,11 +383,16 @@ class PipeFunc(PipeOperator[PipeFuncOutput]):
         output_name: str | None = None,
     ) -> PipeFuncOutput:
         # In `direct` mode the step runs the function it bound before the run (`_validate_before_run`, a cache hit here),
-        # and names it for the in-process executor, since the step may be one no library holds; out of process, the
-        # function is imported where the call lands.
+        # and names it for the in-process executor with the inputs it declares, since the step may be one no library holds;
+        # out of process, the function is imported where the call lands.
         bound_function = None if is_pipe_func_sandbox_hosted() else self._bind_for_run(pipe_run_params=pipe_run_params)
+        call_scope = (
+            pipe_func_call_in_flight(pipe_ref=self.pipe_ref, function=bound_function, input_names=self.inputs.declared_names)
+            if bound_function is not None
+            else nullcontext()
+        )
         try:
-            with pipe_func_call_in_flight(pipe_ref=self.pipe_ref, function=bound_function) if bound_function is not None else nullcontext():
+            with call_scope:
                 execution_result = await get_pipe_func_executor().run_pipe_func(
                     job_metadata=job_metadata,
                     # Qualified: the executor resolves this against the transported library, which is

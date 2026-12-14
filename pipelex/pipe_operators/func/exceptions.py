@@ -1,7 +1,12 @@
-from mthds.protocol.problem.registry import CoreCode
+from typing import Any
+
+from mthds.protocol.problem.models import ProblemLocation
+from mthds.protocol.problem.registry import CoreCode, InputTooLargeUnit
+from typing_extensions import override
 
 from pipelex.base_exceptions import PipelexError
-from pipelex.errors.error_code_declaration import InheritsCause
+from pipelex.errors.error_code_declaration import ErrorCodeSet, InheritsCause
+from pipelex.errors.problem import make_location
 
 
 class PipeFuncTransportError(PipelexError):
@@ -50,3 +55,66 @@ class PipeFuncFunctionError(PipelexError):
     """
 
     error_code = CoreCode.METHOD_FUNCTION_INVALID
+
+
+class PipeFuncInputFileError(PipelexError):
+    """A file of the inputs a `PipeFunc` step declares could not be handed to its function.
+
+    Every file of the declared inputs is read before the function runs, so this fails the call before it, and before a
+    sandbox is provisioned for it: ``input.file_unreadable`` by default, ``input.reference_not_found`` for a file that does
+    not exist, ``input.url_unreachable`` for a URL that did not answer, which a retry may get past, and ``input.too_large``
+    for a file past the most bytes one file may hold, or one that takes the files of the call past what they may hold
+    together. A URL the run may not read keeps its own security error.
+
+    It names the step's input, and the path down to the file as its location's field, such as ``cases[0].attachment``. The
+    message names that path and never the URL, the file's path on the host or the file's content.
+    """
+
+    error_code = ErrorCodeSet(
+        default=CoreCode.INPUT_FILE_UNREADABLE,
+        others=(CoreCode.INPUT_REFERENCE_NOT_FOUND, CoreCode.INPUT_URL_UNREACHABLE, CoreCode.INPUT_TOO_LARGE),
+    )
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        input_name: str,
+        field: str,
+        file_type: str,
+        reason: str | None = None,
+        host: str | None = None,
+        limit: int | None = None,
+        size: int | None = None,
+    ):
+        super().__init__(message)
+        # The step's input holding the file, and the path from it down to the file, the input included.
+        self.input_name = input_name
+        self.field = field
+        # The kind of file the content is: an image, a document or an audio.
+        self.file_type = file_type
+        # Why the file could not be read, and the host of the URL that did not answer, when the code declares them.
+        self.reason = reason
+        self.host = host
+        # The bytes allowed and the bytes reached, for a file or a call past its limit.
+        self.limit = limit
+        self.size = size
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        facts: dict[str, Any] = {
+            "input": self.input_name,
+            "file_type": self.file_type,
+            "reason": self.reason,
+            "host": self.host,
+            "limit": self.limit,
+            "size": self.size,
+        }
+        params = {name: value for name, value in facts.items() if value is not None}
+        if self.limit is not None:
+            params["unit"] = InputTooLargeUnit.BYTES
+        return params
+
+    @override
+    def problem_location(self) -> ProblemLocation | None:
+        return make_location(input_name=self.input_name, field=self.field)
