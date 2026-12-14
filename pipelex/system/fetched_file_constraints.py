@@ -12,20 +12,16 @@ transported call and every child execution carries, outermost pipe first. A file
 the run's record of the caller's files names it (`pipelex.system.entry_file_reads`), so neither a long signed address
 nor the access it grants is repeated.
 
-A call needs the constraints on the files it can fetch and no other. `constraints_on_held_files` keeps those, reading
-which files a payload holds from the http(s) addresses found anywhere in it, so a host that hands a leaf or a batch's
-branch its own part of the run does not repeat the constraints on every file of the run in each.
+A call carries every constraint in force for the step that makes it, on the files it holds and on the others alike: a
+leaf may come by an address its assignment does not show, such as one inside a text it loads from storage, and the
+slots hold that file to their formats too. One call carries fewer: a batch's branch, which leaves out the constraints
+on the files that the other items of the batched list hold and that nothing in the branch does
+(`pipelex.pipe_controllers.batch.branch_file_constraints`).
 """
 
-import dataclasses
-import html
-import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
-from typing import Any, TypeAlias, cast
+from typing import TypeAlias
 
 from pydantic import BaseModel
-
-from pipelex.system.entry_file_reads import entry_file_url_digest
 
 
 class FetchedFileConstraint(BaseModel, frozen=True, extra="forbid"):
@@ -67,94 +63,3 @@ def joined_constraints(*, enclosing: FetchedFileConstraints, added: FetchedFileC
     held = {constraint for constraint in enclosing if constraint.url_digest in added_digests}
     missing = tuple(constraint for constraint in added if constraint not in held)
     return (*enclosing, *missing) if missing else enclosing
-
-
-def constraints_on_held_files(*, constraints: FetchedFileConstraints, payload: Any) -> FetchedFileConstraints:
-    """The constraints on the files `payload` holds, in their order: those whose file's address is found in it.
-
-    An address is found wherever it sits: in a value's field, in a memory dumped for transport, or inside a longer text,
-    such as an HTML document naming an image. One that only a value kept in the run's storage holds is not seen, since
-    the payload holds the value's reference alone.
-
-    Args:
-        constraints: The constraints to choose from. With none, the payload is not read.
-        payload: What the call is handed: an assignment, a working memory or its transport form, or any value holding
-            models, dataclasses, mappings, sequences and strings.
-    """
-    if not constraints:
-        return constraints
-    wanted = {constraint.url_digest for constraint in constraints}
-    held: set[str] = set()
-    for address in _http_addresses_of(payload=payload):
-        digest = entry_file_url_digest(url=address)
-        if digest in wanted:
-            held.add(digest)
-            if len(held) == len(wanted):
-                return constraints
-    return tuple(constraint for constraint in constraints if constraint.url_digest in held)
-
-
-_HTTP_ADDRESS_START = re.compile(r"https?://", re.IGNORECASE)
-_EMBEDDED_HTTP_ADDRESS = re.compile(r"https?://[^\s\"<>]+", re.IGNORECASE)
-# The characters a text may close an address with, and an address may also hold: `url(https://…)`, `'https://…'`,
-# `[text](https://…)`, or the punctuation of a sentence. The address is taken both ways.
-_AMBIGUOUS_ADDRESS_ENDS = ("'", ")", ",", "]")
-_SENTENCE_PUNCTUATION = ".,;:!?"
-
-
-def _http_addresses_of(*, payload: Any) -> Iterator[str]:
-    """Every distinct http(s) address `payload` holds, each text of it taken whole and for the addresses inside it."""
-    seen: set[str] = set()
-    for text in _texts_of(payload=payload):
-        if _HTTP_ADDRESS_START.search(text) is None:
-            continue
-        for address in (text, *_addresses_inside(text=text)):
-            if address not in seen:
-                seen.add(address)
-                yield address
-
-
-def _addresses_inside(*, text: str) -> Iterator[str]:
-    """The addresses a longer text may hold, with its HTML character references read: `&amp;` is `&`."""
-    for match in _EMBEDDED_HTTP_ADDRESS.finditer(text):
-        found = match.group()
-        candidates = [found, found.rstrip(_SENTENCE_PUNCTUATION)]
-        for end in _AMBIGUOUS_ADDRESS_ENDS:
-            if end in found:
-                candidates.extend([found[: found.index(end)], found[: found.rindex(end)]])
-        for candidate in candidates:
-            yield candidate
-            yield html.unescape(candidate)
-
-
-def _texts_of(*, payload: Any) -> Iterator[str]:
-    """Every string `payload` holds, at any depth, the keys of its mappings included."""
-    pending: list[Any] = [payload]
-    walked: set[int] = set()
-    while pending:
-        value = pending.pop()
-        if isinstance(value, str):
-            yield value
-            continue
-        children = _children_of(value=value)
-        # A container met twice, or holding itself, is walked once.
-        if children is None or id(value) in walked:
-            continue
-        walked.add(id(value))
-        pending.extend(children)
-
-
-def _children_of(*, value: Any) -> Iterable[Any] | None:
-    """What a container holds: a model's fields, a mapping's keys and values, a collection's items; `None` for any other value."""
-    if isinstance(value, BaseModel):
-        return [*vars(value).values(), *(value.model_extra or {}).values()]
-    if isinstance(value, Mapping):
-        mapping = cast("Mapping[Any, Any]", value)
-        return [*mapping.keys(), *mapping.values()]
-    if isinstance(value, (bytes, bytearray, memoryview)):
-        return None
-    if isinstance(value, (Sequence, set, frozenset)):
-        return cast("Iterable[Any]", value)
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return [getattr(value, field.name) for field in dataclasses.fields(value)]
-    return None

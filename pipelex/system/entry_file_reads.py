@@ -22,8 +22,12 @@ from pydantic import BaseModel, ConfigDict
 
 
 def entry_file_url_digest(*, url: str) -> str:
-    """The digest a file's URL is recorded by: its SHA-256, in lowercase hexadecimal."""
-    return hashlib.sha256(url.encode("utf-8")).hexdigest()
+    """The digest a file's URL is recorded by: its SHA-256, in lowercase hexadecimal.
+
+    Any string has one, a URL holding a lone surrogate included, which no fetch can be made of and UTF-8 cannot encode:
+    such a URL is refused by whatever reads the file, never by what only names it.
+    """
+    return hashlib.sha256(url.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 class EntryFileRead(BaseModel):

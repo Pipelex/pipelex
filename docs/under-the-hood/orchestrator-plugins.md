@@ -62,7 +62,7 @@ A refusal a security rule makes during a run logs one [security event](./error-m
 
 ### A leaf's fetches are held to the formats its metadata carries
 
-A leaf that fetches a file from an `http(s)` address in a process of its own does not see what the pipes running it hold that file to, so each assignment carries it in `job_metadata.fetched_file_constraints`. A host puts it in force around every leaf with `checking_fetched_files(constraints=…)`, in the one scope its leaves share, and may call `assignment_with_its_own_constraints(assignment=…)` where it dispatches them, so that each carries the constraints on its own files alone. See [a fetched file is held to the slots that receive it](distributed-content-generation.md#a-fetched-file-is-held-to-the-slots-that-receive-it).
+A leaf that fetches a file from an `http(s)` address in a process of its own does not see what the pipes running it hold that file to, so each assignment carries it in `job_metadata.fetched_file_constraints`. A host puts it in force around every leaf with `checking_fetched_files(constraints=job_metadata.fetched_file_constraints)`, in the one scope its leaves share, and does nothing where it dispatches them: each assignment already carries everything in force for its step, and a batch branch's job what concerns that branch. See [a fetched file is held to the slots that receive it](distributed-content-generation.md#a-fetched-file-is-held-to-the-slots-that-receive-it).
 
 ### A run's delivery is two steps
 

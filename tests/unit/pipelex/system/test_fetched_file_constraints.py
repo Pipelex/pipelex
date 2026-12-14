@@ -1,29 +1,16 @@
-"""What a fetched file is held to crosses a process boundary as data, and a call carries what concerns its own files."""
+"""What a fetched file is held to crosses a process boundary as data."""
 
 import pickle  # ruff: ignore[suspicious-pickle-import]
-from typing import Any
 
 import kajson
-import pytest
-from pydantic import BaseModel
 
-from pipelex.cogt.content_generation.assignment_models import SearchAssignment, SearchObjectAssignment, TableReadAssignment
-from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.llm.llm_job_components import LLMJobConfig, LLMJobParams
 from pipelex.cogt.llm.llm_prompt import LLMPrompt
 from pipelex.cogt.llm.llm_report import LLMTokenCostReport
-from pipelex.cogt.search.search_setting import SearchSetting
-from pipelex.core.concepts.concept_factory import ConceptFactory
-from pipelex.core.concepts.native.concept_native import NativeConceptCode
-from pipelex.core.memory.working_memory import WorkingMemory
-from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
-from pipelex.core.stuffs.document_content import DocumentContent
-from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.system.entry_file_reads import entry_file_url_digest
-from pipelex.system.fetched_file_constraints import FetchedFileConstraint, constraints_on_held_files, joined_constraints
-from pipelex.system.job_metadata import JobMetadata, RunMetadata, assignment_with_its_own_constraints
-from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.system.fetched_file_constraints import FetchedFileConstraint, joined_constraints
+from pipelex.system.job_metadata import JobMetadata, RunMetadata
 
 SCORES_URL = "https://example.com/scores?sig=a&exp=1"
 ANNEX_URL = "https://example.com/annex"
@@ -55,23 +42,6 @@ def _job_metadata(*constraints: FetchedFileConstraint) -> JobMetadata:
     )
 
 
-def _memory(*, url: str) -> WorkingMemory:
-    memory = WorkingMemoryFactory.make_empty()
-    document = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.DOCUMENT)
-    memory.add_new_stuff(name="table", stuff=StuffFactory.make_stuff(concept=document, content=DocumentContent(url=url), name="table"))
-    return memory
-
-
-def _table_read(*, job_metadata: JobMetadata, source_uri: str = SCORES_URL) -> TableReadAssignment:
-    return TableReadAssignment(
-        job_metadata=job_metadata, cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE), source_uri=source_uri, field_names=["team"]
-    )
-
-
-class _Holder(BaseModel):
-    value: Any
-
-
 class TestFetchedFileConstraints:
     def test_the_constraints_survive_every_way_a_call_crosses_a_process(self):
         job_metadata = _job_metadata(ON_SCORES, ON_ANNEX)
@@ -96,64 +66,6 @@ class TestFetchedFileConstraints:
         assert joined_constraints(enclosing=(enclosing, ON_SCORES), added=(ON_SCORES, ON_ANNEX)) == (enclosing, ON_SCORES, ON_ANNEX)
         already = (enclosing, ON_SCORES)
         assert joined_constraints(enclosing=already, added=(ON_SCORES,)) is already
-
-    @pytest.mark.parametrize(
-        "payload",
-        [
-            pytest.param(SCORES_URL, id="the-address"),
-            pytest.param({"files": [{"url": SCORES_URL}]}, id="nested-mappings"),
-            pytest.param({SCORES_URL: 1}, id="a-key"),
-            pytest.param(_Holder(value=(DocumentContent(url=SCORES_URL),)), id="a-model"),
-            pytest.param(_memory(url=SCORES_URL), id="a-memory"),
-            pytest.param(_memory(url=SCORES_URL).dump_for_transport(), id="a-transported-memory"),
-            pytest.param('<img src="https://example.com/scores?sig=a&amp;exp=1">', id="an-html-attribute"),
-            pytest.param("<img src='https://example.com/scores?sig=a&exp=1'>", id="a-single-quoted-attribute"),
-            pytest.param("background: url(https://example.com/scores?sig=a&exp=1);", id="a-stylesheet"),
-            pytest.param("See https://example.com/scores?sig=a&exp=1.", id="a-sentence"),
-        ],
-    )
-    def test_a_payload_keeps_the_constraints_on_the_files_it_holds(self, payload: Any):
-        assert constraints_on_held_files(constraints=(ON_ANNEX, ON_SCORES), payload=payload) == (ON_SCORES,)
-
-    @pytest.mark.parametrize(
-        "payload",
-        [
-            pytest.param(None, id="nothing"),
-            pytest.param({"url": "https://example.com/other"}, id="another-address"),
-            pytest.param({"url": "data:text/csv;base64,AAAA", "raw": b"https://example.com/annex"}, id="no-address"),
-        ],
-    )
-    def test_a_payload_holding_none_of_the_files_keeps_none(self, payload: Any):
-        assert constraints_on_held_files(constraints=(ON_ANNEX, ON_SCORES), payload=payload) == ()
-
-    def test_a_payload_holding_itself_is_walked_once(self):
-        payload: dict[str, Any] = {"url": SCORES_URL}
-        payload["self"] = payload
-        assert constraints_on_held_files(constraints=(ON_ANNEX, ON_SCORES), payload=payload) == (ON_SCORES,)
-
-    def test_a_leaf_s_assignment_carries_the_constraints_on_its_own_file(self):
-        job_metadata = _job_metadata(ON_SCORES, ON_ANNEX)
-        assignment = _table_read(job_metadata=job_metadata)
-        assert assignment_with_its_own_constraints(assignment=assignment).job_metadata.fetched_file_constraints == (ON_SCORES,)
-        # The pipe's own metadata, which its next leaf starts from, is left as it was.
-        assert assignment.job_metadata.fetched_file_constraints == (ON_SCORES, ON_ANNEX)
-
-    def test_an_assignment_with_nothing_to_leave_out_is_returned_as_it_is(self):
-        for job_metadata in (_job_metadata(), _job_metadata(ON_SCORES)):
-            assignment = _table_read(job_metadata=job_metadata)
-            assert assignment_with_its_own_constraints(assignment=assignment) is assignment
-
-    def test_a_nested_assignment_that_fetches_nothing_carries_none(self):
-        search = SearchAssignment(
-            job_metadata=_job_metadata(ON_SCORES),
-            cogt_run_params=CogtRunParams(run_mode=PipeRunMode.LIVE),
-            query="best team",
-            search_setting=SearchSetting(model="some-search"),
-        )
-        assignment = SearchObjectAssignment(output_class_name="Team", output_class_schema={}, search_assignment=search)
-        sent = assignment_with_its_own_constraints(assignment=assignment)
-        assert sent.search_assignment.job_metadata.fetched_file_constraints == ()
-        assert sent.search_assignment.query == "best team"
 
     def test_an_inference_job_leaves_the_constraints_out_of_what_it_reports(self):
         """A job's metadata goes on into every usage record and cost row, where the run's file constraints have no place."""

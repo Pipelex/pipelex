@@ -298,12 +298,13 @@ class TestPipeFuncSandboxInputFiles:
             assert request.job_metadata.fetched_file_constraints == ()
             assert len(_write_for_sandbox(request=request, directory=tmp_path / "files")) == 3
 
-    def test_the_request_carries_the_constraints_on_the_files_its_memory_holds(self, tmp_path: Path) -> None:
+    def test_the_request_carries_every_constraint_in_force(self, tmp_path: Path) -> None:
+        """Those on a file its memory does not show included: an address may sit in a text kept in the run's storage."""
         enclosing = _budget_constraint(pipe_code="main")
         on_another_file = _budget_constraint(url="https://example.com/another.xlsx", pipe_code="main")
         own = _budget_constraint()
         with _budget_request(tmp_path=tmp_path, budget_url=BUDGET_HTTP_URL, constraints=(enclosing, on_another_file, own)) as request:
-            assert request.job_metadata.fetched_file_constraints == (enclosing, own)
+            assert request.job_metadata.fetched_file_constraints == (enclosing, on_another_file, own)
 
     def test_a_process_that_reads_the_files_itself_holds_them_to_the_request(
         self, tmp_path: Path, mocker: MockerFixture, storage: InMemoryStorageProvider

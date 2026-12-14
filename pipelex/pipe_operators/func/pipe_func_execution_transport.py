@@ -73,8 +73,8 @@ def build_pipe_func_execution_request(
     root (our Daytona plugin's ``pipe_func_timeout_seconds``, for one). Callers that have one pass it;
     it falls back to the module default otherwise.
 
-    The request's job metadata carries the constraints on the files the memory holds, the calling step's and its
-    enclosing pipes', so whatever fetches one of them for the call holds it to the same file formats wherever it runs
+    The request's job metadata carries every constraint in force for the step, its own and its enclosing pipes', so
+    whatever fetches a file for the call holds it to the same file formats wherever it runs
     (`pipelex.system.fetched_file_constraints`).
     """
     library_id = get_current_library()
@@ -86,14 +86,13 @@ def build_pipe_func_execution_request(
     # The call names its own Python root by digest: the method tree its step was read from, or the tree of the files
     # submitted beside the bundles parsed from content strings. No file's bytes travel with it.
     tree_bundle_ref = crate.tree_bundles.get(pipe_code)
-    working_memory_raw = working_memory.dump_for_transport()
     return PipeFuncExecutionRequest(
         crate=crate,
         tree_digest=tree_bundle_ref.tree_digest if tree_bundle_ref is not None else None,
-        working_memory_raw=working_memory_raw,
+        working_memory_raw=working_memory.dump_for_transport(),
         pipe_code=pipe_code,
         function_name=function_name,
-        job_metadata=job_metadata.with_constraints_on_files_of(payload=working_memory_raw),
+        job_metadata=job_metadata,
         pipe_run_params=pipe_run_params,
         timeout_seconds=timeout_seconds,
     )

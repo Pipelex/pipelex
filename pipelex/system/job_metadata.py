@@ -3,14 +3,14 @@ import re
 from contextlib import AbstractContextManager
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Self, TypeVar
+from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from pipelex.core.pipes.declared_count_bounds import DECLARED_ITEM_COUNT_CEILING
 from pipelex.system.entry_file_reads import EntryFileRead
 from pipelex.system.exceptions import RunParameterError
-from pipelex.system.fetched_file_constraints import FetchedFileConstraints, constraints_on_held_files
+from pipelex.system.fetched_file_constraints import FetchedFileConstraints
 from pipelex.system.run_extras import validate_run_extras
 from pipelex.system.storage_scope import validate_read_scope, validate_storage_scope, validate_storage_scope_within_read_scope
 from pipelex.system.telemetry.otel_context import OtelContext
@@ -475,17 +475,6 @@ class JobMetadata(BaseModel):
             return self
         return self.model_copy(update={"trace_context": self.trace_context.with_child_segment(segment=segment)})
 
-    def with_constraints_on_files_of(self, *, payload: Any) -> "JobMetadata":
-        """This metadata with the constraints on the files `payload` holds alone, or itself when that is all of them.
-
-        Called where a part of the run is handed to a call of its own, such as a batch's branch or a transported
-        function, so the constraints on the run's other files do not travel with each.
-        """
-        held = constraints_on_held_files(constraints=self.fetched_file_constraints, payload=payload)
-        if len(held) == len(self.fetched_file_constraints):
-            return self
-        return self.model_copy(update={"fetched_file_constraints": held})
-
     def copy_with_update(
         self,
         *,
@@ -513,51 +502,3 @@ class JobMetadata(BaseModel):
                 **updates,
             },
         )
-
-
-AssignmentType = TypeVar("AssignmentType", bound=BaseModel)
-
-
-def assignment_with_its_own_constraints(*, assignment: AssignmentType) -> AssignmentType:
-    """The assignment, its job's metadata holding the constraints on the files the assignment itself holds and no other.
-
-    A host that sends a leaf to another process calls it on whatever it sends, in the one place its leaves leave from,
-    so a leaf that fetches nothing carries no constraint and one that fetches a file carries that file's. Left out, the
-    leaf carries every constraint of its pipe: the call is larger, and its files are judged the same.
-
-    The metadata is found in the assignment's own fields or in those of an assignment it nests, as a structured
-    generation nests the one of its model call. The assignment is returned as it is when nothing changes, and copied
-    otherwise, never changed in place.
-
-    Args:
-        assignment: A leaf's assignment, or any model holding a `JobMetadata`.
-    """
-    constraints = _constraints_of(model=assignment)
-    if not constraints:
-        return assignment
-    held = constraints_on_held_files(constraints=constraints, payload=assignment)
-    if len(held) == len(constraints):
-        return assignment
-    return _with_constraints(model=assignment, constraints=held)
-
-
-def _constraints_of(*, model: BaseModel) -> FetchedFileConstraints:
-    """The constraints of the first job's metadata the model holds, in its own fields or a nested model's."""
-    for value in vars(model).values():
-        if isinstance(value, JobMetadata):
-            return value.fetched_file_constraints
-    for value in vars(model).values():
-        if isinstance(value, BaseModel) and (constraints := _constraints_of(model=value)):
-            return constraints
-    return ()
-
-
-def _with_constraints(*, model: AssignmentType, constraints: FetchedFileConstraints) -> AssignmentType:
-    """A copy of the model whose jobs' metadata, its own or a nested model's, hold `constraints`."""
-    update: dict[str, Any] = {}
-    for name, value in vars(model).items():
-        if isinstance(value, JobMetadata):
-            update[name] = value.model_copy(update={"fetched_file_constraints": constraints})
-        elif isinstance(value, BaseModel) and _constraints_of(model=value):
-            update[name] = _with_constraints(model=value, constraints=constraints)
-    return model.model_copy(update=update)
