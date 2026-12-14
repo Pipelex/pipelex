@@ -47,10 +47,11 @@ class SubPipe(BaseModel):
     def result_spec(self, *, step_pipe: PipeAbstract) -> StuffSpec:
         """The spec of what the step stores under its result, `step_pipe` being the pipe it runs, resolved as the run path resolves it.
 
-        A batched step stores the list of its branches' results, a `PipeBatch` wrapping the pipe: `X[]` whatever the pipe
-        outputs and whatever count the step asks for, since an absent branch result is dropped from the list, which is never
-        absent. Any other step stores the pipe's output, its multiplicity overridden by the step's `nb_output` or
-        `multiple_output`, and a single result keeps the pipe's presence.
+        A batched step stores one flat list, gathered by a `PipeBatch` wrapping the pipe: the results of its branches, or, when
+        the pipe outputs a list, the items of the branches' lists joined in branch order. It is an `X[]` whatever the pipe
+        outputs and whatever count the step asks for, since its length depends on the branches and an absent branch result is
+        dropped from it, and it is never absent. Any other step stores the pipe's output, its multiplicity overridden by the
+        step's `nb_output` or `multiple_output`, and a single result keeps the pipe's presence.
         """
         if self.batch_params is not None:
             return StuffSpec(concept=step_pipe.output.concept, multiplicity=True)

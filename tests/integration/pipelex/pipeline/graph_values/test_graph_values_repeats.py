@@ -4,8 +4,10 @@ import pytest
 from pytest_mock import MockerFixture
 
 from pipelex.config import get_config
+from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.exceptions import RepeatedValuesOverLimitError
-from pipelex.core.stuffs.repeated_values import RepeatedValuesLimits, repeated_values_limits_slot
+from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.repeated_values import RepeatedValuesLimits, Repeats, RepeatsMeter, repeated_values_limits_slot
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import ProblemView
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
@@ -13,6 +15,7 @@ from pipelex.graph.stuff_io_spec import GRAPH_VALUES_SLOT
 from pipelex.pipeline.exceptions import PipelineExecutionError
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
 from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.system.registries.func_registry import pipe_func
 
 _LIMITS = RepeatedValuesLimits(max_values=1_000_000, max_characters=2_000)
 _TEXT_CHARACTERS = 500
@@ -128,6 +131,28 @@ output      = "Text"
 template    = "ok {{ item.text }}"
 """
 
+_LISTS_BATCH_BUNDLE = """
+domain      = "graph_values"
+description = "Writes each of many long items out several times, as a list"
+main_pipe   = "answer_each"
+
+[pipe.answer_each]
+type             = "PipeBatch"
+description      = "Answers each item with a list"
+inputs           = { items = "Text[]" }
+output           = "Text[]"
+branch_pipe_code = "answer_twice"
+input_list_name  = "items"
+input_item_name  = "item"
+
+[pipe.answer_twice]
+type          = "PipeFunc"
+description   = "Answers the item at length, twice"
+inputs        = { item = "Text" }
+output        = "Text[]"
+function_name = "tests.integration.pipelex.pipeline.graph_values.test_graph_values_repeats.graph_values_answer_twice"
+"""
+
 _PARALLEL_BUNDLE = f"""
 domain      = "graph_values"
 description = "Writes the document out at length in several branches, combined"
@@ -148,6 +173,12 @@ inputs      = {{ document = "Text" }}
 output      = "Text"
 template    = "{{{{ document.text }}}}{{{{ document.text }}}}"
 """
+
+
+@pipe_func()
+def graph_values_answer_twice(working_memory: WorkingMemory) -> ListContent[TextContent]:
+    item = working_memory.get_stuff_as_str(name="item")
+    return ListContent[TextContent](items=[TextContent(text=f"first {item}"), TextContent(text=f"second {item}")])
 
 
 def _inputs(*, with_items: bool) -> dict[str, Any]:
@@ -230,6 +261,26 @@ class TestGraphValuesRepeats:
 
         answers = response.pipe_output.main_stuff.as_list_of_fixed_content_type(item_type=TextContent).items
         assert [answer.text for answer in answers] == [f"ok {item}" for item in items]
+
+    async def test_a_wide_batch_of_long_lists_is_not_refused_for_the_list_joining_them(self, mocker: MockerFixture) -> None:
+        """The joined list holds the items of its branches' lists, which the graph records already, so it repeats nothing.
+
+        The count of values comes out even, neither above nor below: the gathering is told the items it holds rather than the branches'
+        lists, which it does not hold and whose own sizes it never added.
+        """
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=_LIMITS)
+        gathering_spy = mocker.spy(RepeatsMeter, "add_gathering")
+        items = [f"{index:03d}" + "y" * (_WIDE_ITEM_CHARACTERS - 3) for index in range(_WIDE_ITEM_COUNT)]
+        inputs: dict[str, Any] = {"items": {"concept": "native.Text", "content": [{"text": item} for item in items]}}
+
+        response = await _runner(include_values=True).execute(mthds_contents=[_LISTS_BATCH_BUNDLE], inputs=inputs)
+
+        answers = response.pipe_output.main_stuff.as_list_of_fixed_content_type(item_type=TextContent).items
+        assert len(answers) == 2 * _WIDE_ITEM_COUNT
+        assert gathering_spy.call_count == 1
+        repeats = gathering_spy.spy_return
+        assert isinstance(repeats, Repeats)
+        assert repeats.values == 0
 
     async def test_a_parallel_combining_long_results_is_not_refused_for_its_combination(self, mocker: MockerFixture) -> None:
         mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=_LIMITS)

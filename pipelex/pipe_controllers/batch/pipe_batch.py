@@ -10,6 +10,7 @@ from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.pipes.exceptions import PipeRunError, PipeValidationError
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.pipe_output import PipeOutput
+from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
@@ -177,7 +178,7 @@ class PipeBatch(PipeController):
             # and we set the final stuff code to use the one provided for the branch pipe.
             # Note: we set output_multiplicity to None to allow inner pipes to use their own
             # multiplicity settings (e.g., a PipeLLM with output="Item[]" should still produce ListContent).
-            # PipeBatch aggregates the final outputs of each branch run into a list.
+            # PipeBatch gathers the branches' results into one flat list, joining the lists of a pipe that declares one.
             branch_pipe_run_params = pipe_run_params.model_copy(
                 deep=True,
                 update={
@@ -267,6 +268,9 @@ class PipeBatch(PipeController):
         # Once a branch fails, no branch starts, the running ones finish, and the failure of the lowest index is raised.
         branch_results = await gather_bounded(branch_factories, max_concurrency=max_concurrency)
 
+        # Joining follows what the batched pipe declares, never the value a branch returns, so the result is known before any
+        # run: a pipe declaring one `Anything` gives one item, also when the value it returns is a list.
+        is_joining_lists = sub_pipe.output.is_multiple()
         output_items: list[StuffContent] = []
         branch_output_stuff_codes: list[str] = []
 
@@ -280,7 +284,18 @@ class PipeBatch(PipeController):
                     fields={"pipe_code": self.code, "branch_index": branch_index, "absence_reason": branch_resolved.reason},
                 )
                 continue
-            output_items.append(branch_resolved.content)
+            if is_joining_lists:
+                output_items.extend(
+                    self._branch_list_items(
+                        branch_stuff=branch_resolved,
+                        branch_pipe=sub_pipe,
+                        branch_index=branch_index,
+                        list_label=batch_params.input_list_label,
+                        pipe_run_params=pipe_run_params,
+                    )
+                )
+            else:
+                output_items.append(branch_resolved.content)
             branch_output_stuff_codes.append(branch_resolved.stuff_code)
 
         list_content: ListContent[StuffContent] = ListContent(items=output_items)
@@ -290,8 +305,9 @@ class PipeBatch(PipeController):
             name=output_name,
         )
 
-        # The list holds each branch's result, which the run's graph records already: written out once more, each is
-        # not counted against the repetition limits a second time.
+        # The list holds each branch's result, or the items of the list it gave, which the run's graph records already: written
+        # out once more, each is not counted against the repetition limits a second time. The items are named, never the
+        # branches' lists, which the gathered list does not hold.
         if (graph_values := GraphTracerManager.graph_values_recorded_under(trace_context=job_metadata.trace_context)) is not None:
             graph_values.admit_gathering(stuff=output_stuff, gathered=output_items)
 
@@ -301,7 +317,8 @@ class PipeBatch(PipeController):
             if tracer_manager is not None:
                 # Pass the PipeBatch's node_id (from trace_context.parent_node_id) so that
                 # BATCH_AGGREGATE edges correctly target this PipeBatch node, not a parent
-                # controller that may later finish and register as producer of the same output
+                # controller that may later finish and register as producer of the same output.
+                # One edge per branch, from the result the branch gave, a list included, whatever number of items it added.
                 batch_controller_node_id = job_metadata.trace_context.parent_node_id
                 for agg_index, item_stuff_code in enumerate(branch_output_stuff_codes):
                     tracer_manager.register_batch_aggregation(
@@ -320,6 +337,33 @@ class PipeBatch(PipeController):
         return PipeOutput(
             working_memory=working_memory,
             pipeline_run_id=job_metadata.run_metadata.pipeline_run_id,
+        )
+
+    def _branch_list_items(
+        self, *, branch_stuff: "Stuff", branch_pipe: "PipeAbstract", branch_index: int, list_label: str, pipe_run_params: PipeRunParams
+    ) -> "list[StuffContent]":
+        """The items of the list a branch gave, its pipe declaring a list.
+
+        No check before the run holds every pipe to the list it declares: a `PipeFunc` may return another value than its
+        annotation says, a `PipeCondition` may route to an outcome giving one value, and a `PipeSearch` gives one result whatever
+        it declares. Such a value fails the run, since the batch cannot tell whether to store it as an item.
+
+        Raises:
+            PipeRunError: `pipe.output_multiplicity`, located at the branch pipe, when the branch gave one value.
+        """
+        branch_content = branch_stuff.content
+        if isinstance(branch_content, ListContent):
+            return cast("ListContent[StuffContent]", branch_content).items
+        declared_ref = branch_pipe.output.to_bundle_representation(relative_to_domain=branch_pipe.domain_code)
+        single_ref = StuffSpec(concept=branch_pipe.output.concept).to_bundle_representation(relative_to_domain=branch_pipe.domain_code)
+        msg = (
+            f"Batched pipe '{branch_pipe.code}' declares its output as '{declared_ref}', a list, but its run on item {branch_index + 1} of "
+            f"'{list_label}' returned a single value. Declare its output as '{single_ref}', or make it return a list."
+        )
+        raise (
+            PipeRunError(message=msg, run_mode=pipe_run_params.run_mode, pipe_code=branch_pipe.code)
+            .with_error_code(CoreCode.PIPE_OUTPUT_MULTIPLICITY)
+            .with_params(output=single_ref, declared="list", produced="single")
         )
 
     def _register_fan_out(self, *, job_metadata: JobMetadata, item_count: int, branch_pipe: "PipeAbstract") -> None:
