@@ -1,16 +1,18 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from operator import attrgetter
+from pathlib import Path
 from typing import Any, Self, cast
 
 from mthds.protocol.problem.registry import CoreCode
 from mthds.protocol.working_memory import WorkingMemoryAbstract
-from pydantic import Field, model_validator
+from pydantic import Field, PrivateAttr, model_validator
 from typing_extensions import override
 
 from pipelex import log, pretty_print
 from pipelex.core.memory.absence import AbsenceRecord
 from pipelex.core.memory.exceptions import (
     WorkingMemoryConsistencyError,
+    WorkingMemoryFileNotHandedOverError,
     WorkingMemoryStuffAttributeNotFoundError,
     WorkingMemoryStuffNotFoundError,
     WorkingMemoryTypeError,
@@ -20,6 +22,7 @@ from pipelex.core.stuffs.choice_content import ChoiceContent
 from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.date_content import DateContent
 from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.core.stuffs.file_content import FileContent
 from pipelex.core.stuffs.html_content import HtmlContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
@@ -35,6 +38,7 @@ from pipelex.core.stuffs.text_and_images_content import TextAndImagesContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.core.stuffs.transcript_content import TranscriptContent
 from pipelex.core.stuffs.yes_no_content import YesNoContent
+from pipelex.system.entry_file_reads import entry_file_url_digest
 from pipelex.tools.misc.context_provider_abstract import ContextProviderAbstract
 from pipelex.tools.misc.string_utils import find_private_path_segment
 
@@ -70,6 +74,10 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     # for consumers — records are consulted only when no Stuff is present, and enumerated whole
     # by the run report.
     absences: dict[str, AbsenceRecord] = Field(default_factory=dict)
+    # The local copies of the files handed to the function this memory is given to, by the digest of their URL. They belong
+    # to one call, so they sit on that call's own view of the memory (`with_file_paths`) and never travel in a dump. None on
+    # every other memory.
+    _file_paths: dict[str, Path] | None = PrivateAttr(default=None)
 
     @model_validator(mode="after")
     def validate_stuff_names(self) -> Self:
@@ -133,6 +141,57 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         # A shallow copy holding only the parent's own objects for those names, built without validation, then deep-copied as
         # one: the copy is the caller's alone, and a stuff reached under two names stays one object in it, as it was here.
         return self.model_copy(update={"root": root, "aliases": aliases, "absences": absences}).model_copy(deep=True)
+
+    def with_file_paths(self, *, file_paths: Mapping[str, Path]) -> Self:
+        """This memory as one function call sees it: the same stuffs, aliases and absences, with the call's files beside them.
+
+        The view shares everything this memory holds, so what the function reads, changes or returns is what it would
+        be with this memory itself. Only the paths are its own, so two calls running at once on one memory never see
+        each other's files, and this memory never names a file that is deleted with its call.
+
+        Args:
+            file_paths: The local copy of each file handed to the call, by the digest of its URL (`entry_file_url_digest`).
+
+        Returns:
+            The call's view of this memory.
+        """
+        call_memory = self.model_copy()
+        call_memory._file_paths = dict(file_paths)  # ruff: ignore[private-member-access] - the view is this class's own
+        return call_memory
+
+    def file_path(self, content: FileContent) -> Path:
+        """The path of a local copy of a document, an image or an audio file, for a `PipeFunc`'s function to open.
+
+        The step hands its function every file of the inputs it declares, nested ones included: an item of a list, a
+        field of a structured concept, an image of a page. The copy keeps the file's name and its extension when it has
+        them. It is temporary: it is deleted once the call ends, so the function reads it and never returns its path, and
+        changing it changes nothing of the original.
+
+        Args:
+            content: The content, as the function reads it from one of the step's declared inputs.
+
+        Returns:
+            The path of the copy, readable until the function returns.
+
+        Raises:
+            WorkingMemoryFileNotHandedOverError: The file was not handed to the function: no declared input of the step
+                holds it, or this memory was not given to a function by a `PipeFunc` step.
+        """
+        kind = type(content).__name__
+        if self._file_paths is None:
+            msg = (
+                f"This working memory was handed no files, so it has no local copy of the file of this {kind}: "
+                "what runs a PipeFunc step hands the files of its declared inputs to its function, for the duration of the call."
+            )
+            raise WorkingMemoryFileNotHandedOverError(msg)
+        path = self._file_paths.get(entry_file_url_digest(url=content.url))
+        if path is None:
+            msg = (
+                f"The file of this {kind} is in none of the inputs the PipeFunc step declares, and a function is handed "
+                "only the files of those inputs. Declare the input that holds it in the step's `inputs`."
+            )
+            raise WorkingMemoryFileNotHandedOverError(msg)
+        return path
 
     def get_optional_stuff(self, name: str) -> Stuff | None:
         if named_stuff := self.root.get(name):

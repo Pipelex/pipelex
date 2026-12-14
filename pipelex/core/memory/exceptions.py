@@ -57,6 +57,18 @@ class WorkingMemoryStuffNotFoundError(WorkingMemoryVariableError):
         self.concept_code = concept_code
 
 
+class WorkingMemoryFileNotHandedOverError(WorkingMemoryError):
+    """A function asked its working memory for the local copy of a file that was not handed to it.
+
+    A `PipeFunc` step hands its function the files of the inputs it declares and no other file of the run, for the
+    duration of the call: the method declares the input, or the function asks for a file it was given. The class is what
+    a step reports of what its function raised, so its name says what happened, and the message never quotes the
+    file's URL.
+    """
+
+    error_code = CoreCode.METHOD_WIRING_INVALID
+
+
 class InputShapingError(PipelexError):
     """Base for signature-driven input-shaping failures (Smart Inputs, D4).
 
