@@ -196,7 +196,8 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
     def validate_output_with_library(self):
         # In construct mode, output can be any StructuredContent (not just Text)
         if self.construct_blueprint is not None:
-            # An output with no structure class is left to the dry run, which refuses it.
+            # A bundle whose concept names an unregistered class is refused when the concept loads, before its pipes are
+            # validated, so an output with no structure class here comes from no bundle, and there is nothing to judge.
             structure_class = get_class_registry().get_class(name=self.output.concept.structure_class_name)
             if structure_class is not None:
                 lint_construct_optional_inputs(
