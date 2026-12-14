@@ -110,18 +110,18 @@ function_name = "funcs.budget.total_budget"
 
 **Which files you can open.** Every file of the inputs the step declares in `inputs`, at any depth: each item of a `Document[]`, a document or an image held by a field of a structured concept, the images and the view of a `Page`. Pass the content as you read it from the memory, such as `working_memory.file_path(claim.photo)`. A file that only an undeclared input holds is refused with an error saying so, even though the function sees that input in its working memory: declare the input in the step's `inputs`. The sources of a `SearchResult` are web pages it cites rather than files, so they have no local copy.
 
-**What the path names.** A temporary copy made for this one call, whose name is the file's own with any unsafe character removed. The extension is kept, and added from the file's type when the name has none, since some libraries, `openpyxl` among them, refuse a path whose extension they do not know. The copy is deleted when the function returns, so return what you read from it and never its path, as a document's `url` for instance. Returning the document you were given is fine: it keeps its own `url`. Changing the copy changes nothing of the original, and two steps running at once each have their own.
+**What the path names.** A temporary copy made for this one call, whose name is the file's own with any unsafe character removed. The extension is kept, and added from the file's type when the name has none or ends in something that is no extension, as `budget.v2` does, since some libraries, `openpyxl` among them, refuse a path whose extension they do not know. The copy is deleted when the function returns, so return what you read from it and never its path, as a document's `url` for instance. Returning the document you were given is fine: it keeps its own `url`. Changing the copy changes nothing of the original, and two steps running at once each have their own.
 
 **When a file cannot be read.** Every file of the declared inputs is read before the function runs, whether or not the function opens it. A file that does not exist, a URL that does not answer, a file too large or a file the run may not read fails the step before any of your code runs, with an error naming the input, such as `claims[2].photo`. So a step that only passes a document along fails too when the document's file cannot be read.
 
 ### How large a file can be
 
 - **Locally**, one file can hold up to `max_fetch_bytes` under `[runtime.network]`, 100 MB by default ([network configuration](../../../configuration/config-technical/network-config.md)), and the files of a call have no limit together.
-- **On a sandbox-hosted deployment**, the deployment sets the most one file may hold and the most the files of one call may hold together. The hosted Pipelex API allows 50 MiB for one file and 100 MiB for one call.
+- **On a deployment that runs functions in a sandbox**, the deployment sets both limits: the most one file may hold, and the most the files of one call may hold together.
 
-A file past a limit fails the step with `input.too_large`, naming the input, the limit and the size.
+A file past a limit fails the step with `input.too_large`, naming the input, the file's size and the limit. When the files of the call are past their limit together, the limit named is what the files read before this one left of it, so it says how small the file would have to be.
 
-A workbook takes far more memory open than on disk. In its default mode, `openpyxl` holds every cell, and a densely filled workbook of 20 MiB needs about 800 MiB of memory, close to all that a Daytona sandbox of the hosted API has. For a large workbook, open it in read-only mode, which reads the rows one after the other and needs little memory whatever the size:
+A workbook takes far more memory open than on disk. In its default mode, `openpyxl` holds every cell, and a densely filled workbook of 20 MiB needs about 800 MiB of memory, which a sandbox may not have. For a large workbook, open it in read-only mode, which reads the rows one after the other and needs little memory whatever the size:
 
 ```python
 workbook = openpyxl.load_workbook(working_memory.file_path(document), read_only=True, data_only=True)
@@ -130,7 +130,7 @@ for row in workbook.worksheets[0].iter_rows(min_row=2, values_only=True):
 workbook.close()
 ```
 
-`pandas.read_excel` also stays well below the default mode. Read-only mode gives no links, though: its cells have no `hyperlink` attribute, so a function that reads the link behind a cell must use the default mode, and is the one memory limits. Reading every cell of a large workbook also takes time, whatever the mode, and a sandbox gives a function a short time limit, 60 seconds on the hosted API.
+`pandas.read_excel` also stays well below the default mode. Read-only mode gives no links, though: its cells have no `hyperlink` attribute, so a function that reads the link behind a cell must use the default mode, and is the one memory limits. Reading every cell of a large workbook also takes time, whatever the mode, and a sandbox gives a function a short time limit.
 
 ## The function name
 
@@ -156,13 +156,15 @@ While a run holds a tree, Pipelex serves the imports of every module under the t
 - **A file the tree keeps out cannot be imported**, such as a `.gitignore`d module or a module of a virtual environment inside the folder: the import is refused with the membership rule that excluded it. What runs locally is what a sandbox would receive.
 - **No bytecode is written into the tree**: no `__pycache__` folder appears beside your modules, so a method's files, and its tree digest, stay as they were written.
 
-The guard covers imports only. A file your function reads with `open()` is not checked locally: read the files your method ships by their path in the tree, and keep in mind that a sandbox receives only the tree's files.
+The guard covers imports only. A file your function reads with `open()` is not checked locally: read the files your method ships by their path in the tree, and keep in mind that a sandbox receives no other file of the method's folder.
 
 ## Sandbox-hosted execution
 
 On a sandbox-hosted deployment, the runner never imports a method's Python. Validation proves each function's form from the method's files, and each call of a `PipeFunc` step runs in a sandbox that receives every file of the step's tree except its `.mthds` files, written at their paths in the tree, the tree's root first on the import path. The run carries none of those files: it names the step's tree by its digest, and whoever runs the call reads the files through the deployment's method file store. A run handed to a worker goes on after the folder the runner read the method from is gone, because the orchestrator that hands it over first copies the trees of the run's steps into the store the worker reads. A structure class is refused wherever the load finds one, in the library directory's own tree or in a package or repository nested in it. The sandbox generates the `structures` module from the method's concepts, so a function can `from structures import <domain>__<Concept>` without the method shipping a copy.
 
-A sandbox has no network access and reaches no storage, so the deployment hands it the data of the call. It receives the run's working memory, the stored texts in it included, and [the files of the inputs the step declares](#opening-the-file-of-an-input), which the deployment reads itself, under the run's own read permissions, before it starts the sandbox. It receives no other file of the run, no credential and no signed link: a document of an undeclared input stays a reference. Opening a file works the same locally and there, so `working_memory.file_path(document)` needs no change between the two.
+A sandbox has no network access and reaches no storage, so the deployment hands it the data of the call: the run's working memory, the stored texts in it included, and, when the deployment's sandbox plugin hands files over, [the files of the inputs the step declares](#opening-the-file-of-an-input). The deployment reads those files itself, under the run's own read permissions, before it starts the sandbox, and hands over no other file of the run: a document of an undeclared input stays a reference. `working_memory.file_path(document)` is then called as it is locally. On a deployment whose sandbox plugin does not hand files over, it refuses every file, with an error saying that the working memory was handed none.
+
+The Daytona sandbox receives no storage credential and reaches no network. A document or an image in the working memory may carry a `public_url`, possibly a temporary signed link, which your function can read and return but cannot fetch there.
 
 ## Migrating flat function names
 
