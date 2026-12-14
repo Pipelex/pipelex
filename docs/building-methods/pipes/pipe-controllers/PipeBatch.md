@@ -46,7 +46,7 @@ To run a list that is refused, split it into shorter lists, each batched by a ru
 
 ## When the branch pipe gives a list
 
-A batch always stores one flat list. When its branch pipe declares a single output, the batch holds one item per branch. When its branch pipe declares a list, the batch joins the lists its branches give into one, in the order of the batched list, so its result is never a list of lists:
+A batch stores one list. When its branch pipe declares a single output, the batch holds one item per branch. When its branch pipe declares a list, the batch joins the lists its branches give into one, in the order of the batched list, so their lists are not kept as items; a pipe declaring one `Anything` is the exception described below.
 
 | The branch pipe declares | The batch stores |
 | ------------------------ | ---------------- |

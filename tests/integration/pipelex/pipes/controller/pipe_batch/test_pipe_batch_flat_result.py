@@ -5,6 +5,7 @@ result of each is one flat list, the type the static checks already give it. Whe
 output its pipe declares, never the value it returns.
 """
 
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -15,6 +16,7 @@ from pytest_mock import MockerFixture
 from pipelex.config import get_config
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.pipes.exceptions import PipeRunError
+from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_content import StuffContent
@@ -22,6 +24,7 @@ from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import ProblemView
 from pipelex.graph.graph_tracer import GraphTracer
 from pipelex.graph.graphspec import GraphSpec
+from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.pipe_run.pipe_router_protocol import PipeRouterProtocol
 from pipelex.pipeline.exceptions import PipelineExecutionError
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
@@ -158,6 +161,13 @@ description = "Fills one basket with apples"
 inputs = { sentence = "Text" }
 output = "Basket"
 prompt = "Fill a basket after reading $sentence"
+
+[pipe.fill_baskets]
+type = "PipeFunc"
+description = "Fills several baskets with apples, or a single one, as the sentence says"
+inputs = { sentence = "Text" }
+output = "Basket[]"
+function_name = "tests.integration.pipelex.pipes.controller.pipe_batch.test_pipe_batch_flat_result.flat_batch_fill_baskets"
 """
 
 _PIPE_BATCH_MAIN = """
@@ -218,6 +228,7 @@ branches = [
 
 _SENTENCES: "PipelineInputs" = {"sentences": ["one two", "three", "four five six"]}
 _RAISING = "raise"
+_ONE_BASKET = "one basket"
 _WORDS = ["one", "two", "three", "four", "five", "six"]
 
 
@@ -253,6 +264,29 @@ class FlatBatchApple(StructuredContent):
 
 class FlatBatchBasket(ListContent[FlatBatchApple]):
     """A structure class that is itself a list, which a class-backed concept may name: one basket is one value."""
+
+
+@pytest.fixture
+def basket_classes() -> Iterator[None]:
+    """The structure classes `_BASKET_PIPES` names, registered for the test alone."""
+    get_class_registry().register_class(FlatBatchApple)
+    get_class_registry().register_class(FlatBatchBasket)
+    yield
+    get_class_registry().unregister_class_by_name(FlatBatchBasket.__name__)
+    get_class_registry().unregister_class_by_name(FlatBatchApple.__name__)
+
+
+def _basket(*, varieties: str) -> FlatBatchBasket:
+    return FlatBatchBasket(items=[FlatBatchApple(variety=variety) for variety in varieties.split()])
+
+
+@pipe_func()
+def flat_batch_fill_baskets(working_memory: WorkingMemory) -> ListContent[FlatBatchBasket]:
+    """One basket per variety, or, for the sentence asking for one, a single basket where a list of them is promised."""
+    sentence = working_memory.get_stuff_as_str(name="sentence")
+    if sentence == _ONE_BASKET:
+        return cast("ListContent[FlatBatchBasket]", _basket(varieties="pippin russet"))
+    return ListContent[FlatBatchBasket](items=[_basket(varieties=variety) for variety in sentence.split()])
 
 
 def _main_items(*, content: StuffContent) -> list[StuffContent]:
@@ -331,19 +365,84 @@ class TestPipeBatchFlatResult:
 
         assert [_texts(items=_main_items(content=item)) for item in items] == [["one", "two"], ["three"], ["four", "five", "six"]]
 
+    @pytest.mark.usefixtures("basket_classes")
     async def test_a_concept_whose_class_is_a_list_gives_one_item(self) -> None:
         """One `Basket` is one value, though its content is a list of apples, so a pipe declaring one gives one item."""
-        get_class_registry().register_class(FlatBatchApple)
-        get_class_registry().register_class(FlatBatchBasket)
-        try:
-            items = await _run_items(
-                bundle=_bundle(main=_PIPE_BATCH_MAIN, branch="fill_basket", output="Basket[]") + _BASKET_PIPES, mode=PipeRunMode.DRY
-            )
-        finally:
-            get_class_registry().unregister_class_by_name(FlatBatchBasket.__name__)
-            get_class_registry().unregister_class_by_name(FlatBatchApple.__name__)
+        items = await _run_items(bundle=_bundle(main=_PIPE_BATCH_MAIN, branch="fill_basket", output="Basket[]") + _BASKET_PIPES, mode=PipeRunMode.DRY)
 
         assert [type(item).__name__ for item in items] == [FlatBatchBasket.__name__] * len(cast("list[str]", _SENTENCES["sentences"]))
+
+    @pytest.mark.usefixtures("basket_classes")
+    async def test_lists_of_a_concept_whose_class_is_a_list_are_joined(self) -> None:
+        """The lists of baskets are joined into one list of baskets, and no basket is emptied into it."""
+        items = await _run_items(
+            bundle=_bundle(main=_PIPE_BATCH_MAIN, branch="fill_baskets", output="Basket[]") + _BASKET_PIPES,
+            mode=PipeRunMode.LIVE,
+            inputs={"sentences": ["pippin russet", "bramley"]},
+        )
+
+        assert items == [_basket(varieties=variety) for variety in ("pippin", "russet", "bramley")]
+
+    @pytest.mark.usefixtures("basket_classes")
+    async def test_one_value_of_a_class_that_is_a_list_is_refused_where_a_list_of_them_is_declared(self) -> None:
+        """One `Basket` is one value, so it is refused under `Basket[]` rather than joined as a list, which would store its apples."""
+        with pytest.raises(PipelineExecutionError) as exc_info:
+            await _run_items(
+                bundle=_bundle(main=_PIPE_BATCH_MAIN, branch="fill_baskets", output="Basket[]") + _BASKET_PIPES,
+                mode=PipeRunMode.LIVE,
+                inputs={"sentences": [_ONE_BASKET]},
+            )
+
+        problem = exc_info.value.to_problem(view=ProblemView.CALLER)
+        assert problem.code == CoreCode.PIPE_OUTPUT_MULTIPLICITY
+        assert problem.params is not None
+        assert problem.params.as_wire() == {"pipe": "fill_baskets", "output": "output", "declared": "list", "produced": "single"}
+
+    @pytest.mark.usefixtures("basket_classes")
+    async def test_a_list_of_values_of_a_class_that_is_a_list_is_refused_where_one_is_declared(self, mocker: MockerFixture) -> None:
+        """Several baskets are no `Basket`, though both are lists: the class tells them apart.
+
+        No pipe of the language gives them under a declared `Basket` today, so the branch's output is replaced on its way back.
+        """
+        run_branch = PipeRouterProtocol.run_batch_branch
+
+        async def run_branch_giving_baskets(router: PipeRouterProtocol, pipe_job: PipeJob) -> PipeOutput:
+            branch_output = await run_branch(router, pipe_job)
+            baskets = ListContent[FlatBatchBasket](items=[_basket(varieties="pippin"), _basket(varieties="russet")])
+            main_stuff = branch_output.main_stuff
+            branch_output.working_memory.set_new_main_stuff(stuff=main_stuff.model_copy(update={"content": baskets}))
+            return branch_output
+
+        mocker.patch.object(PipeRouterProtocol, "run_batch_branch", run_branch_giving_baskets)
+
+        with pytest.raises(PipelineExecutionError) as exc_info:
+            await _run_items(bundle=_bundle(main=_PIPE_BATCH_MAIN, branch="fill_basket", output="Basket[]") + _BASKET_PIPES, mode=PipeRunMode.DRY)
+
+        problem = exc_info.value.to_problem(view=ProblemView.CALLER)
+        assert problem.code == CoreCode.PIPE_OUTPUT_MULTIPLICITY
+        assert problem.params is not None
+        assert problem.params.as_wire() == {"pipe": "fill_basket", "output": "output", "declared": "single", "produced": "list"}
+
+    @pytest.mark.parametrize(
+        ("main", "path"),
+        [
+            pytest.param(_PIPE_BATCH_MAIN, ["main", "promise_words"], id="a-pipe-batch"),
+            pytest.param(_SEQUENCE_MAIN, ["main", "promise_words_batch", "promise_words"], id="a-sequence-step"),
+            pytest.param(_PARALLEL_MAIN, ["main", "fan_out", "promise_words_batch", "promise_words"], id="a-parallel-branch"),
+        ],
+    )
+    async def test_a_refused_result_is_located_at_the_branch_pipe(self, main: str, path: list[str]) -> None:
+        """The location names the pipe whose declaration its result contradicts, as a failure of its own run does, never the batch,
+        which a step's or a branch's author never wrote.
+        """
+        with pytest.raises(PipelineExecutionError) as exc_info:
+            await _run_items(bundle=_bundle(main=main, branch="promise_words"), mode=PipeRunMode.LIVE)
+
+        problem = exc_info.value.to_problem(view=ProblemView.CALLER)
+        assert problem.code == CoreCode.PIPE_OUTPUT_MULTIPLICITY
+        assert problem.location is not None
+        assert problem.location.pipe == "promise_words"
+        assert problem.location.path == path
 
     @pytest.mark.parametrize("mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
     @pytest.mark.parametrize(
