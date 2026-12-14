@@ -407,7 +407,7 @@ class PipeSequence(PipeController):
             if slot is None:
                 continue
             read_refusal = self._slot_read_refusal(
-                step_index=step_index, step_pipe_code=step_pipe.code, variable_name=input_name, slot=slot, needed_spec=needed_spec
+                step_index=step_index, step_pipe=step_pipe, variable_name=input_name, slot=slot, needed_spec=needed_spec
             )
             if read_refusal is not None:
                 return read_refusal
@@ -479,10 +479,10 @@ class PipeSequence(PipeController):
                 expected=multiplicity_kind(multiplicity=requested_multiplicity),
             )
 
-    def _render_spec(self, *, stuff_spec: StuffSpec) -> str:
-        """A spec's concept and multiplicity as an author writes them in this sequence's domain, its presence aside."""
+    def _render_spec(self, *, stuff_spec: StuffSpec, domain_code: str | None = None) -> str:
+        """A spec's concept and multiplicity as an author writes them in this sequence's domain, or in another given, its presence aside."""
         return StuffSpec(concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity).to_bundle_representation(
-            relative_to_domain=self.domain_code
+            relative_to_domain=domain_code or self.domain_code
         )
 
     def _producer_label(self, *, producer_step_index: int) -> str:
@@ -495,7 +495,7 @@ class PipeSequence(PipeController):
         return f"step {self._step_number(step_index=producer_step_index)} (pipe '{producer_code}')"
 
     def _slot_read_refusal(
-        self, *, step_index: int, step_pipe_code: str, variable_name: str, slot: FlowSlot, needed_spec: StuffSpec
+        self, *, step_index: int, step_pipe: "PipeAbstract", variable_name: str, slot: FlowSlot, needed_spec: StuffSpec
     ) -> PipeValidationError | None:
         """The refusal of a step reading a name as a concept or multiplicity the value the flow carries there does not have,
         `None` when the value satisfies the read.
@@ -505,14 +505,15 @@ class PipeSequence(PipeController):
         its concept is assumed to satisfy the read while its multiplicity is still checked. Among the values a disagreement
         lists, only those a pipe step stored are read that way: the value a step may leave in place, when the caller declared it
         or a binding stored it, is checked as any other. The message names what stored the value: a binding step, an earlier
-        pipe step, or the sequence's own declared input.
+        pipe step, or the sequence's own declared input. What the advice has the step pipe's author declare is written as that
+        pipe's bundle would, in its domain, and everything else as this sequence's.
 
         Returns:
             ``INPUT_STUFF_SPEC_MISMATCH`` naming the step, the name and what stored it, or `None`.
         """
         if needed_spec.concept.code in {NativeConceptCode.DYNAMIC, NativeConceptCode.ANYTHING}:
             return None
-        step_label = f"step {self._step_number(step_index=step_index)} (pipe '{step_pipe_code}')"
+        step_label = f"step {self._step_number(step_index=step_index)} (pipe '{step_pipe.code}')"
         needed_ref = self._render_spec(stuff_spec=needed_spec)
         provided_spec = slot.stuff_spec
         if provided_spec is None:
@@ -533,7 +534,7 @@ class PipeSequence(PipeController):
             msg = (
                 f"In pipe '{self.code}', {step_label} reads '{variable_name}' as '{needed_ref}', but the values '{variable_name}' may hold "
                 f"have different specs: {slot.disagreement.describe(relative_to_domain=self.domain_code)}. Store '{variable_name}' as a "
-                f"'{needed_ref}' wherever it is stored, or declare the input of pipe '{step_pipe_code}' as a concept every one of them satisfies."
+                f"'{needed_ref}' wherever it is stored, or declare the input of pipe '{step_pipe.code}' as a concept every one of them satisfies."
             )
             return PipeValidationError(
                 message=msg,
@@ -544,15 +545,18 @@ class PipeSequence(PipeController):
                 provided_concept_code=unreadable_specs[0].concept.concept_ref,
                 required_concept_codes=[needed_spec.concept.concept_ref],
             ).with_params(
-                pipe=step_pipe_code,
+                pipe=step_pipe.code,
                 input=variable_name,
                 declared=needed_ref,
-                expected=sorted({self._render_spec(stuff_spec=unreadable_spec) for unreadable_spec in unreadable_specs}),
+                expected=sorted(
+                    {self._render_spec(stuff_spec=unreadable_spec, domain_code=step_pipe.domain_code) for unreadable_spec in unreadable_specs}
+                ),
             )
         if self._is_readable_as(provided_spec=provided_spec, needed_spec=needed_spec, is_stored_by_pipe_step=slot.is_stored_by_pipe_step):
             return None
         provided_ref = self._render_spec(stuff_spec=provided_spec)
-        declare_remedy = f"Declare the input as '{provided_ref}' in pipe '{step_pipe_code}'"
+        advised_ref = self._render_spec(stuff_spec=provided_spec, domain_code=step_pipe.domain_code)
+        declare_remedy = f"Declare the input as '{advised_ref}' in pipe '{step_pipe.code}'"
         if slot.binding_step_index is not None:
             stored_phrase = f"{self._producer_label(producer_step_index=slot.binding_step_index)} binds it"
             remedy = f"{declare_remedy}, or bind a path that reaches a '{needed_ref}'."
@@ -572,7 +576,7 @@ class PipeSequence(PipeController):
             variable_names=[variable_name],
             provided_concept_code=provided_spec.concept.concept_ref,
             required_concept_codes=[needed_spec.concept.concept_ref],
-        ).with_params(pipe=step_pipe_code, input=variable_name, declared=needed_ref, expected=[provided_ref])
+        ).with_params(pipe=step_pipe.code, input=variable_name, declared=needed_ref, expected=[advised_ref])
 
     @classmethod
     def _is_readable_as(cls, *, provided_spec: StuffSpec, needed_spec: StuffSpec, is_stored_by_pipe_step: bool) -> bool:
