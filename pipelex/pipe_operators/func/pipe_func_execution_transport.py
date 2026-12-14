@@ -163,7 +163,9 @@ async def write_input_files_for_sandbox(
 
     The files are those of the inputs the step declares, at any depth of them, and no other file of the run: the memory
     the request carries is the run's whole memory. Each is read under the run's read scope, one at a time through the
-    disk, and a URL several values name is written once.
+    disk, and a URL several values name is written once. A file fetched from an http(s) URL is checked against the
+    `file_formats` its input declares only when the call runs inside the step's own process, where the step has put that
+    check in force: a host calling this elsewhere, such as in an activity on a worker, gets the file unchecked.
 
     Args:
         request: The call's request, as `build_pipe_func_execution_request` or `inline_stored_values_for_sandbox` gives it.

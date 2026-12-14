@@ -36,6 +36,7 @@ from urllib.parse import unquote, urlsplit
 from mthds.protocol.problem.registry import CoreCode
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from pipelex import log
 from pipelex.config import fetch_max_bytes
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.audio_content import AudioContent
@@ -49,8 +50,11 @@ from pipelex.tools.misc.exceptions import RemoteFileFetchError, RemoteFileTooLar
 from pipelex.tools.misc.filetype_utils import (
     FILE_HEAD_NB_BYTES,
     UNKNOWN_FILE_TYPE,
+    ZIP_MIME_TYPE,
+    guess_file_type_from_bytes,
     identify_audio_mime_type,
     identify_mime_type,
+    is_known_file_extension,
     is_unknown_media_type,
     mime_type_of_file_name,
     mime_type_to_extension,
@@ -72,11 +76,14 @@ INPUT_FILES_MANIFEST_NAME: Final[str] = "manifest.json"
 # What a name ends with when it carries an extension: a dot and a few letters or digits, one of them a letter, so that the
 # `.2` of `budget v1.2` and the `. Smith` of `Mr. Smith` are parts of a name and not extensions.
 _EXTENSION: Final[re.Pattern[str]] = re.compile(r"\.(?=[0-9]*[A-Za-z])[A-Za-z0-9]{1,16}\Z")
+# The types of a file that only contains others. A name whose suffix this package does not know keeps it when its bytes
+# say no more than that, since many formats are such an archive under an extension of their own.
+_ARCHIVE_MIME_TYPES: Final[frozenset[str]] = frozenset({ZIP_MIME_TYPE, "application/x-tar"})
 _PATH_SEPARATORS: Final[re.Pattern[str]] = re.compile(r"[/\\]")
 
 # The writes and the deletions of input files, off the event loop. A cancelled call waits for a write under way before its
 # directory is deleted, so no file appears in it afterwards.
-_FILE_THREADS: Final[WorkerThreads] = WorkerThreads(name="pipe-func-input-files", max_workers=4)
+INPUT_FILE_THREADS: Final[WorkerThreads] = WorkerThreads(name="pipe-func-input-files", max_workers=4)
 
 
 class PipeFuncInputFile(BaseModel):
@@ -185,14 +192,13 @@ async def write_input_files(
         is_complete = True
     finally:
         if not is_complete:
-            for file_number in range(1, len(files_to_read) + 1):
-                await _FILE_THREADS.run(shutil.rmtree, directory / str(file_number), ignore_errors=True)
+            await _delete_directories(directories=[directory / str(file_number) for file_number in range(1, len(files_to_read) + 1)])
     return PipeFuncInputFilesManifest(files=written_files)
 
 
 async def write_input_files_manifest(*, manifest: PipeFuncInputFilesManifest, directory: Path) -> None:
     """Write the manifest beside the files it lists, for the process that runs the call to read (`read_input_file_paths`)."""
-    await _FILE_THREADS.run((directory / INPUT_FILES_MANIFEST_NAME).write_text, manifest.model_dump_json(), encoding="utf-8")
+    await INPUT_FILE_THREADS.run((directory / INPUT_FILES_MANIFEST_NAME).write_text, manifest.model_dump_json(), encoding="utf-8")
 
 
 def read_input_file_paths(*, directory: Path) -> dict[str, Path]:
@@ -263,7 +269,27 @@ async def memory_with_input_files(
             file_paths={input_file.url_digest: directory / input_file.path for input_file in manifest.files},
         )
     finally:
-        await _FILE_THREADS.run(shutil.rmtree, directory, ignore_errors=True)
+        await _delete_directories(directories=[directory])
+
+
+async def _delete_directories(*, directories: Sequence[Path]) -> None:
+    """Delete these directories and the files in them, off the event loop, whatever happens to the call meanwhile.
+
+    A cancellation withdraws a deletion no thread has taken yet, and the files are a caller's, so they are then deleted
+    here, on the event loop, before the cancellation goes through.
+    """
+    try:
+        await INPUT_FILE_THREADS.run(_remove_directories, directories=directories)
+    finally:
+        _remove_directories(directories=directories)
+        if any(directory.exists() for directory in directories):
+            log.warning("Local copies of a PipeFunc call's input files could not be deleted")
+
+
+def _remove_directories(*, directories: Sequence[Path]) -> None:
+    for directory in directories:
+        if directory.exists():
+            shutil.rmtree(directory, ignore_errors=True)
 
 
 async def _read_and_write_file(
@@ -292,7 +318,7 @@ async def _read_and_write_file(
     )
     file_name = local_file_name(content=file_to_read.content, head=loaded.data[:FILE_HEAD_NB_BYTES], read_mime_type=loaded.mime_type)
     try:
-        return await _FILE_THREADS.run(
+        return await INPUT_FILE_THREADS.run(
             _write_file, data=loaded.data, url=file_to_read.content.url, directory=directory, file_number=file_number, file_name=file_name
         )
     except OSError as exc:
@@ -332,18 +358,20 @@ async def _load_input_file(
             content.url, storage_provider=storage_provider, max_bytes=read_cap, input_name=file_to_read.input_name
         )
     except (UriContentTooLargeError, RemoteFileTooLargeError) as exc:
+        # The size is the file's own, and the limit what it would have to fit in, so that the caller knows what would pass.
         limit = exc.limit
-        size = exc.size
         if max_total_bytes is not None and read_cap < max_file_bytes and exc.limit == read_cap and exc.size <= max_file_bytes:
-            # The file is within its own limit: it is the files of the call, with this one, that pass theirs.
-            limit = max_total_bytes
-            size = total_bytes_before + exc.size
-            msg = f"{described_file} takes the files of the call to at least {size:,} bytes, past the limit of {limit:,} bytes for all of them"
+            # The file is within its own limit: it is the files of the call, with this one, that pass theirs. The limit
+            # given is what the files before it leave of the call's, and the message holds the figures of the call.
+            msg = (
+                f"{described_file} takes the files of the call to at least {total_bytes_before + exc.size:,} bytes, "
+                f"past the limit of {max_total_bytes:,} bytes for all of them"
+            )
         else:
             if exc.limit == read_cap:
                 limit = max_file_bytes
-            msg = f"{described_file} is at least {size:,} bytes, past the limit of {limit:,} bytes for one file"
-        raise _input_file_error(msg=msg, file_to_read=file_to_read, limit=limit, size=size).with_error_code(CoreCode.INPUT_TOO_LARGE) from exc
+            msg = f"{described_file} is at least {exc.size:,} bytes, past the limit of {limit:,} bytes for one file"
+        raise _input_file_error(msg=msg, file_to_read=file_to_read, limit=limit, size=exc.size).with_error_code(CoreCode.INPUT_TOO_LARGE) from exc
     except RemoteFileFetchError as exc:
         msg = f"{described_file} could not be fetched. {exc.message}"
         raise _input_file_error(msg=msg, file_to_read=file_to_read, reason=exc.reason, host=exc.host).with_error_code(
@@ -405,8 +433,11 @@ def local_file_name(*, content: FileContent, head: bytes, read_mime_type: str | 
 
     The name is a caller's text, so it contributes its last segment alone, whichever system's separator it uses, cleaned
     and cut to what a file system accepts (`pipelex.tools.misc.produced_file_name`). An extension it carries is kept, and
-    otherwise comes from the type the file's first bytes identify, then the type its source or its value declares. A file
-    with no usable name is named after what it is, such as `document.xlsx`.
+    otherwise comes from the type the file's first bytes identify, then the type its source or its value declares. A
+    suffix that names no known format, such as the `.v2` of `budget.v2`, is kept as part of the name, and followed by the
+    extension the first bytes give when they identify a document, an image or another such file, never when they
+    identify nothing, as a text's do, or only some archive. A file with no usable name is named after what it is, such
+    as `document.xlsx`.
 
     Args:
         content: The content holding the file's URL.
@@ -419,10 +450,13 @@ def local_file_name(*, content: FileContent, head: bytes, read_mime_type: str | 
     # A lone surrogate, which a JSON string can carry, has no UTF-8 form and so cannot be part of a file's name.
     given_name = (_given_name(content=content) or "").encode("utf-8", errors="replace").decode("utf-8")
     name = clean_rendered_name(rendered=_PATH_SEPARATORS.split(given_name)[-1])
-    extension_match = _EXTENSION.search(name)
-    extension = (
-        extension_match.group() if extension_match else _extension_of_type(content=content, head=head, read_mime_type=read_mime_type, name=name)
-    )
+    mime_type = _identified_mime_type(content=content, head=head, read_mime_type=read_mime_type, name=name)
+    extension = _extension_of_type(mime_type=mime_type)
+    if suffix_match := _EXTENSION.search(name):
+        suffix = suffix_match.group()
+        is_format_in_bytes = guess_file_type_from_bytes(raw_bytes=head) is not None and mime_type not in _ARCHIVE_MIME_TYPES
+        if is_known_file_extension(extension=suffix) or not is_format_in_bytes or not extension:
+            extension = suffix
     return build_produced_file_name(rendered=name, default_name=f"{_kind_of(content=content)}{extension}")
 
 
@@ -442,14 +476,32 @@ def _given_name(*, content: FileContent) -> str | None:
     return last_segment if mime_type_of_file_name(file_name=last_segment) is not None else None
 
 
-def _extension_of_type(*, content: FileContent, head: bytes, read_mime_type: str | None, name: str) -> str:
-    """The extension of the file's type, with its dot, or the empty string when the type is unknown."""
-    declared_mime_type = content.mime_type if is_unknown_media_type(media_type=read_mime_type) else read_mime_type
-    mime_type: str | None
+def _identified_mime_type(*, content: FileContent, head: bytes, read_mime_type: str | None, name: str) -> str | None:
+    """The type of the file, from its first bytes, then the type its source gave, then the one its value declares, or None.
+
+    A source that serves a file as a zip says only what contains it, so the value's own type is read first then: an Office
+    file is a zip, whose first bytes do not always say more, and the value declaring a workbook tells which one it is.
+    """
+    declared_mime_types = [read_mime_type, content.mime_type]
+    if read_mime_type == ZIP_MIME_TYPE:
+        declared_mime_types.reverse()
+    for declared_mime_type in declared_mime_types:
+        if is_unknown_media_type(media_type=declared_mime_type):
+            continue
+        mime_type = _mime_type_of_file(content=content, head=head, declared_mime_type=declared_mime_type, name=name)
+        if not is_unknown_media_type(media_type=mime_type):
+            return mime_type
+    return _mime_type_of_file(content=content, head=head, declared_mime_type=None, name=name)
+
+
+def _mime_type_of_file(*, content: FileContent, head: bytes, declared_mime_type: str | None, name: str) -> str | None:
     if isinstance(content, AudioContent):
-        mime_type = identify_audio_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=name or None)
-    else:
-        mime_type = identify_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=name or None)
+        return identify_audio_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=name or None)
+    return identify_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=name or None)
+
+
+def _extension_of_type(*, mime_type: str | None) -> str:
+    """The extension of a type, with its dot, or the empty string when the type is unknown."""
     if mime_type is None or is_unknown_media_type(media_type=mime_type):
         return ""
     extension = mime_type_to_extension(mime_type)
