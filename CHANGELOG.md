@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **A construct's template fields must guard optional inputs (Breaking)**: a template field of a `PipeCompose` construct, nested ones included, that reads a `?` input without a guard, such as `{ template = "Note: $note" }`, is now refused when the method loads, as `optional_input_unguarded` under `method.optional_unhandled`, as every other template already was. Guard it with `@?note`, `{% if note %}…{% endif %}` or an inline `… if note is defined else …`.
+
+### Fixed
+
+- **A construct can read an absent optional input**: a `PipeCompose` construct field copying a `?` input, `{ from = "note" }` or `{ from = "sender.name" }`, used to fail the run as `runtime.unexpected` when that input was absent, for instance after a `PipeCondition` took `continue`. The field now holds nothing, or takes its default when it has one, as it does for a path reaching a field that holds nothing; a required field, or a `list_to_dict_keyed_by`, fails the run as `pipe.output_invalid`.
+
 ## [v0.136.2] - 2026-12-13
 
 ### Changed
