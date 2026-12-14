@@ -119,7 +119,7 @@ function_name = "funcs.budget.total_budget"
 - **Locally**, one file can hold up to `max_fetch_bytes` under `[runtime.network]`, 100 MB by default ([network configuration](../../../configuration/config-technical/network-config.md)), and the files of a call have no limit together.
 - **On a deployment that runs functions in a sandbox**, the deployment sets both limits: the most one file may hold, and the most the files of one call may hold together.
 
-A file past a limit fails the step with `input.too_large`, naming the input, the file's size and the limit. When the files of the call are past their limit together, the limit named is what the files read before this one left of it, so it says how small the file would have to be.
+A file past a limit fails the step with `input.too_large`, naming the input, the file's size and the limit. When the files of the call are past their limit together, the limit named is what the files read before this one left of it, so it says how small the file would have to be. A response a server sends compressed can also be refused on its compressed size: the error then says so, and gives the size and the limit in compressed bytes, that limit being 64 KiB above the one it comes from.
 
 A workbook takes far more memory open than on disk. In its default mode, `openpyxl` holds every cell, and a densely filled workbook of 20 MiB needs about 800 MiB of memory, which a sandbox may not have. For a large workbook, open it in read-only mode, which reads the rows one after the other and needs little memory whatever the size:
 

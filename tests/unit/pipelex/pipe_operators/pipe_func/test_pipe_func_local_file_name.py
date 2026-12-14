@@ -65,6 +65,27 @@ class TestLocalFileName:
         (tmp_path / name).write_bytes(b"")
         assert [path.suffix for path in tmp_path.iterdir()] == [Path(name).suffix]
 
+    @pytest.mark.parametrize(
+        ("path", "expected"),
+        [
+            # Extensions that name a format the type table lacks are a file's name as much as the others.
+            ("dir/budget.xlsm?sig=1", "budget.xlsm"),
+            ("dir/Annual%20report.docm", "Annual report.docm"),
+            ("dir/sales.parquet", "sales.parquet"),
+            ("dir/budget.xlsx", "budget.xlsx"),
+            # An address that says nothing of the file it serves lends it no name.
+            ("report.php", "document.xlsx"),
+            ("export.aspx", "document.xlsx"),
+            ("download", "document.xlsx"),
+            ("v1.2", "document.xlsx"),
+            ("budget.v2", "document.xlsx"),
+        ],
+    )
+    def test_an_address_lends_its_last_segment_when_it_ends_in_a_known_extension(self, path: str, expected: str) -> None:
+        content = DocumentContent(url=f"https://x.example/{path}")
+
+        assert local_file_name(content=content, head=XLSX_HEAD, read_mime_type=None) == expected
+
     def test_a_long_name_is_cut_and_keeps_its_extension(self) -> None:
         name = local_file_name(content=DocumentContent(url="https://x.example/a", filename="é" * 400 + ".xlsx"), head=b"", read_mime_type=None)
 
@@ -87,6 +108,8 @@ class TestLocalFileName:
             pytest.param("plan.mycustom", BARE_ZIP_HEAD, "application/zip", "plan.mycustom", id="some_zip"),
             # An extension the type table knows, whatever the bytes say.
             pytest.param("notes.md", XLSX_HEAD, None, "notes.md", id="a_known_extension"),
+            # The extension is looked for in the name once cleaned.
+            pytest.param("notes.md ", XLSX_HEAD, None, "notes.md", id="a_trailing_space"),
             # Extensions that name a format the type table lacks.
             *(
                 pytest.param(f"a.{extension}", XLSX_HEAD, None, f"a.{extension}", id=extension)

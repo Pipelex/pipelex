@@ -46,7 +46,8 @@ from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.pipe_operators.func.exceptions import PipeFuncExecutionError, PipeFuncInputFileError
 from pipelex.system.entry_file_reads import entry_file_url_digest
 from pipelex.tools.misc.async_utils import WorkerThreads
-from pipelex.tools.misc.exceptions import RemoteFileFetchError, RemoteFileTooLargeError
+from pipelex.tools.misc.bounded_body_decoder import raw_bound_of
+from pipelex.tools.misc.exceptions import RemoteFileFetchError, RemoteFileSizeBound, RemoteFileTooLargeError
 from pipelex.tools.misc.filetype_utils import (
     FILE_HEAD_NB_BYTES,
     UNKNOWN_FILE_TYPE,
@@ -56,7 +57,6 @@ from pipelex.tools.misc.filetype_utils import (
     identify_mime_type,
     is_known_file_extension,
     is_unknown_media_type,
-    mime_type_of_file_name,
     mime_type_to_extension,
 )
 from pipelex.tools.misc.produced_file_name import build_produced_file_name, clean_rendered_name
@@ -359,18 +359,35 @@ async def _load_input_file(
         )
     except (UriContentTooLargeError, RemoteFileTooLargeError) as exc:
         # The size is the file's own, and the limit what it would have to fit in, so that the caller knows what would pass.
+        # Both are compressed bytes when it is the compressed body of a fetch that passed its bound, which is wider than
+        # the limit it comes from (`raw_bound_of`).
+        is_compressed = isinstance(exc, RemoteFileTooLargeError) and exc.bound == RemoteFileSizeBound.COMPRESSED
+        read_bound = raw_bound_of(limit=read_cap) if is_compressed else read_cap
+        file_bound = raw_bound_of(limit=max_file_bytes) if is_compressed else max_file_bytes
         limit = exc.limit
-        if max_total_bytes is not None and read_cap < max_file_bytes and exc.limit == read_cap and exc.size <= max_file_bytes:
+        if max_total_bytes is not None and read_cap < max_file_bytes and exc.limit == read_bound and exc.size <= file_bound:
             # The file is within its own limit: it is the files of the call, with this one, that pass theirs. The limit
             # given is what the files before it leave of the call's, and the message holds the figures of the call.
-            msg = (
-                f"{described_file} takes the files of the call to at least {total_bytes_before + exc.size:,} bytes, "
-                f"past the limit of {max_total_bytes:,} bytes for all of them"
-            )
+            if is_compressed:
+                msg = (
+                    f"{described_file} has a compressed body of at least {exc.size:,} bytes, past the {limit:,} compressed bytes accepted "
+                    f"for what the files before it leave of the limit of {max_total_bytes:,} bytes for all the files of the call"
+                )
+            else:
+                msg = (
+                    f"{described_file} takes the files of the call to at least {total_bytes_before + exc.size:,} bytes, "
+                    f"past the limit of {max_total_bytes:,} bytes for all of them"
+                )
         else:
-            if exc.limit == read_cap:
-                limit = max_file_bytes
-            msg = f"{described_file} is at least {exc.size:,} bytes, past the limit of {limit:,} bytes for one file"
+            if exc.limit == read_bound:
+                limit = file_bound
+            if is_compressed:
+                msg = (
+                    f"{described_file} has a compressed body of at least {exc.size:,} bytes, "
+                    f"past the limit of {limit:,} compressed bytes for one file"
+                )
+            else:
+                msg = f"{described_file} is at least {exc.size:,} bytes, past the limit of {limit:,} bytes for one file"
         raise _input_file_error(msg=msg, file_to_read=file_to_read, limit=limit, size=exc.size).with_error_code(CoreCode.INPUT_TOO_LARGE) from exc
     except RemoteFileFetchError as exc:
         msg = f"{described_file} could not be fetched. {exc.message}"
@@ -473,7 +490,7 @@ def _given_name(*, content: FileContent) -> str | None:
         return None
     last_segment = unquote(PurePosixPath(urlsplit(resolved_uri.url).path).name)
     # An address such as `/download` or `/report.php` says nothing of the file it serves.
-    return last_segment if mime_type_of_file_name(file_name=last_segment) is not None else None
+    return last_segment if is_known_file_extension(extension=PurePosixPath(last_segment).suffix) else None
 
 
 def _identified_mime_type(*, content: FileContent, head: bytes, read_mime_type: str | None, name: str) -> str | None:

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from pytest_mock import MockerFixture
 
+from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.pipe_operators.func.exceptions import PipeFuncInputFileError
@@ -41,6 +42,25 @@ class TestMemoryWithInputFiles:
                 working_memory=memory, input_names=["report"], read_scope=READ_SCOPE, storage_provider=InMemoryStorageProvider()
             ):
                 pytest.fail("The function must not run")
+
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.asyncio
+    async def test_a_function_that_raises_leaves_nothing_behind(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        mocker.patch.object(tempfile, "tempdir", str(tmp_path))
+        storage = InMemoryStorageProvider()
+        memory = memory_holding(report=stored_document(storage=storage, key="org_abc/uploads/report.pdf", data=b"report"))
+
+        def _failing_function(*, working_memory: WorkingMemory) -> None:
+            assert working_memory.file_path(working_memory.get_stuff_as_document(name="report")).is_file()
+            msg = "The function failed"
+            raise RuntimeError(msg)
+
+        with pytest.raises(RuntimeError, match="The function failed"):
+            async with memory_with_input_files(
+                working_memory=memory, input_names=["report"], read_scope=READ_SCOPE, storage_provider=storage
+            ) as call_memory:
+                _failing_function(working_memory=call_memory)
 
         assert list(tmp_path.iterdir()) == []
 

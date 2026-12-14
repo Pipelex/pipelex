@@ -1,8 +1,10 @@
 import asyncio
 import base64
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
 from mthds.protocol.problem.registry import CoreCode
 from pytest_mock import MockerFixture
@@ -11,7 +13,9 @@ from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.errors.problem import ProblemView
 from pipelex.pipe_operators.func.exceptions import PipeFuncInputFileError
 from pipelex.system.entry_file_reads import entry_file_url_digest
+from pipelex.tools.misc.bounded_body_decoder import raw_bound_of
 from pipelex.tools.misc.exceptions import RemoteFileFetchError
+from pipelex.tools.misc.file_fetch_utils import fetch_file_and_content_type_from_url_httpx
 from pipelex.tools.network.exceptions import SsrfBlockedError
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.uri.exceptions import UriReadRefusedError
@@ -142,6 +146,61 @@ class TestWriteInputFiles:
         assert problem_params_of(problem) == {"input": "annex", "limit": 69, "size": 70, "unit": "bytes"}
         assert list(tmp_path.iterdir()) == []
 
+    @pytest.mark.parametrize(
+        ("compressed_size", "max_total_bytes", "message", "limit"),
+        [
+            pytest.param(
+                230_000,
+                300_000,
+                "has a compressed body of at least 230,000 bytes, past the 215,536 compressed bytes accepted for what the files before it "
+                "leave of the limit of 300,000 bytes for all the files of the call",
+                raw_bound_of(limit=150_000),
+                id="what_the_call_has_left",
+            ),
+            pytest.param(
+                5_000_000,
+                300_000,
+                "has a compressed body of at least 5,000,000 bytes, past the limit of 265,536 compressed bytes for one file",
+                raw_bound_of(limit=200_000),
+                id="past_the_limit_of_one_file_as_well",
+            ),
+            pytest.param(
+                270_000,
+                None,
+                "has a compressed body of at least 270,000 bytes, past the limit of 265,536 compressed bytes for one file",
+                raw_bound_of(limit=200_000),
+                id="no_limit_of_the_call",
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_compressed_body_past_its_bound_is_refused_in_compressed_bytes(
+        self, tmp_path: Path, mocker: MockerFixture, compressed_size: int, max_total_bytes: int | None, message: str, limit: int
+    ) -> None:
+        """The bound of a compressed body is wider than its limit, and is the call's when the call has less left than one file may hold."""
+
+        def _answer(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, headers={"Content-Encoding": "gzip", "Content-Length": str(compressed_size)}, stream=httpx.ByteStream(b""))
+
+        mocker.patch(FETCH_TARGET, partial(fetch_file_and_content_type_from_url_httpx, transport=httpx.MockTransport(_answer)))
+        storage = InMemoryStorageProvider()
+        first = stored_document(storage=storage, key="org_abc/uploads/first.pdf", data=b"x" * 150_000)
+
+        with pytest.raises(PipeFuncInputFileError) as exc_info:
+            await write_files(
+                files_to_read=[file_to_read(first), file_to_read(DocumentContent(url="https://files.example.com/a.csv"), field="annex")],
+                directory=tmp_path,
+                storage=storage,
+                max_file_bytes=200_000,
+                max_total_bytes=max_total_bytes,
+            )
+
+        assert message in str(exc_info.value)
+        problem = exc_info.value.to_problem(view=ProblemView.CALLER)
+        assert problem.code == CoreCode.INPUT_TOO_LARGE
+        assert problem_params_of(problem) == {"input": "annex", "limit": limit, "size": compressed_size, "unit": "bytes"}
+        assert list(tmp_path.iterdir()) == []
+
     @pytest.mark.asyncio
     async def test_files_reaching_the_limits_exactly_pass(self, tmp_path: Path) -> None:
         storage = InMemoryStorageProvider()
@@ -178,8 +237,9 @@ class TestWriteInputFiles:
             ("pipelex-storage://org_abc/uploads/missing.pdf", CoreCode.INPUT_REFERENCE_NOT_FOUND),
             ("/no/such/secret-directory/report.pdf", CoreCode.INPUT_REFERENCE_NOT_FOUND),
             ("data:application/pdf;base64,QUJ", CoreCode.INPUT_FILE_UNREADABLE),
+            ("data:text/plain,hello", CoreCode.INPUT_FILE_UNREADABLE),
         ],
-        ids=["stored", "local", "bad_base64"],
+        ids=["stored", "local", "bad_base64", "not_base64"],
     )
     @pytest.mark.asyncio
     async def test_a_file_that_cannot_be_read_names_its_input_and_never_its_url(self, tmp_path: Path, url: str, code: CoreCode) -> None:
