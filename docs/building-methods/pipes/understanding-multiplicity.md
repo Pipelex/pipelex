@@ -268,6 +268,8 @@ steps = [
 ]
 ```
 
+The batch hands `extract_single_invoice` one image per run, so that pipe declares `invoice_image` as a single value, and a pipe declaring it as a list, `InvoiceImage[]`, is refused when the method loads. The batch's result is always one flat list. When the batched pipe gives a list for each item, as a `PipeExtract` gives the pages of each document, the lists are joined into one, in the order of the batched list: batching `Document[]` over a pipe whose output is `Page[]` stores a `Page[]`, never a list of lists. To keep each item's results together, batch a sequence that does the whole work for one item (see [When the branch pipe gives a list](pipe-controllers/PipeBatch.md#when-the-branch-pipe-gives-a-list)).
+
 When the list is held in a field of a bigger value, such as the scans of an `InvoiceBatch`, `batch_over` takes the dotted path, `batch_over = "invoice_batch.scans"`: the sequence binds the list at that path, then batches over it (see [Batching over a field](pipe-controllers/PipeSequence.md#batching-over-a-field)).
 
 ### Use Case 2: Generate Fixed Alternatives for Testing
