@@ -273,21 +273,22 @@ class Library(BaseModel):
             pipe.validate_with_libraries()
 
     def _pipes_in_validation_order(self) -> "list[PipeAbstract]":
-        """The pipes in the order they were declared, except that each PipeBatch comes first, after the pipes it runs.
+        """The pipes in the order they were declared, except that each PipeBatch and PipeCondition comes first, after the pipes
+        it runs.
 
-        The load reports the first refusal it meets, and a pipe is judged against the declarations of those it calls. A batch
-        declaring one value while it stores a list would have the sequence calling it told, by a fix applied without asking, to
-        declare one value as well, so the batch is judged before its callers. A batch is itself judged against its branch pipe's
-        declaration, so whatever that pipe reaches is judged before the batch.
+        The load reports the first refusal it meets, and a pipe is judged against the declarations of those it calls. A batch or a
+        condition declaring one value while it gives a list would have the sequence calling it told, by a fix applied without
+        asking, to declare one value as well, so it is judged before its callers. It is itself judged against the declarations of
+        the pipes it runs, so whatever they reach is judged before it.
         """
         ordered: dict[str, PipeAbstract] = {}
         seen: set[str] = set()
-        for batch in self.pipe_library.root.values():
+        for judged_first in self.pipe_library.root.values():
             # Told by its type rather than its class, whose module imports the hub that imports this one.
-            if batch.type != PipeType.PIPE_BATCH:
+            if judged_first.type not in {PipeType.PIPE_BATCH, PipeType.PIPE_CONDITION}:
                 continue
             # Each entry is a pipe with whether the pipes it calls were stacked already, in which case its own turn has come.
-            stack: list[tuple[PipeAbstract, bool]] = [(batch, False)]
+            stack: list[tuple[PipeAbstract, bool]] = [(judged_first, False)]
             while stack:
                 pipe, is_turn = stack.pop()
                 if is_turn:

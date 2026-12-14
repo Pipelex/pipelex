@@ -1,0 +1,31 @@
+domain      = "garden_advice"
+description = "Answering a gardener's question about a plot"
+main_pipe   = "answer_gardener"
+
+[concept]
+PlotNote     = "What a gardener says about a plot, opening with what they want done there"
+PlantingTask = "One thing to do in a plot, on one line"
+
+[pipe.answer_gardener]
+type        = "PipeCondition"
+description = "Plans the planting of an empty plot, or the weeding of any other"
+inputs      = { plot_note = "PlotNote" }
+# Wrong on purpose: `plan_planting` gives a list of tasks, and the output promises a single one.
+output          = "PlantingTask"
+expression      = "plot_note.text"
+outcomes        = { plant = "plan_planting" }
+default_outcome = "plan_weeding"
+
+[pipe.plan_planting]
+type        = "PipeLLM"
+description = "Lists the tasks to plant an empty plot"
+inputs      = { plot_note = "PlotNote" }
+output      = "PlantingTask[]"
+prompt      = "List the tasks to plant this plot: $plot_note"
+
+[pipe.plan_weeding]
+type        = "PipeLLM"
+description = "Writes the one task to weed a plot"
+inputs      = { plot_note = "PlotNote" }
+output      = "PlantingTask"
+prompt      = "Write the task to weed this plot: $plot_note"
