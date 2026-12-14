@@ -1012,7 +1012,7 @@ def _ensure_read_file_in_site_formats(
     """
     input_name = str(path[0])
     media_type = deciding_media_type(
-        content=content,
+        is_recording=isinstance(content, AudioContent),
         head=head,
         read_media_type=read_media_type,
         declared_mime_type=caller_mime_type,

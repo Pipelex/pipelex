@@ -187,10 +187,12 @@ class PipeBatch(PipeController):
             )
             # The item's pipe is named by its invocation path, whose `item_<n>` segment numbers the items from 1: the
             # item at index 0 of the list is `item_1`. A router that runs the item as an execution of its own hands it
-            # this metadata, so every path that execution stamps continues the item's.
+            # this metadata, so every path that execution stamps continues the item's. Like its memory, it holds only what
+            # concerns the branch: the constraints on the files the branch can fetch, not those on every item's file.
+            branch_job_metadata = job_metadata.for_child_at(segment=item_segment(item_number=branch_index + 1))
             return PipeJobFactory.make_pipe_job(
                 pipe=sub_pipe,
-                job_metadata=job_metadata.for_child_at(segment=item_segment(item_number=branch_index + 1)),
+                job_metadata=branch_job_metadata.with_constraints_on_files_of(payload=branch_memory),
                 working_memory=branch_memory,
                 pipe_run_params=branch_pipe_run_params,
                 output_name=None,

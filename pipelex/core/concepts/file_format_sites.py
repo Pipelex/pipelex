@@ -21,8 +21,6 @@ from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.file_format_fields import FileFormatField
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
-from pipelex.core.stuffs.audio_content import AudioContent
-from pipelex.core.stuffs.file_content import FileContent
 from pipelex.tools.misc.audio_file_types import sniff_audio_mime_type
 from pipelex.tools.misc.filetype_utils import ZIP_MIME_TYPE, identify_mime_type, is_bare_zip, is_unknown_media_type, mime_type_of_file_name
 
@@ -129,7 +127,7 @@ def input_file_format_sites(*, input_specs: InputStuffSpecs) -> dict[str, FileFo
 
 def deciding_media_type(
     *,
-    content: FileContent,
+    is_recording: bool,
     head: bytes | None,
     read_media_type: str | None,
     declared_mime_type: str | None,
@@ -162,7 +160,8 @@ def deciding_media_type(
     unknown.
 
     Args:
-        content: The file, whose class says whether it is a recording.
+        is_recording: Whether the value holding the file is a recording, an `AudioContent`, whose bytes the audio sniffer
+            reads first.
         head: The file's first bytes, as read.
         read_media_type: The type the read itself learns, such as a data URL's header or an http(s) response's
             `Content-Type`, `None` when it learns none.
@@ -178,7 +177,7 @@ def deciding_media_type(
         return read_media_type
     declared = declared_mime_type if not is_unknown_media_type(media_type=declared_mime_type) else recorded_media_type
     found: str | None = None
-    if head and isinstance(content, AudioContent):
+    if head and is_recording:
         found = sniff_audio_mime_type(head=head)
     if found is None:
         found = identify_mime_type(head=head, declared_mime_type=declared, file_name=file_name)

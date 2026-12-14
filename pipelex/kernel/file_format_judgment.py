@@ -21,6 +21,7 @@ from typing import NamedTuple
 
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
 from pipelex.core.concepts.file_format_sites import deciding_media_type
+from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.file_content import FileContent, file_name_of
 from pipelex.language.file_formats import media_type_is_in_formats
 from pipelex.runtime_hub import get_content_generator
@@ -108,7 +109,7 @@ async def find_files_outside_their_formats(
                     found = f"{judged_file.mime_type_path}: unread, {read.read_failure} (takes {takes})"
                 else:
                     media_type = deciding_media_type(
-                        content=judged_file.content,
+                        is_recording=isinstance(judged_file.content, AudioContent),
                         head=read.head,
                         read_media_type=read.read_media_type,
                         declared_mime_type=judged_file.content.mime_type,

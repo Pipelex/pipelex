@@ -14,6 +14,7 @@ from pipelex.errors.code_location import reported_raise_site
 from pipelex.errors.problem import DiagnosticCause, PipelexProblem, ProblemDiagnostics, ProblemView, cap_problem_text, make_problem
 from pipelex.interpreter_hub import get_current_library, get_library_manager
 from pipelex.libraries.concepts_libraries import typed_by_crate_concepts
+from pipelex.pipe_machinery.received_file_formats import checking_fetched_files
 from pipelex.pipe_operators.func.exceptions import PipeFuncRaisedError, PipeFuncTransportError
 from pipelex.pipe_operators.func.pipe_func_execution_dtos import (
     DEFAULT_PIPE_FUNC_TIMEOUT_SECONDS,
@@ -71,6 +72,10 @@ def build_pipe_func_execution_request(
     and nothing else — and each out-of-process executor reads it from its own plugin configuration
     root (our Daytona plugin's ``pipe_func_timeout_seconds``, for one). Callers that have one pass it;
     it falls back to the module default otherwise.
+
+    The request's job metadata carries the constraints on the files the memory holds, the calling step's and its
+    enclosing pipes', so whatever fetches one of them for the call holds it to the same file formats wherever it runs
+    (`pipelex.system.fetched_file_constraints`).
     """
     library_id = get_current_library()
     crate = get_library_manager().get_crate(library_id=library_id)
@@ -81,13 +86,14 @@ def build_pipe_func_execution_request(
     # The call names its own Python root by digest: the method tree its step was read from, or the tree of the files
     # submitted beside the bundles parsed from content strings. No file's bytes travel with it.
     tree_bundle_ref = crate.tree_bundles.get(pipe_code)
+    working_memory_raw = working_memory.dump_for_transport()
     return PipeFuncExecutionRequest(
         crate=crate,
         tree_digest=tree_bundle_ref.tree_digest if tree_bundle_ref is not None else None,
-        working_memory_raw=working_memory.dump_for_transport(),
+        working_memory_raw=working_memory_raw,
         pipe_code=pipe_code,
         function_name=function_name,
-        job_metadata=job_metadata,
+        job_metadata=job_metadata.with_constraints_on_files_of(payload=working_memory_raw),
         pipe_run_params=pipe_run_params,
         timeout_seconds=timeout_seconds,
     )
@@ -163,9 +169,10 @@ async def write_input_files_for_sandbox(
 
     The files are those of the inputs the step declares, at any depth of them, and no other file of the run: the memory
     the request carries is the run's whole memory. Each is read under the run's read scope, one at a time through the
-    disk, and a URL several values name is written once. A file fetched from an http(s) URL is checked against the
-    `file_formats` its input declares only when the call runs inside the step's own process, where the step has put that
-    check in force: a host calling this elsewhere, such as in an activity on a worker, gets the file unchecked.
+    disk, and a URL several values name is written once. A file fetched from an http(s) URL is judged against the
+    `file_formats` of the step's input and of every enclosing pipe's input that holds it, on the constraints the request
+    carries in its job metadata, so the refusal is the same in the step's own process and in any other, such as a
+    worker's activity. A host has nothing to put in force first.
 
     Args:
         request: The call's request, as `build_pipe_func_execution_request` or `inline_stored_values_for_sandbox` gives it.
@@ -183,6 +190,9 @@ async def write_input_files_for_sandbox(
         UriReadRefusedError: A file's URL is a storage key outside the run's read scope, or a local path, on a scoped run.
         SsrfBlockedError: An http(s) URL, or one of its redirects, leads to a private address.
         PipeFuncInputFileError: A file does not exist, cannot be read, or passes a limit; it names the step's input.
+        PipelineInputFileFormatError: A fetched file the caller gave is in none of the formats an input holding it takes;
+            it names that input.
+        PipeReceivedFileFormatError: A fetched file an earlier step produced is in none of them.
     """
     pipe_blueprint = request.crate.pipes.get(request.pipe_code)
     if pipe_blueprint is None:
@@ -193,14 +203,15 @@ async def write_input_files_for_sandbox(
             working_memory=hydrate_working_memory(request.working_memory_raw),
             input_names=list(pipe_blueprint.input_names),
         )
-    manifest = await write_input_files(
-        files_to_read=files_to_read,
-        directory=directory,
-        read_scope=request.job_metadata.run_metadata.read_scope,
-        storage_provider=get_storage_provider(),
-        max_file_bytes=max_file_bytes,
-        max_total_bytes=max_total_bytes,
-    )
+    with checking_fetched_files(constraints=request.job_metadata.fetched_file_constraints):
+        manifest = await write_input_files(
+            files_to_read=files_to_read,
+            directory=directory,
+            read_scope=request.job_metadata.run_metadata.read_scope,
+            storage_provider=get_storage_provider(),
+            max_file_bytes=max_file_bytes,
+            max_total_bytes=max_total_bytes,
+        )
     await write_input_files_manifest(manifest=manifest, directory=directory)
     return manifest
 

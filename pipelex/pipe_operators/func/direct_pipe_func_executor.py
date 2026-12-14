@@ -25,6 +25,7 @@ from pipelex.interpreter_hub import get_library_manager, get_required_pipe
 from pipelex.kernel.func_ops import coerce_function_output, invoke_function
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.libraries.pipe_func_call_files import read_pipe_func_call_files
+from pipelex.pipe_machinery.received_file_formats import checking_fetched_files
 from pipelex.pipe_operators.func.exceptions import PipeFuncExecutionError, PipeFuncRaisedError
 from pipelex.pipe_operators.func.pipe_func import PipeFunc
 from pipelex.pipe_operators.func.pipe_func_call_context import get_pipe_func_call_in_flight
@@ -231,6 +232,9 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
             PipeFuncExecutionError: The call's files cannot be read back as a tree, the manifest of its input files names a
                 file outside their directory or does not read as one, or the function runs past its timeout.
             PipeFuncInputFileError: A file of the step's declared inputs cannot be read, in a process that reads them itself.
+            PipelineInputFileFormatError: A file the caller gave, fetched here, is in none of the formats an input holding it
+                takes.
+            PipeReceivedFileFormatError: A file an earlier step produced, fetched here, is in none of them.
             PipeFuncRaisedError: The function raised; its parameters name the function and the step.
         """
         self._write_generated_structures(crate=request.crate, tree_root=tree_root)
@@ -247,12 +251,14 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
             # The step called is built in the tree written here, which holds none of its tree's bundles; it is the only
             # step `_run_transported` builds.
             written_pipe_trees = {request.pipe_code: tree} if request.tree_digest is not None else {}
-            return await self._run_transported(
-                request=request,
-                written_pipe_trees=written_pipe_trees,
-                is_storage_reachable=is_storage_reachable,
-                input_files_dir=input_files_dir,
-            )
+            # A file this process fetches for the call is held to what the request carries, wherever it was built.
+            with checking_fetched_files(constraints=request.job_metadata.fetched_file_constraints):
+                return await self._run_transported(
+                    request=request,
+                    written_pipe_trees=written_pipe_trees,
+                    is_storage_reachable=is_storage_reachable,
+                    input_files_dir=input_files_dir,
+                )
         finally:
             TREE_PYTHON_HOLD.release(holder=TRANSPORTED_LIBRARY_ID)
             TREE_PYTHON_HOLD.unload_if_unheld()
