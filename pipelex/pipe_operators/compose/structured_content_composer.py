@@ -217,9 +217,9 @@ class StructuredContentComposer:
     def _takes_its_default_over_nothing(self, *, field_name: str) -> bool:
         """Whether a target field fed a source holding nothing is left unset, to take its default.
 
-        Two sources resolve to `None`: a path reaching a field that holds nothing, and a path whose root is absent, as an
-        optional input nobody gave is (`_is_root_absent`). A target field that refuses `None` but has a default, as a
-        generated defaulted field does, takes that default. One that admits `None`, as a Python class may declare
+        Two sources resolve to `None`: a path reaching or crossing a field that holds nothing, and a path whose root is
+        absent, as an optional input nobody gave is (`_is_root_absent`). A target field that refuses `None` but has a
+        default, as a generated defaulted field does, takes that default. One that admits `None`, as a Python class may declare
         `str | None` with or without a default, keeps it, and a required one refusing it is refused.
         """
         target_field = self.output_class.model_fields.get(field_name)
@@ -274,7 +274,7 @@ class StructuredContentComposer:
         - ListContent -> list[X]: extract items as dicts
         - ListContent -> ListContent: keep object
 
-        A path whose root is absent resolves to `None`, as one reaching a field that holds nothing does.
+        A path whose root is absent resolves to `None`, as one reaching or crossing a field that holds nothing does.
 
         If list_to_dict_keyed_by is set, converts the list to a dict using the specified
         attribute as the key, and refuses a path that resolves to `None`.
@@ -382,13 +382,14 @@ class StructuredContentComposer:
         Handles paths like "deal.customer_name" by getting the base object
         from working memory and then navigating through its attributes.
         Applies type conversion based on expected_type (same as non-dotted paths).
+        A path reaching or crossing a field that holds nothing resolves to `None`.
 
         Args:
             path: The dotted path (e.g., "deal.customer_name")
             expected_type: The expected type annotation for the target field
 
         Returns:
-            The value at the end of the attribute path, converted as appropriate
+            The value at the end of the attribute path, converted as appropriate, or `None` when the path meets nothing
 
         Raises:
             StoredValueNotLoadedError: The path reads the value of a stored content that was never loaded.
@@ -408,6 +409,9 @@ class StructuredContentComposer:
         # `None`, its value living at its URL, so the value is read through the content, as the template sandbox does.
         current_value: Any = stuff_content
         for attr in attr_path.split("."):
+            if current_value is None:
+                # The path crosses a field that holds nothing, so it reaches nothing.
+                return None
             if isinstance(current_value, StoredValueContent) and current_value.is_value_field(field_name=attr):
                 current_value = current_value.require_value()
             elif hasattr(current_value, attr):  # pyright: ignore[reportUnknownArgumentType]

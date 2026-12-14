@@ -9,6 +9,7 @@
 ### Fixed
 
 - **A construct can read an absent optional input**: a `PipeCompose` construct field copying a `?` input, `{ from = "note" }` or `{ from = "sender.name" }`, used to fail the run as `runtime.unexpected` when that input was absent, for instance after a `PipeCondition` took `continue`. The field now holds nothing, or takes its default when it has one, as it does for a path reaching a field that holds nothing; a required field, or a `list_to_dict_keyed_by`, fails the run as `pipe.output_invalid`.
+- **A construct's path can cross an unset field**: a `PipeCompose` construct field such as `{ from = "order.address.town" }` used to fail the run as `method.field_path_unresolved` when the optional `address` was unset. It now gives its target field nothing, as a path ending on an unset field does; a segment that names no field of a present value is still refused.
 
 ## [v0.136.2] - 2026-12-13
 
