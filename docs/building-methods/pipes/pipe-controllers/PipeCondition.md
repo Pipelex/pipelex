@@ -40,7 +40,23 @@ An expression that does not parse, whether written as `expression` or as `expres
 | `add_alias_from_expression_to` | string         | An advanced feature. If provided, an alias named after the string result of the expression evaluation is added to the working memory, pointing to the existing entry named by this value (which must already be in the working memory).               | No                             |
 
 !!! important "Output Concept Matching"
-    The output concept of the `PipeCondition` has to match the output of all the pipes in the `outcomes`.
+    The output concept of the `PipeCondition` has to match the output of all the pipes in the `outcomes`. When their concepts differ, the output is `Anything`.
+
+### Output multiplicity
+
+What reads a condition's result, a later step or a batch, is checked against the `output` the condition declares, so that declaration has to fit the multiplicity of every pipe the condition can run, the `default_outcome` included. A method whose condition declares another is refused when it loads, with `inadequate_output_multiplicity` (`method.output_multiplicity_mismatch`), naming the condition, the outcome pipe and both outputs:
+
+| The condition declares | Every outcome pipe gives |
+| ---------------------- | ------------------------ |
+| `Text` | `Text`, or `Text[1]`, which is the same |
+| `Text[]` | a list, `Text[]` or `Text[3]` |
+| `Text[3]` | `Text[3]` |
+| `Anything[]` | a list, of any concept |
+| `Anything` | anything, one value or a list, of any concept |
+
+Declare what the outcomes give. When some give one value and others a list, have them all give the same, or declare `Anything`. The special outcomes `continue` and `fail` run no pipe, so they are not compared, and neither is the `?` marker, which has its own rules below.
+
+A list cannot be marked optional, so a condition whose outcomes give lists cannot use `continue` and declare `Text[]`. Route the case with nothing to do to a pipe that gives an empty list, or declare the output as `Anything?`.
 
 ### Example: Simple routing based on category
 
@@ -153,7 +169,7 @@ Beside pipe names, an outcome (or the `default_outcome`) can be one of two speci
 - **`fail`**: the run fails loudly with an error naming the pipe. Use it to make "this should never happen" branches explicit. The failure is a refusal of the run's inputs written into your method, with the code `pipe.condition_refused` in the `input` domain, so a hosted run answers it with HTTP 422, its sentences naming the pipe and its next step asking for inputs the method accepts. The message leaves out the value the expression rendered, which the run's execution graph keeps: that value can be text of a condition a host's library declared.
 - **`continue`**: the condition declares that it produced **no output**. The runtime records an absence for the declared output, whose reason names the condition and its `continue` outcome, and the run continues as a success — the rest of the working memory is unchanged. The reason leaves out the value the expression rendered, which the run's execution graph keeps, for the same reason a `fail` outcome's message does: a pipe that later requires the output quotes the reason to the caller.
 
-Because `continue` resolves the declared output as absent, a `continue`-reachable condition (any outcome mapped to `continue`, or `default_outcome = "continue"`) **must declare its output optional** — `output = "Constraint?"`. Validation enforces this statically (`optional_output_required`), so the no-output path is always visible to the type system. The same visibility rule applies at the condition's boundary: if a mapped outcome pipe declares an optional output, the condition must declare `?` too (`optional_not_handled`). So must a condition whose outcome pipe takes plainly an input the condition declares optional: when that input is absent, the chosen outcome is skipped and the condition's output resolves absent, along with every name the outcome would have stored in the caller's memory. A list output is the exception, since a skipped list output is an empty list. Validation does not read the expression, so a condition that chooses such an outcome only when the input is present, as `{{ 'with_flag' if flag is defined else 'no_flag' }}` does, is refused as well: declare the input forced on that outcome, `flag = "Text!"`, which says the outcome never runs without it and fails the run loudly if it ever does.
+Because `continue` resolves the declared output as absent, a `continue`-reachable condition (any outcome mapped to `continue`, or `default_outcome = "continue"`) **must declare its output optional** — `output = "Constraint?"`, which a list cannot be (see [Output multiplicity](#output-multiplicity)). Validation enforces this statically (`optional_output_required`), so the no-output path is always visible to the type system. The same visibility rule applies at the condition's boundary: if a mapped outcome pipe declares an optional output, the condition must declare `?` too (`optional_not_handled`). So must a condition whose outcome pipe takes plainly an input the condition declares optional: when that input is absent, the chosen outcome is skipped and the condition's output resolves absent, along with every name the outcome would have stored in the caller's memory. A list output is the exception, since a skipped list output is an empty list. Validation does not read the expression, so a condition that chooses such an outcome only when the input is present, as `{{ 'with_flag' if flag is defined else 'no_flag' }}` does, is refused as well: declare the input forced on that outcome, `flag = "Text!"`, which says the outcome never runs without it and fails the run loudly if it ever does.
 
 ### What happens downstream of `continue`
 

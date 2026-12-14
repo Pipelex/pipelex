@@ -56,7 +56,9 @@ A batch always stores one flat list. When its branch pipe declares a single outp
 
 A branch that gives an empty list adds nothing, and a fixed count does not survive, since the length of the result depends on the batch. The run's graph still shows which branch each item came from: it links each branch's own result, its list included, to the batch's.
 
-Whether the results are joined follows from the output the branch pipe **declares**, never from the value it returns, so the result is known before any run. A branch pipe declaring one `Anything` gives one item, also when the value it returns is a list. A branch pipe that declares a list and returns one value fails the run with `pipe.output_multiplicity`, naming that pipe: a `PipeFunc` returning something else than its annotation says, a `PipeCondition` whose outcome gives a single value, or a `PipeSearch`, which gives one `SearchResult` whatever its output declares. The dry run of `pipelex validate` finds the last two.
+Whether the results are joined follows from the output the branch pipe **declares**, never from the value it returns, so the result is known before any run. A branch pipe declaring one `Anything` gives one item, also when the value it returns is a list. The one value of a concept whose Python class is itself a list, `structure = "Basket"` naming a `ListContent` subclass, is one item too.
+
+A branch that returns something else than its pipe declares, one value for a list or a list for one value, fails the run with `pipe.output_multiplicity`, naming the branch pipe. Each result is checked as its branch ends, so no further item is run (see [When a branch fails](#when-a-branch-fails)). It happens with a `PipeFunc` returning something else than its annotation says, which only a live run finds, since a dry run never calls the function, and with a `PipeSearch` declared with a list, which gives one value of its output concept all the same, and which the dry run of `pipelex validate` finds. A `PipeCondition` whose outcomes do not fit the list or the single value it declares is refused earlier, when the method loads (see [PipeCondition](PipeCondition.md#output-multiplicity)).
 
 The rule is the same for a batch written as a [sequence step's](PipeSequence.md) or a [parallel branch's](PipeParallel.md) `batch_over`.
 
@@ -95,7 +97,7 @@ A batch hands its branch pipe one item per run and stores an open list, and a `P
 - **The input list is a list of what the branch pipe reads as its item.** An `input_list_name` whose input is declared as a single value, or as a list of another concept, is refused with `input_stuff_spec_mismatch`. A fixed count, `Parcel[3]`, is a list, and so is a list of a concept refining the item's. An item read as `Anything` takes any list, while an input declared `Anything[]` is not known to hold a narrower concept, as for a [sequence batching over its own input](PipeSequence.md#what-each-step-reads).
 - **The output is an open list of the concept the branch pipe gives.** A single output, `Text`, or a fixed count, `Text[3]`, is refused with `inadequate_output_multiplicity`, and an open list of another concept with `inadequate_output_concept`. The output may be a concept the branch pipe's output refines, or `Anything[]`.
 
-A `PipeBatch` is checked before the pipes that call it, so a sequence ending with a batch that wrongly declares one value is not told to declare one value too.
+A `PipeBatch` is checked after the pipes it runs and before those that call it, so a sequence ending with a batch that wrongly declares one value is not told to declare one value too.
 
 ## Compaction Under Absence
 

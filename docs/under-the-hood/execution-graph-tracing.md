@@ -401,7 +401,7 @@ The mode a trace states is the one the run's pipes run in, which is not always t
 | `edge` | The tracer draws an edge | Its source, target, kind, label and stuff digests |
 | `controller_output` | A controller registers an output it produced | The node and the output |
 | `batch_item` | A `PipeBatch` extracts an item from its input list | The list and item digests, the item index and the batch's node |
-| `batch_aggregate` | A `PipeBatch` adds an item's result to its output list | The output list and item digests, the item index and the batch's node |
+| `batch_aggregate` | A `PipeBatch` adds an item's result to its output list, or the items of the list that result is | The digests of the output list and of the result, `item_index`, the rank of the result among those of the items that gave one, which is not its place in the output list once lists are joined, and the batch's node |
 | `parallel_combine` | A `PipeParallel` combines its branch outputs | The combined digest, the branch digests and their producers |
 | `condition_output_merge` | A dry-run `PipeCondition` merges its outcomes' outputs (see [A Dry-Run Condition's Output](#a-dry-run-conditions-output)) | The merge record |
 | `condition_resolved` | A live `PipeCondition`'s choice is final, before anything runs under it | The condition's node, `rendered_value`, the value its expression rendered, and `selected_outcome`, the outcome-map key the value matched, or `null` when the default outcome was taken |
