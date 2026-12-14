@@ -24,6 +24,7 @@ from pipelex.kernel.templating_style_ops import resolve_templating_style
 from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
 from pipelex.pipe_machinery.template_guard_lint import lint_authored_template
 from pipelex.pipe_operators.compose.construct_blueprint import ConstructBlueprint
+from pipelex.pipe_operators.compose.construct_optional_lint import lint_construct_optional_inputs
 from pipelex.pipe_operators.compose.exceptions import PipeComposeError, PipeComposeTemplateError, StructuredContentComposerValueError
 from pipelex.pipe_operators.compose.structured_content_composer import StructuredContentComposer
 from pipelex.pipe_operators.pipe_operator import PipeOperator
@@ -194,7 +195,18 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
     @override
     def validate_output_with_library(self):
         # In construct mode, output can be any StructuredContent (not just Text)
-        if self.is_construct_mode:
+        if self.construct_blueprint is not None:
+            # An output with no structure class is left to the dry run, which refuses it.
+            structure_class = get_class_registry().get_class(name=self.output.concept.structure_class_name)
+            if structure_class is not None:
+                lint_construct_optional_inputs(
+                    pipe_code=self.code,
+                    domain_code=self.domain_code,
+                    inputs=self.inputs,
+                    output_concept_ref=self.output.concept.concept_ref,
+                    construct_blueprint=self.construct_blueprint,
+                    structure_class=structure_class,
+                )
             return
 
         # In template mode, output must be Text-compatible or Html-compatible

@@ -40,7 +40,7 @@ NativeScalarValue: TypeAlias = str | float | int | bool | datetime.date | dateti
 NATIVE_SCALAR_TARGET_TYPES: tuple[type[Any], ...] = (str, float, int, bool, datetime.date, datetime.time)
 
 
-def _is_str_choice(*, expected_type: Any) -> bool:
+def is_str_choice(*, expected_type: Any) -> bool:
     """Whether a type annotation is a choice among strings, a `Literal` whose every value is a `str`: a `str` target."""
     if get_origin(expected_type) is not Literal:
         return False
@@ -615,7 +615,7 @@ class StructuredContentComposer:
         """
         if expected_type is target_type:
             return True
-        if target_type is str and _is_str_choice(expected_type=expected_type):
+        if target_type is str and is_str_choice(expected_type=expected_type):
             # A `choices` field is generated as a `Literal` of its strings: a Text copied into it is its text, which
             # pydantic then checks against the choices. A `str`-based Enum is a `str` subclass, matched below.
             return True
