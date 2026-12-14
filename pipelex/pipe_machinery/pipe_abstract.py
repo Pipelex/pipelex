@@ -581,7 +581,8 @@ class PipeAbstract(ABC, BaseModel):
         """Refuse what makes this pipe unusable that it can tell as soon as it is built, before the library around it is complete.
 
         A dependency package's pipe refused here counts as one its package could not build, so it refuses only a
-        reference to it, as a pipe whose construction failed does. Nothing by default: a `PipeFunc` locates its function.
+        reference to it, as a pipe whose construction failed does. Nothing by default: a `PipeFunc` locates its function,
+        and a `PipeCompose` judges its output.
 
         Raises:
             PipeValidationError: The pipe is unusable.

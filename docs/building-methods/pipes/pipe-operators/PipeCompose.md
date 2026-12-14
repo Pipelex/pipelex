@@ -194,7 +194,7 @@ Run with only a `destination`, the label holds no `note`, and its `from_name` is
 
 A required field cannot do without its value, so validation refuses a `from` path that feeds one from an optional input, as `optional_input_required_field` under the code `method.optional_unhandled`, its `site` being `construct_field`. A nested construct is judged the same way, against the structure of the field it builds. Any one of these makes the construct valid:
 
-- make the field optional, or give it a `default_value`;
+- make the field optional, by declaring it with `required = false`, with or without a `default_value`;
 - drop the `?` of the input, so that the pipe is skipped when the value is absent;
 - write a text field with a guarded template, such as `{ template = "{% if note %}$note{% else %}no note{% endif %}" }`.
 

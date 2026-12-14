@@ -242,6 +242,11 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
             )
 
     @override
+    def validate_once_built(self) -> None:
+        """Judge the output, whose concept is loaded by then: a step that cannot produce its output is one that cannot be built."""
+        self.validate_output_with_library()
+
+    @override
     async def _live_run_operator_pipe(
         self,
         *,

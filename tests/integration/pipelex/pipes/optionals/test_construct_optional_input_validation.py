@@ -161,7 +161,7 @@ class TestConstructOptionalInputValidation:
         assert refusal.field_name == "construct.subject"
         assert "'subject'" in refusal.message
         assert f"'{from_path}'" in refusal.message
-        assert "`default_value`" in refusal.message
+        assert "make the field optional (`required = false` in a bundle), with or without a `default_value`" in refusal.message
         assert f'{{ template = "{{% if note %}}${from_path}{{% else %}}...{{% endif %}}" }}' in refusal.message
 
     def test_a_required_choice_among_texts_may_be_a_guarded_template(self, load_empty_library: Callable[[], str]):
@@ -275,6 +275,7 @@ class TestConstructOptionalInputValidation:
         ("topic", "skipper_presence", "skipper_concept", "skipper_source"),
         [
             ("optional_field", "required = false", "Text?", '{ from = "skipper" }'),
+            ("optional_defaulted_field", 'required = false, default_value = "to be named"', "Text?", '{ from = "skipper" }'),
             ("defaulted_field", 'default_value = "to be named"', "Text?", '{ from = "skipper" }'),
             ("plain_input", "required = true", "Text", '{ from = "skipper" }'),
             (

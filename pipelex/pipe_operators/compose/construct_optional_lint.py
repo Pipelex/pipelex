@@ -125,7 +125,7 @@ def _refusal_message(*, finding: OptionalInputFinding, pipe_code: str, output_co
             "skipped when the value is absent."
         )
     remedies = [
-        "make the field optional or give it a `default_value`",
+        "make the field optional (`required = false` in a bundle), with or without a `default_value`",
         f"drop the `?` of the input '{input_name}', so that the pipe is skipped when the value is absent",
     ]
     if finding.is_text_field:
