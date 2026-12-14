@@ -1,6 +1,7 @@
 import asyncio
 import shutil
 import tempfile
+from contextlib import AbstractAsyncContextManager, nullcontext
 from pathlib import Path
 
 from mthds.method_tree.exceptions import MethodTreeRefusedError, TreeSourceError
@@ -26,9 +27,10 @@ from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.libraries.pipe_func_call_files import read_pipe_func_call_files
 from pipelex.pipe_operators.func.exceptions import PipeFuncExecutionError, PipeFuncRaisedError
 from pipelex.pipe_operators.func.pipe_func import PipeFunc
-from pipelex.pipe_operators.func.pipe_func_call_context import function_of_call_in_flight
+from pipelex.pipe_operators.func.pipe_func_call_context import get_pipe_func_call_in_flight
 from pipelex.pipe_operators.func.pipe_func_execution_dtos import PipeFuncExecutionRequest, PipeFuncExecutionResponse
 from pipelex.pipe_operators.func.pipe_func_executor_protocol import PipeFuncExecutionResult, PipeFuncExecutorProtocol
+from pipelex.pipe_operators.func.pipe_func_input_files import memory_with_input_files, read_input_file_paths
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.runtime_bridge.primitives.rehydration import rehydrate_library_and_memory
 from pipelex.runtime_hub import get_storage_provider
@@ -78,13 +80,23 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
         working_memory: WorkingMemory,
         pipe_run_params: PipeRunParams,
     ) -> PipeFuncExecutionResult:
-        return await self._run_pipe_func(
-            job_metadata=job_metadata,
-            pipe_code=pipe_code,
-            function_name=function_name,
+        # The step names the inputs it declares for its call in flight, as it names its function; a call that names none
+        # finds the step in the current library.
+        call_in_flight = get_pipe_func_call_in_flight(pipe_ref=pipe_code)
+        input_names = call_in_flight.input_names if call_in_flight else resolve_pipe_func(pipe_code=pipe_code).inputs.declared_names
+        async with memory_with_input_files(
             working_memory=working_memory,
-            is_storage_reachable=True,
-        )
+            input_names=input_names,
+            read_scope=job_metadata.run_metadata.read_scope,
+            storage_provider=get_storage_provider(),
+        ) as call_memory:
+            return await self._run_pipe_func(
+                job_metadata=job_metadata,
+                pipe_code=pipe_code,
+                function_name=function_name,
+                working_memory=call_memory,
+                is_storage_reachable=True,
+            )
 
     async def _run_pipe_func(
         self,
@@ -103,6 +115,10 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
         Both need the run's storage, which a sandbox does not reach: there, `is_storage_reachable` is false, and the host
         that dispatched the call did both on its side (`inline_stored_values_for_sandbox`,
         `store_large_values_of_sandbox_response` in `pipe_func_execution_transport`).
+
+        `working_memory` is the call's own view of the memory, which holds the local copies of the files of the step's
+        declared inputs: its caller wrote them before this, so a file that cannot be read fails the call before the
+        function runs, and deletes them after it.
         """
         if is_storage_reachable:
             await self._load_stored_values(job_metadata=job_metadata, working_memory=working_memory)
@@ -113,7 +129,8 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
         # executor and this one share one definition of what running a function means. What the function raised is
         # marked as its own, `PipeFuncRaisedError`, so the operator, which decorates the failure with the pipe's inputs
         # and output, tells it from a failure of this seam, which keeps its own code.
-        function = function_of_call_in_flight(pipe_ref=pipe_code) or resolve_pipe_func(pipe_code=pipe_code).bind_function()
+        call_in_flight = get_pipe_func_call_in_flight(pipe_ref=pipe_code)
+        function = call_in_flight.function if call_in_flight else resolve_pipe_func(pipe_code=pipe_code).bind_function()
         try:
             function_output = await invoke_function(function=function, memory=working_memory)
         except Exception as exc:
@@ -184,7 +201,12 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
             shutil.rmtree(tree_root, ignore_errors=True)
 
     async def run_pipe_func_transported_at(
-        self, *, request: PipeFuncExecutionRequest, tree_root: Path, is_storage_reachable: bool = False
+        self,
+        *,
+        request: PipeFuncExecutionRequest,
+        tree_root: Path,
+        is_storage_reachable: bool = False,
+        input_files_dir: Path | None = None,
     ) -> PipeFuncExecutionResponse:
         """Run a transported call with its Python root at `tree_root`, a directory holding the files of the call's tree.
 
@@ -200,8 +222,15 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
         before the call (`inline_stored_values_for_sandbox`) and stores the large output after it
         (`store_large_values_of_sandbox_response`).
 
+        `input_files_dir` is the directory of the files of the step's declared inputs, with their manifest, as the host
+        wrote it (`write_input_files_for_sandbox`) and its sandbox client carried it over: the function opens them through
+        `working_memory.file_path(document)`. Left out, a process that reaches the run's storage reads the files itself, as
+        a local run does, and one that does not hands the function none, so `file_path` refuses every file.
+
         Raises:
-            PipeFuncExecutionError: The call's files cannot be read back as a tree, or the function runs past its timeout.
+            PipeFuncExecutionError: The call's files cannot be read back as a tree, the manifest of its input files names a
+                file outside their directory or does not read as one, or the function runs past its timeout.
+            PipeFuncInputFileError: A file of the step's declared inputs cannot be read, in a process that reads them itself.
             PipeFuncRaisedError: The function raised; its parameters name the function and the step.
         """
         self._write_generated_structures(crate=request.crate, tree_root=tree_root)
@@ -218,7 +247,12 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
             # The step called is built in the tree written here, which holds none of its tree's bundles; it is the only
             # step `_run_transported` builds.
             written_pipe_trees = {request.pipe_code: tree} if request.tree_digest is not None else {}
-            return await self._run_transported(request=request, written_pipe_trees=written_pipe_trees, is_storage_reachable=is_storage_reachable)
+            return await self._run_transported(
+                request=request,
+                written_pipe_trees=written_pipe_trees,
+                is_storage_reachable=is_storage_reachable,
+                input_files_dir=input_files_dir,
+            )
         finally:
             TREE_PYTHON_HOLD.release(holder=TRANSPORTED_LIBRARY_ID)
             TREE_PYTHON_HOLD.unload_if_unheld()
@@ -247,7 +281,12 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
             generated_target.write_text(emitted.content, encoding="utf-8")
 
     async def _run_transported(
-        self, *, request: PipeFuncExecutionRequest, written_pipe_trees: dict[str, MethodTree], is_storage_reachable: bool
+        self,
+        *,
+        request: PipeFuncExecutionRequest,
+        written_pipe_trees: dict[str, MethodTree],
+        is_storage_reachable: bool,
+        input_files_dir: Path | None,
     ) -> PipeFuncExecutionResponse:
         # The crate was validated where it was assembled. Only its concepts and the one step called are built here: the
         # concepts type the memory and the output, and the step binds its function. No other step is, since building a
@@ -275,21 +314,35 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
             msg = f"PipeFunc '{request.pipe_code}' cannot call its function '{request.function_name}': {exc.message}"
             raise PipeFuncExecutionError(msg) from exc
 
+        memory_scope: AbstractAsyncContextManager[WorkingMemory]
+        if input_files_dir is not None:
+            memory_scope = nullcontext(working_memory.with_file_paths(file_paths=read_input_file_paths(directory=input_files_dir)))
+        elif is_storage_reachable:
+            memory_scope = memory_with_input_files(
+                working_memory=working_memory,
+                input_names=pipe_func.inputs.declared_names,
+                read_scope=request.job_metadata.run_metadata.read_scope,
+                storage_provider=get_storage_provider(),
+            )
+        else:
+            memory_scope = nullcontext(working_memory)
+
         # Runaway-code guard: time out the PipeFunc if it runs past the request's (plan-dependent)
         # deadline. Best-effort in-process — a blocking sync function keeps its worker thread; the
         # hard kill is the execution boundary's job (the sandbox destroys the box, the subprocess is
-        # terminated).
+        # terminated). The files of the inputs are read before the deadline starts, which is the function's own.
         try:
-            execution_result = await asyncio.wait_for(
-                self._run_pipe_func(
-                    job_metadata=request.job_metadata,
-                    pipe_code=request.pipe_code,
-                    function_name=request.function_name,
-                    working_memory=working_memory,
-                    is_storage_reachable=is_storage_reachable,
-                ),
-                timeout=request.timeout_seconds,
-            )
+            async with memory_scope as call_memory:
+                execution_result = await asyncio.wait_for(
+                    self._run_pipe_func(
+                        job_metadata=request.job_metadata,
+                        pipe_code=request.pipe_code,
+                        function_name=request.function_name,
+                        working_memory=call_memory,
+                        is_storage_reachable=is_storage_reachable,
+                    ),
+                    timeout=request.timeout_seconds,
+                )
         except TimeoutError as exc:
             msg = f"PipeFunc '{request.function_name}' exceeded its {request.timeout_seconds}s timeout"
             raise (

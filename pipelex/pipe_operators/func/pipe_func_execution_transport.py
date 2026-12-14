@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Any, cast
 
 from mthds.protocol.problem.registry import CoreCode
@@ -21,6 +22,12 @@ from pipelex.pipe_operators.func.pipe_func_execution_dtos import (
     PipeFuncRaisedReport,
 )
 from pipelex.pipe_operators.func.pipe_func_executor_protocol import PipeFuncExecutionResult
+from pipelex.pipe_operators.func.pipe_func_input_files import (
+    PipeFuncInputFilesManifest,
+    find_input_files,
+    write_input_files,
+    write_input_files_manifest,
+)
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.runtime_bridge.primitives.hydration import hydrate_working_memory
 from pipelex.runtime_hub import get_storage_provider
@@ -141,6 +148,61 @@ async def inline_stored_values_for_sandbox(*, request: PipeFuncExecutionRequest)
         for stored_value in stored_values:
             stored_value.content.hold_value_inline()
         return request.model_copy(update={"working_memory_raw": working_memory.dump_for_transport()})
+
+
+async def write_input_files_for_sandbox(
+    *, request: PipeFuncExecutionRequest, directory: Path, max_file_bytes: int, max_total_bytes: int
+) -> PipeFuncInputFilesManifest:
+    """Write the files of the step's declared inputs, and their manifest, into `directory` for a sandbox to receive.
+
+    A sandbox reaches no storage and holds no secret, so the host reads the files. A host dispatching a call to a sandbox
+    calls this where it reaches the run's storage, before a sandbox is provisioned, so a file that cannot be read or is
+    past a limit costs no sandbox. Its client then carries the whole directory over, each file at the path it has here,
+    and the process that runs the call there takes the directory's path (`run_pipe_func_transported_at`, or the last
+    argument of `pipe_func_transported_entrypoint`). The host deletes the directory once the files are sent.
+
+    The files are those of the inputs the step declares, at any depth of them, and no other file of the run: the memory
+    the request carries is the run's whole memory. Each is read under the run's read scope, one at a time through the
+    disk, and a URL several values name is written once. A file fetched from an http(s) URL is checked against the
+    `file_formats` its input declares only when the call runs inside the step's own process, where the step has put that
+    check in force: a host calling this elsewhere, such as in an activity on a worker, gets the file unchecked.
+
+    Args:
+        request: The call's request, as `build_pipe_func_execution_request` or `inline_stored_values_for_sandbox` gives it.
+        directory: An existing, empty directory of the host's, which the caller deletes on every path.
+        max_file_bytes: The most bytes one file may hold. A file at an http(s) URL is held to
+            `[runtime.network] max_fetch_bytes` as well.
+        max_total_bytes: The most bytes the files of the call may hold together.
+
+    Returns:
+        The manifest, as written to `manifest.json` in the directory. It is written for a call whose inputs hold no file
+        too, with an empty list, and its `files` then tells the host that there is nothing to send.
+
+    Raises:
+        PipeFuncTransportError: The request's crate holds no step of the code the request names.
+        UriReadRefusedError: A file's URL is a storage key outside the run's read scope, or a local path, on a scoped run.
+        SsrfBlockedError: An http(s) URL, or one of its redirects, leads to a private address.
+        PipeFuncInputFileError: A file does not exist, cannot be read, or passes a limit; it names the step's input.
+    """
+    pipe_blueprint = request.crate.pipes.get(request.pipe_code)
+    if pipe_blueprint is None:
+        msg = f"The crate of the PipeFunc call holds no pipe '{request.pipe_code}'"
+        raise PipeFuncTransportError(msg)
+    with typed_by_crate_concepts(crate=request.crate):
+        files_to_read = find_input_files(
+            working_memory=hydrate_working_memory(request.working_memory_raw),
+            input_names=list(pipe_blueprint.input_names),
+        )
+    manifest = await write_input_files(
+        files_to_read=files_to_read,
+        directory=directory,
+        read_scope=request.job_metadata.run_metadata.read_scope,
+        storage_provider=get_storage_provider(),
+        max_file_bytes=max_file_bytes,
+        max_total_bytes=max_total_bytes,
+    )
+    await write_input_files_manifest(manifest=manifest, directory=directory)
+    return manifest
 
 
 async def store_large_values_of_sandbox_response(

@@ -50,7 +50,7 @@ from pipelex.core.concepts.file_format_sites import (
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
-from pipelex.core.stuffs.file_content import FILE_CONTENT_CLASSES, FileContent, file_name_of, iter_file_contents
+from pipelex.core.stuffs.file_content import FILE_CONTENT_CLASSES, FileContent, file_name_of, format_file_value_path, iter_file_contents
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.json_content import JSON_FILE_TYPE, JSONContent
 from pipelex.core.stuffs.list_content import ListContent
@@ -131,7 +131,7 @@ class IdentifiedFileInput(BaseModel):
     @property
     def display_path(self) -> str:
         """The path as a caller reads it: `transcripts[2]`, `case.attachment`."""
-        return format_file_input_path(self.path)
+        return format_file_value_path(self.path)
 
     @property
     def format_key(self) -> str | None:
@@ -174,7 +174,7 @@ def _refused_file_input(*, path: FileInputPath, field_suffix: str | None = None)
     is refused, the root included: `documents[1]` for a file a list holds, `case.attachments[0]` for one a structure
     holds, and with `field_suffix` the member at fault, such as `photo.url` for an image input's url.
     """
-    field = format_file_input_path(path)
+    field = format_file_value_path(path)
     if field_suffix is not None:
         field = f"{field}.{field_suffix}"
     return {"input_name": str(path[0]), "field": field}
@@ -207,19 +207,6 @@ def _file_input_kind_of(*, content: FileContent) -> FileInputKind:
             return FileInputKind.DOCUMENT
         case AudioContent():
             return FileInputKind.AUDIO
-
-
-def format_file_input_path(path: FileInputPath) -> str:
-    """Render a file input's path the way a caller writes it: `transcripts[2]`, `case.attachments[0]`."""
-    rendered = ""
-    for segment in path:
-        if isinstance(segment, int):
-            rendered += f"[{segment}]"
-        elif rendered:
-            rendered += f".{segment}"
-        else:
-            rendered = segment
-    return rendered
 
 
 async def prepare_file_inputs(
@@ -608,7 +595,7 @@ async def _prepare_url_content(
         UriReadRefusedError: If the url is a local path, or a storage reference outside the
             read scope, on a run with a read scope.
     """
-    display_path = format_file_input_path(path)
+    display_path = format_file_value_path(path)
     if not content.url.strip():
         msg = f"{type(content).__name__} input has a blank url — provide https://, data:, pipelex-storage://, or a local file path."
         raise PipelineInputUrlMissingError(msg, **_refused_file_input(path=path, field_suffix=_URL_FIELD))
@@ -686,7 +673,7 @@ async def _prepare_stored_value_content(*, content: StoredValueContent, path: Fi
         authorize_uri_read(
             uri=content.url,
             read_scope=context.read_scope,
-            position=f"the value given for input '{format_file_input_path(path)}'",
+            position=f"the value given for input '{format_file_value_path(path)}'",
             **_refused_file_input(path=path),
         )
         return content
@@ -712,7 +699,7 @@ def _check_stored_value_data_url(*, content: StoredValueContent, path: FileInput
         parse_base64_data_url(uri=content.url)
     except DataUrlError as exc:
         msg = (
-            f"{type(content).__name__} input '{format_file_input_path(path)}': the data URL is not one this runtime reads ({exc}). "
+            f"{type(content).__name__} input '{format_file_value_path(path)}': the data URL is not one this runtime reads ({exc}). "
             f"Give it as {ACCEPTED_DATA_URL_FORM}, or give the value inline."
         )
         file_type = JSON_FILE_TYPE if isinstance(content, JSONContent) else STORED_TEXT_FILE_TYPE
@@ -746,7 +733,7 @@ async def _prepare_storage_reference(
     path: FileInputPath,
     context: _PreparationContext,
 ) -> FileContent:
-    display_path = format_file_input_path(path)
+    display_path = format_file_value_path(path)
     try:
         stored_head = await context.storage.load_head_with_metadata(uri=resolved_uri.storage_uri, nb_bytes=FILE_HEAD_NB_BYTES)
     except StorageFileNotFoundError as exc:
@@ -821,7 +808,7 @@ def _with_declared_mime_type(*, content: FileContent, path: FileInputPath) -> Fi
         mime_type = declared_media_type(media_type=content.mime_type)
     except DeclaredMediaTypeError as exc:
         msg = (
-            f"{type(content).__name__} input '{format_file_input_path(path)}': its mime_type is not one media type ({exc}). "
+            f"{type(content).__name__} input '{format_file_value_path(path)}': its mime_type is not one media type ({exc}). "
             "Give it as <type>/<subtype>, optionally followed by ;parameters."
         )
         raise _refused_declaration(
@@ -846,7 +833,7 @@ def _declared_data_url_media_type(*, content: FileContent, path: FileInputPath) 
         return declared_media_type(media_type=parse_base64_data_url(uri=content.url).media_type)
     except (DataUrlError, DeclaredMediaTypeError) as exc:
         msg = (
-            f"{type(content).__name__} input '{format_file_input_path(path)}': the data URL is not one this runtime reads ({exc}). "
+            f"{type(content).__name__} input '{format_file_value_path(path)}': the data URL is not one this runtime reads ({exc}). "
             f"Give it as {ACCEPTED_DATA_URL_FORM}."
         )
         raise _refused_declaration(
@@ -870,7 +857,7 @@ async def _prepare_data_url(
     try:
         raw_bytes = base64.b64decode(resolved_uri.base64_data)
     except ValueError as exc:
-        msg = f"{type(content).__name__} input '{format_file_input_path(path)}': the data URL does not hold valid base64 ({exc})"
+        msg = f"{type(content).__name__} input '{format_file_value_path(path)}': the data URL does not hold valid base64 ({exc})"
         raise (
             PipelineInputContentError(msg, **_refused_file_input(path=path))
             .with_error_code(CoreCode.INPUT_FILE_UNREADABLE)
@@ -1044,7 +1031,7 @@ def _ensure_read_file_in_site_formats(
         described = f"of the type '{media_type}'" if media_type is not None else "of a type its bytes and its declaration leave unknown"
         where = f"the slot of step '{pipe_code}' that receives it takes" if pipe_code is not None else "its site takes"
         msg = (
-            f"{type(content).__name__} input '{format_file_input_path(path)}' is a file {described}, "
+            f"{type(content).__name__} input '{format_file_value_path(path)}' is a file {described}, "
             f"in none of the formats {where}: {', '.join(formats)}"
         )
         raise PipelineInputFileFormatError(msg, input_name=input_name, field=mime_type_path)
@@ -1062,7 +1049,7 @@ def _ensure_unread_file_judged_by_no_site(*, content: FileContent, path: FileInp
     site, pipe_code = checked_sites[0]
     where = f"the slot of step '{pipe_code}' that receives it takes" if pipe_code is not None else "its site takes"
     msg = (
-        f"{type(content).__name__} input '{format_file_input_path(path)}' is a local file that cannot be read ({type(exc).__name__}), "
+        f"{type(content).__name__} input '{format_file_value_path(path)}' is a local file that cannot be read ({type(exc).__name__}), "
         f"so it cannot be judged against the formats {where}: {', '.join(site.formats or [])}"
     )
     raise PipelineInputFileFormatError(msg, input_name=str(path[0]), field=_mime_type_path(path=path)) from exc
@@ -1124,7 +1111,7 @@ def _identify_file_input(
             return audio_mime_type
         file_format = describe_file_format(format_key=format_key, mime_type=audio_mime_type_to_describe)
         msg = (
-            f"Input '{format_file_input_path(path)}' expects a recording, but the file is {file_format}. Give an audio file such as WAV, MP3 or M4A."
+            f"Input '{format_file_value_path(path)}' expects a recording, but the file is {file_format}. Give an audio file such as WAV, MP3 or M4A."
         )
         raise PipelineInputNotAnAudioError(msg, **_refused_file_input(path=path)).with_params(format=format_key)
     mime_type = identify_mime_type(head=head, declared_mime_type=declared_mime_type, file_name=file_name)
@@ -1138,7 +1125,7 @@ def _identify_file_input(
     if format_key is None or format_key == IMAGE_FORMAT_KEY:
         return mime_type
     file_format = describe_file_format(format_key=format_key, mime_type=mime_type_to_describe)
-    msg = f"Input '{format_file_input_path(path)}' expects an image, but the file is {file_format}. Give an image file such as PNG, JPEG or WebP."
+    msg = f"Input '{format_file_value_path(path)}' expects an image, but the file is {file_format}. Give an image file such as PNG, JPEG or WebP."
     # No model reads the input yet, so the code's sentence, which names one, falls back to its title.
     raise PipelineInputNotAnImageError(msg, **_refused_file_input(path=path)).with_params(format=format_key)
 

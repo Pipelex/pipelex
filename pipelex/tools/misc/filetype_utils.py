@@ -71,6 +71,20 @@ for later_python_extension, later_python_mime_type in _MIME_TYPES_LATER_PYTHONS_
 for audio_extension, audio_mime_type in AUDIO_MIME_TYPE_BY_EXTENSION.items():
     _MIME_DB.add_type(audio_mime_type, audio_extension, strict=True)
 
+# Extensions that name a format although neither the type table nor the sniffer (`filetype`) knows them: the Office and
+# OpenDocument variants beside the ones typed above, the other formats built on their containers, the data formats, and
+# the formats whose first bytes read as a more common one's, such as a raw photo's as TIFF's.
+_EXTENSIONS_WITHOUT_A_TYPE: Final[frozenset[str]] = frozenset(
+    {
+        *(".xlsm", ".xlsb", ".xltx", ".xltm", ".xlam", ".xla", ".xlt", ".xlm", ".xlw"),
+        *(".docm", ".dotx", ".dotm", ".pptm", ".potx", ".potm", ".ppsx", ".ppsm", ".ppam", ".sldx", ".sldm", ".thmx"),
+        *(".ott", ".ots", ".otp", ".odg", ".otg", ".odf", ".odb", ".odm", ".vsd", ".vsdx", ".vsdm", ".msg", ".pub", ".mpp"),
+        *(".numbers", ".pages", ".key", ".fdf", ".xfdf", ".parquet", ".feather", ".arrow", ".avro", ".orc"),
+        *(".jfif", ".jif", ".mpo", ".heics", ".hif", ".dng", ".nef", ".nrw", ".arw", ".sr2", ".srw", ".cr3", ".pef", ".orf", ".rw2"),
+        *(".m4b", ".m4r", ".f4v", ".mts", ".m2ts", ".vob", ".oga", ".ogv", ".ogx", ".spx", ".mka"),
+    }
+)
+
 
 class FileType(BaseModel):
     extension: str
@@ -175,6 +189,23 @@ def mime_type_of_file_name(*, file_name: str) -> str | None:
         file, or None when the extension is absent or unknown.
     """
     return _MIME_DB.guess_type(file_name, strict=False)[0]
+
+
+def is_known_file_extension(*, extension: str) -> bool:
+    """Whether a name's suffix is the extension of a format, rather than a part of the name such as the `.v2` of `budget.v2`.
+
+    It is wider than `mime_type_of_file_name`, which answers only for the extensions whose type the runtime names: an
+    `.xlsm` or a `.parquet` is an extension although it has no type here.
+
+    Args:
+        extension: The suffix with its dot, in any letter case.
+    """
+    lowercased = extension.lower()
+    return (
+        mime_type_of_file_name(file_name=f"file{lowercased}") is not None
+        or lowercased in _EXTENSIONS_WITHOUT_A_TYPE
+        or filetype.get_type(ext=lowercased.removeprefix(".")) is not None  # pyright: ignore[reportUnknownMemberType]
+    )
 
 
 def mime_type_to_extension(mime_type: str) -> str:

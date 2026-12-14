@@ -310,6 +310,7 @@ PipeExtractFactoryError | method.schema_violation
 PipeFactoryError | one of method.schema_violation, method.concept_unresolved, runtime.unexpected
 PipeFuncExecutionError | inherits cause, else runtime.unexpected; or chosen: pipe.function_timed_out
 PipeFuncFunctionError | method.function_invalid
+PipeFuncInputFileError | one of input.file_unreadable, input.reference_not_found, input.url_unreachable, input.too_large
 PipeFuncPackageSetUnstatedError | runtime.misconfigured
 PipeFuncRaisedError | pipe.function_raised
 PipeFuncTransportError | runtime.misconfigured
@@ -482,6 +483,7 @@ WithImagesFilterError | method.template_invalid
 WorkingMemoryConsistencyError | runtime.unexpected
 WorkingMemoryError | abstract
 WorkingMemoryFactoryError | runtime.unexpected
+WorkingMemoryFileNotHandedOverError | method.wiring_invalid
 WorkingMemoryStuffAttributeNotFoundError | one of method.wiring_invalid, method.template_private_name
 WorkingMemoryStuffNotFoundError | runtime.unexpected
 WorkingMemoryTypeError | one of method.wiring_invalid, input.invalid
