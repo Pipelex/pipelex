@@ -11,10 +11,12 @@ from pipelex.core.pipes.exceptions import PipeRunError, PipeValidationError
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
+from pipelex.core.pipes.variable_multiplicity import VariableMultiplicity, is_multiplicity_compatible, multiplicity_kind
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
-from pipelex.interpreter_hub import get_pipe_router, get_required_pipe
+from pipelex.interpreter_hub import get_concept_library, get_pipe_router, get_required_pipe
+from pipelex.pipe_controllers.batch.batch_contract import is_list_readable_by_item, listed_item_refusal
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.pipe_run.pipe_job_factory import PipeJobFactory
@@ -23,10 +25,12 @@ from pipelex.system.invocation_path import item_segment
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
+from pipelex.validation_error_types import PipeValidationErrorType
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from pipelex.core.concepts.concept import Concept
     from pipelex.core.stuffs.stuff import Stuff
     from pipelex.core.stuffs.stuff_content import StuffContent
     from pipelex.libraries.library_crate import LibraryCrate
@@ -86,6 +90,62 @@ class PipeBatch(PipeController):
         if self.batch_params.input_item_stuff_name not in branch_pipe.inputs.variables:
             msg = f"Input item name '{self.batch_params.input_item_stuff_name}' not found in inputs of branch pipe '{self.branch_pipe_code}'"
             raise PipeValidationError(message=msg, domain_code=self.domain_code, pipe_code=self.code).with_error_code(CoreCode.METHOD_WIRING_INVALID)
+        item_refusal = listed_item_refusal(calling_pipe=self, batch_label="the batch", batched_pipe=branch_pipe, batch_params=self.batch_params)
+        if item_refusal is not None:
+            raise item_refusal
+        self._refuse_unreadable_list(branch_pipe=branch_pipe)
+
+    def _refuse_unreadable_list(self, *, branch_pipe: "PipeAbstract") -> None:
+        """Refuse a list input that is not a list of what the branch pipe reads as its item.
+
+        The concepts are compared as a sequence compares those of a list it declares and batches over
+        (`is_list_readable_by_item`), so both spellings of a batch give the same verdict.
+
+        Raises:
+            PipeValidationError: ``INPUT_STUFF_SPEC_MISMATCH`` naming the list, or the item it does not satisfy.
+        """
+        list_name = self.batch_params.input_list_stuff_name
+        item_name = self.batch_params.input_item_stuff_name
+        list_spec = self.inputs.get_required_stuff_spec(list_name)
+        list_ref = self._render_spec(concept=list_spec.concept, multiplicity=list_spec.multiplicity)
+        if not list_spec.is_multiple():
+            open_list_ref = self._render_spec(concept=list_spec.concept, multiplicity=True)
+            msg = (
+                f"PipeBatch '{self.code}' batches over '{list_name}', which it declares as a single '{list_ref}', not a list: a batch runs its "
+                f"pipe once per item of a list. Declare '{list_name}' as '{open_list_ref}', or run pipe '{branch_pipe.code}' on the value itself, "
+                "without a batch."
+            )
+            raise PipeValidationError(
+                message=msg,
+                error_type=PipeValidationErrorType.INPUT_STUFF_SPEC_MISMATCH,
+                domain_code=self.domain_code,
+                pipe_code=self.code,
+                variable_names=[list_name],
+                provided_concept_code=list_spec.concept.concept_ref,
+            ).with_params(input=list_name, declared=list_ref, expected=[open_list_ref])
+        item_concept = branch_pipe.inputs.get_required_stuff_spec(item_name).concept
+        if is_list_readable_by_item(list_concept=list_spec.concept, item_concept=item_concept):
+            return
+        provided_ref = self._render_spec(concept=list_spec.concept)
+        needed_ref = self._render_spec(concept=item_concept)
+        msg = (
+            f"PipeBatch '{self.code}' batches over '{list_name}', which it declares as '{list_ref}', but pipe '{branch_pipe.code}' reads each item, "
+            f"'{item_name}', as '{needed_ref}'. Declare '{item_name}' as '{provided_ref}' in pipe '{branch_pipe.code}', or declare '{list_name}' "
+            f"as '{self._render_spec(concept=item_concept, multiplicity=True)}'."
+        )
+        raise PipeValidationError(
+            message=msg,
+            error_type=PipeValidationErrorType.INPUT_STUFF_SPEC_MISMATCH,
+            domain_code=self.domain_code,
+            pipe_code=self.code,
+            variable_names=[item_name],
+            provided_concept_code=list_spec.concept.concept_ref,
+            required_concept_codes=[item_concept.concept_ref],
+        ).with_params(pipe=branch_pipe.code, input=item_name, declared=needed_ref, expected=[provided_ref])
+
+    def _render_spec(self, *, concept: "Concept", multiplicity: VariableMultiplicity | None = None) -> str:
+        """A concept and multiplicity as an author writes them in this batch's domain."""
+        return StuffSpec(concept=concept, multiplicity=multiplicity).to_bundle_representation(relative_to_domain=self.domain_code)
 
     @override
     def validate_output_static(self):
@@ -93,7 +153,51 @@ class PipeBatch(PipeController):
 
     @override
     def validate_output_with_library(self):
-        pass
+        """Hold the declared output to what a batch of the branch pipe stores: an open list of the concept the branch pipe gives.
+
+        The list's length depends on the batched list, on the results its branches give and on those that are absent, so neither
+        one value nor a fixed count can describe it. The sequence calling the batch is checked against this declaration, so a
+        single output left here would make that sequence declare one value too, and a batch of it would store a list of lists.
+
+        Raises:
+            PipeValidationError: ``INADEQUATE_OUTPUT_MULTIPLICITY`` for one value or a fixed count, else
+                ``INADEQUATE_OUTPUT_CONCEPT`` for a list of another concept.
+        """
+        branch_pipe = get_required_pipe(pipe_code=self.branch_pipe_code, referring_pipe_code=self.code)
+        branch_concept = branch_pipe.output.concept
+        stored_ref = self._render_spec(concept=branch_concept, multiplicity=True)
+        declared_ref = self.output.to_bundle_representation(relative_to_domain=self.domain_code)
+        is_concept_fitting = get_concept_library().is_compatible(tested_concept=branch_concept, wanted_concept=self.output.concept)
+        if not is_multiplicity_compatible(source_multiplicity=True, target_multiplicity=self.output.multiplicity):
+            # The declared concept is kept where it fits, such as the parent of the one the branch pipe gives.
+            remedy_ref = self._render_spec(concept=self.output.concept, multiplicity=True) if is_concept_fitting else stored_ref
+            msg = (
+                f"PipeBatch '{self.code}' declares its output as '{declared_ref}', but a batch stores an open list, whose length depends on the "
+                f"list it batches over. Declare its output as '{remedy_ref}'."
+            )
+            raise PipeValidationError(
+                message=msg,
+                error_type=PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY,
+                domain_code=self.domain_code,
+                pipe_code=self.code,
+                provided_concept_code=branch_concept.concept_ref,
+                required_concept_codes=[self.output.concept.concept_ref],
+            ).with_params(declared=multiplicity_kind(multiplicity=self.output.multiplicity), expected=multiplicity_kind(multiplicity=True))
+        if not is_concept_fitting:
+            msg = (
+                f"PipeBatch '{self.code}' declares its output as '{declared_ref}', but its branch pipe '{branch_pipe.code}' gives "
+                f"'{self._render_spec(concept=branch_concept, multiplicity=branch_pipe.output.multiplicity)}', which a batch gathers as "
+                f"'{stored_ref}'. Declare the batch's output as '{stored_ref}', or batch a pipe giving "
+                f"'{self._render_spec(concept=self.output.concept)}'."
+            )
+            raise PipeValidationError(
+                message=msg,
+                error_type=PipeValidationErrorType.INADEQUATE_OUTPUT_CONCEPT,
+                domain_code=self.domain_code,
+                pipe_code=self.code,
+                provided_concept_code=branch_concept.concept_ref,
+                required_concept_codes=[self.output.concept.concept_ref],
+            ).with_params(declared=self.output.concept.concept_ref, expected=[branch_concept.concept_ref], pipe_type=self.type)
 
     @override
     async def _validate_before_run(

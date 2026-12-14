@@ -43,6 +43,7 @@ from pipelex.pipe_controllers.absence_taint import (
     optional_input_taints,
     scan_taint_triggers,
 )
+from pipelex.pipe_controllers.batch.batch_contract import listed_item_refusal
 from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, is_independent_of_walk
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.sub_pipe import SubPipe
@@ -192,7 +193,16 @@ class PipeParallel(PipeController):
 
     @override
     def validate_inputs_with_library(self):
-        pass
+        """Hold each batched branch's pipe to declaring the batch item as one value."""
+        for sub_pipe in self.parallel_sub_pipes:
+            if sub_pipe.batch_params is None:
+                continue
+            branch_pipe = get_required_pipe(pipe_code=sub_pipe.pipe_code, referring_pipe_code=self.code)
+            item_refusal = listed_item_refusal(
+                calling_pipe=self, batch_label=f"branch '{sub_pipe.output_name}'", batched_pipe=branch_pipe, batch_params=sub_pipe.batch_params
+            )
+            if item_refusal is not None:
+                raise item_refusal
 
     @override
     def validate_output_static(self):

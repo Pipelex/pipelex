@@ -1,0 +1,12 @@
+name = "invalid_inadequate_output_multiplicity_batch"
+description = "A pick-up note written for every order of a bakery by a batch that promises a single note"
+
+validity = "invalid"
+tier = "static"
+granularity = "focused"
+
+covers = [
+  "error.inadequate_output_multiplicity",
+]
+
+expected_error = "inadequate_output_multiplicity"

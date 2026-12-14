@@ -1,0 +1,10 @@
+name = "controller_batch_shelf_books"
+description = "The books of every library shelf gathered into one list by a batch over a pipe that gives a list for each shelf, then written as one inventory line each"
+
+validity = "valid"
+tier = "offline"
+granularity = "focused"
+
+covers = [
+  "controller.batch",
+]

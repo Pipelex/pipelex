@@ -1,0 +1,12 @@
+name = "invalid_input_stuff_spec_mismatch_batch_item_list"
+description = "A delivery round planned for each parcel of a depot, by a pipe that declares the one parcel it is handed as a list of parcels"
+
+validity = "invalid"
+tier = "static"
+granularity = "focused"
+
+covers = [
+  "error.input_stuff_spec_mismatch",
+]
+
+expected_error = "input_stuff_spec_mismatch"

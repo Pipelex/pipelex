@@ -24,8 +24,7 @@ inputs = { topic = "Text" }
 output = "Text"
 steps = [
   { pipe = "search_articles", result = "search_result" },
-  { pipe = "fetch_article", result = "fetched_pages", batch_over = "search_result.sources", batch_as = "document" },
-  { pipe = "review_article", result = "reviews", batch_over = "fetched_pages", batch_as = "pages" },
+  { pipe = "fetch_and_review", result = "reviews", batch_over = "search_result.sources", batch_as = "document" },
   { pipe = "synthesize_reviews", result = "synthesis" },
 ]
 
@@ -37,6 +36,17 @@ output      = "SearchResult"
 model       = "$standard"
 prompt      = "Find articles about $topic"
 max_results = 5
+
+# The whole work for one article: a batch over `fetch_article` alone would join the pages of every article into one list.
+[pipe.fetch_and_review]
+type = "PipeSequence"
+description = "Fetch one article, then review its pages together"
+inputs = { document = "Document" }
+output = "ArticleReview"
+steps = [
+  { pipe = "fetch_article", result = "pages" },
+  { pipe = "review_article", result = "review" },
+]
 
 [pipe.fetch_article]
 type        = "PipeExtract"

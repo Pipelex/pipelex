@@ -34,6 +34,7 @@ from pipelex.pipe_controllers.absence_taint import (
     optional_input_taints,
     scan_taint_triggers,
 )
+from pipelex.pipe_controllers.batch.batch_contract import is_list_readable_by_item, listed_item_refusal
 from pipelex.pipe_controllers.binding.binding_derivation import BindingDerivation
 from pipelex.pipe_controllers.binding.binding_step import BindingOutcome, BindingStep
 from pipelex.pipe_controllers.binding.exceptions import BindingStepRunError
@@ -308,13 +309,24 @@ class PipeSequence(PipeController):
         """Check every pipe step against the typed flow: each name its pipe reads must hold the concept and multiplicity it reads.
 
         The flow derives every binding step on the way. A step asking a sequence ending with a binding for a count of outputs
-        is checked against what that binding binds first.
+        is checked against what that binding binds first. A batched step's pipe is held to declaring its item as one value here
+        rather than in `_step_input_refusal`, which also says which declared inputs the steps accept, and which a run calls again.
         """
         self._refuse_unhonoured_output_counts()
         typed_flow = self.build_typed_flow()
         for step_index, step in enumerate(self.sequential_sub_pipes):
             if not isinstance(step, SubPipe):
                 continue
+            step_pipe = get_optional_pipe(pipe_code=step.pipe_code)
+            if step.batch_params is not None and step_pipe is not None:
+                item_refusal = listed_item_refusal(
+                    calling_pipe=self,
+                    batch_label=f"step {self._step_number(step_index=step_index)}",
+                    batched_pipe=step_pipe,
+                    batch_params=step.batch_params,
+                )
+                if item_refusal is not None:
+                    raise item_refusal
             refusal = self._step_input_refusal(step_index=step_index, step=step, slots=typed_flow.slots_by_pipe_step.get(step_index, {}))
             if refusal is not None:
                 raise refusal
@@ -650,11 +662,9 @@ class PipeSequence(PipeController):
                     declared=stored_ref,
                     expected=[self._render_spec(stuff_spec=StuffSpec(concept=stored_spec.concept, multiplicity=True))],
                 )
-            if item_need is None or item_need.concept.code in {NativeConceptCode.DYNAMIC, NativeConceptCode.ANYTHING}:
+            if item_need is None or is_list_readable_by_item(list_concept=stored_spec.concept, item_concept=item_need.concept):
                 continue
             if is_stored_by_pipe_step and self._is_concept_known_only_at_run(stuff_spec=stored_spec):
-                continue
-            if get_concept_library().is_compatible(tested_concept=stored_spec.concept, wanted_concept=item_need.concept):
                 continue
             item_ref = StuffSpec(concept=stored_spec.concept).to_bundle_representation(relative_to_domain=self.domain_code)
             needed_ref = StuffSpec(concept=item_need.concept).to_bundle_representation(relative_to_domain=self.domain_code)

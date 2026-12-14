@@ -309,8 +309,8 @@ class TestPipeBatchGraph:
         """The article_briefing pipeline batches over `search_result.sources`, a list field of the search result, end to end.
 
         A dotted `batch_over` is a binding followed by a batch: the sequence binds the list at that path under the private
-        name `_bound_search_result_sources`, then batches the fetch over it, and the bound list stays in the run's working
-        memory beside the search result it was read from.
+        name `_bound_search_result_sources`, then batches over it `fetch_and_review`, a sequence doing the whole work for one
+        article. The bound list stays in the run's working memory beside the search result it was read from.
         """
         runner = PipelexMTHDSProtocol(
             library_dirs=["tests/e2e/pipelex/pipes/pipe_controller/pipe_batch"],

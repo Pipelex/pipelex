@@ -1,0 +1,24 @@
+domain      = "bakery_orders"
+description = "Writing a pick-up note for every order of a bakery"
+main_pipe   = "write_every_note"
+
+[concept]
+Order      = "An order left at a bakery"
+PickUpNote = "The note a customer brings back to collect an order"
+
+[pipe.write_every_note]
+type        = "PipeBatch"
+description = "Writes a pick-up note for each order"
+inputs      = { orders = "Order[]" }
+# Wrong on purpose: a batch gives one note per order, as a list, and the output promises a single note.
+output           = "PickUpNote"
+branch_pipe_code = "write_note"
+input_list_name  = "orders"
+input_item_name  = "order"
+
+[pipe.write_note]
+type        = "PipeLLM"
+description = "Writes the pick-up note of one order"
+inputs      = { order = "Order" }
+output      = "PickUpNote"
+prompt      = "Write the pick-up note for this order, in one line: $order"
