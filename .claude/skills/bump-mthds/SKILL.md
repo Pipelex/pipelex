@@ -244,10 +244,13 @@ all — and widening this pin is not the fix, moving the other requirement is.
 .venv/bin/python -c "from mthds.package.manifest.schema import MTHDS_STANDARD_VERSION as v; print(v)"
 ```
 
-Do this explicitly, because **nothing in this repo pins it and the suite cannot
-see it move.** Every test compares the crate stamp against the imported constant
-(`assert crate.mthds_version == MTHDS_STANDARD_VERSION`), and the one test that
-hardcodes `"1.0.0"` mocks it. So the constant can change under a green suite.
+**One test pins it**, `test_the_runtime_implements_mthds_…` in
+`tests/unit/pipelex/libraries/test_mthds_version_warning.py`, which asserts the
+literal version. When the constant moves, that test moves with the pin: update
+its literal, its name and its docstring in the same change. Print the constant
+here rather than wait for the red test, because nothing else in the suite sees it
+move: every other test compares the crate stamp against the imported constant
+(`assert crate.mthds_version == MTHDS_STANDARD_VERSION`) or mocks it.
 
 Two things follow it, and one thing deliberately does not:
 
@@ -415,8 +418,9 @@ and PRs target `dev`.
   unpublished version fails `uv lock`.
 - **`## [Unreleased]` upstream is not in the version you adopted.** Never quote
   it as part of the release. The helper script skips it for you.
-- **`MTHDS_STANDARD_VERSION` moves silently.** Nothing pins it; the suite
-  follows it. Print it (step 6).
+- **`MTHDS_STANDARD_VERSION` can move with the pin.** Print it (step 6), and update
+  the one test that asserts it,
+  `tests/unit/pipelex/libraries/test_mthds_version_warning.py`, in the same change.
 - **`model_copy(update=…)` does not validate.** It is how a model ends up
   holding a value its class forbids, green at runtime, wrong on the type.
 - **`make update` is not `make li`.** The former upgrades the whole tree.

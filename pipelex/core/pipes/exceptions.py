@@ -373,6 +373,7 @@ def pipe_validation_error_code(*, error_type: PipeValidationErrorType | None) ->
             | PipeValidationErrorType.OPTIONAL_OUTPUT_REQUIRED
             | PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
             | PipeValidationErrorType.OPTIONAL_BRANCH_REQUIRED_FIELD
+            | PipeValidationErrorType.OPTIONAL_INPUT_REQUIRED_FIELD
         ):
             return CoreCode.METHOD_OPTIONAL_UNHANDLED
         case PipeValidationErrorType.TEMPLATE_PRIVATE_NAME:

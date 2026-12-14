@@ -26,7 +26,9 @@ class PipeComposeFactoryError(PipeComposeError):
 
 
 class ConstructFieldBlueprintTypeError(PipeComposeError, TypeError):
-    """A ``construct`` field of the method has a shape the blueprint does not accept."""
+    """A ``construct`` field of the method has a shape the blueprint does not accept, or one the output field it fills cannot
+    take, such as a nested table under a field that is not a structure.
+    """
 
     error_code = CoreCode.METHOD_SCHEMA_VIOLATION
 

@@ -199,6 +199,10 @@ fails_at = "runtime"
 code = "optional_branch_required_field"
 fails_at = "runtime"
 
+[error.optional_input_required_field]
+code = "optional_input_required_field"
+fails_at = "runtime"
+
 [error.template_private_name]
 code = "template_private_name"
 fails_at = "runtime"

@@ -27,6 +27,35 @@ def unwrap_optional(annotation: Any) -> Any:
     return annotation
 
 
+def unwrap_optional_and_annotated(*, annotation: Any) -> Any:
+    """The type an annotation holds once its `Optional` shapes and `Annotated` metadata are taken off, at whatever depth they alternate.
+
+    `Annotated[Slip, ...] | None` and `Annotated[Slip | None, ...]` both hold `Slip`. A union of several types is returned
+    unchanged, as `unwrap_optional` returns it.
+    """
+    unwrapped = unwrap_optional(annotation)
+    while get_origin(unwrapped) is Annotated:
+        unwrapped = unwrap_optional(get_args(unwrapped)[0])
+    return unwrapped
+
+
+def display_annotation(*, annotation: Any) -> str:
+    """An annotation as a person writes it, `dict[str, Slip] | None`, its classes named without their module and its metadata left out."""
+    if annotation is None or annotation is type(None):
+        return "None"
+    origin = get_origin(annotation)
+    args = get_args(annotation)
+    if origin is None:
+        return annotation.__name__ if isinstance(annotation, type) else str(annotation).removeprefix("typing.")
+    if origin is Annotated:
+        return display_annotation(annotation=args[0])
+    if origin is Union or origin is types.UnionType:
+        return " | ".join(display_annotation(annotation=arm) for arm in args)
+    if origin is Literal:
+        return f"Literal[{', '.join(repr(choice) for choice in args)}]"
+    return f"{display_annotation(annotation=origin)}[{', '.join(display_annotation(annotation=arg) for arg in args)}]"
+
+
 def annotation_admits_none(*, annotation: Any) -> bool:
     """Whether an annotation admits `None`: `None` itself, `Any`, `object`, a `Literal` listing `None`, or a union or `Annotated` holding one."""
     if annotation is None or annotation is type(None) or annotation is Any or annotation is object:

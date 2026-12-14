@@ -1,0 +1,21 @@
+domain      = "boat_hire"
+description = "Writing the hire slip of a boat, where the customer may have named no skipper"
+main_pipe   = "write_hire_slip"
+
+[concept.HireSlip]
+description = "The slip handed over with the boat"
+
+[concept.HireSlip.structure]
+boat    = { type = "text", description = "The boat hired", required = true }
+skipper = { type = "text", description = "Who is taking the helm", required = true }
+
+# The customer may name no skipper, and the slip insists on one all the same.
+[pipe.write_hire_slip]
+type        = "PipeCompose"
+description = "Puts the hire slip together"
+inputs      = { boat = "Text", skipper = "Text?" }
+output      = "HireSlip"
+
+[pipe.write_hire_slip.construct]
+boat    = { from = "boat" }
+skipper = { from = "skipper" }
