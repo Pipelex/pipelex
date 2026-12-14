@@ -192,7 +192,7 @@ class OfflineRunExpectations:
         # Every input but the destination is left out: each field reading one holds nothing or takes its default.
         "feature_optionals_parcel_label": {
             MAIN_STUFF_NAME: Bound(
-                concept_ref="parcel_counter.ParcelLabel",
+                concept_ref="parcel_labelling.ParcelLabel",
                 content={
                     "destination": "Quimper",
                     "note": None,
