@@ -47,6 +47,11 @@ if TYPE_CHECKING:
 
 #: A stored method's catalog id on the hosted platform, as `pipelex-server` mints it.
 METHOD_ID_PATTERN = re.compile(r"^mt_[A-Za-z0-9_-]{1,64}$")
+#: The `--workspace` help, shared by the run commands of both CLIs.
+WORKSPACE_OPTION_HELP = (
+    "Id (ws_…) of the workspace a hosted run goes in and its local files are uploaded to. Without it, a stored method runs in its own "
+    "workspace, any other run goes in the Default one, and local files are uploaded to the Default one."
+)
 
 
 def looks_like_method_id(target: str) -> bool:

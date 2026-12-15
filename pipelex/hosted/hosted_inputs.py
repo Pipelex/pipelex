@@ -302,6 +302,7 @@ async def prepare_hosted_inputs(
     pipe_code: str | None,
     inputs: dict[str, Any] | None,
     inputs_base_dir: Path | None,
+    workspace_id: str | None,
 ) -> PreparedHostedInputs:
     """Upload the local files a hosted run's inputs name, and hand back the inputs to send.
 
@@ -309,7 +310,8 @@ async def prepare_hosted_inputs(
     reads the signature of the pipe that runs, `pipe_code` or the method's entry pipe, from the method's tree,
     `contents`, the tree the run sends, or from `method_ref` or `method_id`; each local file at a file position is
     uploaded once with `upload_file` and rewritten to its `pipelex-storage://` URI, and every other value is sent as
-    written. A method whose signature does not resolve is refused here, before any run starts, pipe-io's verdict
+    written. The files are uploaded to `workspace_id`, the workspace the run goes in, or to the organization's Default one
+    when it is `None`. A method whose signature does not resolve is refused here, before any run starts, pipe-io's verdict
     naming each faulty file by its tree path.
 
     Raises:
@@ -345,7 +347,7 @@ async def prepare_hosted_inputs(
     for local_source in anchored.local_sources:
         if local_source in uri_by_source:
             continue
-        record = await client.upload_file(local_source)
+        record = await client.upload_file(local_source, workspace_id=workspace_id)
         uploads.append(record)
         uri_by_source[local_source] = record.uri
     prepared_inputs = _with_storage_uris(anchored=anchored, descriptor=descriptor, uri_by_source=uri_by_source)

@@ -1,0 +1,12 @@
+name = "invalid_inadequate_output_multiplicity_condition"
+description = "A gardener's question routed to a list of planting tasks or to a single weeding task, by a condition that promises one task"
+
+validity = "invalid"
+tier = "static"
+granularity = "focused"
+
+covers = [
+  "error.inadequate_output_multiplicity",
+]
+
+expected_error = "inadequate_output_multiplicity"

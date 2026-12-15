@@ -2,6 +2,7 @@
 
 from collections import Counter
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -11,6 +12,7 @@ from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory import PRIVATE_BINDING_NAME_PREFIX
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.graph.graph_factory import generate_graph_outputs
 from pipelex.graph.graphspec import EdgeKind, GraphSpec, NodeSpec
 from pipelex.pipeline.runner import PipelexMTHDSProtocol
@@ -309,8 +311,8 @@ class TestPipeBatchGraph:
         """The article_briefing pipeline batches over `search_result.sources`, a list field of the search result, end to end.
 
         A dotted `batch_over` is a binding followed by a batch: the sequence binds the list at that path under the private
-        name `_bound_search_result_sources`, then batches the fetch over it, and the bound list stays in the run's working
-        memory beside the search result it was read from.
+        name `_bound_search_result_sources`, then batches over it `fetch_and_review`, a sequence doing the whole work for one
+        article. The bound list stays in the run's working memory beside the search result it was read from.
         """
         runner = PipelexMTHDSProtocol(
             library_dirs=["tests/e2e/pipelex/pipes/pipe_controller/pipe_batch"],
@@ -330,8 +332,18 @@ class TestPipeBatchGraph:
         final_memory = pipe_output.working_memory
         bound_sources = final_memory.get_optional_stuff(f"{PRIVATE_BINDING_NAME_PREFIX}search_result_sources")
         assert bound_sources is not None, "The bound list '_bound_search_result_sources' should be held in the run's working memory"
-        assert isinstance(bound_sources.content, ListContent), f"The bound sources should be a list, got {type(bound_sources.content).__name__}"
+        bound_content = bound_sources.content
+        assert isinstance(bound_content, ListContent), f"The bound sources should be a list, got {type(bound_content).__name__}"
         assert bound_sources.concept.concept_ref == NativeConceptCode.DOCUMENT.concept_ref
+        sources = cast("ListContent[DocumentContent]", bound_content).items
+        assert sources, "The search should find at least one source, or no article is fetched and reviewed"
+
+        # One review per article, each made from all of its pages: none is a list, and none stands for a single page
+        reviews = final_memory.get_stuff("reviews").content
+        assert isinstance(reviews, ListContent)
+        review_items = cast("ListContent[StructuredContent]", reviews).items
+        assert len(review_items) == len(sources)
+        assert all(isinstance(review, StructuredContent) for review in review_items)
 
         # The search result the sources were read from stays in working memory
         search_result = final_memory.get_optional_stuff("search_result")

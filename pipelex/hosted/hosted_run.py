@@ -66,6 +66,11 @@ class HostedRunRequest(BaseModel):
     path), `method_ref` (an address such as `github.com/Pipelex/methods/documents@v0.1.7`) or `method_id` (a catalog id
     such as `mt_abc123`). The tree path a bundle is keyed by is how the hosted API names it, in the validation errors of
     a method that does not load and in the run's own diagnostics.
+
+    `workspace_id` names the workspace the run goes in, and the files uploaded for it too, since a stored file given
+    as an input must be in the run's workspace. It is sent only when given: without it, a run of one of the organization's stored methods goes in
+    the method's workspace and any other run in the organization's Default one. Beside a stored method it is sent as
+    given, and the hosted API refuses another workspace than the method's.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -79,6 +84,8 @@ class HostedRunRequest(BaseModel):
     #: The directory a relative file path in the inputs resolves against: the inputs file's, `None` for inline inputs.
     inputs_base_dir: Path | None = None
     dynamic_output_concept_ref: str | None = None
+    #: The id of the workspace the run goes in (`ws_…`); `None` leaves the choice to the hosted API.
+    workspace_id: str | None = None
 
     @model_validator(mode="after")
     def _exactly_one_source(self) -> Self:
@@ -136,6 +143,7 @@ async def _execute_blocking(*, client: PipelexAPIClient, request: HostedRunReque
         dynamic_output_concept_ref=request.dynamic_output_concept_ref,
         method_ref=request.method_ref,
         method_id=request.method_id,
+        workspace_id=request.workspace_id,
     )
     return results_from_execute(result)
 
@@ -151,6 +159,7 @@ async def _start_or_execute_unmapped(*, client: PipelexAPIClient, request: Hoste
             dynamic_output_concept_ref=request.dynamic_output_concept_ref,
             method_ref=request.method_ref,
             method_id=request.method_id,
+            workspace_id=request.workspace_id,
         )
     except RunLifecycleUnavailableError:
         return await _execute_blocking(client=client, request=request, inputs=inputs)
@@ -263,6 +272,7 @@ async def run_hosted(*, client: PipelexAPIClient, request: HostedRunRequest, on_
         pipe_code=request.pipe_code,
         inputs=request.inputs,
         inputs_base_dir=request.inputs_base_dir,
+        workspace_id=request.workspace_id,
     )
     run_id_or_results = await _start_or_execute(client=client, request=request, inputs=prepared.inputs)
 

@@ -69,10 +69,12 @@ class PipeRouterProtocol(Protocol):
             # provider SDKs. Nothing is swallowed: every failure is re-raised, located.
             #
             # Direct (non-Temporal) execution is a single pipeline-level attempt — there is no
-            # retry here. This handler is error propagation, not retry, and it is the one place a
-            # pipe's failure gets its location: whatever the pipe's run raised leaves as a
+            # retry here. This handler is error propagation, not retry, and it is where a pipe's
+            # failure gets its location: whatever the pipe's run raised leaves as a
             # PipeRouterError naming this pipe and its stack, chained to the failure, whose report
-            # is the failure's root fault. Resilience is the Temporal track's job.
+            # is the failure's root fault. The one failure located elsewhere is a batch's refusal of
+            # a branch's result: the branch pipe's run has ended when the batch judges it, so
+            # `PipeBatch` locates it at the branch pipe itself. Resilience is the Temporal track's job.
             await self._after_failing_run(pipe_job, error=exc)
             if find_failure_location(error=exc) is not None:
                 # A router below already located it: the innermost location is the one reported.

@@ -1,0 +1,24 @@
+domain      = "parcel_rounds"
+description = "Planning the delivery rounds of a depot"
+main_pipe   = "plan_every_round"
+
+[concept]
+Parcel = "A parcel waiting to be delivered"
+Round  = "The order a driver delivers a load of parcels in"
+
+[pipe.plan_every_round]
+type        = "PipeSequence"
+description = "Plans a round for each parcel of the depot"
+inputs      = { parcels = "Parcel[]" }
+output      = "Round[]"
+# Wrong on purpose: a batch hands its pipe one parcel per run, and `plan_round` declares the parcel it reads as a list of them.
+steps = [
+  { pipe = "plan_round", batch_over = "parcels", batch_as = "load", result = "rounds" },
+]
+
+[pipe.plan_round]
+type        = "PipeLLM"
+description = "Plans the round delivering a load of parcels"
+inputs      = { load = "Parcel[]" }
+output      = "Round"
+prompt      = "Put the parcels of this load in the order to deliver them: $load"

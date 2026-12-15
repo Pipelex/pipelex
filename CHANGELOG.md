@@ -1,5 +1,23 @@
 # Changelog
 
+## [v0.138.0] - 2026-12-15
+
+### Added
+
+- **`--workspace` on a hosted run**: `pipelex run bundle`, `run pipe` and `run method` with `--hosted`, and the same `pipelex-agent run` commands, take `--workspace ws_…`, the workspace of your organization the run goes in and its local files are uploaded to. Without it, nothing changes: a stored method runs in its own workspace, any other run goes in the Default one. It is refused on a local run, and a refusal by the hosted API says in plain words which workspace or which input to change.
+
+### Changed
+
+- **A batch over a pipe that gives a list returns one flat list (Breaking)**: a `PipeBatch`, a sequence step's `batch_over` and a parallel branch's used to store a list of lists, typed as a flat list, when the batched pipe declares `X[]` or `X[N]`. They now join those lists into one `X[]`, in the order of the batched list. A method that relied on the groups, such as one batching an extraction and then a review of each document's pages, batches a `PipeSequence` that does the whole work for one item. A batched pipe that returns one value where it declares a list, or a list where it declares one value, such as a `PipeSearch` declared `SearchResult[]` or a `PipeFunc` returning something else than its annotation says, now fails the run, and the dry run that meets it, as `pipe.output_multiplicity`: declare what the pipe returns.
+- **A batch item is declared as one value (Breaking)**: in the same three forms, a batched pipe declaring the item it is handed as a list, such as `batch_as = "pages"` with `pages = "Page[]"`, used to load and then receive one value. It is now refused when the method loads, as `input_stuff_spec_mismatch`. Declare the item as one value, or batch a `PipeSequence` that does the whole work for one item.
+- **A `PipeBatch` must agree with its branch pipe (Breaking)**: a `PipeBatch` is now refused when the method loads if its list input is a single value or a list of another concept than the branch pipe's item, as `input_stuff_spec_mismatch`, if its `output` is a single value or a fixed count, as `inadequate_output_multiplicity`, or if its `output` is a list of another concept than the branch pipe gives, as `inadequate_output_concept`. Declare `X[]` for the list and for the output, with the concepts the branch pipe reads and gives.
+- **A `PipeCondition`'s output multiplicity must fit its outcomes (Breaking)**: a condition declaring `Text` whose outcome gives `Text[]`, or `Text[]` whose default outcome gives `Text`, used to load, and what read its result received another multiplicity than declared. It is now refused when the method loads, as `inadequate_output_multiplicity`. Declare what the outcomes give, or `Anything` when some give one value and others a list. A condition that can `continue` over outcomes giving lists, which no `?` can mark, routes that case to a pipe giving an empty list, or declares `Anything?`.
+- **`pipelex-sdk` version**: the pin moves to `pipelex-sdk==0.86.0`, whose `start`, `execute` and uploads take `workspace_id`, and whose branding reads take the workspace or the project whose kits are read. Its client no longer has `set_method_branding_kit`, which pipelex never called.
+
+### Fixed
+
+- **A step can batch a `PipeBatch`**: a step or a branch whose `batch_over` runs a pipe that is, or runs, a declared `PipeBatch` used to fail, in a run and in the dry run of `pipelex validate`, saying that the outer list is not among the inner batch's inputs, or, when both batch over the same name, that the inner item is missing. Each batch now reads its own list and item names.
+
 ## [v0.137.0] - 2026-12-14
 
 ### Added

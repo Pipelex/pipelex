@@ -5,7 +5,7 @@ from typing import Annotated
 
 import typer
 
-from pipelex.cli.commands.run._hosted_sources import resolve_hosted_method_target
+from pipelex.cli.commands.run._hosted_sources import WORKSPACE_OPTION_HELP, resolve_hosted_method_target
 from pipelex.cli.commands.run._inputs_file_loader import resolve_inputs_arg_against_dir
 from pipelex.cli.commands.run._run_core import COMMAND, execute_run, validate_run_flag_combination
 from pipelex.cli.commands.run._run_hosted import execute_hosted_run, refuse_local_only_flags, resolve_cli_run_execution
@@ -127,6 +127,10 @@ def run_method_cmd(
             help="Origin of the hosted API a hosted run calls, scheme://host[:port]. Overrides PIPELEX_BASE_URL; default https://api.pipelex.com.",
         ),
     ] = None,
+    workspace: Annotated[
+        str | None,
+        typer.Option("--workspace", help=WORKSPACE_OPTION_HELP),
+    ] = None,
 ) -> None:
     """Run a method by name, address, URL, or (hosted only) catalog id.
 
@@ -149,7 +153,7 @@ def run_method_cmd(
     """
     validate_run_flag_combination(dry_run=dry_run, mock_usage=mock_usage, mock_inputs=mock_inputs)
 
-    execution = resolve_cli_run_execution(hosted=hosted, base_url=base_url)
+    execution = resolve_cli_run_execution(hosted=hosted, base_url=base_url, workspace=workspace)
     if execution.is_hosted:
         refuse_local_only_flags(
             dry_run=dry_run,
@@ -175,6 +179,7 @@ def run_method_cmd(
             inputs=resolve_inputs_arg_against_dir(inputs, base_dir=target.inputs_anchor_dir),
             dynamic_output_concept_ref=dynamic_output_concept_ref,
             base_url=base_url,
+            workspace_id=workspace,
             output_label=target.label,
             output_dir=output_dir or str(target.output_base_dir / "results"),
             save_working_memory=save_working_memory,

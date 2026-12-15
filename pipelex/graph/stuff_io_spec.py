@@ -40,9 +40,9 @@ class GraphValuesMeter:
 
     The values the runtime itself writes out twice are not counted twice, since they repeat each value once at most
     rather than as often as a method copies it: a `PipeBatch` item, a copy of an item of the list the batch reads
-    (`admit_copy`), and a batch's list of its branches' results or a `PipeParallel`'s combination of its branches'
-    results (`admit_gathering`). The controller admits them before its node records them, so the record finds their
-    digest already admitted.
+    (`admit_copy`), and a batch's list, of its branches' results or of the items of the lists they gave, or a
+    `PipeParallel`'s combination of its branches' results (`admit_gathering`). The controller admits them before its node
+    records them, so the record finds their digest already admitted.
     """
 
     def __init__(self) -> None:
@@ -65,12 +65,14 @@ class GraphValuesMeter:
     def admit_gathering(self, *, stuff: "Stuff", gathered: "Sequence[StuffContent]") -> None:
         """Count a gathering of recorded values, such as a batch's list of its branches' results, holding each once.
 
-        Each gathered content already recorded counts as written once already (`RepeatsMeter.add_gathering`); the rest
-        of the gathering is counted as `admit` counts a value.
+        Each gathered content already recorded, as a value or as a part of one, counts as written once already
+        (`RepeatsMeter.add_gathering`); the rest of the gathering is counted as `admit` counts a value.
 
         Args:
             stuff: The gathering.
-            gathered: The contents it holds, one entry for each place it holds one.
+            gathered: The contents it holds itself, one entry for each place it holds one. A batch that joins its branches'
+                lists gathers their items, never the lists: the gathering does not hold the lists, so naming them would take
+                off the count sizes it never added.
 
         Raises:
             RepeatedValuesOverLimitError: Writing out the graph's values, this one included, would repeat more than the

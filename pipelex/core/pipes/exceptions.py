@@ -171,6 +171,7 @@ class PipeRunError(PipelexError):
             CoreCode.PIPE_CONDITION_UNMATCHED,
             CoreCode.PIPE_CONDITION_REFUSED,
             CoreCode.PIPE_INPUT_UNRESOLVED,
+            CoreCode.PIPE_OUTPUT_MULTIPLICITY,
             CoreCode.METHOD_FUNCTION_INVALID,
             CoreCode.METHOD_TEMPLATE_INVALID,
             CoreCode.METHOD_PIPE_UNRESOLVED,

@@ -92,6 +92,73 @@ class HostedRefusals:
             "next_step": {"kind": "wait", "detail": "Wait for the rate window to pass, then send the request again."},
         }
     )
+    # The hosted plane's refusals about workspaces, as it words them: a workspace the caller is not in, or that does not
+    # exist, a role that may not start the run there, another workspace than the stored method's, and an input naming a
+    # stored file outside the run's workspace.
+    WORKSPACE_NOT_FOUND: ClassVar[str] = json.dumps(
+        {
+            "type": "https://docs.pipelex.com/errors/pipelex.org.not_found",
+            "title": "The organization's resource does not exist",
+            "status": 404,
+            "detail": "The member the request names does not exist.",
+            "code": "pipelex.org.not_found",
+            "domain": "input",
+            "retry": "no",
+            "next_step": {"kind": "change_input", "detail": "Name a member that exists, then send the request again."},
+            "params": {"resource": "member"},
+            "request_id": "req_workspace_not_found",
+        }
+    )
+    WORKSPACE_ROLE: ClassVar[str] = json.dumps(
+        {
+            "type": "https://mthds.ai/errors/auth.forbidden",
+            "title": "The credential does not permit this",
+            "status": 403,
+            "detail": "The request's identity lacks 'member', which this operation needs.",
+            "code": "auth.forbidden",
+            "domain": "account",
+            "retry": "no",
+            "next_step": {"kind": "request_access", "detail": "Ask for 'member' on this account, then send the request again."},
+            "params": {"requirement": "member"},
+            "request_id": "req_workspace_role",
+        }
+    )
+    WORKSPACE_OF_ANOTHER_METHOD: ClassVar[str] = json.dumps(
+        {
+            "type": "https://mthds.ai/errors/request.invalid",
+            "title": "The request does not match the route's schema",
+            "status": 422,
+            "detail": "The request's field 'workspace_id' does not match the route's schema.",
+            "code": "request.invalid",
+            "domain": "input",
+            "retry": "no",
+            "next_step": {
+                "kind": "change_input",
+                "detail": "Correct the field 'workspace_id' as the route's schema requires, then send the request again.",
+            },
+            "params": {"field": "workspace_id"},
+            "location": {"field": "workspace_id"},
+            "request_id": "req_workspace_of_another_method",
+        }
+    )
+    INPUT_OF_ANOTHER_WORKSPACE: ClassVar[str] = json.dumps(
+        {
+            "type": "https://mthds.ai/errors/request.invalid",
+            "title": "The request does not match the route's schema",
+            "status": 422,
+            "detail": "The request's field 'inputs.letter' does not match the route's schema.",
+            "code": "request.invalid",
+            "domain": "input",
+            "retry": "no",
+            "next_step": {
+                "kind": "change_input",
+                "detail": "Correct the field 'inputs.letter' as the route's schema requires, then send the request again.",
+            },
+            "params": {"field": "inputs.letter"},
+            "location": {"field": "inputs.letter"},
+            "request_id": "req_input_of_another_workspace",
+        }
+    )
     # The hosted edge's bare refusals, which are no problem document: of a request its authorizer did not let through,
     # of a route no server behind it serves, and a gateway's error page.
     BARE_UNAUTHORIZED: ClassVar[str] = '{"message":"Unauthorized"}'

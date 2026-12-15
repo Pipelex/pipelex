@@ -7,6 +7,7 @@ does and refuses the run, or refuses every connection, so no test reaches the ne
 
 from __future__ import annotations
 
+import functools
 import io
 import json
 from typing import TYPE_CHECKING, Any
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
 HOSTED_URL = "https://hosted.test"
+WORKSPACE_ID = "ws_0a1b2c3d"
 RUN_PIPE_MODULE = "pipelex.cli.agent_cli.commands.run.pipe_cmd"
 START_ROUTE = ("POST", "/v1/start")
 #: The request id a hosted API names in its `X-Request-ID` header.
@@ -376,6 +378,47 @@ class TestRunHostedRefusal:
         )
 
     @pytest.mark.usefixtures("tty_stdin")
+    @pytest.mark.parametrize("workspace", [WORKSPACE_ID, None], ids=["named", "not_named"])
+    @pytest.mark.parametrize("command", ["bundle", "pipe", "method"])
+    def test_the_workspace_flag_reaches_the_start_and_its_refusal_names_it(
+        self,
+        mocker: MockerFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        bundle_file: Path,
+        command: str,
+        workspace: str | None,
+    ) -> None:
+        """`--workspace` is sent as the start's `workspace_id` by every run command, and nothing is sent without it."""
+        seen = _install_hosted_api(mocker, monkeypatch, status=404, body=HostedRefusals.WORKSPACE_NOT_FOUND)
+        mocker.patch(f"{RUN_PIPE_MODULE}.resolve_pipe_from_exports", return_value=[])
+
+        run_command: functools.partial[None]
+        match command:
+            case "bundle":
+                run_command = functools.partial(run_bundle_cmd, path=str(bundle_file), pipe="entry")
+            case "pipe":
+                run_command = functools.partial(run_pipe_cmd, pipe_code="entry", library_dir=[str(bundle_file.parent)])
+            case _:
+                run_command = functools.partial(run_method_cmd, name="mt_abc123")
+
+        with pytest.raises(typer.Exit) as exc_info:
+            run_command(output_format=CliOutputFormat.JSON, hosted=True, workspace=workspace)
+
+        assert exc_info.value.exit_code == 1
+        assert _routes(seen=seen) == [START_ROUTE]
+        start_body = json.loads(seen[-1].content)
+        problem = json.loads(capsys.readouterr().err)
+        assert problem["code"] == "pipelex.org.not_found"
+        if workspace is None:
+            assert "workspace_id" not in start_body
+            assert "message" not in problem
+        else:
+            assert start_body["workspace_id"] == workspace
+            assert problem["message"] == f"The workspace {workspace} does not exist, or you are not in it."
+            assert "--workspace" in problem["next_step"]["detail"]
+
+    @pytest.mark.usefixtures("tty_stdin")
     def test_base_url_flag_wins_over_the_environment(
         self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], bundle_file: Path
     ) -> None:
@@ -709,6 +752,8 @@ class TestRunHostedRefusal:
         [
             ({"runner": RunExecution.LOCAL, "hosted": True}, "--runner local contradicts --hosted"),
             ({"runner": RunExecution.LOCAL, "base_url": "https://api.pipelex.com"}, "--base-url"),
+            ({"runner": RunExecution.LOCAL, "workspace": WORKSPACE_ID}, "--workspace names the workspace a hosted run goes in"),
+            ({"hosted": True, "workspace": ""}, "--workspace is empty"),
             ({"hosted": True, "dry_run": True}, "--dry-run"),
             ({"runner": RunExecution.HOSTED, "dry_run": True, "mock_inputs": True}, "--dry-run and --mock-inputs"),
             ({"runner": RunExecution.HOSTED, "base_url": "https://api.pipelex.com/v1"}, "scheme://host[:port]"),

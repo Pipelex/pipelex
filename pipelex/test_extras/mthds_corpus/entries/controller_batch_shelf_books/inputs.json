@@ -1,0 +1,30 @@
+{
+  "shelves": {
+    "concept": "library_inventory.Shelf",
+    "content": [
+      {
+        "label": "Sea stories",
+        "books": [
+          {
+            "title": "Moby-Dick"
+          },
+          {
+            "title": "Treasure Island"
+          }
+        ]
+      },
+      {
+        "label": "New arrivals",
+        "books": []
+      },
+      {
+        "label": "Gardening",
+        "books": [
+          {
+            "title": "The Herb Garden"
+          }
+        ]
+      }
+    ]
+  }
+}

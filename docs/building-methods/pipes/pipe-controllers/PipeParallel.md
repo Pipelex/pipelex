@@ -75,6 +75,8 @@ A branch's `result` and `batch_as` are [stored names](PipeSequence.md#stored-nam
 
 A branch is always a pipe step. A [binding step](PipeSequence.md#binding-steps), `{ from = "invoice.total", result = "total_amount" }`, is refused in `branches` with `binding_step_invalid`: the branches run at once, and a binding orders a value before the steps that read it, so bind the value in the calling sequence, in a step before the `PipeParallel`, and have the branch read the bound name. A branch may carry `batch_over` and `batch_as`, but its `batch_over` is a plain name: a dotted one, such as `catalog.pages`, binds before it batches (see [Batching over a field](PipeSequence.md#batching-over-a-field)), so it is refused with `binding_step_invalid` too, and the calling sequence binds the list before the `PipeParallel`.
 
+A branch with `batch_over` is a batch, as a sequence step with one is: its pipe declares the item named by `batch_as` as one value, and one declared as a list, such as `pages = "Page[]"`, is refused with `input_stuff_spec_mismatch`. The branch's result is always one flat list, also when its pipe gives a list for each item (see [When the branch pipe gives a list](PipeBatch.md#when-the-branch-pipe-gives-a-list)).
+
 ### Example: Extracting different details from a text
 
 Imagine you have a product description and you want to extract the product features and the product sentiment at the same time.

@@ -28,7 +28,7 @@ from pipelex.cli.agent_cli.commands.run._run_hosted import (
     run_hosted_for_agent,
 )
 from pipelex.cli.agent_cli.commands.run.stdin_resolver import parse_cli_inputs
-from pipelex.cli.commands.run._hosted_sources import hosted_pipe_library_contents
+from pipelex.cli.commands.run._hosted_sources import WORKSPACE_OPTION_HELP, hosted_pipe_library_contents
 from pipelex.cli.exceptions import ExportedPipeAmbiguousError
 from pipelex.cli.method_resolver import resolve_pipe_from_exports
 from pipelex.hosted.exceptions import HostedRunSourceError
@@ -93,6 +93,10 @@ def run_pipe_cmd(
         str | None,
         typer.Option("--base-url", help=BASE_URL_OPTION_HELP),
     ] = None,
+    workspace: Annotated[
+        str | None,
+        typer.Option("--workspace", help=WORKSPACE_OPTION_HELP),
+    ] = None,
 ) -> None:
     """Execute a pipeline by pipe code and output the results.
 
@@ -142,7 +146,7 @@ def run_pipe_cmd(
     parsed_inputs = parse_cli_inputs(inputs_arg=inputs, stdin_fallback=True)
     pipeline_inputs: dict[str, Any] | None = parsed_inputs.pipeline_inputs
 
-    execution = resolve_agent_run_execution(runner=runner, hosted=hosted, base_url=base_url)
+    execution = resolve_agent_run_execution(runner=runner, hosted=hosted, base_url=base_url, workspace=workspace)
     if execution.is_hosted:
         refuse_local_only_flags(dry_run=dry_run, mock_inputs=mock_inputs)
         # The hosted API holds no library of yours: the one a local run would load is sent along.
@@ -155,6 +159,7 @@ def run_pipe_cmd(
             pipe_code=pipe_code,
             inputs=pipeline_inputs,
             inputs_base_dir=parsed_inputs.inputs_base_dir,
+            workspace_id=workspace,
         )
         run_hosted_for_agent(request=request, base_url=base_url, with_memory=with_memory, output_format=output_format)
         return

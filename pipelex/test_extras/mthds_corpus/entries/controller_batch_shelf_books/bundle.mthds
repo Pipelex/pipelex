@@ -1,0 +1,52 @@
+domain      = "library_inventory"
+description = "Writing the inventory of a library from its shelves"
+main_pipe   = "write_inventory"
+
+[concept.Book]
+description = "A book standing on a shelf"
+
+[concept.Book.structure]
+title = { type = "text", description = "The title of the book", required = true }
+
+[concept.Shelf]
+description = "A shelf of a library and the books standing on it"
+
+[concept.Shelf.structure]
+label = { type = "text", description = "The label stuck on the shelf", required = true }
+books = { type = "list", item_type = "concept", item_concept_ref = "Book", description = "The books standing on the shelf", required = true }
+
+[pipe.write_inventory]
+type = "PipeSequence"
+description = "Lists the books of every shelf, then writes one inventory line per book"
+inputs = { shelves = "Shelf[]" }
+output = "Text[]"
+steps = [
+  { pipe = "list_every_book", result = "books" },
+  { pipe = "write_inventory_line", batch_over = "books", batch_as = "book", result = "inventory_lines" },
+]
+
+# The branch pipe gives a list of books for each shelf, and the batch joins those lists into one, in the order of the shelves.
+[pipe.list_every_book]
+type             = "PipeBatch"
+description      = "Lists the books of each shelf, as one list of books"
+inputs           = { shelves = "Shelf[]" }
+output           = "Book[]"
+branch_pipe_code = "list_books_of_shelf"
+input_list_name  = "shelves"
+input_item_name  = "shelf"
+
+[pipe.list_books_of_shelf]
+type = "PipeSequence"
+description = "Lists the books standing on one shelf"
+inputs = { shelf = "Shelf" }
+output = "Book[]"
+steps = [
+  { from = "shelf.books", result = "shelf_books" },
+]
+
+[pipe.write_inventory_line]
+type        = "PipeCompose"
+description = "Writes the inventory line of one book"
+inputs      = { book = "Book" }
+output      = "Text"
+template    = "Book: {{ book.title }}"
