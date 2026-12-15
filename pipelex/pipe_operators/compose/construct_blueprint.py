@@ -170,6 +170,12 @@ class ConstructFieldBlueprint(BaseModel):
                 if list_to_dict_keyed_by is not None and not isinstance(list_to_dict_keyed_by, str):
                     msg = "'list_to_dict_keyed_by' value must be a string attribute name"
                     raise ConstructFieldBlueprintTypeError(msg)
+                if list_to_dict_keyed_by is not None and not list_to_dict_keyed_by.strip():
+                    msg = (
+                        "'list_to_dict_keyed_by' is blank: it needs the name of the field, on each item of the list, "
+                        "whose value becomes the item's key in the dict."
+                    )
+                    raise ConstructFieldBlueprintValueError(msg)
                 if list_to_dict_keyed_by is not None and find_private_path_segment(path=list_to_dict_keyed_by):
                     msg = (
                         f"'list_to_dict_keyed_by' names '{list_to_dict_keyed_by}', a name starting with an underscore: it names a public field only."

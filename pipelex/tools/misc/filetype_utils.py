@@ -71,6 +71,41 @@ for later_python_extension, later_python_mime_type in _MIME_TYPES_LATER_PYTHONS_
 for audio_extension, audio_mime_type in AUDIO_MIME_TYPE_BY_EXTENSION.items():
     _MIME_DB.add_type(audio_mime_type, audio_extension, strict=True)
 
+# The extensions that name a format, beside the ones the sniffer (`filetype`) knows. They are listed here and never read
+# from Python's type table, which a new Python may add to: Python 3.14 added `.php`, which names the script a server runs
+# and says nothing of the file that script serves.
+_KNOWN_EXTENSIONS: Final[frozenset[str]] = frozenset(
+    {
+        *OFFICE_MIME_TYPES_BY_EXTENSION,
+        *_MIME_TYPES_LATER_PYTHONS_KNOW,
+        *AUDIO_MIME_TYPE_BY_EXTENSION,
+        # Office and OpenDocument variants, and other documents
+        *(".xlsm", ".xlsb", ".xltx", ".xltm", ".xlam", ".xla", ".xlb", ".xlt", ".xlm", ".xlw"),
+        *(".docm", ".dot", ".dotx", ".dotm", ".wiz", ".pptm", ".pot", ".potx", ".potm", ".ppa", ".pps", ".ppsx", ".ppsm", ".ppam", ".pwz"),
+        *(".sldx", ".sldm", ".thmx", ".ott", ".ots", ".otp", ".odg", ".otg", ".odf", ".odb", ".odm", ".oda"),
+        *(".vsd", ".vsdx", ".vsdm", ".msg", ".pub", ".mpp", ".mif", ".numbers", ".pages", ".key", ".fdf", ".xfdf", ".ai", ".eps", ".dvi"),
+        # Text, markup and mail
+        *(".txt", ".csv", ".tsv", ".rst", ".rtx", ".etx", ".srt", ".vtt", ".htm", ".html", ".css", ".sgm", ".sgml", ".eml", ".mht", ".mhtml", ".nws"),
+        *(".latex", ".tex", ".texi", ".texinfo", ".man", ".me", ".ms", ".roff", ".t", ".tr", ".vcf"),
+        # Data
+        *(".json", ".xml", ".xsl", ".xul", ".wsdl", ".xpdl", ".rdf", ".n3", ".nq", ".nt", ".trig", ".webmanifest"),
+        *(".parquet", ".feather", ".arrow", ".avro", ".orc", ".cdf", ".nc", ".h5", ".hdf", ".p12", ".p7c", ".pfx"),
+        # Code and binaries
+        *(".c", ".h", ".js", ".mjs", ".py", ".pyc", ".pyo", ".pl", ".tcl", ".sh", ".csh", ".ksh", ".bat", ".src"),
+        *(".a", ".bin", ".dll", ".o", ".obj", ".so", ".apk"),
+        # Archives
+        *(".bcpio", ".cpio", ".sv4cpio", ".sv4crc", ".gtar", ".shar", ".ustar", ".taz", ".tbz2", ".tgz", ".txz", ".tz"),
+        # Images and 3D models
+        *(".jpe", ".jpeg", ".jfif", ".jif", ".mpo", ".tiff", ".tfx", ".heif", ".heics", ".hif", ".jp2", ".jpm", ".svg", ".svgz", ".emf", ".wmf"),
+        *(".dng", ".nef", ".nrw", ".arw", ".sr2", ".srw", ".cr3", ".pef", ".orf", ".rw2", ".fits", ".g3", ".t38", ".glb", ".gltf", ".stl"),
+        *(".ief", ".pbm", ".pct", ".pgm", ".pic", ".pict", ".pnm", ".ppm", ".ras", ".rgb", ".xbm", ".xpm", ".xwd"),
+        # Audio and video
+        *(".3g2", ".3gpp", ".3gpp2", ".adts", ".aifc", ".ass", ".au", ".loas", ".m3u", ".m3u8", ".m4b", ".m4r", ".mid", ".mka", ".mp2", ".oga"),
+        *(".ogx", ".ra", ".ram", ".snd", ".spx"),
+        *(".f4v", ".m1v", ".m2ts", ".mk3d", ".movie", ".mpa", ".mpe", ".mpeg", ".mts", ".ogv", ".qt", ".vob"),
+    }
+)
+
 
 class FileType(BaseModel):
     extension: str
@@ -175,6 +210,19 @@ def mime_type_of_file_name(*, file_name: str) -> str | None:
         file, or None when the extension is absent or unknown.
     """
     return _MIME_DB.guess_type(file_name, strict=False)[0]
+
+
+def is_known_file_extension(*, extension: str) -> bool:
+    """Whether a name's suffix is the extension of a format, rather than a part of the name such as the `.v2` of `budget.v2`.
+
+    The answer is the same on every Python, and it is not `mime_type_of_file_name`'s: an `.xlsm` or a `.parquet` is an
+    extension although it has no type here, and the `.php` of an address is none although a later Python types it.
+
+    Args:
+        extension: The suffix with its dot, in any letter case.
+    """
+    lowercased = extension.lower()
+    return lowercased in _KNOWN_EXTENSIONS or filetype.get_type(ext=lowercased.removeprefix(".")) is not None  # pyright: ignore[reportUnknownMemberType]
 
 
 def mime_type_to_extension(mime_type: str) -> str:

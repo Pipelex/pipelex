@@ -36,13 +36,14 @@ from pipelex.language.contract_facts import PATTERN_INPUT_SEARCH_BUDGET_SECONDS,
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.pipe_machinery.memory_writes import MemoryWrite
 from pipelex.pipe_machinery.pipe_blueprint import PipeCategory, PipeType, valid_pipe_type_tags
-from pipelex.pipe_machinery.received_file_formats import make_fetched_input_check
+from pipelex.pipe_machinery.received_file_formats import checking_fetched_files, make_fetched_input_constraints
 from pipelex.pipe_run.pipe_run_budget import scoped_pipe_run_budget, spend_pipe_run
 from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_to_apply
 from pipelex.pipe_signature.exceptions import PipeSignatureNotExecutableError
 from pipelex.pipeline.pipeline_factory import PipelineFactory
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
 from pipelex.system.entry_file_reads import EntryFileReads
+from pipelex.system.fetched_file_constraints import joined_constraints
 from pipelex.system.job_metadata import JobMetadata, OtelContext, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.registries.class_registry_access import get_class_registry
@@ -62,7 +63,6 @@ from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManager
 from pipelex.tools.log.console_layouts import LogLayout
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
 from pipelex.tools.log.summary_event import SummaryEvent
-from pipelex.tools.misc.fetched_file_checks import checking_fetched_files
 from pipelex.tools.misc.package_utils import get_package_version
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path, is_snake_case
 from pipelex.validation_error_types import PipeValidationErrorType
@@ -581,7 +581,8 @@ class PipeAbstract(ABC, BaseModel):
         """Refuse what makes this pipe unusable that it can tell as soon as it is built, before the library around it is complete.
 
         A dependency package's pipe refused here counts as one its package could not build, so it refuses only a
-        reference to it, as a pipe whose construction failed does. Nothing by default: a `PipeFunc` locates its function.
+        reference to it, as a pipe whose construction failed does. Nothing by default: a `PipeFunc` locates its function,
+        and a `PipeCompose` judges its output.
 
         Raises:
             PipeValidationError: The pipe is unusable.
@@ -1310,6 +1311,19 @@ class PipeAbstract(ABC, BaseModel):
                         trace_state=OtelFactory.make_trace_state_header(trace_state=span_context.trace_state),
                     )
 
+            # A file one of this pipe's slots receives by an http(s) address is judged against the slot's file formats when
+            # the runtime fetches it, here or in any pipe this one runs, in this process or in another, so what the slots
+            # hold it to goes down in the metadata, after what the enclosing pipes hold it to (`received_file_formats`).
+            fetched_file_constraints = joined_constraints(
+                enclosing=job_metadata.fetched_file_constraints,
+                added=make_fetched_input_constraints(
+                    pipe_code=self.code,
+                    input_specs=self.inputs,
+                    working_memory=working_memory,
+                    entry_file_reads=EntryFileReads(reads=job_metadata.run_metadata.entry_file_reads),
+                ),
+            )
+
             # Create child metadata with updated pipe_code and pipe_run_id
             # This passes down a modified copy rather than mutating the original
             # otel_context is passed separately because it must always be set explicitly
@@ -1319,6 +1333,7 @@ class PipeAbstract(ABC, BaseModel):
                 pipe_code=self.code,
                 pipe_id=this_pipe_id,
                 pipe_run_id=this_pipe_run_id,
+                fetched_file_constraints=fetched_file_constraints,
             )
 
             # Run pipe ------------------------------------------------------------
@@ -1335,16 +1350,8 @@ class PipeAbstract(ABC, BaseModel):
                 pipelex_span_active(span=span, make_current=TelemetryManagerAbstract.is_join_host_trace_enabled()),
                 run_end.ends_here(),
             ):
-                # A file one of this pipe's slots receives by an http(s) address is judged against the slot's file formats
-                # when the runtime fetches it below, here or in any pipe this one runs (`received_file_formats`).
-                fetched_input_check = make_fetched_input_check(
-                    pipe_code=self.code,
-                    input_specs=self.inputs,
-                    working_memory=working_memory,
-                    entry_file_reads=EntryFileReads(reads=job_metadata.run_metadata.entry_file_reads),
-                )
                 try:
-                    with checking_fetched_files(check=fetched_input_check):
+                    with checking_fetched_files(constraints=fetched_file_constraints):
                         pipe_output = await self._live_run_pipe(
                             job_metadata=child_metadata,
                             working_memory=working_memory,

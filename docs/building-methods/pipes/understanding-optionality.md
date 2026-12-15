@@ -32,7 +32,7 @@ Markers work the same way in the [expanded slot form](index.md#understanding-the
 At run time, a value slot resolves to a value **or a recorded absence** — never a silent hole. When a pipe is about to run and one of its inputs is absent, the marker decides what happens:
 
 1. **Plain input absent → the pipe is skipped (lifted).** The pipe never runs; a `skipped` absence is recorded for its output, chaining to the upstream absence that caused the skip. Downstream pipes then see that output as absent and the same rule applies — absence propagates until something handles it.
-2. **Optional (`?`) input absent → the pipe runs.** The pipe declared it can handle the absence — for template-rendering pipes that means guarding the reference (see [Guarding templates](#guarding-templates-over-optional-inputs)).
+2. **Optional (`?`) input absent → the pipe runs.** The pipe declared it can handle the absence — for template-rendering pipes that means guarding the reference (see [Guarding templates](#guarding-templates-over-optional-inputs)), and a construct's `from` field then holds nothing or takes its default (see [Reading an optional input in a construct](#reading-an-optional-input-in-a-construct)).
 3. **Force (`!`) input absent → the run fails loudly.** `OptionalValueAbsentError` names the variable, the pipe, and the provenance chain back to where absence entered the flow.
 
 A skipped pipe with a **plural** output resolves it as a real empty list (per the plural rule above), with a ledger note for observability — so downstream list consumers keep working.
@@ -78,7 +78,11 @@ Write a brief about this topic: $topic
 - **A presence block** — `{% if enriched %} ... {% endif %}` (any reference inside the block is guarded, including `$enriched` and attribute access).
 - **An inline presence conditional** — `{{ enriched.text if enriched else "no enrichment" }}`.
 
-The guard-lint covers every pipe that renders authored templates over its inputs: PipeLLM (prompt and system prompt), PipeCompose (template mode), PipeCondition (expression), PipeSearch, PipeJudge (prompt and question), and PipeImgGen. A PipeJudge's model sees an input only as its templates render it, so an optional piece of evidence is written `@?note` in its prompt, and renders nothing when it is absent. An optional image or document guarded this way in a PipeLLM, PipeImgGen or PipeJudge prompt is not handed to the model when it is absent, and the files that are present keep consecutive numbers.
+The guard-lint covers every pipe that renders authored templates over its inputs: PipeLLM (prompt and system prompt), PipeCompose (its template, or every template field of its construct, nested ones included), PipeCondition (expression), PipeSearch, PipeJudge (prompt and question), PipeImgGen, PipeSpeechGen (text), and PipeDocGen (HTML template and filename). A PipeJudge's model sees an input only as its templates render it, so an optional piece of evidence is written `@?note` in its prompt, and renders nothing when it is absent. An optional image or document guarded this way in a PipeLLM, PipeImgGen or PipeJudge prompt is not handed to the model when it is absent, and the files that are present keep consecutive numbers.
+
+## Reading an Optional Input in a Construct
+
+A PipeCompose in construct mode handles absence field by field. A field copying an optional input, `{ from = "note" }` or `{ from = "sender.name" }`, gets nothing when that input is absent: an optional field holds nothing, and a field with a `default_value` takes its default. This is how a method's last step assembles results some of which a PipeCondition may have left absent. A required field cannot do without its value, and `list_to_dict_keyed_by` needs a list to convert, so validation refuses either one fed from an optional input (`optional_input_required_field`). Make the field optional (`required = false`), with or without a `default_value`, write a text field with a guarded template, or feed it from a plain input, whose absence skips the pipe; under `list_to_dict_keyed_by`, only the plain input works. See [PipeCompose](pipe-operators/PipeCompose.md#construct-field-methods).
 
 ## Controllers Under Absence
 
@@ -110,6 +114,7 @@ You never discover an unhandled absence at run time. Validation walks every cont
 | `optional_output_required` | A `continue`-reachable PipeCondition without a `?` output. |
 | `optional_input_unguarded` | An unguarded template reference to a declared-optional input, an `output_filename` included, under the code `method.optional_unhandled`. |
 | `optional_branch_required_field` | A maybe-absent parallel branch feeding a required structure field. |
+| `optional_input_required_field` | A `from` path of a PipeCompose construct reading a declared-optional input into a required field, or under `list_to_dict_keyed_by`, under the code `method.optional_unhandled`. |
 
 Two more facts surface on the **valid** report (`pipelex validate`, the agent CLI, and the API) — the first about optionality, the second a mixed bag of advisories that the same report carries:
 

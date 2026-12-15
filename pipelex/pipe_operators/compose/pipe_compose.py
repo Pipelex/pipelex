@@ -22,8 +22,9 @@ from pipelex.kernel.compose_ops import run_compose_template
 from pipelex.kernel.stored_value_ops import load_stored_values_read_from_memory
 from pipelex.kernel.templating_style_ops import resolve_templating_style
 from pipelex.language.contract_facts import PatternSearchBudget, charging_pattern_searches_to
-from pipelex.pipe_machinery.template_guard_lint import lint_authored_template, lint_template_private_names
+from pipelex.pipe_machinery.template_guard_lint import lint_authored_template
 from pipelex.pipe_operators.compose.construct_blueprint import ConstructBlueprint
+from pipelex.pipe_operators.compose.construct_optional_lint import lint_construct_optional_inputs
 from pipelex.pipe_operators.compose.exceptions import PipeComposeError, PipeComposeTemplateError, StructuredContentComposerValueError
 from pipelex.pipe_operators.compose.structured_content_composer import StructuredContentComposer
 from pipelex.pipe_operators.pipe_operator import PipeOperator
@@ -171,13 +172,13 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
                 template_category=self.category,
                 template_label="template",
             )
-        # A construct's template fields render too, so the private-name lint covers them as well.
-        # The guard-lint does not run on construct templates.
+        # A construct's template fields render too, nested ones included, so the same lints cover them.
         if self.construct_blueprint is not None:
             for field_path, field_template in self.construct_blueprint.field_templates():
-                lint_template_private_names(
+                lint_authored_template(
                     pipe_code=self.code,
                     domain_code=self.domain_code,
+                    inputs=self.inputs,
                     template_source=field_template,
                     template_category=TemplateCategory.BASIC,
                     template_label=f"construct field '{field_path}'",
@@ -194,7 +195,19 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
     @override
     def validate_output_with_library(self):
         # In construct mode, output can be any StructuredContent (not just Text)
-        if self.is_construct_mode:
+        if self.construct_blueprint is not None:
+            # A bundle whose concept names an unregistered class is refused when the concept loads, before its pipes are
+            # validated, so an output with no structure class here comes from no bundle, and there is nothing to judge.
+            structure_class = get_class_registry().get_class(name=self.output.concept.structure_class_name)
+            if structure_class is not None:
+                lint_construct_optional_inputs(
+                    pipe_code=self.code,
+                    domain_code=self.domain_code,
+                    inputs=self.inputs,
+                    output_concept_ref=self.output.concept.concept_ref,
+                    construct_blueprint=self.construct_blueprint,
+                    structure_class=structure_class,
+                )
             return
 
         # In template mode, output must be Text-compatible or Html-compatible
@@ -227,6 +240,11 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
                 expected=[NativeConceptCode.TEXT.concept_ref, NativeConceptCode.HTML.concept_ref],
                 pipe_type=self.type,
             )
+
+    @override
+    def validate_once_built(self) -> None:
+        """Judge the output, whose concept is loaded by then: a step that cannot produce its output is one that cannot be built."""
+        self.validate_output_with_library()
 
     @override
     async def _live_run_operator_pipe(
@@ -331,6 +349,7 @@ class PipeCompose(PipeOperator[PipeComposeOutput]):
             templating_style=resolve_templating_style(authored=self.templating_style),
             runtime_params=pipe_run_params.params if pipe_run_params else None,
             extra_context=self.extra_context,
+            construct_path=f"pipe.{self.code}.construct",
         )
         try:
             # The template fields render and the `from` fields extract here: the stored values they read are loaded first,

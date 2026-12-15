@@ -19,6 +19,7 @@ from pipelex.core.stuffs.yes_no_content import YesNoContent
 from pipelex.kernel.compose_ops import build_compose_context
 from pipelex.pipe_operators.compose.construct_blueprint import ConstructBlueprint, ConstructFieldBlueprint, ConstructFieldMethod
 from pipelex.pipe_operators.compose.exceptions import (
+    ConstructFieldBlueprintTypeError,
     StructuredContentComposerTypeError,
     StructuredContentComposerValidationError,
     StructuredContentComposerValueError,
@@ -26,9 +27,9 @@ from pipelex.pipe_operators.compose.exceptions import (
 from pipelex.tools.jinja2.exceptions import Jinja2TemplateSecurityError
 from pipelex.tools.jinja2.jinja2_rendering import locating_template_refusal
 from pipelex.tools.jinja2.template_category import TemplateCategory
-from pipelex.tools.misc.string_utils import find_private_path_segment
+from pipelex.tools.misc.string_utils import find_private_path_segment, get_root_from_dotted_path
 from pipelex.tools.templating.templating_style import TemplatingStyle
-from pipelex.tools.typing.annotation_utils import unwrap_optional
+from pipelex.tools.typing.annotation_utils import display_annotation, unwrap_optional, unwrap_optional_and_annotated
 from pipelex.tools.typing.class_utils import are_classes_equivalent
 from pipelex.tools.typing.pydantic_utils import format_validation_error_without_input
 
@@ -40,12 +41,23 @@ NativeScalarValue: TypeAlias = str | float | int | bool | datetime.date | dateti
 NATIVE_SCALAR_TARGET_TYPES: tuple[type[Any], ...] = (str, float, int, bool, datetime.date, datetime.time)
 
 
-def _is_str_choice(*, expected_type: Any) -> bool:
+def is_str_choice(*, expected_type: Any) -> bool:
     """Whether a type annotation is a choice among strings, a `Literal` whose every value is a `str`: a `str` target."""
     if get_origin(expected_type) is not Literal:
         return False
     choices = get_args(expected_type)
     return bool(choices) and all(isinstance(choice, str) for choice in choices)
+
+
+def get_structure_class(*, annotation: Any) -> type[BaseModel] | None:
+    """The structure a field of this annotation holds, which a nested table of a construct builds.
+
+    Returns:
+        The class under the `Optional` shapes and `Annotated` metadata, or `None` when the field holds anything but one
+        structure: a text, a list, a dict, `Any`, or a union of several types.
+    """
+    held_type = unwrap_optional_and_annotated(annotation=annotation)
+    return held_type if inspect.isclass(held_type) and issubclass(held_type, BaseModel) else None
 
 
 class NativeScalarExtraction(NamedTuple):
@@ -74,6 +86,7 @@ class StructuredContentComposer:
         output_class: The StructuredContent subclass to instantiate
         runtime_params: Additional runtime parameters for template context (from PipeRunParams.params)
         extra_context: Extra context values for template rendering (from PipeCompose.extra_context)
+        construct_path: The key path of this construct in the method, by which a refusal locates a field of it
     """
 
     def __init__(
@@ -84,6 +97,7 @@ class StructuredContentComposer:
         templating_style: TemplatingStyle,
         runtime_params: dict[str, Any] | None = None,
         extra_context: dict[str, Any] | None = None,
+        construct_path: str = "construct",
     ):
         self.construct_blueprint = construct_blueprint
         self.working_memory = working_memory
@@ -91,6 +105,7 @@ class StructuredContentComposer:
         self.templating_style = templating_style
         self.runtime_params = runtime_params or {}
         self.extra_context = extra_context or {}
+        self.construct_path = construct_path
         # Per-field record of how each field was built. Populated as fields resolve.
         # Shape per entry: {"method": ConstructFieldMethod, "rendered": str (templates only)}.
         # Nested fields record only their method; their sub-fields are not surfaced.
@@ -106,6 +121,7 @@ class StructuredContentComposer:
 
         Raises:
             StructuredContentComposerTypeError: A nested field's class cannot be determined from the output class.
+            ConstructFieldBlueprintTypeError: A nested table feeds a field that is not a structure.
         """
         read_paths: set[str] = set()
         for field_name, field_blueprint in self.construct_blueprint.fields.items():
@@ -118,14 +134,7 @@ class StructuredContentComposer:
                         read_paths.add(from_path)
                 case ConstructFieldMethod.NESTED:
                     if field_blueprint.nested:
-                        nested_composer = StructuredContentComposer(
-                            construct_blueprint=field_blueprint.nested,
-                            working_memory=self.working_memory,
-                            output_class=self._get_nested_field_class(field_name=field_name),
-                            templating_style=self.templating_style,
-                            runtime_params=self.runtime_params,
-                            extra_context=self.extra_context,
-                        )
+                        nested_composer = self._make_nested_composer(nested_blueprint=field_blueprint.nested, field_name=field_name)
                         read_paths.update(nested_composer.from_paths_extracting_values())
                 case ConstructFieldMethod.TEMPLATE | ConstructFieldMethod.FIXED:
                     pass
@@ -217,9 +226,10 @@ class StructuredContentComposer:
     def _takes_its_default_over_nothing(self, *, field_name: str) -> bool:
         """Whether a target field fed a source holding nothing is left unset, to take its default.
 
-        Only a path reaching a field that holds nothing resolves to `None`. A target field that refuses `None` but has
-        a default, as a generated defaulted field does, takes that default. One that admits `None`, as a Python class
-        may declare `str | None` with or without a default, keeps it, and a required one refusing it is refused.
+        Two sources resolve to `None`: a path reaching or crossing a field that holds nothing, and a path whose root is
+        absent, as an optional input nobody gave is (`_is_root_absent`). A target field that refuses `None` but has a
+        default, as a generated defaulted field does, takes that default. One that admits `None`, as a Python class may declare
+        `str | None` with or without a default, keeps it, and a required one refusing it is refused.
         """
         target_field = self.output_class.model_fields.get(field_name)
         return target_field is not None and not target_field.is_required() and not field_admits_none(field_info=target_field)
@@ -273,15 +283,17 @@ class StructuredContentComposer:
         - ListContent -> list[X]: extract items as dicts
         - ListContent -> ListContent: keep object
 
+        A path whose root is absent resolves to `None`, as one reaching or crossing a field that holds nothing does.
+
         If list_to_dict_keyed_by is set, converts the list to a dict using the specified
-        attribute as the key.
+        attribute as the key, and refuses a path that resolves to `None`.
 
         Args:
             field_blueprint: The field blueprint with from_path
             field_name: The name of the target field (for type lookup)
 
         Returns:
-            The value from working memory, converted as appropriate for the target field
+            The value from working memory, converted as appropriate for the target field, or `None` when there is none
         """
         if not field_blueprint.from_path:
             msg = "from_path is required for FROM_VAR method"
@@ -290,7 +302,10 @@ class StructuredContentComposer:
         path = field_blueprint.from_path
         expected_type: type[Any] | None = self._get_field_expected_type(field_name=field_name)
 
-        if "." in path:
+        resolved_value: Any
+        if self._is_root_absent(path=path):
+            resolved_value = None
+        elif "." in path:
             resolved_value = self._resolve_dotted_path(path=path, expected_type=expected_type)
         else:
             resolved_value = self._resolve_from_stuff_name(name=path, expected_type=expected_type)
@@ -303,6 +318,15 @@ class StructuredContentComposer:
             )
 
         return resolved_value
+
+    def _is_root_absent(self, *, path: str) -> bool:
+        """Whether the name a path starts with holds no value and has a recorded absence.
+
+        A value wins over an absence noted under the same name, as in `WorkingMemory.resolve_stuff`. A name with neither
+        is not absent: nothing ever produced it, and reading it raises.
+        """
+        root_name = get_root_from_dotted_path(path)
+        return self.working_memory.get_optional_stuff(root_name) is None and self.working_memory.get_optional_absence(root_name) is not None
 
     def _convert_list_to_dict_keyed_by(self, value: Any, *, key_attr: str) -> dict[str, Any]:
         """Convert a ListContent or list to a dict keyed by a specified attribute.
@@ -367,13 +391,14 @@ class StructuredContentComposer:
         Handles paths like "deal.customer_name" by getting the base object
         from working memory and then navigating through its attributes.
         Applies type conversion based on expected_type (same as non-dotted paths).
+        A path reaching or crossing a field that holds nothing resolves to `None`.
 
         Args:
             path: The dotted path (e.g., "deal.customer_name")
             expected_type: The expected type annotation for the target field
 
         Returns:
-            The value at the end of the attribute path, converted as appropriate
+            The value at the end of the attribute path, converted as appropriate, or `None` when the path meets nothing
 
         Raises:
             StoredValueNotLoadedError: The path reads the value of a stored content that was never loaded.
@@ -393,6 +418,9 @@ class StructuredContentComposer:
         # `None`, its value living at its URL, so the value is read through the content, as the template sandbox does.
         current_value: Any = stuff_content
         for attr in attr_path.split("."):
+            if current_value is None:
+                # The path crosses a field that holds nothing, so it reaches nothing.
+                return None
             if isinstance(current_value, StoredValueContent) and current_value.is_value_field(field_name=attr):
                 current_value = current_value.require_value()
             elif hasattr(current_value, attr):  # pyright: ignore[reportUnknownArgumentType]
@@ -596,7 +624,7 @@ class StructuredContentComposer:
         """
         if expected_type is target_type:
             return True
-        if target_type is str and _is_str_choice(expected_type=expected_type):
+        if target_type is str and is_str_choice(expected_type=expected_type):
             # A `choices` field is generated as a `Literal` of its strings: a Text copied into it is its text, which
             # pydantic then checks against the choices. A `str`-based Enum is a `str` subclass, matched below.
             return True
@@ -894,34 +922,50 @@ class StructuredContentComposer:
             msg = "nested is required for NESTED method"
             raise StructuredContentComposerValueError(msg)
 
-        # Get the field type from the output class to determine nested class
-        nested_class: type[StuffContent] = self._get_nested_field_class(field_name=field_name)
+        nested_composer = self._make_nested_composer(nested_blueprint=field_blueprint.nested, field_name=field_name)
+        return await nested_composer.compose()
 
-        # Create a new composer for the nested structure, passing through all context
-        nested_composer = StructuredContentComposer(
-            construct_blueprint=field_blueprint.nested,
+    def _make_nested_composer(self, *, nested_blueprint: ConstructBlueprint, field_name: str) -> "StructuredContentComposer":
+        """The composer of a nested table, building the structure its field holds with all the context of this one.
+
+        Raises:
+            StructuredContentComposerTypeError: The output class has no such field.
+            ConstructFieldBlueprintTypeError: The field is not a structure, so no nested table can build it.
+        """
+        nested_type = self._get_nested_field_class(field_name)
+        nested_class = get_structure_class(annotation=nested_type)
+        if nested_class is None:
+            finding = (
+                "a table with neither a `from` nor a `template` key builds one structure, and "
+                f"the field is a `{display_annotation(annotation=nested_type)}`: give it its whole value with a single "
+                '`{ from = "..." }`, or make it a concept whose structure has the keys of the table'
+            )
+            msg = f"A nested table cannot build the field '{field_name}' of {self.output_class.__name__}: {finding}."
+            raise ConstructFieldBlueprintTypeError(msg).with_params(field_path=f"{self.construct_path}.{field_name}", finding=finding)
+        return StructuredContentComposer(
+            construct_blueprint=nested_blueprint,
             working_memory=self.working_memory,
-            output_class=nested_class,
+            # A Python class may nest a plain model, which is composed as a content is.
+            output_class=cast("type[StuffContent]", nested_class),
             templating_style=self.templating_style,
             runtime_params=self.runtime_params,
             extra_context=self.extra_context,
+            construct_path=f"{self.construct_path}.{field_name}",
         )
 
-        return await nested_composer.compose()
-
-    def _get_nested_field_class(self, field_name: str) -> type[StuffContent]:
-        """Get the class for a nested field from the output class's field annotations.
+    def _get_nested_field_class(self, field_name: str) -> type[Any]:
+        """Get the type a nested field is declared with in the output class, which may not be a structure.
 
         Args:
             field_name: The name of the nested field
 
         Returns:
-            The class expected for the nested field
+            The field's type, its `Optional` taken off: a class, or a generic such as `list[Address]`
         """
         # Get the field info from the Pydantic model
         field_info = self.output_class.model_fields.get(field_name)
         if field_info and field_info.annotation:
-            return cast("type[StuffContent]", unwrap_optional(field_info.annotation))
+            return cast("type[Any]", unwrap_optional(field_info.annotation))
         else:
             msg = f"Cannot determine class for nested field '{field_name}' in {self.output_class.__name__}"
             raise StructuredContentComposerTypeError(msg)

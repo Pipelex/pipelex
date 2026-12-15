@@ -155,6 +155,8 @@ A nested construct is written as a table whose keys are the sub-object's own fie
 customer = { name = { from = "order.customer_name" }, tier = "standard" }
 ```
 
+The field a nested table builds must hold one structure: a concept with a structure of its own, or, in a Python class, a model, optional or annotated ones included. Under any other field, such as a `dict`, a `list`, a `text` or a `native.Anything`, the table is refused as `method.schema_violation`, when the method is validated or when the pipe runs. Give such a field its whole value instead, with a single `{ from = "..." }` for instance, or make it a concept whose structure has the keys of the table.
+
 A `from` reference also accepts one modifier, `list_to_dict_keyed_by`: when the target field is a dict, it converts the referenced list into a dict keyed by the named attribute of each item:
 
 ```toml
@@ -162,11 +164,45 @@ A `from` reference also accepts one modifier, `list_to_dict_keyed_by`: when the 
 products_by_sku = { from = "products", list_to_dict_keyed_by = "sku" }
 ```
 
-The referenced value must be a list, and every item must carry the key attribute with a string value — otherwise the composer raises an error.
+The referenced value must be a list, and every item must carry the key attribute with a string value — otherwise the composer raises an error. The modifier needs that attribute's name, so validation refuses a blank one.
 
 A `from` path and a `list_to_dict_keyed_by` name read public fields only: validation refuses a segment starting with an underscore, such as `{ from = "order._stuff" }`, for the reason the [Template Sandbox](../../../under-the-hood/template-sandbox.md) gives.
 
-A `from` path reaching a field that holds nothing, such as an optional `order.note` left unset, gives the target field nothing. A target field with a `default_value` is left unset and takes its default, since it never holds nothing; an optional one holds nothing; and a required one is refused. A Python class field typed `X | None` holds nothing whether it is required or defaulted. With `list_to_dict_keyed_by`, a path holding nothing is refused, since the modifier needs a list.
+A `from` path reaching a field that holds nothing, such as an optional `order.note` left unset, gives the target field nothing, and so does one crossing such a field, as `order.address.town` does when `address` is unset. A target field with a `default_value` is left unset and takes its default, since it never holds nothing; an optional one holds nothing; and a required one is refused. A Python class field typed `X | None` holds nothing whether it is required or defaulted. With `list_to_dict_keyed_by`, a path holding nothing is refused, since the modifier needs a list.
+
+A `from` path starting from an [optional input](../understanding-optionality.md) that is absent follows the same rule, whether it names the input alone or a field of it. Here the caller may leave out `note` and `sender`:
+
+```toml
+[concept.ParcelLabel.structure]
+destination = { type = "text", description = "Where the parcel goes", required = true }
+note        = { type = "text", description = "The sender's note, when there is one" }
+from_name   = { type = "text", description = "The sender's name", default_value = "unknown" }
+
+[pipe.write_label]
+type        = "PipeCompose"
+description = "Put the label together from what the sender gave"
+inputs      = { destination = "Text", note = "Text?", sender = "Sender?" }
+output      = "ParcelLabel"
+
+[pipe.write_label.construct]
+destination = { from = "destination" }
+note        = { from = "note" }
+from_name   = { from = "sender.name" }
+```
+
+Run with only a `destination`, the label holds no `note`, and its `from_name` is `"unknown"`.
+
+A required field cannot do without its value, so validation refuses a `from` path that feeds one from an optional input, as `optional_input_required_field` under the code `method.optional_unhandled`, its `site` being `construct_field`. A nested construct is judged the same way, against the structure of the field it builds. Any one of these makes the construct valid:
+
+- make the field optional, by declaring it with `required = false`, with or without a `default_value`;
+- drop the `?` of the input, so that the pipe is skipped when the value is absent;
+- write a text field with a guarded template, such as `{ template = "{% if note %}$note{% else %}no note{% endif %}" }`.
+
+`list_to_dict_keyed_by` over an optional input is refused the same way whatever field it feeds, since the modifier needs a list to convert. Neither a default nor a template helps there: drop the `?` of the input.
+
+Validation reads the input's declaration, so an input marked `?` is refused in these places even when every run happens to supply it. A Python class field typed `X | None` holds nothing even when it is required, so it may be fed from an optional input.
+
+A template field reading an optional input must guard it, as `{ template = "To $destination{% if note %}, note: $note{% endif %}" }` does: validation refuses an unguarded reference as `optional_input_unguarded` (see [Guarding Templates Over Optional Inputs](../understanding-optionality.md#guarding-templates-over-optional-inputs)).
 
 A `Text`, `Markdown`, `Html` or `JSON` input whose value is held in storage, as a large text is, is read in full by a `from` field that takes its value: a whole `Text` copied into a `text` field, or a path ending on the value, such as `{ from = "report.text" }`. A `from` field copying the input into a field typed by its concept keeps it as it is, its value still in storage.
 

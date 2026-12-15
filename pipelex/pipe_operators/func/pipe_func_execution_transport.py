@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Any, cast
 
 from mthds.protocol.problem.registry import CoreCode
@@ -13,6 +14,7 @@ from pipelex.errors.code_location import reported_raise_site
 from pipelex.errors.problem import DiagnosticCause, PipelexProblem, ProblemDiagnostics, ProblemView, cap_problem_text, make_problem
 from pipelex.interpreter_hub import get_current_library, get_library_manager
 from pipelex.libraries.concepts_libraries import typed_by_crate_concepts
+from pipelex.pipe_machinery.received_file_formats import checking_fetched_files
 from pipelex.pipe_operators.func.exceptions import PipeFuncRaisedError, PipeFuncTransportError
 from pipelex.pipe_operators.func.pipe_func_execution_dtos import (
     DEFAULT_PIPE_FUNC_TIMEOUT_SECONDS,
@@ -21,6 +23,12 @@ from pipelex.pipe_operators.func.pipe_func_execution_dtos import (
     PipeFuncRaisedReport,
 )
 from pipelex.pipe_operators.func.pipe_func_executor_protocol import PipeFuncExecutionResult
+from pipelex.pipe_operators.func.pipe_func_input_files import (
+    PipeFuncInputFilesManifest,
+    find_input_files,
+    write_input_files,
+    write_input_files_manifest,
+)
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.runtime_bridge.primitives.hydration import hydrate_working_memory
 from pipelex.runtime_hub import get_storage_provider
@@ -64,6 +72,10 @@ def build_pipe_func_execution_request(
     and nothing else — and each out-of-process executor reads it from its own plugin configuration
     root (our Daytona plugin's ``pipe_func_timeout_seconds``, for one). Callers that have one pass it;
     it falls back to the module default otherwise.
+
+    The request's job metadata carries every constraint in force for the step, its own and its enclosing pipes', so
+    whatever fetches a file for the call holds it to the same file formats wherever it runs
+    (`pipelex.system.fetched_file_constraints`).
     """
     library_id = get_current_library()
     crate = get_library_manager().get_crate(library_id=library_id)
@@ -116,6 +128,10 @@ async def inline_stored_values_for_sandbox(*, request: PipeFuncExecutionRequest)
     The memory is typed by the run's own library when this process holds it, such as in a local run, and otherwise by
     a library loaded from the crate's concepts (`typed_by_crate_concepts`).
 
+    A value may be given by an http(s) address rather than a storage URL, and is then fetched here. When an input of the
+    step or of an enclosing pipe holds a file at that same address, the response is judged against that input's
+    `file_formats`, on the constraints the request carries, as `write_input_files_for_sandbox` judges a file.
+
     Args:
         request: The call's request, as `build_pipe_func_execution_request` built it.
 
@@ -127,20 +143,84 @@ async def inline_stored_values_for_sandbox(*, request: PipeFuncExecutionRequest)
         UriTextTooLargeError: A stored value is past `[runtime.network] max_fetch_bytes`.
         UriTextNotUtf8Error: The stored bytes of a value are not UTF-8.
         StoredValueUnreadableError: A stored text is not a value of its content's kind.
+        PipelineInputFileFormatError: A value's address serves a file the caller also gave, in none of the formats an input
+            holding that file takes.
+        PipeReceivedFileFormatError: It serves one an earlier step produced, in none of them.
     """
     with typed_by_crate_concepts(crate=request.crate):
         working_memory = hydrate_working_memory(request.working_memory_raw)
         stored_values = find_unloaded_stored_values(roots={stuff_name: stuff.content for stuff_name, stuff in working_memory.root.items()})
         if not stored_values:
             return request
-        await load_stored_values(
-            stored_values=stored_values,
-            read_scope=request.job_metadata.run_metadata.read_scope,
-            storage_provider=get_storage_provider(),
-        )
+        with checking_fetched_files(constraints=request.job_metadata.fetched_file_constraints):
+            await load_stored_values(
+                stored_values=stored_values,
+                read_scope=request.job_metadata.run_metadata.read_scope,
+                storage_provider=get_storage_provider(),
+            )
         for stored_value in stored_values:
             stored_value.content.hold_value_inline()
         return request.model_copy(update={"working_memory_raw": working_memory.dump_for_transport()})
+
+
+async def write_input_files_for_sandbox(
+    *, request: PipeFuncExecutionRequest, directory: Path, max_file_bytes: int, max_total_bytes: int
+) -> PipeFuncInputFilesManifest:
+    """Write the files of the step's declared inputs, and their manifest, into `directory` for a sandbox to receive.
+
+    A sandbox reaches no storage and holds no secret, so the host reads the files. A host dispatching a call to a sandbox
+    calls this where it reaches the run's storage, before a sandbox is provisioned, so a file that cannot be read or is
+    past a limit costs no sandbox. Its client then carries the whole directory over, each file at the path it has here,
+    and the process that runs the call there takes the directory's path (`run_pipe_func_transported_at`, or the last
+    argument of `pipe_func_transported_entrypoint`). The host deletes the directory once the files are sent.
+
+    The files are those of the inputs the step declares, at any depth of them, and no other file of the run: the memory
+    the request carries is the run's whole memory. Each is read under the run's read scope, one at a time through the
+    disk, and a URL several values name is written once. A file fetched from an http(s) URL is judged against the
+    `file_formats` of the step's input and of every enclosing pipe's input that holds it, on the constraints the request
+    carries in its job metadata, so the refusal is the same in the step's own process and in any other, such as a
+    worker's activity. A host has nothing to put in force first.
+
+    Args:
+        request: The call's request, as `build_pipe_func_execution_request` or `inline_stored_values_for_sandbox` gives it.
+        directory: An existing, empty directory of the host's, which the caller deletes on every path.
+        max_file_bytes: The most bytes one file may hold. A file at an http(s) URL is held to
+            `[runtime.network] max_fetch_bytes` as well.
+        max_total_bytes: The most bytes the files of the call may hold together.
+
+    Returns:
+        The manifest, as written to `manifest.json` in the directory. It is written for a call whose inputs hold no file
+        too, with an empty list, and its `files` then tells the host that there is nothing to send.
+
+    Raises:
+        PipeFuncTransportError: The request's crate holds no step of the code the request names.
+        UriReadRefusedError: A file's URL is a storage key outside the run's read scope, or a local path, on a scoped run.
+        SsrfBlockedError: An http(s) URL, or one of its redirects, leads to a private address.
+        PipeFuncInputFileError: A file does not exist, cannot be read, or passes a limit; it names the step's input.
+        PipelineInputFileFormatError: A fetched file the caller gave is in none of the formats an input holding it takes;
+            it names that input.
+        PipeReceivedFileFormatError: A fetched file an earlier step produced is in none of them.
+    """
+    pipe_blueprint = request.crate.pipes.get(request.pipe_code)
+    if pipe_blueprint is None:
+        msg = f"The crate of the PipeFunc call holds no pipe '{request.pipe_code}'"
+        raise PipeFuncTransportError(msg)
+    with typed_by_crate_concepts(crate=request.crate):
+        files_to_read = find_input_files(
+            working_memory=hydrate_working_memory(request.working_memory_raw),
+            input_names=list(pipe_blueprint.input_names),
+        )
+    with checking_fetched_files(constraints=request.job_metadata.fetched_file_constraints):
+        manifest = await write_input_files(
+            files_to_read=files_to_read,
+            directory=directory,
+            read_scope=request.job_metadata.run_metadata.read_scope,
+            storage_provider=get_storage_provider(),
+            max_file_bytes=max_file_bytes,
+            max_total_bytes=max_total_bytes,
+        )
+    await write_input_files_manifest(manifest=manifest, directory=directory)
+    return manifest
 
 
 async def store_large_values_of_sandbox_response(

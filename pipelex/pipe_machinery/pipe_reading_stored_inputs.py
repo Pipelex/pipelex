@@ -41,7 +41,7 @@ class PipeReadingStoredInputs(PipeAbstract):
     ) -> None:
         """Judge each file a slot of this pipe receives, at a site with formats, on its first bytes, before the pipe runs.
 
-        A file given by an http(s) address is left to the fetch that reads it (`make_fetched_input_check`).
+        A file given by an http(s) address is left to the fetch that reads it (`make_fetched_input_constraints`).
         """
         received = [
             received_file
@@ -66,4 +66,11 @@ class PipeReadingStoredInputs(PipeAbstract):
             return
         refused = verdicts[0]
         received_file = received[judged_files.index(refused.judged_file)]
-        raise refused_received_file(pipe_code=self.code, received_file=received_file, found=refused.found, is_callers=refused.is_callers)
+        raise refused_received_file(
+            pipe_code=self.code,
+            slot_name=received_file.slot_name,
+            mime_type_path=received_file.site.mime_type_path,
+            concept_ref=received_file.concept_ref,
+            found=refused.found,
+            is_callers=refused.is_callers,
+        )

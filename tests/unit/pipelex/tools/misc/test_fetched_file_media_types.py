@@ -4,8 +4,9 @@ import httpx
 import pytest
 
 from pipelex.core.concepts.file_format_sites import deciding_media_type
-from pipelex.core.stuffs.document_content import DocumentContent
-from pipelex.tools.misc.fetched_file_checks import checking_fetched_files
+from pipelex.system.entry_file_reads import entry_file_url_digest
+from pipelex.system.fetched_file_constraints import FetchedFileConstraint
+from pipelex.tools.misc.fetched_file_checks import judging_fetched_files
 from pipelex.tools.misc.file_fetch_utils import fetch_file_and_content_type_from_url_httpx
 from pipelex.tools.misc.filetype_utils import is_unknown_media_type
 from tests.unit.pipelex.tools.misc.served_response import served_response
@@ -33,7 +34,7 @@ class TestFetchedFileMediaTypes:
     async def test_a_pdf_served_as_s3s_no_type_is_judged_on_its_bytes(self) -> None:
         """A presigned address of an object stored with no type answers `binary/octet-stream`, which says nothing."""
         deciding = deciding_media_type(
-            content=DocumentContent(url=URL),
+            is_recording=False,
             head=PDF_BYTES[:8192],
             read_media_type="binary/octet-stream",
             declared_mime_type=None,
@@ -53,13 +54,23 @@ class TestFetchedFileMediaTypes:
         """A `Content-Type` that is not one media type reads as none, so the bytes decide rather than the header."""
         received: list[str | None] = []
 
-        def _check(url: str, head: bytes, media_type: str | None) -> None:  # kw-only: ignore (called positionally by the fetch)
-            assert url == URL
+        constraint = FetchedFileConstraint(
+            url_digest=entry_file_url_digest(url=URL),
+            pipe_code="read_report",
+            slot_name="report",
+            mime_type_path="mime_type",
+            formats=("pdf",),
+            concept_ref="native.Document",
+            is_callers=True,
+        )
+
+        def _judge(*, constraint: FetchedFileConstraint, head: bytes, media_type: str | None) -> None:
+            assert constraint.url_digest == entry_file_url_digest(url=URL)
             assert head == PDF_BYTES[: len(head)]
             received.append(media_type)
 
         transport = httpx.MockTransport(lambda _request: served_response(content=PDF_BYTES, headers={"Content-Type": content_type}))
-        with checking_fetched_files(check=_check):
+        with judging_fetched_files(constraints=(constraint,), judge=_judge):
             _, returned_media_type = await fetch_file_and_content_type_from_url_httpx(URL, transport=transport)
 
         assert received == [expected_media_type]

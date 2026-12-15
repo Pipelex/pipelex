@@ -89,11 +89,13 @@ class PipeValidationErrorType(StrEnum):
     # Static absence-taint violations (D6/D7/D11 of the optionals design): a maybe-absent slot
     # escaping through a non-optional controller boundary; a `continue`-reachable PipeCondition
     # without a `?` output; an unguarded template reference to a declared-optional input; a
-    # required structure field fed by a maybe-absent PipeParallel branch.
+    # required structure field fed by a maybe-absent PipeParallel branch; a PipeCompose construct whose
+    # `from` path reads a declared-optional input into a required field, or under `list_to_dict_keyed_by`.
     OPTIONAL_NOT_HANDLED = "optional_not_handled"
     OPTIONAL_OUTPUT_REQUIRED = "optional_output_required"
     OPTIONAL_INPUT_UNGUARDED = "optional_input_unguarded"
     OPTIONAL_BRANCH_REQUIRED_FIELD = "optional_branch_required_field"
+    OPTIONAL_INPUT_REQUIRED_FIELD = "optional_input_required_field"
 
     # A template reads a name starting with an underscore that is not one of an input's declared
     # metadata fields (`_stuff_name`, `_content_class`, `_concept_code`, `_stuff_code`). The template
@@ -186,6 +188,7 @@ class PipeValidationErrorType(StrEnum):
                 | PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
                 | PipeValidationErrorType.TEMPLATE_PRIVATE_NAME
                 | PipeValidationErrorType.OPTIONAL_BRANCH_REQUIRED_FIELD
+                | PipeValidationErrorType.OPTIONAL_INPUT_REQUIRED_FIELD
                 | PipeValidationErrorType.OPTIONAL_FORCE_REDUNDANT
                 | PipeValidationErrorType.INPUT_PRESENCE_VACUOUS
                 | PipeValidationErrorType.NATIVE_CONCEPT_REDECLARATION
@@ -226,6 +229,7 @@ class PipeValidationErrorType(StrEnum):
                 | PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
                 | PipeValidationErrorType.TEMPLATE_PRIVATE_NAME
                 | PipeValidationErrorType.OPTIONAL_BRANCH_REQUIRED_FIELD
+                | PipeValidationErrorType.OPTIONAL_INPUT_REQUIRED_FIELD
                 | PipeValidationErrorType.OPTIONAL_FORCE_REDUNDANT
                 | PipeValidationErrorType.INPUT_PRESENCE_VACUOUS
                 | PipeValidationErrorType.NATIVE_CONCEPT_REDECLARATION
@@ -273,6 +277,7 @@ class PipeValidationErrorType(StrEnum):
                 | PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
                 | PipeValidationErrorType.TEMPLATE_PRIVATE_NAME
                 | PipeValidationErrorType.OPTIONAL_BRANCH_REQUIRED_FIELD
+                | PipeValidationErrorType.OPTIONAL_INPUT_REQUIRED_FIELD
                 | PipeValidationErrorType.OPTIONAL_FORCE_REDUNDANT
                 | PipeValidationErrorType.INPUT_PRESENCE_VACUOUS
                 | PipeValidationErrorType.NATIVE_CONCEPT_REDECLARATION
@@ -315,6 +320,7 @@ class PipeValidationErrorType(StrEnum):
                 | PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
                 | PipeValidationErrorType.TEMPLATE_PRIVATE_NAME
                 | PipeValidationErrorType.OPTIONAL_BRANCH_REQUIRED_FIELD
+                | PipeValidationErrorType.OPTIONAL_INPUT_REQUIRED_FIELD
                 | PipeValidationErrorType.OPTIONAL_FORCE_REDUNDANT
                 | PipeValidationErrorType.INPUT_PRESENCE_VACUOUS
                 | PipeValidationErrorType.UNRESOLVED_CONCEPT
@@ -360,6 +366,7 @@ class PipeValidationErrorType(StrEnum):
                 | PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
                 | PipeValidationErrorType.TEMPLATE_PRIVATE_NAME
                 | PipeValidationErrorType.OPTIONAL_BRANCH_REQUIRED_FIELD
+                | PipeValidationErrorType.OPTIONAL_INPUT_REQUIRED_FIELD
                 | PipeValidationErrorType.OPTIONAL_FORCE_REDUNDANT
                 | PipeValidationErrorType.INPUT_PRESENCE_VACUOUS
                 | PipeValidationErrorType.NATIVE_CONCEPT_REDECLARATION
@@ -406,6 +413,7 @@ class PipeValidationErrorType(StrEnum):
                 | PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
                 | PipeValidationErrorType.TEMPLATE_PRIVATE_NAME
                 | PipeValidationErrorType.OPTIONAL_BRANCH_REQUIRED_FIELD
+                | PipeValidationErrorType.OPTIONAL_INPUT_REQUIRED_FIELD
                 | PipeValidationErrorType.OPTIONAL_FORCE_REDUNDANT
                 | PipeValidationErrorType.INPUT_PRESENCE_VACUOUS
                 | PipeValidationErrorType.NATIVE_CONCEPT_REDECLARATION
@@ -448,6 +456,7 @@ class PipeValidationErrorType(StrEnum):
                 | PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
                 | PipeValidationErrorType.TEMPLATE_PRIVATE_NAME
                 | PipeValidationErrorType.OPTIONAL_BRANCH_REQUIRED_FIELD
+                | PipeValidationErrorType.OPTIONAL_INPUT_REQUIRED_FIELD
                 | PipeValidationErrorType.OPTIONAL_FORCE_REDUNDANT
                 | PipeValidationErrorType.INPUT_PRESENCE_VACUOUS
                 | PipeValidationErrorType.NATIVE_CONCEPT_REDECLARATION

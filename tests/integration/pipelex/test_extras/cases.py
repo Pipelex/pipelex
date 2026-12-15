@@ -189,6 +189,27 @@ class OfflineRunExpectations:
             ),
             "loading_list": Bound(concept_ref="native.Text", content={"text": "- QP-1001\n- QP-1002\n- BR-2001\n"}),
         },
+        # Every input but the destination is left out: each field reading one holds nothing or takes its default.
+        "feature_optionals_parcel_label": {
+            MAIN_STUFF_NAME: Bound(
+                concept_ref="parcel_labelling.ParcelLabel",
+                content={
+                    "destination": "Quimper",
+                    "note": None,
+                    "handling": "standard",
+                    "from_name": None,
+                    "remark": "To Quimper",
+                    "return_slip": {"reason": "Not collected", "town": None},
+                },
+            ),
+            "note": Absent(kind=AbsenceKind.NOT_PROVIDED),
+            "handling": Absent(kind=AbsenceKind.NOT_PROVIDED),
+            "sender": Absent(kind=AbsenceKind.NOT_PROVIDED),
+        },
+        "feature_optionals_allergy_notice": {
+            MAIN_STUFF_NAME: Bound(concept_ref="bakery_orders.OrderSheet", content={"cake": "Lemon tart", "allergy_notice": None}),
+            "allergy_notice": Absent(kind=AbsenceKind.DECLARED_ABSENT),
+        },
         "controller_sequence_house_rules": {
             "house_rules": Bound(
                 concept_ref="native.Markdown",

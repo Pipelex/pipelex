@@ -1,0 +1,10 @@
+name = "feature_optionals_parcel_label"
+description = "A parcel label written for a sender who left no note, no handling instruction and no name"
+
+validity = "valid"
+tier = "offline"
+granularity = "focused"
+
+covers = [
+  "feature.optionals",
+]
