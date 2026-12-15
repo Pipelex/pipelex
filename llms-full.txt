@@ -1600,7 +1600,7 @@ See [PipeCompose reference](../building-methods/pipes/pipe-operators/PipeCompose
 
 ## PipeFunc
 
-Execute custom Python functions within pipelines. A step names its function by its import path in the method's folder, the function carries the `@pipe_func()` marker, and it receives the current working memory as its input. Use PipeFunc when you need logic that goes beyond what declarative operators provide.
+Execute custom Python functions within pipelines. A step names its function by its import path in the method's folder, the function carries the `@pipe_func()` marker, and it receives the current working memory as its input. Locally, and on a deployment whose sandbox hands files over, it can also open the files of the step's inputs, such as an Excel workbook. Use PipeFunc when you need logic that goes beyond what declarative operators provide.
 
 See [PipeFunc reference](../building-methods/pipes/pipe-operators/PipeFunc.md).
 
@@ -5173,7 +5173,7 @@ The standard's precedence names the read, the bytes and the declaration, and say
 - An input the run's setup reads (a data URL, a local path, a file in storage) is refused before the run as `input.invalid`, with `field` the dotted path to the file's `mime_type`: `mime_type` for the input itself and each file of a plural input, `contract.mime_type` for a file in a field named `contract`. It is judged against its entry slot and against the slot of every step certain to run that receives it, a step of a sequence or a batch's item included, so a step taking fewer formats than the entry refuses the file before the run, the message naming the step. A step in a batch is judged at setup only when every list it iterates over holds an item along the file's own path: over an empty list no branch runs, and a file every branch would share reaches none of them. In a nested batch this is judged per file, so in a batch over `cases` running an inner batch over each case's `notes`, a case whose own `notes` is empty is not judged against the inner step, whatever the other cases hold; where two batches iterate over the same list, the step judges its slot when it runs instead. A step reached both inside a batch and outside one is judged as the one outside, which runs whatever the lists hold. A local file the setup cannot read is refused there by a site with formats, as the step would refuse it.
 - The type the setup's read decided is the one the file is judged on for the rest of the run: it is recorded in the run's metadata, by the file's URL as the run carries it, and a step receiving the file reuses it rather than read it again. So relocating a data URL to storage, which keeps only its bytes, never reverses the setup's verdict, and a host runtime running the step in another process judges it the same way.
 - A step the setup does not judge, one reached through a condition, one that may be skipped, or one receiving a file another step produced, judges the files its slots receive when it runs, on the setup's recorded type for a file the caller gave and on its first bytes otherwise. A file the caller gave in none of the formats fails it as `input.invalid`, with the same `field`; a file an earlier step produced fails it as `pipe.output_invalid`, naming the receiving step as `pipe`, the concept the file was produced as as `output_concept` and the path to its `mime_type` in `fields`, since only the method can fix it. A run with no setup, such as a pipe run directly, takes every file for the caller's.
-- An HTTP(S) input is not fetched at setup. It is judged when the runtime fetches it, for the table reader, an extractor, a document converter or a prompt that inlines the file, on the response's `Content-Type`, else its first bytes, before anything parses it, against the slots of the fetching step and of every pipe enclosing it; a file in none of their formats fails the step as `input.invalid`, or as `pipe.output_invalid` when an earlier step produced the address. An address handed to a model provider unread is never fetched by the runtime, so it is never judged. The check rides the pipe's context in the process that fetches: a host runtime whose leaves fetch in another process carries it there.
+- An HTTP(S) input is not fetched at setup. It is judged when the runtime fetches it, for the table reader, an extractor, a document converter, a prompt that inlines the file or the [local copies of a `PipeFunc`'s input files](../pipes/pipe-operators/PipeFunc.md#opening-the-file-of-an-input), on the response's `Content-Type`, else its first bytes, before anything parses it, against the slots of the fetching step and of every pipe enclosing it; a file in none of their formats fails the step as `input.invalid`, or as `pipe.output_invalid` when an earlier step produced the address. An address handed to a model provider unread is never fetched by the runtime, so it is never judged. What a file is held to is data that each pipe adds to the metadata of its job, so it goes wherever the job does: a local run judges every file it fetches, and so does a process reading the input files of a `PipeFunc` call on a sandbox's behalf. A host runtime whose other leaves fetch in a process of their own receives the same data with each of them and judges the file there once it applies it, as [the constraints a call carries](../../under-the-hood/distributed-content-generation.md#a-fetched-file-is-held-to-the-slots-that-receive-it) describes; on one that does not apply it, a file fetched that way is not judged against `file_formats`.
 - A file an operator produces is checked once the step has named it against its output's effective list, a `Dynamic` output's being those of the concept the step resolved, and a file in none of the formats, of a type still unknown, or whose read failed (a stored object that is not there, a local file that cannot be opened, a data URL whose payload does not decode), fails the step as `pipe.output_invalid`, with `fields` holding the same path. A file a produced value names by an http(s) address is judged too, since nothing else reads it before it leaves the step: its head alone is fetched, through the same guard against private and internal destinations as every fetch, and judged on the `Content-Type` it answers with, else its bytes; an address that cannot be fetched fails the step as a file whose read failed. A dry run is the one path on which a produced file is not verified.
 - Only a file's first bytes are read, under the run's read scope: a stored file or a local path the scope refuses fails the step as `security.method_url_refused` before anything is read. On a hosted runtime the read runs in the content generator's `read_file_heads` leaf, as every other read of storage does.
 - A dry run's setup judges the real inputs it is given, as a live run's does, but its steps judge nothing when they run: a dry run's produced files are mocks standing in for what the step would write, such as a blank PDF for every `PipeDocGen` whatever its `format`, which a check would judge in place of the method. What a method states about its files is checked when it loads.
@@ -7421,7 +7421,7 @@ Markers work the same way in the [expanded slot form](index.md#understanding-the
 At run time, a value slot resolves to a value **or a recorded absence** — never a silent hole. When a pipe is about to run and one of its inputs is absent, the marker decides what happens:
 
 1. **Plain input absent → the pipe is skipped (lifted).** The pipe never runs; a `skipped` absence is recorded for its output, chaining to the upstream absence that caused the skip. Downstream pipes then see that output as absent and the same rule applies — absence propagates until something handles it.
-2. **Optional (`?`) input absent → the pipe runs.** The pipe declared it can handle the absence — for template-rendering pipes that means guarding the reference (see [Guarding templates](#guarding-templates-over-optional-inputs)).
+2. **Optional (`?`) input absent → the pipe runs.** The pipe declared it can handle the absence — for template-rendering pipes that means guarding the reference (see [Guarding templates](#guarding-templates-over-optional-inputs)), and a construct's `from` field then holds nothing or takes its default (see [Reading an optional input in a construct](#reading-an-optional-input-in-a-construct)).
 3. **Force (`!`) input absent → the run fails loudly.** `OptionalValueAbsentError` names the variable, the pipe, and the provenance chain back to where absence entered the flow.
 
 A skipped pipe with a **plural** output resolves it as a real empty list (per the plural rule above), with a ledger note for observability — so downstream list consumers keep working.
@@ -7467,7 +7467,11 @@ Write a brief about this topic: $topic
 - **A presence block** — `{% if enriched %} ... {% endif %}` (any reference inside the block is guarded, including `$enriched` and attribute access).
 - **An inline presence conditional** — `{{ enriched.text if enriched else "no enrichment" }}`.
 
-The guard-lint covers every pipe that renders authored templates over its inputs: PipeLLM (prompt and system prompt), PipeCompose (template mode), PipeCondition (expression), PipeSearch, PipeJudge (prompt and question), and PipeImgGen. A PipeJudge's model sees an input only as its templates render it, so an optional piece of evidence is written `@?note` in its prompt, and renders nothing when it is absent. An optional image or document guarded this way in a PipeLLM, PipeImgGen or PipeJudge prompt is not handed to the model when it is absent, and the files that are present keep consecutive numbers.
+The guard-lint covers every pipe that renders authored templates over its inputs: PipeLLM (prompt and system prompt), PipeCompose (its template, or every template field of its construct, nested ones included), PipeCondition (expression), PipeSearch, PipeJudge (prompt and question), PipeImgGen, PipeSpeechGen (text), and PipeDocGen (HTML template and filename). A PipeJudge's model sees an input only as its templates render it, so an optional piece of evidence is written `@?note` in its prompt, and renders nothing when it is absent. An optional image or document guarded this way in a PipeLLM, PipeImgGen or PipeJudge prompt is not handed to the model when it is absent, and the files that are present keep consecutive numbers.
+
+## Reading an Optional Input in a Construct
+
+A PipeCompose in construct mode handles absence field by field. A field copying an optional input, `{ from = "note" }` or `{ from = "sender.name" }`, gets nothing when that input is absent: an optional field holds nothing, and a field with a `default_value` takes its default. This is how a method's last step assembles results some of which a PipeCondition may have left absent. A required field cannot do without its value, and `list_to_dict_keyed_by` needs a list to convert, so validation refuses either one fed from an optional input (`optional_input_required_field`). Make the field optional (`required = false`), with or without a `default_value`, write a text field with a guarded template, or feed it from a plain input, whose absence skips the pipe; under `list_to_dict_keyed_by`, only the plain input works. See [PipeCompose](pipe-operators/PipeCompose.md#construct-field-methods).
 
 ## Controllers Under Absence
 
@@ -7499,6 +7503,7 @@ You never discover an unhandled absence at run time. Validation walks every cont
 | `optional_output_required` | A `continue`-reachable PipeCondition without a `?` output. |
 | `optional_input_unguarded` | An unguarded template reference to a declared-optional input, an `output_filename` included, under the code `method.optional_unhandled`. |
 | `optional_branch_required_field` | A maybe-absent parallel branch feeding a required structure field. |
+| `optional_input_required_field` | A `from` path of a PipeCompose construct reading a declared-optional input into a required field, or under `list_to_dict_keyed_by`, under the code `method.optional_unhandled`. |
 
 Two more facts surface on the **valid** report (`pipelex validate`, the agent CLI, and the API) — the first about optionality, the second a mixed bag of advisories that the same report carries:
 
@@ -9328,6 +9333,8 @@ A nested construct is written as a table whose keys are the sub-object's own fie
 customer = { name = { from = "order.customer_name" }, tier = "standard" }
 ```
 
+The field a nested table builds must hold one structure: a concept with a structure of its own, or, in a Python class, a model, optional or annotated ones included. Under any other field, such as a `dict`, a `list`, a `text` or a `native.Anything`, the table is refused as `method.schema_violation`, when the method is validated or when the pipe runs. Give such a field its whole value instead, with a single `{ from = "..." }` for instance, or make it a concept whose structure has the keys of the table.
+
 A `from` reference also accepts one modifier, `list_to_dict_keyed_by`: when the target field is a dict, it converts the referenced list into a dict keyed by the named attribute of each item:
 
 ```toml
@@ -9335,11 +9342,45 @@ A `from` reference also accepts one modifier, `list_to_dict_keyed_by`: when the 
 products_by_sku = { from = "products", list_to_dict_keyed_by = "sku" }
 ```
 
-The referenced value must be a list, and every item must carry the key attribute with a string value — otherwise the composer raises an error.
+The referenced value must be a list, and every item must carry the key attribute with a string value — otherwise the composer raises an error. The modifier needs that attribute's name, so validation refuses a blank one.
 
 A `from` path and a `list_to_dict_keyed_by` name read public fields only: validation refuses a segment starting with an underscore, such as `{ from = "order._stuff" }`, for the reason the [Template Sandbox](../../../under-the-hood/template-sandbox.md) gives.
 
-A `from` path reaching a field that holds nothing, such as an optional `order.note` left unset, gives the target field nothing. A target field with a `default_value` is left unset and takes its default, since it never holds nothing; an optional one holds nothing; and a required one is refused. A Python class field typed `X | None` holds nothing whether it is required or defaulted. With `list_to_dict_keyed_by`, a path holding nothing is refused, since the modifier needs a list.
+A `from` path reaching a field that holds nothing, such as an optional `order.note` left unset, gives the target field nothing, and so does one crossing such a field, as `order.address.town` does when `address` is unset. A target field with a `default_value` is left unset and takes its default, since it never holds nothing; an optional one holds nothing; and a required one is refused. A Python class field typed `X | None` holds nothing whether it is required or defaulted. With `list_to_dict_keyed_by`, a path holding nothing is refused, since the modifier needs a list.
+
+A `from` path starting from an [optional input](../understanding-optionality.md) that is absent follows the same rule, whether it names the input alone or a field of it. Here the caller may leave out `note` and `sender`:
+
+```toml
+[concept.ParcelLabel.structure]
+destination = { type = "text", description = "Where the parcel goes", required = true }
+note        = { type = "text", description = "The sender's note, when there is one" }
+from_name   = { type = "text", description = "The sender's name", default_value = "unknown" }
+
+[pipe.write_label]
+type        = "PipeCompose"
+description = "Put the label together from what the sender gave"
+inputs      = { destination = "Text", note = "Text?", sender = "Sender?" }
+output      = "ParcelLabel"
+
+[pipe.write_label.construct]
+destination = { from = "destination" }
+note        = { from = "note" }
+from_name   = { from = "sender.name" }
+```
+
+Run with only a `destination`, the label holds no `note`, and its `from_name` is `"unknown"`.
+
+A required field cannot do without its value, so validation refuses a `from` path that feeds one from an optional input, as `optional_input_required_field` under the code `method.optional_unhandled`, its `site` being `construct_field`. A nested construct is judged the same way, against the structure of the field it builds. Any one of these makes the construct valid:
+
+- make the field optional, by declaring it with `required = false`, with or without a `default_value`;
+- drop the `?` of the input, so that the pipe is skipped when the value is absent;
+- write a text field with a guarded template, such as `{ template = "{% if note %}$note{% else %}no note{% endif %}" }`.
+
+`list_to_dict_keyed_by` over an optional input is refused the same way whatever field it feeds, since the modifier needs a list to convert. Neither a default nor a template helps there: drop the `?` of the input.
+
+Validation reads the input's declaration, so an input marked `?` is refused in these places even when every run happens to supply it. A Python class field typed `X | None` holds nothing even when it is required, so it may be fed from an optional input.
+
+A template field reading an optional input must guard it, as `{ template = "To $destination{% if note %}, note: $note{% endif %}" }` does: validation refuses an unguarded reference as `optional_input_unguarded` (see [Guarding Templates Over Optional Inputs](../understanding-optionality.md#guarding-templates-over-optional-inputs)).
 
 A `Text`, `Markdown`, `Html` or `JSON` input whose value is held in storage, as a large text is, is read in full by a `from` field that takes its value: a whole `Text` copied into a `text` field, or a path ending on the value, such as `{ from = "report.text" }`. A `from` field copying the input into a field typed by its concept keeps it as it is, its value still in storage.
 
@@ -9852,6 +9893,66 @@ function_name = "funcs.totals.concatenate_texts"
 
 A folder of modules, such as `funcs/` here, is a package with or without an `__init__.py`.
 
+## Opening the file of an input
+
+A `Document`, an `Image` or an `Audio` reaches your function as a reference: its `url` names the file and does not open it. To read the file, ask the working memory for a local copy with `working_memory.file_path(document)`, which returns a `pathlib.Path` you hand to any library that opens a file. This function adds up a column of an Excel workbook:
+
+```python
+# budgeting/funcs/budget.py
+
+import openpyxl
+
+from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.text_content import TextContent
+from pipelex.system.registries.func_registry import pipe_func
+
+
+@pipe_func()
+def total_budget(working_memory: WorkingMemory) -> TextContent:
+    """Add up the amounts in the second column, below the header."""
+    document = working_memory.get_stuff_as_document(name="budget")
+    workbook = openpyxl.load_workbook(working_memory.file_path(document), data_only=True)
+    amounts = [row[1].value for row in workbook.worksheets[0].iter_rows(min_row=2)]
+    return TextContent(text=str(sum(amount for amount in amounts if amount is not None)))
+```
+
+```toml
+# budgeting/budgeting.mthds
+
+[pipe.total_budget]
+type          = "PipeFunc"
+description   = "Add up the amounts of the budget workbook"
+inputs        = { budget = "Document" }
+output        = "Text"
+function_name = "funcs.budget.total_budget"
+```
+
+`openpyxl` is a package beyond the standard library, so the method declares it in its [`requirements.txt`](#declaring-the-packages-your-functions-need).
+
+**Which files you can open.** Every file of the inputs the step declares in `inputs`, at any depth: each item of a `Document[]`, a document or an image held by a field of a structured concept, the images and the view of a `Page`. Pass the content as you read it from the memory, such as `working_memory.file_path(claim.photo)`. A file that only an undeclared input holds is refused with an error saying so, even though the function sees that input in its working memory: declare the input in the step's `inputs`. The sources of a `SearchResult` are web pages it cites rather than files, so they have no local copy.
+
+**What the path names.** A temporary copy made for this one call, whose name is the file's own with any unsafe character removed. The extension is kept, and added from the file's type when the name has none or ends in something that is no extension, as `budget.v2` does, since some libraries, `openpyxl` among them, refuse a path whose extension they do not know. The copy is deleted when the function returns, so return what you read from it and never its path, as a document's `url` for instance. Returning the document you were given is fine: it keeps its own `url`. Changing the copy changes nothing of the original, and two steps running at once each have their own.
+
+**When a file cannot be read.** Every file of the declared inputs is read before the function runs, whether or not the function opens it. A file that does not exist, a URL that does not answer, a file too large or a file the run may not read fails the step before any of your code runs, with an error naming the input, such as `claims[2].photo`. So a step that only passes a document along fails too when the document's file cannot be read.
+
+### How large a file can be
+
+- **Locally**, one file can hold up to `max_fetch_bytes` under `[runtime.network]`, 100 MB by default ([network configuration](../../../configuration/config-technical/network-config.md)), and the files of a call have no limit together.
+- **On a deployment that runs functions in a sandbox**, the deployment sets both limits: the most one file may hold, and the most the files of one call may hold together.
+
+A file past a limit fails the step with `input.too_large`, naming the input, the file's size and the limit. When the files of the call are past their limit together, the limit named is what the files read before this one left of it, so it says how small the file would have to be. A response a server sends compressed can also be refused on its compressed size: the error then says so, and gives the size and the limit in compressed bytes, that limit being 64 KiB above the one it comes from.
+
+A workbook takes far more memory open than on disk. In its default mode, `openpyxl` holds every cell, and a densely filled workbook of 20 MiB needs about 800 MiB of memory, which a sandbox may not have. For a large workbook, open it in read-only mode, which reads the rows one after the other and needs little memory whatever the size:
+
+```python
+workbook = openpyxl.load_workbook(working_memory.file_path(document), read_only=True, data_only=True)
+for row in workbook.worksheets[0].iter_rows(min_row=2, values_only=True):
+    ...
+workbook.close()
+```
+
+`pandas.read_excel` also stays well below the default mode. Read-only mode gives no links, though: its cells have no `hyperlink` attribute, so a function that reads the link behind a cell must use the default mode, and is the one memory limits. Reading every cell of a large workbook also takes time, whatever the mode, and a sandbox gives a function a short time limit.
+
 ## The function name
 
 `function_name` is a dotted import path: the module's path from the tree's root, its folders and its file name without `.py` joined by dots, then the function's name. A `function_name` holding no dot names no module, and is refused as the bundle is read, the message naming the migration command below.
@@ -9876,11 +9977,15 @@ While a run holds a tree, Pipelex serves the imports of every module under the t
 - **A file the tree keeps out cannot be imported**, such as a `.gitignore`d module or a module of a virtual environment inside the folder: the import is refused with the membership rule that excluded it. What runs locally is what a sandbox would receive.
 - **No bytecode is written into the tree**: no `__pycache__` folder appears beside your modules, so a method's files, and its tree digest, stay as they were written.
 
-The guard covers imports only. A file your function reads with `open()` is not checked locally: read the files your method ships by their path in the tree, and keep in mind that a sandbox receives only the tree's files.
+The guard covers imports only. A file your function reads with `open()` is not checked locally: read the files your method ships by their path in the tree, and keep in mind that a sandbox receives no other file of the method's folder.
 
 ## Sandbox-hosted execution
 
 On a sandbox-hosted deployment, the runner never imports a method's Python. Validation proves each function's form from the method's files, and each call of a `PipeFunc` step runs in a sandbox that receives every file of the step's tree except its `.mthds` files, written at their paths in the tree, the tree's root first on the import path. The run carries none of those files: it names the step's tree by its digest, and whoever runs the call reads the files through the deployment's method file store. A run handed to a worker goes on after the folder the runner read the method from is gone, because the orchestrator that hands it over first copies the trees of the run's steps into the store the worker reads. A structure class is refused wherever the load finds one, in the library directory's own tree or in a package or repository nested in it. The sandbox generates the `structures` module from the method's concepts, so a function can `from structures import <domain>__<Concept>` without the method shipping a copy.
+
+A sandbox has no network access and reaches no storage, so the deployment hands it the data of the call: the run's working memory, the stored texts in it included, and, when the deployment's sandbox plugin hands files over, [the files of the inputs the step declares](#opening-the-file-of-an-input). The deployment reads those files itself, under the run's own read permissions, before it starts the sandbox, and hands over no other file of the run: a document of an undeclared input stays a reference. `working_memory.file_path(document)` is then called as it is locally. On a deployment whose sandbox plugin does not hand files over, it refuses every file, with an error saying that the working memory was handed none.
+
+The Daytona sandbox receives no storage credential and reaches no network. A document or an image in the working memory may carry a `public_url`, possibly a temporary signed link, which your function can read and return but cannot fetch there.
 
 ## Migrating flat function names
 
@@ -9907,6 +10012,7 @@ When your functions import a package beyond Pipelex and the standard library, su
 | `description`   | string | A description of the function operation.                                                                         | Yes      |
 | `function_name` | string | The function's import path from the root of the method tree, such as `"funcs.totals.compute_totals"`.          | Yes      |
 | `output`        | string | The concept to associate with the function's return value.                                                       | Yes      |
+| `inputs`        | table  | The inputs the step reads, by name. Their files are the ones the function can open with `working_memory.file_path(...)`. | No       |
 
 ## Related Documentation
 
@@ -17084,7 +17190,7 @@ Pipelex asks for `gzip` and `deflate` only, and reads a body in one of those cod
 
 A refusal raises `RemoteFileTooLargeError` and fails the pipe that needed the bytes, with the code `input.too_large`, whose `unit` is `bytes` and whose `limit` and `size` are counted in the bytes of the bound that fired, which the error records as its `bound`. For the decoded bound, `limit` is the cap and `size` the declared length or the number of decoded bytes read when the read stopped; for the compressed bound, `limit` is the compressed bound, the cap plus 64 KiB, and `size` the compressed length declared or received, and the message says the body is compressed. The error is not retried, since the same URL would serve the same file. Its message names those two numbers and never the URL. A file an image-generation provider pointed at is the provider's answer rather than the caller's input, so a refusal there is coded `provider.response_invalid`, and where Pipelex would otherwise keep a generated image's remote URL after a failed download, it keeps the URL here too rather than storing a very large object.
 
-The same cap bounds a file that is not downloaded, where a step reads it whole: a table read from a stored or local file, a stored value read back as a text and a `PipeDocGen` template input. A stored file is sized by its storage provider, a local file by the file system and a data URL by the length of its text, each before any of it is read, and one past the cap fails the step with `input.too_large`, naming the input, the `limit` and the `size`, with the `unit` `bytes`.
+The same cap bounds a file that is not downloaded, where a step reads it whole: a table read from a stored or local file, a stored value read back as a text, a `PipeDocGen` template input and a file handed to a `PipeFunc`'s function running in the same process. A stored file is sized by its storage provider, a local file by the file system and a data URL by the length of its text, each before any of it is read, and one past the cap fails the step with `input.too_large`, naming the input, the `limit` and the `size`, with the `unit` `bytes`.
 
 A step with a limit of its own downloads under the smaller of that limit and `max_fetch_bytes`: a step's limit can tighten the cap, never loosen it. The conversion of an Office file to PDF downloads a source at a URL under the smaller of its `max_source_bytes`, described in [Document conversion](document-conversion-config.md), and `max_fetch_bytes`, and reports a source past it as a conversion that is too large, naming the limit that applied and, in its message and in the advice a local run prints, the setting that set it.
 
@@ -22288,7 +22394,7 @@ A pretty print is the one render that does not raise: `rendered_pretty()` of a r
 
 Loading is the caller's job, done before rendering in code that may perform IO: `load_stored_value(content, read_scope=…, position=…, storage_provider=…)` in `pipelex/core/stuffs/stored_value_loader.py` reads the value through `load_text_from_any_uri` (`pipelex/tools/uri/uri_text.py`), which checks the run's read scope exactly as an image read does, and keeps it in a private attribute of the content. That attribute is never serialized, so a loaded content still dumps as its reference. `load_stored_values` loads several at once, and `find_unloaded_stored_values(roots=…)` in `pipelex/core/stuffs/stored_value_walker.py` lists, without any IO, the stored values not yet loaded wherever they sit under the values it is given: a stuff's content, a list's items, a structure's fields, a dict's values. Each comes with its path, such as `pages.items[1].text_and_images.text`, so a refused read names where the value sat and never its URL. Given the dotted paths a template reads through (`read_paths`), it lists only the values the template reads: a value at a read path, above one or below one, compared segment by segment, a mapping's key compared as a field is. A stored value beside what the template reads is never loaded, so a value the run may not read does not fail a render that never uses it.
 
-A `PipeFunc` function reads its memory synchronously, so its executor loads every stored value of the memory before the function runs, and stores the large values the function returns once it has (`pipelex/pipe_operators/func/direct_pipe_func_executor.py`); a sandbox reaches no storage, so the host dispatching a call to one loads the stored values first and hands the sandbox the request with them inline (`inline_stored_values_for_sandbox`), then stores the large values of what the sandbox returned (`store_large_values_of_sandbox_response`, both in `pipelex/pipe_operators/func/pipe_func_execution_transport.py`). Workflow code never loads, since it performs no IO, so every reader that renders a template there hands the load to a leaf, in one of two ways:
+A `PipeFunc` function reads its memory synchronously, so its executor loads every stored value of the memory before the function runs, and stores the large values the function returns once it has (`pipelex/pipe_operators/func/direct_pipe_func_executor.py`); a sandbox reaches no storage, so the host dispatching a call to one loads the stored values first and hands the sandbox the request with them inline (`inline_stored_values_for_sandbox`), then stores the large values of what the sandbox returned (`store_large_values_of_sandbox_response`, both in `pipelex/pipe_operators/func/pipe_func_execution_transport.py`). In a local run, and in a sandbox whose plugin hands them over, the files of the step's declared inputs reach the function as local copies, which [distributed content generation](distributed-content-generation.md) describes. Workflow code never loads, since it performs no IO, so every reader that renders a template there hands the load to a leaf, in one of two ways:
 
 - **The prompt renders in the leaf.** A `PipeLLM` or `PipeStructure` prompt crosses to its content-generation leaf unrendered, and the leaf loads the stored values its context holds and renders it there (see [Prompts render in the leaf](./distributed-content-generation.md#prompts-render-in-the-leaf)).
 - **The step loads what its templates read, then renders where it runs.** A `PipeCondition` expression, a `PipeImgGen` prompt and negative prompt, a `PipeJudge`'s evidence and questions, a `PipeSearch` query, and a `PipeCompose` template or the template fields of its construct are rendered in the step. Before rendering, the step finds the stored values its templates read, by the read paths of its templates (`expression_read_paths` on `PipeCondition`, `template_read_paths` on `ImgGenPromptBlueprint`, `PipeJudge` and `PipeCompose`, `prompt_read_paths` on `PipeSearch`), each template parsed once per source and category in a process by `parse_jinja2_read_paths` and held on no pipe, and `load_stored_values_read_from_memory` (`pipelex/kernel/stored_value_ops.py`) loads them through the content generator's `load_stored_texts` leaf, which reads each URL under the run's read scope and returns its text. Templates that read only inline values dispatch nothing, and a stored value in memory that no template reads is never loaded. A `PipeCompose` template path starting from an `extra_context` key reads that value, which wins over the stuff of the same name, so the stuff is not loaded. A `PipeCompose` construct's `from` fields are loaded the same way, their paths beside the template fields' (`StructuredContentComposer.from_paths_extracting_values`), but only a field that takes a value out of what it reads: one expecting a native value, such as a `str` or a `choices` field (a `Literal` of strings) filled from a stored `Text`, or one whose dotted path walks into a content, such as `pages.text`. A `PipeDocGen` step loads every stored value of its inputs the same way before its compose stage, which reads them whole for its layout, its inline HTML template, its filename and an office template's plain data; an HTML template file is rendered by the print stage, a leaf, which loads the stored values of the data it renders under the run's read scope. A field expecting a content copies it with its reference and loads nothing. The composer then reads a stored content's value field through `require_value()`, as the template sandbox and the binding walk do, so a path ending on it reads the loaded value rather than the `None` the field holds.
@@ -24862,6 +24968,10 @@ Constructing the orchestrator instance must be **import-light** — it must not 
 
 A refusal a security rule makes during a run logs one [security event](./error-model.md#security-refusals-and-the-security-event), in the process that raised it. The runner that dispatched the job logs a run failure only when nobody reported it: a refusal `PipeRun` raised and logged in this process is found reported, and so must be a failure rebuilt from a worker's report, whose worker logged it, while a refusal raised in this process that the orchestrator did not log, such as an input URL the SSRF guard refuses while it uploads the inputs before it dispatches, is logged by the runner, naming the run. A `/start` run, whose failure the dispatching side never sees, is covered by the same rule. An orchestrator that runs the job in this process to its end, as core's DIRECT does through `PipeRun`, owes nothing more. One that runs it in another process owes two things there: it calls `emit_security_event_for_run` (or `emit_security_event` with the run's identity) on every failure at the boundary where it leaves the process that raised it, before converting it for the wire, and it calls `mark_security_event_emitted` on every error it rebuilds from another process's report, a batch branch's included, on the outermost error of the chain it raises, so that neither its own boundaries nor the runner log a refusal a second time: an error the orchestrator raises unmarked is one the runner logs, and an error carrying a code of its own chained above a marked one is a new refusal. Both functions live in `pipelex.errors.security_event`.
 
+### A leaf's fetches are held to the formats its metadata carries
+
+A leaf that fetches a file from an `http(s)` address in a process of its own does not see what the pipes running it hold that file to, so each assignment carries it in `job_metadata.fetched_file_constraints`. A host puts it in force around every leaf with `checking_fetched_files(constraints=job_metadata.fetched_file_constraints)`, in the one scope its leaves share, and does nothing where it dispatches them: each assignment already carries everything in force for its step, and a batch branch's job what concerns that branch. See [a fetched file is held to the slots that receive it](distributed-content-generation.md#a-fetched-file-is-held-to-the-slots-that-receive-it).
+
 ### A run's delivery is two steps
 
 A finished run's `DeliveryAssignment` is delivered by `DeliveryExecutor` (`pipelex/pipe_run/delivery_executor.py`) in two steps, and the boundary between them is part of the contract an orchestrator follows:
@@ -26675,7 +26785,7 @@ See [Runtime Bridge & Transport](./runtime-bridge-and-transport.md) for the boun
 
 ### A PipeFunc Call in a Sandbox
 
-A sandbox-hosted deployment runs a `PipeFunc` call in an isolated sandbox, which runs one command, `python -m pipelex.pipe_operators.func.pipe_func_transported_entrypoint <request_json> <result_json> <tree_root>`: it reads the `PipeFuncExecutionRequest`, runs the call with the `direct` executor's transported path from the call's files unpacked at `<tree_root>`, and leaves its outcome in the result file and its exit code. The executor that dispatched the call reads them on the other side, and the contract between the two is three outcomes:
+A sandbox-hosted deployment runs a `PipeFunc` call in an isolated sandbox, which runs one command, `python -m pipelex.pipe_operators.func.pipe_func_transported_entrypoint <request_json> <result_json> <tree_root> [<input_files_dir>]`: it reads the `PipeFuncExecutionRequest`, runs the call with the `direct` executor's transported path from the call's files unpacked at `<tree_root>`, the files of the step's declared inputs in `<input_files_dir>` when the host wrote any, and leaves its outcome in the result file and its exit code. The executor that dispatched the call reads them on the other side, and the contract between the two is three outcomes:
 
 - **The function returned.** The result file holds the `PipeFuncExecutionResponse`, and the process exits zero.
 - **The function raised.** The `direct` executor marks it as the function's own, `PipeFuncRaisedError`, whose parameters name the function and the step. The entrypoint writes a `PipeFuncRaisedReport` to the result file, whose `problem` is that error's problem in the operator's view, `pipe.function_raised`, its message naming the class of what the function raised and never its text (`pipe_func_raised_report()`), then exits non-zero with the traceback on stderr.
@@ -26956,7 +27066,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.136.2` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.137.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -27503,6 +27613,7 @@ A `Text`, `Markdown`, `Html` or `JSON` value past `[runtime.storage] inline_text
 - **Run setup** stores the run's inputs, in `prepare_file_inputs` (`pipelex/pipeline/input_normalizer.py`), under the same `is_normalize_data_urls_to_storage` switch that uploads data URLs and local files. A text input the caller gives as a URL is not copied: it is authorized against the run's read scope at intake, which refuses a storage key another tenant owns before any step runs, and is read where a step reads it.
 - **The content-generation leaves** store what they generate, through `GeneratedContentFactory.make_text_content`: `make_llm_text` returns a `TextContent`, or a `MarkdownContent` when the operator asks for `text/markdown` through `output_mime_type`, and the texts of the pages an extraction returns are stored together after it, their writes overlapping a bounded number at a time.
 - **A PipeFunc's executor** loads every stored value of the memory before the function runs, since a function reads its memory synchronously, and stores the large values the function returned once it has. A sandbox reaches no storage, so the host that dispatches a call to one does both on its side of the boundary, with two helpers of `pipelex/pipe_operators/func/pipe_func_execution_transport.py`: `inline_stored_values_for_sandbox(request=…)` loads every stored value the request's memory holds, under the run's read scope, and returns the request with them inline, which goes to the sandbox by upload and never through a workflow's history; and `store_large_values_of_sandbox_response(request=…, response=…)` stores the large values of the output the sandbox returned under the run's storage scope and returns the response holding the output alone, so it crosses back as its reference. A host that dispatches to a sandbox calls the first before the sandbox runs and the second after it returns, in the activity running the call.
+- **A PipeFunc's input files** are handed to its function as files on disk, which it opens through `working_memory.file_path(document)`, and `pipelex/pipe_operators/func/pipe_func_input_files.py` writes them. It finds every file the step's declared inputs hold and no other file of the run, checks each URL against the run's read scope before it reads anything, then reads the files one at a time, each on disk before the next one is read, so a process serving many calls holds at most one file of a call in memory. A local call writes them into a temporary directory of its own, under `[runtime.network] max_fetch_bytes` for one file, puts their paths on its own view of the working memory (`WorkingMemory.with_file_paths`), and deletes them when it ends. For a sandbox, the files are handed over by a host whose sandbox plugin calls `write_input_files_for_sandbox(request=…, directory=…, max_file_bytes=…, max_total_bytes=…)`, beside the two helpers above, in the activity running the call and before it provisions a sandbox, so a file that cannot be read, is too large or is fetched in none of the formats its input takes costs none; the function of a call handed no directory is refused every file it asks for. The helper leaves in the directory each file in a numbered directory of its own, such as `1/report.xlsx`, and a `manifest.json` listing for each the SHA-256 of its URL, its path and its size; the host uploads the directory as it is and gives its path in the sandbox as the last argument of `pipe_func_transported_entrypoint`. The sandbox side trusts the manifest as data only: an entry whose path leaves the directory refuses the call. Nothing of the files is added to the request, so neither the request nor a workflow's history grows with them.
 
 Every value is stored under `{storage_scope}/{leaf}/{hash}/value.{extension}`: the leaf is `generated` for what the run produced and `assets` for what it received, so both lie under the run's storage scope, the hash is the first 16 hexadecimal digits of the stored bytes' SHA-256, which the write carries whole, and the extension is the content's (`txt`, `md`, `html`, `json`), so the key's last segment is a filename every `pipelex-storage://` reader accepts. A dry run stores nothing, and nothing is ever stored under `DRY_RUN_STORAGE_SCOPE`. The content turns into its reference in place, keeping its value loaded, so a reader in the same process reads it without loading it again, while every dump of it, the one that crosses an activity boundary included, is the reference alone.
 
@@ -27519,6 +27630,29 @@ On a run whose read scope is set, a storage key is read only when it lies under 
 The check runs in the leaves, because both orchestration modes call the same leaves and every read of a value's URL happens while one of them handles an assignment. Each assignment declares the URLs it will read through `referenced_uris()` — the prompt's images and documents given by URI, an image generation's input images, the image or document to extract, the document to render as page views, the Office file to convert to PDF, the spreadsheet to read a table from — and the leaf authorizes them as its first statement, before the dry-run branch and before any worker is built. A dry run therefore refuses the same method a live run would, and the check performs no IO. The input seam applies the same rule to what it reads itself: a table given as a CSV input, and a file the normalization would upload or link. A refused read raises `UriReadRefusedError`, answered as a 422 with the code `security.input_url_refused`, or `security.method_url_refused` where the reader knows the method named the URL, which names where the URL sat and never quotes it. A unit test walks every assignment model's fields for URL-shaped ones, so a new assignment or a new field that carries a URL fails until its `referenced_uris()` declares it.
 
 The read scope leaves `https://` URLs alone because they are not the process's to scope: they are fetched over the network, and the network fetch has its own guard. Every leaf that needs the bytes behind a URL — prompt images and documents for a provider that does not take URLs, the document an extractor reads, the PDF rendered as page views, a generated image a provider returned as a link — goes through one fetch helper, and that helper connects through `SsrfGuardedTransport` unless `[runtime.network] is_fetch_ssrf_guard_enabled` is off. The transport resolves the host when each connection opens, on the first request and on every redirect hop to a new origin, refuses a name that resolves to any private, loopback, link-local or metadata address, and dials the address it vetted. A refusal raises `SsrfBlockedError`, a security error that no leaf's download fallback absorbs, so the pipe fails; its code is `security.input_url_refused` unless the reader knows the method or a provider's answer named the URL (`security.method_url_refused`, `security.provider_url_refused`). The guard connects directly and ignores `HTTP(S)_PROXY`; a deployment whose egress goes through a proxy, or that reads documents from an intranet host, turns the switch off, as the [network configuration](../configuration/config-technical/network-config.md) explains. Checking in the fetch helper rather than in input normalization is deliberate: a construct, a structured output or a function result can produce a URL as easily as an input can. The same helper reads the body as a stream under a byte cap, `[runtime.network] max_fetch_bytes` or a leaf's own limit when it is smaller, such as the conversion's `max_source_bytes`. It follows redirects by hand, closing each hop's response unread, refuses a body whose declared `Content-Length` passes its bound before reading it, the cap for an uncompressed body and the compressed bound for a compressed one, and decodes a `gzip` or `deflate` body itself in bounded steps, stopping once the decoded bytes pass the cap, or once the compressed bytes pass it by more than a fixed margin, with `RemoteFileTooLargeError` (`input.too_large`), whose `bound` says which of the two fired; any other content coding is refused unread, and a compressed body that is truncated or carries trailing data other than NUL padding after a `gzip` member is refused as undecodable. A URL serving more than the worker can hold, or a compression bomb, therefore fails its pipe rather than the worker.
+
+### A fetched file is held to the slots that receive it
+
+A file given by an `http(s)` address is judged against the [file formats](../building-methods/concepts/file-formats.md#at-run-time) of the input slots that hold it when it is fetched, and the pipe that knows those slots may run in another process than the fetch. So what a file is held to is data, never a function: a `FetchedFileConstraint` (`pipelex/system/fetched_file_constraints.py`), one per file, slot and site with formats. It names the file by the SHA-256 of its URL, so no address is repeated and no signed link is copied, and it holds all the judgment needs beside the response: the pipe, the slot, the path to the file's `mime_type`, the formats, the type and the name the value declares, whether the value is a recording, the concept the slot received, and whether the caller gave the file.
+
+The constraints ride `JobMetadata.fetched_file_constraints`, because the job's metadata is the one thing every assignment, every transported `PipeFunc` call and every child execution carries. When a pipe starts, it adds its own after those of the metadata it was handed, so a step's metadata holds those of every enclosing pipe, the outermost first, and a pipe dispatched to another process goes on adding to them there. The same pipe puts them in force for its run, on a context variable a fetch in its own process reads.
+
+Where the fetch happens in another process, the host puts them in force there with the same call, around the whole leaf:
+
+```python
+from pipelex.pipe_machinery.received_file_formats import checking_fetched_files
+
+with checking_fetched_files(constraints=assignment.job_metadata.fetched_file_constraints):
+    ...  # run the leaf
+```
+
+Everything the block fetches through the shared fetch helper is then judged by the one function that judges an in-process fetch (`judge_fetched_file_on`), before anything parses it, with the same errors: `input.invalid` for a file the caller gave, `pipe.output_invalid` for one an earlier step produced. A host does this once, in the scope all its leaves already run in, so a new leaf that fetches is covered without knowing it. Constraints carried into the process that made them are in force once. The `PipeFunc` helpers need no host to do it: `inline_stored_values_for_sandbox`, `write_input_files_for_sandbox` and `run_pipe_func_transported_at` hold what they fetch to the constraints of the request they are given.
+
+A leaf's assignment and a `PipeFunc` request carry every constraint in force for their step, those on files they do not hold included, so a host has nothing to prepare where it dispatches them. A leaf may fetch an address its assignment never showed, such as one inside a text it loads from the run's storage, and no search for addresses in a payload could find them all.
+
+A batch's branch is the one job that carries fewer, since a host may run each branch as an execution of its own and the constraints on every item's file in every branch would grow with the square of the batch's width. A branch leaves out the constraints on the files that the other items of the batched list hold, unless its own item or another value it is given holds the same file (`pipelex/pipe_controllers/batch/branch_file_constraints.py`). Every other constraint stays, above all an enclosing pipe's on a file no item holds, whose address a step of the branch may compose or read later. A branch that reads the batched list itself leaves out nothing. The files are found by walking the structure of the values, once per batch, as the constraints themselves are made. What a branch leaves out is lost to it: run as an execution of its own, a branch that comes by the address of another item's file in some other way, such as by composing it, fetches that file without judging it on the constraints left out. What every branch keeps is repeated in each: a batch over something other than the files, such as a list of names, carries the constraints on every file its enclosing pipes received in every one of its branches.
+
+An inference job leaves the constraints out of its metadata (`InferenceJobAbstract`), since that metadata goes on into usage records and cost reports.
 
 ### Prompts render in the leaf
 
@@ -27564,6 +27698,7 @@ Pipelex calls `kajson.loads()` with the per-call scoped class registry (see [Run
 | Judgment generation function | `pipelex/cogt/content_generation/judgment_generate.py` |
 | Generated content factory (storage) | `pipelex/cogt/content_generation/generated_content_factory.py` |
 | Storing large texts, and reading them back | `pipelex/core/stuffs/stored_value_storer.py`, `pipelex/core/stuffs/stored_value_loader.py`, `pipelex/tools/uri/uri_text.py` |
+| Constraints on fetched files | `pipelex/system/fetched_file_constraints.py`, `pipelex/tools/misc/fetched_file_checks.py`, `pipelex/pipe_machinery/received_file_formats.py`, `pipelex/pipe_controllers/batch/branch_file_constraints.py` |
 | Kajson serialization | `kajson` (external PyPI package) |
 | ImageContent model | `pipelex/core/stuffs/image_content.py` |
 | PageContent model | `pipelex/core/stuffs/page_content.py` |
