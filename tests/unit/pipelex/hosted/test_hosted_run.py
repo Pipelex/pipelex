@@ -34,7 +34,14 @@ from pipelex.hosted.exceptions import (
     HostedRunPollingError,
 )
 from pipelex.hosted.hosted_run import HostedRunRequest, run_hosted
-from tests.unit.pipelex.hosted.cases import HostedDescriptors, HostedPipeIoRefusals, HostedPipeIoVerdicts, HostedStoredTexts, HostedVersions
+from tests.unit.pipelex.hosted.cases import (
+    HostedDescriptors,
+    HostedPipeIoRefusals,
+    HostedPipeIoVerdicts,
+    HostedRefusals,
+    HostedStoredTexts,
+    HostedVersions,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -44,6 +51,7 @@ if TYPE_CHECKING:
 
 #: A local method's tree, as the CLI reads it: each bundle's bytes by tree path, which the SDK sends as `files`.
 BUNDLE_CONTENTS = {"probe.mthds": b'domain = "probe"\n'}
+WORKSPACE_ID = "ws_0a1b2c3d"
 #: What the transport says of a connection reset on the request it fails.
 CONNECTION_RESET = "connection reset"
 #: A tree past the SDK's inline threshold of 256 KiB, which travels by the hash of each file once the missing blobs are uploaded.
@@ -162,6 +170,7 @@ class TestHostedRun:
             dynamic_output_concept_ref="probe.Thing",
             method_ref=None,
             method_id=None,
+            workspace_id=None,
         )
         client.wait_for_result.assert_awaited_once_with(RUN_ID, load_stored_texts=False)
         client.pipe_io.assert_not_awaited()
@@ -199,6 +208,7 @@ class TestHostedRun:
             dynamic_output_concept_ref=None,
             method_ref=expected_method_ref,
             method_id=expected_method_id,
+            workspace_id=None,
         )
 
     @pytest.mark.asyncio
@@ -253,10 +263,53 @@ class TestHostedRun:
         client.pipe_io.assert_awaited_once_with(PipeIORequest(contents=sent_contents, pipe_ref="summarize_report"))
         assert client.start.await_args.kwargs["contents"] == BUNDLE_CONTENTS
         client.prepare_inputs.assert_not_awaited()
-        client.upload_file.assert_awaited_once_with(str(tmp_path / "docs" / "invoice.pdf"))
+        client.upload_file.assert_awaited_once_with(str(tmp_path / "docs" / "invoice.pdf"), workspace_id=None)
         assert client.start.await_args.kwargs["inputs"] == {"document": {"url": "pipelex-storage://uploads/abc.pdf"}, "notes": "see attached"}
         assert outcome.uploads == [upload]
         assert outcome.pipe_ref == HostedDescriptors.MIXED_FILE_POSITIONS_PIPE_REF
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("version", [HostedVersions.HOSTED, HostedVersions.BARE_RUNNER], ids=["start", "execute"])
+    @pytest.mark.parametrize("workspace_id", [WORKSPACE_ID, None], ids=["named", "not_named"])
+    async def test_the_workspace_named_is_in_the_body_of_the_run_request_and_absent_otherwise(self, version: str, workspace_id: str | None) -> None:
+        """What leaves this machine: `workspace_id` on the run request when the caller names a workspace, no such member when not."""
+        bodies: list[dict[str, Any]] = []
+
+        def _handle(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/v1/version":
+                return httpx.Response(200, content=version.encode("utf-8"), headers={"content-type": "application/json"})
+            bodies.append(json.loads(request.content))
+            return httpx.Response(422, content=HostedRefusals.INVALID_METHOD.encode("utf-8"), headers={"content-type": "application/problem+json"})
+
+        sdk_client = PipelexAPIClient(api_key="plx_sk_test_not_a_secret", base_url="https://hosted.test")
+        sdk_client.client = httpx.AsyncClient(transport=httpx.MockTransport(_handle))
+        try:
+            with pytest.raises(ApiResponseError):
+                await run_hosted(client=sdk_client, request=HostedRunRequest(contents=BUNDLE_CONTENTS, workspace_id=workspace_id))
+        finally:
+            await sdk_client.close()
+
+        assert len(bodies) == 1
+        if workspace_id is None:
+            assert "workspace_id" not in bodies[0]
+        else:
+            assert bodies[0]["workspace_id"] == workspace_id
+
+    @pytest.mark.asyncio
+    async def test_a_local_file_is_uploaded_to_the_workspace_the_run_goes_in(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        """A stored file given as an input must be in the run's workspace, so the upload names the one the start names."""
+        (tmp_path / "invoice.pdf").write_bytes(b"%PDF")
+        report = _valid_report(pipe_ref=HostedDescriptors.MIXED_FILE_POSITIONS_PIPE_REF, descriptor_json=HostedDescriptors.MIXED_FILE_POSITIONS)
+        client = _mocked_client(mocker, pipe_io_report=report)
+        client.upload_file.return_value = UploadRecord(
+            uri="pipelex-storage://uploads/invoice.pdf", filename="invoice.pdf", content_type="application/pdf", size=4
+        )
+        request = HostedRunRequest(contents=BUNDLE_CONTENTS, inputs={"document": "invoice.pdf"}, inputs_base_dir=tmp_path, workspace_id=WORKSPACE_ID)
+
+        await run_hosted(client=client, request=request)
+
+        client.upload_file.assert_awaited_once_with(str(tmp_path / "invoice.pdf"), workspace_id=WORKSPACE_ID)
+        assert client.start.await_args.kwargs["workspace_id"] == WORKSPACE_ID
 
     @pytest.mark.asyncio
     async def test_a_null_optional_file_beside_a_local_file_reaches_the_run_as_null(self, mocker: MockerFixture, tmp_path: Path) -> None:
@@ -276,7 +329,7 @@ class TestHostedRun:
 
         await run_hosted(client=client, request=request)
 
-        client.upload_file.assert_awaited_once_with(str(tmp_path / "invoice.pdf"))
+        client.upload_file.assert_awaited_once_with(str(tmp_path / "invoice.pdf"), workspace_id=None)
         assert client.start.await_args.kwargs["inputs"] == {
             "document": {"url": "pipelex-storage://uploads/invoice.pdf", "mime_type": "application/pdf"},
             "report": {"title": "Report", "cover": None},
@@ -489,6 +542,7 @@ class TestHostedRun:
             dynamic_output_concept_ref=None,
             method_ref=DOCUMENT_METHOD_REF,
             method_id=None,
+            workspace_id=None,
         )
         lift.assert_called_once_with(client.execute.return_value)
         assert outcome.results is DONE

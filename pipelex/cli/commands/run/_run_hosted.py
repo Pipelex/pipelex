@@ -62,13 +62,16 @@ def _fail(*, message: str) -> typer.Exit:
     return typer.Exit(1)
 
 
-def resolve_cli_run_execution(*, hosted: bool | None, base_url: str | None) -> RunExecution:
+def resolve_cli_run_execution(*, hosted: bool | None, base_url: str | None, workspace: str | None) -> RunExecution:
     """Where this `pipelex run` executes: `--hosted`/`--local`, else `[run] execution`, else local.
 
-    `--base-url` names the hosted API to call, so it is refused on a run that executes locally rather than ignored.
+    `--base-url` names the hosted API to call and `--workspace` the workspace of a hosted run, so either is refused on a
+    run that executes locally rather than ignored. An empty `--workspace`, such as an unset variable's, is refused too,
+    rather than read as absent, which would run in another workspace than the one meant.
 
     Raises:
-        typer.Exit: If the configuration cannot be read, or `--base-url` is given to a local run.
+        typer.Exit: If the configuration cannot be read, `--base-url` or `--workspace` is given to a local run, or
+            `--workspace` is empty.
     """
     try:
         execution = resolve_run_execution(requested=RunExecution.from_hosted_flag(hosted=hosted))
@@ -77,6 +80,12 @@ def resolve_cli_run_execution(*, hosted: bool | None, base_url: str | None) -> R
         raise _fail(message=exc.message) from exc
     if base_url is not None and not execution.is_hosted:
         msg = "--base-url names the hosted API a hosted run calls, and this run executes locally. Add --hosted, or drop --base-url."
+        raise _fail(message=msg)
+    if workspace is not None and not execution.is_hosted:
+        msg = "--workspace names the workspace a hosted run goes in, and this run executes locally. Add --hosted, or drop --workspace."
+        raise _fail(message=msg)
+    if workspace is not None and not workspace.strip():
+        msg = "--workspace is empty. Give the workspace's id (ws_…), or drop --workspace."
         raise _fail(message=msg)
     return execution
 
@@ -116,7 +125,9 @@ def refuse_local_only_flags(
         raise _fail(message=msg)
 
 
-def _print_hosted_failure(*, error: PipelineRequestError | HostedRunError, credential_sent: bool, heading: str = _FAILURE_HEADING) -> None:
+def _print_hosted_failure(
+    *, error: PipelineRequestError | HostedRunError, credential_sent: bool, workspace_id: str | None, heading: str = _FAILURE_HEADING
+) -> None:
     """Print a hosted run's failure as its problem, the one the agent CLI reports (`pipelex.hosted.error_rendering`).
 
     The heading, the error's own sentence when it says what the problem does not, then the problem's rows: its title,
@@ -129,9 +140,10 @@ def _print_hosted_failure(*, error: PipelineRequestError | HostedRunError, crede
     Args:
         error: The failure.
         credential_sent: Whether the run's requests carried a key, which tells a refused key from a missing one.
+        workspace_id: The workspace the run named, `None` when it named none.
         heading: The headline, which names what failed.
     """
-    view = describe_hosted_error(error=error, credential_sent=credential_sent)
+    view = describe_hosted_error(error=error, credential_sent=credential_sent, workspace_id=workspace_id)
     # On stderr, as every failure's report: stdout is the run's output.
     console = get_error_console()
     console.print(f"\n[bold red]{escape(heading)}[/bold red]\n")
@@ -243,6 +255,7 @@ def execute_hosted_run(
     inputs: str | DetectedInputsFile | None,
     dynamic_output_concept_ref: str | None,
     base_url: str | None,
+    workspace_id: str | None = None,
     output_label: str,
     output_dir: str,
     save_working_memory: bool,
@@ -257,6 +270,7 @@ def execute_hosted_run(
     `method_ref` and `method_id`. `inputs` is `--inputs` as the
     command resolved it, inline JSON or a JSON or TOML file, or the inputs file auto-detection read from a bundle
     directory, read as a local run reads it, and a local file it names at a document or image input is uploaded first.
+    `workspace_id` is `--workspace`, the workspace the run goes in and its files are uploaded to.
 
     The outputs go to `<output_dir>/<output_label>_output_NN/`: `main_stuff.json` (and `main_stuff.md` for a text
     output), `working_memory.json`, and `graphspec.json` when the hosted API returned the run's graph, which
@@ -285,6 +299,7 @@ def execute_hosted_run(
         inputs=loaded_inputs.pipeline_inputs,
         inputs_base_dir=loaded_inputs.inputs_base_dir,
         dynamic_output_concept_ref=dynamic_output_concept_ref,
+        workspace_id=workspace_id,
     )
 
     console = get_console()
@@ -302,11 +317,11 @@ def execute_hosted_run(
     except (KeyboardInterrupt, asyncio.CancelledError) as exc:
         # Ctrl-C stops the wait, not the run: name the run that keeps going, then exit as an interrupted command does.
         interrupted = HostedRunInterruptedError(pipeline_run_id=started_run_ids[-1] if started_run_ids else None)
-        _print_hosted_failure(error=interrupted, credential_sent=credential_sent, heading="Interrupted")
+        _print_hosted_failure(error=interrupted, credential_sent=credential_sent, workspace_id=workspace_id, heading="Interrupted")
         raise typer.Exit(_INTERRUPTED_EXIT_CODE) from exc
     except (PipelineRequestError, HostedRunError) as exc:
         print_traceback_if_requested(console=console)
-        _print_hosted_failure(error=exc, credential_sent=credential_sent)
+        _print_hosted_failure(error=exc, credential_sent=credential_sent, workspace_id=workspace_id)
         raise typer.Exit(1) from exc
     except Exception as exc:
         # CLI command root: any unexpected failure is reported to the user and exits non-zero via typer.Exit.

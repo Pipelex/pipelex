@@ -7,10 +7,15 @@ import typer
 
 from pipelex.base_exceptions import PipelexConfigError, PipelexUnexpectedError
 from pipelex.cli.bundle_target_resolution import list_bundle_file_tree, resolve_method_folder_run
-from pipelex.cli.commands.run._hosted_sources import hosted_library_dirs, method_tree_contents
+from pipelex.cli.commands.run._hosted_sources import WORKSPACE_OPTION_HELP, hosted_library_dirs, method_tree_contents
 from pipelex.cli.commands.run._inputs_file_loader import DetectedInputsFile, read_default_inputs_file
 from pipelex.cli.commands.run._run_core import COMMAND, execute_run, validate_run_flag_combination
-from pipelex.cli.commands.run._run_hosted import bundle_main_pipe_code, execute_hosted_run, refuse_local_only_flags, resolve_cli_run_execution
+from pipelex.cli.commands.run._run_hosted import (
+    bundle_main_pipe_code,
+    execute_hosted_run,
+    refuse_local_only_flags,
+    resolve_cli_run_execution,
+)
 from pipelex.cli.commands.run._run_output_folder import run_output_label
 from pipelex.cli.commands.run.exceptions import AmbiguousInputsFilesError, AutoDetectedInputsFileError
 from pipelex.cli.error_handlers import handle_pre_boot_config_error, handle_validate_bundle_error
@@ -131,6 +136,10 @@ def run_bundle_cmd(
             help="Origin of the hosted API a hosted run calls, scheme://host[:port]. Overrides PIPELEX_BASE_URL; default https://api.pipelex.com.",
         ),
     ] = None,
+    workspace: Annotated[
+        str | None,
+        typer.Option("--workspace", help=WORKSPACE_OPTION_HELP),
+    ] = None,
 ) -> None:
     """Run a pipeline from a bundle file (.mthds) or pipeline directory.
 
@@ -217,7 +226,7 @@ def run_bundle_cmd(
         )
         raise typer.Exit(1)
 
-    execution = resolve_cli_run_execution(hosted=hosted, base_url=base_url)
+    execution = resolve_cli_run_execution(hosted=hosted, base_url=base_url, workspace=workspace)
     if execution.is_hosted:
         refuse_local_only_flags(
             dry_run=dry_run,
@@ -246,6 +255,7 @@ def run_bundle_cmd(
             inputs=run_inputs,
             dynamic_output_concept_ref=dynamic_output_concept_ref,
             base_url=base_url,
+            workspace_id=workspace,
             output_label=run_output_label(pipe_ref=hosted_pipe_code),
             output_dir=output_dir,
             save_working_memory=save_working_memory,

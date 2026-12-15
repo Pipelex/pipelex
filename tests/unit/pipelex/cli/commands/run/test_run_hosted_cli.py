@@ -32,7 +32,7 @@ from pipelex.cli.commands.run.method_cmd import run_method_cmd
 from pipelex.cli.commands.run.pipe_cmd import run_pipe_cmd
 from pipelex.errors.problem import UNKNOWN_CODE_ITEM_DETAIL
 from pipelex.hosted.client_factory import PIPELEX_API_KEY_ENV_KEY, PIPELEX_BASE_URL_ENV_KEY
-from pipelex.hosted.error_rendering import HOSTED_MISSING_KEY_NEXT_STEP, describe_hosted_error
+from pipelex.hosted.error_rendering import HOSTED_MISSING_KEY_NEXT_STEP, HOSTED_WORKSPACE_NOT_FOUND_NEXT_STEP, describe_hosted_error
 from pipelex.hosted.exceptions import HostedMethodInvalidError, HostedRunPollingError
 from pipelex.hosted.hosted_run import HostedRunOutcome, HostedRunRequest
 from pipelex.hosted.run_config import RunExecution
@@ -68,6 +68,7 @@ inputs = { text = "Text" }
 output = "Text"
 prompt = "Summarize $text"
 """
+WORKSPACE_ID = "ws_0a1b2c3d"
 LIBRARY_BUNDLE = 'domain = "probe_lib"\n'
 REPORT_TEXT = "# Report\n\nAll good."
 HOSTED_RESULTS: dict[str, Any] = {
@@ -239,10 +240,12 @@ class TestRunHostedCli:
             {"hosted": True, "costs": False},
             {"hosted": True, "graph_full_data": True},
             {"hosted": False, "base_url": "https://api.pipelex.com"},
+            {"hosted": False, "workspace": WORKSPACE_ID},
+            {"hosted": True, "workspace": ""},
             {"hosted": True, "base_url": "https://api.pipelex.com/v1"},
         ],
     )
-    def test_local_only_flags_and_a_misplaced_base_url_are_refused(
+    def test_local_only_flags_and_a_misplaced_base_url_or_workspace_are_refused(
         self, mocker: MockerFixture, run_hosted: AsyncMock, bundle_dir: Path, flags: dict[str, Any]
     ) -> None:
         local_run = mocker.patch(f"{BUNDLE_CMD_MODULE}.execute_run")
@@ -253,6 +256,43 @@ class TestRunHostedCli:
         assert exc_info.value.exit_code == 1
         run_hosted.assert_not_awaited()
         local_run.assert_not_called()
+
+    @pytest.mark.parametrize("workspace", [WORKSPACE_ID, None], ids=["named", "not_named"])
+    @pytest.mark.parametrize("command", ["bundle", "pipe", "method"])
+    def test_the_workspace_flag_names_the_run_s_workspace(
+        self, mocker: MockerFixture, run_hosted: AsyncMock, bundle_dir: Path, tmp_path: Path, command: str, workspace: str | None
+    ) -> None:
+        mocker.patch(f"{PIPE_CMD_MODULE}.resolve_pipe_from_exports", return_value=None)
+        output_dir = str(tmp_path / "results")
+
+        match command:
+            case "bundle":
+                run_bundle_cmd(path=str(bundle_dir), hosted=True, workspace=workspace, output_dir=output_dir, no_pretty_print=True)
+            case "pipe":
+                library_dir = [str(bundle_dir)]
+                run_pipe_cmd(
+                    pipe_code="summarize", hosted=True, workspace=workspace, library_dir=library_dir, output_dir=output_dir, no_pretty_print=True
+                )
+            case _:
+                run_method_cmd(name="mt_abc123", hosted=True, workspace=workspace, output_dir=output_dir, no_pretty_print=True)
+
+        assert _hosted_request(run_hosted=run_hosted).workspace_id == workspace
+
+    def test_a_refused_workspace_is_named_in_the_report(self, mocker: MockerFixture, bundle_dir: Path) -> None:
+        """The hosted API words a workspace you are not in as a member that does not exist: the report names the workspace."""
+        failure_output = io.StringIO()
+        mocker.patch(f"{RUN_HOSTED_MODULE}.get_console", return_value=Console(file=io.StringIO(), width=250))
+        # Wide enough for the next step's whole line.
+        mocker.patch(f"{RUN_HOSTED_MODULE}.get_error_console", return_value=Console(file=failure_output, width=1000))
+        refusal = _refused_start(status=404, body=HostedRefusals.WORKSPACE_NOT_FOUND)
+        mocker.patch(f"{RUN_HOSTED_MODULE}.run_hosted", new=mocker.AsyncMock(side_effect=refusal))
+
+        with pytest.raises(typer.Exit):
+            run_bundle_cmd(path=str(bundle_dir), hosted=True, workspace=WORKSPACE_ID)
+
+        printed = failure_output.getvalue()
+        assert f"The workspace {WORKSPACE_ID} does not exist, or you are not in it." in printed
+        assert re.search(_row(label="Next step", value=HOSTED_WORKSPACE_NOT_FOUND_NEXT_STEP), printed)
 
     def test_a_pipe_run_with_no_library_is_refused(self, mocker: MockerFixture, run_hosted: AsyncMock, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("PIPELEXPATH", raising=False)
@@ -282,7 +322,7 @@ class TestRunHostedCli:
             run_bundle_cmd(path=str(bundle_dir), hosted=True)
 
         assert exc_info.value.exit_code == 1
-        print_failure.assert_called_once_with(error=unreachable, credential_sent=True)
+        print_failure.assert_called_once_with(error=unreachable, credential_sent=True, workspace_id=None)
 
     def test_a_bundle_file_without_a_library_sends_pipelexpath(
         self, monkeypatch: pytest.MonkeyPatch, run_hosted: AsyncMock, bundle_dir: Path, tmp_path: Path

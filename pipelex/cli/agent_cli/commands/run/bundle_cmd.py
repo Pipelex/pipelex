@@ -34,7 +34,7 @@ from pipelex.cli.agent_cli.commands.run._run_hosted import (
 )
 from pipelex.cli.agent_cli.commands.run.stdin_resolver import parse_cli_inputs
 from pipelex.cli.bundle_target_resolution import list_bundle_file_tree, resolve_method_folder_run
-from pipelex.cli.commands.run._hosted_sources import hosted_library_dirs, method_tree_contents
+from pipelex.cli.commands.run._hosted_sources import WORKSPACE_OPTION_HELP, hosted_library_dirs, method_tree_contents
 from pipelex.cli.commands.run._run_output_folder import bundle_run_outputs_dir
 from pipelex.hosted.exceptions import HostedRunSourceError
 from pipelex.hosted.hosted_run import HostedRunRequest
@@ -116,6 +116,10 @@ def run_bundle_cmd(
         str | None,
         typer.Option("--base-url", help=BASE_URL_OPTION_HELP),
     ] = None,
+    workspace: Annotated[
+        str | None,
+        typer.Option("--workspace", help=WORKSPACE_OPTION_HELP),
+    ] = None,
 ) -> None:
     """Execute a pipeline from a bundle file (.mthds) or pipeline directory.
 
@@ -139,7 +143,7 @@ def run_bundle_cmd(
 
     # Where the run executes is settled before the method is read: a refusal of the method found while reading it is the
     # one a runner would answer for it, and a run on a runner reports it as the runner would, in the caller's view.
-    execution = resolve_agent_run_execution(runner=runner, hosted=hosted, base_url=base_url)
+    execution = resolve_agent_run_execution(runner=runner, hosted=hosted, base_url=base_url, workspace=workspace)
     if execution.is_hosted:
         refuse_local_only_flags(dry_run=dry_run, mock_inputs=mock_inputs)
 
@@ -265,6 +269,7 @@ def run_bundle_cmd(
             pipe_code=hosted_pipe_code,
             inputs=pipeline_inputs,
             inputs_base_dir=parsed_inputs.inputs_base_dir,
+            workspace_id=workspace,
         )
         run_hosted_for_agent(request=request, base_url=base_url, with_memory=with_memory, output_format=output_format)
         return

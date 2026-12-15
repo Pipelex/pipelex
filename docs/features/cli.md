@@ -38,7 +38,7 @@ Package manifest management is currently exposed through the lowercase `mthds` C
 
 ## Execution Options
 
-- **Where it runs** — `--hosted` runs on the hosted Pipelex API, with only a Pipelex API key, and `--local` on this machine, with your own provider keys; without either, the run follows `[run] execution`. `--base-url` points a hosted run at another origin. See [Running on the Hosted API](../tools/cli/run.md#running-on-the-hosted-api)
+- **Where it runs** — `--hosted` runs on the hosted Pipelex API, with only a Pipelex API key, and `--local` on this machine, with your own provider keys; without either, the run follows `[run] execution`. `--base-url` points a hosted run at another origin, and `--workspace` names the workspace of your organization it goes in. See [Running on the Hosted API](../tools/cli/run.md#running-on-the-hosted-api)
 - **Dry run** — `--dry-run` executes with mocked LLM responses to test pipeline logic without API calls
 - **Mock inputs** — `--mock-inputs` generates synthetic inputs so you can test a pipeline without preparing real data (requires `--dry-run`)
 - **Graph generation** — `--graph`, `--graph-full-data`, `--graph-no-data` for visual execution inspection

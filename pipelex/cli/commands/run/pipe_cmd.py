@@ -5,7 +5,7 @@ from typing import Annotated
 
 import typer
 
-from pipelex.cli.commands.run._hosted_sources import hosted_pipe_library_contents
+from pipelex.cli.commands.run._hosted_sources import WORKSPACE_OPTION_HELP, hosted_pipe_library_contents
 from pipelex.cli.commands.run._run_core import COMMAND, execute_run, validate_run_flag_combination
 from pipelex.cli.commands.run._run_hosted import execute_hosted_run, refuse_local_only_flags, resolve_cli_run_execution
 from pipelex.cli.commands.run._run_output_folder import run_output_label
@@ -119,6 +119,10 @@ def run_pipe_cmd(
             help="Origin of the hosted API a hosted run calls, scheme://host[:port]. Overrides PIPELEX_BASE_URL; default https://api.pipelex.com.",
         ),
     ] = None,
+    workspace: Annotated[
+        str | None,
+        typer.Option("--workspace", help=WORKSPACE_OPTION_HELP),
+    ] = None,
 ) -> None:
     """Run a pipe by code.
 
@@ -158,7 +162,7 @@ def run_pipe_cmd(
         else:
             library_dir = [*extra_dirs, *library_dir]
 
-    execution = resolve_cli_run_execution(hosted=hosted, base_url=base_url)
+    execution = resolve_cli_run_execution(hosted=hosted, base_url=base_url, workspace=workspace)
     if execution.is_hosted:
         refuse_local_only_flags(
             dry_run=dry_run,
@@ -181,6 +185,7 @@ def run_pipe_cmd(
             inputs=inputs,
             dynamic_output_concept_ref=dynamic_output_concept_ref,
             base_url=base_url,
+            workspace_id=workspace,
             output_label=run_output_label(pipe_ref=pipe_code),
             output_dir=output_dir,
             save_working_memory=save_working_memory,
