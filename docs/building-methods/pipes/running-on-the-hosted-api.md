@@ -51,6 +51,16 @@ results = await client.start_and_wait(
 
 The client lists the tree as every MTHDS client lists it, so a `.gitignore`d or hidden file, and a run's `inputs.json`, stay out. A small tree travels inline; a larger one by the hash of each file, once the client has uploaded the files the hosted API lacks.
 
+A run goes in one workspace of your organization: a stored method's in the method's own, any other in the one `workspace_id` names, which you must be a Builder or a Workspace admin of, or in the Default one when you leave it out. `start_and_wait`, `start` and `execute` all take it:
+
+```python
+results = await client.start_and_wait(
+    method_ref="github.com/Pipelex/methods/text_stats@v0.2.0",
+    inputs={"text": "Hello world. Second sentence."},
+    workspace_id="ws_abc123",
+)
+```
+
 ## Inputs That Name Local Files
 
 The hosted API cannot read your machine's files, so a document or an image given as a local path is uploaded first. `prepare_inputs` reads the pipe's signature from the hosted API, uploads each local file found at a document or image input, and returns the inputs with each one replaced by its storage URI. It takes the method the same way the run does, and the pipe as its qualified ref, `domain.pipe_code`:
@@ -69,6 +79,8 @@ results = await client.start_and_wait(
 ```
 
 A relative path is read from the working directory, and a `file://` URI is not decoded, so pass the path itself. `http(s)://` URLs are passed through for the hosted API to fetch. Call `prepare_inputs` only when the inputs name a local file: other inputs can go to the run as they are.
+
+The files are uploaded to the Default workspace unless told otherwise, and a stored file given as an input must be in the workspace the run goes in. For a run in another workspace, pass `upload=UploadKindOptions(workspace_id="ws_abc123")`, from `pipelex_sdk.upload`, with the workspace the run goes in.
 
 Two cases where `pipelex run --hosted` goes further than `prepare_inputs`:
 

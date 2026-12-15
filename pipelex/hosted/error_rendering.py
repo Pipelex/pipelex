@@ -4,7 +4,7 @@ Every error of a hosted run that is not pipelex's own arrives as one of pipelex-
 the protocol's `PipelineRequestError` and carry the failure as the standard's problem document (`exc.problem`): the
 runner's own when it answered one, and otherwise the code the client states. pipelex's own derive from `HostedRunError`
 and give theirs (:meth:`PipelexError.to_problem`). The problem is reported as it came, in the caller's view, since the
-runner is someone else's runtime (:func:`received_problem`), with two readings of this client's own
+runner is someone else's runtime (:func:`received_problem`), with three readings of this client's own
 (:func:`hosted_failure_problem`):
 
 - an answer that is no problem document, the bare answer of the hosted edge, a gateway or a proxy, which pipelex-sdk
@@ -12,7 +12,9 @@ runner is someone else's runtime (:func:`received_problem`), with two readings o
   and a refused credential or a route the server does not serve takes the next step that names this client's settings.
   This reading stays written by hand until the registry records it and every client generates it;
 - a failure the client met on its own side, such as a runner that cannot be reached, a run past the wait or a file that
-  could not be uploaded, takes the next step this client tailors for it, naming its settings and the run.
+  could not be uploaded, takes the next step this client tailors for it, naming its settings and the run;
+- a refusal of the workspace a run goes in, or of an input for the workspace its file is in, whose code's own sentence
+  names a member or a field of the request, gets a sentence and a next step in the words of `--workspace`.
 
 Both CLIs report the same problem (:func:`describe_hosted_error`): the agent CLI prints it as JSON or Markdown
 (`pipelex/cli/agent_cli/commands/run/_run_hosted.py`), the human CLI as the rows of its failure panels
@@ -48,6 +50,7 @@ from pydantic import BaseModel, ValidationError
 
 from pipelex.base_exceptions import PipelexError
 from pipelex.errors.problem import PipelexProblem, ProblemView, caller_view_of, make_problem
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.hosted.client_factory import HOSTED_API_DEFAULT_BASE_URL, PIPELEX_API_KEY_ENV_KEY, PIPELEX_BASE_URL_ENV_KEY
 from pipelex.hosted.exceptions import HostedMethodInvalidError, HostedRunError, HostedRunInterruptedError, HostedRunPollingError
 
@@ -96,6 +99,25 @@ HOSTED_FILE_REFUSED_NEXT_STEP = (
     "report it with the SHA-256 the message names"
 )
 
+#: What a run goes in when its command names no workspace, the end of every next step about `--workspace`.
+_WITHOUT_WORKSPACE_STEP = "without --workspace, a stored method runs in its own workspace and any other run goes in the organization's Default one"
+#: The next step of a run refused for a workspace that does not exist, or that the caller is not in: one answer for both.
+HOSTED_WORKSPACE_NOT_FOUND_NEXT_STEP = (
+    f"Check the id given with --workspace: it names a workspace you are in, of the organization your API key belongs to; {_WITHOUT_WORKSPACE_STEP}"
+)
+#: The next step of a run refused for the caller's role in the workspace it names.
+HOSTED_WORKSPACE_ROLE_NEXT_STEP = (
+    "Ask a Workspace admin to make you a Builder there, or name with --workspace a workspace you are a Builder or a Workspace admin of; "
+    f"{_WITHOUT_WORKSPACE_STEP}"
+)
+#: The next step of a stored method's run that names another workspace than the method's.
+HOSTED_WORKSPACE_OF_METHOD_NEXT_STEP = "Drop --workspace, or give it the id of the workspace the method is in"
+#: The next step of a run refused for a stored file of its inputs, a local one uploaded for it included.
+HOSTED_INPUT_FILE_WORKSPACE_NEXT_STEP = (
+    "Name the workspace the run goes in with --workspace, for a stored method the one it is in, so that local files are uploaded there, "
+    "or give a stored file of that workspace that you may read"
+)
+
 #: The parts of a problem, each read against the model that declares its members, so that a member neither the standard
 #: nor Pipelex declares is left out at every level. A problem's `params` and a fix's `ops` are the code's and the
 #: operation's own and are kept whole; the nested `run_error` and Pipelex's other members are read apart.
@@ -103,6 +125,8 @@ PROBLEM_PARTS: dict[type[BaseModel], dict[str, type[BaseModel]]] = {
     PipelexProblem: {"next_step": NextStep, "location": ProblemLocation, "errors": ProblemItem},
     ProblemItem: {"location": ProblemLocation, "suggested_fix": SuggestedFix},
 }
+#: What the field of a `request.invalid` problem starts with when it names an input of the run.
+_INPUT_FIELD_PREFIX = "inputs."
 #: Pipelex's members beside the standard's, each of which a problem a runner sent may carry in a shape this version does
 #: not read: it is read apart and left out alone when it does not read, never losing the problem around it.
 _PIPELEX_PROBLEM_MEMBERS: tuple[str, ...] = ("request_id", "run_error", "diagnostics")
@@ -341,6 +365,53 @@ def tailored_next_step(*, error: PipelineRequestError) -> str | None:
             return None
 
 
+class _WorkspaceRefusalReading(NamedTuple):
+    """What a refusal about workspaces says in the words of the command: the sentence its problem lacks, and the next step."""
+
+    message: str
+    next_step: str
+
+
+def _workspace_refusal_reading(*, error: PipelineRequestError, workspace_id: str | None) -> _WorkspaceRefusalReading | None:
+    """The reading of an answer refusing the workspace a run names, or an input's file for the workspace it is in.
+
+    The hosted API answers them under codes whose sentence names something else: a workspace that does not exist or that
+    the caller is not in is `pipelex.org.not_found`, worded as a member; a role that may not start the run there is
+    `auth.forbidden`; another workspace than the stored method's is `request.invalid` on the field `workspace_id`, and an
+    input naming a stored file outside the run's workspace the same code on the field `inputs.<name>`. The first two are
+    read so only for a run that named a workspace, its start's refusal or that of a file uploaded for it.
+
+    Args:
+        error: The error pipelex-sdk raised.
+        workspace_id: The workspace the run named, `None` when it named none.
+
+    Returns:
+        The reading, or ``None`` for any other failure.
+    """
+    if not isinstance(error, ApiResponseError | UploadAuthenticationError):
+        return None
+    code = error.problem.code
+    if workspace_id is not None and code == PipelexErrorCode.ORG_NOT_FOUND:
+        message = f"The workspace {workspace_id} does not exist, or you are not in it."
+        return _WorkspaceRefusalReading(message=message, next_step=HOSTED_WORKSPACE_NOT_FOUND_NEXT_STEP)
+    if workspace_id is not None and code == CoreCode.AUTH_FORBIDDEN:
+        message = f"Your role in the workspace {workspace_id} does not let you start this run there."
+        return _WorkspaceRefusalReading(message=message, next_step=HOSTED_WORKSPACE_ROLE_NEXT_STEP)
+    if code != CoreCode.REQUEST_INVALID or error.problem.params is None:
+        return None
+    field = error.problem.params.as_wire().get("field")
+    if not isinstance(field, str):
+        return None
+    if workspace_id is not None and field == "workspace_id":
+        message = f"The method runs in its own workspace, and --workspace names another one, {workspace_id}."
+        return _WorkspaceRefusalReading(message=message, next_step=HOSTED_WORKSPACE_OF_METHOD_NEXT_STEP)
+    if field.startswith(_INPUT_FIELD_PREFIX):
+        name = field.removeprefix(_INPUT_FIELD_PREFIX)
+        message = f"The input '{name}' names a stored file this run cannot use: its files must be in the workspace it goes in."
+        return _WorkspaceRefusalReading(message=message, next_step=HOSTED_INPUT_FILE_WORKSPACE_NEXT_STEP)
+    return None
+
+
 def _method_invalid_problem(*, error: HostedMethodInvalidError) -> PipelexProblem:
     """The problem of a method pipe-io's verdict found does not load: `method.invalid`, listing the verdict's items as they came.
 
@@ -355,7 +426,7 @@ def _method_invalid_problem(*, error: HostedMethodInvalidError) -> PipelexProble
     return head.model_copy(update={"errors": verdict_items or None})
 
 
-def hosted_failure_problem(*, error: PipelineRequestError | HostedRunError, credential_sent: bool) -> PipelexProblem:
+def hosted_failure_problem(*, error: PipelineRequestError | HostedRunError, credential_sent: bool, workspace_id: str | None = None) -> PipelexProblem:
     """The problem of a run on a runner that failed, in the caller's view: the runner's, the client's, or pipelex's own.
 
     - An answer the hosted API, or a server in front of it, gave is the runner's own problem document when its body is
@@ -367,10 +438,13 @@ def hosted_failure_problem(*, error: PipelineRequestError | HostedRunError, cred
     - A failure pipelex detects itself is its `HostedRunError`'s problem, naming the run the hosted API acknowledged
       when there is one, and a method the hosted API found does not load lists the verdict's items as its `errors`,
       as they came, by their declared members alone (:func:`_method_invalid_problem`).
+    - A refusal about workspaces keeps its problem, with the next step this client words for `--workspace`
+      (:func:`_workspace_refusal_reading`).
 
     Args:
         error: The failure.
         credential_sent: Whether the run's requests carried a key, which tells a refused key from a missing one.
+        workspace_id: The workspace the run named, `None` when it named none.
 
     Returns:
         The problem, in the caller's view.
@@ -381,10 +455,15 @@ def hosted_failure_problem(*, error: PipelineRequestError | HostedRunError, cred
         return _method_invalid_problem(error=error)
     if isinstance(error, HostedRunError):
         return error.to_problem(view=ProblemView.CALLER)
+    workspace_refusal = _workspace_refusal_reading(error=error, workspace_id=workspace_id)
     if isinstance(error, ApiResponseError):
-        return _answered_problem(error=error, credential_sent=credential_sent)
-    problem = received_problem(problem=error.problem)
-    tailored = tailored_next_step(error=error)
+        problem = _answered_problem(error=error, credential_sent=credential_sent)
+        tailored = None
+    else:
+        problem = received_problem(problem=error.problem)
+        tailored = tailored_next_step(error=error)
+    if workspace_refusal is not None:
+        tailored = workspace_refusal.next_step
     if tailored is None:
         return problem
     return problem.model_copy(update={"next_step": NextStep(kind=problem.next_step.kind, detail=tailored)})
@@ -405,29 +484,34 @@ class HostedErrorView(NamedTuple):
     advice: str | None
 
 
-def describe_hosted_error(*, error: PipelineRequestError | HostedRunError, credential_sent: bool) -> HostedErrorView:
+def describe_hosted_error(*, error: PipelineRequestError | HostedRunError, credential_sent: bool, workspace_id: str | None = None) -> HostedErrorView:
     """Read a hosted run's failure off the error pipelex-sdk or pipelex raised, as both CLIs report it.
 
     pipelex's own errors give their sentence and their advice. Every error of pipelex-sdk's own gives its sentence,
     which says what its code's parameters cannot: the reason a run that failed stored, how long the client waited for
     one that did not finish, that a completed run delivered no main output. An answer's refusal and a runner that
     cannot be reached give none, their problem saying it all, where their sentence would quote a raw body or a
-    transport's class, and so does an error of the MTHDS client's.
+    transport's class, and so does an error of the MTHDS client's. A refusal about workspaces is the one answer that gives a
+    sentence, this client's own, since its problem's names a member or a field (:func:`_workspace_refusal_reading`).
 
     Args:
         error: The SDK's error, or one pipelex raised during the run.
         credential_sent: Whether the run's requests carried a key, which tells a refused key from a missing one.
+        workspace_id: The workspace the run named, `None` when it named none.
 
     Returns:
         The problem, the error's own sentence and pipelex's own advice.
     """
-    problem = hosted_failure_problem(error=error, credential_sent=credential_sent)
+    problem = hosted_failure_problem(error=error, credential_sent=credential_sent, workspace_id=workspace_id)
     message: str | None
     advice: str | None
     if isinstance(error, PipelexError):
         message = error.message
         advised_action = error.advised_action()
         advice = advised_action.detail if advised_action is not None else None
+    elif (workspace_refusal := _workspace_refusal_reading(error=error, workspace_id=workspace_id)) is not None:
+        message = workspace_refusal.message
+        advice = None
     elif isinstance(error, PipelexRequestError) and not isinstance(error, ApiResponseError | ApiUnreachableError):
         message = str(error)
         advice = None

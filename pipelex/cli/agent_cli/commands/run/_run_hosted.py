@@ -66,11 +66,13 @@ _INTERRUPTED_EXIT_CODE = 130
 STORED_TEXT_NOT_LOADED_WARNING = "stored_text_not_loaded"
 
 
-def resolve_agent_run_execution(*, runner: RunExecution | None, hosted: bool | None, base_url: str | None) -> RunExecution:
+def resolve_agent_run_execution(*, runner: RunExecution | None, hosted: bool | None, base_url: str | None, workspace: str | None) -> RunExecution:
     """Where this `pipelex-agent run` executes: `--runner` or `--hosted`/`--local`, else `[run] execution`, else local.
 
     `--runner` and the flag pair name the same choice, so they must agree when both are given. `--base-url` names the
-    hosted API a hosted run calls, so it is refused on a run that executes locally rather than ignored.
+    hosted API a hosted run calls and `--workspace` the workspace it goes in, so either is refused on a run that executes
+    locally rather than ignored. An empty `--workspace`, such as an unset variable's, is refused too, rather than read as
+    absent, which would run in another workspace than the one meant.
     """
     from_flag = RunExecution.from_hosted_flag(hosted=hosted)
     requested = runner or from_flag
@@ -90,6 +92,18 @@ def resolve_agent_run_execution(*, runner: RunExecution | None, hosted: bool | N
             "--base-url names the hosted API a hosted run calls, and this run executes locally. Add --runner hosted, or drop --base-url.",
             argument="--base-url",
             reason="only applies to a hosted run",
+        )
+    if workspace is not None and not execution.is_hosted:
+        agent_argument_error(
+            "--workspace names the workspace a hosted run goes in, and this run executes locally. Add --runner hosted, or drop --workspace.",
+            argument="--workspace",
+            reason="only applies to a hosted run",
+        )
+    if workspace is not None and not workspace.strip():
+        agent_argument_error(
+            "--workspace is empty. Give the workspace's id (ws_…), or drop --workspace.",
+            argument="--workspace",
+            reason="empty",
         )
     return execution
 
@@ -129,7 +143,9 @@ def agent_error_method_refusal(*, error: PipelexError, message: str, execution: 
     agent_error_problem(problem=problem, cause=error, noted_error=usage_stats_error(error=error))
 
 
-def agent_error_hosted(*, error: PipelineRequestError | HostedRunError, credential_sent: bool, exit_code: int = 1) -> NoReturn:
+def agent_error_hosted(
+    *, error: PipelineRequestError | HostedRunError, credential_sent: bool, workspace_id: str | None, exit_code: int = 1
+) -> NoReturn:
     """Report a run on a runner that failed as its problem, and exit with `exit_code`.
 
     The problem, the sentence beside it and the advice the Markdown prints as its tip are the ones the human CLI prints
@@ -138,7 +154,7 @@ def agent_error_hosted(*, error: PipelineRequestError | HostedRunError, credenti
     says, except for a refusal a server answered, which they record by the code and domain its body sent alone, and not
     at all when it sent none, never by the client's reading of its status.
     """
-    view = describe_hosted_error(error=error, credential_sent=credential_sent)
+    view = describe_hosted_error(error=error, credential_sent=credential_sent, workspace_id=workspace_id)
     noted_error = sent_usage_stats_error(error=error) if isinstance(error, ApiResponseError) else usage_stats_error(error=error)
     agent_error_problem(problem=view.problem, cause=error, noted_error=noted_error, message=view.message, exit_code=exit_code)
 
@@ -226,9 +242,9 @@ def run_hosted_for_agent(*, request: HostedRunRequest, base_url: str | None, wit
     except (KeyboardInterrupt, asyncio.CancelledError):
         # Ctrl-C stops the wait, not the run: the problem names the run that keeps going.
         interrupted = HostedRunInterruptedError(pipeline_run_id=started_run_ids[-1] if started_run_ids else None)
-        agent_error_hosted(error=interrupted, credential_sent=credential_sent, exit_code=_INTERRUPTED_EXIT_CODE)
+        agent_error_hosted(error=interrupted, credential_sent=credential_sent, workspace_id=request.workspace_id, exit_code=_INTERRUPTED_EXIT_CODE)
     except (PipelineRequestError, HostedRunError) as exc:
-        agent_error_hosted(error=exc, credential_sent=credential_sent)
+        agent_error_hosted(error=exc, credential_sent=credential_sent, workspace_id=request.workspace_id)
     except Exception as exc:  # ruff: ignore[blind-except]
         # Agent CLI command boundary: a failure no arm above names is this process's own, so it is reported as a local
         # run's is, in the operator's view: a Pipelex error under its own code, any other exception, such as a results

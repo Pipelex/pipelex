@@ -33,9 +33,13 @@ from pipelex.hosted.error_rendering import (
     HOSTED_FILE_REFUSED_NEXT_STEP,
     HOSTED_FILE_STORAGE_ERROR_NEXT_STEP,
     HOSTED_FILE_UNREACHABLE_NEXT_STEP,
+    HOSTED_INPUT_FILE_WORKSPACE_NEXT_STEP,
     HOSTED_MISSING_KEY_NEXT_STEP,
     HOSTED_REFUSAL_NEXT_STEPS_BY_STATUS,
     HOSTED_UNREACHABLE_NEXT_STEP,
+    HOSTED_WORKSPACE_NOT_FOUND_NEXT_STEP,
+    HOSTED_WORKSPACE_OF_METHOD_NEXT_STEP,
+    HOSTED_WORKSPACE_ROLE_NEXT_STEP,
     describe_hosted_error,
     tailored_next_step,
 )
@@ -50,6 +54,7 @@ from tests.unit.pipelex.cli.agent_cli.cases import StoredRunReports
 from tests.unit.pipelex.hosted.cases import HostedRefusals
 
 API_URL = "https://api.test"
+WORKSPACE_ID = "ws_0a1b2c3d"
 #: The request id the hosted edge names in its `X-Request-ID` header.
 HEADER_REQUEST_ID = "01M55PHEADER000000000000000"
 
@@ -128,6 +133,51 @@ class TestHostedErrorRendering:
             assert problem.next_step.detail == sent["next_step"]["detail"]
             assert problem.effective_retry == sent["retry"]
             assert problem.retry_after == retry_after
+
+    @pytest.mark.parametrize(
+        ("status", "body", "workspace_id", "said", "next_step"),
+        [
+            (404, HostedRefusals.WORKSPACE_NOT_FOUND, WORKSPACE_ID, f"The workspace {WORKSPACE_ID} does not", HOSTED_WORKSPACE_NOT_FOUND_NEXT_STEP),
+            (403, HostedRefusals.WORKSPACE_ROLE, WORKSPACE_ID, f"Your role in the workspace {WORKSPACE_ID}", HOSTED_WORKSPACE_ROLE_NEXT_STEP),
+            (422, HostedRefusals.WORKSPACE_OF_ANOTHER_METHOD, WORKSPACE_ID, "runs in its own workspace", HOSTED_WORKSPACE_OF_METHOD_NEXT_STEP),
+            (422, HostedRefusals.INPUT_OF_ANOTHER_WORKSPACE, WORKSPACE_ID, "The input 'letter'", HOSTED_INPUT_FILE_WORKSPACE_NEXT_STEP),
+            (422, HostedRefusals.INPUT_OF_ANOTHER_WORKSPACE, None, "The input 'letter'", HOSTED_INPUT_FILE_WORKSPACE_NEXT_STEP),
+        ],
+        ids=["not_found", "role", "another_than_the_method_s", "input_file", "input_file_with_no_workspace_named"],
+    )
+    def test_a_refusal_about_workspaces_reads_in_the_words_of_the_command(
+        self, status: int, body: str, workspace_id: str | None, said: str, next_step: str
+    ) -> None:
+        """The hosted API words these refusals by a member or a field of its request: the problem is kept as it came, with
+        a sentence and a next step naming the workspace and `--workspace`.
+        """
+        error = _refusal(status=status, body=body)
+
+        view = describe_hosted_error(error=error, credential_sent=True, workspace_id=workspace_id)
+
+        assert view.message is not None
+        assert said in view.message
+        assert view.advice is None
+        sent = _sent(body)
+        assert view.problem.to_wire() == {**sent, "next_step": {**sent["next_step"], "detail": next_step}}
+
+    @pytest.mark.parametrize(("status", "body"), [(404, HostedRefusals.WORKSPACE_NOT_FOUND), (403, HostedRefusals.WORKSPACE_ROLE)])
+    def test_a_refusal_of_a_run_naming_no_workspace_is_not_read_as_one_of_its_workspace(self, status: int, body: str) -> None:
+        view = describe_hosted_error(error=_refusal(status=status, body=body), credential_sent=True)
+
+        assert view.message is None
+        assert view.problem.to_wire() == _sent(body)
+
+    def test_an_upload_refused_for_its_workspace_does_not_point_at_the_key(self) -> None:
+        """pipelex-sdk raises it as a refused credential, but the key is fine: the workspace is what to change."""
+        refusal = _refusal(status=404, body=HostedRefusals.WORKSPACE_NOT_FOUND, route="version")
+        error = UploadAuthenticationError(f'Upload of "a.pdf" to the workspace "{WORKSPACE_ID}" was refused (404)', status=404, cause=refusal)
+
+        view = describe_hosted_error(error=error, credential_sent=True, workspace_id=WORKSPACE_ID)
+
+        assert view.message == f"The workspace {WORKSPACE_ID} does not exist, or you are not in it."
+        assert view.problem.code == "pipelex.org.not_found"
+        assert view.problem.next_step.detail == HOSTED_WORKSPACE_NOT_FOUND_NEXT_STEP
 
     @pytest.mark.parametrize(
         ("status", "body", "route", "credential_sent", "code", "next_step"),
