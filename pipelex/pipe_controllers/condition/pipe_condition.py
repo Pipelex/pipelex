@@ -1,12 +1,13 @@
 from typing import TYPE_CHECKING, Any, Literal
 
-from mthds.protocol.problem.registry import CoreCode, MethodOptionalUnhandledSite
+from mthds.protocol.problem.registry import CoreCode, MethodOptionalUnhandledSite, MethodOutputMultiplicityMismatchExpected
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 from typing_extensions import override
 
 from pipelex.cogt.templating.template_preprocessor import rewrite_template_sigils
 from pipelex.cogt.templating.template_rendering import render_template
 from pipelex.core.concepts.choice_options import PresentationWords
+from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.working_memory import MAIN_STUFF_NAME, WorkingMemory
@@ -14,10 +15,12 @@ from pipelex.core.pipes.exceptions import PIPE_OUTPUT_NAME, PipeRunError, PipeVa
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.inputs.input_stuff_specs_factory import InputStuffSpecsFactory
 from pipelex.core.pipes.pipe_output import PipeOutput
+from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
+from pipelex.core.pipes.variable_multiplicity import PresenceMarker, VariableMultiplicity, is_multiplicity_compatible, multiplicity_kind
 from pipelex.core.stuffs.stuff import Stuff
 from pipelex.graph.condition_output_merge import ConditionOutputMerge, ConditionOutputTyping
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
-from pipelex.interpreter_hub import get_optional_pipe, get_pipe_router, get_required_pipe
+from pipelex.interpreter_hub import get_native_concept, get_optional_pipe, get_pipe_router, get_required_pipe
 from pipelex.kernel.stored_value_ops import load_stored_values_read_from_memory
 from pipelex.pipe_controllers.absence_taint import (
     ConditionTaintAnalysis,
@@ -334,10 +337,21 @@ class PipeCondition(PipeController):
         # otherwise the no-output path would be invisible to the type system, which is exactly
         # the invisible-optional wart this feature removes.
         if self._continue_reachable and not self.output.presence.is_optional:
+            # Nothing here knows what the outcome pipes give, the library not being complete yet, so the advice says what loads for
+            # each case: `?` over an outcome giving a list is refused in its turn (`_refuse_unfitting_outcome_multiplicity`).
+            anything_ref = f"{NativeConceptCode.ANYTHING}?"
+            remedy: str
+            if self.output.concept.code in {NativeConceptCode.DYNAMIC, NativeConceptCode.ANYTHING}:
+                remedy = f"Declare it as '{anything_ref}'."
+            else:
+                remedy = (
+                    f"Declare it as '{self._render_output_ref(presence=PresenceMarker.OPTIONAL)}' when every outcome pipe gives one value. A list "
+                    "cannot be marked optional, so when they give lists, map that case to a pipe giving an empty list and declare "
+                    f"'{self._render_output_ref(multiplicity=True)}'. '{anything_ref}' takes any outcome."
+                )
             msg = (
                 f"PipeCondition '{self.code}' can resolve to 'continue', which resolves the declared output as absent, "
-                f"but its output '{self.output.concept.concept_ref}' is not declared optional. "
-                f"Declare the output optional ('{self.output.concept.concept_ref}?'), or remove the 'continue' outcome."
+                f"but its output '{self.output.concept.concept_ref}' is not declared optional. {remedy}"
             )
             raise PipeValidationError(
                 message=msg,
@@ -347,13 +361,99 @@ class PipeCondition(PipeController):
                 provided_concept_code=self.output.concept.concept_ref,
             ).with_params(input=PIPE_OUTPUT_NAME, site=MethodOptionalUnhandledSite.CONDITION_OUTPUT)
 
+    def _render_output_ref(
+        self, *, concept: Concept | None = None, multiplicity: VariableMultiplicity | None = None, presence: PresenceMarker = PresenceMarker.PLAIN
+    ) -> str:
+        """An output as this condition's bundle would declare it, of the declared output's own concept unless another is given."""
+        return StuffSpec(concept=concept or self.output.concept, multiplicity=multiplicity, presence=presence).to_bundle_representation(
+            relative_to_domain=self.domain_code
+        )
+
+    @property
+    def _is_output_open_to_any_outcome(self) -> bool:
+        """Whether the declared output is one `Anything` or `Dynamic`, which takes one value or a list of any concept."""
+        return not self.output.is_multiple() and self.output.concept.code in {NativeConceptCode.DYNAMIC, NativeConceptCode.ANYTHING}
+
+    def _refuse_unfitting_outcome_multiplicity(self, *, outcome_pipes: list[PipeAbstract]) -> None:
+        """Refuse an outcome pipe whose output multiplicity the declared output does not fit, the default outcome's included.
+
+        What reads the condition's result is checked against the declaration, so an outcome giving a list under a declared single
+        value, or the reverse, would reach it unchecked. An open list takes a fixed count, and a fixed count only itself. One
+        `Anything` or `Dynamic` takes any outcome. The presence markers are compared apart from this.
+
+        Raises:
+            PipeValidationError: ``INADEQUATE_OUTPUT_MULTIPLICITY`` naming the outcome pipe, and what to declare instead.
+        """
+        if self._is_output_open_to_any_outcome:
+            return
+        unfitting_pipe = next(
+            (
+                outcome_pipe
+                for outcome_pipe in outcome_pipes
+                if not is_multiplicity_compatible(source_multiplicity=outcome_pipe.output.multiplicity, target_multiplicity=self.output.multiplicity)
+            ),
+            None,
+        )
+        if unfitting_pipe is None:
+            return
+        declared_ref = self.output.to_bundle_representation(relative_to_domain=self.domain_code)
+        outcome_ref = unfitting_pipe.output.to_bundle_representation(relative_to_domain=self.domain_code)
+        msg = (
+            f"PipeCondition '{self.code}' declares its output as '{declared_ref}', but its outcome pipe '{unfitting_pipe.code}' gives "
+            f"'{outcome_ref}'. {self._multiplicity_remedy(outcome_pipes=outcome_pipes)}"
+        )
+        raise PipeValidationError(
+            message=msg,
+            error_type=PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY,
+            domain_code=self.domain_code,
+            pipe_code=self.code,
+            provided_concept_code=unfitting_pipe.output.concept.concept_ref,
+            required_concept_codes=[self.output.concept.concept_ref],
+        ).with_params(
+            declared=multiplicity_kind(multiplicity=self.output.multiplicity),
+            # Never a fixed count, as the advice never recommends one: an open list takes any.
+            expected=MethodOutputMultiplicityMismatchExpected.LIST
+            if unfitting_pipe.output.is_multiple()
+            else MethodOutputMultiplicityMismatchExpected.SINGLE,
+        )
+
+    def _multiplicity_remedy(self, *, outcome_pipes: list[PipeAbstract]) -> str:
+        """What to change when an outcome's multiplicity does not fit: an output this check and those after it accept, so its
+        concept and its `?` are advised with its multiplicity. A list is advised open, which takes any count.
+        """
+        outcome_concepts = {outcome_pipe.output.concept.concept_ref: outcome_pipe.output.concept for outcome_pipe in outcome_pipes}
+        anything_concept = get_native_concept(native_concept=NativeConceptCode.ANYTHING)
+        common_concept = next(iter(outcome_concepts.values())) if len(outcome_concepts) == 1 else anything_concept
+        presence = PresenceMarker.OPTIONAL if self._may_output_be_absent() else PresenceMarker.PLAIN
+        list_ref = self._render_output_ref(concept=common_concept, multiplicity=True)
+        list_pipes = [outcome_pipe for outcome_pipe in outcome_pipes if outcome_pipe.output.is_multiple()]
+        if not list_pipes:
+            return f"Declare the condition's output as '{self._render_output_ref(concept=common_concept, presence=presence)}'."
+        if len(list_pipes) == len(outcome_pipes) and not self._continue_reachable:
+            return f"Declare the condition's output as '{list_ref}'."
+        continue_advice = ", with a pipe giving an empty one in place of 'continue'" if self._continue_reachable else ""
+        return (
+            f"Declare the condition's output as '{self._render_output_ref(concept=anything_concept, presence=presence)}', which takes any "
+            f"outcome, or make every outcome give a list{continue_advice}, and declare it as '{list_ref}'."
+        )
+
+    def _may_output_be_absent(self) -> bool:
+        """Whether a single declared output has to carry `?`, or carries it already: a list is never absent, only empty."""
+        if self._continue_reachable or self.output.presence.is_optional:
+            return True
+        return any(
+            not outcome_pipe.output.is_multiple() and (outcome_pipe.output.presence.is_optional or trigger_scan.trigger_taint is not None)
+            for outcome_pipe, trigger_scan in self._outcome_trigger_scans(visited_pipes=None)
+        )
+
     @override
     def validate_output_with_library(self):
         """Validate the output for the pipe condition.
 
         Rules:
-        1. If all mapped pipes have the same output concept, PipeCondition's output MUST be that same concept.
-        2. If mapped pipes have different output concepts, PipeCondition's output MUST be Anything.
+        1. The output's multiplicity MUST fit every mapped pipe's, unless the output is one Anything or Dynamic.
+        2. If all mapped pipes have the same output concept, PipeCondition's output MUST be that same concept.
+        3. If mapped pipes have different output concepts, PipeCondition's output MUST be Anything.
 
         Special outcomes (CONTINUE/FAIL) do not influence the output validation - only actual pipes matter.
         When there are no mapped pipes (all special outcomes), any output is allowed.
@@ -362,6 +462,12 @@ class PipeCondition(PipeController):
         if not mapped_pipe_codes:
             # No actual pipes to validate against (all special outcomes)
             return
+
+        # Checked before the presence markers and the concepts, whose advice then holds for a multiplicity that fits: a `?`, which no
+        # list can carry, is only ever asked of a condition whose outcomes give one value.
+        self._refuse_unfitting_outcome_multiplicity(
+            outcome_pipes=[get_required_pipe(pipe_code=pipe_code, referring_pipe_code=self.code) for pipe_code in sorted(mapped_pipe_codes)]
+        )
 
         # Boundary taint (D6): a mapped pipe with an optional output makes this condition's own
         # output maybe-absent, so the condition must declare `?` too — otherwise the taint would

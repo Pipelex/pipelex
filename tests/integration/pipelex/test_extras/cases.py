@@ -210,6 +210,17 @@ class OfflineRunExpectations:
             MAIN_STUFF_NAME: Bound(concept_ref="bakery_orders.OrderSheet", content={"cake": "Lemon tart", "allergy_notice": None}),
             "allergy_notice": Absent(kind=AbsenceKind.DECLARED_ABSENT),
         },
+        # The batch's pipe gives a list for each shelf, an empty one included: the batch joins them into one list of books.
+        "controller_batch_shelf_books": {
+            "books": Bound(
+                concept_ref="library_inventory.Book",
+                content={"items": [{"title": "Moby-Dick"}, {"title": "Treasure Island"}, {"title": "The Herb Garden"}]},
+            ),
+            "inventory_lines": Bound(
+                concept_ref="native.Text",
+                content={"items": [{"text": "Book: Moby-Dick"}, {"text": "Book: Treasure Island"}, {"text": "Book: The Herb Garden"}]},
+            ),
+        },
         "controller_sequence_house_rules": {
             "house_rules": Bound(
                 concept_ref="native.Markdown",

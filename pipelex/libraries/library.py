@@ -19,11 +19,13 @@ from pipelex.libraries.pipe.exceptions import PipeLibraryError, PipeNotFoundErro
 from pipelex.libraries.pipe.pipe_library import PipeLibrary
 from pipelex.libraries.pipe.pipe_suggestions import close_pipe_refs
 from pipelex.pipe_controllers.pipe_controller import PipeController
+from pipelex.pipe_machinery.pipe_blueprint import PipeType
 from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
 from pipelex.validation_error_types import PipeValidationErrorType
 
 if TYPE_CHECKING:
     from pipelex.core.concepts.concept import Concept
+    from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 
 
 def _describe_unresolved_pipe_dependency(
@@ -264,11 +266,44 @@ class Library(BaseModel):
                             params={"candidates": close_pipe_refs(name=sub_pipe_code, pipe_refs=candidate_refs)},
                         ) from pipe_error
 
-        for pipe in self.pipe_library.root.values():
+        for pipe in self._pipes_in_validation_order():
             # Skip full validation for pipe controllers with unresolved cross-package dependencies
             if isinstance(pipe, PipeController) and self._has_unresolved_cross_package_deps(pipe):
                 continue
             pipe.validate_with_libraries()
+
+    def _pipes_in_validation_order(self) -> "list[PipeAbstract]":
+        """The pipes in the order they were declared, except that each PipeBatch and PipeCondition comes first, after the pipes
+        it runs.
+
+        The load reports the first refusal it meets, and a pipe is judged against the declarations of those it calls. A batch or a
+        condition declaring one value while it gives a list would have the sequence calling it told, by a fix applied without
+        asking, to declare one value as well, so it is judged before its callers. It is itself judged against the declarations of
+        the pipes it runs, so whatever they reach is judged before it.
+        """
+        ordered: dict[str, PipeAbstract] = {}
+        seen: set[str] = set()
+        for judged_first in self.pipe_library.root.values():
+            # Told by its type rather than its class, whose module imports the hub that imports this one.
+            if judged_first.type not in {PipeType.PIPE_BATCH, PipeType.PIPE_CONDITION}:
+                continue
+            # Each entry is a pipe with whether the pipes it calls were stacked already, in which case its own turn has come.
+            stack: list[tuple[PipeAbstract, bool]] = [(judged_first, False)]
+            while stack:
+                pipe, is_turn = stack.pop()
+                if is_turn:
+                    ordered[pipe.visit_key] = pipe
+                    continue
+                if pipe.visit_key in seen:
+                    continue
+                seen.add(pipe.visit_key)
+                stack.append((pipe, True))
+                if isinstance(pipe, PipeController):
+                    called_pipes = [self.pipe_library.get_optional_pipe(called_ref) for called_ref in sorted(pipe.pipe_dependencies())]
+                    stack.extend((called_pipe, False) for called_pipe in reversed(called_pipes) if called_pipe is not None)
+        for pipe in self.pipe_library.root.values():
+            ordered.setdefault(pipe.visit_key, pipe)
+        return list(ordered.values())
 
     def _validate_cross_package_pipe_dependency(self, *, pipe: PipeController, pipe_key: str, dep_alias: str | None, sub_pipe_code: str) -> None:
         """Refuse a reference into a dependency package that names a pipe the package does not have or does not export.

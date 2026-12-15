@@ -603,8 +603,8 @@ class GraphTracerManager(metaclass=ABCSingletonMeta):
         Args:
             lookup_key: The tracer lookup key.
             output_list_stuff_code: The stuff_code of the output list.
-            item_stuff_code: The stuff_code of the item to aggregate.
-            item_index: The index of the item in the output list.
+            item_stuff_code: The stuff_code of the branch's result, a list the output list joins included.
+            item_index: The rank of that result among those of the branches that gave one, counted from 0.
             batch_controller_node_id: The node_id of the PipeBatch controller that will produce the output list.
                 If provided, this will be used as the target node for BATCH_AGGREGATE edges.
         """

@@ -324,13 +324,50 @@ def _flow(*, inputs: str, output: str, steps: list[str]) -> str:
     )
 
 
-def _load_flow(*, flow: str, library_id: str) -> PipeSequence:
+def _load_flow(*, flow: str, library_id: str, other_bundle: str | None = None) -> PipeSequence:
     """Load the depot's pipes and `flow` into the library, which validates every pipe, and return `flow`."""
-    blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=_DEPOT_PIPES + flow, mthds_source="depot.mthds")
-    pipes = get_library_manager().load_from_blueprints(library_id=library_id, blueprints=[blueprint])
+    blueprints = [MthdsParser.make_pipelex_bundle_blueprint(mthds_content=_DEPOT_PIPES + flow, mthds_source="depot.mthds")]
+    if other_bundle is not None:
+        blueprints.append(MthdsParser.make_pipelex_bundle_blueprint(mthds_content=other_bundle, mthds_source="customs.mthds"))
+    pipes = get_library_manager().load_from_blueprints(library_id=library_id, blueprints=blueprints)
     sequences = [pipe for pipe in pipes if isinstance(pipe, PipeSequence) and pipe.code == "flow"]
     assert len(sequences) == 1
     return sequences[0]
+
+
+# Pipes of another domain than the sequence's, whose bundle names its own concept bare and the depot's qualified.
+_CUSTOMS_PIPES = """domain = "customs"
+description = "What the customs office does with what a depot hands it"
+
+[concept.Declaration]
+description = "A customs declaration"
+
+[concept.Declaration.structure]
+country = { type = "text", description = "The country of origin", required = true }
+
+[pipe.stamp_declaration]
+type = "PipeCompose"
+description = "Stamps the declaration on record"
+inputs = { record = "Declaration" }
+output = "Text"
+template = "Stamped: $record.country"
+
+[pipe.file_amount]
+type = "PipeCompose"
+description = "Files the amount on record"
+inputs = { record = "Number" }
+output = "Text"
+template = "Filed: $record"
+
+[pipe.write_declaration]
+type = "PipeCompose"
+description = "Writes the declaration of a country"
+inputs = { amount = "Number" }
+output = "Declaration"
+
+[pipe.write_declaration.construct]
+country = { template = "Country $amount" }
+"""
 
 
 class TestInterStepConceptCheck:
@@ -635,6 +672,76 @@ class TestInterStepConceptCheck:
         assert exc_info.value.error_type == PipeValidationErrorType.INPUT_STUFF_SPEC_MISMATCH
         assert exc_info.value.pipe_code == "flow"
         assert message in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        ("inputs", "steps", "message", "expected"),
+        [
+            pytest.param(
+                'amount = "Number"',
+                ['{ pipe = "weigh_parcel", result = "record" }', '{ pipe = "customs.stamp_declaration", result = "stamped" }'],
+                (
+                    "reads 'record' as 'customs.Declaration', but step 1 (pipe 'weigh_parcel') stores it as 'Parcel'. Declare the input as "
+                    "'depot_steps.Parcel' in pipe 'stamp_declaration', or make step 1 (pipe 'weigh_parcel') store a 'customs.Declaration' under "
+                    "'record'."
+                ),
+                ["depot_steps.Parcel"],
+                id="a-concept-of-the-sequence-s-domain-a-step-stores",
+            ),
+            pytest.param(
+                'amount = "Number"',
+                ['{ pipe = "customs.write_declaration", result = "record" }', '{ pipe = "customs.file_amount", result = "filed" }'],
+                (
+                    "reads 'record' as 'Number', but step 1 (pipe 'write_declaration') stores it as 'customs.Declaration'. Declare the input as "
+                    "'Declaration' in pipe 'file_amount', or make step 1 (pipe 'write_declaration') store a 'Number' under 'record'."
+                ),
+                ["Declaration"],
+                id="a-concept-of-the-step-pipe-s-domain-a-step-stores",
+            ),
+            pytest.param(
+                'record = "Parcel"',
+                ['{ pipe = "customs.stamp_declaration", result = "stamped" }', '{ pipe = "label_record", result = "label" }'],
+                (
+                    "reads 'record' as 'customs.Declaration', but the sequence declares it as 'Parcel'. Declare the input as "
+                    "'depot_steps.Parcel' in pipe 'stamp_declaration', or declare 'record' as 'customs.Declaration' in the inputs of pipe 'flow'."
+                ),
+                ["depot_steps.Parcel"],
+                id="a-concept-the-sequence-declares",
+            ),
+            pytest.param(
+                'parcel = "Parcel"',
+                ['{ from = "parcel", result = "record" }', '{ pipe = "customs.stamp_declaration", result = "stamped" }'],
+                (
+                    "as 'Parcel'. Declare the input as 'depot_steps.Parcel' in pipe 'stamp_declaration', or bind a path that reaches a "
+                    "'customs.Declaration'."
+                ),
+                ["depot_steps.Parcel"],
+                id="a-concept-a-binding-binds",
+            ),
+            pytest.param(
+                # The advice names no concept to declare, only its parameter does; the values listed are the sequence's to describe.
+                'amount = "Number", mode = "Text"',
+                ['{ pipe = "swap_record", result = "swapped" }', '{ pipe = "customs.stamp_declaration", result = "stamped" }'],
+                (
+                    "outcome 'swap_for_invoice' of pipe 'swap_record' as 'Invoice'; outcome 'swap_for_parcel' of pipe 'swap_record' as 'Parcel'. "
+                    "Store 'record' as a 'customs.Declaration' wherever it is stored, or declare the input of pipe 'stamp_declaration' as a "
+                    "concept every one of them satisfies."
+                ),
+                ["depot_steps.Invoice", "depot_steps.Parcel"],
+                id="concepts-the-outcomes-of-a-condition-store",
+            ),
+        ],
+    )
+    def test_the_input_to_declare_is_named_as_the_step_pipe_s_bundle_writes_it(
+        self, load_empty_library: Callable[[], str], inputs: str, steps: list[str], message: str, expected: list[str]
+    ) -> None:
+        """What the advice has the step pipe's author write is named in that pipe's domain, and the rest in the sequence's."""
+        with pytest.raises(PipeValidationError) as exc_info:
+            _load_flow(flow=_flow(inputs=inputs, output="Text", steps=steps), library_id=load_empty_library(), other_bundle=_CUSTOMS_PIPES)
+
+        assert exc_info.value.error_type == PipeValidationErrorType.INPUT_STUFF_SPEC_MISMATCH
+        assert exc_info.value.pipe_code == "flow"
+        assert message in str(exc_info.value)
+        assert exc_info.value.caller_params()["expected"] == expected
 
     @pytest.mark.parametrize(
         "flow",
