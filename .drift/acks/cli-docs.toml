@@ -1,7 +1,7 @@
 contract = "cli-docs"
-digest = "sha256:02cdff5619c9bf16e5ed2b28b2d566231fb8056f110328ebc5d78b58a0e707d0"
+digest = "sha256:289a8beafc20979d0e3894345f1c6960beed3ce18ba25e662d309ee86f4ab7ef"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-15T09:10:35Z"
+reviewed_at = "2026-12-15T09:23:43Z"
 rationale = "real-catch: run.md and agent-cli.md document --workspace on every run command and the refusals it meets, and the agent CLI's CLAUDE.md the reading of those refusals"
 
 [trigger_files]
@@ -108,7 +108,7 @@ rationale = "real-catch: run.md and agent-cli.md document --workspace on every r
 "pipelex/cli/commands/plugins_cmd.py" = "blob:9657b713c3650ff4a929e92ae68af453d896393e"
 "pipelex/cli/commands/resolve_cmd.py" = "blob:88237df0f048bbf5a02e585baef932bfc355e1ee"
 "pipelex/cli/commands/run/__init__.py" = "blob:e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
-"pipelex/cli/commands/run/_hosted_sources.py" = "blob:46588df29b9788c9a92916237fa78ee904f12a5c"
+"pipelex/cli/commands/run/_hosted_sources.py" = "blob:398dc729b453dc72ac21dc4d733b52cac359fb88"
 "pipelex/cli/commands/run/_inputs_file_loader.py" = "blob:8039ca6b29f4f9091d0ea7406c8b8a4590848131"
 "pipelex/cli/commands/run/_inputs_path_resolver.py" = "blob:c8ec89d98718e18af7aaaded44c9f545be60adab"
 "pipelex/cli/commands/run/_main_stuff_file.py" = "blob:c54392bd57f89dd0c164f17023f08eef64c92de0"

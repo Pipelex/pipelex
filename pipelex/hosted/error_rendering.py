@@ -111,7 +111,7 @@ HOSTED_WORKSPACE_ROLE_NEXT_STEP = (
     f"{_WITHOUT_WORKSPACE_STEP}"
 )
 #: The next step of a stored method's run that names another workspace than the method's.
-HOSTED_WORKSPACE_OF_METHOD_NEXT_STEP = "Drop --workspace, or give it the id of the workspace the method is in"
+HOSTED_WORKSPACE_OF_METHOD_NEXT_STEP = "Drop --workspace, or give it the id of the workspace the stored method is in"
 #: The next step of a run refused for a stored file of its inputs, a local one uploaded for it included.
 HOSTED_INPUT_FILE_WORKSPACE_NEXT_STEP = (
     "Name the workspace the run goes in with --workspace, for a stored method the one it is in, so that local files are uploaded there, "
@@ -403,11 +403,11 @@ def _workspace_refusal_reading(*, error: PipelineRequestError, workspace_id: str
     if not isinstance(field, str):
         return None
     if workspace_id is not None and field == "workspace_id":
-        message = f"The method runs in its own workspace, and --workspace names another one, {workspace_id}."
+        message = f"The run cannot go in the workspace {workspace_id}: a stored method runs in its own workspace only."
         return _WorkspaceRefusalReading(message=message, next_step=HOSTED_WORKSPACE_OF_METHOD_NEXT_STEP)
     if field.startswith(_INPUT_FIELD_PREFIX):
         name = field.removeprefix(_INPUT_FIELD_PREFIX)
-        message = f"The input '{name}' names a stored file this run cannot use: its files must be in the workspace it goes in."
+        message = f"The input '{name}' names a stored file this run cannot use: it is not in the workspace the run goes in, or you may not read it."
         return _WorkspaceRefusalReading(message=message, next_step=HOSTED_INPUT_FILE_WORKSPACE_NEXT_STEP)
     return None
 

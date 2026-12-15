@@ -139,7 +139,13 @@ class TestHostedErrorRendering:
         [
             (404, HostedRefusals.WORKSPACE_NOT_FOUND, WORKSPACE_ID, f"The workspace {WORKSPACE_ID} does not", HOSTED_WORKSPACE_NOT_FOUND_NEXT_STEP),
             (403, HostedRefusals.WORKSPACE_ROLE, WORKSPACE_ID, f"Your role in the workspace {WORKSPACE_ID}", HOSTED_WORKSPACE_ROLE_NEXT_STEP),
-            (422, HostedRefusals.WORKSPACE_OF_ANOTHER_METHOD, WORKSPACE_ID, "runs in its own workspace", HOSTED_WORKSPACE_OF_METHOD_NEXT_STEP),
+            (
+                422,
+                HostedRefusals.WORKSPACE_OF_ANOTHER_METHOD,
+                WORKSPACE_ID,
+                "a stored method runs in its own workspace only",
+                HOSTED_WORKSPACE_OF_METHOD_NEXT_STEP,
+            ),
             (422, HostedRefusals.INPUT_OF_ANOTHER_WORKSPACE, WORKSPACE_ID, "The input 'letter'", HOSTED_INPUT_FILE_WORKSPACE_NEXT_STEP),
             (422, HostedRefusals.INPUT_OF_ANOTHER_WORKSPACE, None, "The input 'letter'", HOSTED_INPUT_FILE_WORKSPACE_NEXT_STEP),
         ],
