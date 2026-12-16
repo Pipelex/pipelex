@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.138.1] - 2026-12-16
+
+### Changed
+
+- **`pipelex-sdk` version**: the pin moves to `pipelex-sdk==0.88.0`, whose `list_runs` and `iterate_runs` take every filter of the run history: one or several methods, members and method versions, a single status, and `q`, a search by run id. With `include=RunListInclude.FACETS` and exactly one method, a page of `list_runs` also carries the counts of those filters, and a method version carries its `note`, the line saying where a version the platform published itself came from. The new filters and the counts need a hosted API that serves them. `mthds` stays at `0.33.0`.
+
 ## [v0.138.0] - 2026-12-15
 
 ### Added
