@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **`uv.lock` moves `soupsieve` to 2.10**: a development checkout installing the `docling` extra, which reaches `soupsieve` through Docling's HTML reader and `beautifulsoup4`, gets 2.10 where the lock held 2.9.2, so a `~` combinator inside `:has()` no longer matches untrusted HTML in quadratic time (GHSA-4j63-6c4x-wfg4). No `pyproject.toml` range moved, so an application installing `pipelex[docling]` gets the release on a fresh resolve.
+
 ## [v0.138.1] - 2026-12-16
 
 ### Changed
