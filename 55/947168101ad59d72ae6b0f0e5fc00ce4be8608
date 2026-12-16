@@ -1,0 +1,21 @@
+CHANGELOG.md
+  s_c8d47beea838f5::t_aa5c47a0c3ef41 3-8
+uv.lock
+  s_c8d47beea838f5::t_e0ee02e1cd489b 5236,5238,5240
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "55947168101ad59d72ae6b0f0e5fc00ce4be8608",
+  "prompts": {},
+  "sessions": {
+    "s_c8d47beea838f5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1be0f27-753b-4065-91fc-de462efa63ac",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thomas Hebrard <thomas@pipelex.com>"
+    }
+  }
+}
