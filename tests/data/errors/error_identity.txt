@@ -313,6 +313,7 @@ PipeFuncFunctionError | method.function_invalid
 PipeFuncInputFileError | one of input.file_unreadable, input.reference_not_found, input.url_unreachable, input.too_large
 PipeFuncPackageSetUnstatedError | runtime.misconfigured
 PipeFuncRaisedError | pipe.function_raised
+PipeFuncReturnedFileError | pipe.output_invalid
 PipeFuncTransportError | runtime.misconfigured
 PipeIOContractError | method.concept_invalid
 PipeImgGenFactoryError | model.context_exceeded
@@ -380,6 +381,7 @@ RepeatedValuesOverLimitError | pipelex.deployment.repeated_values_over_limit
 ReservedAudioConverterMethodError | pipelex.plugin.broken
 ReservedServiceErrorCodeError | pipelex.plugin.broken
 RetiredPluginEntryPointGroupError | pipelex.plugin.broken
+ReturnedFileTypeError | runtime.unexpected
 RoutingProfileBlueprintValueError | pipelex.config.invalid
 RoutingProfileDisabledBackendError | pipelex.config.invalid
 RoutingProfileLibraryError | pipelex.config.invalid
@@ -484,6 +486,7 @@ WorkingMemoryConsistencyError | runtime.unexpected
 WorkingMemoryError | abstract
 WorkingMemoryFactoryError | runtime.unexpected
 WorkingMemoryFileNotHandedOverError | method.wiring_invalid
+WorkingMemoryNewFileError | method.wiring_invalid
 WorkingMemoryStuffAttributeNotFoundError | one of method.wiring_invalid, method.template_private_name
 WorkingMemoryStuffNotFoundError | runtime.unexpected
 WorkingMemoryTypeError | one of method.wiring_invalid, input.invalid

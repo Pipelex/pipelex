@@ -1,3 +1,4 @@
+import tempfile
 from collections.abc import Iterable, Mapping
 from operator import attrgetter
 from pathlib import Path
@@ -13,6 +14,7 @@ from pipelex.core.memory.absence import AbsenceRecord
 from pipelex.core.memory.exceptions import (
     WorkingMemoryConsistencyError,
     WorkingMemoryFileNotHandedOverError,
+    WorkingMemoryNewFileError,
     WorkingMemoryStuffAttributeNotFoundError,
     WorkingMemoryStuffNotFoundError,
     WorkingMemoryTypeError,
@@ -40,6 +42,7 @@ from pipelex.core.stuffs.transcript_content import TranscriptContent
 from pipelex.core.stuffs.yes_no_content import YesNoContent
 from pipelex.system.entry_file_reads import entry_file_url_digest
 from pipelex.tools.misc.context_provider_abstract import ContextProviderAbstract
+from pipelex.tools.misc.produced_file_name import MAX_FILE_NAME_BYTES, clean_rendered_name
 from pipelex.tools.misc.string_utils import find_private_path_segment
 
 MAIN_STUFF_NAME = "main_stuff"
@@ -78,6 +81,9 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
     # to one call, so they sit on that call's own view of the memory (`with_file_paths`) and never travel in a dump. None on
     # every other memory.
     _file_paths: dict[str, Path] | None = PrivateAttr(default=None)
+    # The directory where the function this memory is given to writes the files it returns (`new_file_path`). It belongs
+    # to one call, as the paths above do, and is None on every other memory.
+    _returned_files_directory: Path | None = PrivateAttr(default=None)
 
     @model_validator(mode="after")
     def validate_stuff_names(self) -> Self:
@@ -192,6 +198,59 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
             )
             raise WorkingMemoryFileNotHandedOverError(msg)
         return path
+
+    def with_returned_files_directory(self, *, directory: Path) -> Self:
+        """This memory as one function call sees it, with the directory where the function writes the files it returns.
+
+        Like `with_file_paths`, the view shares everything this memory holds, and only the directory is its own.
+
+        Args:
+            directory: An existing directory of the call's own, which the code running the call reads once the function
+                has returned, and deletes.
+
+        Returns:
+            The call's view of this memory.
+        """
+        call_memory = self.model_copy()
+        call_memory._returned_files_directory = directory  # ruff: ignore[private-member-access] - the view is this class's own
+        return call_memory
+
+    def new_file_path(self, *, name: str) -> Path:
+        """The path where a `PipeFunc`'s function writes a file it returns, under the name the file will be known by.
+
+        The function writes the file there, then returns a document or an image whose `url` is that path, such as
+        `DocumentContent(url=str(path))`. Once the function has returned, the file is checked and stored with the run's
+        other files, and the content returned carries its stored address instead. Each call gives a new path, in a
+        directory of its own, so two files of one name never meet. The file is deleted with the call, so a path never
+        outlives it.
+
+        Args:
+            name: The file's name, such as `filled.xlsx`: a plain name, never a path. Its extension must agree with what
+                the function writes, and it is added from the file's bytes when the name has none. Characters a file
+                system refuses become hyphens.
+
+        Returns:
+            A path in a directory of the call's own, where no file exists yet.
+
+        Raises:
+            WorkingMemoryNewFileError: This memory was not given to a function by a `PipeFunc` step, or the name holds a
+                path or nothing usable.
+        """
+        if self._returned_files_directory is None:
+            msg = (
+                "This working memory has no place for the files a function returns: what runs a PipeFunc step gives its "
+                "function one, for the duration of the call."
+            )
+            raise WorkingMemoryNewFileError(msg)
+        if "/" in name or "\\" in name:
+            msg = "The name of a file a function returns is a plain file name, such as 'filled.xlsx', never a path"
+            raise WorkingMemoryNewFileError(msg)
+        cleaned_name = clean_rendered_name(rendered=name)
+        if not cleaned_name or len(cleaned_name.encode("utf-8")) > MAX_FILE_NAME_BYTES:
+            msg = f"The name of a file a function returns holds between 1 and {MAX_FILE_NAME_BYTES} bytes of usable characters"
+            raise WorkingMemoryNewFileError(msg)
+        file_directory = Path(tempfile.mkdtemp(dir=self._returned_files_directory))
+        return file_directory / cleaned_name
 
     def get_optional_stuff(self, name: str) -> Stuff | None:
         if named_stuff := self.root.get(name):

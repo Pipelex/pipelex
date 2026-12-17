@@ -6,11 +6,13 @@ from typing import Any
 
 import pytest
 
+from pipelex.codegen.resolved_concepts import ResolvedLibrary, resolve_concepts_from_crate
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
 from pipelex.core.domains.domain_blueprint import DomainBlueprint
 from pipelex.libraries.crate_normalization import normalize_crate
 from pipelex.libraries.library_crate import LibraryCrate
+from tests.unit.pipelex.codegen.cases import ShadowingFieldCase, ShadowingFieldCases
 
 CRATE_TEST_VERSION = "1.0.0-test"
 
@@ -484,3 +486,14 @@ def load_generated_module(content: str, *, tmp_path: Path, name: str) -> Any:
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def shadowing_library(*cases: ShadowingFieldCase) -> ResolvedLibrary:
+    """The resolved library of one concept per case, each with its case's structure, or with its description alone when the case has none."""
+    domain = ShadowingFieldCases.DOMAIN
+    concepts: dict[str, ConceptBlueprint | str] = {
+        f"{domain}.{case.concept_code}": ConceptBlueprint(description=f"The {case.concept_code} case", structure=dict(case.structure) or None)
+        for case in cases
+    }
+    authored = LibraryCrate(concepts=concepts, domains={domain: DomainBlueprint(code=domain, description="Shadowing fields")})
+    return resolve_concepts_from_crate(normalize_crate(authored, mthds_version=CRATE_TEST_VERSION))

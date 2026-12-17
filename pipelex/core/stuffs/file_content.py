@@ -60,21 +60,24 @@ def iter_file_contents(*, value: Any, path: FileValuePath) -> Iterator[tuple[Fil
             yield from iter_file_contents(value=item, path=(*path, item_index))
 
 
-def iter_every_file_content(*, value: Any, path: FileValuePath) -> Iterator[tuple[FileValuePath, FileContent]]:
+def iter_every_file_content(*, value: Any, path: FileValuePath, with_search_sources: bool = False) -> Iterator[tuple[FileValuePath, FileContent]]:
     """Every file a value holds at any depth, with its path, the images inside a `TextAndImagesContent` included.
 
     It is the walk of a reader that hands the files themselves over, such as the one giving a `PipeFunc`'s function the
     files of its declared inputs, where `iter_file_contents` is the walk of the checks and the preparation a run's files go
     through, which leave the images of a `TextAndImagesContent` alone. It goes through every field of every content, so
     through the pages of an extraction and the components of a `CompositeContent` too, and through plain lists and
-    mappings. The sources of a `SearchResultContent` are not files but citations of web pages, so they are left out.
+    mappings. The sources of a `SearchResultContent` are not files but citations of web pages, so they are left out,
+    unless `with_search_sources` asks for them, as a check of every address a value carries does.
 
     A part of the value reached twice is walked once, under the first path that reaches it.
     """
-    yield from _walk_every_file_content(value=value, path=path, seen_ids=set())
+    yield from _walk_every_file_content(value=value, path=path, seen_ids=set(), with_search_sources=with_search_sources)
 
 
-def _walk_every_file_content(*, value: Any, path: FileValuePath, seen_ids: set[int]) -> Iterator[tuple[FileValuePath, FileContent]]:
+def _walk_every_file_content(
+    *, value: Any, path: FileValuePath, seen_ids: set[int], with_search_sources: bool
+) -> Iterator[tuple[FileValuePath, FileContent]]:
     if not isinstance(value, (BaseModel, list, tuple, dict)):
         return
     value_id = id(cast("object", value))
@@ -83,23 +86,27 @@ def _walk_every_file_content(*, value: Any, path: FileValuePath, seen_ids: set[i
     seen_ids.add(value_id)
     if isinstance(value, FILE_CONTENT_CLASSES):
         yield path, value
-    elif isinstance(value, (StoredValueContent, SearchResultContent)):
+    elif isinstance(value, StoredValueContent) or (isinstance(value, SearchResultContent) and not with_search_sources):
         return
     elif isinstance(value, ListContent):
         # The items sit at the list's own path, as a caller writes it: `invoices[2]`, never `invoices.items[2]`.
         list_items = cast("list[Any]", value.items)  # pyright: ignore[reportUnknownMemberType]
-        yield from _walk_every_file_content(value=list_items, path=path, seen_ids=seen_ids)
+        yield from _walk_every_file_content(value=list_items, path=path, seen_ids=seen_ids, with_search_sources=with_search_sources)
     elif isinstance(value, BaseModel):
         for field_name in type(value).model_fields:
-            yield from _walk_every_file_content(value=getattr(value, field_name), path=(*path, field_name), seen_ids=seen_ids)
+            yield from _walk_every_file_content(
+                value=getattr(value, field_name), path=(*path, field_name), seen_ids=seen_ids, with_search_sources=with_search_sources
+            )
         for extra_name, extra_value in (value.model_extra or {}).items():
-            yield from _walk_every_file_content(value=extra_value, path=(*path, extra_name), seen_ids=seen_ids)
+            yield from _walk_every_file_content(
+                value=extra_value, path=(*path, extra_name), seen_ids=seen_ids, with_search_sources=with_search_sources
+            )
     elif isinstance(value, dict):
         for item_key, item in cast("dict[Any, Any]", value).items():
-            yield from _walk_every_file_content(value=item, path=(*path, str(item_key)), seen_ids=seen_ids)
+            yield from _walk_every_file_content(value=item, path=(*path, str(item_key)), seen_ids=seen_ids, with_search_sources=with_search_sources)
     else:
         for item_index, item in enumerate(cast("list[Any] | tuple[Any, ...]", value)):
-            yield from _walk_every_file_content(value=item, path=(*path, item_index), seen_ids=seen_ids)
+            yield from _walk_every_file_content(value=item, path=(*path, item_index), seen_ids=seen_ids, with_search_sources=with_search_sources)
 
 
 def file_name_of(*, content: FileContent) -> str | None:
