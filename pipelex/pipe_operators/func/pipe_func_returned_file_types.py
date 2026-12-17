@@ -100,6 +100,9 @@ _NAMESPACE_SEPARATOR: Final[str] = " "
 # The most bytes one of the package's parts that are read, the declaration of its part types and its relationships, may
 # hold once decompressed. A real one holds a few kilobytes.
 MAX_PACKAGE_XML_PART_BYTES: Final[int] = 1024 * 1024
+# The most bytes all the parts that are read may hold together once decompressed, so a package of many relationship
+# parts cannot make the host decompress more than this.
+MAX_PACKAGE_XML_TOTAL_BYTES: Final[int] = 8 * 1024 * 1024
 # The most entries, and bytes, the directory of a package's parts may hold. A large workbook holds a few hundred parts.
 MAX_PACKAGE_PARTS: Final[int] = 10_000
 MAX_CENTRAL_DIRECTORY_BYTES: Final[int] = 4 * 1024 * 1024
@@ -230,10 +233,17 @@ def _judge_office_package(*, data: bytes) -> FileFormat:
             if _CONTENT_TYPES_PART not in part_names:
                 msg = "it is an archive, not a Word, Excel or PowerPoint file"
                 raise ReturnedFileTypeError(msg)
+            relationship_part_names = [part_name for part_name in part_names if part_name.lower().endswith(_RELATIONSHIPS_SUFFIX)]
+            if sum(archive.getinfo(part_name).file_size for part_name in (_CONTENT_TYPES_PART, *relationship_part_names)) > (
+                MAX_PACKAGE_XML_TOTAL_BYTES
+            ):
+                msg = "its declarations of parts are larger than any Office file's"
+                raise ReturnedFileTypeError(msg)
             content_types_bytes = _read_part(archive=archive, part_name=_CONTENT_TYPES_PART)
-            relationship_parts = [
-                _read_part(archive=archive, part_name=part_name) for part_name in part_names if part_name.lower().endswith(_RELATIONSHIPS_SUFFIX)
-            ]
+            # Each relationship part is judged as it is read, so no more than one is held at a time.
+            attaches_a_template = any(
+                _attaches_a_template(data=_read_part(archive=archive, part_name=part_name)) for part_name in relationship_part_names
+            )
     except (zipfile.BadZipFile, zipfile.LargeZipFile, NotImplementedError, RuntimeError, EOFError, ValueError, OSError, zlib.error) as exc:
         # An encrypted part (`RuntimeError`), a compression this Python lacks (`NotImplementedError`), or a damaged zip,
         # its compressed data included (`zlib.error`).
@@ -251,7 +261,7 @@ def _judge_office_package(*, data: bytes) -> FileFormat:
     ):
         msg = "it embeds other files, objects or controls, which can hold macros and which a returned file may not hold"
         raise ReturnedFileTypeError(msg)
-    if any(_attaches_a_template(data=relationships) for relationships in relationship_parts):
+    if attaches_a_template:
         msg = "it attaches a template, which can bring macros and which a returned file may not attach"
         raise ReturnedFileTypeError(msg)
     existing_parts = {part_name.lstrip("/") for part_name in lowered_part_names}
@@ -270,7 +280,8 @@ def _read_part(*, archive: zipfile.ZipFile, part_name: str) -> bytes:
     """Read one small part of a package, refusing one past `MAX_PACKAGE_XML_PART_BYTES` or compressed another way than Office's.
 
     Office stores or deflates its parts. A bzip2 or LZMA part is refused before it is opened, since some Python releases
-    decompress such a part whole whatever the size asked for.
+    decompress such a part whole whatever the size asked for. A part is read no further than the size its archive
+    declares, so the declared sizes, which the caller sums, bound what is decompressed.
 
     Raises:
         ReturnedFileTypeError: The part is compressed another way, or larger than any Office file's.
@@ -283,8 +294,8 @@ def _read_part(*, archive: zipfile.ZipFile, part_name: str) -> bytes:
         msg = "its declarations of parts are larger than any Office file's"
         raise ReturnedFileTypeError(msg)
     with archive.open(info) as part_file:
-        part_bytes = part_file.read(MAX_PACKAGE_XML_PART_BYTES + 1)
-    if len(part_bytes) > MAX_PACKAGE_XML_PART_BYTES:
+        part_bytes = part_file.read(info.file_size + 1)
+    if len(part_bytes) > info.file_size:
         msg = "its declarations of parts are larger than any Office file's"
         raise ReturnedFileTypeError(msg)
     return part_bytes

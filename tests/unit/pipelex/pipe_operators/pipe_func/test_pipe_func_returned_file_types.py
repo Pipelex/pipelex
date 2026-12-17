@@ -161,6 +161,11 @@ class TestReturnedFileTypes:
                 id="attached template",
             ),
             pytest.param(
+                repacked_workbook(extra_parts={f"xl/_rels/part{part_index}.xml.rels": b" " * 1_000_000 for part_index in range(9)}),
+                "larger than any Office file",
+                id="relationship parts too large together",
+            ),
+            pytest.param(
                 with_forged_entry_count(data=zip_of_many_parts_bytes(nb_parts=10_001), nb_entries=1),
                 "more parts",
                 id="entry count forged",
