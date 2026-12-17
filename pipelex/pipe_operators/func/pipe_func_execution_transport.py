@@ -9,7 +9,6 @@ from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
-from pipelex.core.stuffs.file_content import iter_every_file_content
 from pipelex.core.stuffs.stored_value_loader import load_stored_values
 from pipelex.core.stuffs.stored_value_storer import store_large_values
 from pipelex.core.stuffs.stored_value_walker import find_unloaded_stored_values
@@ -36,7 +35,7 @@ from pipelex.pipe_operators.func.pipe_func_input_files import (
 from pipelex.pipe_operators.func.pipe_func_returned_files import (
     configured_returned_file_limits,
     received_file_addresses,
-    returned_file_relative_path,
+    returned_file_paths,
     store_returned_files,
 )
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
@@ -79,7 +78,7 @@ def build_pipe_func_execution_request(
 
     ``timeout_seconds`` is the PipeFunc kill-timeout that rides on the request. **The timeout is
     plugin-configured**: core has no key for it — ``[interpreter.pipe_func]`` holds ``execution_mode``
-    and nothing else — and each out-of-process executor reads it from its own plugin configuration
+    and the limits on returned files — and each out-of-process executor reads it from its own plugin configuration
     root (our Daytona plugin's ``pipe_func_timeout_seconds``, for one). Callers that have one pass it;
     it falls back to the module default otherwise.
 
@@ -311,7 +310,7 @@ def returned_file_paths_of_sandbox_response(*, request: PipeFuncExecutionRequest
 
     A sandbox client brings back only these from the sandbox, before it calls `store_large_values_of_sandbox_response`:
     every other file of the directory is no file the function returned. The paths are what the sandbox sent: one that is
-    absolute, empty or climbs out of the directory is refused here, a client still follows no link out of the directory
+    absolute, empty or climbs out of the directory fails the step here, as `pipe.output_invalid`, a client still follows no link out of the directory
     when it copies a file, and the host checks each path again when it stores the files.
 
     Args:
@@ -322,16 +321,13 @@ def returned_file_paths_of_sandbox_response(*, request: PipeFuncExecutionRequest
         Each distinct path once, with forward slashes, such as `k2x9/filled.xlsx`, in sorted order.
 
     Raises:
-        PipeFuncTransportError: The response names another concept than the step's output, or a path that is no plain
-            path inside the directory.
+        PipeFuncTransportError: The response names another concept than the step's output.
+        PipeFuncReturnedFileError: The response names a path that is no plain path inside the directory, which only a
+            function forging it makes; it names the field.
     """
     with typed_by_crate_concepts(crate=request.crate):
-        output_content = _sandbox_output_stuff(request=request, response=response).content
-    relative_paths = (
-        returned_file_relative_path(url=file_content.url)
-        for _, file_content in iter_every_file_content(value=output_content, path=(), with_search_sources=True)
-    )
-    return sorted({relative_path for relative_path in relative_paths if relative_path is not None})
+        output_stuff = _sandbox_output_stuff(request=request, response=response)
+    return returned_file_paths(content=output_stuff.content, pipe_code=request.pipe_code, output_concept_ref=output_stuff.concept.concept_ref)
 
 
 def _sandbox_output_stuff(*, request: PipeFuncExecutionRequest, response: PipeFuncExecutionResponse) -> Stuff:

@@ -12,12 +12,15 @@ its name says so, and a plain text file otherwise. The extension of the name mus
 
 A file holding macros is refused whatever its extension, judged on its contents: an Office package whose main part is
 macro-enabled, as an `.xlsm`, `.docm` or `.pptm` is, and one that holds a VBA project or an Excel 4.0 macro sheet under
-any name, an `.xlsx` among them, since Office reads a part by the type its package declares and not by its name.
+any name, an `.xlsx` among them, since Office reads a part by the type its package declares and not by its name. So is
+a package that could bring macros in another way: one embedding another file, an OLE object or an ActiveX control, and
+one attaching a template.
 
 The judgment reads the bytes the caller read once and then stores: an Office package is a zip whose directory is read
 only once its size is known to be that of an Office file's, whose part names must be distinct, and of whose parts only the
-declaration of their types is decompressed, within a bound, and parsed as XML, so a crafted archive can neither exhaust
-the host nor show the judgment another declaration than the one Office reads.
+declaration of their types and their relationships are decompressed, stored or deflated and within a bound, and parsed
+as XML, each part and declaration once, so a crafted archive can neither exhaust the host nor show the judgment another
+declaration than the one Office reads.
 """
 
 import codecs
@@ -86,10 +89,17 @@ _OFFICE_MAIN_PART_TYPES: Final[dict[str, FileFormat]] = {
 # What a package declaring or holding macros carries, lowercase: a macro-enabled main part, a VBA project and the data
 # Word keeps beside it, and an Excel 4.0 macro sheet, international or not.
 _MACRO_MARKERS: Final[tuple[str, ...]] = ("macroenabled", "vbaproject", "vbadata", "macrosheet")
+# What a package embedding another file, an OLE object or an ActiveX control carries, lowercase, in a declared type or
+# in a part's name: any of them can hold macros the package's own declarations do not show.
+_EMBEDDING_MARKERS: Final[tuple[str, ...]] = ("oleobject", "activex")
+_EMBEDDING_PART_MARKERS: Final[tuple[str, ...]] = ("/embeddings/", "activex")
+_RELATIONSHIPS_SUFFIX: Final[str] = ".rels"
+_ATTACHED_TEMPLATE_TYPE_SUFFIX: Final[str] = "/attachedtemplate"
 _CONTENT_TYPES_PART: Final[str] = "[Content_Types].xml"
 _NAMESPACE_SEPARATOR: Final[str] = " "
-# The most bytes the declaration of a package's part types may hold once decompressed. A real one holds a few kilobytes.
-MAX_CONTENT_TYPES_BYTES: Final[int] = 1024 * 1024
+# The most bytes one of the package's parts that are read, the declaration of its part types and its relationships, may
+# hold once decompressed. A real one holds a few kilobytes.
+MAX_PACKAGE_XML_PART_BYTES: Final[int] = 1024 * 1024
 # The most entries, and bytes, the directory of a package's parts may hold. A large workbook holds a few hundred parts.
 MAX_PACKAGE_PARTS: Final[int] = 10_000
 MAX_CENTRAL_DIRECTORY_BYTES: Final[int] = 4 * 1024 * 1024
@@ -207,6 +217,10 @@ def _judge_office_package(*, data: bytes) -> FileFormat:
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             part_names = archive.namelist()
+            if len(part_names) > MAX_PACKAGE_PARTS:
+                # The end-of-directory record's count is the archive's own word, which the zip reader ignores.
+                msg = "it is an archive of more parts than any Office file holds"
+                raise ReturnedFileTypeError(msg)
             lowered_part_names = [part_name.lower() for part_name in part_names]
             if len(set(lowered_part_names)) != len(lowered_part_names):
                 # A zip may hold two parts of one name, and readers disagree on which they read: the judgment would
@@ -216,33 +230,64 @@ def _judge_office_package(*, data: bytes) -> FileFormat:
             if _CONTENT_TYPES_PART not in part_names:
                 msg = "it is an archive, not a Word, Excel or PowerPoint file"
                 raise ReturnedFileTypeError(msg)
-            with archive.open(_CONTENT_TYPES_PART) as content_types_file:
-                content_types_bytes = content_types_file.read(MAX_CONTENT_TYPES_BYTES + 1)
-    except (zipfile.BadZipFile, zipfile.LargeZipFile, NotImplementedError, RuntimeError, EOFError, ValueError, zlib.error) as exc:
+            content_types_bytes = _read_part(archive=archive, part_name=_CONTENT_TYPES_PART)
+            relationship_parts = [
+                _read_part(archive=archive, part_name=part_name) for part_name in part_names if part_name.lower().endswith(_RELATIONSHIPS_SUFFIX)
+            ]
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, NotImplementedError, RuntimeError, EOFError, ValueError, OSError, zlib.error) as exc:
         # An encrypted part (`RuntimeError`), a compression this Python lacks (`NotImplementedError`), or a damaged zip,
         # its compressed data included (`zlib.error`).
         msg = f"it is an archive this host cannot read ({type(exc).__name__})"
         raise ReturnedFileTypeError(msg) from exc
-    if len(content_types_bytes) > MAX_CONTENT_TYPES_BYTES:
-        msg = "its declaration of part types is larger than any Office file's"
-        raise ReturnedFileTypeError(msg)
     declared = _read_content_types(data=content_types_bytes)
-    declared_types = [content_type.lower() for content_type in (*declared.default_types, *declared.override_types_by_part.values())]
+    declared_types = [content_type.lower() for content_type in (*declared.default_types, *declared.override_types)]
     if any(marker in declared_type for declared_type in declared_types for marker in _MACRO_MARKERS) or any(
         marker in part_name for part_name in lowered_part_names for marker in _MACRO_MARKERS
     ):
         msg = "it holds macros, which a returned file may not hold whatever its extension"
         raise ReturnedFileTypeError(msg)
+    if any(marker in declared_type for declared_type in declared_types for marker in _EMBEDDING_MARKERS) or any(
+        marker in part_name for part_name in lowered_part_names for marker in _EMBEDDING_PART_MARKERS
+    ):
+        msg = "it embeds other files, objects or controls, which can hold macros and which a returned file may not hold"
+        raise ReturnedFileTypeError(msg)
+    if any(_attaches_a_template(data=relationships) for relationships in relationship_parts):
+        msg = "it attaches a template, which can bring macros and which a returned file may not attach"
+        raise ReturnedFileTypeError(msg)
     existing_parts = {part_name.lstrip("/") for part_name in lowered_part_names}
     office_formats = {
         _OFFICE_MAIN_PART_TYPES[content_type.lower()]
         for part_name, content_type in declared.override_types_by_part.items()
-        if content_type.lower() in _OFFICE_MAIN_PART_TYPES and part_name.lower().lstrip("/") in existing_parts
+        if content_type.lower() in _OFFICE_MAIN_PART_TYPES and part_name in existing_parts
     }
     if len(office_formats) != 1:
         msg = "it is an archive, not a Word, Excel or PowerPoint file"
         raise ReturnedFileTypeError(msg)
     return office_formats.pop()
+
+
+def _read_part(*, archive: zipfile.ZipFile, part_name: str) -> bytes:
+    """Read one small part of a package, refusing one past `MAX_PACKAGE_XML_PART_BYTES` or compressed another way than Office's.
+
+    Office stores or deflates its parts. A bzip2 or LZMA part is refused before it is opened, since some Python releases
+    decompress such a part whole whatever the size asked for.
+
+    Raises:
+        ReturnedFileTypeError: The part is compressed another way, or larger than any Office file's.
+    """
+    info = archive.getinfo(part_name)
+    if info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}:
+        msg = "it is an archive compressed in another way than an Office file is"
+        raise ReturnedFileTypeError(msg)
+    if info.file_size > MAX_PACKAGE_XML_PART_BYTES:
+        msg = "its declarations of parts are larger than any Office file's"
+        raise ReturnedFileTypeError(msg)
+    with archive.open(info) as part_file:
+        part_bytes = part_file.read(MAX_PACKAGE_XML_PART_BYTES + 1)
+    if len(part_bytes) > MAX_PACKAGE_XML_PART_BYTES:
+        msg = "its declarations of parts are larger than any Office file's"
+        raise ReturnedFileTypeError(msg)
+    return part_bytes
 
 
 def _ensure_central_directory_bounded(*, data: bytes) -> None:
@@ -274,44 +319,83 @@ class _DeclaredContentTypes(NamedTuple):
     default_types: tuple[str, ...]
     override_types_by_part: dict[str, str]
 
+    @property
+    def override_types(self) -> tuple[str, ...]:
+        return tuple(self.override_types_by_part.values())
+
 
 def _read_content_types(*, data: bytes) -> _DeclaredContentTypes:
     """Parse a package's declaration of its part types as Office reads it, its character references and comments included.
 
+    An extension or a part declared twice is refused, since readers disagree on which declaration they keep.
+
+    Raises:
+        ReturnedFileTypeError: The declaration is not well-formed XML, declares a document type, or declares an extension
+            or a part twice.
+    """
+    default_types_by_extension: dict[str, str] = {}
+    override_types_by_part: dict[str, str] = {}
+    duplicates: list[str] = []
+    for local_name, attributes in _parse_xml_elements(data=data):
+        content_type = attributes.get("ContentType")
+        if content_type is None:
+            continue
+        if local_name == "Default":
+            key = attributes.get("Extension", "").lower()
+            declared = default_types_by_extension
+        elif local_name == "Override":
+            key = attributes.get("PartName", "").lower().lstrip("/")
+            declared = override_types_by_part
+        else:
+            continue
+        if key in declared:
+            duplicates.append(key)
+        declared[key] = content_type
+    if duplicates:
+        msg = "its declaration of part types declares one part or extension twice, which no Office file's does"
+        raise ReturnedFileTypeError(msg)
+    return _DeclaredContentTypes(default_types=tuple(default_types_by_extension.values()), override_types_by_part=override_types_by_part)
+
+
+def _attaches_a_template(*, data: bytes) -> bool:
+    """Whether a part's relationships attach a template, as a Word document's settings may, from the package or elsewhere."""
+    return any(
+        local_name == "Relationship" and attributes.get("Type", "").lower().endswith(_ATTACHED_TEMPLATE_TYPE_SUFFIX)
+        for local_name, attributes in _parse_xml_elements(data=data)
+    )
+
+
+def _parse_xml_elements(*, data: bytes) -> list[tuple[str, dict[str, str]]]:
+    """Every element of a package's XML part, by its local name, with its attributes as a parser reads them.
+
     A document type declaration is refused, so no entity can be declared, let alone expanded.
 
     Raises:
-        ReturnedFileTypeError: The declaration is not well-formed XML, or declares a document type.
+        ReturnedFileTypeError: The part is not well-formed XML, names an encoding this host lacks, or declares a
+            document type.
     """
-    default_types: list[str] = []
-    override_types_by_part: dict[str, str] = {}
+    elements: list[tuple[str, dict[str, str]]] = []
 
     def on_doctype(*_: object) -> None:
-        msg = "its declaration of part types declares a document type, which no Office file's does"
+        msg = "its declarations of parts declare a document type, which no Office file's do"
         raise ReturnedFileTypeError(msg)
 
     def on_start_element(  # kw-only: ignore
         name: str, attributes: dict[str, str]
     ) -> None:
         # expat calls its handlers with positional arguments.
-        local_name = name.rpartition(_NAMESPACE_SEPARATOR)[2]
-        content_type = attributes.get("ContentType")
-        if content_type is None:
-            return
-        if local_name == "Default":
-            default_types.append(content_type)
-        elif local_name == "Override":
-            override_types_by_part[attributes.get("PartName", "")] = content_type
+        elements.append((name.rpartition(_NAMESPACE_SEPARATOR)[2], attributes))
 
     parser = expat.ParserCreate(namespace_separator=_NAMESPACE_SEPARATOR)
     parser.StartDoctypeDeclHandler = on_doctype
     parser.StartElementHandler = on_start_element
     try:
         parser.Parse(data, True)
-    except expat.ExpatError as exc:
-        msg = "its declaration of part types is not well-formed XML"
+    except (expat.ExpatError, LookupError, ValueError) as exc:
+        # `LookupError`: the part names an encoding this host lacks.
+        msg = "its declarations of parts are not well-formed XML"
         raise ReturnedFileTypeError(msg) from exc
-    return _DeclaredContentTypes(default_types=tuple(default_types), override_types_by_part=override_types_by_part)
+    return elements
 
 
 def _ensure_plain_text(*, data: bytes) -> None:

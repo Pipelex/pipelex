@@ -247,7 +247,7 @@ class TestPipeFuncSandboxReturnedFiles:
             asyncio.run(store_large_values_of_sandbox_response(request=request, response=sandbox_response))
 
     @pytest.mark.parametrize("forged_path", ["../../etc/passwd", "/etc/passwd", "a1//x.xlsx", "a1/./x.xlsx", ""])
-    def test_a_returned_path_leading_out_of_the_directory_is_never_listed(self, tmp_path: Path, mocker: MockerFixture, forged_path: str) -> None:
+    def test_a_returned_path_leading_out_of_the_directory_fails_the_step(self, tmp_path: Path, mocker: MockerFixture, forged_path: str) -> None:
         storage = InMemoryStorageProvider()
         mocker.patch("pipelex.pipe_operators.func.pipe_func_execution_transport.get_storage_provider", return_value=storage)
         budget_url = _stored_budget(storage=storage)
@@ -258,5 +258,9 @@ class TestPipeFuncSandboxReturnedFiles:
             sandbox_response = _run_in_sandbox(mocker=mocker, request=request, work_dir=tmp_path, returned_files_dir=None)
         sandbox_response.output_memory_raw["root"]["main_stuff"]["content"]["url"] = f"{RETURNED_FILE_URL_PREFIX}{forged_path}"
 
-        with pytest.raises(PipeFuncTransportError, match="no plain path"):
+        with pytest.raises(PipeFuncReturnedFileError, match="names no file the function wrote") as exc_info:
             returned_file_paths_of_sandbox_response(request=request, response=sandbox_response)
+        problem = exc_info.value.to_problem(view=ProblemView.CALLER)
+        assert problem.code == CoreCode.PIPE_OUTPUT_INVALID
+        assert problem.params is not None
+        assert problem.params.model_dump(exclude_none=True)["fields"] == ["url"]

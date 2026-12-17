@@ -140,7 +140,8 @@ def _path_in_directory(*, url: str, root: Path) -> str | None:
     """The path, relative to `root` and with forward slashes, of the file a local address names inside it, or `None`."""
     try:
         resolved_uri = resolve_uri(url)
-    except DataUrlError:
+    except (DataUrlError, ValueError):
+        # A malformed address names no file the function wrote: the address check refuses it.
         return None
     if not isinstance(resolved_uri, ResolvedLocalPath) or url.startswith(RETURNED_FILE_URL_PREFIX):
         return None
@@ -160,21 +161,28 @@ class _ReturnedFile(NamedTuple):
     file_format: FileFormat
 
 
-def returned_file_relative_path(*, url: str) -> str | None:
-    """The path a returned file's reference names in the call's directory, or `None` when it is no such reference.
+def returned_file_paths(*, content: StuffContent, pipe_code: str, output_concept_ref: str) -> list[str]:
+    """The paths, in the call's directory of returned files, of the files an output names as written by its function.
 
     Raises:
-        PipeFuncTransportError: The reference names no plain path inside the directory (`is_plain_relative_path`). Only a
+        PipeFuncReturnedFileError: A reference names no plain path inside the directory (`is_plain_relative_path`). Only a
             function that forged the reference makes one, since `mark_returned_files` writes each one from a path inside
-            the directory.
+            the directory, so it is refused as the step's output, naming the field.
     """
-    if not url.startswith(RETURNED_FILE_URL_PREFIX):
-        return None
-    relative_path = url.removeprefix(RETURNED_FILE_URL_PREFIX)
-    if not is_plain_relative_path(path=relative_path):
-        msg = "A returned file's reference names no plain path inside the call's directory of returned files"
-        raise PipeFuncTransportError(msg)
-    return relative_path
+    relative_paths: set[str] = set()
+    for path, file_content in iter_every_file_content(value=content, path=(), with_search_sources=True):
+        if not file_content.url.startswith(RETURNED_FILE_URL_PREFIX):
+            continue
+        relative_path = file_content.url.removeprefix(RETURNED_FILE_URL_PREFIX)
+        if not is_plain_relative_path(path=relative_path):
+            raise _refusal(
+                reason="it names no file the function wrote in the directory its working memory gave",
+                field=_field_of(path=path, attribute="url"),
+                pipe_code=pipe_code,
+                output_concept_ref=output_concept_ref,
+            )
+        relative_paths.add(relative_path)
+    return sorted(relative_paths)
 
 
 def is_plain_relative_path(*, path: str) -> bool:
@@ -293,9 +301,11 @@ async def store_returned_files(
         )
         named.append((file_content, name, file_format))
 
-    stored_by_path: dict[str, tuple[str, str | None]] = {}
+    # One file named two ways is stored once per name, so each address serves the name and type its content says.
+    stored_by_key: dict[tuple[str, str, FileFormat], tuple[str, str | None]] = {}
     for (_, _, relative_path), (file_content, name, file_format) in zip(to_store, named, strict=True):
-        stored = stored_by_path.get(relative_path)
+        stored_key = (relative_path, name, file_format)
+        stored = stored_by_key.get(stored_key)
         if stored is None:
             stored = await _store_returned_file(
                 data=judged_by_path[relative_path].data,
@@ -304,7 +314,7 @@ async def store_returned_files(
                 storage_provider=storage_provider,
                 storage_scope=storage_scope,
             )
-            stored_by_path[relative_path] = stored
+            stored_by_key[stored_key] = stored
         file_content.url, file_content.public_url = stored
         file_content.mime_type = file_format.media_types[0]
         file_content.filename = name

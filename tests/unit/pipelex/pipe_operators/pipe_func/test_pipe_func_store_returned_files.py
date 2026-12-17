@@ -7,8 +7,6 @@ import openpyxl
 import pytest
 from mthds.protocol.problem.registry import CoreCode
 
-from pipelex.core.memory.exceptions import WorkingMemoryNewFileError
-from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
@@ -21,7 +19,6 @@ from pipelex.pipe_operators.func.pipe_func_returned_files import (
     RETURNED_FILE_URL_PREFIX,
     ReceivedFileAddresses,
     ReturnedFileLimits,
-    mark_returned_files,
     received_file_addresses,
     store_returned_files,
 )
@@ -192,17 +189,10 @@ class TestStoreReturnedFiles:
         assert params["fields"] == ["[1].url"]
         assert "past the limit of 150 bytes for all of them" in str(error)
 
-    def test_a_name_that_disagrees_with_the_bytes_is_refused(self, tmp_path: Path) -> None:
-        path = _write(directory=tmp_path, name="budget.xlsx", data=b"Rent,900\n")
-
-        error, params = _refusal(content=DocumentContent(url=str(path)), directory=tmp_path)
-
-        assert params["fields"] == ["url"]
-        assert "its name says it is an Excel workbook, and its bytes say it is a plain text file" in str(error)
-
     @pytest.mark.parametrize(
         ("name", "data", "reason_part"),
         [
+            ("budget.xlsx", b"Rent,900\n", "its name says it is an Excel workbook, and its bytes say it is a plain text file"),
             ("page.html", b"<html><body>Hello</body></html>", "HTML"),
             ("tool.exe", b"MZ\x90\x00\x03\x00", "binary"),
             ("notes.md", b"# Notes\n", "its name says it is a '.md' file"),
@@ -210,7 +200,7 @@ class TestStoreReturnedFiles:
             ("budget.xlsx", workbook_with_hidden_vba_project_bytes(), "macros"),
         ],
     )
-    def test_a_file_of_no_returnable_type_or_holding_macros_is_refused(self, tmp_path: Path, name: str, data: bytes, reason_part: str) -> None:
+    def test_a_mislabelled_unlisted_or_macro_bearing_file_is_refused(self, tmp_path: Path, name: str, data: bytes, reason_part: str) -> None:
         path = _write(directory=tmp_path, name=name, data=data)
 
         error, params = _refusal(content=DocumentContent(url=str(path)), directory=tmp_path)
@@ -250,6 +240,26 @@ class TestStoreReturnedFiles:
 
         assert (as_text.filename, as_text.mime_type) == ("notes.txt", "text/plain")
         assert (as_csv.filename, as_csv.mime_type) == ("notes.csv", "text/csv")
+
+    def test_each_field_sharing_a_file_is_served_under_its_own_name(self, tmp_path: Path) -> None:
+        path = _write(directory=tmp_path, name="notes.txt", data=b"Rent,900\n")
+        as_text = DocumentContent(url=str(path))
+        as_csv = DocumentContent(url=str(path), filename="notes.csv")
+        storage = InMemoryStorageProvider()
+
+        _store(content=ListContent[DocumentContent](items=[as_text, as_csv]), directory=tmp_path, storage=storage)
+
+        assert as_text.url != as_csv.url
+        assert as_text.url.endswith("/notes.txt")
+        assert as_csv.url.endswith("/notes.csv")
+
+    def test_a_malformed_file_address_fails_the_step_naming_the_field(self, tmp_path: Path) -> None:
+        document = DocumentContent(url=RECEIVED_URL)
+        document.url = "file://["
+
+        _, params = _refusal(content=document, directory=tmp_path)
+
+        assert params["fields"] == ["url"]
 
     def test_a_field_sharing_a_file_under_a_refused_name_fails_the_step(self, tmp_path: Path) -> None:
         path = _write(directory=tmp_path, name="notes.txt", data=b"Rent,900\n")
@@ -291,56 +301,3 @@ class TestStoreReturnedFiles:
     def test_a_written_file_with_no_directory_brought_back_is_refused(self) -> None:
         with pytest.raises(PipeFuncTransportError):
             _store(content=DocumentContent(url=f"{RETURNED_FILE_URL_PREFIX}a1/budget.xlsx"), directory=None, storage=InMemoryStorageProvider())
-
-
-class TestMarkReturnedFiles:
-    def test_only_the_paths_inside_the_directory_are_made_relative(self, tmp_path: Path) -> None:
-        path = _write(directory=tmp_path, name="budget.xlsx", data=workbook_bytes())
-        written = DocumentContent(url=str(path))
-        as_file_uri = DocumentContent(url=path.as_uri())
-        received = DocumentContent(url=RECEIVED_URL)
-        outside = DocumentContent(url=str(tmp_path.parent / "elsewhere.xlsx"))
-
-        mark_returned_files(content=ListContent(items=[written, as_file_uri, received, outside]), directory=tmp_path)
-
-        assert written.url == f"{RETURNED_FILE_URL_PREFIX}a1/budget.xlsx"
-        assert as_file_uri.url == f"{RETURNED_FILE_URL_PREFIX}a1/budget.xlsx"
-        assert received.url == RECEIVED_URL
-        assert outside.url == str(tmp_path.parent / "elsewhere.xlsx")
-
-
-class TestReceivedFileAddresses:
-    def test_only_the_declared_inputs_are_received(self) -> None:
-        memory = memory_holding(
-            budget=DocumentContent(url=RECEIVED_URL, public_url=RECEIVED_PUBLIC_URL), other=DocumentContent(url="pipelex-storage://x")
-        )
-
-        received = received_file_addresses(working_memory=memory, input_names=["budget", "absent"])
-
-        assert received.holds(url=RECEIVED_URL, public_url=RECEIVED_PUBLIC_URL)
-        assert received.holds(url=RECEIVED_URL, public_url=None)
-        assert not received.holds(url="pipelex-storage://x", public_url=None)
-
-
-class TestWorkingMemoryNewFilePath:
-    def test_each_call_gives_a_new_path_in_the_directory(self, tmp_path: Path) -> None:
-        memory = WorkingMemoryFactory.make_empty().with_returned_files_directory(directory=tmp_path)
-
-        first = memory.new_file_path(name="budget.xlsx")
-        second = memory.new_file_path(name="budget.xlsx")
-
-        assert first != second
-        assert first.name == second.name == "budget.xlsx"
-        assert first.parent.parent == tmp_path
-        assert not first.exists()
-
-    def test_a_memory_given_no_directory_refuses(self) -> None:
-        with pytest.raises(WorkingMemoryNewFileError):
-            WorkingMemoryFactory.make_empty().new_file_path(name="budget.xlsx")
-
-    @pytest.mark.parametrize("name", ["../budget.xlsx", "sub/budget.xlsx", "a\\b.xlsx", "..", " "])
-    def test_a_name_holding_a_path_or_nothing_is_refused(self, tmp_path: Path, name: str) -> None:
-        memory = WorkingMemoryFactory.make_empty().with_returned_files_directory(directory=tmp_path)
-
-        with pytest.raises(WorkingMemoryNewFileError):
-            memory.new_file_path(name=name)

@@ -1,3 +1,4 @@
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,9 @@ from tests.unit.pipelex.pipe_operators.pipe_func.returned_files_helpers import (
     macro_enabled_workbook_bytes,
     plain_zip_bytes,
     presentation_bytes,
+    repacked_workbook,
     rewritten_workbook,
+    with_forged_entry_count,
     word_bytes,
     workbook_bytes,
     workbook_with_corrupt_content_types_bytes,
@@ -19,6 +22,13 @@ from tests.unit.pipelex.pipe_operators.pipe_func.returned_files_helpers import (
     workbook_with_macro_sheet_bytes,
     workbook_with_second_content_types_bytes,
     zip_of_many_parts_bytes,
+)
+
+OLE_OBJECT_TYPE = "application/vnd.openxmlformats-officedocument.oleObject"
+ATTACHED_TEMPLATE_RELATIONSHIPS = (
+    b'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    b'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate"'
+    b' Target="https://example.com/template.dotm" TargetMode="External"/></Relationships>'
 )
 
 
@@ -116,6 +126,45 @@ class TestReturnedFileTypes:
             pytest.param(zip_of_many_parts_bytes(nb_parts=0), "archive", id="main part declared and missing"),
             pytest.param(zip_of_many_parts_bytes(nb_parts=10_001), "more parts", id="too many parts"),
             pytest.param(workbook_with_corrupt_content_types_bytes(), "cannot read", id="damaged compressed declaration"),
+            pytest.param(repacked_workbook(compress_type=zipfile.ZIP_BZIP2), "compressed in another way", id="bzip2 parts"),
+            pytest.param(repacked_workbook(compress_type=zipfile.ZIP_LZMA), "compressed in another way", id="lzma parts"),
+            pytest.param(
+                rewritten_workbook(
+                    content_types_old="</Types>",
+                    content_types_new=f'<Override PartName="/xl/workbook.xml" ContentType="{MACRO_ENABLED_WORKBOOK_TYPE}"/></Types>',
+                ),
+                "twice",
+                id="part declared twice",
+            ),
+            pytest.param(
+                rewritten_workbook(content_types_old="<Types", content_types_new='<?xml version="1.0" encoding="x-no-such-encoding"?><Types'),
+                "not well-formed",
+                id="unknown encoding",
+            ),
+            pytest.param(
+                repacked_workbook(
+                    content_types_old="</Types>",
+                    content_types_new=f'<Default Extension="bin" ContentType="{OLE_OBJECT_TYPE}"/></Types>',
+                    extra_parts={"xl/embeddings/oleObject1.bin": b"\xd0\xcf\x11\xe0"},
+                ),
+                "embeds",
+                id="embedded OLE object",
+            ),
+            pytest.param(
+                repacked_workbook(extra_parts={"xl/embeddings/Book2.xlsx": b"PK"}),
+                "embeds",
+                id="embedded package",
+            ),
+            pytest.param(
+                repacked_workbook(extra_parts={"xl/_rels/settings.xml.rels": ATTACHED_TEMPLATE_RELATIONSHIPS}),
+                "attaches a template",
+                id="attached template",
+            ),
+            pytest.param(
+                with_forged_entry_count(data=zip_of_many_parts_bytes(nb_parts=10_001), nb_entries=1),
+                "more parts",
+                id="entry count forged",
+            ),
         ],
     )
     def test_a_package_is_read_as_office_reads_it(self, tmp_path: Path, data: bytes, reason_part: str) -> None:

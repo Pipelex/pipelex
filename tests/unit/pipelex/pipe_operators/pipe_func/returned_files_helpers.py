@@ -115,3 +115,32 @@ def zip_of_many_parts_bytes(*, nb_parts: int) -> bytes:
         for part_index in range(nb_parts):
             archive.writestr(f"p{part_index}", b"")
     return buffer.getvalue()
+
+
+def repacked_workbook(
+    *,
+    content_types_old: str | None = None,
+    content_types_new: str | None = None,
+    extra_parts: dict[str, bytes] | None = None,
+    compress_type: int = zipfile.ZIP_DEFLATED,
+) -> bytes:
+    """A workbook repacked with another compression, its declaration of part types changed or more parts added."""
+    source = zipfile.ZipFile(BytesIO(workbook_bytes()))
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=compress_type) as archive:
+        for info in source.infolist():
+            data = source.read(info.filename)
+            if info.filename == "[Content_Types].xml" and content_types_old is not None and content_types_new is not None:
+                data = data.decode("utf-8").replace(content_types_old, content_types_new).encode("utf-8")
+            archive.writestr(info.filename, data)
+        for part_name, part_data in (extra_parts or {}).items():
+            archive.writestr(part_name, part_data)
+    return buffer.getvalue()
+
+
+def with_forged_entry_count(*, data: bytes, nb_entries: int) -> bytes:
+    """A zip whose end-of-directory record claims another number of entries than its directory holds."""
+    forged = bytearray(data)
+    end_of_directory = forged.rfind(b"PK\x05\x06")
+    forged[end_of_directory + 8 : end_of_directory + 12] = nb_entries.to_bytes(2, "little") * 2
+    return bytes(forged)

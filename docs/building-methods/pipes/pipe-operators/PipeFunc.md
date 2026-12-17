@@ -178,13 +178,13 @@ Once the function returns, the step checks the file and stores it with the run's
 - a CSV file (`.csv`) or a plain text file (`.txt`), in UTF-8;
 - a PNG, JPEG, WebP or GIF image. An `Image` holds an image only, while a `Document` may hold any of these types.
 
-Everything else is refused, executables, archives, HTML pages, XML documents and SVG drawings among them, and so is a file holding macros, whatever its extension: an `.xlsm`, a `.docm` or a `.pptm`, and an `.xlsx` holding a VBA project or an Excel 4.0 macro sheet alike. A method narrows the list further with its output's [`file_formats`](../../concepts/file-formats.md): a step whose output takes only `xlsx` refuses a returned PDF.
+Everything else is refused, executables, archives, HTML pages, XML documents and SVG drawings among them, and so is a file holding macros, whatever its extension: an `.xlsm`, a `.docm` or a `.pptm`, and an `.xlsx` holding a VBA project or an Excel 4.0 macro sheet alike. So is an Office file that could bring macros in another way: one embedding another file, an OLE object or an ActiveX control, and one attaching a template. A method narrows the list further with its output's [`file_formats`](../../concepts/file-formats.md): a step whose output takes only `xlsx` refuses a returned PDF.
 
 **How large a returned file can be.** One file can hold up to `max_returned_file_bytes` under `[interpreter.pipe_func]`, 50 MiB by default, and the files one call returns up to `max_returned_files_bytes` together, 100 MiB by default.
 
 **Which addresses a function may return.** Every document, image or audio the function returns, at any depth of its output, must carry one of two kinds of address: the unchanged address of a file of the inputs the step declares, with the public address it came with or none, or a path `new_file_path` gave. Any other address fails the step, whether it is a storage address, a web address, a local path or a data URL the function made up, so a function never hands on a file it was not given.
 
-A refused file or address fails the step as `pipe.output_invalid`, naming the field of the output at fault, such as `url` when the output is the file or `report.url` for a file in its `report` field, and saying why: the size and the limit, the type the bytes say, or the macros.
+A refused file or address fails the step as `pipe.output_invalid`, naming the field of the output at fault, such as `url` when the output is the file or `report.url` for a file in its `report` field. The caller is told the field only. The reason, such as the size and the limit, the type the bytes say, or the macros, is in the error's message, which a local run prints and which the operator's diagnostics of a hosted run keep.
 
 ## The function name
 
