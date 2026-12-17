@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.138.2] - 2026-12-17
+
+### Changed
+
+- **`pipelex-sdk` version**: the pin moves to `pipelex-sdk==0.89.1`, whose `read_run_charges` reads what the platform charged each run, its inference and usage credits and whether the figures are settled, and which lets a project that depends on pipelex also use that read. `mthds` stays at `0.33.0`.
+
 ## [v0.138.1] - 2026-12-16
 
 ### Changed
