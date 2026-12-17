@@ -179,8 +179,9 @@ class StructureParityCases:
 
     Together they cover every resolved type kind, presence both ways, defaults of every kind, choices, native content
     classes, references within a domain and across domains, a class referring to itself and two classes referring to
-    each other, and descriptions whose docstring a naive rendering would change. A field naming `native.Anything` is
-    left out: the emitter writes it as `StructuredContent` where the runtime holds any value (L-261119-cb6979).
+    each other, fields named like the names the emitted class body reads, and descriptions whose docstring a naive
+    rendering would change. A field naming `native.Anything` is left out: the emitter writes it as `StructuredContent`
+    where the runtime holds any value (L-261119-cb6979).
     """
 
     CONCEPTS: ClassVar[dict[str, ConceptBlueprint]] = {
@@ -250,6 +251,18 @@ class StructureParityCases:
         "parity.Spanning": _concept(
             'A description that spans lines.\n\nIts second paragraph holds """ triple quotes.',
             padded=_field(type="text", description="  Padded with edge whitespace  "),
+        ),
+        "parity.Shadowing": _concept(
+            "Fields named like the types, helpers and content classes the emitted class body reads",
+            date=_field(type="date", required=True, examples=[date(2026, 12, 17)]),
+            time=_field(type="time"),
+            datetime=_field(type="datetime", default_value=datetime(2026, 12, 17, 9, 30, tzinfo=UTC)),
+            booked_on=_field(type="date", default_value=date(2026, 12, 18)),
+            str=_field(type="text", required=True),
+            Field=_field(type="text", default_value="none"),
+            Literal=_field(choices=["red", "green"]),
+            TextContent=_field(type="concept", concept_ref="native.Text"),
+            labels=_field(type="dict", key_type="text", value_type="text"),
         ),
         "parity.Constrained": _concept(
             "Contract facts on every value class they apply to, enforced alike",

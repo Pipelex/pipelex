@@ -16,6 +16,7 @@ Modern typing throughout: builtin generics (`list` / `dict`), `X | None` for opt
 
 from pipelex.codegen.emitters.naming import allocate_python_class_names
 from pipelex.codegen.emitters.python_common import (
+    PythonModuleNames,
     any_annotation,
     field_line,
     literal_annotation,
@@ -44,16 +45,17 @@ def emit_python_pydantic(library: ResolvedLibrary) -> list[EmittedFile]:
     # Seeding the set up front would emit an unused import for the crate shapes that use neither
     # (all-opaque emits no field line; a fully-refining crate never reaches the `BaseModel` root),
     # and `ruff check --fix` deletes those, rewriting the body bytes and breaking the stamp.
-    imports: set[str] = set()
-    blocks = [_render_class(concept, by_ref=by_ref, names_by_ref=names_by_ref, imports=imports) for concept in ordered]
+    # A name any field of the module is named like is imported under an alias (`PythonModuleNames`).
+    names = PythonModuleNames.for_fields(concepts=ordered)
+    blocks = [_render_class(concept, by_ref=by_ref, names_by_ref=names_by_ref, names=names) for concept in ordered]
 
-    body = python_module_body(header=python_header(target="python-pydantic"), imports=imports, blocks=blocks)
+    body = python_module_body(header=python_header(target="python-pydantic"), imports=names.statements, blocks=blocks)
     return [EmittedFile(filename=_FILENAME, content=body)]
 
 
-def _render_class(concept: ResolvedConcept, *, by_ref: dict[str, ResolvedConcept], names_by_ref: dict[str, str], imports: set[str]) -> str:
+def _render_class(concept: ResolvedConcept, *, by_ref: dict[str, ResolvedConcept], names_by_ref: dict[str, str], names: PythonModuleNames) -> str:
     class_name = names_by_ref[concept.concept_ref]
-    base = _base_class(concept, names_by_ref=names_by_ref, imports=imports)
+    base = _base_class(concept, names_by_ref=names_by_ref, names=names)
     extra_line: str | None
     if concept.wire_shape_of is not None:
         extra_line = wire_shape_note(loaded_name=names_by_ref[concept.wire_shape_of])
@@ -66,81 +68,79 @@ def _render_class(concept: ResolvedConcept, *, by_ref: dict[str, ResolvedConcept
     if concept.structureless:
         # Opaque = pass-through, never lossy (B1-1): pydantic's default extra="ignore" would
         # silently strip every field on model_validate, so the unknown shape is kept verbatim.
-        imports.add("from pydantic import ConfigDict")
-        return f'{header}\n{docstring}\n\n    model_config = ConfigDict(extra="allow")'
+        config_dict = names.read(module="pydantic", name="ConfigDict")
+        return f'{header}\n{docstring}\n\n    model_config = {config_dict}(extra="allow")'
     if not concept.fields:
         return f"{header}\n{docstring}"
-    lines = [_render_field(concept_field, by_ref=by_ref, names_by_ref=names_by_ref, imports=imports) for concept_field in concept.fields]
+    lines = [_render_field(concept_field, by_ref=by_ref, names_by_ref=names_by_ref, names=names) for concept_field in concept.fields]
     return f"{header}\n{docstring}\n\n" + "\n".join(lines)
 
 
-def _base_class(concept: ResolvedConcept, *, names_by_ref: dict[str, str], imports: set[str]) -> str:
+def _base_class(concept: ResolvedConcept, *, names_by_ref: dict[str, str], names: PythonModuleNames) -> str:
     if concept.base_ref is None:
-        return _base_model(imports=imports)
+        return _base_model(names=names)
     base_name = names_by_ref.get(concept.base_ref)
     if base_name is not None:
         return base_name
     # Cross-package / unknown base is not resolvable in-crate: fall back to a structurally valid root.
-    return _base_model(imports=imports)
+    return _base_model(names=names)
 
 
-def _base_model(*, imports: set[str]) -> str:
+def _base_model(*, names: PythonModuleNames) -> str:
     """The pydantic root base, registering its import — a concept refining an in-module concept never reaches it."""
-    imports.add("from pydantic import BaseModel")
-    return "BaseModel"
+    return names.read(module="pydantic", name="BaseModel")
 
 
-def _render_field(concept_field: ResolvedField, *, by_ref: dict[str, ResolvedConcept], names_by_ref: dict[str, str], imports: set[str]) -> str:
-    annotation = _annotation(concept_field.resolved_type, by_ref=by_ref, names_by_ref=names_by_ref, imports=imports)
+def _render_field(concept_field: ResolvedField, *, by_ref: dict[str, ResolvedConcept], names_by_ref: dict[str, str], names: PythonModuleNames) -> str:
+    annotation = _annotation(concept_field.resolved_type, by_ref=by_ref, names_by_ref=names_by_ref, names=names)
     # Only a field that may hold nothing is nullable: a defaulted field is never `None`, as in the runtime class.
     if concept_field.may_hold_nothing:
         annotation = f"{annotation} | None"
-    return field_line(concept_field, annotation=annotation, imports=imports)
+    return field_line(concept_field, annotation=annotation, names=names)
 
 
-def _annotation(resolved_type: ResolvedType, *, by_ref: dict[str, ResolvedConcept], names_by_ref: dict[str, str], imports: set[str]) -> str:
+def _annotation(resolved_type: ResolvedType, *, by_ref: dict[str, ResolvedConcept], names_by_ref: dict[str, str], names: PythonModuleNames) -> str:
     match resolved_type.kind:
         case ResolvedTypeKind.TEXT:
-            return "str"
+            return names.read(module="builtins", name="str")
         case ResolvedTypeKind.NUMBER:
-            return "float"
+            return names.read(module="builtins", name="float")
         case ResolvedTypeKind.INTEGER:
-            return "int"
+            return names.read(module="builtins", name="int")
         case ResolvedTypeKind.BOOLEAN:
-            return "bool"
+            return names.read(module="builtins", name="bool")
         case ResolvedTypeKind.DATE:
-            imports.add("from datetime import date")
-            return "date"
+            return names.read(module="datetime", name="date")
         case ResolvedTypeKind.DATETIME:
-            imports.add("from datetime import datetime")
-            return "datetime"
+            return names.read(module="datetime", name="datetime")
         case ResolvedTypeKind.TIME:
-            imports.add("from datetime import time")
-            return "time"
+            return names.read(module="datetime", name="time")
         case ResolvedTypeKind.LITERAL:
-            return literal_annotation(choices=resolved_type.choices, imports=imports)
+            return literal_annotation(choices=resolved_type.choices, names=names)
         case ResolvedTypeKind.CONCEPT:
-            return _concept_annotation(resolved_type, by_ref=by_ref, names_by_ref=names_by_ref, imports=imports)
+            return _concept_annotation(resolved_type, by_ref=by_ref, names_by_ref=names_by_ref, names=names)
         case ResolvedTypeKind.LIST:
             item = (
-                _annotation(resolved_type.item, by_ref=by_ref, names_by_ref=names_by_ref, imports=imports)
+                _annotation(resolved_type.item, by_ref=by_ref, names_by_ref=names_by_ref, names=names)
                 if resolved_type.item
-                else any_annotation(imports=imports)
+                else any_annotation(names=names)
             )
-            return f"list[{item}]"
+            return f"{names.read(module='builtins', name='list')}[{item}]"
         case ResolvedTypeKind.DICT:
             value = (
-                _annotation(resolved_type.value, by_ref=by_ref, names_by_ref=names_by_ref, imports=imports)
+                _annotation(resolved_type.value, by_ref=by_ref, names_by_ref=names_by_ref, names=names)
                 if resolved_type.value
-                else any_annotation(imports=imports)
+                else any_annotation(names=names)
             )
-            return f"dict[str, {value}]"
+            return f"{names.read(module='builtins', name='dict')}[{names.read(module='builtins', name='str')}, {value}]"
         case ResolvedTypeKind.ANY:
-            return any_annotation(imports=imports)
+            return any_annotation(names=names)
 
 
-def _concept_annotation(resolved_type: ResolvedType, *, by_ref: dict[str, ResolvedConcept], names_by_ref: dict[str, str], imports: set[str]) -> str:
+def _concept_annotation(
+    resolved_type: ResolvedType, *, by_ref: dict[str, ResolvedConcept], names_by_ref: dict[str, str], names: PythonModuleNames
+) -> str:
     concept_ref = resolved_type.concept_ref
     if concept_ref is None or concept_ref not in by_ref:
-        return any_annotation(imports=imports)
+        return any_annotation(names=names)
     return names_by_ref[concept_ref]

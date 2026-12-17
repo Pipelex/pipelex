@@ -1,6 +1,7 @@
 """Rendering helpers shared by the two Python types emitters (structures + plain pydantic).
 
-Only the target-agnostic pieces live here: default-value formatting, the generated-file header
+Only the target-agnostic pieces live here: the module's names (`PythonModuleNames`, which registers each import and
+spells each name a class body reads so that no field shadows it), default-value formatting, the generated-file header
 (carrying the extension-file subclassing story), the `= Field(...)` assignment, the `Literal[...]`
 annotation, and the import block. String escaping and the class docstring are rendered by
 `pipelex.tools.misc.python_literals`. Each Python emitter keeps its own
@@ -9,10 +10,12 @@ generated models) differs.
 """
 
 import ast
+import builtins
 import sys
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import date, datetime, time
-from typing import Any, cast
+from typing import Any, Self, cast
 
 from pipelex.codegen.exceptions import CodegenEmissionError
 from pipelex.codegen.resolved_concepts import ResolvedConcept
@@ -33,6 +36,58 @@ _PY_INDENT = "    "
 # The class attributes an emitted class assigns without an annotation: the `model_config` that keeps an opaque concept's
 # fields on validation.
 _CLASS_ATTRIBUTE_ASSIGNMENTS = frozenset({"model_config"})
+
+# What leads the alias of a name a field shadows. No field name starts with an underscore (`structure_field_name_refusal`),
+# so an alias spelled this way can never be shadowed in turn.
+_SHADOWED_NAME_ALIAS_PREFIX = "_"
+
+# The separator of an aliased import, `from datetime import date as _date`.
+_ALIAS_SEPARATOR = " as "
+
+
+class PythonModuleNames:
+    """The imports of an emitted module, and the spelling by which its class bodies read each name they import or a builtin.
+
+    An emitted class binds each of its fields in its own namespace by the field's assignment, and pydantic resolves the
+    annotations of the class there before the module's globals. So a field named like a name the class body reads would
+    shadow that name for its own annotation and for every line after it: `date: date = Field(...)` annotates the field
+    with its own `FieldInfo`, which pydantic 2.12 and later refuse at import, and a field named `Field`, `str` or
+    `TextContent` breaks the fields declared after it. Every name a class body reads from a module, the builtins
+    included, is spelled through `read`, which imports a name any field of the module is named like under an alias led
+    by an underscore (`from datetime import date as _date`, `from builtins import str as _str`), and any other name under
+    its own spelling, so a module whose fields shadow nothing is written as before. The runtime structure generator
+    builds its classes from data, where no name is read, so only the emitters need this.
+
+    The names of the concept classes the module defines are not imports and cannot be aliased: a field named like the
+    class of a concept its structure refers to still shadows it.
+    """
+
+    def __init__(self, *, field_names: Iterable[str]):
+        self.statements: set[str] = set()
+        self._shadowed_names = frozenset(field_names)
+
+    def read(self, *, module: str, name: str) -> str:
+        """The spelling by which a class body reads `name` from `module`, registering its import.
+
+        Args:
+            module: The module the name is imported from, `builtins` for a builtin, which is imported only when aliased
+            name: The name the class body reads
+
+        Returns:
+            The name itself, or its alias when a field of the module is named like it
+        """
+        if name in self._shadowed_names:
+            alias = f"{_SHADOWED_NAME_ALIAS_PREFIX}{name}"
+            self.statements.add(f"from {module} import {name}{_ALIAS_SEPARATOR}{alias}")
+            return alias
+        if module != builtins.__name__:
+            self.statements.add(f"from {module} import {name}")
+        return name
+
+    @classmethod
+    def for_fields(cls, *, concepts: Iterable[ResolvedConcept]) -> Self:
+        """The names of a module emitting these concepts, aliasing every name one of their fields is named like."""
+        return cls(field_names=(concept_field.name for concept in concepts for concept_field in concept.fields))
 
 
 def python_header(*, target: str) -> str:
@@ -58,51 +113,51 @@ def python_header(*, target: str) -> str:
     )
 
 
-def format_default_value(value: Any) -> str:
-    """Format a default value as Python source. Temporal values rebuild via `fromisoformat` so they
-    use the bare `date` / `datetime` names the generated module imports (repr module-qualifies them).
+def format_default_value(value: Any, *, names: PythonModuleNames) -> str:
+    """Format a default value as Python source. Temporal values rebuild via `fromisoformat` on the `date` / `datetime` /
+    `time` names the generated module imports (repr module-qualifies them), read through `names`, which imports them.
     """
     if isinstance(value, str):
         return escape_py_string(value)
     if isinstance(value, datetime):
-        return f'datetime.fromisoformat("{value.isoformat()}")'
+        return f'{names.read(module="datetime", name="datetime")}.fromisoformat("{value.isoformat()}")'
     if isinstance(value, date):
-        return f'date.fromisoformat("{value.isoformat()}")'
+        return f'{names.read(module="datetime", name="date")}.fromisoformat("{value.isoformat()}")'
     if isinstance(value, time):
-        return f'time.fromisoformat("{value.isoformat()}")'
+        return f'{names.read(module="datetime", name="time")}.fromisoformat("{value.isoformat()}")'
     if isinstance(value, list):
         items = cast("list[Any]", value)
-        return f"[{', '.join(format_default_value(item) for item in items)}]"
+        return f"[{', '.join(format_default_value(item, names=names) for item in items)}]"
     if isinstance(value, dict):
         pairs = cast("dict[str, Any]", value)
-        rendered = [f"{format_default_value(key)}: {format_default_value(pairs[key])}" for key in sorted(pairs)]
+        rendered = [f"{format_default_value(key, names=names)}: {format_default_value(pairs[key], names=names)}" for key in sorted(pairs)]
         return f"{{{', '.join(rendered)}}}"
     return repr(value)
 
 
-def field_line(field: ResolvedField, *, annotation: str, imports: set[str]) -> str:
+def field_line(field: ResolvedField, *, annotation: str, names: PythonModuleNames) -> str:
     """Render one `name: <annotation> = Field(...)` line, surfacing any type-tree imprecision inline.
 
     `annotation` must already carry optionality in the emitter's own idiom (`Optional[...]` or `... | None`).
 
-    Registers its own `Field` import, like every other renderer here: an import nobody uses is an `F401`
+    Registers its own `Field` import, through `names`, like every other renderer here: an import nobody uses is an `F401`
     that `ruff check --fix` deletes, which rewrites the body bytes and breaks the stamp. Demand-driven
     is the only way that stays true for every crate shape — a crate of only opaque concepts, or only
     concepts refining a native, emits no field line at all.
     """
-    imports.add("from pydantic import Field")
+    field_call = names.read(module="pydantic", name="Field")
     params: list[str]
     if field.required and field.default_value is None:
         params = ["..."]
     elif field.default_value is not None:
-        params = [f"default={format_default_value(field.default_value)}"]
+        params = [f"default={format_default_value(field.default_value, names=names)}"]
     else:
         params = ["default=None"]
     params.append(f"description={escape_py_string(field.description)}")
 
     comment, comment_continuation = _imprecision_comment(field)
 
-    flat = f"    {field.name}: {annotation} = Field({', '.join(params)})"
+    flat = f"    {field.name}: {annotation} = {field_call}({', '.join(params)})"
     # The trailing comment counts toward the width: ruff splits the call to fit `)  # imprecise: …` too. An annotation
     # the emitter already exploded over several lines is never part of a flat line.
     is_exploded_annotation = "\n" in annotation
@@ -114,9 +169,9 @@ def field_line(field: ResolvedField, *, annotation: str, imports: set[str]) -> s
     # list has no width-independent flat form, so this is the only rendering a consumer's `ruff format`
     # cannot rewrite. The annotation gets the same treatment when the head line alone is still too long.
     opening = f"    {field.name}: "
-    head_overhead = len(opening) + len(" = Field(")
+    head_overhead = len(opening) + len(f" = {field_call}(")
     head_annotation = annotation if is_exploded_annotation else explode_bracket(annotation, budget=PY_EXPLODE_WIDTH - head_overhead)
-    head = f"{opening}{head_annotation} = Field("
+    head = f"{opening}{head_annotation} = {field_call}("
     body = "".join(f"        {param},\n" for param in params)
     return f"{head}\n{body}    ){comment}{comment_continuation}"
 
@@ -203,17 +258,15 @@ def explode_bracket(text: str, *, budget: int) -> str:
     return f"(\n{_PY_INDENT * 2}{exploded}\n{_PY_INDENT * 2}| None\n{_PY_INDENT})"
 
 
-def any_annotation(*, imports: set[str]) -> str:
+def any_annotation(*, names: PythonModuleNames) -> str:
     """The `Any` annotation, registering its import — the honest spelling for an imprecise type."""
-    imports.add("from typing import Any")
-    return "Any"
+    return names.read(module="typing", name="Any")
 
 
-def literal_annotation(*, choices: list[str] | None, imports: set[str]) -> str:
+def literal_annotation(*, choices: list[str] | None, names: PythonModuleNames) -> str:
     """The `Literal[...]` annotation, with double-quoted members (`repr()` would pick single quotes)."""
-    imports.add("from typing import Literal")
     members = ", ".join(escape_py_string(choice) for choice in choices or [])
-    return f"Literal[{members}]"
+    return f"{names.read(module='typing', name='Literal')}[{members}]"
 
 
 def render_import_block(imports: set[str]) -> str:
@@ -229,20 +282,48 @@ def render_import_block(imports: set[str]) -> str:
     generated artifact is ever committed to this repo, and the consumer is the only one who lints these
     files. `tests/unit/pipelex/codegen/test_emitted_artifacts_are_lint_clean.py` lints them as a consumer
     would, for that reason.
+
+    An aliased name (`from datetime import date as _date`) is a statement of its own, as isort writes it by default, and
+    the statements of one module are ordered by their first member the way isort orders them: constants, then classes,
+    then the rest, each by name, the plain statement before the aliased ones of the same name.
     """
     names_by_module: dict[str, set[str]] = defaultdict(set)
+    aliases_by_module: dict[str, set[tuple[str, str]]] = defaultdict(set)
     for statement in imports:
-        module, _, names = statement.removeprefix("from ").partition(" import ")
-        names_by_module[module].update(name.strip() for name in names.split(","))
+        module, _, members = statement.removeprefix("from ").partition(" import ")
+        for member in members.split(","):
+            name, separator, alias = member.strip().partition(_ALIAS_SEPARATOR)
+            if separator:
+                aliases_by_module[module].add((name, alias))
+            else:
+                names_by_module[module].add(name)
 
     stdlib: list[str] = []
     third_party: list[str] = []
-    for module in sorted(names_by_module):
-        statement = _import_statement(module=module, names=sorted(names_by_module[module]))
+    for module in sorted(names_by_module.keys() | aliases_by_module.keys()):
+        keyed_statements: list[tuple[tuple[int, str, str, str], str]] = []
+        plain_names = sorted(names_by_module.get(module, set()), key=lambda member_name: _member_sort_key(name=member_name))
+        if plain_names:
+            keyed_statements.append(((*_member_sort_key(name=plain_names[0]), ""), _import_statement(module=module, names=plain_names)))
+        for name, alias in aliases_by_module.get(module, set()):
+            keyed_statements.append(
+                ((*_member_sort_key(name=name), alias), _import_statement(module=module, names=[f"{name}{_ALIAS_SEPARATOR}{alias}"]))
+            )
         group = stdlib if module.partition(".")[0] in sys.stdlib_module_names else third_party
-        group.append(statement)
+        group.extend(statement for _, statement in sorted(keyed_statements))
 
     return "\n\n".join("\n".join(group) for group in (stdlib, third_party) if group)
+
+
+def _member_sort_key(*, name: str) -> tuple[int, str, str]:
+    """The key isort orders imported names by: a constant, then a class, then any other name, each by name, case aside first."""
+    if len(name) > 1 and name.isupper():
+        member_rank = 0
+    elif name[:1].isupper():
+        member_rank = 1
+    else:
+        member_rank = 2
+    return member_rank, name.lower(), name
 
 
 def _import_statement(*, module: str, names: list[str]) -> str:

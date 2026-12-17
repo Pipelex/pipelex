@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Codegen Python targets and fields named like a type**: `pipelex codegen types` with `--target python-pydantic` or `--target python-structures`, `pipelex build structures` and the hosted codegen route wrote a structure field named like a name its class reads as, for instance, `date: date = Field(...)`, which pydantic 2.12 and later refuse at import. A name a field of the module is named like, `date`, `time`, `datetime`, a builtin such as `str` or `list`, `Field`, `Literal`, `Any` or a Pipelex content class, is now imported under an alias led by an underscore (`from datetime import date as _date`), so the module imports, the `python-pydantic` model of the native `Date` included; a module whose fields shadow nothing is written as before.
+
 ## [v0.138.2] - 2026-12-17
 
 ### Changed
