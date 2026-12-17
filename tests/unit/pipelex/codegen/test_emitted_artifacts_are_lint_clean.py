@@ -269,6 +269,14 @@ class TestEmittedArtifactsAreLintClean:
                 id="every-shadowed-name",
             ),
             pytest.param(shadowing_library(ShadowingFieldCases.PARTLY_SHADOWING), id="plain-and-aliased-from-one-module"),
+            pytest.param(
+                shadowing_library(
+                    *(ShadowingFieldCases.CLASS_NAME_READER._replace(concept_code=class_name) for class_name in ShadowingFieldCases.CLASS_NAMES),
+                    ShadowingFieldCases.CLASS_NAME_READER,
+                    ShadowingFieldCases.OPAQUE_CLASS_NAME_READER,
+                ),
+                id="every-shadowed-name-by-a-class",
+            ),
         ],
     )
     @pytest.mark.parametrize(("target", "emit"), _EMITTERS)
@@ -279,7 +287,7 @@ class TestEmittedArtifactsAreLintClean:
         emit: Callable[[ResolvedLibrary], list[EmittedFile]],
         library: ResolvedLibrary,
     ):
-        """A name a field shadows is imported under an alias on a statement of its own, ordered as isort orders it."""
+        """A name a field or a class shadows is imported under an alias on a statement of its own, ordered as isort orders it."""
         _assert_ruff_clean(emitted=emit(library), tmp_path=tmp_path, target=target)
 
     @pytest.mark.parametrize(("target", "emit"), _EMITTERS)

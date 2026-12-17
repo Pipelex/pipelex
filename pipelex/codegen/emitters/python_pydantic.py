@@ -45,8 +45,8 @@ def emit_python_pydantic(library: ResolvedLibrary) -> list[EmittedFile]:
     # Seeding the set up front would emit an unused import for the crate shapes that use neither
     # (all-opaque emits no field line; a fully-refining crate never reaches the `BaseModel` root),
     # and `ruff check --fix` deletes those, rewriting the body bytes and breaking the stamp.
-    # A name any field of the module is named like is imported under an alias (`PythonModuleNames`).
-    names = PythonModuleNames.for_fields(concepts=ordered)
+    # A name any field or class of the module is named like is imported under an alias (`PythonModuleNames`).
+    names = PythonModuleNames.for_module(concepts=ordered, class_names=names_by_ref.values())
     blocks = [_render_class(concept, by_ref=by_ref, names_by_ref=names_by_ref, names=names) for concept in ordered]
 
     body = python_module_body(header=python_header(target="python-pydantic"), imports=names.statements, blocks=blocks)

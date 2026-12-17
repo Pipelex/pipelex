@@ -192,6 +192,39 @@ class ShadowingFieldCases:
         ],
     ]
 
+    # Concepts whose class is named like a name the module imports, each defined before the two readers below, whose
+    # annotations, `Field(...)` calls, base classes and `model_config` read every one of those names between them.
+    CLASS_NAMES: ClassVar[list[str]] = [
+        "Annotated",
+        "Any",
+        "BaseModel",
+        "ConfigDict",
+        "ContractFacts",
+        "Field",
+        "Literal",
+        "StructuredContent",
+        "TextContent",
+    ]
+    CLASS_NAME_READER: ClassVar[ShadowingFieldCase] = ShadowingFieldCase(
+        concept_code="Zeta",
+        structure={
+            "title": _field(type="text", required=True),
+            "note": _field(type="text"),
+            "size": _field(choices=["small", "large"], required=True),
+            "rating": _field(type="integer", required=True, minimum=1),
+            "items": _field(type="list", required=True),
+            "body": _field(type="concept", concept_ref="native.Text", required=True),
+        },
+        payload={"title": "first", "size": "small", "rating": 3, "items": [1, "two"], "body": {"text": "content"}},
+        expected_dump={"title": "first", "note": None, "size": "small", "rating": 3, "items": [1, "two"], "body": {"text": "content"}},
+    )
+    OPAQUE_CLASS_NAME_READER: ClassVar[ShadowingFieldCase] = ShadowingFieldCase(
+        concept_code="ZetaOpaque",
+        structure={},
+        payload={"text": "content", "extra": 1},
+        expected_dump={"text": "content", "extra": 1},
+    )
+
     # One optional field per native concept: a native's own class may have fields named like what it reads, as the
     # native `Date` has `date` and `time` fields, which the `python-pydantic` target emits as a model of its own.
     EVERY_NATIVE: ClassVar[ShadowingFieldCase] = ShadowingFieldCase(

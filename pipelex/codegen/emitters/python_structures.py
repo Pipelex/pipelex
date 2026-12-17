@@ -49,8 +49,11 @@ def emit_python_structures(library: ResolvedLibrary) -> list[EmittedFile]:
     # Every import is demand-driven — registered by the renderer that writes the name it imports.
     # Seeding the set up front would emit an unused import for the crate shapes that use neither
     # (all-opaque, or every concept refining a native), and `ruff check --fix` deletes those.
-    # A name any field of the module is named like is imported under an alias (`PythonModuleNames`).
-    names = PythonModuleNames.for_fields(concepts=ordered)
+    # A name any field or class of the module is named like is imported under an alias (`PythonModuleNames`).
+    class_names = {
+        python_class_name(domain=concept.domain, code=concept.code, needs_qualification=concept.needs_qualification) for concept in ordered
+    }
+    names = PythonModuleNames.for_module(concepts=ordered, class_names=class_names)
     blocks = [_render_class(concept, by_ref=by_ref, names=names) for concept in ordered]
 
     body = python_module_body(header=python_header(target="python-structures"), imports=names.statements, blocks=blocks)

@@ -1,7 +1,7 @@
 """Rendering helpers shared by the two Python types emitters (structures + plain pydantic).
 
 Only the target-agnostic pieces live here: the module's names (`PythonModuleNames`, which registers each import and
-spells each name a class body reads so that no field shadows it), default-value formatting, the generated-file header
+spells each name a class body reads so that no field or class of the module shadows it), default-value formatting, the generated-file header
 (carrying the extension-file subclassing story), the `= Field(...)` assignment, the `Literal[...]`
 annotation, and the import block. String escaping and the class docstring are rendered by
 `pipelex.tools.misc.python_literals`. Each Python emitter keeps its own
@@ -37,8 +37,8 @@ _PY_INDENT = "    "
 # fields on validation.
 _CLASS_ATTRIBUTE_ASSIGNMENTS = frozenset({"model_config"})
 
-# What leads the alias of a name a field shadows. No field name starts with an underscore (`structure_field_name_refusal`),
-# so an alias spelled this way can never be shadowed in turn.
+# What leads the alias of a shadowed name. No field name starts with an underscore (`structure_field_name_refusal`) and no
+# class name does, a concept code starting with a capital, so an alias spelled this way can never be shadowed in turn.
 _SHADOWED_NAME_ALIAS_PREFIX = "_"
 
 # The separator of an aliased import, `from datetime import date as _date`.
@@ -52,19 +52,21 @@ class PythonModuleNames:
     annotations of the class there before the module's globals. So a field named like a name the class body reads would
     shadow that name for its own annotation and for every line after it: `date: date = Field(...)` annotates the field
     with its own `FieldInfo`, which pydantic 2.12 and later refuse at import, and a field named `Field`, `str` or
-    `TextContent` breaks the fields declared after it. Every name a class body reads from a module, the builtins
-    included, is spelled through `read`, which imports a name any field of the module is named like under an alias led
-    by an underscore (`from datetime import date as _date`, `from builtins import str as _str`), and any other name under
-    its own spelling, so a module whose fields shadow nothing is written as before. The runtime structure generator
-    builds its classes from data, where no name is read, so only the emitters need this.
+    `TextContent` breaks the fields declared after it. A class of the module rebinds its name the same way for every class
+    after it: a concept `Field` would replace pydantic's `Field`, and a concept `BaseModel` would become the base of the
+    models after it. Every name a class reads from a module, the builtins included, is spelled through `read`, which
+    imports a name any field or class of the module is named like under an alias led by an underscore
+    (`from datetime import date as _date`, `from builtins import str as _str`), and any other name under its own
+    spelling, so a module that shadows nothing is written as before. The runtime structure generator builds its classes
+    from data, where no name is read, so only the emitters need this.
 
     The names of the concept classes the module defines are not imports and cannot be aliased: a field named like the
     class of a concept its structure refers to still shadows it.
     """
 
-    def __init__(self, *, field_names: Iterable[str]):
+    def __init__(self, *, shadowed_names: Iterable[str]):
         self.statements: set[str] = set()
-        self._shadowed_names = frozenset(field_names)
+        self._shadowed_names = frozenset(shadowed_names)
 
     def read(self, *, module: str, name: str) -> str:
         """The spelling by which a class body reads `name` from `module`, registering its import.
@@ -74,7 +76,7 @@ class PythonModuleNames:
             name: The name the class body reads
 
         Returns:
-            The name itself, or its alias when a field of the module is named like it
+            The name itself, or its alias when a field or a class of the module is named like it
         """
         if name in self._shadowed_names:
             alias = f"{_SHADOWED_NAME_ALIAS_PREFIX}{name}"
@@ -85,9 +87,10 @@ class PythonModuleNames:
         return name
 
     @classmethod
-    def for_fields(cls, *, concepts: Iterable[ResolvedConcept]) -> Self:
-        """The names of a module emitting these concepts, aliasing every name one of their fields is named like."""
-        return cls(field_names=(concept_field.name for concept in concepts for concept_field in concept.fields))
+    def for_module(cls, *, concepts: Iterable[ResolvedConcept], class_names: Iterable[str]) -> Self:
+        """The names of a module emitting these concepts as these classes, aliasing every name a field or a class is named like."""
+        field_names = {concept_field.name for concept in concepts for concept_field in concept.fields}
+        return cls(shadowed_names=field_names.union(class_names))
 
 
 def python_header(*, target: str) -> str:

@@ -489,10 +489,10 @@ def load_generated_module(content: str, *, tmp_path: Path, name: str) -> Any:
 
 
 def shadowing_library(*cases: ShadowingFieldCase) -> ResolvedLibrary:
-    """The resolved library of one concept per case, each with the structure whose fields are named like a name its class reads."""
+    """The resolved library of one concept per case, each with its case's structure, or with its description alone when the case has none."""
     domain = ShadowingFieldCases.DOMAIN
     concepts: dict[str, ConceptBlueprint | str] = {
-        f"{domain}.{case.concept_code}": ConceptBlueprint(description=f"The {case.concept_code} case", structure=dict(case.structure))
+        f"{domain}.{case.concept_code}": ConceptBlueprint(description=f"The {case.concept_code} case", structure=dict(case.structure) or None)
         for case in cases
     }
     authored = LibraryCrate(concepts=concepts, domains={domain: DomainBlueprint(code=domain, description="Shadowing fields")})
