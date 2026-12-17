@@ -95,6 +95,31 @@ class TestMarkdownFlowables:
         assert re.findall(r"w(\d+)", "\n".join(pages)) == [str(index) for index in range(4000)]
         assert "w0 " in pages[0], "the tall row starts on the page it was reached on"
 
+    @pytest.mark.parametrize("lead_line_count", range(24, 36))
+    def test_a_heading_keeps_the_start_of_the_table_under_it(self, lead_line_count: int) -> None:
+        """A first row too tall for the rest of the page is cut, rather than leave the heading alone at the foot of it."""
+        lead = "".join(f"Lead {index}.\n\n" for index in range(lead_line_count))
+        rows = "".join(f"| Row {index} | start{index} {'word ' * 250} |\n" for index in range(1, 4))
+        pages = page_texts(pdf_data=render_markdown(markdown_text=f"{lead}## The heading\n\n| Label | Reason |\n| --- | --- |\n{rows}"))
+        assert ["start1 " in page_text for page_text in pages if "The heading" in page_text] == [True]
+
+    @pytest.mark.parametrize(
+        ("cell", "printed"),
+        [
+            ("**Profitability ratio**", "Profitability"),
+            ("***Profitability ratio***", "Profitability"),
+            ("`Profitability ratio`", "Profitability"),
+            ("1\u00a0234\u00a0567\u00a0€", "1\u00a0234\u00a0567\u00a0€"),
+            ("1\u202f234\u202f567\u202f€", "1\u202f234\u202f567\u202f€"),
+        ],
+    )
+    def test_a_narrowed_column_breaks_no_word(self, cell: str, printed: str) -> None:
+        """Beside a column of sentences, the short columns are narrowed to about their widest word, in the face it prints in."""
+        row = f"| {cell} | {' | '.join(['12 345 units'] * 4)} | {'Sentences of a long comment. ' * 12} |\n"
+        pdf_data = render_markdown(markdown_text=f"| A | B | C | D | E | Comment |\n|{' --- |' * 6}\n{row}")
+        lines = [" ".join(line.split()) for line in document_text(pdf_data=pdf_data).splitlines()]
+        assert any(line.startswith(" ".join(printed.split())) for line in lines)
+
     def test_a_code_block_prints_as_written_in_the_monospace_face(self) -> None:
         code_line = 'if a < b && c > d: print("<b>**not bold**</b>") # Zażółć Καλημέρα'
         pdf_data = render_markdown(markdown_text=f"```python\n{code_line}\n```\n\n    indented <i>code</i>\n")

@@ -22,6 +22,7 @@ import re
 import threading
 from collections.abc import Iterable
 from functools import cache
+from itertools import islice
 from pathlib import Path
 from typing import NamedTuple, TypeAlias, cast
 from xml.sax.saxutils import escape
@@ -202,6 +203,11 @@ def escape_attribute(*, value: str) -> str:
     return escape(_CONTROL_CHARACTERS.sub("", value), {'"': "&quot;"})
 
 
+# The spaces a line may break at. `str.split` also breaks at the no-break ones, which hold an amount such as
+# "1 234 567 €" together.
+_BREAKING_SPACE = re.compile(r"[^\S\u00a0\u2007\u202f]+")
+
+
 class TextExtent(NamedTuple):
     """How wide a text is when set on one line per line break, and how wide its widest word is, in points."""
 
@@ -214,45 +220,61 @@ def measure_text(*, text: str, font_name: str, font_size: float) -> TextExtent:
     word_width = 0.0
     for line in text.splitlines() or [""]:
         line_width = max(line_width, pdfmetrics.stringWidth(line, font_name, font_size))
-        for word in line.split():
+        for word in _BREAKING_SPACE.split(line):
             word_width = max(word_width, pdfmetrics.stringWidth(word, font_name, font_size))
     return TextExtent(line_width=line_width, word_width=word_width)
 
 
+class CellText(NamedTuple):
+    """The text of a table cell, and every face it prints in: a bold word is wider than the same word in regular."""
+
+    text: str
+    font_names: tuple[str, ...] = (SANS_FONT,)
+
+
 class ColumnExtent(NamedTuple):
-    """The widths a table column would like, in points, cell padding included."""
+    """The widths a table column would like, in points, cell padding included, and how wide its cells' texts are.
+
+    `line_widths` has one width per measured row, without the padding. The header's comes first, 0 when there is none.
+    """
 
     preferred: float
     minimum: float
+    line_widths: tuple[float, ...]
 
 
 # A table measures at most this many rows to size its columns, so a table of thousands of rows costs no more to
 # size than one of a few hundred.
 _MEASURED_ROWS_LIMIT = 300
 _MINIMUM_COLUMN_WIDTH = 24.0
-# Short columns wrap too when that brings the tallest cell down to this share of its lines, or less.
-_SHORTER_CELL_RATIO = 2 / 3
+_ROUNDING_TOLERANCE = 1e-6
+# Short columns wrap too when that brings the table down to this share of its lines, or less.
+_SHORTER_TABLE_RATIO = 2 / 3
+# They do not when that makes the header taller than this: it prints on every page, and is never cut.
+_HEADER_LINES_LIMIT = 6
 
 
-def measure_column(*, header: str | None, cells: Iterable[str], available_width: float, column_count: int) -> ColumnExtent:
-    """The preferred and minimum widths of a column, from its header and the text of its cells.
+def measure_column(*, header: CellText | None, cells: Iterable[CellText], available_width: float, column_count: int) -> ColumnExtent:
+    """The preferred and minimum widths of a column, from its header and the text of its cells, one for each row.
 
     The minimum is the widest word, which is capped at an even share of the width, so a long URL wraps inside its
     cell rather than squeezing every other column.
     """
     padding = 2 * CELL_HORIZONTAL_PADDING
-    extents: list[TextExtent] = []
-    if header is not None:
-        extents.append(measure_text(text=header, font_name=SANS_BOLD_FONT, font_size=CELL_FONT_SIZE))
-    for index, cell_text in enumerate(cells):
-        if index >= _MEASURED_ROWS_LIMIT:
-            break
-        extents.append(measure_text(text=cell_text, font_name=SANS_FONT, font_size=CELL_FONT_SIZE))
-    preferred = max((extent.line_width for extent in extents), default=0.0) + padding
-    minimum = max((extent.word_width for extent in extents), default=0.0) + padding
+    extents = [_measure_cell(cell=header) if header is not None else TextExtent(line_width=0.0, word_width=0.0)]
+    extents.extend(_measure_cell(cell=cell) for cell in islice(cells, _MEASURED_ROWS_LIMIT))
+    line_widths = tuple(extent.line_width for extent in extents)
+    preferred = max(line_widths) + padding
+    minimum = max(extent.word_width for extent in extents) + padding
     share = available_width / max(column_count, 1)
     minimum = min(max(minimum, _MINIMUM_COLUMN_WIDTH), share)
-    return ColumnExtent(preferred=max(preferred, minimum), minimum=minimum)
+    return ColumnExtent(preferred=max(preferred, minimum), minimum=minimum, line_widths=line_widths)
+
+
+def _measure_cell(*, cell: CellText) -> TextExtent:
+    """The extent of a cell's text in the widest of its faces, so no word of it is wider than measured."""
+    extents = [measure_text(text=cell.text, font_name=font_name, font_size=CELL_FONT_SIZE) for font_name in cell.font_names]
+    return TextExtent(line_width=max(extent.line_width for extent in extents), word_width=max(extent.word_width for extent in extents))
 
 
 def fit_column_widths(*, extents: list[ColumnExtent], available_width: float) -> list[float]:
@@ -267,8 +289,9 @@ def fit_column_widths(*, extents: list[ColumnExtent], available_width: float) ->
       the column of long text gets most of the width. It is the rule browsers lay a table out by.
 
     The even share reads better until the short columns, kept on one line, squeeze the long text into a strip a few
-    words wide, whose rows are then very tall. So the share by want is used when it makes the tallest cell at least a
-    third shorter.
+    words wide, whose rows are then very tall. So the share by want is used when it makes the whole table at least a
+    third shorter, and keeps its header short. The whole table counts, because one long cell would otherwise wrap the
+    short cells of every other row.
     """
     total_preferred = sum(extent.preferred for extent in extents)
     if total_preferred <= available_width:
@@ -280,10 +303,11 @@ def fit_column_widths(*, extents: list[ColumnExtent], available_width: float) ->
     even_widths = _share_evenly(extents=extents, extra_width=extra_width)
     total_want = total_preferred - total_minimum
     widths_by_want = [extent.minimum + extra_width * (extent.preferred - extent.minimum) / total_want for extent in extents]
-    even_line_count = _tallest_line_count(extents=extents, widths=even_widths)
-    if _tallest_line_count(extents=extents, widths=widths_by_want) <= even_line_count * _SHORTER_CELL_RATIO:
-        return widths_by_want
-    return even_widths
+    even_line_counts = _row_line_counts(extents=extents, widths=even_widths)
+    line_counts_by_want = _row_line_counts(extents=extents, widths=widths_by_want)
+    is_much_shorter = sum(line_counts_by_want) <= sum(even_line_counts) * _SHORTER_TABLE_RATIO
+    is_header_short = line_counts_by_want[0] <= _HEADER_LINES_LIMIT
+    return widths_by_want if is_much_shorter and is_header_short else even_widths
 
 
 def _share_evenly(*, extents: list[ColumnExtent], extra_width: float) -> list[float]:
@@ -304,10 +328,17 @@ def _share_evenly(*, extents: list[ColumnExtent], extra_width: float) -> list[fl
     return widths
 
 
-def _tallest_line_count(*, extents: list[ColumnExtent], widths: list[float]) -> int:
-    """About how many lines the widest text of the table wraps to, at these column widths."""
-    padding = 2 * CELL_HORIZONTAL_PADDING
-    return max(math.ceil(max(extent.preferred - padding, 0.0) / max(width - padding, 1.0)) for extent, width in zip(extents, widths, strict=True))
+def _row_line_counts(*, extents: list[ColumnExtent], widths: list[float]) -> list[int]:
+    """About how many lines the tallest cell of each measured row wraps to, at these column widths, the header's first."""
+    text_widths = [max(width - 2 * CELL_HORIZONTAL_PADDING, 1.0) for width in widths]
+    return [
+        max(
+            # A text exactly as wide as its column fits on one line, whatever the rounding of the two widths.
+            max(math.ceil(line_width / text_width - _ROUNDING_TOLERANCE), 1)
+            for line_width, text_width in zip(row_line_widths, text_widths, strict=True)
+        )
+        for row_line_widths in zip(*(extent.line_widths for extent in extents), strict=True)
+    ]
 
 
 def heading_break() -> Flowable:

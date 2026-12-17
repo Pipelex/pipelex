@@ -32,8 +32,12 @@ from pipelex.providers.reportlab.pdf_elements import (
     LINK_COLOR_HEX,
     MONO_FONT,
     RULE_COLOR,
+    SANS_BOLD_FONT,
+    SANS_BOLD_ITALIC_FONT,
     SANS_FONT,
+    SANS_ITALIC_FONT,
     TEXT_COLOR,
+    CellText,
     ColumnExtent,
     PdfStyles,
     TableCell,
@@ -155,8 +159,8 @@ class _MarkdownWriter:
         header_row = header_rows[0] if header_rows else None
         extents: list[ColumnExtent] = []
         for column_index in range(column_count):
-            header_text = plain_text(nodes=[header_row[column_index]]) if header_row and column_index < len(header_row) else None
-            cell_texts = (plain_text(nodes=[row[column_index]]) for row in body_rows if column_index < len(row))
+            header_text = _cell_text(row=header_row, column_index=column_index, is_header=True) if header_row else None
+            cell_texts = (_cell_text(row=row, column_index=column_index, is_header=False) for row in body_rows)
             extents.append(measure_column(header=header_text, cells=cell_texts, available_width=available_width, column_count=column_count))
         col_widths = fit_column_widths(extents=extents, available_width=available_width)
         table_rows: list[list[TableCell]] = []
@@ -191,6 +195,31 @@ class _MarkdownWriter:
         line_length = max(int((available_width - 2 * BOX_PADDING) // character_width), _MINIMUM_CODE_LINE_LENGTH)
         preformatted = Preformatted(code, code_style, maxLineLength=line_length, newLineChars="")
         return [boxed(flowables=[preformatted], width=available_width, is_code=True)]
+
+
+def _cell_text(*, row: list[SyntaxTreeNode], column_index: int, is_header: bool) -> CellText:
+    """The text of a row's cell and the faces `inline_markup` prints it in, an empty text when the row has no such cell."""
+    if column_index >= len(row):
+        return CellText(text="")
+    cell = row[column_index]
+    node_types: set[str] = set()
+    pending = [cell]
+    while pending:
+        node = pending.pop()
+        node_types.add(node.type)
+        pending.extend(node.children)
+    is_bold = is_header or "strong" in node_types
+    is_italic = not node_types.isdisjoint({"em", "image"})
+    font_names = [SANS_BOLD_FONT if is_header else SANS_FONT]
+    if is_bold:
+        font_names.append(SANS_BOLD_FONT)
+    if is_italic:
+        font_names.append(SANS_ITALIC_FONT)
+    if is_bold and is_italic:
+        font_names.append(SANS_BOLD_ITALIC_FONT)
+    if "code_inline" in node_types:
+        font_names.append(MONO_FONT)
+    return CellText(text=plain_text(nodes=[cell]), font_names=tuple(dict.fromkeys(font_names)))
 
 
 def inline_markup(*, nodes: list[SyntaxTreeNode]) -> str:
