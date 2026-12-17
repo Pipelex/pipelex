@@ -143,3 +143,17 @@ class PipeFuncReturnedFileError(PipelexError):
     @override
     def problem_params(self) -> dict[str, Any]:
         return {"pipe": self.pipe_code, "output_concept": self.output_concept, "fields": self.fields}
+
+
+class ReturnedFileTypeError(PipelexError):
+    """The bytes of a returned file are in no format a function may return, or hold macros: `reason` says which.
+
+    Internal to the judgment of a returned file's type: its one caller turns it into a `PipeFuncReturnedFileError`, which
+    names the field holding the file, so it reaches no reader unless that translation is missing, a bug of ours.
+    """
+
+    error_code = CoreCode.RUNTIME_UNEXPECTED
+
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(reason)

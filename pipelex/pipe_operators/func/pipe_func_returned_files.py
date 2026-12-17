@@ -43,10 +43,9 @@ from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.file_content import FileContent, FileValuePath, format_file_value_path, iter_every_file_content
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.stuff_content import StuffContent
-from pipelex.pipe_operators.func.exceptions import PipeFuncExecutionError, PipeFuncReturnedFileError, PipeFuncTransportError
+from pipelex.pipe_operators.func.exceptions import PipeFuncExecutionError, PipeFuncReturnedFileError, PipeFuncTransportError, ReturnedFileTypeError
 from pipelex.pipe_operators.func.pipe_func_returned_file_types import (
     RETURNABLE_IMAGE_FORMATS,
-    ReturnedFileTypeError,
     describe_file_format,
     describe_returnable_formats,
     extensions_of_format,

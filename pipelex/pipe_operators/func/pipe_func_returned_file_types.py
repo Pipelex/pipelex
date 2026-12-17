@@ -34,6 +34,8 @@ from xml.parsers import expat
 
 from mthds.protocol.file_formats import FileFormat
 
+from pipelex.pipe_operators.func.exceptions import ReturnedFileTypeError
+
 RETURNABLE_FILE_FORMATS: Final[tuple[FileFormat, ...]] = (
     FileFormat.PDF,
     FileFormat.DOCX,
@@ -141,17 +143,6 @@ _MARKUP_PREFIXES: Final[tuple[bytes, ...]] = (b"<!--", b"<?", b"<!doctype")
 # An element opening, as an XML document's root or an SVG drawing's `<svg` opens.
 _XML_ELEMENT_OPENING: Final[re.Pattern[bytes]] = re.compile(rb"<[a-z_:][-a-z0-9_.:]*[\s/>]")
 _LEADING_WHITE_SPACE: Final[bytes] = b" \t\n\r\f"
-
-
-class ReturnedFileTypeError(Exception):
-    """The bytes of a returned file are in no format a function may return, or hold macros: `reason` says which.
-
-    Internal to the judgment: its caller turns it into the step's error, which names the field holding the file.
-    """
-
-    def __init__(self, reason: str):
-        super().__init__(reason)
-        self.reason = reason
 
 
 def describe_file_format(*, file_format: FileFormat) -> str:

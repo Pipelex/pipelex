@@ -381,6 +381,7 @@ RepeatedValuesOverLimitError | pipelex.deployment.repeated_values_over_limit
 ReservedAudioConverterMethodError | pipelex.plugin.broken
 ReservedServiceErrorCodeError | pipelex.plugin.broken
 RetiredPluginEntryPointGroupError | pipelex.plugin.broken
+ReturnedFileTypeError | runtime.unexpected
 RoutingProfileBlueprintValueError | pipelex.config.invalid
 RoutingProfileDisabledBackendError | pipelex.config.invalid
 RoutingProfileLibraryError | pipelex.config.invalid

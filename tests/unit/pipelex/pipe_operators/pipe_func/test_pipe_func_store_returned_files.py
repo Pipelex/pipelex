@@ -199,6 +199,7 @@ class TestStoreReturnedFiles:
             ("budget.xlsm", macro_enabled_workbook_bytes(), "macros"),
             ("budget.xlsx", workbook_with_hidden_vba_project_bytes(), "macros"),
         ],
+        ids=["text named as a workbook", "HTML page", "executable", "Markdown", "macro-enabled workbook", "hidden VBA project"],
     )
     def test_a_mislabelled_unlisted_or_macro_bearing_file_is_refused(self, tmp_path: Path, name: str, data: bytes, reason_part: str) -> None:
         path = _write(directory=tmp_path, name=name, data=data)

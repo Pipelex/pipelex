@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 from mthds.protocol.file_formats import FileFormat
 
-from pipelex.pipe_operators.func.pipe_func_returned_file_types import ReturnedFileTypeError, judge_returned_file_bytes
+from pipelex.pipe_operators.func.exceptions import ReturnedFileTypeError
+from pipelex.pipe_operators.func.pipe_func_returned_file_types import judge_returned_file_bytes
 from tests.unit.pipelex.pipe_operators.pipe_func.returned_files_helpers import (
     MACRO_ENABLED_WORKBOOK_TYPE,
     WORKBOOK_TYPE,
@@ -52,6 +53,7 @@ class TestReturnedFileTypes:
             ("Name;Amount\nRent;900\nCafé;4\n".encode(), FileFormat.TXT),
             (b"", FileFormat.TXT),
         ],
+        ids=["pdf", "png", "jpeg", "gif", "webp", "xlsx", "docx", "pptx", "text", "empty"],
     )
     def test_each_returnable_format_is_read_from_the_bytes(self, tmp_path: Path, data: bytes, expected: FileFormat) -> None:
         assert _judge(tmp_path=tmp_path, data=data) == expected
@@ -76,6 +78,22 @@ class TestReturnedFileTypes:
             (b"MZ\x90\x00\x03\x00\x00\x00\x04\x00", "binary"),
             ("A letter".encode("utf-16"), "binary"),
             (b"\x7fELF\x02\x01\x01\x00", "binary"),
+        ],
+        ids=[
+            "macro-enabled workbook",
+            "hidden VBA project",
+            "macro sheet",
+            "plain zip",
+            "HTML page",
+            "script",
+            "SVG with declaration",
+            "SVG",
+            "XML",
+            "SVG with doctype",
+            "HTML tag",
+            "Windows executable",
+            "UTF-16 text",
+            "ELF executable",
         ],
     )
     def test_a_file_of_no_returnable_type_or_holding_macros_is_refused(self, tmp_path: Path, data: bytes, reason_part: str) -> None:
