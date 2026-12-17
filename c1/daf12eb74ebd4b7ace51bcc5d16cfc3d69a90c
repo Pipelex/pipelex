@@ -1,0 +1,29 @@
+CHANGELOG.md
+  s_d2d8b113c67fcb::t_7717de13d06274 3
+pipelex/errors/registry/pipelex-error-registry.json
+  s_d2d8b113c67fcb::t_04360d035a8441 2
+docs/errors/index.md
+  s_d2d8b113c67fcb::t_04360d035a8441 10
+docs/api-server/openapi/pipelex-api.openapi.yaml
+  s_d2d8b113c67fcb::t_04360d035a8441 17
+pyproject.toml
+  s_d2d8b113c67fcb::t_7717de13d06274 3
+uv.lock
+  s_d2d8b113c67fcb::t_aadfd127b927d2 3463
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c1daf12eb74ebd4b7ace51bcc5d16cfc3d69a90c",
+  "prompts": {},
+  "sessions": {
+    "s_d2d8b113c67fcb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bbadcbb7-d81d-4168-aefa-0e1c802ff46c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thomas Hebrard <thomas@pipelex.com>"
+    }
+  }
+}
