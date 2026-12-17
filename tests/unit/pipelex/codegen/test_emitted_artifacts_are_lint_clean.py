@@ -48,6 +48,8 @@ from pipelex.core.domains.domain_blueprint import DomainBlueprint
 from pipelex.libraries.crate_normalization import normalize_crate
 from pipelex.libraries.library_crate import LibraryCrate
 from tests.helpers.ts_toolchain import resolve_prettier
+from tests.unit.pipelex.codegen.cases import ShadowingFieldCases
+from tests.unit.pipelex.codegen.conftest import shadowing_library
 
 _REPO_ROOT = Path(__file__).parents[4]
 _PYPROJECT = _REPO_ROOT / "pyproject.toml"
@@ -258,6 +260,35 @@ class TestEmittedArtifactsAreLintClean:
         _assert_ruff_clean(
             emitted=emit(resolve_concepts_from_crate(every_type_kind_crate)), tmp_path=tmp_path, target=target, line_length=line_length
         )
+
+    @pytest.mark.parametrize(
+        "library",
+        [
+            pytest.param(
+                shadowing_library(ShadowingFieldCases.TEMPORAL, ShadowingFieldCases.PARTLY_SHADOWING, *ShadowingFieldCases.READ_NAME_CASES),
+                id="every-shadowed-name",
+            ),
+            pytest.param(shadowing_library(ShadowingFieldCases.PARTLY_SHADOWING), id="plain-and-aliased-from-one-module"),
+            pytest.param(
+                shadowing_library(
+                    *(ShadowingFieldCases.CLASS_NAME_READER._replace(concept_code=class_name) for class_name in ShadowingFieldCases.CLASS_NAMES),
+                    ShadowingFieldCases.CLASS_NAME_READER,
+                    ShadowingFieldCases.OPAQUE_CLASS_NAME_READER,
+                ),
+                id="every-shadowed-name-by-a-class",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize(("target", "emit"), _EMITTERS)
+    def test_aliased_imports_of_shadowed_names_are_lint_clean(
+        self,
+        tmp_path: Path,
+        target: str,
+        emit: Callable[[ResolvedLibrary], list[EmittedFile]],
+        library: ResolvedLibrary,
+    ):
+        """A name a field or a class shadows is imported under an alias on a statement of its own, ordered as isort orders it."""
+        _assert_ruff_clean(emitted=emit(library), tmp_path=tmp_path, target=target)
 
     @pytest.mark.parametrize(("target", "emit"), _EMITTERS)
     def test_awkward_class_descriptions_leave_ruff_nothing_to_rewrite(
