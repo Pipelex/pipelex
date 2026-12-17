@@ -512,6 +512,10 @@ max_pipe_runs = 100000
 # runs them in a remote box. Any non-"direct" mode carries customer PipeFunc code as source text and
 # executes it only inside an isolated sandbox, never imported here.
 execution_mode = "direct"
+# The most bytes one file a function returns may hold (50 MiB), and the most all the files one call returns may hold
+# together (100 MiB). A file past either fails the step, naming the output's field that holds it.
+max_returned_file_bytes = 52428800
+max_returned_files_bytes = 104857600
 
 ####################################################################################################
 # Pipeline execution config

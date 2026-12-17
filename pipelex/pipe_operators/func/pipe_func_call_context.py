@@ -15,20 +15,25 @@ from typing import Any, NamedTuple
 
 
 class PipeFuncCallInFlight(NamedTuple):
-    """One call of a `PipeFunc` step: the step, the function it bound, and the names of the inputs it declares."""
+    """One call of a `PipeFunc` step: the step, the function it bound, the names of the inputs it declares, and its output's concept."""
 
     pipe_ref: str
     function: Callable[..., Any]
     input_names: tuple[str, ...]
+    output_concept_ref: str
 
 
 _CALL_IN_FLIGHT: ContextVar[PipeFuncCallInFlight | None] = ContextVar("pipe_func_call_in_flight", default=None)
 
 
 @contextmanager
-def pipe_func_call_in_flight(*, pipe_ref: str, function: Callable[..., Any], input_names: Sequence[str]) -> Generator[None]:
-    """Name the function the step `pipe_ref` bound as the one its call runs, and the inputs it declares, for the scope."""
-    token = _CALL_IN_FLIGHT.set(PipeFuncCallInFlight(pipe_ref=pipe_ref, function=function, input_names=tuple(input_names)))
+def pipe_func_call_in_flight(*, pipe_ref: str, function: Callable[..., Any], input_names: Sequence[str], output_concept_ref: str) -> Generator[None]:
+    """Name the function the step `pipe_ref` bound as the one its call runs, the inputs it declares and the concept of its
+    output, for the scope.
+    """
+    token = _CALL_IN_FLIGHT.set(
+        PipeFuncCallInFlight(pipe_ref=pipe_ref, function=function, input_names=tuple(input_names), output_concept_ref=output_concept_ref)
+    )
     try:
         yield
     finally:

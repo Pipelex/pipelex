@@ -16,10 +16,16 @@ The fourth argument, which a call may leave out, names the directory holding the
 their manifest, as the host wrote it (``write_input_files_for_sandbox``) and its client carried it over. The function
 opens them through ``working_memory.file_path(document)``, which refuses every file when the argument is left out.
 
+The fifth argument, which a call may leave out too, names an existing, empty directory where the function writes the files
+it returns (``working_memory.new_file_path(name=...)``). The response names each of them by its path in that directory, and
+the client brings the directory back to the host, which checks and stores them (``store_large_values_of_sandbox_response``).
+Left out, the function still writes them, in a temporary directory deleted with the call, and the host refuses every one.
+
 It lives in open ``pipelex`` and imports no sandbox code, so a box needs only ``pipelex`` installed —
 the sandbox *client* (box provisioning, upload/download, teardown) is a worker-side concern that stays
-in the out-of-tree plugin. This is the module a sandbox client runs as
-``python -m pipelex.pipe_operators.func.pipe_func_transported_entrypoint <request_json> <result_json> <tree_root> [<input_files_dir>]``.
+in the out-of-tree plugin. This is the module a sandbox client runs as ``python -m
+pipelex.pipe_operators.func.pipe_func_transported_entrypoint <request_json> <result_json> <tree_root> [<input_files_dir>
+[<returned_files_dir>]]``.
 
 On success the result file holds the ``PipeFuncExecutionResponse`` and the process exits zero. On any failure the
 process exits non-zero with a diagnostic on stderr. When the failure is the function's own, the ``direct`` executor's
@@ -40,16 +46,20 @@ from pipelex.pipe_operators.func.pipe_func_execution_transport import pipe_func_
 
 
 def main() -> None:
-    """argv: <request_json_path> <result_json_path> <tree_root> [<input_files_dir>]."""
-    if len(sys.argv) not in {4, 5}:
+    """argv: <request_json_path> <result_json_path> <tree_root> [<input_files_dir> [<returned_files_dir>]].
+
+    An empty `<input_files_dir>` hands the function no input file, so a client can name a directory of returned files alone.
+    """
+    if len(sys.argv) not in {4, 5, 6}:
         sys.exit(
             "usage: python -m pipelex.pipe_operators.func.pipe_func_transported_entrypoint "
-            "<request_json> <result_json> <tree_root> [<input_files_dir>]"
+            "<request_json> <result_json> <tree_root> [<input_files_dir> [<returned_files_dir>]]"
         )
     request_path = Path(sys.argv[1])
     result_path = Path(sys.argv[2])
     tree_root = Path(sys.argv[3]).resolve()
-    input_files_dir = Path(sys.argv[4]).resolve() if len(sys.argv) == 5 else None
+    input_files_dir = Path(sys.argv[4]).resolve() if len(sys.argv) >= 5 and sys.argv[4] else None
+    returned_files_dir = Path(sys.argv[5]).resolve() if len(sys.argv) == 6 and sys.argv[5] else None
     request = PipeFuncExecutionRequest.model_validate_json(request_path.read_text(encoding="utf-8"))
 
     # Import here so module import (e.g. for tests) stays cheap and free of boot side effects.
@@ -58,7 +68,11 @@ def main() -> None:
     Pipelex.make(needs_inference=False)
     executor = DirectPipeFuncExecutor()
     try:
-        result = asyncio.run(executor.run_pipe_func_transported_at(request=request, tree_root=tree_root, input_files_dir=input_files_dir))
+        result = asyncio.run(
+            executor.run_pipe_func_transported_at(
+                request=request, tree_root=tree_root, input_files_dir=input_files_dir, returned_files_dir=returned_files_dir
+            )
+        )
     except PipeFuncRaisedError as exc:
         # The function's own failure is reported before the process exits non-zero, while Pipelex is still up to build
         # its problem; the error still propagates, so the exit and the diagnostic on stderr are any failure's.

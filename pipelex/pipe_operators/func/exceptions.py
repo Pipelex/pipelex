@@ -118,3 +118,28 @@ class PipeFuncInputFileError(PipelexError):
     @override
     def problem_location(self) -> ProblemLocation | None:
         return make_location(input_name=self.input_name, field=self.field)
+
+
+class PipeFuncReturnedFileError(PipelexError):
+    """A file a `PipeFunc`'s function returned was refused, so the step produced no output.
+
+    `pipe.output_invalid`: the function returned a document or an image whose address is neither the unchanged address of
+    a file the step received in its declared inputs nor a file the function wrote where its working memory said
+    (`WorkingMemory.new_file_path`); or a file it wrote is too large, is of no type a function may return, holds macros,
+    carries a name holding a path, or has a name whose extension disagrees with its bytes. `fields` names each refused
+    field of the output by its dotted path, `url` when the output is the file and `report.url` for a file the output holds
+    in its `report` field. The message names those paths, the sizes and the limits, and never an address or a path of the
+    host.
+    """
+
+    error_code = CoreCode.PIPE_OUTPUT_INVALID
+
+    def __init__(self, message: str, *, pipe_code: str, output_concept: str, fields: list[str]):
+        self.pipe_code = pipe_code
+        self.output_concept = output_concept
+        self.fields = fields
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"pipe": self.pipe_code, "output_concept": self.output_concept, "fields": self.fields}
