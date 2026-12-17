@@ -1,5 +1,6 @@
 """Files a function may write and return, built in memory for the tests of the returned files."""
 
+import warnings
 import zipfile
 from io import BytesIO
 
@@ -81,4 +82,36 @@ def plain_zip_bytes() -> bytes:
     buffer = BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr("report.txt", b"some text")
+    return buffer.getvalue()
+
+
+def workbook_with_second_content_types_bytes(*, second_content_types: bytes) -> bytes:
+    """A workbook holding a second `[Content_Types].xml`, the one most zip readers take, after its own."""
+    buffer = BytesIO(workbook_bytes())
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # zipfile warns of the duplicate name, which is the point
+        with zipfile.ZipFile(buffer, "a") as archive:
+            archive.writestr("[Content_Types].xml", second_content_types)
+    return buffer.getvalue()
+
+
+def workbook_with_corrupt_content_types_bytes() -> bytes:
+    """A workbook whose compressed declaration of part types is damaged."""
+    data = bytearray(workbook_bytes())
+    archive = zipfile.ZipFile(BytesIO(bytes(data)))
+    info = archive.getinfo("[Content_Types].xml")
+    name_length = int.from_bytes(data[info.header_offset + 26 : info.header_offset + 28], "little")
+    extra_length = int.from_bytes(data[info.header_offset + 28 : info.header_offset + 30], "little")
+    data_start = info.header_offset + 30 + name_length + extra_length
+    data[data_start : data_start + 8] = b"\xff" * 8
+    return bytes(data)
+
+
+def zip_of_many_parts_bytes(*, nb_parts: int) -> bytes:
+    """A zip holding a valid workbook's declaration of types beside a great many empty parts."""
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("[Content_Types].xml", zipfile.ZipFile(BytesIO(workbook_bytes())).read("[Content_Types].xml"))
+        for part_index in range(nb_parts):
+            archive.writestr(f"p{part_index}", b"")
     return buffer.getvalue()

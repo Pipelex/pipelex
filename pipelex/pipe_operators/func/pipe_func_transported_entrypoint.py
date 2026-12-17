@@ -59,7 +59,7 @@ def main() -> None:
     result_path = Path(sys.argv[2])
     tree_root = Path(sys.argv[3]).resolve()
     input_files_dir = Path(sys.argv[4]).resolve() if len(sys.argv) >= 5 and sys.argv[4] else None
-    returned_files_dir = Path(sys.argv[5]).resolve() if len(sys.argv) == 6 else None
+    returned_files_dir = Path(sys.argv[5]).resolve() if len(sys.argv) == 6 and sys.argv[5] else None
     request = PipeFuncExecutionRequest.model_validate_json(request_path.read_text(encoding="utf-8"))
 
     # Import here so module import (e.g. for tests) stays cheap and free of boot side effects.

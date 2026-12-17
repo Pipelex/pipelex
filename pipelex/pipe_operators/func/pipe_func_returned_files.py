@@ -27,11 +27,12 @@ which mean the same wherever that directory is brought. Whoever reaches the run'
 """
 
 import hashlib
+import os
 import shutil
 import tempfile
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final, NamedTuple
 
 from mthds.protocol.file_formats import FileFormat
@@ -55,7 +56,7 @@ from pipelex.pipe_operators.func.pipe_func_returned_file_types import (
 from pipelex.system.storage_scope import GENERATED_CONTENT_LEAF, is_storage_scope_real
 from pipelex.tools.misc.async_utils import WorkerThreads
 from pipelex.tools.misc.filetype_utils import is_known_file_extension
-from pipelex.tools.misc.produced_file_name import clean_rendered_name
+from pipelex.tools.misc.produced_file_name import MAX_FILE_NAME_BYTES, clean_rendered_name
 from pipelex.tools.storage.storage_file_name import path_safe_file_name
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.uri.data_url_exceptions import DataUrlError
@@ -69,6 +70,8 @@ It names the file by its path in that directory, such as `pipe-func-returned-fil
 the sandbox the function ran in and on the host its client brought the directory to. It never leaves the code running the
 call: the file is stored and the content carries its stored address, or the step fails.
 """
+
+_TEXT_FORMATS: Final[frozenset[FileFormat]] = frozenset({FileFormat.CSV, FileFormat.TXT})
 
 # The reads of returned files, off the event loop.
 RETURNED_FILE_THREADS: Final[WorkerThreads] = WorkerThreads(name="pipe-func-returned-files", max_workers=4)
@@ -114,7 +117,7 @@ def received_file_addresses(*, working_memory: WorkingMemory, input_names: Seque
         stuff = working_memory.get_optional_stuff(input_name)
         if stuff is None:
             continue
-        for _, content in iter_every_file_content(value=stuff.content, path=(input_name,)):
+        for _, content in iter_every_file_content(value=stuff.content, path=(input_name,), with_search_sources=True):
             public_urls_by_url.setdefault(content.url, set()).add(content.public_url)
     return ReceivedFileAddresses(public_urls_by_url={url: frozenset(public_urls) for url, public_urls in public_urls_by_url.items()})
 
@@ -127,7 +130,7 @@ def mark_returned_files(*, content: StuffContent, directory: Path) -> None:
     address is left as it is, for `store_returned_files` to judge.
     """
     root = directory.resolve()
-    for _, file_content in iter_every_file_content(value=content, path=()):
+    for _, file_content in iter_every_file_content(value=content, path=(), with_search_sources=True):
         relative_path = _path_in_directory(url=file_content.url, root=root)
         if relative_path is not None:
             file_content.url = f"{RETURNED_FILE_URL_PREFIX}{relative_path}"
@@ -151,12 +154,38 @@ def _path_in_directory(*, url: str, root: Path) -> str | None:
 
 
 class _ReturnedFile(NamedTuple):
-    """A file the function wrote, judged and ready to store."""
+    """A file the function wrote, read once and judged: the very bytes that are stored."""
 
-    path: Path
-    size: int
+    data: bytes
     file_format: FileFormat
-    name: str
+
+
+def returned_file_relative_path(*, url: str) -> str | None:
+    """The path a returned file's reference names in the call's directory, or `None` when it is no such reference.
+
+    Raises:
+        PipeFuncTransportError: The reference names no plain path inside the directory (`is_plain_relative_path`). Only a
+            function that forged the reference makes one, since `mark_returned_files` writes each one from a path inside
+            the directory.
+    """
+    if not url.startswith(RETURNED_FILE_URL_PREFIX):
+        return None
+    relative_path = url.removeprefix(RETURNED_FILE_URL_PREFIX)
+    if not is_plain_relative_path(path=relative_path):
+        msg = "A returned file's reference names no plain path inside the call's directory of returned files"
+        raise PipeFuncTransportError(msg)
+    return relative_path
+
+
+def is_plain_relative_path(*, path: str) -> bool:
+    """Whether a path, with forward slashes, stays inside the directory it is relative to whatever the links in it.
+
+    It does when it is neither empty nor absolute, no segment of it is empty, `.` or `..`, and it holds no backslash and
+    no NUL character.
+    """
+    if "\\" in path or "\x00" in path:
+        return False
+    return all(segment not in {"", ".", ".."} for segment in path.split("/"))
 
 
 async def store_returned_files(
@@ -199,7 +228,7 @@ async def store_returned_files(
         mark_returned_files(content=content, directory=directory)
     to_store: list[tuple[FileValuePath, FileContent, str]] = []
     refused_fields: list[str] = []
-    for path, file_content in iter_every_file_content(value=content, path=()):
+    for path, file_content in iter_every_file_content(value=content, path=(), with_search_sources=True):
         if file_content.url.startswith(RETURNED_FILE_URL_PREFIX):
             to_store.append((path, file_content, file_content.url.removeprefix(RETURNED_FILE_URL_PREFIX)))
         elif not received.holds(url=file_content.url, public_url=file_content.public_url):
@@ -227,6 +256,7 @@ async def store_returned_files(
 
     root = directory.resolve()
     judged_by_path: dict[str, _ReturnedFile] = {}
+    named: list[tuple[FileContent, str, FileFormat]] = []
     total_bytes = 0
     for path, file_content, relative_path in to_store:
         field = _field_of(path=path, attribute="url")
@@ -244,7 +274,7 @@ async def store_returned_files(
                 output_concept_ref=output_concept_ref,
             )
             judged_by_path[relative_path] = returned_file
-            total_bytes += returned_file.size
+            total_bytes += len(returned_file.data)
         elif not _content_takes_format(content=file_content, file_format=returned_file.file_format):
             raise _refusal(
                 reason=_content_class_refusal(content=file_content),
@@ -252,17 +282,32 @@ async def store_returned_files(
                 pipe_code=pipe_code,
                 output_concept_ref=output_concept_ref,
             )
+        # Each content names the file in its own way, so each name is checked, even for a file two fields share.
+        name, file_format = _returned_file_name(
+            content=file_content,
+            written_name=PurePosixPath(relative_path).name,
+            file_format=returned_file.file_format,
+            field=field,
+            pipe_code=pipe_code,
+            output_concept_ref=output_concept_ref,
+        )
+        named.append((file_content, name, file_format))
 
     stored_by_path: dict[str, tuple[str, str | None]] = {}
-    for _, file_content, relative_path in to_store:
-        returned_file = judged_by_path[relative_path]
+    for (_, _, relative_path), (file_content, name, file_format) in zip(to_store, named, strict=True):
         stored = stored_by_path.get(relative_path)
         if stored is None:
-            stored = await _store_returned_file(returned_file=returned_file, storage_provider=storage_provider, storage_scope=storage_scope)
+            stored = await _store_returned_file(
+                data=judged_by_path[relative_path].data,
+                name=name,
+                file_format=file_format,
+                storage_provider=storage_provider,
+                storage_scope=storage_scope,
+            )
             stored_by_path[relative_path] = stored
         file_content.url, file_content.public_url = stored
-        file_content.mime_type = returned_file.file_format.media_types[0]
-        file_content.filename = returned_file.name
+        file_content.mime_type = file_format.media_types[0]
+        file_content.filename = name
 
 
 def _field_of(*, path: FileValuePath, attribute: str) -> str:
@@ -287,22 +332,27 @@ def _judge_returned_file(
     pipe_code: str,
     output_concept_ref: str,
 ) -> _ReturnedFile:
-    """Find, measure and judge one file the function wrote: where it is, its size, its type, its macros and its name.
+    """Find, read and judge one file the function wrote: where it is, its size, its type and its macros.
+
+    The file is read once, through no link, and never past the limits, and the bytes read are the ones judged and
+    stored, so a file changed or grown after the function returned is never stored unjudged.
 
     Raises:
         PipeFuncReturnedFileError: The file is outside the directory or missing, too large, of no returnable type, holds
-            macros, or carries a name holding a path or whose extension disagrees with its bytes.
+            macros, or is of a type its content cannot hold.
     """
 
     def refuse(*, reason: str) -> PipeFuncReturnedFileError:
         return _refusal(reason=reason, field=field, pipe_code=pipe_code, output_concept_ref=output_concept_ref)
 
     file_path = root / relative_path
-    try:
-        file_path = file_path.resolve()
-        is_inside = file_path.is_relative_to(root) and file_path != root and file_path.is_file()
-    except (OSError, RuntimeError, ValueError):
-        is_inside = False
+    is_inside = False
+    if is_plain_relative_path(path=relative_path):
+        try:
+            file_path = file_path.resolve()
+            is_inside = file_path.is_relative_to(root) and file_path != root and file_path.is_file()
+        except (OSError, RuntimeError, ValueError):
+            is_inside = False
     reason: str
     if not is_inside:
         reason = "it names no file the function wrote in the directory its working memory gave"
@@ -311,36 +361,59 @@ def _judge_returned_file(
         reason = _content_class_refusal(content=content)
         raise refuse(reason=reason)
 
-    name = _given_name(content=content, file_path=file_path)
-    if "/" in name or "\\" in name or name.strip() in {".", ".."}:
-        reason = "its name holds a path, where a plain file name such as 'filled.xlsx' is expected"
-        raise refuse(reason=reason)
-
-    size = file_path.stat().st_size
-    if size > limits.max_file_bytes:
-        reason = f"it holds {size:,} bytes, past the limit of {limits.max_file_bytes:,} bytes for one file"
-        raise refuse(reason=reason)
-    if total_bytes_before + size > limits.max_total_bytes:
-        reason = (
-            f"it takes the files the function returned to {total_bytes_before + size:,} bytes, "
-            f"past the limit of {limits.max_total_bytes:,} bytes for all of them"
-        )
-        raise refuse(reason=reason)
-
-    cleaned_name = clean_rendered_name(rendered=name)
-    extension = _extension_of(name=cleaned_name)
+    room_bytes = min(limits.max_file_bytes, limits.max_total_bytes - total_bytes_before)
     try:
-        file_format = judge_returned_file_bytes(path=file_path, is_named_csv=extension == ".csv")
-    except ReturnedFileTypeError as exc:
-        reason = f"{exc.reason}. A function may return {describe_returnable_formats()}"
-        raise refuse(reason=reason) from exc
+        data = _read_at_most(path=file_path, nb_bytes=room_bytes + 1)
     except OSError as exc:
         reason = f"reading it failed ({type(exc).__name__})"
+        raise refuse(reason=reason) from exc
+    if len(data) > limits.max_file_bytes:
+        reason = f"its size is past the limit of {limits.max_file_bytes:,} bytes for one file"
+        raise refuse(reason=reason)
+    if len(data) > room_bytes:
+        reason = f"it takes the files the function returned past the limit of {limits.max_total_bytes:,} bytes for all of them"
+        raise refuse(reason=reason)
+
+    extension = _extension_of(name=clean_rendered_name(rendered=_given_name(content=content, written_name=file_path.name)))
+    try:
+        file_format = judge_returned_file_bytes(data=data, is_named_csv=extension == ".csv")
+    except ReturnedFileTypeError as exc:
+        reason = f"{exc.reason}. A function may return {describe_returnable_formats()}"
         raise refuse(reason=reason) from exc
     if not _content_takes_format(content=content, file_format=file_format):
         reason = _content_class_refusal(content=content)
         raise refuse(reason=reason)
+    return _ReturnedFile(data=data, file_format=file_format)
 
+
+def _read_at_most(*, path: Path, nb_bytes: int) -> bytes:
+    """Read up to `nb_bytes` of a file, refusing to follow a link in place of it."""
+    file_descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(file_descriptor, "rb") as file:
+        return file.read(nb_bytes)
+
+
+def _returned_file_name(
+    *, content: FileContent, written_name: str, file_format: FileFormat, field: str, pipe_code: str, output_concept_ref: str
+) -> tuple[str, FileFormat]:
+    """The name a content gives a judged file, and the format it then holds: a text file is a CSV file when named so.
+
+    Raises:
+        PipeFuncReturnedFileError: The name holds a path, is too long, or has an extension disagreeing with the bytes.
+    """
+
+    def refuse(*, reason: str) -> PipeFuncReturnedFileError:
+        return _refusal(reason=reason, field=field, pipe_code=pipe_code, output_concept_ref=output_concept_ref)
+
+    name = _given_name(content=content, written_name=written_name)
+    reason: str
+    if "/" in name or "\\" in name or name.strip() in {".", ".."}:
+        reason = "its name holds a path, where a plain file name such as 'filled.xlsx' is expected"
+        raise refuse(reason=reason)
+    cleaned_name = clean_rendered_name(rendered=name)
+    extension = _extension_of(name=cleaned_name)
+    if file_format in _TEXT_FORMATS:
+        file_format = FileFormat.CSV if extension == ".csv" else FileFormat.TXT
     format_extensions = extensions_of_format(file_format=file_format)
     if extension is None:
         cleaned_name = f"{cleaned_name}{format_extensions[0]}" if cleaned_name else f"file{format_extensions[0]}"
@@ -349,13 +422,16 @@ def _judge_returned_file(
         named = describe_file_format(file_format=named_format) if named_format is not None else f"a '{extension}' file"
         reason = f"its name says it is {named}, and its bytes say it is {describe_file_format(file_format=file_format)}"
         raise refuse(reason=reason)
-    return _ReturnedFile(path=file_path, size=size, file_format=file_format, name=cleaned_name)
+    if len(cleaned_name.encode("utf-8")) > MAX_FILE_NAME_BYTES:
+        reason = f"its name is longer than {MAX_FILE_NAME_BYTES} bytes, the most a file name may hold"
+        raise refuse(reason=reason)
+    return cleaned_name, file_format
 
 
-def _given_name(*, content: FileContent, file_path: Path) -> str:
+def _given_name(*, content: FileContent, written_name: str) -> str:
     """The name the function gave the file: the one its content carries, else the name it wrote it under."""
     # A lone surrogate, which a JSON string can carry, has no UTF-8 form and so cannot be part of a file's name.
-    given = content.filename or file_path.name
+    given = content.filename or written_name
     return given.encode("utf-8", errors="replace").decode("utf-8")
 
 
@@ -389,19 +465,17 @@ def _content_class_refusal(*, content: FileContent) -> str:
 
 
 async def _store_returned_file(
-    *, returned_file: _ReturnedFile, storage_provider: StorageProviderAbstract, storage_scope: str
+    *, data: bytes, name: str, file_format: FileFormat, storage_provider: StorageProviderAbstract, storage_scope: str
 ) -> tuple[str, str | None]:
-    """Store one file under the run's scope, as `{storage_scope}/generated/{hash}/{name}`: its address and public address."""
-    data = await RETURNED_FILE_THREADS.run(returned_file.path.read_bytes)
+    """Store the judged bytes of one file under the run's scope, as `{storage_scope}/generated/{hash}/{name}`.
+
+    Returns:
+        The stored address and the public address.
+    """
     sha256_hex = hashlib.sha256(data).hexdigest()
-    file_format = returned_file.file_format
-    stored_name = path_safe_file_name(
-        name=returned_file.name,
-        fallback="file",
-        extension=_stored_extension(name=returned_file.name, file_format=file_format),
-    )
+    stored_name = path_safe_file_name(name=name, fallback="file", extension=_stored_extension(name=name, file_format=file_format))
     media_type = file_format.media_types[0]
-    content_type = f"{media_type}; charset=utf-8" if file_format in {FileFormat.CSV, FileFormat.TXT} else media_type
+    content_type = f"{media_type}; charset=utf-8" if file_format in _TEXT_FORMATS else media_type
     url = await storage_provider.store(
         data=data,
         key=f"{storage_scope}/{GENERATED_CONTENT_LEAF}/{sha256_hex[:16]}/{stored_name}",

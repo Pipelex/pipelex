@@ -13,6 +13,7 @@ from pipelex.core.stuffs.audio_content import AudioContent
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.image_content import ImageContent
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.search_result_content import SearchResultContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.errors.problem import ProblemView
 from pipelex.pipe_operators.func.exceptions import PipeFuncReturnedFileError, PipeFuncTransportError
@@ -239,6 +240,53 @@ class TestStoreReturnedFiles:
         error, _ = _refusal(content=AudioContent(url=str(path)), directory=tmp_path)
 
         assert "audio" in str(error)
+
+    def test_each_field_sharing_a_file_names_it_its_own_way(self, tmp_path: Path) -> None:
+        path = _write(directory=tmp_path, name="notes.txt", data=b"Rent,900\n")
+        as_text = DocumentContent(url=str(path))
+        as_csv = DocumentContent(url=str(path), filename="notes.csv")
+
+        _store(content=ListContent[DocumentContent](items=[as_text, as_csv]), directory=tmp_path, storage=InMemoryStorageProvider())
+
+        assert (as_text.filename, as_text.mime_type) == ("notes.txt", "text/plain")
+        assert (as_csv.filename, as_csv.mime_type) == ("notes.csv", "text/csv")
+
+    def test_a_field_sharing_a_file_under_a_refused_name_fails_the_step(self, tmp_path: Path) -> None:
+        path = _write(directory=tmp_path, name="notes.txt", data=b"Rent,900\n")
+        shared = ListContent[DocumentContent](items=[DocumentContent(url=str(path)), DocumentContent(url=str(path), filename="report.pdf")])
+
+        error, params = _refusal(content=shared, directory=tmp_path)
+
+        assert params["fields"] == ["[1].url"]
+        assert "its name says it is a PDF document" in str(error)
+
+    def test_a_name_too_long_once_its_extension_is_added_is_refused(self, tmp_path: Path) -> None:
+        path = _write(directory=tmp_path, name="n" * 255, data=b"Rent,900\n")
+
+        error, _ = _refusal(content=DocumentContent(url=str(path)), directory=tmp_path)
+
+        assert "longer than 255 bytes" in str(error)
+
+    def test_a_search_source_the_step_was_not_given_fails_it(self, tmp_path: Path) -> None:
+        result = SearchResultContent(answer="Rent is 900", sources=[DocumentContent(url="pipelex-storage://another_org/uploads/x/secret.pdf")])
+
+        _, params = _refusal(content=result, directory=tmp_path)
+
+        assert params["fields"] == ["sources[0].url"]
+
+    def test_a_received_search_source_may_be_returned_as_a_document(self, tmp_path: Path) -> None:
+        source_url = "https://example.com/rent-prices"
+        received = received_file_addresses(
+            working_memory=memory_holding(found=SearchResultContent(answer="Rent is 900", sources=[DocumentContent(url=source_url)])),
+            input_names=["found"],
+        )
+
+        _store(
+            content=ListContent[DocumentContent](items=[DocumentContent(url=source_url)]),
+            directory=tmp_path,
+            storage=InMemoryStorageProvider(),
+            received=received,
+        )
 
     def test_a_written_file_with_no_directory_brought_back_is_refused(self) -> None:
         with pytest.raises(PipeFuncTransportError):

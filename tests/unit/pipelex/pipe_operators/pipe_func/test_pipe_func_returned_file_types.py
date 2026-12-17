@@ -5,6 +5,8 @@ from mthds.protocol.file_formats import FileFormat
 
 from pipelex.pipe_operators.func.pipe_func_returned_file_types import ReturnedFileTypeError, judge_returned_file_bytes
 from tests.unit.pipelex.pipe_operators.pipe_func.returned_files_helpers import (
+    MACRO_ENABLED_WORKBOOK_TYPE,
+    WORKBOOK_TYPE,
     image_bytes,
     macro_enabled_workbook_bytes,
     plain_zip_bytes,
@@ -12,15 +14,17 @@ from tests.unit.pipelex.pipe_operators.pipe_func.returned_files_helpers import (
     rewritten_workbook,
     word_bytes,
     workbook_bytes,
+    workbook_with_corrupt_content_types_bytes,
     workbook_with_hidden_vba_project_bytes,
     workbook_with_macro_sheet_bytes,
+    workbook_with_second_content_types_bytes,
+    zip_of_many_parts_bytes,
 )
 
 
 def _judge(*, tmp_path: Path, data: bytes, is_named_csv: bool = False) -> FileFormat:
-    path = tmp_path / "returned"
-    path.write_bytes(data)
-    return judge_returned_file_bytes(path=path, is_named_csv=is_named_csv)
+    del tmp_path
+    return judge_returned_file_bytes(data=data, is_named_csv=is_named_csv)
 
 
 class TestReturnedFileTypes:
@@ -56,6 +60,9 @@ class TestReturnedFileTypes:
             (b"  \n<script>alert(1)</script>", "HTML"),
             (b'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>', "HTML page or XML"),
             (b"<svg onload='alert(1)'/>", "XML"),
+            (b"<note><to>Ann</to></note>\n", "XML"),
+            (b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x"><svg><script>alert(1)</script></svg>', "XML"),
+            (b"<img src=x onerror=alert(1)>", "XML"),
             (b"MZ\x90\x00\x03\x00\x00\x00\x04\x00", "binary"),
             ("A letter".encode("utf-16"), "binary"),
             (b"\x7fELF\x02\x01\x01\x00", "binary"),
@@ -75,3 +82,44 @@ class TestReturnedFileTypes:
 
     def test_text_opening_like_a_word_is_plain_text(self, tmp_path: Path) -> None:
         assert _judge(tmp_path=tmp_path, data=b"<about the budget> and more") == FileFormat.TXT
+
+    @pytest.mark.parametrize(
+        ("data", "reason_part"),
+        [
+            pytest.param(
+                rewritten_workbook(
+                    content_types_old="</Types>",
+                    content_types_new='<Override PartName="/xl/x.bin" ContentType="application/vnd.ms-office.vbaProj&#101;ct"/></Types>',
+                    extra_part="xl/x.bin",
+                ),
+                "macros",
+                id="macro type written with a character reference",
+            ),
+            pytest.param(
+                workbook_with_second_content_types_bytes(
+                    second_content_types=(
+                        '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                        f'<Override PartName="/xl/workbook.xml" ContentType="{MACRO_ENABLED_WORKBOOK_TYPE}"/></Types>'
+                    ).encode()
+                ),
+                "two parts of one name",
+                id="second declaration of part types",
+            ),
+            pytest.param(
+                rewritten_workbook(
+                    content_types_old=f'ContentType="{WORKBOOK_TYPE}"/>',
+                    content_types_new=f'ContentType="application/xml"/><!-- ContentType="{WORKBOOK_TYPE}" -->',
+                ),
+                "archive",
+                id="main type in a comment",
+            ),
+            pytest.param(zip_of_many_parts_bytes(nb_parts=0), "archive", id="main part declared and missing"),
+            pytest.param(zip_of_many_parts_bytes(nb_parts=10_001), "more parts", id="too many parts"),
+            pytest.param(workbook_with_corrupt_content_types_bytes(), "cannot read", id="damaged compressed declaration"),
+        ],
+    )
+    def test_a_package_is_read_as_office_reads_it(self, tmp_path: Path, data: bytes, reason_part: str) -> None:
+        with pytest.raises(ReturnedFileTypeError) as exc_info:
+            _judge(tmp_path=tmp_path, data=data)
+
+        assert reason_part in exc_info.value.reason

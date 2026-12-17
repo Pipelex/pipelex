@@ -14,16 +14,20 @@ A file holding macros is refused whatever its extension, judged on its contents:
 macro-enabled, as an `.xlsm`, `.docm` or `.pptm` is, and one that holds a VBA project or an Excel 4.0 macro sheet under
 any name, an `.xlsx` among them, since Office reads a part by the type its package declares and not by its name.
 
-The judgment reads the file from disk: an Office package is a zip whose directory is read, and of whose parts only the
-declaration of their types is decompressed, within a bound, so a crafted archive cannot exhaust the host.
+The judgment reads the bytes the caller read once and then stores: an Office package is a zip whose directory is read
+only once its size is known to be that of an Office file's, whose part names must be distinct, and of whose parts only the
+declaration of their types is decompressed, within a bound, and parsed as XML, so a crafted archive can neither exhaust
+the host nor show the judgment another declaration than the one Office reads.
 """
 
 import codecs
+import io
 import re
 import zipfile
+import zlib
 from collections.abc import Sequence
-from pathlib import Path
-from typing import Final
+from typing import Final, NamedTuple
+from xml.parsers import expat
 
 from mthds.protocol.file_formats import FileFormat
 
@@ -83,18 +87,25 @@ _OFFICE_MAIN_PART_TYPES: Final[dict[str, FileFormat]] = {
 # Word keeps beside it, and an Excel 4.0 macro sheet, international or not.
 _MACRO_MARKERS: Final[tuple[str, ...]] = ("macroenabled", "vbaproject", "vbadata", "macrosheet")
 _CONTENT_TYPES_PART: Final[str] = "[Content_Types].xml"
-_CONTENT_TYPE_ATTRIBUTE: Final[re.Pattern[str]] = re.compile(r"""ContentType\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+_NAMESPACE_SEPARATOR: Final[str] = " "
 # The most bytes the declaration of a package's part types may hold once decompressed. A real one holds a few kilobytes.
 MAX_CONTENT_TYPES_BYTES: Final[int] = 1024 * 1024
+# The most entries, and bytes, the directory of a package's parts may hold. A large workbook holds a few hundred parts.
+MAX_PACKAGE_PARTS: Final[int] = 10_000
+MAX_CENTRAL_DIRECTORY_BYTES: Final[int] = 4 * 1024 * 1024
+_END_OF_DIRECTORY_SIGNATURE: Final[bytes] = b"PK\x05\x06"
+_END_OF_DIRECTORY_NB_BYTES: Final[int] = 22
+# The record may be followed by a comment of up to 65,535 bytes.
+_END_OF_DIRECTORY_SEARCH_NB_BYTES: Final[int] = _END_OF_DIRECTORY_NB_BYTES + 0xFFFF
+_ZIP64_LOCATOR_SIGNATURE: Final[bytes] = b"PK\x06\x07"
+_ZIP64_LOCATOR_NB_BYTES: Final[int] = 20
 
 _HEAD_NB_BYTES: Final[int] = 1024
-_TEXT_CHUNK_NB_BYTES: Final[int] = 64 * 1024
 _UTF8_BOM: Final[bytes] = codecs.BOM_UTF8
 _ZIP_SIGNATURES: Final[tuple[bytes, ...]] = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
-# The openings by which a browser takes text for an HTML page (the WHATWG MIME sniffing standard), and those of XML, an
-# SVG drawing among them, each compared ignoring letter case after any leading white space.
+# The openings by which a browser takes text for an HTML page (the WHATWG MIME sniffing standard), each compared ignoring
+# letter case after any leading white space and followed by a space, `>` or `/`.
 _MARKUP_OPENINGS: Final[tuple[bytes, ...]] = (
-    b"<!doctype html",
     b"<html",
     b"<head",
     b"<script",
@@ -112,7 +123,10 @@ _MARKUP_OPENINGS: Final[tuple[bytes, ...]] = (
     b"<p",
 )
 _MARKUP_TERMINATORS: Final[bytes] = b" >\t\n\r\f/"
-_MARKUP_PREFIXES: Final[tuple[bytes, ...]] = (b"<!--", b"<?xml", b"<svg")
+# A comment, a processing instruction such as an XML declaration, or a document type declaration, an SVG one included.
+_MARKUP_PREFIXES: Final[tuple[bytes, ...]] = (b"<!--", b"<?", b"<!doctype")
+# An element opening, as an XML document's root or an SVG drawing's `<svg` opens.
+_XML_ELEMENT_OPENING: Final[re.Pattern[bytes]] = re.compile(rb"<[a-z_:][-a-z0-9_.:]*[\s/>]")
 _LEADING_WHITE_SPACE: Final[bytes] = b" \t\n\r\f"
 
 
@@ -151,11 +165,13 @@ def format_of_extension(*, extension: str) -> FileFormat | None:
     return None
 
 
-def judge_returned_file_bytes(*, path: Path, is_named_csv: bool) -> FileFormat:
-    """The format of the file at `path`, read from its bytes, when it is one a function may return.
+def judge_returned_file_bytes(*, data: bytes, is_named_csv: bool) -> FileFormat:
+    """The format of a file, read from its bytes, when it is one a function may return.
+
+    The caller reads the file once and stores the very bytes judged here, so nothing can change them in between.
 
     Args:
-        path: The file, on this host's disk.
+        data: The whole file.
         is_named_csv: Whether the file's name says it is a CSV file, which is the only way to tell one from plain text.
 
     Returns:
@@ -163,10 +179,8 @@ def judge_returned_file_bytes(*, path: Path, is_named_csv: bool) -> FileFormat:
 
     Raises:
         ReturnedFileTypeError: The bytes are in no returnable format, or they hold macros.
-        OSError: The file cannot be read.
     """
-    with path.open("rb") as file:
-        head = file.read(_HEAD_NB_BYTES)
+    head = data[:_HEAD_NB_BYTES]
     if head.startswith(b"%PDF-"):
         return FileFormat.PDF
     if head.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -178,79 +192,156 @@ def judge_returned_file_bytes(*, path: Path, is_named_csv: bool) -> FileFormat:
     if head.startswith(b"RIFF") and head[8:12] == b"WEBP":
         return FileFormat.WEBP
     if head.startswith(_ZIP_SIGNATURES):
-        return _judge_office_package(path=path)
-    _ensure_plain_text(path=path, head=head)
+        return _judge_office_package(data=data)
+    _ensure_plain_text(data=data)
     return FileFormat.CSV if is_named_csv else FileFormat.TXT
 
 
-def _judge_office_package(*, path: Path) -> FileFormat:
+def _judge_office_package(*, data: bytes) -> FileFormat:
     """The Office format of a zip, from the types its package declares, refusing a package that holds macros.
 
     Raises:
         ReturnedFileTypeError: The zip is no Word, Excel or PowerPoint package, or it holds macros.
     """
+    _ensure_central_directory_bounded(data=data)
     try:
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
             part_names = archive.namelist()
-            content_types_info = next((info for info in archive.infolist() if info.filename == _CONTENT_TYPES_PART), None)
-            if content_types_info is None:
+            lowered_part_names = [part_name.lower() for part_name in part_names]
+            if len(set(lowered_part_names)) != len(lowered_part_names):
+                # A zip may hold two parts of one name, and readers disagree on which they read: the judgment would
+                # read one, and Office or openpyxl another.
+                msg = "it is an archive holding two parts of one name, which no Office file holds"
+                raise ReturnedFileTypeError(msg)
+            if _CONTENT_TYPES_PART not in part_names:
                 msg = "it is an archive, not a Word, Excel or PowerPoint file"
                 raise ReturnedFileTypeError(msg)
-            with archive.open(content_types_info) as content_types_file:
+            with archive.open(_CONTENT_TYPES_PART) as content_types_file:
                 content_types_bytes = content_types_file.read(MAX_CONTENT_TYPES_BYTES + 1)
-    except (zipfile.BadZipFile, zipfile.LargeZipFile, NotImplementedError, RuntimeError, EOFError, ValueError) as exc:
-        # An encrypted part (`RuntimeError`), a compression this Python lacks (`NotImplementedError`), or a damaged zip.
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, NotImplementedError, RuntimeError, EOFError, ValueError, zlib.error) as exc:
+        # An encrypted part (`RuntimeError`), a compression this Python lacks (`NotImplementedError`), or a damaged zip,
+        # its compressed data included (`zlib.error`).
         msg = f"it is an archive this host cannot read ({type(exc).__name__})"
         raise ReturnedFileTypeError(msg) from exc
     if len(content_types_bytes) > MAX_CONTENT_TYPES_BYTES:
         msg = "its declaration of part types is larger than any Office file's"
         raise ReturnedFileTypeError(msg)
-    content_types = content_types_bytes.decode("utf-8", errors="replace")
-    lowered_parts = [part_name.lower() for part_name in part_names]
-    lowered_types = content_types.lower()
-    if any(marker in lowered_types for marker in _MACRO_MARKERS) or any(
-        marker in part_name for part_name in lowered_parts for marker in _MACRO_MARKERS
+    declared = _read_content_types(data=content_types_bytes)
+    declared_types = [content_type.lower() for content_type in (*declared.default_types, *declared.override_types_by_part.values())]
+    if any(marker in declared_type for declared_type in declared_types for marker in _MACRO_MARKERS) or any(
+        marker in part_name for part_name in lowered_part_names for marker in _MACRO_MARKERS
     ):
         msg = "it holds macros, which a returned file may not hold whatever its extension"
         raise ReturnedFileTypeError(msg)
-    declared_types = {match.group(1).strip().lower() for match in _CONTENT_TYPE_ATTRIBUTE.finditer(content_types)}
-    office_formats = {_OFFICE_MAIN_PART_TYPES[declared_type] for declared_type in declared_types if declared_type in _OFFICE_MAIN_PART_TYPES}
+    existing_parts = {part_name.lstrip("/") for part_name in lowered_part_names}
+    office_formats = {
+        _OFFICE_MAIN_PART_TYPES[content_type.lower()]
+        for part_name, content_type in declared.override_types_by_part.items()
+        if content_type.lower() in _OFFICE_MAIN_PART_TYPES and part_name.lower().lstrip("/") in existing_parts
+    }
     if len(office_formats) != 1:
         msg = "it is an archive, not a Word, Excel or PowerPoint file"
         raise ReturnedFileTypeError(msg)
     return office_formats.pop()
 
 
-def _ensure_plain_text(*, path: Path, head: bytes) -> None:
+def _ensure_central_directory_bounded(*, data: bytes) -> None:
+    """Refuse a zip whose directory of parts is larger than any Office file's, before anything reads that directory.
+
+    Reading a zip's directory makes an object of each of its entries, so a crafted archive of a returnable size could
+    hold a million of them. The end-of-directory record, which every zip ends with, says how large the directory is,
+    and a ZIP64 one, which only an archive of tens of thousands of parts or of gigabytes needs, is refused outright.
+
+    Raises:
+        ReturnedFileTypeError: The zip has no end-of-directory record, needs ZIP64, or has too large a directory.
+    """
+    record_offset = data.rfind(_END_OF_DIRECTORY_SIGNATURE, max(0, len(data) - _END_OF_DIRECTORY_SEARCH_NB_BYTES))
+    if record_offset < 0 or len(data) - record_offset < _END_OF_DIRECTORY_NB_BYTES:
+        msg = "it is a damaged archive, of no type a function may return"
+        raise ReturnedFileTypeError(msg)
+    record = data[record_offset : record_offset + _END_OF_DIRECTORY_NB_BYTES]
+    nb_entries = int.from_bytes(record[10:12], "little")
+    directory_nb_bytes = int.from_bytes(record[12:16], "little")
+    is_zip64 = data[max(0, record_offset - _ZIP64_LOCATOR_NB_BYTES) : record_offset].startswith(_ZIP64_LOCATOR_SIGNATURE)
+    if is_zip64 or nb_entries > MAX_PACKAGE_PARTS or directory_nb_bytes > MAX_CENTRAL_DIRECTORY_BYTES:
+        msg = "it is an archive of more parts than any Office file holds"
+        raise ReturnedFileTypeError(msg)
+
+
+class _DeclaredContentTypes(NamedTuple):
+    """What `[Content_Types].xml` declares: the type of each extension, and the type of each part named apart."""
+
+    default_types: tuple[str, ...]
+    override_types_by_part: dict[str, str]
+
+
+def _read_content_types(*, data: bytes) -> _DeclaredContentTypes:
+    """Parse a package's declaration of its part types as Office reads it, its character references and comments included.
+
+    A document type declaration is refused, so no entity can be declared, let alone expanded.
+
+    Raises:
+        ReturnedFileTypeError: The declaration is not well-formed XML, or declares a document type.
+    """
+    default_types: list[str] = []
+    override_types_by_part: dict[str, str] = {}
+
+    def on_doctype(*_: object) -> None:
+        msg = "its declaration of part types declares a document type, which no Office file's does"
+        raise ReturnedFileTypeError(msg)
+
+    def on_start_element(  # kw-only: ignore
+        name: str, attributes: dict[str, str]
+    ) -> None:
+        # expat calls its handlers with positional arguments.
+        local_name = name.rpartition(_NAMESPACE_SEPARATOR)[2]
+        content_type = attributes.get("ContentType")
+        if content_type is None:
+            return
+        if local_name == "Default":
+            default_types.append(content_type)
+        elif local_name == "Override":
+            override_types_by_part[attributes.get("PartName", "")] = content_type
+
+    parser = expat.ParserCreate(namespace_separator=_NAMESPACE_SEPARATOR)
+    parser.StartDoctypeDeclHandler = on_doctype
+    parser.StartElementHandler = on_start_element
+    try:
+        parser.Parse(data, True)
+    except expat.ExpatError as exc:
+        msg = "its declaration of part types is not well-formed XML"
+        raise ReturnedFileTypeError(msg) from exc
+    return _DeclaredContentTypes(default_types=tuple(default_types), override_types_by_part=override_types_by_part)
+
+
+def _ensure_plain_text(*, data: bytes) -> None:
     """Refuse a file that is not UTF-8 text, or that holds a NUL byte, an HTML page or XML.
 
     Raises:
         ReturnedFileTypeError: The file is binary, in another encoding, or markup.
     """
-    if _opens_as_markup(head=head):
+    if _is_markup(data=data):
         msg = "it is an HTML page or XML, not plain text"
         raise ReturnedFileTypeError(msg)
-    decoder = codecs.getincrementaldecoder("utf-8")(errors="strict")
-    with path.open("rb") as file:
-        while chunk := file.read(_TEXT_CHUNK_NB_BYTES):
-            if b"\x00" in chunk:
-                msg = "it is a binary file of no type a function may return"
-                raise ReturnedFileTypeError(msg)
-            try:
-                decoder.decode(chunk)
-            except UnicodeDecodeError as exc:
-                msg = "it is a binary file, or text in another encoding than UTF-8, of no type a function may return"
-                raise ReturnedFileTypeError(msg) from exc
+    if b"\x00" in data:
+        msg = "it is a binary file of no type a function may return"
+        raise ReturnedFileTypeError(msg)
     try:
-        decoder.decode(b"", final=True)
+        data.decode("utf-8", errors="strict")
     except UnicodeDecodeError as exc:
-        msg = "it is text cut in the middle of a UTF-8 character"
+        msg = "it is a binary file, or text in another encoding than UTF-8, of no type a function may return"
         raise ReturnedFileTypeError(msg) from exc
 
 
-def _opens_as_markup(*, head: bytes) -> bool:
-    """Whether text opens as an HTML page or XML would, ignoring letter case, a byte order mark and leading white space."""
-    opening = head.removeprefix(_UTF8_BOM).lstrip(_LEADING_WHITE_SPACE).lower()
+def _is_markup(*, data: bytes) -> bool:
+    """Whether text is an HTML page or XML, ignoring letter case, a byte order mark and the white space around it.
+
+    It is when it opens as a browser takes text for an HTML page, with a comment, a processing instruction such as an
+    XML declaration, or a document type declaration, or when it opens with an element and ends with a tag, as an XML
+    document does: `<about the budget> and more` is text, and `<note><to>x</to></note>` is not.
+    """
+    stripped = data.removeprefix(_UTF8_BOM).strip(_LEADING_WHITE_SPACE)
+    opening = stripped[:_HEAD_NB_BYTES].lower()
     if opening.startswith(_MARKUP_PREFIXES):
         return True
     for markup_opening in _MARKUP_OPENINGS:
@@ -258,4 +349,4 @@ def _opens_as_markup(*, head: bytes) -> bool:
             following = opening[len(markup_opening) : len(markup_opening) + 1]
             if following and following in _MARKUP_TERMINATORS:
                 return True
-    return False
+    return _XML_ELEMENT_OPENING.match(opening) is not None and stripped.endswith(b">")

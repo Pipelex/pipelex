@@ -5,15 +5,18 @@ from mthds.protocol.problem.registry import CoreCode
 from packaging.version import InvalidVersion, Version
 from pydantic import ValidationError
 
+from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
+from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
 from pipelex.core.stuffs.file_content import iter_every_file_content
 from pipelex.core.stuffs.stored_value_loader import load_stored_values
 from pipelex.core.stuffs.stored_value_storer import store_large_values
 from pipelex.core.stuffs.stored_value_walker import find_unloaded_stored_values
+from pipelex.core.stuffs.stuff import Stuff
 from pipelex.errors.code_location import reported_raise_site
 from pipelex.errors.problem import DiagnosticCause, PipelexProblem, ProblemDiagnostics, ProblemView, cap_problem_text, make_problem
-from pipelex.interpreter_hub import get_current_library, get_library_manager
+from pipelex.interpreter_hub import get_current_library, get_library_manager, get_required_concept
 from pipelex.libraries.concepts_libraries import typed_by_crate_concepts
 from pipelex.pipe_machinery.received_file_formats import checking_fetched_files
 from pipelex.pipe_operators.func.exceptions import PipeFuncRaisedError, PipeFuncTransportError
@@ -31,9 +34,9 @@ from pipelex.pipe_operators.func.pipe_func_input_files import (
     write_input_files_manifest,
 )
 from pipelex.pipe_operators.func.pipe_func_returned_files import (
-    RETURNED_FILE_URL_PREFIX,
     configured_returned_file_limits,
     received_file_addresses,
+    returned_file_relative_path,
     store_returned_files,
 )
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
@@ -267,8 +270,8 @@ async def store_large_values_of_sandbox_response(
         The response whose output memory holds the output alone, its files and large values as references.
 
     Raises:
-        PipeFuncTransportError: The request's crate holds no step of the code the request names, or the function wrote a
-            file and no directory was brought back.
+        PipeFuncTransportError: The request's crate holds no step of the code the request names, the response names
+            another concept than the step's output, or the function wrote a file and no directory was brought back.
         PipeFuncReturnedFileError: An address of the output is neither a received file nor one the function wrote, or a
             file the function wrote is refused; it names the fields.
     """
@@ -280,7 +283,7 @@ async def store_large_values_of_sandbox_response(
         received = received_file_addresses(
             working_memory=hydrate_working_memory(request.working_memory_raw), input_names=list(pipe_blueprint.input_names)
         )
-        output_stuff = hydrate_working_memory(response.output_memory_raw).get_main_stuff()
+        output_stuff = _sandbox_output_stuff(request=request, response=response)
         storage_scope = request.job_metadata.run_metadata.storage_scope
         await store_returned_files(
             content=output_stuff.content,
@@ -307,9 +310,9 @@ def returned_file_paths_of_sandbox_response(*, request: PipeFuncExecutionRequest
     """The paths of the files the function wrote, relative to the call's directory of returned files, as the response names them.
 
     A sandbox client brings back only these from the sandbox, before it calls `store_large_values_of_sandbox_response`:
-    every other file of the directory is no file the function returned. The paths are what the sandbox sent, so a client
-    refuses one that is absolute, climbs out of the directory or reaches it through a link, and the host checks them again
-    when it stores the files.
+    every other file of the directory is no file the function returned. The paths are what the sandbox sent: one that is
+    absolute, empty or climbs out of the directory is refused here, a client still follows no link out of the directory
+    when it copies a file, and the host checks each path again when it stores the files.
 
     Args:
         request: The request the call was made with, whose crate types the output.
@@ -317,16 +320,48 @@ def returned_file_paths_of_sandbox_response(*, request: PipeFuncExecutionRequest
 
     Returns:
         Each distinct path once, with forward slashes, such as `k2x9/filled.xlsx`, in sorted order.
+
+    Raises:
+        PipeFuncTransportError: The response names another concept than the step's output, or a path that is no plain
+            path inside the directory.
     """
     with typed_by_crate_concepts(crate=request.crate):
-        output_content = hydrate_working_memory(response.output_memory_raw).get_main_stuff().content
-    return sorted(
-        {
-            file_content.url.removeprefix(RETURNED_FILE_URL_PREFIX)
-            for _, file_content in iter_every_file_content(value=output_content, path=())
-            if file_content.url.startswith(RETURNED_FILE_URL_PREFIX)
-        }
+        output_content = _sandbox_output_stuff(request=request, response=response).content
+    relative_paths = (
+        returned_file_relative_path(url=file_content.url)
+        for _, file_content in iter_every_file_content(value=output_content, path=(), with_search_sources=True)
     )
+    return sorted({relative_path for relative_path in relative_paths if relative_path is not None})
+
+
+def _sandbox_output_stuff(*, request: PipeFuncExecutionRequest, response: PipeFuncExecutionResponse) -> Stuff:
+    """The output a sandbox returned, typed by the concept the step declares, under the crate's concepts.
+
+    The response names the output's concept, and the sandbox wrote it: a response naming another concept than the step's
+    output could type an address as plain data that no check reads, so it is refused.
+
+    Raises:
+        PipeFuncTransportError: The crate holds no pipe of the request's code, or the response names another concept.
+    """
+    pipe_blueprint = request.crate.pipes.get(request.pipe_code)
+    if pipe_blueprint is None:
+        msg = f"The crate of the PipeFunc call holds no pipe '{request.pipe_code}'"
+        raise PipeFuncTransportError(msg)
+    domain_code = request.pipe_code.rpartition(".")[0]
+    declared_concept = get_required_concept(
+        concept_ref=ConceptFactory.make_concept_ref_with_domain_from_concept_ref_or_code(
+            domain_code=domain_code,
+            concept_ref_or_code=parse_concept_with_multiplicity(pipe_blueprint.output).concept_ref_or_code,
+        )
+    )
+    output_stuff = hydrate_working_memory(response.output_memory_raw).get_main_stuff()
+    if output_stuff.concept.concept_ref != declared_concept.concept_ref:
+        msg = (
+            f"The sandbox's response to the PipeFunc call of '{request.pipe_code}' names the concept "
+            f"'{output_stuff.concept.concept_ref}' for its output, where the step declares '{declared_concept.concept_ref}'"
+        )
+        raise PipeFuncTransportError(msg)
+    return output_stuff
 
 
 def pipe_func_raised_report(*, error: PipeFuncRaisedError) -> PipeFuncRaisedReport:

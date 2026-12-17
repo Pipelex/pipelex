@@ -178,7 +178,7 @@ Once the function returns, the step checks the file and stores it with the run's
 - a CSV file (`.csv`) or a plain text file (`.txt`), in UTF-8;
 - a PNG, JPEG, WebP or GIF image. An `Image` holds an image only, while a `Document` may hold any of these types.
 
-Everything else is refused, executables, archives, HTML pages and SVG drawings among them, and so is a file holding macros, whatever its extension: an `.xlsm`, a `.docm` or a `.pptm`, and an `.xlsx` holding a VBA project or an Excel 4.0 macro sheet alike. A method narrows the list further with its output's [`file_formats`](../../concepts/file-formats.md): a step whose output takes only `xlsx` refuses a returned PDF.
+Everything else is refused, executables, archives, HTML pages, XML documents and SVG drawings among them, and so is a file holding macros, whatever its extension: an `.xlsm`, a `.docm` or a `.pptm`, and an `.xlsx` holding a VBA project or an Excel 4.0 macro sheet alike. A method narrows the list further with its output's [`file_formats`](../../concepts/file-formats.md): a step whose output takes only `xlsx` refuses a returned PDF.
 
 **How large a returned file can be.** One file can hold up to `max_returned_file_bytes` under `[interpreter.pipe_func]`, 50 MiB by default, and the files one call returns up to `max_returned_files_bytes` together, 100 MiB by default.
 
