@@ -3655,7 +3655,7 @@ requires-dist = [
     { name = "opentelemetry-semantic-conventions", specifier = ">=0.59b0" },
     { name = "packaging", specifier = ">=24.0" },
     { name = "pillow", specifier = ">=13.0.0" },
-    { name = "pipelex-sdk", specifier = "==0.88.0" },
+    { name = "pipelex-sdk", specifier = "==0.89.1" },
     { name = "pipelex-tools", marker = "extra == 'dev'", specifier = ">=0.15.2" },
     { name = "pipelex-tools-py", specifier = ">=0.8.4" },
     { name = "polyfactory", specifier = ">=2.21.0" },
@@ -3773,7 +3773,7 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "pipelex-sdk"
-version = "0.88.0"
+version = "0.89.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
@@ -3781,9 +3781,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5f/8e/3c23e636d88a2c9ed451b04adc48f94b94a036af91858d1149a1dcccad64/pipelex_sdk-0.88.0.tar.gz", hash = "sha256:254898f03ed6d7d1bbed824ad8a67e5d6098b5d25f5a16d644987d84d4beca51", size = 1022082, upload-time = "2026-12-16T07:26:14.388Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/dd/8b/7e56efcc40fbd63baf84608938cf05a3ef0e2a2774de43dca88a9c3c69ed/pipelex_sdk-0.89.1.tar.gz", hash = "sha256:d7ae793d933204b5ee04d0f4fe21be3fb4d375dd650bdceb74712baffa917ac7", size = 1025815, upload-time = "2026-12-17T08:15:48.441Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/55/50/55c9634c464fee519b9691f83b33813db64466768f04062782cef100fd04/pipelex_sdk-0.88.0-py3-none-any.whl", hash = "sha256:19c824e75823ca195dd66ffd0988d6c5460df281177bc1709e52a098a1476f79", size = 391566, upload-time = "2026-12-16T07:26:12.911Z" },
+    { url = "https://files.pythonhosted.org/packages/3b/d0/3a130ffeae7f7aff072de7c598f37029ca0537dcb790f88abd432a0445b2/pipelex_sdk-0.89.1-py3-none-any.whl", hash = "sha256:08ae10df30b85bebfa81a0bd1ee310e043d628f0fe12761293eb7f1ed0591a54", size = 393092, upload-time = "2026-12-17T08:15:47.03Z" },
 ]
 
 [[package]]
