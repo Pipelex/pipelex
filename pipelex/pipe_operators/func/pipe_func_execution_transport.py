@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
+from pipelex.core.stuffs.file_content import iter_every_file_content
 from pipelex.core.stuffs.stored_value_loader import load_stored_values
 from pipelex.core.stuffs.stored_value_storer import store_large_values
 from pipelex.core.stuffs.stored_value_walker import find_unloaded_stored_values
@@ -28,6 +29,12 @@ from pipelex.pipe_operators.func.pipe_func_input_files import (
     find_input_files,
     write_input_files,
     write_input_files_manifest,
+)
+from pipelex.pipe_operators.func.pipe_func_returned_files import (
+    RETURNED_FILE_URL_PREFIX,
+    configured_returned_file_limits,
+    received_file_addresses,
+    store_returned_files,
 )
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.runtime_bridge.primitives.hydration import hydrate_working_memory
@@ -224,35 +231,102 @@ async def write_input_files_for_sandbox(
 
 
 async def store_large_values_of_sandbox_response(
-    *, request: PipeFuncExecutionRequest, response: PipeFuncExecutionResponse
+    *, request: PipeFuncExecutionRequest, response: PipeFuncExecutionResponse, returned_files_dir: Path | None = None
 ) -> PipeFuncExecutionResponse:
-    """The sandbox's response with its output alone, each of its large values stored under the run's storage scope.
+    """The sandbox's response with its output alone: its addresses checked, the files the function wrote and its large values stored.
 
-    The counterpart of `inline_stored_values_for_sandbox`, called by the host once the sandbox returned: the sandbox
-    reaches no storage, so a large value the function returned comes back inline. It is stored here under
-    `{storage_scope}/generated/`, as a function run in this process would have it, so the output crosses into a
-    workflow's history as its reference. The response keeps the output alone, the memory's main stuff, which is all its
-    reader takes (`pipe_func_execution_result_from_response`), since the rest is the memory the sandbox received, inline.
-    A dry run's storage scope stores nothing.
+    The counterpart of `inline_stored_values_for_sandbox` and `write_input_files_for_sandbox`, called by the host once the
+    sandbox returned, where it reaches the run's storage. The sandbox reaches no storage, so what the function returned
+    comes back as it left it, and is held here to what a function run in this process would be held to:
+
+    - **Every address is checked.** Each document, image or audio the output holds, at any depth, must carry the
+      unchanged address of a file of the step's declared inputs, read from the request rather than from anything the
+      sandbox sent, or name a file the function wrote. Any other fails the step as `pipe.output_invalid`, naming the field.
+    - **The files the function wrote are checked and stored.** The sandbox client brings back the directory the function
+      wrote them in, the one it named as the entrypoint's fifth argument, and passes it here as `returned_files_dir`. Each
+      file is held to `[interpreter.pipe_func] max_returned_file_bytes`, and the files of the call together to
+      `max_returned_files_bytes`, its type is read from its bytes and must be one a function may return, it may hold no
+      macro, and its name may not hold a path; it is then stored under `{storage_scope}/generated/`, and the output carries
+      its stored address (`pipe_func_returned_files`).
+    - **Its large values are stored** under `{storage_scope}/generated/`, as a function run in this process would have
+      them, so the output crosses into a workflow's history as its reference.
+
+    The response keeps the output alone, the memory's main stuff, which is all its reader takes
+    (`pipe_func_execution_result_from_response`), since the rest is the memory the sandbox received, inline. A dry run's
+    storage scope stores nothing.
 
     Args:
-        request: The request the call was made with, whose crate types the output and whose run's scope stores it.
+        request: The request the call was made with, whose crate types the output, whose step's inputs say which addresses
+            the output may carry, and whose run's scope stores it.
         response: The response the sandbox returned.
+        returned_files_dir: The directory of the files the function wrote, as the sandbox client brought it back to this
+            host, which the caller deletes once this returns. `None` when the client brings none back: a file the function
+            wrote then fails the step.
 
     Returns:
-        The response whose output memory holds the output alone, its large values as references.
+        The response whose output memory holds the output alone, its files and large values as references.
+
+    Raises:
+        PipeFuncTransportError: The request's crate holds no step of the code the request names, or the function wrote a
+            file and no directory was brought back.
+        PipeFuncReturnedFileError: An address of the output is neither a received file nor one the function wrote, or a
+            file the function wrote is refused; it names the fields.
     """
+    pipe_blueprint = request.crate.pipes.get(request.pipe_code)
+    if pipe_blueprint is None:
+        msg = f"The crate of the PipeFunc call holds no pipe '{request.pipe_code}'"
+        raise PipeFuncTransportError(msg)
     with typed_by_crate_concepts(crate=request.crate):
+        received = received_file_addresses(
+            working_memory=hydrate_working_memory(request.working_memory_raw), input_names=list(pipe_blueprint.input_names)
+        )
         output_stuff = hydrate_working_memory(response.output_memory_raw).get_main_stuff()
+        storage_scope = request.job_metadata.run_metadata.storage_scope
+        await store_returned_files(
+            content=output_stuff.content,
+            directory=returned_files_dir,
+            received=received,
+            storage_provider=get_storage_provider(),
+            storage_scope=storage_scope,
+            limits=configured_returned_file_limits(),
+            pipe_code=request.pipe_code,
+            output_concept_ref=output_stuff.concept.concept_ref,
+        )
         await store_large_values(
             roots={"output": output_stuff.content},
             storage_provider=get_storage_provider(),
-            storage_scope=request.job_metadata.run_metadata.storage_scope,
+            storage_scope=storage_scope,
             leaf=GENERATED_CONTENT_LEAF,
         )
         output_memory = WorkingMemoryFactory.make_empty()
         output_memory.set_new_main_stuff(stuff=output_stuff)
         return response.model_copy(update={"output_memory_raw": output_memory.dump_for_transport()})
+
+
+def returned_file_paths_of_sandbox_response(*, request: PipeFuncExecutionRequest, response: PipeFuncExecutionResponse) -> list[str]:
+    """The paths of the files the function wrote, relative to the call's directory of returned files, as the response names them.
+
+    A sandbox client brings back only these from the sandbox, before it calls `store_large_values_of_sandbox_response`:
+    every other file of the directory is no file the function returned. The paths are what the sandbox sent, so a client
+    refuses one that is absolute, climbs out of the directory or reaches it through a link, and the host checks them again
+    when it stores the files.
+
+    Args:
+        request: The request the call was made with, whose crate types the output.
+        response: The response the sandbox returned.
+
+    Returns:
+        Each distinct path once, with forward slashes, such as `k2x9/filled.xlsx`, in sorted order.
+    """
+    with typed_by_crate_concepts(crate=request.crate):
+        output_content = hydrate_working_memory(response.output_memory_raw).get_main_stuff().content
+    return sorted(
+        {
+            file_content.url.removeprefix(RETURNED_FILE_URL_PREFIX)
+            for _, file_content in iter_every_file_content(value=output_content, path=())
+            if file_content.url.startswith(RETURNED_FILE_URL_PREFIX)
+        }
+    )
 
 
 def pipe_func_raised_report(*, error: PipeFuncRaisedError) -> PipeFuncRaisedReport:

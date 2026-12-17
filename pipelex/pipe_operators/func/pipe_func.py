@@ -387,7 +387,12 @@ class PipeFunc(PipeOperator[PipeFuncOutput]):
         # out of process, the function is imported where the call lands.
         bound_function = None if is_pipe_func_sandbox_hosted() else self._bind_for_run(pipe_run_params=pipe_run_params)
         call_scope = (
-            pipe_func_call_in_flight(pipe_ref=self.pipe_ref, function=bound_function, input_names=self.inputs.declared_names)
+            pipe_func_call_in_flight(
+                pipe_ref=self.pipe_ref,
+                function=bound_function,
+                input_names=self.inputs.declared_names,
+                output_concept_ref=self.output.concept.concept_ref,
+            )
             if bound_function is not None
             else nullcontext()
         )

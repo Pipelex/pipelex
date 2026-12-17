@@ -703,6 +703,7 @@ plugins:
         - configuration/config-practical/error-tracking-config.md: "Error Tracking Configuration"
         - configuration/config-practical/logging-config.md: "Logging Configuration"
         - configuration/config-practical/methods-config.md: "Methods Configuration"
+        - configuration/config-practical/pipe-func-config.md: "PipeFunc Configuration"
         - configuration/config-practical/pipe-run-config.md: "Pipe Run Configuration"
         - configuration/config-practical/reporting-config.md: "Reporting Configuration"
         - configuration/config-practical/run-config.md: "Run Configuration"
@@ -969,6 +970,7 @@ nav:
         - Error Tracking: configuration/config-practical/error-tracking-config.md
         - Logging: configuration/config-practical/logging-config.md
         - Methods: configuration/config-practical/methods-config.md
+        - PipeFunc: configuration/config-practical/pipe-func-config.md
         - Pipe Run: configuration/config-practical/pipe-run-config.md
         - Reporting: configuration/config-practical/reporting-config.md
         - Run: configuration/config-practical/run-config.md

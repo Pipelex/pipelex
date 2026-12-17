@@ -17,3 +17,8 @@ class PipeFuncConfig(ConfigModel):
     # against it without importing the heavy configs module, which would close an import cycle through
     # aws_config -> hub. Mirrors how StorageProviderConfig sits in its own module.
     execution_mode: str = Field(strict=False)
+    # The most bytes one file a PipeFunc's function returns may hold, and the most all the files one call returns may hold
+    # together. The code that stores the files reads them, wherever the function ran: this process for a local run, the
+    # host of a sandbox for a sandboxed one (`pipelex.pipe_operators.func.pipe_func_returned_files`).
+    max_returned_file_bytes: int = Field(gt=0)
+    max_returned_files_bytes: int = Field(gt=0)

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A `PipeFunc` can return a file it built**: `working_memory.new_file_path(name="filled.xlsx")` gives a function a path where it writes a file, and returning a document or an image whose `url` is that path, `DocumentContent(url=str(path))`, makes the file the step's output: it is checked, stored under the run's own storage scope, and handed to the next step and to the caller as any other stored file. A returned file may be a PDF, a Word, Excel or PowerPoint file, a CSV or plain text file, or a PNG, JPEG, WebP or GIF image, judged on its bytes, never on its name or `mime_type`; it may hold no macro, whatever its extension, its name may not hold a path, and the extension must agree with the bytes. One file may hold `[interpreter.pipe_func] max_returned_file_bytes`, 50 MiB by default, and the files of one call `max_returned_files_bytes`, 100 MiB by default. A method narrows the types further with its output's `file_formats`.
+- **A sandbox plugin can bring returned files back**: `pipe_func_transported_entrypoint` takes a fifth argument, the directory where the function writes the files it returns, and `run_pipe_func_transported_at` takes it as `returned_files_dir`; `returned_file_paths_of_sandbox_response(request=…, response=…)` lists the files the response names, the only ones to bring back, and once the plugin brought them back, `store_large_values_of_sandbox_response(request=…, response=…, returned_files_dir=…)` checks and stores the files on the host. A plugin that brings none back fails a step whose function returned a file, saying so.
+
+### Changed
+
+- **A `PipeFunc`'s returned addresses are checked (Breaking)**: every document, image or audio a function returns, at any depth of its output, must carry the unchanged address of a file of the inputs the step declares, with the public address it came with or none, or be a file the function wrote at a path `new_file_path` gave. Any other address, such as a storage key, a URL or a local path the function made up, fails the step as `pipe.output_invalid`, naming the field. A sandbox host holds the output to the same rule, reading the received addresses from the request rather than from the sandbox.
+
 ### Fixed
 
 - **Codegen Python targets and names the generated types shadow**: `pipelex codegen types` with `--target python-pydantic` or `--target python-structures`, `pipelex build structures` and the hosted codegen route wrote a structure field named like a name its class reads as, for instance, `date: date = Field(...)`, which pydantic 2.12 and later refuse at import, and a concept named like a class the module imports, such as `Field` or `BaseModel`, replaced it for the classes after its own. A name a field or a concept of the module is named like, `date`, `time`, `datetime`, a builtin such as `str` or `list`, `Field`, `Literal`, `Any` or a Pipelex content class, is now imported under an alias led by an underscore (`from datetime import date as _date`), so the module imports, the `python-pydantic` model of the native `Date` included; a module that shadows nothing is written as before.

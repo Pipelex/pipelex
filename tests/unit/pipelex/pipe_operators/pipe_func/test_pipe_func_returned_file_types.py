@@ -1,0 +1,77 @@
+from pathlib import Path
+
+import pytest
+from mthds.protocol.file_formats import FileFormat
+
+from pipelex.pipe_operators.func.pipe_func_returned_file_types import ReturnedFileTypeError, judge_returned_file_bytes
+from tests.unit.pipelex.pipe_operators.pipe_func.returned_files_helpers import (
+    image_bytes,
+    macro_enabled_workbook_bytes,
+    plain_zip_bytes,
+    presentation_bytes,
+    rewritten_workbook,
+    word_bytes,
+    workbook_bytes,
+    workbook_with_hidden_vba_project_bytes,
+    workbook_with_macro_sheet_bytes,
+)
+
+
+def _judge(*, tmp_path: Path, data: bytes, is_named_csv: bool = False) -> FileFormat:
+    path = tmp_path / "returned"
+    path.write_bytes(data)
+    return judge_returned_file_bytes(path=path, is_named_csv=is_named_csv)
+
+
+class TestReturnedFileTypes:
+    @pytest.mark.parametrize(
+        ("data", "expected"),
+        [
+            (b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n", FileFormat.PDF),
+            (image_bytes(image_format="PNG"), FileFormat.PNG),
+            (image_bytes(image_format="JPEG"), FileFormat.JPEG),
+            (image_bytes(image_format="GIF"), FileFormat.GIF),
+            (image_bytes(image_format="WEBP"), FileFormat.WEBP),
+            (workbook_bytes(), FileFormat.XLSX),
+            (word_bytes(), FileFormat.DOCX),
+            (presentation_bytes(), FileFormat.PPTX),
+            ("Name;Amount\nRent;900\nCafé;4\n".encode(), FileFormat.TXT),
+            (b"", FileFormat.TXT),
+        ],
+    )
+    def test_each_returnable_format_is_read_from_the_bytes(self, tmp_path: Path, data: bytes, expected: FileFormat) -> None:
+        assert _judge(tmp_path=tmp_path, data=data) == expected
+
+    def test_text_named_as_a_csv_file_is_one(self, tmp_path: Path) -> None:
+        assert _judge(tmp_path=tmp_path, data=b"Name,Amount\nRent,900\n", is_named_csv=True) == FileFormat.CSV
+
+    @pytest.mark.parametrize(
+        ("data", "reason_part"),
+        [
+            (macro_enabled_workbook_bytes(), "macros"),
+            (workbook_with_hidden_vba_project_bytes(), "macros"),
+            (workbook_with_macro_sheet_bytes(), "macros"),
+            (plain_zip_bytes(), "archive"),
+            (b"<!DOCTYPE html><html><body>Hi</body></html>", "HTML"),
+            (b"  \n<script>alert(1)</script>", "HTML"),
+            (b'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>', "HTML page or XML"),
+            (b"<svg onload='alert(1)'/>", "XML"),
+            (b"MZ\x90\x00\x03\x00\x00\x00\x04\x00", "binary"),
+            ("A letter".encode("utf-16"), "binary"),
+            (b"\x7fELF\x02\x01\x01\x00", "binary"),
+        ],
+    )
+    def test_a_file_of_no_returnable_type_or_holding_macros_is_refused(self, tmp_path: Path, data: bytes, reason_part: str) -> None:
+        with pytest.raises(ReturnedFileTypeError) as exc_info:
+            _judge(tmp_path=tmp_path, data=data)
+
+        assert reason_part in exc_info.value.reason
+
+    def test_a_template_workbook_is_not_a_workbook(self, tmp_path: Path) -> None:
+        template = rewritten_workbook(content_types_old="spreadsheetml.sheet.main+xml", content_types_new="spreadsheetml.template.main+xml")
+
+        with pytest.raises(ReturnedFileTypeError):
+            _judge(tmp_path=tmp_path, data=template)
+
+    def test_text_opening_like_a_word_is_plain_text(self, tmp_path: Path) -> None:
+        assert _judge(tmp_path=tmp_path, data=b"<about the budget> and more") == FileFormat.TXT
