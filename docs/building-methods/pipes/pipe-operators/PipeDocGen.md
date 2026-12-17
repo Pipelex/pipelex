@@ -20,7 +20,7 @@ A `Text`, `Markdown`, `Html` or `JSON` input held in storage, as a [large text](
 With no template, the step lays its inputs out by itself, which is called the auto-layout:
 
 - the scalar fields of a structure, such as a number, a date or a short text, make a grid of labels and values, labelled from the fields' titles;
-- a list of structures the method declares, whose fields are all flat, makes a table, whose header row repeats on every page;
+- a list of structures the method declares, whose fields are all flat, makes a table, whose header row repeats on every page, and whose rows move whole to the next page unless one is about half a page tall or more, or is the table's first (as the built-in `reportlab-pdf` prints it);
 - a nested structure makes a section with a heading, and so does a nested object of a `JSON` input; a `Composite` lays out its components like a structure's fields;
 - a `Text` input prints as paragraphs, and a [`Markdown`](../../concepts/native-concepts.md) input prints formatted, with its headings, emphasis, lists, tables, code blocks and links;
 - an `Html` input prints as its text with the tags removed, since the auto-layout does not interpret HTML, a table row on one line with its cells separated by `|`;

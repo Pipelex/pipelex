@@ -68,6 +68,19 @@ class TestPdfElements:
         widths = fit_column_widths(extents=extents, available_width=400)
         assert widths == [240, 160]
 
+    def test_short_columns_wrap_when_that_makes_the_tallest_row_much_shorter(self) -> None:
+        """Seven short columns and one of sentences: the sentences get most of the room the short columns give up."""
+        short_columns = [ColumnExtent(preferred=70, minimum=45)] * 7
+        extents = [*short_columns, ColumnExtent(preferred=1500, minimum=60)]
+        widths = fit_column_widths(extents=extents, available_width=570)
+        assert sum(widths) == pytest.approx(570)  # pyright: ignore[reportUnknownMemberType]
+        assert widths[-1] > 3 * widths[0]
+        assert all(45 <= width < 70 for width in widths[:-1])
+
+    def test_short_columns_stay_on_one_line_when_wrapping_them_gains_little(self) -> None:
+        extents = [ColumnExtent(preferred=90, minimum=50), ColumnExtent(preferred=600, minimum=30), ColumnExtent(preferred=60, minimum=40)]
+        assert fit_column_widths(extents=extents, available_width=500) == [90, 350, 60]
+
     def test_minimums_wider_than_the_page_shrink_in_proportion(self) -> None:
         extents = [ColumnExtent(preferred=600, minimum=300), ColumnExtent(preferred=400, minimum=200)]
         assert fit_column_widths(extents=extents, available_width=250) == [150, 100]

@@ -71,6 +71,30 @@ class TestMarkdownFlowables:
         for page_text in pages:
             assert "Label Value" in page_text
 
+    @pytest.mark.parametrize("lead_line_count", range(12))
+    @pytest.mark.parametrize("prefix", ["", "> "])
+    def test_a_row_moves_whole_to_the_next_page_and_the_header_prints_once_a_page(self, lead_line_count: int, prefix: str) -> None:
+        """Wherever the table starts on its page, a page shows the header once, at the top of the table's part on it."""
+        lead = "".join(f"Lead {index}.\n\n" for index in range(lead_line_count))
+        rows = "".join(f"{prefix}| Row {index} | start{index} {'word ' * 150}end{index} |\n" for index in range(1, 13))
+        pages = page_texts(pdf_data=render_markdown(markdown_text=f"{lead}{prefix}| Label | Reason |\n{prefix}| --- | --- |\n{rows}"))
+        assert len(pages) >= 2
+        for page_text in pages:
+            assert page_text.count("Label Reason") == 1
+            # The table's first row may be cut, so that a heading above it keeps the table's start; no other row is.
+            assert {row for row in re.findall(r"start(\d+)", page_text) if row != "1"} == {
+                row for row in re.findall(r"end(\d+)", page_text) if row != "1"
+            }
+
+    def test_a_row_taller_than_a_page_splits_and_prints_whole(self) -> None:
+        rows = f"| Row 1 | short |\n| Row 2 | {' '.join(f'w{index}' for index in range(4000))} |\n| Row 3 | short |\n"
+        pages = page_texts(pdf_data=render_markdown(markdown_text=f"| Label | Reason |\n| --- | --- |\n{rows}"))
+        assert len(pages) >= 2
+        for page_text in pages:
+            assert page_text.count("Label Reason") == 1
+        assert re.findall(r"w(\d+)", "\n".join(pages)) == [str(index) for index in range(4000)]
+        assert "w0 " in pages[0], "the tall row starts on the page it was reached on"
+
     def test_a_code_block_prints_as_written_in_the_monospace_face(self) -> None:
         code_line = 'if a < b && c > d: print("<b>**not bold**</b>") # Zażółć Καλημέρα'
         pdf_data = render_markdown(markdown_text=f"```python\n{code_line}\n```\n\n    indented <i>code</i>\n")

@@ -5,6 +5,8 @@
 ### Fixed
 
 - **Codegen Python targets and names the generated types shadow**: `pipelex codegen types` with `--target python-pydantic` or `--target python-structures`, `pipelex build structures` and the hosted codegen route wrote a structure field named like a name its class reads as, for instance, `date: date = Field(...)`, which pydantic 2.12 and later refuse at import, and a concept named like a class the module imports, such as `Field` or `BaseModel`, replaced it for the classes after its own. A name a field or a concept of the module is named like, `date`, `time`, `datetime`, a builtin such as `str` or `list`, `Field`, `Literal`, `Any` or a Pipelex content class, is now imported under an alias led by an underscore (`from datetime import date as _date`), so the module imports, the `python-pydantic` model of the native `Date` included; a module that shadows nothing is written as before.
+- **Wide tables in the built-in PDF engine, `reportlab-pdf`**: a table with many short columns and one of sentences printed the sentences in a strip a few words wide, with very tall rows. The short columns now wrap too when that makes the tallest cell at least a third shorter, and the sentences get the width they give up.
+- **A table's header printed again in the middle of a page by `reportlab-pdf`**: it came back above a row cut between two pages. A row now moves whole to the next page, and the header prints once on a page. A row about half a page tall or more is still cut, and so is a table's first row, so that a heading keeps the start of its table.
 
 ## [v0.138.2] - 2026-12-17
 
