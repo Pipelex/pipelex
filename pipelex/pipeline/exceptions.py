@@ -823,16 +823,17 @@ class MethodEntryError(PipelexError):
     """Raised when a method has no single pipe to start at, or no single bundle defining the pipe named.
 
     The rule is the MTHDS protocol's for a run that names no `pipe_code`, and every command acting on one pipe of a
-    method's folder applies it to settle that pipe, `run`, `inputs` and `build` among them: the manifest's `main_pipe`
-    when the method's tree holds a `METHODS.toml` at its root, else the one `main_pipe` its bundles declare. A manifest
-    declaring none or a pipe no bundle defines, and a method with no manifest whose bundles declare none or several, are
-    refused, with the bundles named by their tree paths. So is a pipe named for a command that acts on the bundle
-    defining it, when no single bundle of the method defines that pipe. A command judging the whole method, such as
-    `validate`, needs no pipe to start at and is not refused. The method is the caller's own, so the message is theirs
-    to read.
+    method's folder applies it to settle that pipe, `run`, `inputs` and `build` among them: the manifest's `main_pipe`,
+    in a domain exporting it, when the method's tree holds a `METHODS.toml` at its root, or, in a method with no manifest,
+    the one `main_pipe` its bundles declare. A manifest declaring none, or one that names no single pipe so, and a method
+    with no manifest whose bundles declare none or several, are refused, with the bundles named by their tree paths. So is
+    a pipe named for a command that acts on the bundle defining it, when no single bundle of the method defines that pipe.
+    A command judging the whole method, such as `validate`, needs no pipe to start at and is not refused. The method is
+    the caller's own, so the message is theirs to read.
 
-    Its code defaults to ``request.pipe_unspecified``, a run naming no pipe of a method that declares no single
-    ``main_pipe``, which names the bundles' ``main_pipe``s as its candidates when they declare several; the raise site
+    Its code defaults to ``request.pipe_unspecified``, a run naming no pipe of a method whose manifest declares no
+    ``main_pipe`` or which has no manifest and whose bundles declare none or several: its candidates are every pipe the
+    bundles declare, or, where the bundles declare several ``main_pipe``s and no manifest decides, those. The raise site
     chooses ``request.pipe_not_found`` when no bundle of the method defines the pipe the caller named,
     ``request.pipe_ambiguous`` when the caller named a pipe by a bare code that bundles of several domains define,
     ``method.pipe_unresolved`` when no bundle of a domain exporting it defines the pipe the manifest names,
@@ -855,5 +856,5 @@ class MethodEntryError(PipelexError):
     )
     user_action = UserAction(
         kind=UserActionKind.CHANGE_INPUT,
-        detail="Name the pipe, or declare the method's one main_pipe: in its METHODS.toml, or in one of its bundles",
+        detail="Name the pipe, or declare the method's one main_pipe: in its METHODS.toml, or, when it has none, in one of its bundles",
     )

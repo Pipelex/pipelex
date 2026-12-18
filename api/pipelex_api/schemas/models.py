@@ -80,9 +80,9 @@ FILES_FIELD_DESCRIPTION = (
     "whose `path` names the first path, a key leaving the tree is a 422 `security.input_path_refused`, a malformed entry "
     "is a 422 `request.invalid`, and hash entries the runner does not hold are one 422 `request.blobs_missing` whose "
     "`missing_blobs` parameter lists every such hash. Its `.mthds` files are the method's bundles and every other file is one a step may read, "
-    "such as a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`, the run starts at the `main_pipe` of the "
-    "`METHODS.toml` at the tree's root, or else at the one `main_pipe` its bundles declare. Custom `.py` is only honored "
-    "on a sandbox-hosted deployment."
+    "such as a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`, the run starts at the method's entry pipe: "
+    "the `main_pipe` of the `METHODS.toml` at the tree's root, in a domain exporting it, or, in a method with no manifest, "
+    "the one `main_pipe` its bundles declare. Custom `.py` is only honored on a sandbox-hosted deployment."
 )
 
 DEPENDENCIES_FIELD_DESCRIPTION = (
@@ -227,7 +227,7 @@ class RunRequest(BaseModel):
         # answers it with that code, as the protocol's `PipelineRequestError` it also is.
         # The protocol requires at least one of pipe_code / mthds_contents. A method bundle
         # (`bundle_b64` / `files`) carries its own `.mthds` — so it satisfies the precondition
-        # on its own (the pipe to run comes from the bundle's `main_pipe`). Extension args carry
+        # on its own (the run then starts at the method's entry pipe). Extension args carry
         # NO waiver: see the class docstring and `_refuse_source_less_extension_body`, which
         # authors the better message for that case where the raw body is still in hand.
         has_bundle = values.get("bundle_b64") is not None or values.get("files") is not None
@@ -266,7 +266,7 @@ class RunRequest(BaseModel):
             msg = (
                 "pipe_code and mthds_contents cannot both be empty. Either: both are provided, or if there are no mthds_contents, "
                 "then pipe_code must be provided and must reference a pipe already registered in the library. "
-                "If mthds_contents is provided but no pipe_code, the first content must have a main_pipe property."
+                "If mthds_contents is provided but no pipe_code, one of the contents must declare a main_pipe."
             )
             raise PipelexRequestError(msg, field="pipe_code")
         return values

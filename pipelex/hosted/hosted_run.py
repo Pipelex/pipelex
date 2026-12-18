@@ -78,7 +78,7 @@ class HostedRunRequest(BaseModel):
     contents: dict[str, bytes] | None = None
     method_ref: str | None = None
     method_id: str | None = None
-    #: The pipe to run; `None` runs the method's entry pipe (a package manifest's or the bundle's `main_pipe`).
+    #: The pipe to run; `None` runs the method's entry pipe.
     pipe_code: str | None = None
     inputs: dict[str, Any] | None = None
     #: The directory a relative file path in the inputs resolves against: the inputs file's, `None` for inline inputs.

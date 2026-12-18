@@ -2,8 +2,8 @@
 
 For inline contents the runtime's graph arm draws the primary blueprint's `main_pipe`. A method
 tree, fetched by `method_ref` or sent as `files`, starts at its entry pipe by the MTHDS protocol's
-rule, the manifest's `main_pipe` else the one its bundles declare: the route hands the runtime that
-pipe as the graph target, so `graph_spec` and `default_pipe_ref` name the same pipe, and a tree
+rule, the manifest's `main_pipe` in a domain exporting it, or, with no manifest, the one its bundles
+declare: the route hands the runtime that pipe as the graph target, so `graph_spec` and `default_pipe_ref` name the same pipe, and a tree
 with no entry pipe gets neither. These tests read the target twice: off the graph the real
 in-process validator draws, and off the call a dispatched validator receives.
 """

@@ -91,8 +91,8 @@ class PipelexValidationReport(ValidationReport[Any]):
     )
 
     graph_spec: GraphSpec | None = None
-    """Best-effort execution graph of the declared main pipe; `None` when the batch
-    declares no `main_pipe` or the graph dry-run degrades."""
+    """Best-effort execution graph of the pipe named as the graph's target, else of the method's entry pipe;
+    `None` when there is no such pipe or the graph dry-run degrades."""
 
     validated_pipes: list[ValidatedPipeEntry] = Field(default_factory=empty_list_factory_of(ValidatedPipeEntry))
     """Per-pipe sweep outcomes (`{pipe_ref, status}`) — the same entries as the agent-CLI envelope."""
@@ -138,7 +138,7 @@ def build_validation_report(
         pending_signatures: Library-wide unsatisfied signature refs.
         tree_files_read: The files of the method's tree each pipe reads, from `build_tree_files_read`, keyed like
             `pipe_io_contracts`. Required, so a backend that forgets it fails loudly instead of reporting no file read.
-        graph_spec: Best-effort graph of the declared main pipe, when one was produced.
+        graph_spec: Best-effort graph of the target or entry pipe, when one was produced.
         liftable_pipes: Entries from `build_liftable_pipes`, when the caller computed them.
         warnings: Advisory items from `build_advisory_warnings`, when the caller computed them.
 
