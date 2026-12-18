@@ -52,7 +52,17 @@ A stuff has two shapes, and which one you are looking at depends on which side o
 *   **In memory**, a `Stuff` holds a resolved `Concept`: the runtime's own concept model, carrying the definition it needs to work — the description, the `structure_class_name` that names the content class, and what the concept `refines`. That definition is the library's: it comes from the bundle the method loaded.
 *   **On the wire**, a stuff *names* its concept and carries no definition. Every dump of a working memory — the `working_memory.json` a run saves, the agent CLI's `--with-memory` envelope, the runner's response — spells each stuff as `{"stuff_code": …, "stuff_name": …, "concept": "<domain>.<Code>", "content": …}`, which is the form the MTHDS [CLI I/O contract](https://mthds.ai/latest/spec/cli-io-contract/) requires.
 
-A dump is therefore one-way: a stuff cannot be rebuilt from its own dump alone. A reader that needs the definition resolves the ref through the library the method loads — exactly how an input envelope's `"concept": "my_domain.Invoice"` is resolved when a run starts (see [Providing Inputs](provide-inputs.md#the-explicit-format-escape-hatch)), which is why the `--with-memory` envelope of one run can be piped straight into the next — as long as the receiving method declares that same `<domain>.<Code>`. The ref travels with its domain intact, so a method declaring `beta.Invoice` will not accept a stuff named `alpha.Invoice`, even where the two are shaped identically. That is deliberate: binding one domain's definition to another domain's data is the silent mistake the ref form exists to prevent.
+A stuff therefore cannot be rebuilt from its own dump alone: whoever reads it needs a library that holds its concept's definition.
+
+**A saved `working_memory.json` is a record, not something to load again.** It shows what the run held, so that you or a tool can inspect it. Pipelex has no command that reads it back into a working memory, and its contents are not all written in a form that could be: `pipelex run` writes a list as `{"items": […]}`, which the runtime does not read back as a list.
+
+**The agent CLI's `--with-memory` envelope can be piped into another `run`, within limits.** Each of its stuffs becomes an input of the next run, its ref resolved through the library the receiving method loads, exactly as an input envelope's `"concept": "my_domain.Invoice"` is resolved (see [Providing Inputs](provide-inputs.md#the-explicit-format-escape-hatch)). It works under these conditions:
+
+*   **The receiving pipe declares every stuff of the envelope as an input, under the same name.** The envelope holds the whole working memory, the first run's own inputs included, and the main output arrives under the name the method gave it, or under `main_stuff` when it gave none. A name the pipe does not declare is refused.
+*   **The receiving method declares the same `<domain>.<Code>`.** The ref travels with its domain intact, so a method declaring `beta.Invoice` will not accept a stuff named `alpha.Invoice`, even where the two are shaped identically. That is deliberate: binding one domain's definition to another domain's data is the silent mistake the ref form exists to prevent.
+*   **No stuff is a list.** The envelope writes a list as `{"items": […]}`, and an input takes a plain JSON list, so a list of a structured concept or of texts is refused.
+
+When one of these does not hold, build the next run's inputs from the values you need instead, giving a list as a plain JSON list.
 
 ### The limit of `<domain>.<Code>`, and what this runtime does about it
 
