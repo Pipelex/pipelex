@@ -20,6 +20,7 @@ from pipelex.core.stuffs.text_and_images_content import TextAndImagesContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.core.stuffs.yes_no_content import YesNoContent
 from pipelex.graph.graphspec import GraphSpec
+from pipelex.graph.method_source import MethodSource
 from pipelex.reporting.reporting_types import AnyTokensUsage
 from pipelex.system.job_metadata import JobMetadata, SpecialPipelineId
 
@@ -83,6 +84,22 @@ class PipeOutput(PipeOutputAbstract[WorkingMemory]):
         and says what it does at the call site.
         """
         self._job_metadata = job_metadata
+
+    # The `.mthds` files of the method the run executed, as they were loaded for it, which a graph page embeds beside
+    # `graph_spec`. A private attribute like `_job_metadata`, and for the same reason: as a field it would put the
+    # method's source into a public API's response and schema, where no caller asked for it. It does not survive
+    # serialization, so an output that crossed a process boundary has none, unless the process that receives it
+    # holds the method and sets them again.
+    _method_sources: list[MethodSource] | None = PrivateAttr(default=None)
+
+    @property
+    def method_sources(self) -> list[MethodSource] | None:
+        """The `.mthds` files the run's graph was built from, or None when this process holds no source of the method."""
+        return self._method_sources
+
+    def set_method_sources(self, *, method_sources: list[MethodSource] | None) -> None:
+        """Set the method's files a graph page drawn from this output embeds."""
+        self._method_sources = method_sources
 
     @property
     def main_stuff(self) -> Stuff:

@@ -2,8 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A run's graph page shows the method's readings**: `reactflow.html`, `dry_run.html` and `live_run.html`, written by `pipelex run`, `pipelex-agent run`, `pipelex-agent validate bundle --graph` or a delivery in the run's own process, embed the `.mthds` files the graph was built from, and the toolbar offers the simple style, which draws the stages, the subject's thread and the other default readings derived from them. **The page therefore contains the method's source**, prompts and comments included: sharing the page shares the method. Only the files the run reaches are embedded. `pipelex graph render` on a saved `graphspec.json` writes a page without them, and `pipe_and_concept_registry = false` under `[interpreter.pipeline_execution.graph.data_inclusion]` leaves them out of every page.
+- **`pipelex run --hosted` saves the files describing the graph's data**: `pipe_io_contracts.json`, `input_form.json` and `output_form.json` are written beside `graphspec.json`, as a local run writes them, so `pipelex graph render` shows the hosted run's recorded values.
+
+### Changed
+
+- **The graph page's viewer is `@pipelex/mthds-ui` 0.81.0 (Breaking)**: it was 0.11.0. The page gains the style menu, full screen, an image download and the choice of every direction, and a dry run's steps carry no success mark. It shows a data node's recorded value from the run's I/O contracts and form descriptors, which the page now embeds for the graph's own pipes. `pipelex graph render` takes them from the three files beside the graph file, so keep `pipe_io_contracts.json`, `input_form.json` and `output_form.json` with a saved graph: without them its page shows each data node's concept and structure alone. A dry run's page shows no values, since a dry run makes them up.
+- **`dry_run_pipeline`'s return shape (Breaking)**: it returns a `DryRunPipelineResult` with the fields `graph_spec`, `pipe_ref`, `method_sources` and `pipe_io_artifacts`, where it returned the first two as a pair. Read the fields by name instead of unpacking two values.
+
 ### Fixed
 
+- **The graph page's configured theme**: `[interpreter.pipeline_execution.graph.reactflow.style] theme` was ignored and the page always followed the system's theme. It now opens in the configured one, `dark` by default; set `system` to keep the former behaviour.
 - **Structured outputs of a concept with a long name**: a step generating a concept whose domain and code together made a class name of more than 64 characters, such as `legal_tools_Contract_review_of_supplier_agreements__AgreementsWithTheirAppendix`, or a list whose own name, the concept's with `ListOf` before it, was that long, failed on OpenAI models with an HTTP 400, and on Anthropic, Gemini and Mistral models at their own, higher limits, because that name is sent as the name of the tool or of the schema. A name over 64 characters is now sent as its beginning followed by a short hash of the whole name, on every provider. The concept's class, its reference, the stored outputs and the generated code keep the full name, and a shorter name is sent as before.
 - **Structured outputs of a Python class with a title of its own**: a structure class written in Python whose `model_config` states a `title`, or a `model_title_generator`, was sent to OpenAI's Chat Completions API, Anthropic and Mistral under that title as the name of the tool, so a title with a space or over the length limit failed the request. It is now sent under its class name, on every provider, and the output's class keeps its title.
 
