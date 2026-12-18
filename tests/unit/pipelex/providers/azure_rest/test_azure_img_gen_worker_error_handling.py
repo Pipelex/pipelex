@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 from pipelex.cogt.exceptions import ImgGenGenerationError, ImgGenModelNotFoundError, InferenceErrorCategory
 from pipelex.cogt.inference.error_classification import UserActionKind
+from pipelex.errors.problem import ProblemView
 from pipelex.providers.azure_rest.azure_img_gen_worker import AzureImgGenWorker
 
 
@@ -189,15 +190,23 @@ class TestAzureImgGenWorkerSemantic:
 
     async def test_generic_400_is_an_unexplained_refusal(self, mocker: MockerFixture) -> None:
         worker = _make_worker(mocker)
-        sdk_exc = _make_status_error(400, text="invalid parameter")
+        sdk_exc = _make_status_error(400, text='{"error": {"code": "invalid_request", "message": "size must be a multiple of 16"}}')
         _patch_httpx_status_error(mocker, sdk_exc)
 
         with pytest.raises(ImgGenGenerationError) as exc_info:
             await worker._gen_image_list(img_gen_job=_make_img_gen_job(mocker), nb_images=1)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-        assert exc_info.value.error_category is InferenceErrorCategory.UNKNOWN
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CONTACT_SUPPORT
+        error = exc_info.value
+        assert error.error_category is InferenceErrorCategory.UNKNOWN
+        assert error.user_action is not None
+        assert error.user_action.kind is UserActionKind.CONTACT_SUPPORT
+        # The tip sends the reader to Azure's own words, which only the operator's diagnostics carry.
+        operator = error.to_problem(view=ProblemView.OPERATOR)
+        assert operator.diagnostics is not None
+        assert operator.diagnostics.provider is not None
+        assert operator.diagnostics.provider.message is not None
+        assert "size must be a multiple of 16" in operator.diagnostics.provider.message
+        assert "multiple of 16" not in error.to_problem(view=ProblemView.CALLER).model_dump_json()
 
     async def test_server_error_500_is_ambiguous(self, mocker: MockerFixture) -> None:
         """A 5xx reaches Azure on a non-idempotent POST, so it is AMBIGUOUS (non-retryable)
