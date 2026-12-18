@@ -5,7 +5,7 @@ description: "How Pipelex's error codes are authored in one public registry file
 
 # The Error Registry
 
-The MTHDS standard names every error a runner or a client can meet with a code, and publishes those codes as its core error registry. What the standard leaves to implementations, such as billing, organizations, the hosted catalog, Pipelex's storage, its own configuration and plugins, and the components it ships, Pipelex names with codes of its own under the `pipelex` extension prefix, which the core registry registers to Pipelex. This page describes how those codes are maintained.
+The MTHDS standard names every error a runner or a client can meet with a code, and publishes those codes as its core error registry. What the standard leaves to implementations, such as billing, an inference provider's unexplained refusals, organizations, the hosted catalog, Pipelex's storage, its own configuration and plugins, and the components it ships, Pipelex names with codes of its own under the `pipelex` extension prefix, which the core registry registers to Pipelex. This page describes how those codes are maintained.
 
 ## One source, three derived outputs
 

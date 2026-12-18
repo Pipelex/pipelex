@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **A request the provider refuses has its own error code (Breaking)**: when an inference provider answered an HTTP 400 that Pipelex had no specific reading for, the run failed as `runtime.unexpected`, "The runtime met an unexpected error", with an HTTP 500 and a tip that blamed the prompt. It now fails as `pipelex.provider.request_refused`, the first code of the new `pipelex.provider` family, with an HTTP 502: the caller reads that the provider refused the request made to the model, and the tip no longer blames the prompt. The call is still not retried, and the failure still reaches the error trackers. The provider's own words stay in the operator's diagnostics and never reach a caller. A 400 Pipelex recognizes, such as inputs over the context window, a file over the size limit, a content policy or a spent quota, keeps its code, and so does every other 4xx.
+
 ### Fixed
 
 - **The tip for a method with no pipe to start at**: `pipelex-agent` suggested declaring a `main_pipe` in one of the method's bundles even when the method has a `METHODS.toml`, whose `main_pipe` alone counts. The tip now offers a bundle only for a method with no `METHODS.toml`.
