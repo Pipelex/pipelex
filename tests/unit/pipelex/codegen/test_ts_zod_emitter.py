@@ -1,3 +1,5 @@
+import pytest
+
 from pipelex.codegen.emitters.ts_zod import emit_ts_zod
 from pipelex.codegen.resolved_concepts import ResolvedConcept, ResolvedLibrary, resolve_concepts_from_crate
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
@@ -348,7 +350,9 @@ class TestTsZodEmitter:
         assert binder_content.count("export function parseAlphaResult(") == 1
         assert binder_content.count("export function parseAlphaResult2(") == 1
 
-    def test_schema_derived_names_do_not_collide_with_authored_type_names(self):
+    @pytest.mark.parametrize("codes", [("Foo", "FooSchema"), ("FooSchema", "Foo")])
+    def test_schema_derived_names_do_not_collide_with_authored_type_names(self, codes: tuple[str, str]):
+        """`Foo` keeps `FooSchema` for its schema, and `FooSchema` is the one renamed, whichever concept comes first."""
         concepts = [
             ResolvedConcept(
                 concept_ref=f"demo.{code}",
@@ -363,7 +367,7 @@ class TestTsZodEmitter:
                 imprecision_reason="concept declares no structure",
                 opaque_python_class=None,
             )
-            for code in ("Foo", "FooSchema")
+            for code in codes
         ]
 
         types_file, binder_file = emit_ts_zod(ResolvedLibrary(mthds_version="0.1.0", concepts=concepts))
