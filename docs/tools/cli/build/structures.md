@@ -49,7 +49,7 @@ pipelex build structures ./my_pipelines/ -o ./generated/
 One `structures.py` module for the whole closure, plus a `codegen.lock`:
 
 - **Pydantic model classes** - One `StructuredContent` subclass per concept, with types, constraints, and descriptions
-- **Bare-when-unique names** - A concept `demo.Report` becomes `class Report`; only a code that collides across domains gets the domain-qualified spelling
+- **Bare-when-unique names** - A concept `demo.Report` becomes `class Report`; only a code that collides across domains gets the domain-qualified spelling, the name the runtime gives the concept's class: `demo__Report`, or `legal_Contracts__Report` in the domain `legal.contracts`, where each dot becomes an underscore and the next segment's first letter is capitalized
 - **Stamp + lock** - Each file carries a self-describing codegen stamp (crate fingerprint, engine version, content hash) and is tracked in `codegen.lock`, so `pipelex codegen check` can detect drift offline
 - **Declared imprecision** - A concept whose shape cannot be fully derived is surfaced with an explicit caveat, never a silent guess
 

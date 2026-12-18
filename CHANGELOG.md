@@ -6,6 +6,10 @@
 
 - **Mistral 5 Flash and Mistral 5 Nano**: `mistral-5-flash` and `mistral-5-nano` on the `mistral` backend, and `mistralai/mistral-5-flash` and `mistralai/mistral-5-nano` on `openrouter`, reading text and images (and PDFs on `mistral`) and producing text and structured output. Both always reason, so on `mistral` a request that turns reasoning off (`reasoning_effort = "none"`) is refused before the call is sent, and on `openrouter` they take no reasoning setting at all. Both take only a temperature of 1, which is sent in place of the one a pipe asks for. Mistral serves them in Public Preview.
 
+### Fixed
+
+- **Structured outputs in a dotted domain (Breaking)**: a step generating a concept declared in a domain such as `legal.contracts` failed on OpenAI and Mistral models with an HTTP 400, because the concept's generated class, whose name is sent as the tool's name, was named `legal·contracts__Result`. It is now `legal_Contracts__Result`, each dot of the domain becoming an underscore and the next segment's first letter a capital, so regenerate the Python types whose name is qualified by a dotted domain, and expect the new name in `structure_class_name`; a domain with no dot names its classes as before. The outputs and working memory a past run saved are unaffected, since they name each value's concept and not its class, but a run in flight across the upgrade can fail when a value it carries is typed by the old class name, as one held in an `Anything` or a `Composite` is.
+
 ## [v0.139.0] - 2026-12-18
 
 ### Added

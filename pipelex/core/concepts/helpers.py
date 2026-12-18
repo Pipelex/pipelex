@@ -96,21 +96,24 @@ def normalize_structure_blueprint(structure_dict: dict[str, str | ConceptStructu
 def make_qualified_structure_class_name(*, domain_code: str, concept_code: str) -> str:
     """Build a domain-qualified class name for dynamically generated structure classes.
 
-    Uses double underscore as separator to produce a valid Python identifier
-    that is distinct from bare concept codes. Dots in hierarchical domain codes
-    are replaced with interpuncts (·, U+00B7) to preserve Python identifier
-    validity without colliding with domains that already contain underscores
-    (e.g., "a.b" → "a·b" stays distinct from "a_b").
+    The name is made of `[A-Za-z0-9_]` only. It is a Python identifier, and it is also what the inference
+    providers are sent as the name of a tool or of a schema, where they refuse any other character.
+
+    The domain and the concept code are joined by a double underscore. Each dot of a hierarchical domain becomes
+    an underscore followed by the next segment with its first letter capitalized. Two domains never share a name:
+    a domain segment starts with a lowercase letter and holds no uppercase one, so a capital in the domain part
+    always marks a dot ("a.b" gives "a_B", where "a_b" stays "a_b").
 
     Args:
         domain_code: The domain code (e.g., "conflict_alpha" or "legal.contracts.shareholder")
         concept_code: The concept code (e.g., "Result")
 
     Returns:
-        Domain-qualified class name (e.g., "legal·contracts·shareholder__Result")
+        Domain-qualified class name (e.g., "conflict_alpha__Result" or "legal_Contracts_Shareholder__Result")
     """
-    safe_domain = domain_code.replace(".", "·")
-    return f"{safe_domain}__{concept_code}"
+    first_segment, *next_segments = domain_code.split(".")
+    qualified_domain = "_".join([first_segment, *(segment[:1].upper() + segment[1:] for segment in next_segments)])
+    return f"{qualified_domain}__{concept_code}"
 
 
 def extract_concept_code_from_concept_ref_or_code(concept_ref_or_code: str) -> str:
