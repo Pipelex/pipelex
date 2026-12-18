@@ -45,8 +45,8 @@ class HuggingFaceErrorHandlingCases:
             "bad_request_400",
             400,
             "Invalid parameters",
-            InferenceErrorCategory.CONTENT,
-            UserActionKind.CHANGE_INPUT,
+            InferenceErrorCategory.UNKNOWN,
+            UserActionKind.CONTACT_SUPPORT,
         ),
         (
             # An HfHubHTTPError without an HTTP status is statusless from the classifier's

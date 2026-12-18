@@ -7,6 +7,11 @@ from mthds.protocol.problem.registry import CoreCode
 from pytest_mock import MockerFixture
 
 from pipelex.base_exceptions import PipelexError
+from pipelex.cogt.exceptions import LLMCompletionError
+from pipelex.cogt.inference.error_classification import ProviderErrorMetadata
+from pipelex.cogt.inference.error_classify import InferenceErrorFamily, classify_inference_error
+from pipelex.cogt.inference.error_render import render_inference_error
+from pipelex.cogt.inference.provider_name import ProviderName
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.pipe_run import pipe_run as pipe_run_module
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment, DeliveryStatus, WebhookTarget
@@ -98,6 +103,29 @@ class TestPipeRunErrorTracking:
         assert report.code == CoreCode.RUNTIME_UNEXPECTED
         assert (report.pipeline_run_id, report.request_id, report.pipe_code) == ("plr-tracked", "req-tracked", "two_steps")
         assert report.problem.diagnostics is not None
+
+    async def test_a_request_the_provider_refused_is_reported_with_the_providers_words(self, mocker: MockerFixture) -> None:
+        """A provider's unexplained refusal may be the fault of the request we built, so it is ours to hear of, and to read."""
+        metadata = ProviderErrorMetadata(
+            provider=ProviderName.OPENAI, sdk_exception_type="BadRequestError", message="an unheard-of refusal", status_code=400
+        )
+        refusal = render_inference_error(
+            metadata=metadata,
+            classification=classify_inference_error(metadata, family=InferenceErrorFamily.LLM),
+            family=InferenceErrorFamily.LLM,
+            model_desc="test-model-desc",
+            model_handle="test-model",
+        )
+        router, job = _failing_job(mocker=mocker, error=refusal)
+
+        with recording_error_tracker() as recorder, pytest.raises(LLMCompletionError):
+            await PipeRun(pipe_router=router).run(pipe_job=job)
+
+        assert [report.code for report in recorder.reports] == [PipelexErrorCode.PROVIDER_REQUEST_REFUSED]
+        diagnostics = recorder.reports[0].problem.diagnostics
+        assert diagnostics is not None
+        assert diagnostics.provider is not None
+        assert diagnostics.provider.message == "an unheard-of refusal"
 
     @pytest.mark.parametrize(
         ("router_error", "reports_errors"),

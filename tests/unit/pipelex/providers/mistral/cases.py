@@ -61,7 +61,7 @@ class MistralLLMErrorHandlingCases:
             "bad_request_generic_400",
             400,
             "Invalid parameter: temperature must be between 0 and 1",
-            InferenceErrorCategory.CONTENT,
+            InferenceErrorCategory.UNKNOWN,
             None,
         ),
         (
@@ -123,7 +123,7 @@ class MistralExtractErrorHandlingCases:
             "bad_request_generic_400",
             400,
             "Invalid parameter: unsupported document format",
-            InferenceErrorCategory.CONTENT,
+            InferenceErrorCategory.UNKNOWN,
             None,
         ),
         (

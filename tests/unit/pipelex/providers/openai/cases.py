@@ -58,7 +58,7 @@ class OpenAIErrorHandlingCases:
         (
             "generic_bad_request",
             "Invalid parameter: temperature must be between 0 and 2",
-            InferenceErrorCategory.CONTENT,
+            InferenceErrorCategory.UNKNOWN,
             None,
         ),
         (

@@ -200,7 +200,7 @@ class TestOpenAIImgGenWorkerErrorHandling:
         assert exc_info.value.user_action is not None
         assert exc_info.value.user_action.kind is UserActionKind.CHANGE_INPUT
 
-    async def test_generic_bad_request_is_content_change_input(self, mocker: MockerFixture) -> None:
+    async def test_generic_bad_request_is_an_unexplained_refusal(self, mocker: MockerFixture) -> None:
         worker = _make_openai_img_gen_worker(mocker)
         sdk_exc = openai.BadRequestError(
             "missing required field",
@@ -218,9 +218,9 @@ class TestOpenAIImgGenWorkerErrorHandling:
         with pytest.raises(ImgGenGenerationError) as exc_info:
             await worker._gen_image_list(img_gen_job=_make_img_gen_job(mocker), nb_images=1)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-        assert exc_info.value.error_category is InferenceErrorCategory.CONTENT
+        assert exc_info.value.error_category is InferenceErrorCategory.UNKNOWN
         assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHANGE_INPUT
+        assert exc_info.value.user_action.kind is UserActionKind.CONTACT_SUPPORT
 
     async def test_authentication_error_is_configuration_check_credentials(self, mocker: MockerFixture) -> None:
         worker = _make_openai_img_gen_worker(mocker)

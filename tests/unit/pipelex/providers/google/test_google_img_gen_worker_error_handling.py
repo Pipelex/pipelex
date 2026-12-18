@@ -179,7 +179,7 @@ class TestGoogleImgGenWorkerErrorHandling:
         assert exc_info.value.user_action is not None
         assert exc_info.value.user_action.kind is UserActionKind.CHANGE_INPUT
 
-    async def test_generic_400_is_change_input(self, mocker: MockerFixture) -> None:
+    async def test_generic_400_is_an_unexplained_refusal(self, mocker: MockerFixture) -> None:
         worker = _make_worker(mocker)
         sdk_exc = _make_google_client_error(400, "Invalid parameter: temperature must be between 0 and 2")
         worker.genai_async_client.models.generate_content.side_effect = sdk_exc  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
@@ -187,9 +187,9 @@ class TestGoogleImgGenWorkerErrorHandling:
         with pytest.raises(ImgGenGenerationError) as exc_info:
             await worker._gen_image(img_gen_job=_make_img_gen_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-        assert exc_info.value.error_category is InferenceErrorCategory.CONTENT
+        assert exc_info.value.error_category is InferenceErrorCategory.UNKNOWN
         assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHANGE_INPUT
+        assert exc_info.value.user_action.kind is UserActionKind.CONTACT_SUPPORT
 
     async def test_unhandled_4xx_is_change_input(self, mocker: MockerFixture) -> None:
         """A ClientError with an unhandled 4xx status is non-retryable CONFIGURATION, not TRANSIENT."""

@@ -187,7 +187,7 @@ class TestAzureImgGenWorkerSemantic:
         assert exc_info.value.user_action.kind is UserActionKind.CHANGE_INPUT
         assert exc_info.value.user_action.detail == "Content was rejected by the provider's safety filters — revise the prompt."
 
-    async def test_generic_400_is_change_input(self, mocker: MockerFixture) -> None:
+    async def test_generic_400_is_an_unexplained_refusal(self, mocker: MockerFixture) -> None:
         worker = _make_worker(mocker)
         sdk_exc = _make_status_error(400, text="invalid parameter")
         _patch_httpx_status_error(mocker, sdk_exc)
@@ -195,9 +195,9 @@ class TestAzureImgGenWorkerSemantic:
         with pytest.raises(ImgGenGenerationError) as exc_info:
             await worker._gen_image_list(img_gen_job=_make_img_gen_job(mocker), nb_images=1)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-        assert exc_info.value.error_category is InferenceErrorCategory.CONTENT
+        assert exc_info.value.error_category is InferenceErrorCategory.UNKNOWN
         assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHANGE_INPUT
+        assert exc_info.value.user_action.kind is UserActionKind.CONTACT_SUPPORT
 
     async def test_server_error_500_is_ambiguous(self, mocker: MockerFixture) -> None:
         """A 5xx reaches Azure on a non-idempotent POST, so it is AMBIGUOUS (non-retryable)
