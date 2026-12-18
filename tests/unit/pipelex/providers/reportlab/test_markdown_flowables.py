@@ -71,6 +71,55 @@ class TestMarkdownFlowables:
         for page_text in pages:
             assert "Label Value" in page_text
 
+    @pytest.mark.parametrize("lead_line_count", range(12))
+    @pytest.mark.parametrize("prefix", ["", "> "])
+    def test_a_row_moves_whole_to_the_next_page_and_the_header_prints_once_a_page(self, lead_line_count: int, prefix: str) -> None:
+        """Wherever the table starts on its page, a page shows the header once, at the top of the table's part on it."""
+        lead = "".join(f"Lead {index}.\n\n" for index in range(lead_line_count))
+        rows = "".join(f"{prefix}| Row {index} | start{index} {'word ' * 150}end{index} |\n" for index in range(1, 13))
+        pages = page_texts(pdf_data=render_markdown(markdown_text=f"{lead}{prefix}| Label | Reason |\n{prefix}| --- | --- |\n{rows}"))
+        assert len(pages) >= 2
+        for page_text in pages:
+            assert page_text.count("Label Reason") == 1
+            # The table's first row may be cut, so that a heading above it keeps the table's start; no other row is.
+            assert {row for row in re.findall(r"start(\d+)", page_text) if row != "1"} == {
+                row for row in re.findall(r"end(\d+)", page_text) if row != "1"
+            }
+
+    def test_a_row_taller_than_a_page_splits_and_prints_whole(self) -> None:
+        rows = f"| Row 1 | short |\n| Row 2 | {' '.join(f'w{index}' for index in range(4000))} |\n| Row 3 | short |\n"
+        pages = page_texts(pdf_data=render_markdown(markdown_text=f"| Label | Reason |\n| --- | --- |\n{rows}"))
+        assert len(pages) >= 2
+        for page_text in pages:
+            assert page_text.count("Label Reason") == 1
+        assert re.findall(r"w(\d+)", "\n".join(pages)) == [str(index) for index in range(4000)]
+        assert "w0 " in pages[0], "the tall row starts on the page it was reached on"
+
+    @pytest.mark.parametrize("lead_line_count", range(24, 36))
+    def test_a_heading_keeps_the_start_of_the_table_under_it(self, lead_line_count: int) -> None:
+        """A first row too tall for the rest of the page is cut, rather than leave the heading alone at the foot of it."""
+        lead = "".join(f"Lead {index}.\n\n" for index in range(lead_line_count))
+        rows = "".join(f"| Row {index} | start{index} {'word ' * 250} |\n" for index in range(1, 4))
+        pages = page_texts(pdf_data=render_markdown(markdown_text=f"{lead}## The heading\n\n| Label | Reason |\n| --- | --- |\n{rows}"))
+        assert ["start1 " in page_text for page_text in pages if "The heading" in page_text] == [True]
+
+    @pytest.mark.parametrize(
+        ("cell", "printed"),
+        [
+            ("**Profitability ratio**", "Profitability"),
+            ("***Profitability ratio***", "Profitability"),
+            ("`Profitability ratio`", "Profitability"),
+            ("1\u00a0234\u00a0567\u00a0€", "1\u00a0234\u00a0567\u00a0€"),
+            ("1\u202f234\u202f567\u202f€", "1\u202f234\u202f567\u202f€"),
+        ],
+    )
+    def test_a_narrowed_column_breaks_no_word(self, cell: str, printed: str) -> None:
+        """Beside a column of sentences, the short columns are narrowed to about their widest word, in the face it prints in."""
+        row = f"| {cell} | {' | '.join(['12 345 units'] * 4)} | {'Sentences of a long comment. ' * 12} |\n"
+        pdf_data = render_markdown(markdown_text=f"| A | B | C | D | E | Comment |\n|{' --- |' * 6}\n{row}")
+        lines = [" ".join(line.split()) for line in document_text(pdf_data=pdf_data).splitlines()]
+        assert any(line.startswith(" ".join(printed.split())) for line in lines)
+
     def test_a_code_block_prints_as_written_in_the_monospace_face(self) -> None:
         code_line = 'if a < b && c > d: print("<b>**not bold**</b>") # Zażółć Καλημέρα'
         pdf_data = render_markdown(markdown_text=f"```python\n{code_line}\n```\n\n    indented <i>code</i>\n")
