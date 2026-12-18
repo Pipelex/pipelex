@@ -7,6 +7,12 @@
 - **A request the provider refuses has its own error code (Breaking)**: when an inference provider answered an HTTP 400 that Pipelex had no specific reading for, the run failed as `runtime.unexpected`, "The runtime met an unexpected error", with an HTTP 500 and a tip that blamed the prompt. It now fails as `pipelex.provider.request_refused`, the first code of the new `pipelex.provider` family, with an HTTP 502: the caller reads that the provider refused the request made to the model, and the tip no longer blames the prompt. The call is still not retried, and the failure still reaches the error trackers. The provider's own words stay in the operator's diagnostics and never reach a caller. On Azure's image models, and on HuggingFace for some answers, those words were missing from the diagnostics too, which named the status alone; they are now there whenever the provider's error states them in its usual JSON form. A 400 Pipelex recognizes, such as inputs over the context window, a file over the size limit, a content policy or a spent quota, keeps its code, and so does every other 4xx.
 - **The API's OpenAPI document declares the 502 and the 504 of `POST /v1/execute`**: the route already answered both when an inference provider or the fetch of a `method_ref` failed, and the document now says so, with the codes each one carries.
 
+### Fixed
+
+- **Wide tables in the built-in PDF engine, `reportlab-pdf`**: a table with many short columns and one of sentences printed the sentences in a strip a few words wide, with very tall rows. The short columns now wrap too when that makes the whole table at least a third shorter and keeps its header short, and the sentences get the width they give up.
+- **A table's header printed again in the middle of a page by `reportlab-pdf`**: it came back above a row cut between two pages. A row now moves whole to the next page, and the header prints once on a page. A row about half a page tall or more is still cut, and so is a table's first row, so that a heading keeps the start of its table.
+- **Words cut in two in a table column by `reportlab-pdf`**: a bold or inline code word printed over two lines, because its column was sized for the regular face, and an amount written with no-break spaces, such as `1 234 567 €`, was cut at them or between its digits. A column is now sized for the faces its cells print in, and a no-break space holds its word together.
+
 ## [v0.141.0] - 2026-12-18
 
 ### Added
@@ -69,9 +75,6 @@
 ### Fixed
 
 - **Codegen Python targets and names the generated types shadow**: `pipelex codegen types` with `--target python-pydantic` or `--target python-structures`, `pipelex build structures` and the hosted codegen route wrote a structure field named like a name its class reads as, for instance, `date: date = Field(...)`, which pydantic 2.12 and later refuse at import, and a concept named like a class the module imports, such as `Field` or `BaseModel`, replaced it for the classes after its own. A name a field or a concept of the module is named like, `date`, `time`, `datetime`, a builtin such as `str` or `list`, `Field`, `Literal`, `Any` or a Pipelex content class, is now imported under an alias led by an underscore (`from datetime import date as _date`), so the module imports, the `python-pydantic` model of the native `Date` included; a module that shadows nothing is written as before.
-- **Wide tables in the built-in PDF engine, `reportlab-pdf`**: a table with many short columns and one of sentences printed the sentences in a strip a few words wide, with very tall rows. The short columns now wrap too when that makes the whole table at least a third shorter and keeps its header short, and the sentences get the width they give up.
-- **A table's header printed again in the middle of a page by `reportlab-pdf`**: it came back above a row cut between two pages. A row now moves whole to the next page, and the header prints once on a page. A row about half a page tall or more is still cut, and so is a table's first row, so that a heading keeps the start of its table.
-- **Words cut in two in a table column by `reportlab-pdf`**: a bold or inline code word printed over two lines, because its column was sized for the regular face, and an amount written with no-break spaces, such as `1 234 567 €`, was cut at them or between its digits. A column is now sized for the faces its cells print in, and a no-break space holds its word together.
 
 ## [v0.138.2] - 2026-12-17
 
