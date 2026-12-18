@@ -66,10 +66,10 @@ class BundleValidatorProtocol(Protocol):
 
     ``graph_pipe_code`` names the pipe the best-effort graph arm dry-runs, resolved the way a
     run resolves its entry pipe, so a bare code or a qualified ref both work. ``None`` keeps
-    the default target, the primary blueprint's ``main_pipe``. A host that knows the pipe a
-    run of the same request would execute (the ``main_pipe`` of a fetched package's manifest,
-    which the bundles themselves may not declare) passes it here so the graph shows that pipe.
-    It is required for the same reason as ``caller_identity``: a validator that silently
+    the default target: the entry pipe of ``method_dir`` by the MTHDS protocol's rule, with no
+    graph when it has none, or, for ``mthds_contents``, the first ``main_pipe`` declared. A host
+    that has settled the pipe a run of the same request would execute passes it here so the
+    graph shows that pipe. It is required for the same reason as ``caller_identity``: a validator that silently
     dropped it would graph a different pipe than the one the host asked for. A target that
     does not resolve degrades the graph to ``None``, like any other graph-arm failure, and
     never changes the verdict.
