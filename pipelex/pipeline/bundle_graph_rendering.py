@@ -12,8 +12,7 @@ from typing import Any, Protocol
 from pipelex.config import get_config
 from pipelex.graph.graph_factory import save_graph_outputs_to_dir
 from pipelex.graph.graph_rendering import GraphFormat, render_graph_outputs
-from pipelex.graph.graphspec import GraphSpec
-from pipelex.pipeline.dry_run_pipeline import dry_run_pipeline
+from pipelex.pipeline.dry_run_pipeline import DryRunPipelineResult, dry_run_pipeline
 from pipelex.tools.misc.chart_utils import FlowchartDirection
 
 
@@ -45,7 +44,7 @@ async def _dry_run_bundle(
     *,
     library_dirs: list[str] | None = None,
     pipe_code: str | None = None,
-) -> tuple[GraphSpec, str]:
+) -> DryRunPipelineResult:
     """Dry-run a bundle file to produce a GraphSpec.
 
     Reads the file, ensures its parent directory is in library_dirs,
@@ -57,7 +56,7 @@ async def _dry_run_bundle(
         pipe_code: Optional explicit pipe target for graph generation.
 
     Returns:
-        Tuple of (GraphSpec, pipe_code).
+        The dry run's graph spec, the pipe it draws and the method's files it was drawn from.
     """
     mthds_content = bundle_path.read_text(encoding="utf-8")
 
@@ -114,7 +113,7 @@ async def generate_graph_for_bundle(
         PipelexError: If pipeline execution does not produce a graph spec.
         PipelineExecutionError: If dry-run execution fails.
     """
-    graph_spec, resolved_pipe_code = await _dry_run_bundle(bundle_path, library_dirs=library_dirs, pipe_code=pipe_code)
+    dry_run = await _dry_run_bundle(bundle_path, library_dirs=library_dirs, pipe_code=pipe_code)
 
     execution_config = get_config().interpreter.pipeline_execution.with_execution_overrides(
         generate_graph=True,
@@ -135,15 +134,16 @@ async def generate_graph_for_bundle(
             include_reactflow = True
 
     graph_outputs = await render_graph_outputs(
-        graph_spec=graph_spec,
+        graph_spec=dry_run.graph_spec,
         graph_config=execution_config.graph,
         include_mermaidflow=include_mermaidflow,
         include_reactflow=include_reactflow,
-        pipe_code=resolved_pipe_code,
+        pipe_code=dry_run.pipe_ref,
         direction=direction,
+        method_sources=dry_run.method_sources,
     )
     # The folder is made once the graph has rendered, so a render that fails leaves no empty numbered folder behind.
-    output_dir = make_output_folder(pipe_code=resolved_pipe_code)
+    output_dir = make_output_folder(pipe_code=dry_run.pipe_ref)
     saved_files = save_graph_outputs_to_dir(graph_outputs=graph_outputs, output_dir=output_dir)
 
     # Rename reactflow.html to the requested filename
@@ -157,7 +157,7 @@ async def generate_graph_for_bundle(
     return {
         "graph_files": {key: str(path) for key, path in saved_files.items()},
         "graph_output_dir": str(output_dir),
-        "pipe_code": resolved_pipe_code,
+        "pipe_code": dry_run.pipe_ref,
         "direction": str(direction) if direction else None,
     }
 
@@ -188,7 +188,7 @@ async def generate_view_for_bundle(
         PipelexError: If pipeline execution does not produce a graph spec.
         PipelineExecutionError: If dry-run execution fails.
     """
-    graph_spec, resolved_pipe_code = await _dry_run_bundle(bundle_path, library_dirs=library_dirs, pipe_code=pipe_code)
+    dry_run = await _dry_run_bundle(bundle_path, library_dirs=library_dirs, pipe_code=pipe_code)
 
     execution_config = get_config().interpreter.pipeline_execution.with_execution_overrides(
         generate_graph=True,
@@ -198,7 +198,7 @@ async def generate_view_for_bundle(
     effective_direction = direction or rf_config.layout_direction
 
     return {
-        "graphspec": graph_spec.model_dump(mode="json", by_alias=True),
-        "pipe_code": resolved_pipe_code,
+        "graphspec": dry_run.graph_spec.model_dump(mode="json", by_alias=True),
+        "pipe_code": dry_run.pipe_ref,
         "direction": str(effective_direction) if effective_direction else None,
     }

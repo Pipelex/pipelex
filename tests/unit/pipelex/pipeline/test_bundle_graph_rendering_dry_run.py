@@ -6,9 +6,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pipelex.graph.method_source import MethodSource
 from pipelex.pipeline.bundle_graph_rendering import (
     _dry_run_bundle,  # pyright: ignore[reportPrivateUsage]
 )
+from pipelex.pipeline.dry_run_pipeline import DryRunPipelineResult
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -18,6 +20,7 @@ if TYPE_CHECKING:
 BUNDLE_GRAPH_RENDERING_MODULE = "pipelex.pipeline.bundle_graph_rendering"
 
 BUNDLE_CONTENT = 'domain = "test_domain"\nmain_pipe = "test_pipe"\n'
+METHOD_SOURCES = [MethodSource(name="bundle.mthds", content=BUNDLE_CONTENT)]
 
 
 @pytest.mark.asyncio(loop_scope="class")
@@ -37,12 +40,12 @@ class TestDryRunBundle:
         mock_dry_run = mocker.patch(
             f"{BUNDLE_GRAPH_RENDERING_MODULE}.dry_run_pipeline",
             new_callable=mocker.AsyncMock,
-            return_value=(graph_spec_mock, "pipe_code"),
+            return_value=DryRunPipelineResult(graph_spec=graph_spec_mock, pipe_ref="pipe_code", method_sources=METHOD_SOURCES),
         )
 
         result = await _dry_run_bundle(bundle_path, library_dirs=None)
 
-        assert result == (graph_spec_mock, "pipe_code")
+        assert result == (graph_spec_mock, "pipe_code", METHOD_SOURCES)
         call_kwargs = mock_dry_run.call_args.kwargs
         assert call_kwargs["mthds_contents"] == [BUNDLE_CONTENT]
         assert call_kwargs["bundle_uris"] == [str(bundle_path)]
@@ -60,7 +63,7 @@ class TestDryRunBundle:
         mock_dry_run = mocker.patch(
             f"{BUNDLE_GRAPH_RENDERING_MODULE}.dry_run_pipeline",
             new_callable=mocker.AsyncMock,
-            return_value=(mocker.MagicMock(), "pipe_code"),
+            return_value=DryRunPipelineResult(graph_spec=mocker.MagicMock(), pipe_ref="pipe_code", method_sources=METHOD_SOURCES),
         )
 
         provided_dirs = ["/somewhere/else"]
@@ -82,7 +85,7 @@ class TestDryRunBundle:
         mock_dry_run = mocker.patch(
             f"{BUNDLE_GRAPH_RENDERING_MODULE}.dry_run_pipeline",
             new_callable=mocker.AsyncMock,
-            return_value=(mocker.MagicMock(), "pipe_code"),
+            return_value=DryRunPipelineResult(graph_spec=mocker.MagicMock(), pipe_ref="pipe_code", method_sources=METHOD_SOURCES),
         )
 
         provided_dirs = ["/somewhere/else", str(tmp_path.resolve())]

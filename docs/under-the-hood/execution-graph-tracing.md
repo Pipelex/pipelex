@@ -639,7 +639,29 @@ In the standalone viewer (`mermaidflow.html`), clicking a stuff node opens its J
 
 ### ReactFlow HTML
 
-ReactFlow HTML is generated directly from GraphSpec — no intermediate ViewSpec layer. The HTML generator embeds GraphSpec as JSON and the client-side JavaScript handles dataflow analysis, layout, and rendering. The viewer version pinned in `standalone_assets.py` reads a stuff's value off an io item, the first output item in node order carrying its digest or else the first input item, so the generator puts each value of `stuff_data` on that one item and leaves the table out of the page.
+ReactFlow HTML is generated directly from GraphSpec — no intermediate ViewSpec layer. The HTML generator embeds the page's data as JSON elements, and the viewer pinned in `standalone_assets.py`, loaded from jsDelivr, handles dataflow analysis, layout and rendering in the browser.
+
+| Element | Content |
+|---------|---------|
+| `pipelex-graphspec` | The GraphSpec as `graphspec.json` holds it, `stuff_data` included |
+| `mthds-sources` | The method's `.mthds` files the graph was built from, a list of `{name, content}`; left out when the writer holds none |
+| `pipelex-config` | The viewer's settings, from `ReactFlowRenderingConfig` |
+
+A GraphSpec records what the method's pipes did, not all the method says. From the files, the viewer derives the method's **default readings**, such as the stage each step belongs to and the thread the method's subject follows, as the MTHDS standard defines them, and draws them in its simple style. The page opens in the detailed style, and the toolbar's style menu switches to the simple one. Without the files, the simple style draws the steps with no readings.
+
+!!! warning "The page contains the method's source"
+    The `mthds-sources` element holds the whole text of each file, prompts and comments included. Whoever receives the page can read the method, so share the page only with people you would give the method to. To share a graph without the files, render the saved graph again with `pipelex graph render graphspec.json`. That page still holds what the GraphSpec records: each pipe's blueprint, prompts included, and the run's data.
+
+**Where the files come from.** The parser keeps the text it read on each bundle blueprint (`PipelexBundleBlueprint.mthds_text`), so the page holds exactly what was loaded for the run and no folder is read again. At the end of a run that has a graph, inside the run's library window, `collect_method_sources` (`pipelex/pipeline/method_sources.py`) gathers them and `PipeRun` sets them on the output as `pipe_output.method_sources`. `dry_run_pipeline` returns them beside the graph.
+
+**Which files.** Only the files the run's entry pipe reaches: those declaring a pipe it runs, however deep, a concept one of those pipes reads or writes, or a concept one of those refines or holds in a field. Another method lying in the same library directory is never embedded, and neither are a dependency package's files. Each file is named by its path in the method's folder, never by a path of the host, and a name two files share is numbered.
+
+**When there are none.** The element is left out when the writer holds no source: `pipelex graph render`, which reads a saved graph alone, a run whose entry pipe belongs to a dependency package, and a page a worker delivers for a remote orchestrator, since the worker loads the method from a crate, which carries no text. `method_sources` is a private attribute of `PipeOutput`, so it is in no API response, no schema and no serialized output. When a remote orchestrator's output comes back to the process that started the run, that process holds the method and sets the files again.
+
+Every `<` in an embedded element is written `\u003c`, so a prompt holding `</script>` cannot end the element.
+
+!!! note "Recorded values in the page"
+    The viewer shows a data node's recorded value only when it holds the run's I/O contracts and output form, which its standalone page has no element for. Clicking a data node in `reactflow.html` therefore shows its concept and structure, not its value. To read the values, open `mermaidflow.html`, or `graphspec.json` in a viewer that reads the three companion files beside it.
 
 ---
 
@@ -706,7 +728,7 @@ reactflow_html = true           # Generate ReactFlow HTML
 | `pan_to_top` | Pan the viewport to the top on load |
 | `default_title` | Title of the generated HTML page |
 | `show_batch_controller` | Render controller pipes as grouping containers |
-| `style.theme` | UI theme (light, dark, system) |
+| `style.theme` | The theme the page opens in (light, dark, system) |
 | `style.palette` | Node color palette (`yellow_blue`, `dracula`) |
 
 ---

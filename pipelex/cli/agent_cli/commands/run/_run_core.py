@@ -243,6 +243,7 @@ async def run_pipeline_core(
             graph_config=render_graph_config,
             pipe_code=pipe_code,
             pipe_io_artifacts=pipe_output.pipe_io_artifacts,
+            method_sources=pipe_output.method_sources,
         )
 
         saved_files = save_graph_outputs_to_dir(graph_outputs=graph_outputs, output_dir=output_dir)

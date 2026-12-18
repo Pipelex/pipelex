@@ -11,11 +11,14 @@ against an already-open library without dispatching. The twin's callers (the pro
 cycle, which is why the two entrypoints are separate modules at separate altitudes.
 """
 
+from typing import NamedTuple
+
 from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.base_exceptions import PipelexUnexpectedError
 from pipelex.config import get_config
 from pipelex.graph.graphspec import GraphSpec
+from pipelex.graph.method_source import MethodSource
 from pipelex.libraries.pipe.pipe_suggestions import declared_pipe_refs
 from pipelex.mthds_parsing.exceptions import MthdsParserError
 from pipelex.mthds_parsing.parser import MthdsParser
@@ -27,13 +30,23 @@ from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tracing.in_memory_event_log import InMemoryEventLog
 
 
+class DryRunPipelineResult(NamedTuple):
+    """What a dry run of a whole method leaves: its graph, the pipe it drew and the files it was drawn from."""
+
+    graph_spec: GraphSpec
+    pipe_ref: str
+    """The domain-qualified ref of the pipe the graph draws."""
+    method_sources: list[MethodSource] | None
+    """The method's `.mthds` files the graph was built from, for a page drawn from it (`PipeOutput.method_sources`)."""
+
+
 async def dry_run_pipeline(
     mthds_contents: list[str] | None = None,
     *,
     bundle_uris: list[str] | None = None,
     library_dirs: list[str] | None = None,
     pipe_code: str | None = None,
-) -> tuple[GraphSpec, str]:
+) -> DryRunPipelineResult:
     """Dry-run a full pipeline from MTHDS content, producing a GraphSpec.
 
     Parses the content, identifies the requested or main pipe, and executes the
@@ -51,7 +64,7 @@ async def dry_run_pipeline(
             according to the loaded pipe library's normal resolution rules.
 
     Returns:
-        Tuple of (GraphSpec, domain-qualified main-pipe ref).
+        The graph spec, the domain-qualified ref of the pipe it draws, and the method's files it was drawn from.
 
     Raises:
         MthdsParserError: If content parsing fails or main_pipe is missing.
@@ -111,4 +124,4 @@ async def dry_run_pipeline(
     if pipeline_ref.domain and pipeline_ref.main_pipe:
         resolved_pipe_ref = f"{pipeline_ref.domain}.{pipeline_ref.main_pipe}"
 
-    return pipe_output.graph_spec, resolved_pipe_ref
+    return DryRunPipelineResult(graph_spec=pipe_output.graph_spec, pipe_ref=resolved_pipe_ref, method_sources=pipe_output.method_sources)

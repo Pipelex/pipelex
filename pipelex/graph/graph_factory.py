@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from pipelex.core.pipes.pipe_io_artifacts import PipeIOArtifacts
     from pipelex.graph.graph_config import GraphConfig
     from pipelex.graph.graphspec import GraphSpec
+    from pipelex.graph.method_source import MethodSource
     from pipelex.tools.misc.chart_utils import FlowchartDirection
 
 
@@ -69,6 +70,7 @@ async def generate_graph_outputs(
     direction: FlowchartDirection | None = None,
     include_subgraphs: bool = True,
     pipe_io_artifacts: PipeIOArtifacts | None = None,
+    method_sources: list[MethodSource] | None = None,
 ) -> GraphOutputs:
     """Generate graph outputs from a GraphSpec based on configuration.
 
@@ -89,6 +91,8 @@ async def generate_graph_outputs(
         pipe_io_artifacts: The run's I/O artifacts (`PipeOutput.pipe_io_artifacts`), rendered as the
             graphspec's three companion files when the graphspec itself is included. None when the run
             carried none, in which case the companions stay None.
+        method_sources: The method's `.mthds` files the graph was built from (`PipeOutput.method_sources`), which
+            the ReactFlow page embeds. None when the caller holds none, in which case the page holds the graph alone.
 
     Returns:
         GraphOutputs containing generated content as strings (None for disabled outputs).
@@ -148,6 +152,7 @@ async def generate_graph_outputs(
             graph_spec,
             config=effective_rf_config,
             title=page_title,
+            method_sources=method_sources,
         )
 
     return GraphOutputs(

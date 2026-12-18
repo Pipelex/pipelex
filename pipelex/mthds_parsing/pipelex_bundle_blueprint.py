@@ -149,6 +149,10 @@ class PipelexBundleBlueprint(BaseModel):
     # The `result_line` of the manifest at the root of the bundle's tree, set by the loader on the one bundle of the tree
     # that defines the manifest's `main_pipe`, with that pipe's code. Never serialized: the crate carries it by pipe ref.
     _main_pipe_result_line: "MainPipeResultLine | None" = PrivateAttr(default=None)
+    # The text the bundle was parsed from, set by the parser, so whoever shows the method shows what was loaded and never
+    # reads its file again, which may have changed since. Never serialized, so no crate nor wire carries it: a bundle
+    # rebuilt from either has none.
+    _mthds_text: str | None = PrivateAttr(default=None)
 
     @property
     def host_bundle_file(self) -> Path | None:
@@ -174,6 +178,15 @@ class PipelexBundleBlueprint(BaseModel):
     def attach_main_pipe_result_line(self, *, main_pipe_result_line: "MainPipeResultLine") -> None:
         """Record that this bundle defines the main pipe of its tree's manifest, which words its runs with `result_line`."""
         self._main_pipe_result_line = main_pipe_result_line
+
+    @property
+    def mthds_text(self) -> str | None:
+        """The text the bundle was parsed from, or None for a bundle no parser read."""
+        return self._mthds_text
+
+    def record_mthds_text(self, *, mthds_text: str) -> None:
+        """Record the text the bundle was parsed from."""
+        self._mthds_text = mthds_text
 
     def place_in_tree(self, *, tree_bundle: TreeBundle) -> None:
         """Record the bundle as `tree_bundle`: the member of the method tree a loader listed it in, or a bundle parsed from a

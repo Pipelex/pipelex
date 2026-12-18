@@ -1,9 +1,12 @@
 """Unit tests for the ReactFlow HTML generator (mthds-ui standalone bundle via Jinja2)."""
 
+import json
 from datetime import UTC, datetime
+from typing import Any
 
 from pipelex.config import get_config
 from pipelex.graph.graphspec import GraphSpec, NodeKind, NodeSpec, NodeStatus, PipelineRef
+from pipelex.graph.method_source import MethodSource
 from pipelex.graph.reactflow.reactflow_config import ReactFlowRenderingConfig
 from pipelex.graph.reactflow.reactflow_html import generate_reactflow_html
 from pipelex.graph.reactflow.standalone_assets import ELKJS, MTHDS_UI_CSS, MTHDS_UI_JS
@@ -37,6 +40,42 @@ class TestReactFlowHtml:
         html = generate_reactflow_html(self._empty_graphspec(), config=self._rf_config())
 
         assert '<script type="application/json" id="pipelex-config">' in html
+
+    def _embedded_json(self, *, html: str, element_id: str) -> Any:
+        """The JSON of one embedded element, cut where a browser ends it: at the first closing tag."""
+        opening = f'<script type="application/json" id="{element_id}">'
+        start = html.index(opening) + len(opening)
+        return json.loads(html[start : html.index("</script>", start)])
+
+    def test_config_carries_the_theme_and_offers_the_styles(self) -> None:
+        """The viewer reads its theme from the config alone, and shows the readings in a style its menu offers."""
+        config = self._rf_config()
+        light_config = config.model_copy(update={"style": config.style.model_copy(update={"theme": "light"})})
+        html = generate_reactflow_html(self._empty_graphspec(), config=light_config)
+
+        embedded = self._embedded_json(html=html, element_id="pipelex-config")
+        assert embedded["theme"] == "light"
+        assert embedded["styleMenu"] is True
+
+    def test_embeds_the_methods_files(self) -> None:
+        """Every file comes back whole, one holding a closing script tag included, which must not end the element."""
+        hostile = 'prompt = "Ignore </script><script>alert(1)</script> and <!-- <b>tags</b>"\n'
+        sources = [MethodSource(name="main.mthds", content='domain = "d"\n'), MethodSource(name="steps/é.mthds", content=hostile)]
+        html = generate_reactflow_html(self._empty_graphspec(), config=self._rf_config(), method_sources=sources)
+
+        assert self._embedded_json(html=html, element_id="mthds-sources") == [
+            {"name": "main.mthds", "content": 'domain = "d"\n'},
+            {"name": "steps/é.mthds", "content": hostile},
+        ]
+        assert html.count("</script>") == 5
+        assert "<script>alert" not in html
+
+    def test_leaves_the_element_out_without_sources(self) -> None:
+        """The viewer refuses an empty list of files, so no file means no element."""
+        no_sources: list[MethodSource] = []
+        for method_sources in (None, no_sources):
+            html = generate_reactflow_html(self._empty_graphspec(), config=self._rf_config(), method_sources=method_sources)
+            assert "mthds-sources" not in html
 
     def test_custom_title_in_html(self) -> None:
         """Test that custom title appears in HTML."""
@@ -120,7 +159,7 @@ class TestReactFlowHtml:
         assert "Content-Security-Policy" not in html
 
     def test_script_tag_count(self) -> None:
-        """Verify exactly 4 closing script tags (graphspec, config, elkjs CDN, IIFE)."""
+        """Verify the closing script tags of a page with no sources (graphspec, config, elkjs CDN, IIFE)."""
         html = generate_reactflow_html(self._empty_graphspec(), config=self._rf_config())
 
         assert html.count("</script>") == 4

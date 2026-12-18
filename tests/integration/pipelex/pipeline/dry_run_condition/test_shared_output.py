@@ -57,7 +57,7 @@ def _shared_digest(graph_spec: GraphSpec, *, condition_code: str) -> str:
 @pytest.mark.asyncio(loop_scope="class")
 class TestDryRunConditionSharedOutput:
     async def test_every_outcome_produces_the_stuff_the_next_step_reads(self) -> None:
-        graph_spec, _ = await dry_run_pipeline(mthds_contents=[DryRunConditionCases.REPORT_SHAPE_MTHDS])
+        graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.REPORT_SHAPE_MTHDS])).graph_spec
 
         shared_digest = _shared_digest(graph_spec, condition_code="route")
         assert only_output(node_by_code(graph_spec, "write_questions")).digest == shared_digest
@@ -78,7 +78,7 @@ class TestDryRunConditionSharedOutput:
             assert only_output(node_by_code(graph_spec, outcome_code)).digest in digests_read
 
     async def test_outcomes_that_disagree_type_the_stuff_by_the_declaration(self) -> None:
-        graph_spec, _ = await dry_run_pipeline(mthds_contents=[DryRunConditionCases.DIFFERING_OUTCOMES_MTHDS])
+        graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.DIFFERING_OUTCOMES_MTHDS])).graph_spec
 
         route_output = only_output(node_by_code(graph_spec, "route"))
         questions_output = only_output(node_by_code(graph_spec, "write_questions"))
@@ -96,14 +96,14 @@ class TestDryRunConditionSharedOutput:
         assert not rejection_output.multiplicity
 
     async def test_outcomes_that_agree_keep_their_typing(self) -> None:
-        graph_spec, _ = await dry_run_pipeline(mthds_contents=[DryRunConditionCases.REPORT_SHAPE_MTHDS])
+        graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.REPORT_SHAPE_MTHDS])).graph_spec
 
         route_output = only_output(node_by_code(graph_spec, "route"))
         assert route_output.concept == "Text"
         assert not route_output.multiplicity
 
     async def test_a_sequence_outcome_moves_its_last_step_with_it(self) -> None:
-        graph_spec, _ = await dry_run_pipeline(mthds_contents=[DryRunConditionCases.SEQUENCE_OUTCOME_MTHDS])
+        graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.SEQUENCE_OUTCOME_MTHDS])).graph_spec
 
         shared_digest = _shared_digest(graph_spec, condition_code="route")
         assert only_output(node_by_code(graph_spec, "questions_flow")).digest == shared_digest
@@ -112,7 +112,7 @@ class TestDryRunConditionSharedOutput:
         assert only_output(node_by_code(graph_spec, "draft_questions")).digest != shared_digest
 
     async def test_a_batch_outcome_moves_its_aggregate_with_it(self) -> None:
-        graph_spec, _ = await dry_run_pipeline(mthds_contents=[DryRunConditionCases.BATCH_OUTCOME_MTHDS])
+        graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.BATCH_OUTCOME_MTHDS])).graph_spec
 
         shared_digest = _shared_digest(graph_spec, condition_code="route")
         batch_node = node_by_code(graph_spec, "ask_each_topic")
@@ -130,7 +130,7 @@ class TestDryRunConditionSharedOutput:
 
     async def test_a_nested_condition_types_the_outer_stuff_by_the_declaration(self) -> None:
         """Both of `outer`'s outcomes hand back Text, but `inner` declares `Anything` over a Number outcome."""
-        graph_spec, _ = await dry_run_pipeline(mthds_contents=[DryRunConditionCases.NESTED_CONDITIONS_MTHDS])
+        graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.NESTED_CONDITIONS_MTHDS])).graph_spec
 
         shared_digest = _shared_digest(graph_spec, condition_code="outer")
         for writer_code in ("inner", "score_cv", "summarize_cv", "write_note"):
@@ -147,7 +147,7 @@ class TestDryRunConditionSharedOutput:
         assert analysis.stuff_registry[shared_digest].concept == "Anything"
 
     async def test_a_condition_run_as_a_batch_branch_types_its_stuff_by_the_declaration(self) -> None:
-        graph_spec, _ = await dry_run_pipeline(mthds_contents=[DryRunConditionCases.BATCH_BRANCH_CONDITION_MTHDS])
+        graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.BATCH_BRANCH_CONDITION_MTHDS])).graph_spec
 
         analysis = GraphAnalysis.from_graphspec(graph_spec)
         route_nodes = nodes_by_code(graph_spec, "route")
@@ -174,7 +174,7 @@ class TestDryRunConditionSharedOutput:
         assert [graph_spec.stuff_data[digest] for digest in branch_digests] == aggregated_items
 
     async def test_a_parallel_outcome_writes_the_stuff_its_condition_owns(self) -> None:
-        graph_spec, _ = await dry_run_pipeline(mthds_contents=[DryRunConditionCases.PARALLEL_OUTCOME_MTHDS])
+        graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.PARALLEL_OUTCOME_MTHDS])).graph_spec
 
         shared_digest = _shared_digest(graph_spec, condition_code="route")
         parallel_node = node_by_code(graph_spec, "write_both")
@@ -196,7 +196,7 @@ class TestDryRunConditionSharedOutput:
         assert declarations == [f"sg_{sanitize_mermaid_id(route_node_id)}"]
 
     async def test_a_sequence_ending_on_the_condition_carries_the_declaration(self) -> None:
-        graph_spec, _ = await dry_run_pipeline(mthds_contents=[DryRunConditionCases.WRAPPED_CONDITION_MTHDS])
+        graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.WRAPPED_CONDITION_MTHDS])).graph_spec
 
         shared_digest = _shared_digest(graph_spec, condition_code="route_on_match")
         outcome_typings = {"generate_interview_questions": ("InterviewQuestion", True), "write_refusal_email": ("Email", None)}
@@ -209,7 +209,7 @@ class TestDryRunConditionSharedOutput:
         assert node_by_code(graph_spec, "screen_candidate") is graph_spec.nodes[0]
 
     async def test_a_batch_branch_sequence_ending_on_the_condition_carries_the_declaration(self) -> None:
-        graph_spec, _ = await dry_run_pipeline(mthds_contents=[DryRunConditionCases.BATCH_BRANCH_SEQUENCE_MTHDS])
+        graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.BATCH_BRANCH_SEQUENCE_MTHDS])).graph_spec
 
         condition_nodes = nodes_by_code(graph_spec, "route_by_match")
         assert len(condition_nodes) > 1, "the batch runs its branch once per item"

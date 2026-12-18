@@ -99,7 +99,10 @@ make serve-graph
 
 In DevTools → Network, confirm three external requests to `cdn.jsdelivr.net`
 succeed with no `Failed to find a valid digest in the 'integrity' attribute`
-errors in the console.
+errors in the console. Then open the page of a run of a method (`pipelex run
+bundle … --dry-run --mock-inputs --graph`), switch the toolbar's style menu to
+the simple style, and check that the method's readings show, such as the stage
+bands: they prove the `mthds-sources` element is read.
 
 ### 8. Report
 

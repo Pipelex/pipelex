@@ -57,7 +57,7 @@ class TestDryRunPipelineGraphTransport:
         mocker.patch.object(get_config().runtime.tracing, "is_enabled", False)
         self._forbid_event_log_factory(mocker)
 
-        graph_spec, pipe_code = await dry_run_pipeline(mthds_contents=[_DRY_RUN_GRAPH_MTHDS])
+        graph_spec, pipe_code, _ = await dry_run_pipeline(mthds_contents=[_DRY_RUN_GRAPH_MTHDS])
 
         assert pipe_code == f"{_DRY_RUN_GRAPH_DOMAIN}.echo_subject"
         assert graph_spec.meta["mode"] == GraphSpecMode.DRY
@@ -76,7 +76,7 @@ class TestDryRunPipelineGraphTransport:
         mocker.patch.object(cfg, "ndjson", NdjsonTracingConfig(traces_dir=str(traces_dir)))
         self._forbid_event_log_factory(mocker)
 
-        graph_spec, _ = await dry_run_pipeline(mthds_contents=[_DRY_RUN_GRAPH_MTHDS])
+        graph_spec = (await dry_run_pipeline(mthds_contents=[_DRY_RUN_GRAPH_MTHDS])).graph_spec
 
         assert graph_spec.nodes
         assert not list(traces_dir.iterdir()), "the configured ndjson backend must not be touched"
@@ -86,7 +86,7 @@ class TestDryRunPipelineGraphTransport:
         mocker.patch.object(get_config().runtime.tracing, "is_enabled", False)
         self._forbid_event_log_factory(mocker)
 
-        graph_spec, pipe_code = await dry_run_pipeline(
+        graph_spec, pipe_code, _ = await dry_run_pipeline(
             mthds_contents=[_DRY_RUN_GRAPH_NO_MAIN_MTHDS],
             pipe_code="echo_subject",
         )

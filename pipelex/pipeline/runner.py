@@ -31,6 +31,7 @@ from pipelex.interpreter_hub import (
 )
 from pipelex.pipe_run.exceptions import AsyncExecutionNotEnabledError
 from pipelex.pipeline.exceptions import PipeExecutionError, PipelineExecutionError
+from pipelex.pipeline.method_sources import set_method_sources_on_output
 from pipelex.pipeline.pipeline_response import PipelexRunResultExecute, PipelexRunResultStart, RunState
 from pipelex.pipeline.pipeline_run_setup import pipeline_run_setup
 from pipelex.pipeline.request_exceptions import PipelexRequestError
@@ -461,6 +462,9 @@ class PipelexMTHDSProtocol(MTHDSProtocol["PipeOutput"]):
             effective_pipe_run = self._pipe_run or get_pipe_run()
             with method_source_scope(source=self._method_source(mthds_contents=mthds_contents)):
                 pipe_output = await effective_pipe_run.run(pipe_job, delivery_assignment=delivery_assignment)
+            # An output a remote orchestrator's worker produced reaches this process without the method's files, which
+            # this process loaded.
+            set_method_sources_on_output(pipe_output=pipe_output, entry_pipe=pipe_job.pipe)
         except PipelexError as exc:
             # If pipe_job is None, the error occurred during pipeline_run_setup, before the job existed:
             # it is not a run failure, and it propagates untouched. A security refusal raised there, in this

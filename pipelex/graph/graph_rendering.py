@@ -11,6 +11,7 @@ from pathlib import Path
 from pipelex.graph.graph_config import GraphConfig
 from pipelex.graph.graph_factory import GraphOutputs, generate_graph_outputs, save_graph_outputs_to_dir
 from pipelex.graph.graphspec import GraphSpec
+from pipelex.graph.method_source import MethodSource
 from pipelex.tools.misc.chart_utils import FlowchartDirection
 
 
@@ -32,6 +33,7 @@ async def render_graph_outputs(
     title: str | None = None,
     direction: FlowchartDirection | None = None,
     include_subgraphs: bool = True,
+    method_sources: list[MethodSource] | None = None,
 ) -> GraphOutputs:
     """Render the HTML viewers of a graph spec in memory, writing nothing.
 
@@ -46,6 +48,8 @@ async def render_graph_outputs(
         title: Explicit title for the graph page (takes precedence over pipe_code).
         direction: Flowchart direction override.
         include_subgraphs: Whether to include controller subgraphs in Mermaid output.
+        method_sources: The method's `.mthds` files the graph was built from, embedded in the ReactFlow page. None
+            when the caller holds none.
 
     Returns:
         The rendered outputs, the viewers selected and nothing else.
@@ -75,6 +79,7 @@ async def render_graph_outputs(
         title=title,
         direction=direction,
         include_subgraphs=include_subgraphs,
+        method_sources=method_sources,
     )
 
 
@@ -89,6 +94,7 @@ async def render_graph_from_spec(
     title: str | None = None,
     direction: FlowchartDirection | None = None,
     include_subgraphs: bool = True,
+    method_sources: list[MethodSource] | None = None,
 ) -> dict[str, Path]:
     """Render graph outputs from a graph spec and save to output_dir.
 
@@ -104,6 +110,8 @@ async def render_graph_from_spec(
         title: Explicit title for the graph page (takes precedence over pipe_code).
         direction: Flowchart direction override.
         include_subgraphs: Whether to include controller subgraphs in Mermaid output.
+        method_sources: The method's `.mthds` files the graph was built from, embedded in the ReactFlow page. None
+            when the caller holds none.
 
     Returns:
         Dict mapping output format keys to saved file paths.
@@ -117,5 +125,6 @@ async def render_graph_from_spec(
         title=title,
         direction=direction,
         include_subgraphs=include_subgraphs,
+        method_sources=method_sources,
     )
     return save_graph_outputs_to_dir(graph_outputs=graph_outputs, output_dir=output_dir)
