@@ -1,11 +1,10 @@
 from enum import StrEnum
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, TypeAlias, cast
 
 from pydantic import field_validator
 
 from pipelex.cogt.llm.llm_job_components import ReasoningEffort
 from pipelex.cogt.llm.reasoning_config_base import (
-    EffortToLevelMap,
     check_declared_reasoning_levels,
     resolve_reasoning_level_str,
     validate_effort_to_level_map,
@@ -34,15 +33,19 @@ class MistralReasoningLevel(StrEnum):
 # The reasoning efforts the Mistral worker sends, which a model's `reasoning_levels` may name
 MISTRAL_REASONING_LEVELS: frozenset[str] = frozenset(level.value for level in MistralReasoningLevel)
 
+# Typed rather than a free string, so the schema itself refuses a level that is gone and `pipelex migrate` can rewrite it:
+# the migration ledger applies a value remap only on an enumerated path (docs/migration-ledger.md)
+MistralEffortToLevelMap: TypeAlias = dict[str, LaxEnum[MistralReasoningLevel] | Literal["disabled"]]
+
 
 class MistralConfig(ConfigModel):
-    effort_to_level_map: EffortToLevelMap
+    effort_to_level_map: MistralEffortToLevelMap
     # The reasoning efforts a model is taken to accept when its spec declares no reasoning_levels
     default_reasoning_levels: list[LaxEnum[MistralReasoningLevel]]
 
     @field_validator("effort_to_level_map")
     @classmethod
-    def validate_effort_map(cls, value: EffortToLevelMap) -> EffortToLevelMap:
+    def validate_effort_map(cls, value: MistralEffortToLevelMap) -> MistralEffortToLevelMap:
         return validate_effort_to_level_map(value, config_name="mistral_config", level_type=MistralReasoningLevel)
 
     @field_validator("default_reasoning_levels")

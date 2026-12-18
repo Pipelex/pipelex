@@ -267,7 +267,6 @@ class TestLLMConfigReasoning:
             pytest.param("openai", _DEFAULT_OPENAI_LEVEL_MAP, "max", "turbo", id="openai"),
             pytest.param("anthropic", _DEFAULT_ANTHROPIC_LEVEL_MAP, "high", "extreme", id="anthropic"),
             pytest.param("google", _DEFAULT_GOOGLE_LEVEL_MAP, "max", "ultra", id="google"),
-            pytest.param("mistral", _DEFAULT_MISTRAL_LEVEL_MAP, "high", "thinking", id="mistral"),
         ],
     )
     def test_invalid_level_value_rejected(self, provider: str, default_map: dict[str, str], effort_key: str, bad_value: str):
@@ -278,8 +277,12 @@ class TestLLMConfigReasoning:
                 openai_level_map=bad_maps.get("openai"),
                 anthropic_level_map=bad_maps.get("anthropic"),
                 google_level_map=bad_maps.get("google"),
-                mistral_level_map=bad_maps.get("mistral"),
             )
+
+    def test_invalid_mistral_level_value_rejected(self):
+        """Mistral's map is typed on its level enum, so the schema itself refuses the value, naming the levels there are."""
+        with pytest.raises(ValidationError, match=r"effort_to_level_map\.high.*\n.*'low', 'medium', 'high' or 'max'"):
+            _make_llm_config(mistral_level_map={**_DEFAULT_MISTRAL_LEVEL_MAP, "high": "thinking"})
 
     def test_disabled_level_value_always_accepted(self):
         """The 'disabled' value should be accepted by all providers without raising."""

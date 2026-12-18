@@ -1,12 +1,14 @@
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from enum import StrEnum
-from typing import Final
+from typing import Final, TypeVar
 
 from pipelex.cogt.exceptions import LLMConfigError
 from pipelex.cogt.llm.llm_job_components import ReasoningEffort
 from pipelex.system.exceptions import ConfigValidationError
 
 EffortToLevelMap = dict[str, str]
+# A provider may type its map's values as its own level enum, whose members are strings, so the map is read as any mapping to strings
+EffortToLevelMapType = TypeVar("EffortToLevelMapType", bound=Mapping[str, str])
 DISABLED_LEVEL = "disabled"
 
 # The reasoning scale, from the least reasoning to the most: the words of `ReasoningEffort` in their order. Every
@@ -16,11 +18,11 @@ REASONING_LEVEL_SCALE: Final[tuple[str, ...]] = tuple(effort.value for effort in
 
 
 def validate_effort_to_level_map(
-    effort_to_level_map: EffortToLevelMap,
+    effort_to_level_map: EffortToLevelMapType,
     *,
     config_name: str,
     level_type: type[StrEnum] | None = None,
-) -> EffortToLevelMap:
+) -> EffortToLevelMapType:
     """Check all ReasoningEffort values are present as keys, and optionally validate level values."""
     valid_efforts = {effort.value for effort in ReasoningEffort}
     missing_efforts = valid_efforts - set(effort_to_level_map.keys())
@@ -46,7 +48,7 @@ def validate_effort_to_level_map(
     return effort_to_level_map
 
 
-def get_reasoning_level_str(*, effort_to_level_map: EffortToLevelMap, effort: ReasoningEffort) -> str | None:
+def get_reasoning_level_str(*, effort_to_level_map: Mapping[str, str], effort: ReasoningEffort) -> str | None:
     """Look up effort in the map, return None for 'disabled'."""
     level = effort_to_level_map.get(effort)
     if level is None:
@@ -108,7 +110,7 @@ def check_declared_reasoning_levels(*, accepted_levels: Collection[str] | None, 
 
 def resolve_reasoning_level_str(
     *,
-    effort_to_level_map: EffortToLevelMap,
+    effort_to_level_map: Mapping[str, str],
     effort: ReasoningEffort,
     accepted_levels: Collection[str] | None,
     default_levels: Collection[str],
