@@ -30,6 +30,7 @@ from pipelex.cogt.llm.instructor_attempts import InstructorAttempts
 from pipelex.cogt.llm.instructor_retry import make_instructor_schema_retrying
 from pipelex.cogt.llm.llm_utils import dump_error, dump_kwargs, dump_response_from_structured_gen
 from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
+from pipelex.cogt.llm.provider_schema_name import provider_schema_class, restore_schema_class_name
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.config import get_config
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
@@ -258,11 +259,11 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
         attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens)
         # instructor's RESPONSES_TOOLS mode sends the schema strict, and OpenAI refuses some formats there, such as `uri`:
         # the class handed over writes its schema without them, while its validators still check the value written.
-        strict_schema = openai_strict_schema_class(schema=schema)
+        sent_schema = provider_schema_class(schema=openai_strict_schema_class(schema=schema))
         try:
             result_object, completion = await responses_helper.create_with_completion(
                 input=cast("list[ChatCompletionMessageParam]", input_items),
-                response_model=strict_schema,
+                response_model=sent_schema,
                 # instructor's retry is confined to schema re-ask: this validation-only AsyncRetrying
                 # re-asks on a malformed/invalid output but never retries a transport error, which ends the
                 # loop and comes out wrapped, for the except clause below to unwrap — transport retry is the
@@ -315,5 +316,4 @@ class OpenAIResponsesLLMWorker(LLMWorkerAbstract):
             if completion_usage:
                 llm_tokens_usage.nb_tokens_by_category = self.openai_responses_factory.make_nb_tokens_by_category(usage=completion_usage)
 
-        typed_result_object: BaseModelTypeVar = result_object
-        return typed_result_object
+        return restore_schema_class_name(answer=result_object, schema=schema)
