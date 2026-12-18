@@ -127,6 +127,29 @@ outputs = ["text", "structured"]
 costs = { input = 0.7, output = 2.1 }
 thinking_mode = "manual"
 
+# --- Mistral 5 Series ---------------------------------------------------------
+# Public Preview. Probed on 2026-12-18: they always reason (reasoning_effort takes low, high or max and refuses none)
+# and refuse any temperature but 1.0, which fixed_temperature sends in place of the one asked for.
+[mistral-5-flash]
+model_id = "mistral-5-0-flash"
+max_tokens = 262144
+inputs = ["text", "images", "pdf"]
+outputs = ["text", "structured"]
+costs = { input = 0.21, output = 0.6 }
+thinking_mode = "manual"
+listed_constraints = ["thinking_cannot_be_disabled"]
+valued_constraints = { fixed_temperature = 1 }
+
+[mistral-5-nano]
+model_id = "mistral-5-0-nano"
+max_tokens = 262144
+inputs = ["text", "images", "pdf"]
+outputs = ["text", "structured"]
+costs = { input = 0.105, output = 0.3 }
+thinking_mode = "manual"
+listed_constraints = ["thinking_cannot_be_disabled"]
+valued_constraints = { fixed_temperature = 1 }
+
 ################################################################################
 # EXTRACTION MODELS
 ################################################################################
