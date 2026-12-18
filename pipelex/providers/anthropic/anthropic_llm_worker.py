@@ -33,6 +33,7 @@ from pipelex.cogt.llm.llm_utils import (
     dump_response_from_structured_gen,
 )
 from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
+from pipelex.cogt.llm.provider_schema_name import provider_schema_class, restore_schema_class_name
 from pipelex.cogt.llm.structured_output import StructureMethod
 from pipelex.cogt.llm.thinking_budget import fit_thinking_budget
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
@@ -521,7 +522,7 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
                 messages=messages,
-                response_model=schema,
+                response_model=provider_schema_class(schema=schema),
                 # instructor's retry is confined to schema re-ask: this validation-only AsyncRetrying
                 # re-asks on a malformed/invalid output but never retries a transport error, which ends the
                 # loop and comes out wrapped, for the except clause below to unwrap — transport retry is the
@@ -589,4 +590,4 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
         if not attempts.has_usage and (llm_tokens_usage := llm_job.job_report.llm_tokens_usage) and (usage := completion.usage):
             llm_tokens_usage.nb_tokens_by_category = AnthropicFactory.make_nb_tokens_by_category(usage=usage)
 
-        return result_object
+        return restore_schema_class_name(answer=result_object, schema=schema)
