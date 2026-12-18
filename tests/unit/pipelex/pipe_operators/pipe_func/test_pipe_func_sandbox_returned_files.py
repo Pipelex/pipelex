@@ -45,6 +45,7 @@ READ_SCOPE = "org_abc"
 STORAGE_SCOPE = "org_abc/mt_1/run_1"
 STORAGE_URI_SCHEME = "pipelex-storage://"
 FOREIGN_URL = "pipelex-storage://another_org/uploads/secret/budget.xlsx"
+CHOSEN_URL = "https://example.com/budgets/2026"
 
 _BUDGET_MTHDS = """\
 domain = "budget_demo"
@@ -63,6 +64,13 @@ description = "Return the address of a file the step was never given"
 inputs = { budget = "Document" }
 output = "Document"
 function_name = "budget_funcs.fill.forge_address"
+
+[pipe.choose_address]
+type = "PipeFunc"
+description = "Return a document at a web address the function chose"
+inputs = { budget = "Document" }
+output = "Document"
+function_name = "budget_funcs.fill.choose_address"
 """
 
 _BUDGET_FUNC = f"""\
@@ -88,6 +96,11 @@ def forge_address(working_memory: WorkingMemory) -> DocumentContent:
     budget = working_memory.get_stuff_as_document(name="budget")
     budget.url = "{FOREIGN_URL}"
     return budget
+
+
+@pipe_func()
+def choose_address(working_memory: WorkingMemory) -> DocumentContent:
+    return DocumentContent(url="{CHOSEN_URL}")
 """
 
 
@@ -207,6 +220,24 @@ class TestPipeFuncSandboxReturnedFiles:
 
         with pytest.raises(PipeFuncTransportError):
             asyncio.run(store_large_values_of_sandbox_response(request=request, response=sandbox_response))
+
+    def test_a_web_address_a_sandboxed_function_chose_is_kept_by_the_host(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        storage = InMemoryStorageProvider()
+        mocker.patch("pipelex.pipe_operators.func.pipe_func_execution_transport.get_storage_provider", return_value=storage)
+        budget_url = _stored_budget(storage=storage)
+
+        with _budget_request(
+            tmp_path=tmp_path, budget_url=budget_url, pipe_code="budget_demo.choose_address", function_name="budget_funcs.fill.choose_address"
+        ) as request:
+            sandbox_response = _run_in_sandbox(mocker=mocker, request=request, work_dir=tmp_path, returned_files_dir=None)
+
+        stored_response = asyncio.run(store_large_values_of_sandbox_response(request=request, response=sandbox_response))
+
+        with typed_by_crate_concepts(crate=request.crate):
+            document = pipe_func_execution_result_from_response(stored_response).content
+        assert isinstance(document, DocumentContent)
+        assert document.url == CHOSEN_URL
+        assert document.public_url == CHOSEN_URL
 
     def test_an_address_changed_in_the_sandbox_is_refused_by_the_host(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """The function rewrites the address of the document it received: the host reads the received ones from the request."""

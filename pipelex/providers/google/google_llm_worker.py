@@ -20,6 +20,7 @@ from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.llm.llm_job_components import LLMJobParams, ReasoningEffort
 from pipelex.cogt.llm.llm_utils import dump_error, dump_kwargs, dump_response_from_structured_gen
 from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
+from pipelex.cogt.llm.provider_schema_name import provider_schema_class, restore_schema_class_name
 from pipelex.cogt.llm.reasoning_config_base import get_reasoning_level_str
 from pipelex.cogt.llm.thinking_budget import fit_thinking_budget
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
@@ -336,7 +337,7 @@ class GoogleLLMWorker(LLMWorkerAbstract):
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
                 messages=[cast("ChatCompletionMessageParam", contents)],
-                response_model=schema,
+                response_model=provider_schema_class(schema=schema),
                 # instructor's retry is confined to schema re-ask: this validation-only AsyncRetrying
                 # re-asks on a malformed/invalid output but never retries a transport error, which ends the
                 # loop and comes out wrapped, for the except clause below to unwrap — transport retry is the
@@ -405,4 +406,4 @@ class GoogleLLMWorker(LLMWorkerAbstract):
                     nb_tokens[TokenCategory.OUTPUT] = usage.completion_tokens
                 llm_job.job_report.llm_tokens_usage.nb_tokens_by_category = nb_tokens
 
-        return result_object
+        return restore_schema_class_name(answer=result_object, schema=schema)

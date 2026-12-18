@@ -24,6 +24,7 @@ from pipelex.cogt.llm.instructor_retry import make_instructor_schema_retrying
 from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.llm.llm_job_components import LLMJobParams
 from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
+from pipelex.cogt.llm.provider_schema_name import provider_schema_class, restore_schema_class_name
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.constraints import ListedConstraint
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
@@ -305,7 +306,7 @@ class MistralLLMWorker(LLMWorkerAbstract):
         attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens)
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
-                response_model=schema,
+                response_model=provider_schema_class(schema=schema),
                 # instructor declares OpenAI's message type but hands Mistral's dicts to `chat.complete_async` unchanged,
                 # which a `document_url` part needs: OpenAI's type has no such part
                 messages=cast("list[ChatCompletionMessageParam]", messages),
@@ -362,4 +363,4 @@ class MistralLLMWorker(LLMWorkerAbstract):
         if not attempts.has_usage and (llm_tokens_usage := llm_job.job_report.llm_tokens_usage) and (usage := completion.usage):
             llm_tokens_usage.nb_tokens_by_category = self.mistral_factory.make_nb_tokens_by_category(usage=usage)
 
-        return result_object
+        return restore_schema_class_name(answer=result_object, schema=schema)
