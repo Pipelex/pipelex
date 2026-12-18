@@ -182,9 +182,51 @@ Everything else is refused, executables, archives, HTML pages, XML documents and
 
 **How large a returned file can be.** One file can hold up to `max_returned_file_bytes` under `[interpreter.pipe_func]`, 50 MiB by default, and the files one call returns up to `max_returned_files_bytes` together, 100 MiB by default.
 
-**Which addresses a function may return.** Every document, image or audio the function returns, at any depth of its output, must carry one of two kinds of address: the unchanged address of a file of the inputs the step declares, with the public address it came with or none, or a path `new_file_path` gave. Any other address fails the step, whether it is a storage address, a web address, a local path or a data URL the function made up, so a function never hands on a file it was not given.
+**Which addresses a function may return.** Every document, image or audio the function returns, at any depth of its output, must carry one of three kinds of address:
+
+- the unchanged address of a file of the inputs the step declares, with the public address it came with or none;
+- a path `new_file_path` gave;
+- a web address, `http` or `https`, which the function [chose or built](#returning-a-web-address).
+
+Any other address fails the step, whether it is a storage address, a local path or a data URL the function made up, so a function never hands on a file it was not given.
 
 A refused file or address fails the step as `pipe.output_invalid`, naming the field of the output at fault, such as `url` when the output is the file or `report.url` for a file in its `report` field. The caller is told the field only. The reason, such as the size and the limit, the type the bytes say, or the macros, is in the error's message, which a local run prints and which the operator's diagnostics of a hosted run keep.
+
+## Returning a web address
+
+A function can choose a document rather than build one: look up the page to read in a list, or build its address from a reference. Return a `Document`, an `Image` or an `Audio` whose `url` is that web address:
+
+```python
+# pricing/funcs/pages.py
+
+from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.system.registries.func_registry import pipe_func
+
+PRICE_PAGES = {
+    "omega": "https://example.com/omega/prices",
+    "tudor": "https://example.com/tudor/prices",
+}
+
+
+@pipe_func()
+def choose_price_page(working_memory: WorkingMemory) -> DocumentContent:
+    brand = working_memory.get_stuff_as_str(name="brand")
+    return DocumentContent(url=PRICE_PAGES[brand.lower()])
+```
+
+```toml
+# pricing/pricing.mthds
+
+[pipe.choose_price_page]
+type          = "PipeFunc"
+description   = "Choose the page listing the prices of a brand"
+inputs        = { brand = "Text" }
+output        = "Document"
+function_name = "funcs.pages.choose_price_page"
+```
+
+The address is a reference: this step does not fetch it, unless its output lists [`file_formats`](../../concepts/file-formats.md), which are checked on what the address serves. The next step, such as a [`PipeExtract`](PipeExtract.md), reads it as it reads a web address given as an input, so a page that does not answer fails that step. What the address serves is not held to the types and sizes of a file the function writes. Leave `public_url` unset: a web address is its own public address, and a different one fails the step. So does an address that is malformed or longer than 2,083 characters, the same limit as for a web address given as an input.
 
 ## The function name
 

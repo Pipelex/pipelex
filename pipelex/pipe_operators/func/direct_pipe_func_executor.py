@@ -198,10 +198,11 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
         """Check the addresses of what the function returned, and store the files it wrote and the large values it returned.
 
         Where this process reaches the run's storage, every file content of the output is held to the step's received
-        files and to the files the function wrote, each of which is checked and stored under `{storage_scope}/generated/`
-        (`store_returned_files`), and every inline value past the inline threshold is stored there too, so a large output
-        travels as its reference. A sandbox reaches no storage: there, the paths of the files the function wrote are only
-        made relative to their directory (`mark_returned_files`), and the host that dispatched the call does the rest once
+        files, to web addresses, kept as references, and to the files the function wrote, each of which is checked and
+        stored under `{storage_scope}/generated/` (`store_returned_files`), and every inline value past the inline
+        threshold is stored there too, so a large output travels as its reference. A sandbox reaches no
+        storage: there, the paths of the files the function wrote are only made relative to their directory
+        (`mark_returned_files`), and the host that dispatched the call does the rest once
         its client brought the directory back (`store_large_values_of_sandbox_response` in `pipe_func_execution_transport`).
 
         It runs after the function's deadline, which is the function's own.
