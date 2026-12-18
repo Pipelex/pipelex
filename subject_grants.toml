@@ -4936,10 +4936,6 @@ rationale = "Factory from source: builds the sink from the config; single operan
 param = "config"
 rationale = "Factory from source: builds the sink from the config; single operand, the LogSinkFactoryFn shape."
 
-["pipelex/providers/mistral/mistral_config.py::MistralConfig.get_reasoning_level"]
-param = "effort"
-rationale = "Maps the reasoning effort to a provider reasoning level; single operand."
-
 ["pipelex/providers/mistral/mistral_extract_worker.py::MistralExtractWorker._extract_pages_from_document"]
 param = "document_uri"
 rationale = "Extracts from the document_uri; single operand (qualifiers keyword-only)."

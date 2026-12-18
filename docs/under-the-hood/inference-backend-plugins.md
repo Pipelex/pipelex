@@ -76,7 +76,7 @@ def _check_acme_request(*, inference_model: InferenceModelSpec, job_params: LLMJ
 
 An LLM backend that registers no check is held to `LLMWorkerAbstract.check_request`, the rule every worker shares: a model whose spec declares `thinking_mode = "none"` takes no reasoning setting. A worker that refuses more overrides `check_request` from the same helpers its calls resolve the request with, so validation and the call never disagree. A check raising `MissingDependencyError`, because the backend's SDK is not installed, leaves the step to the run. A plugin that builds one of the built-in workers for its own `sdk` registers a check calling that worker's `check_request`, as the built-in plugins do.
 
-`reasoning_levels` is for a worker that holds a request to the levels a model declares as its `reasoning_levels` valued constraint, as the built-in OpenAI and Google workers do. A `ReasoningLevelVocabulary` (`pipelex.plugins.inference_backend_registry`) gives the words of the reasoning scale the worker sends and the thinking mode it sends them in, since a worker reads the levels in one mode only:
+`reasoning_levels` is for a worker that holds a request to the levels a model declares as its `reasoning_levels` valued constraint, as the built-in OpenAI, Google and Mistral workers do. A `ReasoningLevelVocabulary` (`pipelex.plugins.inference_backend_registry`) gives the words of the reasoning scale the worker sends and the thinking mode it sends them in, since a worker reads the levels in one mode only:
 
 ```python
 _ACME_REASONING_VOCABULARY = ReasoningLevelVocabulary(levels=frozenset({"low", "medium", "high"}), thinking_mode=ThinkingMode.ADAPTIVE)
@@ -111,7 +111,7 @@ The factory always passes all four keyword arguments. A stateless backend simply
 Two invariants shape what goes *inside* the closure:
 
 - **Import-light.** The plugin module must import no backend SDK at module load. Do the SDK import **inside** the closure (`# noqa: PLC0415`), so merely discovering the plugin never pulls a heavy/optional dependency. Booting Pipelex with the built-ins registered imports none of `anthropic`, `mistralai`, `google.genai`, `boto3`, `fal_client`, `huggingface_hub`, `docling`, `linkup`, `typesafe_sdk`, … — enforced by a subprocess import-blocker guard.
-- **Fail at use, not at boot.** Guard an optional dependency with `require_sdk(...)` *inside* the closure. A missing extra then raises `MissingDependencyError` (naming the package and the `pipelex[<extra>]` install hint) only when the backend is actually used.
+- **Fail at use, not at boot.** Guard an optional dependency with `require_sdk(...)` *inside* the closure. A missing extra then raises `MissingDependencyError` (naming the package and the `pipelex[<extra>]` install hint) only when the backend is actually used. `require_sdk` checks that the package is importable, not its version, and an extra's versions bind only the install that names the extra. A built-in backend whose worker needs the versions its extra declares uses `require_extra(extra=..., msg=...)` instead, as the Mistral one does: it reads them from pipelex's own metadata and refuses a package that is absent or at another version.
 
 Client memoization goes through `sdk_clients.get_or_create(handle=…, build=lambda: …)` — the registry caches one SDK client per `ModelHandle`, so repeated worker construction reuses the connection.
 
@@ -141,7 +141,7 @@ async def _list_acme_models(
     await list_acme_models(sdk=sdk, backend_name=backend_name, backend=backend, flat=flat, any_listed=any_listed)
 ```
 
-The same import-light / fail-at-use rules apply: a missing optional extra must raise `MissingDependencyError` only when the backend is actually listed — use the `require_sdk(...)` helper, or an equivalent `find_spec` guard inside the function the lister delegates to (the built-in listers do the latter, reusing the guard already in their `list_*_models` functions). If a registered lister's client variant cannot enumerate models at runtime (e.g. a Bedrock-backed Anthropic client), raise `ModelListingUnsupportedError(sdk=…)`: the loop treats that as the same soft "unsupported for listing" outcome as a missing lister — never a hard failure. A duplicate `sdk` lister fails loud with `DuplicateModelListerError` naming both plugins.
+The same import-light / fail-at-use rules apply: a missing optional extra must raise `MissingDependencyError` only when the backend is actually listed — use the `require_sdk(...)` helper, or an equivalent `find_spec` guard inside the function the lister delegates to (most built-in listers do the latter, reusing the guard already in their `list_*_models` functions). If a registered lister's client variant cannot enumerate models at runtime (e.g. a Bedrock-backed Anthropic client), raise `ModelListingUnsupportedError(sdk=…)`: the loop treats that as the same soft "unsupported for listing" outcome as a missing lister — never a hard failure. A duplicate `sdk` lister fails loud with `DuplicateModelListerError` naming both plugins.
 
 ---
 
@@ -262,7 +262,7 @@ What an out-of-tree backend plugin imports *is* the contract. The published surf
 |--------|--------|------|
 | `PipelexPlugin`, `PLUGIN_API_VERSION` | `pipelex.plugins.contract` | the plugin protocol + version gate |
 | `PluginRegistrar` | `pipelex.plugins.registrar` | the accumulator `register` writes into |
-| `InferenceFamily`, `MakeWorkerFn`, `CheckLLMRequestFn`, `require_sdk` | `pipelex.plugins.inference_backend_registry` | family enum, the worker factory and LLM request check callable types, dependency guard |
+| `InferenceFamily`, `MakeWorkerFn`, `CheckLLMRequestFn`, `require_sdk`, `require_extra` | `pipelex.plugins.inference_backend_registry` | family enum, the worker factory and LLM request check callable types, dependency guards (`require_extra` reads pipelex's own extras, so it is for the built-in backends) |
 | `ReasoningLevelVocabulary` | `pipelex.plugins.inference_backend_registry` | the reasoning levels an LLM worker sends and the thinking mode it sends them in, passed as `reasoning_levels` to `add_inference_backend` |
 | `ThinkingMode` | `pipelex.cogt.llm.thinking_mode` | the thinking mode a model declares and a reasoning-level vocabulary names: `none`, `manual` or `adaptive` |
 | `ListModelsFn` | `pipelex.plugins.model_lister_registry` | the optional model-listing callable type |
@@ -271,7 +271,7 @@ What an out-of-tree backend plugin imports *is* the contract. The published surf
 | `SdkClientRegistry` | `pipelex.plugins.sdk_client_registry` | per-handle client memoization |
 | `InferenceModelSpec` | `pipelex.cogt.model_backends.model_spec` | the resolved model record |
 | `InferenceBackend` | `pipelex.cogt.model_backends.backend` | the backend config record (api key, extras) |
-| `MissingDependencyError` | `pipelex.exceptions` | raised by `require_sdk` |
+| `MissingDependencyError` | `pipelex.exceptions` | raised by `require_sdk` and `require_extra` |
 
 **The worker contracts, their jobs and their outputs**
 

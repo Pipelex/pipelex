@@ -4,7 +4,7 @@ The helper distills a Mistral SDK exception into a ``ProviderErrorMetadata``
 payload. Mistral's exception hierarchy differs from OpenAI/Anthropic:
 
 - ``MistralError`` (base) carries ``status_code``, ``body`` (raw JSON string),
-  ``headers`` (httpx.Headers), and ``raw_response``. The body is the raw
+  ``headers`` (httpx2.Headers), and ``raw_response``. The body is the raw
   response text, not a pre-parsed dict, so the helper JSON-parses it to
   recover ``provider_error_code``.
 - ``NoResponseError`` is a separate ``Exception`` subclass with no response
@@ -13,15 +13,15 @@ payload. Mistral's exception hierarchy differs from OpenAI/Anthropic:
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 from mistralai.client.errors import MistralError, NoResponseError
 
 from pipelex.cogt.inference.error_classification import extract_mistral_metadata
 
 
-def _make_response(status_code: int, headers: dict[str, str] | None = None, text: str = "") -> httpx.Response:
-    request = httpx.Request("POST", "https://api.mistral.ai/v1/chat/completions")
-    return httpx.Response(status_code=status_code, request=request, headers=headers or {}, text=text)
+def _make_response(status_code: int, headers: dict[str, str] | None = None, text: str = "") -> httpx2.Response:
+    request = httpx2.Request("POST", "https://api.mistral.ai/v1/chat/completions")
+    return httpx2.Response(status_code=status_code, request=request, headers=headers or {}, text=text)
 
 
 class TestExtractMistralMetadata:
@@ -135,10 +135,10 @@ class TestExtractMistralMetadata:
         assert metadata.provider_error_code == "invalid_request_error"
 
     def test_httpx_read_error_marked_as_network_error(self) -> None:
-        """httpx.TransportError subclasses like ``ReadError`` should classify as network errors even though
+        """httpx2.TransportError subclasses like ``ReadError`` should classify as network errors even though
         the class name does not contain ``timeout`` / ``connect`` / ``transport``.
         """
-        exc = httpx.ReadError("connection reset")
+        exc = httpx2.ReadError("connection reset")
 
         metadata = extract_mistral_metadata(exc)
 
@@ -146,7 +146,7 @@ class TestExtractMistralMetadata:
         assert metadata.is_network_error is True
 
     def test_httpx_remote_protocol_error_marked_as_network_error(self) -> None:
-        exc = httpx.RemoteProtocolError("server disconnected")
+        exc = httpx2.RemoteProtocolError("server disconnected")
 
         metadata = extract_mistral_metadata(exc)
 

@@ -5,6 +5,7 @@ caching the SDK instance in the SDK client registry.
 
 from __future__ import annotations
 
+from importlib.metadata import PackageNotFoundError
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
@@ -232,7 +233,7 @@ class TestLLMWorkerFactory:
         [
             pytest.param("anthropic", "anthropic", id="anthropic"),
             pytest.param("bedrock_anthropic", "anthropic", id="bedrock_anthropic"),
-            pytest.param("mistral", "mistral", id="mistral"),
+            pytest.param("mistral", "mistralai", id="mistral"),
             pytest.param("bedrock_boto3", "bedrock", id="bedrock_boto3"),
             pytest.param("bedrock_aioboto", "bedrock", id="bedrock_aioboto"),
             pytest.param("google", "google-genai", id="google"),
@@ -244,6 +245,7 @@ class TestLLMWorkerFactory:
         patch_hub_getters(mocker, backend=backend)
         inference_model = make_llm_model_spec(sdk=sdk)
         mocker.patch("importlib.util.find_spec", return_value=None)
+        mocker.patch("importlib.metadata.version", side_effect=PackageNotFoundError)
 
         with pytest.raises(MissingDependencyError) as exc_info:
             LLMWorkerFactory.make_llm_worker(inference_model=inference_model)

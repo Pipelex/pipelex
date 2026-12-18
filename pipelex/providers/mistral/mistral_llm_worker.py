@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING, Any, cast
 
-import httpx
+import httpx2
 from mistralai.client import Mistral
 from mistralai.client.errors import MistralError
 from mistralai.client.models import ReasoningEffort as MistralReasoningEffort
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 
 # The Mistral SDK's own errors, a call the API refused or that failed in transport: caught as they are,
 # and told apart from a failure to parse the model's answer when one of them ends instructor's loop.
-_SDK_ERRORS = (MistralError, httpx.TransportError)
+_SDK_ERRORS = (MistralError, httpx2.TransportError)
 
 
 class MistralLLMWorker(LLMWorkerAbstract):
@@ -86,7 +86,9 @@ class MistralLLMWorker(LLMWorkerAbstract):
         A reasoning reply carries its answer beside a thinking chunk in a list of content chunks, which instructor's
         JSON parsers read as one string and refuse on every attempt; its tool mode reads the tool call and validates.
         So a structured output with a reasoning setting needs the tool structure method.
+        A `reasoning_levels` declaration naming a level Mistral has no reasoning effort for is refused whatever the setting.
         """
+        get_config().inference.llm.mistral.check_reasoning_levels(inference_model=inference_model)
         reasoning_effort = cls._resolve_reasoning_effort(inference_model=inference_model, job_params=job_params)
         if not is_structured or reasoning_effort is UNSET:
             return
@@ -112,7 +114,8 @@ class MistralLLMWorker(LLMWorkerAbstract):
     ) -> "OptionalNullable[MistralReasoningEffort]":
         """Resolve reasoning parameters to a Mistral reasoning_effort value.
 
-        Mistral's reasoning models take `reasoning_effort` and refuse the older `prompt_mode="reasoning"`.
+        Mistral's reasoning models take `reasoning_effort` and refuse the older `prompt_mode="reasoning"`. The effort
+        sent is held to the levels the model accepts.
 
         Args:
             inference_model: The spec of the model the request goes to.
@@ -140,7 +143,7 @@ class MistralLLMWorker(LLMWorkerAbstract):
             effort = job_params.reasoning_effort
             match thinking_mode:
                 case ThinkingMode.MANUAL:
-                    mistral_effort = get_config().inference.llm.mistral.get_reasoning_level(effort=effort)
+                    mistral_effort = get_config().inference.llm.mistral.get_reasoning_level(effort=effort, inference_model=inference_model)
                     if mistral_effort is not None:
                         return mistral_effort
                     if ListedConstraint.THINKING_CANNOT_BE_DISABLED in inference_model.listed_constraints:

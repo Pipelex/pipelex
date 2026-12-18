@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import importlib.util
 from typing import TYPE_CHECKING, Any
 
 from pipelex.runtime_hub import get_console
-from pipelex.system.exceptions import MissingDependencyError
 from pipelex.tools.misc.rich_extra import RICH_TABLE_MISSING_MESSAGE, require_rich
 
 if TYPE_CHECKING:
@@ -20,20 +18,6 @@ def list_mistral_models(
     any_listed: bool,
 ) -> None:
     """List the Mistral models the backend serves."""
-    if importlib.util.find_spec("mistralai") is None:
-        lib_name = "mistralai"
-        lib_extra_name = "mistral"
-        msg = (
-            "The mistralai SDK is required in order to use Mistral models through the mistralai client. "
-            "However, you can use Mistral models through bedrock directly "
-            "by using the 'bedrock-mistral' llm family. (eg: bedrock-mistral-large)"
-        )
-        raise MissingDependencyError(
-            lib_name,
-            lib_extra_name,
-            msg,
-        )
-
     from pipelex.providers.mistral.mistral_llms import mistral_list_available_models  # ruff: ignore[import-outside-top-level]
 
     mistral_models = mistral_list_available_models(backend=backend)

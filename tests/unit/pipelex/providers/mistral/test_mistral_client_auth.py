@@ -5,7 +5,7 @@
 # and the factory then gives the SDK a placeholder key and sends the real one in the named header on every call.
 #
 # The calls go through a real Mistral SDK client built by the factory, whose HTTP clients, built by the SDK itself, get an
-# `httpx.MockTransport`, so the tests read the headers that reach the wire: chat, structured output through instructor,
+# `httpx2.MockTransport`, so the tests read the headers that reach the wire: chat, structured output through instructor,
 # the document upload, its signed URL, the OCR request and the synchronous model listing. The same clients follow no
 # redirect, so the key never reaches another origin, stay the SDK's own to close, and the SDK's debug log masks the key.
 
@@ -17,7 +17,7 @@ import logging
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-import httpx
+import httpx2
 import pytest
 from instructor import Mode, from_mistral
 from mistralai.client.errors import MistralError
@@ -94,24 +94,24 @@ class _RecordingTransport:
     def __init__(self, *, chat_answer: dict[str, Any], redirect_to: str | None = None):
         self.chat_answer = chat_answer
         self.redirect_to = redirect_to
-        self.requests: list[httpx.Request] = []
+        self.requests: list[httpx2.Request] = []
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
-        if self.redirect_to is not None and request.url.host != httpx.URL(self.redirect_to).host:
-            return httpx.Response(307, headers={"location": self.redirect_to})
+        if self.redirect_to is not None and request.url.host != httpx2.URL(self.redirect_to).host:
+            return httpx2.Response(307, headers={"location": self.redirect_to})
         path = request.url.path
         if path.endswith("/v1/chat/completions"):
-            return httpx.Response(200, json=self.chat_answer)
+            return httpx2.Response(200, json=self.chat_answer)
         if path.endswith("/v1/files"):
-            return httpx.Response(200, json=_UPLOADED_FILE)
+            return httpx2.Response(200, json=_UPLOADED_FILE)
         if path.endswith("/url"):
-            return httpx.Response(200, json={"url": "https://signed.example.com/doc.pdf"})
+            return httpx2.Response(200, json={"url": "https://signed.example.com/doc.pdf"})
         if path.endswith("/v1/ocr"):
-            return httpx.Response(200, json={"pages": [], "model": "mistral-ocr-test", "usage_info": {"pages_processed": 0}})
+            return httpx2.Response(200, json={"pages": [], "model": "mistral-ocr-test", "usage_info": {"pages_processed": 0}})
         if path.endswith("/v1/models"):
-            return httpx.Response(200, json={"object": "list", "data": []})
-        return httpx.Response(404, json={"message": f"no route for {path}"})
+            return httpx2.Response(200, json={"object": "list", "data": []})
+        return httpx2.Response(404, json={"message": f"no route for {path}"})
 
 
 def _backend(*, api_key: str | None, auth_header: str | None, endpoint: str | None = _GATEWAY_ENDPOINT) -> InferenceBackend:
@@ -123,13 +123,13 @@ def _backend(*, api_key: str | None, auth_header: str | None, endpoint: str | No
 
 def _make_client(mocker: MockerFixture, *, backend: InferenceBackend, transport: _RecordingTransport) -> Mistral:
     """The factory's client, its HTTP clients built by the SDK as it builds them but answering through the recording transport."""
-    mock_transport = httpx.MockTransport(transport.handle)
+    mock_transport = httpx2.MockTransport(transport.handle)
 
-    def make_sync_client(**kwargs: Any) -> httpx.Client:
-        return httpx.Client(transport=mock_transport, **kwargs)
+    def make_sync_client(**kwargs: Any) -> httpx2.Client:
+        return httpx2.Client(transport=mock_transport, **kwargs)
 
-    def make_async_client(**kwargs: Any) -> httpx.AsyncClient:
-        return httpx.AsyncClient(transport=mock_transport, **kwargs)
+    def make_async_client(**kwargs: Any) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(transport=mock_transport, **kwargs)
 
     mocker.patch(
         "mistralai.client.sdk.httpx",
@@ -183,7 +183,7 @@ def _extract_job(mocker: MockerFixture, *, document_uri: str) -> Any:
     return job
 
 
-def _assert_key_in_gateway_header_only(request: httpx.Request) -> None:
+def _assert_key_in_gateway_header_only(request: httpx2.Request) -> None:
     assert request.headers[_GATEWAY_AUTH_HEADER] == _GATEWAY_KEY
     assert _GATEWAY_KEY not in request.headers["authorization"]
     assert request.headers["authorization"] == "Bearer unused-auth-via-backend-header"
@@ -260,8 +260,8 @@ class TestMistralClientAuth:
         sdk_configuration = sdk_client.sdk_configuration
         sync_client = sdk_configuration.client
         async_client = sdk_configuration.async_client
-        assert isinstance(sync_client, httpx.Client)
-        assert isinstance(async_client, httpx.AsyncClient)
+        assert isinstance(sync_client, httpx2.Client)
+        assert isinstance(async_client, httpx2.AsyncClient)
         assert sdk_configuration.client_supplied is False
         assert sdk_configuration.async_client_supplied is False
         for http_client in (sync_client, async_client):
@@ -373,7 +373,7 @@ class TestMistralClientAuth:
         paths = [request.url.path for request in transport.requests]
         assert paths == ["/mistral/v1/chat/completions", "/mistral/v1/files", "/mistral/v1/files/file-1/url", "/mistral/v1/ocr", "/mistral/v1/models"]
         for request in transport.requests:
-            assert request.url.host == httpx.URL(_GATEWAY_ENDPOINT).host
+            assert request.url.host == httpx2.URL(_GATEWAY_ENDPOINT).host
             assert request.headers["authorization"] == expected_authorization
             for header_value in request.headers.values():
                 assert _ENVIRONMENT_KEY not in header_value

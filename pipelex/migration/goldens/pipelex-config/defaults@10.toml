@@ -1,0 +1,722 @@
+####################################################################################################
+# Runtime — kernel-layer, process-scoped infrastructure (what runtime_hub brokers)
+####################################################################################################
+
+[runtime]
+
+[runtime.storage]
+is_fetch_remote_content_enabled = true
+is_upload_local_content_enabled = true
+method = "local"                       # local, in_memory, s3, gcp
+inline_text_max_bytes = 4096           # a Text, Html or JSON value past this many bytes lives in storage
+
+[runtime.storage.local]
+uri_format = "{hash}.{extension}"
+local_storage_path = ".pipelex/storage"
+
+[runtime.storage.in_memory]
+uri_format = "{hash}.{extension}"
+
+[runtime.storage.s3]
+uri_format = "{hash}.{extension}"
+bucket_name = ""
+region = ""
+signed_urls_lifespan_seconds = 3600
+
+[runtime.storage.gcp]
+uri_format = "{hash}.{extension}"
+bucket_name = ""
+project_id = ""
+signed_urls_lifespan_seconds = 3600
+
+[runtime.network]
+is_fetch_ssrf_guard_enabled = true
+max_fetch_bytes = 100_000_000
+max_run_url_text_bytes = 500_000_000
+max_prompt_media_bytes = 500_000_000
+name_resolution_threads = 32
+name_resolution_timeout_seconds = 10.0
+
+[runtime.secrets]
+method = "env" # env (built-in); an external plugin may add e.g. vault
+
+# Converting an Office file to PDF when a step's model cannot read it, or the step asks for page views.
+# "none" converts nothing; "gotenberg" posts to a Gotenberg container; "soffice" runs LibreOffice on this machine.
+[runtime.document_conversion]
+backend = "none"
+max_source_bytes = 50_000_000
+
+[runtime.document_conversion.gotenberg]
+url = ""
+timeout_seconds = 360
+budget_seconds = 120
+
+[runtime.document_conversion.soffice]
+binary = "soffice"
+timeout_seconds = 120
+
+# Converting a recording a transcription model cannot read, or speech into a format its model cannot write, and
+# measuring a recording's length. "none" converts nothing; "ffmpeg" runs FFmpeg on this machine (for development, no
+# isolation); any other name is a converter a plugin registers, such as the hosted plane's converter service.
+[runtime.audio_conversion]
+backend = "none"
+max_source_bytes = 50_000_000
+
+[runtime.audio_conversion.ffmpeg]
+binary = "ffmpeg"
+timeout_seconds = 300
+max_output_bytes = 500_000_000
+
+# How large a spreadsheet a PipeStructure step or a table run input reads into records. An Excel workbook is refused
+# when its parts, decompressed, would hold more than max_workbook_uncompressed_bytes, and the table read, a workbook's
+# Table or a CSV file, when it spans more than max_table_cells cells, rows times columns: every row a Table declares
+# counts, and only its columns are clipped to the sheet's filled extent; a CSV file is counted while it is parsed.
+[runtime.table_reading]
+max_workbook_uncompressed_bytes = 100_000_000
+max_table_cells = 2_000_000
+
+# How many pages and pixels the runtime draws or decodes from a PDF, sized before anything is allocated. A page view
+# larger than max_page_view_pixels at the step's DPI is drawn at the largest scale within it, and when a document's page
+# views together would pass max_page_views_pixels, every page is drawn smaller by the same factor; a PDF with more pages
+# than max_page_views_pages, or than max_page_views_pixels gives one pixel each, gets no page views and is refused as
+# input.too_large. A PDF extraction leaves out an embedded image it would decode into more than
+# max_embedded_image_pixels, and an image that would take the pixels decoded from one document past
+# max_embedded_images_pixels; a later image that still fits is kept.
+[runtime.pdf_reading]
+max_page_view_pixels = 50_000_000
+max_page_views_pixels = 2_000_000_000
+max_page_views_pages = 5_000
+max_embedded_image_pixels = 100_000_000
+max_embedded_images_pixels = 2_000_000_000
+
+# How large a document a PipeDocGen step lays out and prints. The auto-layout of a step with no template is refused
+# once it holds more than max_layout_cells cells (two per field, one per table cell, paragraph, heading, Markdown text
+# or image, and one per cell of a Markdown table) or more than max_layout_text_bytes bytes of text, a value laid out
+# in several places counting each time. The built-in PDF engine refuses an image of more than max_image_pixels pixels,
+# and a document whose images hold more than max_document_image_pixels in all, before decoding them, and scales an
+# image whose longer side passes max_image_side_pixels down to it. It converts about max_markdown_characters characters
+# of Markdown for one document, each cell of a Markdown table counted as one. The reads of one print's images, such as
+# images fetched over https, must end within print_reads_timeout_seconds.
+[runtime.doc_gen_limits]
+max_layout_cells = 50_000
+max_layout_text_bytes = 10_000_000
+max_image_pixels = 50_000_000
+max_document_image_pixels = 200_000_000
+max_image_side_pixels = 3000
+max_markdown_characters = 1_000_000
+print_reads_timeout_seconds = 300
+
+####################################################################################################
+# Log config
+####################################################################################################
+
+[runtime.log]
+default_log_level = "INFO"
+# sink names the registered log sink boot installs on the root logger, the way runtime.storage.method
+# names a storage backend: "console" (the Rich handler, for a terminal), "json" (one JSON object per
+# line, for a server behind a log agent), "otlp" (the OpenTelemetry logs signal, for a collector),
+# "gcp" (Google Cloud Logging through the client library), or a token an installed plugin registers.
+# "console" is the default so the CLI keeps its rendering; a server selects "json". An unregistered
+# token stops the boot naming the registered ones.
+sink = "console"
+# console_log_target controls the stream the console and json sinks write to (log.debug/info/...).
+# Logs are diagnostics → stderr.
+console_log_target = "stderr"
+# console_print_target controls the Console returned by get_console(), used for banners,
+# deck notices, and the main `pipelex` CLI's data tables (`show backends`, `show models`,
+# `which`, `doctor`). Tables are data the user pipes to a file → stdout.
+# Note: the agent CLI (`pipelex-agent`) emits its actual JSON/markdown results via bare
+# builtin `print(...)` to sys.stdout, bypassing Rich entirely — so this knob does NOT
+# affect the agent CLI data channel. The agent CLI factory additionally forces both
+# targets to stderr internally to keep its stdout strictly reserved for the success
+# envelope (see `_AGENT_CLI_STDERR_CONSOLE_OVERRIDES` in `agent_cli_factory.py`).
+console_print_target = "stdout"
+
+json_logs_indent = 4
+presentation_line_width = 120
+silenced_problem_ids = ["azure_openai_no_stream_options"]
+caller_info_template = "file_line"
+is_caller_info_enabled = false
+
+# pretty_print_mode controls the panels `pretty_print(...)` renders, the "Output of pipe" panel after
+# every operator pipe among them: "rich" renders Rich tables, "poor" prints plain text, "silent" prints
+# nothing and builds no renderable at all. A host with no console, or one that runs pipes on a thread
+# that must not stall, sets "silent"; the agent CLI forces it.
+pretty_print_mode = "rich"
+
+[runtime.log.package_log_levels]
+# for logger names, the dots "." have been replaced by "-" to avoid toml parsing issues
+# TODO: use quotes to re-enable names with dots
+anthropic = "INFO"
+asyncio = "INFO"
+botocore = "INFO"
+botocore-credentials = "WARNING"
+google = "INFO"
+httpx = "WARNING"
+httpcore = "INFO"
+# openai 3.x sends its requests through the httpx2 and httpcore2 forks, which log under their own
+# names, so they get the levels of the packages they fork: otherwise every inference call prints an
+# INFO line carrying the provider's endpoint URL and the HTTP status.
+httpx2 = "WARNING"
+httpcore2 = "INFO"
+openai = "INFO"
+instructor = "INFO"
+urllib3-connectionpool = "INFO"
+urllib3-util-retry = "INFO"
+
+pipelex = "INFO"
+
+
+# The settings of the "console" sink. is_show_path adds a column at the right of every line naming the
+# source file and line that logged it, which makes a long line wrap; is_link_path_enabled makes that
+# path clickable where the terminal supports links. package_prefix chooses which lines start with their
+# logger's top-level package name, dimmed: "libraries" names another library's package and leaves a
+# line from pipelex or a pipelex_ package bare, "all" names every line's package, Pipelex's own
+# included, and "none" names none. A line logged on the root logger never carries one.
+[runtime.log.rich_log]
+is_show_time = false
+is_show_level = true
+is_show_path = false
+is_link_path_enabled = true
+highlighter_name = "json"
+is_rich_tracebacks = true
+is_tracebacks_word_wrap = true
+is_tracebacks_show_locals = false
+tracebacks_suppress = []
+keywords_to_hilight = []
+package_prefix = "libraries"
+
+# The settings of the "otlp" sink. An endpoint key, when set, names the collector's logs URL
+# (for instance "http://localhost:4318/v1/logs"); left unset, the exporter follows the OpenTelemetry
+# environment conventions: OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, then OTEL_EXPORTER_OTLP_ENDPOINT, then
+# the collector default on localhost. Empty headers likewise leave OTEL_EXPORTER_OTLP_HEADERS in charge.
+# A header value may name a secret rather than carry it, a collector's bearer token written
+# "Bearer ${OTLP_AUTH_TOKEN}" for one: it is resolved through the secrets provider [runtime.secrets]
+# selects, which boot builds before the sink, and a variable that does not resolve stops the boot.
+[runtime.log.otlp]
+headers = {}
+
+# The settings of the "gcp" sink, which writes to Google Cloud Logging through the client library.
+# Most processes want "json" instead: a platform that runs a logging agent over the container's
+# stdout, Cloud Run and GKE among them, ingests the JSON objects that sink writes and needs no client
+# at all. Select "gcp" for a process that must write to Cloud Logging directly. log_name is the
+# Cloud Logging log the entries land under. A project_id key names the project when it is not the
+# ambient one the credentials or the metadata server declare, and a credentials_file_path key names a
+# service-account JSON file when Application Default Credentials are not what the process should use.
+# The path may be a secret too, "${GCP_CREDENTIALS_FILE_PATH}" being the one the gcp storage provider
+# reads, resolved through the secrets provider the way the otlp headers are.
+[runtime.log.gcp]
+log_name = "pipelex"
+
+# [runtime.log.redaction] governs the one processor every sink is behind: it scrubs the secret shapes
+# the workspace already knows (an Authorization bearer token, an api-key or signature header, an OAuth
+# code parameter, a cookie, a JSON secret entry, and the sk_ / plx_sk_ / pk_ / bl_ key prefixes) out of
+# the message and out of every string a field carries, and neutralises the control characters in a
+# field value so a caller-supplied string cannot forge a line or a field separator. is_enabled = false
+# turns it off for a process that redacts downstream. extra_patterns are regular expressions added to
+# the shipped families for the secret shapes only this deployment knows; every match is replaced by
+# "[REDACTED]", and a pattern the re module refuses is a configuration error named at load.
+[runtime.log.redaction]
+is_enabled = true
+extra_patterns = []
+
+####################################################################################################
+# Error tracking
+####################################################################################################
+
+# trackers names the error trackers every error pipelex reports reaches, each a token a plugin registered,
+# in order: a run's failure, an uncaught exception, an error a host caught and reported. "posthog" (built-in)
+# sends each exception to the PostHog stream telemetry.toml configures, and sends nothing while that stream
+# is off; an installed plugin adds its own token, such as "sentry". An empty list reports to no tracker.
+[runtime.error_tracking]
+trackers = ["posthog"]
+
+[runtime.aws]
+api_key_method = "env"
+bedrock_access_variant = "aws_access"
+
+[runtime.reporting]
+is_log_costs_to_console = true
+is_generate_cost_report_file_enabled = false
+cost_report_dir_path = "reports"
+cost_report_base_name = "cost_report"
+cost_report_extension = "csv"
+cost_report_unit_scale = 1.0
+
+####################################################################################################
+# Tracing config (event log for distributed tracing across workers)
+####################################################################################################
+
+[runtime.tracing]
+is_enabled = true
+backend = "ndjson"
+
+[runtime.tracing.ndjson]
+traces_dir = ".pipelex/traces"
+
+[runtime.tracing.dynamodb]
+table_name = ""
+region = ""
+# Days a trace event is kept: every item is written with a `ttl` (epoch seconds) this many days past its write,
+# which the table must use as its TTL attribute for DynamoDB to delete expired events.
+retention_days = 30
+
+[runtime.observer]
+observer_dir = "results/observer"
+
+[runtime.plugins]
+# Names of discovered plugins to skip at startup (a denylist). Discovery is the
+# source of truth for which plugins are present; this only turns one off.
+disabled = []
+
+####################################################################################################
+# Inference — the model-calling seam (was [cogt])
+####################################################################################################
+
+[inference]
+transport_max_retries = 2
+
+[inference.model_deck]
+is_model_fallback_enabled = true
+missing_presets_reaction = "log"
+
+[inference.llm]
+default_max_images = 100
+is_structure_prompt_enabled = true
+is_dump_text_prompts_enabled = false
+is_dump_response_text_enabled = false
+schema_reask_max_attempts = 3
+
+[inference.llm.instructor]
+is_dump_kwargs_enabled = false
+is_dump_response_enabled = false
+is_dump_error_enabled = false
+
+[inference.llm.openai]
+# The reasoning efforts a model is taken to accept when its spec declares no `reasoning_levels` valued constraint:
+# `max` is sent only to a model that declares it, and goes down to `xhigh` on any other, and `minimal`, which no GPT
+# model from 5.1 on accepts, is sent only to a model that declares it, and goes up to `low` on any other
+default_reasoning_levels = ["none", "low", "medium", "high", "xhigh"]
+
+[inference.llm.openai.effort_to_level_map]
+none = "none"
+minimal = "minimal"
+low = "low"
+medium = "medium"
+high = "high"
+xhigh = "xhigh"
+max = "max"
+
+[inference.llm.anthropic]
+structured_output_timeout_seconds = 1200
+
+[inference.llm.anthropic.effort_to_level_map]
+none = "disabled"
+minimal = "low"
+low = "low"
+medium = "medium"
+high = "high"
+xhigh = "xhigh"
+max = "max"
+
+[inference.llm.google]
+# The thinking levels a model is taken to accept when its spec declares no `reasoning_levels` valued constraint:
+# `xhigh` is sent only to a model that declares it, and goes down to `high` on any other
+default_reasoning_levels = ["minimal", "low", "medium", "high"]
+
+[inference.llm.google.effort_to_level_map]
+none = "disabled"
+minimal = "minimal"
+low = "low"
+medium = "medium"
+high = "high"
+xhigh = "xhigh"
+max = "xhigh"
+
+[inference.llm.mistral]
+# The reasoning efforts a model is taken to accept when its spec declares no `reasoning_levels` valued constraint:
+# `high` is the one effort every Mistral reasoning model accepts, so any other is sent only to a model that declares it
+default_reasoning_levels = ["high"]
+
+[inference.llm.mistral.effort_to_level_map]
+none = "disabled"
+minimal = "low"
+low = "low"
+medium = "medium"
+high = "high"
+xhigh = "max"
+max = "max"
+
+[inference.llm.effort_to_budget_maps.anthropic]
+none = 0      # Required by validator; unreachable at runtime (level map gates NONE as disabled before budget lookup)
+minimal = 512
+low = 1024
+medium = 5000
+high = 16384
+xhigh = 32768
+max = 65536
+
+[inference.llm.effort_to_budget_maps.gemini]
+none = 0      # Required by validator; unreachable at runtime (level map gates NONE as disabled before budget lookup)
+minimal = 512
+low = 1024
+medium = 5000
+high = 16384
+xhigh = 32768
+max = 65536
+
+[inference.llm.generic_templates]
+output_structure_prompt = """
+
+
+---
+The instance we want to generate will be for the following class:
+{{ class_structure_str }}
+
+DO NOT create information.
+If some information is not present for an attribute, output the default value or None according to the attribute definition.
+"""
+
+structuring_prompt = """
+Read the following text carefully and produce the requested structured output from it.
+
+---
+{{ text }}
+"""
+
+####################################################################################################
+# Image generation config
+####################################################################################################
+
+[inference.img_gen.img_gen_job]
+is_sync_mode = false
+
+[inference.img_gen.img_gen_param_defaults]
+nb_steps = 28           # 28 is a good default for Flux, possible values are [1,2,4,8] for SDXL Lightning
+quality = "low"
+aspect_ratio = "square" # "square", "landscape_4_3", "landscape_3_2", "landscape_16_9", "landscape_21_9", "landscape_4_1", "landscape_8_1", "portrait_3_4", "portrait_2_3", "portrait_9_16", "portrait_9_21", "portrait_1_4", "portrait_1_8"
+guidance_scale = 2.5
+background = "auto"
+is_moderated = true
+safety_tolerance = 5
+is_raw = false
+seed = "auto"
+
+[inference.img_gen.quality_to_steps_maps]
+flux = { "low" = 14, "medium" = 28, "high" = 56 }
+sdxl_lightning = { "low" = 2, "medium" = 4, "high" = 8 }
+qwen_image = { "low" = 10, "medium" = 20, "high" = 28 }
+
+####################################################################################################
+# Extract config
+####################################################################################################
+
+[inference.extract]
+default_page_views_dpi = 72
+
+####################################################################################################
+# Templating config
+####################################################################################################
+
+[inference.templating]
+default_templating_style = { tag_style = "xml" }
+
+####################################################################################################
+# Dry run config
+####################################################################################################
+
+[inference.dry_run]
+text_gen_truncate_length = 256
+nb_list_items = 3
+nb_extract_pages = 4
+allowed_to_fail_pipes = [
+  "failing_pipelines.infinite_loop_1", # Loop but only for testing purposes — matched on the namespaced pipe_ref
+]
+image_urls = [
+  "https://storage.googleapis.com/public_test_files_7fa6_4277_9ab/fashion/fashion_photo_1.jpg",
+  "https://storage.googleapis.com/public_test_files_7fa6_4277_9ab/fashion/fashion_photo_2.png",
+]
+
+####################################################################################################
+# Interpreter — library-scoped method machinery (what interpreter_hub brokers)
+####################################################################################################
+
+[interpreter]
+
+####################################################################################################
+# MTHDS config
+####################################################################################################
+
+[interpreter.mthds.inline_tables]
+spaces_inside_curly_braces = true
+
+[interpreter.mthds.strings]
+prefer_literal = false
+force_multiline = false
+length_limit_to_multiline = 100
+ensure_trailing_newline = true
+ensure_leading_blank_line = true
+
+[interpreter.mthds.concepts]
+structure_field_ordering = [
+  "type",
+  "concept_ref",
+  "item_type",
+  "item_concept_ref",
+  "description",
+  "choices",
+  "required",
+]
+
+[interpreter.mthds.pipes]
+field_ordering = ["type", "description", "inputs", "output"]
+
+####################################################################################################
+# Methods config
+####################################################################################################
+
+[interpreter.methods]
+# When a bundle references another method by address (github.com/...->domain.pipe) and no installed
+# method matches, fetch the package by address and install it into ~/.mthds/methods/ so the load can
+# proceed. The API server installs into a store of its own instead, pipelex/fetched-methods/ in its
+# user's cache directory (~/.cache, or XDG_CACHE_HOME), keyed by the package's address and the commit fetched. Set to false to forbid network fetches at load time — a miss then raises a diagnostic
+# telling you the address and how to install it manually. The PIPELEX_METHODS_FETCH_ON_MISS
+# environment variable (1/0, true/false) overrides this setting when set.
+fetch_on_miss = true
+
+####################################################################################################
+# Crate class cache config
+####################################################################################################
+
+[interpreter.crate_class_cache]
+# The structure classes this process builds for a crate it loads are kept and handed to every later
+# load of the same crate, which then builds none: a hosted worker loads one crate for every run of a
+# method and every batch branch. This bounds the classes kept over all crates, the least recently
+# used crate leaving first. A four-field class holds about 16 KB. Zero turns the cache off.
+max_classes = 1000
+
+####################################################################################################
+# Pipe run config
+####################################################################################################
+
+[interpreter.pipe_run]
+pipe_stack_limit = 20
+# The most pipe runs one run starts in all, the pipe the run starts with included, live or dry: a controller whose steps
+# or branches each run the level below again multiplies them with each level, which the stack limit above, a bound on
+# depth, does not bound. A pipe run past it is refused before it starts. A validation counts each pipe it dry-runs
+# against a budget of its own. A request cannot change it.
+max_pipe_runs = 100000
+
+####################################################################################################
+# PipeFunc config
+####################################################################################################
+
+[interpreter.pipe_func]
+# PipeFunc execution mode, selected from the PipeFuncExecutorRegistry the plugins populate. "direct"
+# (core) imports and runs customer functions in this process; "daytona" (our Daytona sandbox plugin)
+# runs them in a remote box. Any non-"direct" mode carries customer PipeFunc code as source text and
+# executes it only inside an isolated sandbox, never imported here.
+execution_mode = "direct"
+# The most bytes one file a function returns may hold (50 MiB), and the most all the files one call returns may hold
+# together (100 MiB). A file past either fails the step, naming the output's field that holds it.
+max_returned_file_bytes = 52428800
+max_returned_files_bytes = 104857600
+
+####################################################################################################
+# Pipeline execution config
+####################################################################################################
+
+[interpreter.pipeline_execution]
+is_normalize_data_urls_to_storage = true
+is_mock_inputs = false
+is_generate_graph = true
+is_generate_usage = true
+
+# Bounded fan-out concurrency for PipeBatch: at most this many branches run at once.
+# A modest default keeps a large workload (one pipe over many items) from overwhelming
+# asyncio, memory, and provider rate limits. Set to "unbounded" to disable the bound.
+max_concurrency = 8
+
+[interpreter.pipeline_execution.graph]
+
+[interpreter.pipeline_execution.graph.data_inclusion]
+stuff_json_content = true
+error_stack_traces = true
+pipe_and_concept_registry = true
+
+[interpreter.pipeline_execution.graph.graphs_inclusion]
+graphspec_json = true
+mermaidflow_mmd = true
+mermaidflow_html = true
+reactflow_html = true
+
+[interpreter.pipeline_execution.graph.mermaid]
+direction = "left_to_right"
+is_include_data_edges = true
+is_include_contains_edges = false
+is_include_selected_outcome_edges = true
+is_show_stuff_codes = false
+
+[interpreter.pipeline_execution.graph.mermaid.style]
+theme = "dark"
+
+[interpreter.pipeline_execution.graph.reactflow]
+is_use_cdn = true
+layout_direction = "left_to_right"
+nodesep = 50
+ranksep = 30
+edge_type = "bezier"
+initial_zoom = 1.0
+pan_to_top = true
+default_title = "Pipelex Graph"
+# Forwarded to mthds-ui as `showControllers`: when true, controller pipes (PipeSequence,
+# PipeParallel, PipeCondition, PipeBatch) render as grouping containers around their children;
+# when false, they collapse out of the graph and edges connect stuff nodes directly.
+show_batch_controller = true
+
+[interpreter.pipeline_execution.graph.reactflow.style]
+theme = "dark"
+palette = "dracula"
+
+[interpreter.scan]
+excluded_dirs = [
+  ".venv",
+  "venv",
+  "env",
+  ".env",
+  "virtualenv",
+  ".virtualenv",
+  ".git",
+  "__pycache__",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".ruff_cache",
+  "node_modules",
+  "results",
+]
+
+####################################################################################################
+# Method tree limits — how large a method tree a local load lists
+####################################################################################################
+
+[interpreter.method_tree_limits]
+# A local run, validation or load reads every method from its method tree: a method's folder, a .mthds file named
+# alone, a library directory, a dependency package. Listing a tree stops before reading any file once the tree
+# passes one of these limits, so a directory handed over by mistake, such as a home directory, is refused in moments
+# rather than read in full. They are this machine's own, not the hosted plane's: raise them in your project's
+# .pipelex/pipelex.toml for a method that needs more. max_file_bytes, the size of one file, is not checked unless set.
+max_files = 10000
+max_total_bytes = 1073741824
+
+####################################################################################################
+# Method limits — what this runtime accepts of a method it loads for a validation or a run
+####################################################################################################
+
+[interpreter.method_limits]
+# The most items a method may declare for one slot: an input or an output written Concept[N], or a controller step's
+# nb_output = N. A validation's dry run builds one mock item per declared item, so this bounds what a few lines of a
+# method can make it build. A method declaring more is refused when it loads, before anything is built. It is this
+# runtime's limit, not a rule of the language: a request to the API server may carry its own maximum, which only
+# raises this one, and a project raises it in its .pipelex/pipelex.toml. It also bounds a run's output_multiplicity.
+# At most max_declared_item_count_ceiling.
+max_declared_item_count = 1000
+# The most a request's own max_declared_item_count may state, and the most max_declared_item_count above may be. A
+# request's maximum is read from its JSON body, so a caller could otherwise raise its own limit: keep this at the
+# deployment's maximum, and raise it only behind a trusted front that sets each request's maximum itself, such as a
+# hosted plane deriving it from the caller's plan. At most 999999999.
+max_declared_item_count_ceiling = 1000
+# The most mock items one in-process dry run or one validation builds in all, whatever the slots: the per-slot maximum
+# leaves their sum and their products unbounded, such as many inputs each declaring the maximum, or a batch over a list
+# whose every branch builds another list. A dry run that would build more is refused. A distributed dry run counts each
+# worker activity against a budget of its own. A mock text counts as one item, whatever its length, and a mock object
+# counts one item for itself and one for every object nested in it, at any depth. A request cannot change it.
+max_dry_run_mock_items = 100000
+# The most image fields one structure may hold at any depth, counting each place a nested structure is held, when a
+# template reads it: a template is analyzed for the images it reaches, and a structure whose every level holds the level
+# below more than once holds a number of them that doubles with each level. A pipe whose template reads a structure
+# holding more is refused when it is built. A request cannot change it.
+max_nested_image_paths = 1000
+# The most characters one in-process dry run or one validation builds of the mock texts filled to a field's constraints,
+# such as a min_length, a pattern or a format: the mock-item budget above counts a text once, whatever its length. A dry
+# run that would build more is refused. A distributed dry run counts each worker activity against a budget of its own. A
+# request cannot change it.
+max_dry_run_mock_text_characters = 20000000
+# The most time, in seconds, the searches of the patterns a method's contract facts state may take together in its
+# examples and defaults while one method load judges them, each search still stopped at 0.1 s: a pattern that backtracks
+# on many examples would otherwise hold the load's thread for as long as it has examples. A load past it refuses the
+# pattern it was searching as malformed. A request cannot change it.
+max_method_load_pattern_search_seconds = 5.0
+# The most time, in seconds, the searches of the patterns a method's contract facts state may take in one run's input
+# values in each of the two steps that check them, each search still stopped at 0.1 s and the values of one input at 1 s:
+# the shaping of its structured inputs' fields has this budget, and the check of every slot's values at its entry pipe's
+# input gate has it again. A value searched past it is refused as not checked. A request cannot change it.
+max_run_input_pattern_search_seconds = 5.0
+# How many fields an example of a concept's shape renders before it stops expanding nested concepts: the example a
+# refused input's message quotes, an inputs template, and an output's JSON or Python rendering. Past it, a nested
+# concept is named, ClassName(...), rather than expanded: a concept whose fields each hold the next concept describes an
+# example that multiplies at every level. An ordinary concept's example is far smaller, so it is written whole.
+max_expected_shape_fields = 1000
+# The most pipe visits made when walking the entry pipe to find which steps will read a run's file inputs, a pipe
+# reached with the same tracked inputs being visited once. A method whose walk would visit more is refused by its
+# validation, which walks each pipe it dry-runs, and by a run with file inputs before any input is stored. A method of
+# ordinary size visits far fewer.
+max_file_input_walk_visits = 10000
+# The most nodes one description of shapes holds, counting a concept or a class at every place it is held: the input and
+# output form descriptors of a method's pipes, each derived once for all of them, and the shape of one input of a
+# PipeDocGen step that its template is checked against. A concept whose fields each hold several fields of the next one
+# describes a tree that multiplies at every level, so past it, every further concept or class reached is described as
+# unknown: the descriptor's unknown node, an input shape's any. Nothing is refused. A method of ordinary size describes
+# far fewer.
+max_shape_description_nodes = 100000
+# A value a run builds may hold one part in several places: a PipeCompose field written { from = "x" } holds the very
+# value x names. Written out, as a response, a stored result or a step of the run's graph, a shared part is repeated
+# wherever it is reached, so a chain of steps that each copy the last value into two fields doubles what is written at
+# every step. A value whose writing would repeat more than max_repeated_values values (each object, list, field value
+# or list item), or more than max_repeated_characters characters of text, beyond the distinct parts it holds, is
+# refused, and its run with it. A value that shares nothing is never refused, however large.
+max_repeated_values = 1000000
+max_repeated_characters = 100000000
+# The most time, in seconds, the dry runs of one in-process validation may take together: its dry run of every pipe of
+# the method and the dry run that draws its graph, the method's loads not counted. Past it they are stopped and the validation is refused. A dry run
+# calls no model, so an ordinary method validates well within it. A run has no such deadline. A request cannot change it.
+max_validation_dry_run_seconds = 180.0
+
+[interpreter.builder]
+fix_loop_max_attempts = 10
+default_output_dir = "."
+default_bundle_file_name = "bundle"
+default_directory_base_name = "pipeline"
+
+####################################################################################################
+# Run — where `pipelex run` and `pipelex-agent run` execute a method
+####################################################################################################
+
+[run]
+# Where a run executes when the command passes neither --hosted nor --local:
+# - "local" runs on this machine, on the backends configured in .pipelex/inference/ (your own provider keys)
+# - "hosted" runs on the hosted Pipelex API, with the key in PIPELEX_API_KEY (the environment or ~/.pipelex/.env),
+#   at the origin in PIPELEX_BASE_URL (https://api.pipelex.com when unset)
+execution = "local"
+
+####################################################################################################
+# Kit Config
+####################################################################################################
+
+[kit]
+# Agent rule files to install (used by `pipelex-dev kit rules`)
+# Each entry is one of: "cursor", "agents", "claude"
+# - "cursor" installs .cursor/rules/*.mdc files (cannot be combined with others)
+# - "agents" / "claude" install AGENTS.md / CLAUDE.md respectively — both can be listed together
+preferred_agent_targets = ["claude", "agents"]
+
+####################################################################################################
+# Usage statistics — the anonymous counts pipelex sends to the Pipelex project
+####################################################################################################
+
+[usage_stats]
+# Whether pipelex may send anonymous usage statistics: counts of commands, runs, pipe types, models and tokens,
+# never a method, a prompt, an input, an output, a file name or a pipe name (https://docs.pipelex.com/latest/setup/usage-statistics/).
+# Only `false` has an effect, and only in two places: this packaged file, for a packager shipping pipelex with statistics
+# off, and a project's own .pipelex/pipelex.toml, for a team turning them off for everyone working in the project.
+# For yourself, run `pipelex usage-stats disable` or set DO_NOT_TRACK=1.
+enabled = true

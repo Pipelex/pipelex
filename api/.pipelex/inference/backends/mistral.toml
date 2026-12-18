@@ -97,6 +97,8 @@ thinking_mode = "manual"
 
 # --- Mistral Large Series -----------------------------------------------------
 # Mistral Large 3 is deprecated in favour of Mistral Large 4
+# Mistral Large 4 always reasons. Probed on 2026-12-18: its API refuses reasoning_effort none and names low, medium and
+# high as the values it supports, and it reasons when the request carries none.
 [mistral-large-2512]
 model_id = "mistral-large-2512"
 max_tokens = 262144
@@ -118,6 +120,8 @@ inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 0.7, output = 2.1 }
 thinking_mode = "manual"
+listed_constraints = ["thinking_cannot_be_disabled"]
+valued_constraints = { reasoning_levels = ["low", "medium", "high"] }
 
 [mistral-large]
 model_id = "mistral-large-latest"
@@ -126,6 +130,8 @@ inputs = ["text", "images", "pdf"]
 outputs = ["text", "structured"]
 costs = { input = 0.7, output = 2.1 }
 thinking_mode = "manual"
+listed_constraints = ["thinking_cannot_be_disabled"]
+valued_constraints = { reasoning_levels = ["low", "medium", "high"] }
 
 # --- Mistral 5 Series ---------------------------------------------------------
 # Public Preview. Probed on 2026-12-18: they always reason (reasoning_effort takes low, high or max and refuses none)
@@ -138,7 +144,11 @@ outputs = ["text", "structured"]
 costs = { input = 0.21, output = 0.6 }
 thinking_mode = "manual"
 listed_constraints = ["thinking_cannot_be_disabled"]
-valued_constraints = { fixed_temperature = 1 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "low",
+  "high",
+  "max",
+] }
 
 [mistral-5-nano]
 model_id = "mistral-5-0-nano"
@@ -148,7 +158,11 @@ outputs = ["text", "structured"]
 costs = { input = 0.105, output = 0.3 }
 thinking_mode = "manual"
 listed_constraints = ["thinking_cannot_be_disabled"]
-valued_constraints = { fixed_temperature = 1 }
+valued_constraints = { fixed_temperature = 1, reasoning_levels = [
+  "low",
+  "high",
+  "max",
+] }
 
 ################################################################################
 # EXTRACTION MODELS
