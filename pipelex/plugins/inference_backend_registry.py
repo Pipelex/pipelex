@@ -1,8 +1,11 @@
+import importlib.metadata
 import importlib.util
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, TypeAlias
+
+from packaging.requirements import Requirement
 
 from pipelex.cogt.exceptions import InferenceBackendLibraryError
 from pipelex.cogt.inference.inference_worker_abstract import InferenceWorkerAbstract
@@ -11,6 +14,7 @@ from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.plugins.exceptions import InferenceBackendNotFoundError
 from pipelex.system.exceptions import MissingDependencyError
+from pipelex.tools.misc.package_utils import get_package_name
 
 if TYPE_CHECKING:
     from pipelex.cogt.llm.llm_job_components import LLMJobParams
@@ -120,11 +124,35 @@ def require_sdk(*, spec: str | Sequence[str], extra: str, msg: str, dependency_n
         raise MissingDependencyError(dependency_name or ",".join(missing), extra, msg)
 
 
+def require_extra(*, extra: str, msg: str) -> None:
+    """Raise ``MissingDependencyError`` if a package of pipelex's ``extra`` is absent, or at a version the extra refuses.
+
+    For a built-in backend that needs more than an importable SDK. An extra's versions bind only the install that names
+    it, so a package installed apart from it, or left behind by an upgrade of pipelex alone, can be too old for the
+    worker. The versions are read from pipelex's own metadata, so they are written once, in its ``pyproject.toml``.
+    """
+    unmet: list[str] = []
+    for line in importlib.metadata.requires(get_package_name()) or []:
+        requirement = Requirement(line)
+        marker = requirement.marker
+        if marker is None or marker.evaluate({"extra": ""}) or not marker.evaluate({"extra": extra}):
+            continue
+        try:
+            installed_version = importlib.metadata.version(requirement.name)
+        except importlib.metadata.PackageNotFoundError:
+            unmet.append(f"{requirement.name}{requirement.specifier}")
+            continue
+        if not requirement.specifier.contains(installed_version, prereleases=True):
+            unmet.append(f"{requirement.name}{requirement.specifier}")
+    if unmet:
+        raise MissingDependencyError(", ".join(unmet), extra, msg)
+
+
 @dataclass(frozen=True)
 class ReasoningLevelVocabulary:
     """The reasoning levels an LLM worker sends a model declaring `reasoning_levels`, and the thinking mode it sends them in.
 
-    A worker reads a model's `reasoning_levels` in one thinking mode only: the OpenAI workers send an effort to a manual
+    A worker reads a model's `reasoning_levels` in one thinking mode only: the OpenAI and Mistral workers send an effort to a manual
     model, the Google worker a thinking level to an adaptive one, and a model in any other mode never has its levels read.
     """
 

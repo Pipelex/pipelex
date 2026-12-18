@@ -55,7 +55,7 @@ When configuring LLM jobs, you can set:
 
 ### Reasoning Levels per Provider
 
-Each provider that takes a reasoning setting has a subsection of `[inference.llm]` holding its `effort_to_level_map`, which maps each `reasoning_effort` to the provider's level, and the OpenAI and Google subsections also hold `default_reasoning_levels`, the levels a model is taken to accept when its backend file declares no `reasoning_levels`:
+Each provider that takes a reasoning setting has a subsection of `[inference.llm]` holding its `effort_to_level_map`, which maps each `reasoning_effort` to the provider's level, and the OpenAI, Google and Mistral subsections also hold `default_reasoning_levels`, the levels a model is taken to accept when its backend file declares no `reasoning_levels`:
 
 ```toml
 [inference.llm.openai]
@@ -63,6 +63,9 @@ default_reasoning_levels = ["none", "low", "medium", "high", "xhigh"]
 
 [inference.llm.google]
 default_reasoning_levels = ["minimal", "low", "medium", "high"]
+
+[inference.llm.mistral]
+default_reasoning_levels = ["high"]
 ```
 
 A level the effort maps to that the model does not accept is sent as the next level up that it accepts, or its highest accepted level when none is above, so with these defaults efforts `minimal` and `max` reach an OpenAI model as `low` and `xhigh`, and efforts `xhigh` and `max` reach a Gemini model as `high`, unless the model declares the higher level. The maps, the defaults and the clamping are described in [Reasoning Controls](../../under-the-hood/reasoning-controls.md#levels-a-model-accepts).
