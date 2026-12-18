@@ -3,8 +3,9 @@
 The shared Classify step reads the status ladder, and for most providers that is enough. It is not
 enough here: **every validation failure this API produces is a `400`** — an illegal question, a
 state over the context limit and a model name that does not exist all arrive under the same status,
-and the ladder reads all three as "the provider rejected your content". The three have nothing in
-common: one is our own bug, one is the caller's material, one is the deck.
+and the ladder reads a `400` it finds no signal in as a refusal nothing explains. These three can be
+explained, and have nothing in common: one is our own bug, one is the caller's material, one is the
+deck.
 
 What separates them is the body. TypeSafe answers with a `detail` that is either an object carrying
 an ``error_type`` or a bare sentence, and the Extract step lifts that into ``provider_error_code``.
@@ -46,7 +47,7 @@ def classify_typesafe_error(metadata: SDKErrorEnvelope) -> ClassificationResult:
             )
         case code if code == TYPESAFE_MAX_TOKENS_EXCEEDED_ERROR_TYPE:
             # The state plus the longest question went over the context limit. The caller's
-            # material is what has to shrink, and the ladder's 400 arm happens to agree.
+            # material is what has to shrink.
             return ClassificationResult(
                 category=InferenceErrorCategory.CONTENT,
                 user_action_kind=UserActionKind.CHANGE_INPUT,
@@ -62,13 +63,9 @@ def classify_typesafe_error(metadata: SDKErrorEnvelope) -> ClassificationResult:
                     error_code=CoreCode.MODEL_UNAVAILABLE,
                     is_model_not_found=True,
                 )
-            # Some other misuse of the API. It is still not the caller's content — which is all the
-            # ladder's 400 arm would have said — but nothing here knows what to tell them to change.
-            return ClassificationResult(
-                category=InferenceErrorCategory.CONFIGURATION,
-                user_action_kind=UserActionKind.CONTACT_SUPPORT,
-                error_code=CoreCode.RUNTIME_UNEXPECTED,
-            )
+            # Some other misuse of the API, which nothing here can explain: the ladder reads it as it
+            # reads any provider's unexplained 400.
+            return classify_inference_error(metadata, family=InferenceErrorFamily.JUDGMENT)
         case code if code == TYPESAFE_MALFORMED_REQUEST_CODE:
             # A bare-sentence ``detail``: the question itself was illegal — no instructions and no
             # criteria, a rating scale past the vendor's cap. Our own validation is supposed to

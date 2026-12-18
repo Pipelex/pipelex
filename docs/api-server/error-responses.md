@@ -226,7 +226,7 @@ The HTTP status of a failure the runtime raised is the one its code declares in 
 - **429** — `provider.rate_limited`: an upstream inference provider rate-limited the run, a retry can succeed, and `Retry-After` is set when the provider gave a delay. Only `POST /v1/execute` runs inference, so only `/execute` can produce it.
 - **500** — the operator's configuration, such as `pipelex.config.variable_missing` or `pipelex.config.invalid`, and the catch-all `runtime.unexpected`.
 - **501** — something this deployment does not serve: `model.unavailable`, a model it serves no backend for; `runtime.unsupported`, async pipeline execution (`POST /v1/start`) on a deployment that does not provide it. Nothing is broken, and a caller meets the refusal each time it asks, so its log line is a warning, never an error (see [Logging](logging.md)).
-- **502** — an upstream service failed: `provider.unavailable`, `provider.failed`, `provider.quota_exhausted`, `provider.credential_refused`, `method.fetch_failed`. A **504** is `provider.timeout`.
+- **502** — an upstream service failed: `provider.unavailable`, `provider.failed`, `provider.quota_exhausted`, `provider.credential_refused`, `method.fetch_failed`, and `pipelex.provider.request_refused`, a request the provider refused for a reason the runtime does not recognize, which only the operator view gives, in `diagnostics.provider.message`. A **504** is `provider.timeout`.
 
 A few runtime refusals worth knowing by their code:
 

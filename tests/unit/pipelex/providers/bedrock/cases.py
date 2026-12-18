@@ -46,7 +46,7 @@ class BedrockLLMErrorHandlingCases:
             "validation_exception",
             "ValidationException",
             "Invalid parameter: max_tokens must be positive",
-            InferenceErrorCategory.CONTENT,
+            InferenceErrorCategory.UNKNOWN,
             None,
         ),
         (

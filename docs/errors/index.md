@@ -76,6 +76,14 @@ Refusals of a run's input that name a fact no core code carries.
 | [`pipelex.input.image_dimensions_unsupported`](pipelex/input/image_dimensions_unsupported.md) | An input image's dimensions are outside what the model reads | `input` | `no` | `422` |
 | [`pipelex.input.prompt_too_large`](pipelex/input/prompt_too_large.md) | A prompt's text and images together exceed what the model takes in one request | `input` | `no` | `422` |
 
+## pipelex.provider { #pipelex-provider }
+
+Refusals of an inference provider that no core code describes.
+
+| Code | Title | Domain | Retry | Status |
+|---|---|---|---|---|
+| [`pipelex.provider.request_refused`](pipelex/provider/request_refused.md) | The provider refused the request | `runtime` | `no` | `502` |
+
 ## pipelex.storage { #pipelex-storage }
 
 Pipelex's storage addresses and uploads.

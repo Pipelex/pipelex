@@ -8,7 +8,9 @@ Distills an ``HfHubHTTPError`` / ``InferenceTimeoutError`` into a
 from __future__ import annotations
 
 import httpx
+import pytest
 from huggingface_hub.errors import HfHubHTTPError, InferenceTimeoutError
+from huggingface_hub.utils._http import hf_raise_for_status
 
 from pipelex.cogt.inference.error_classification import extract_huggingface_metadata
 
@@ -52,6 +54,15 @@ class TestExtractHuggingFaceMetadata:
         )
         metadata = extract_huggingface_metadata(exc)
         assert metadata.provider_error_code == "InvalidInput"
+
+    @pytest.mark.parametrize("body", [{"error": "bad steps"}, {"detail": "bad steps"}, {"message": "bad steps"}])
+    def test_the_message_carries_the_providers_words_once(self, body: dict[str, str]) -> None:
+        """The hub renders ``error`` into its own text and drops the other shapes, whose sentence the extractor adds."""
+        response = httpx.Response(status_code=400, json=body, request=httpx.Request("POST", "https://router.huggingface.co/test"))
+        with pytest.raises(HfHubHTTPError) as exc_info:
+            hf_raise_for_status(response)
+
+        assert extract_huggingface_metadata(exc_info.value).message.count("bad steps") == 1
 
     def test_html_body_falls_back_to_raw_string(self) -> None:
         exc = _make_hf_http_error(502, body_text="<html>bad gateway</html>")

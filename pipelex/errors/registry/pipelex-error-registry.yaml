@@ -2,9 +2,9 @@
 #
 # One entry per Pipelex code: a code under the `pipelex` extension prefix, which the MTHDS core
 # registry registers to Pipelex. A Pipelex code names a situation the core codes leave to an
-# implementation: billing, organizations, the hosted catalog, Pipelex's storage, its own
-# configuration and plugins, and the components it ships, such as its document engines and the
-# Daytona sandbox. Each entry declares every member its code needs, in the MTHDS registry format,
+# implementation: billing, an inference provider's unexplained refusals, organizations, the hosted
+# catalog, Pipelex's storage, its own configuration and plugins, and the components it ships, such
+# as its document engines and the Daytona sandbox. Each entry declares every member its code needs, in the MTHDS registry format,
 # and the format's JSON Schema refuses an entry with a member missing.
 #
 # This file is the single source. `make generate-error-registry` (`ger`, `pipelex-dev generate-error-registry`)
@@ -30,6 +30,7 @@ families:
   - {family: pipelex.run, description: "Pipelex's extensions to runs."}
   - {family: pipelex.request, description: "Refusals of a request's shape that name a fact no core code carries."}
   - {family: pipelex.input, description: "Refusals of a run's input that name a fact no core code carries."}
+  - {family: pipelex.provider, description: "Refusals of an inference provider that no core code describes."}
   - {family: pipelex.storage, description: "Pipelex's storage addresses and uploads."}
   - {family: pipelex.security, description: "Pipelex's own refusals made for safety, each recorded as a security event."}
   - {family: pipelex.config, description: "The runtime's own configuration."}
@@ -417,6 +418,26 @@ codes:
     what_to_do: "Send fewer images, lighter ones or a shorter text, so the prompt weighs less than `params.limit` bytes, then run the method again."
     see:
       - {title: "Judgment", href: "features/judgment.md"}
+
+  # --- pipelex.provider. ------------------------------------------------------------------
+
+  - code: pipelex.provider.request_refused
+    title: "The provider refused the request"
+    domain: runtime
+    retry: "no"
+    raised_as: problem
+    status: 502
+    detail: "The provider refused the request made to the model '{model}', for a reason the runtime does not recognize."
+    steps:
+      actor: {kind: report, detail: "Report this to whoever runs the runtime, who can read the provider's own reason."}
+      other: {kind: report, detail: "Report this to whoever runs the runtime, who can read the provider's own reason."}
+    params:
+      model: {type: identifier, description: "The model the request was made to."}
+      provider: {type: identifier, optional: true, description: "The provider that refused the request, when it is known."}
+    meaning: "The inference provider answered the request with an HTTP 400, and nothing in its answer matches a refusal the runtime recognizes, such as inputs over what the model can read, a file over the provider's size limit or a content policy. The request the runtime built may be at fault, and so may a setting or an input of the method, so the failure is reported to whoever runs the runtime. The same request would be refused again."
+    what_to_do: "Report the problem to whoever runs the runtime, with its `pipeline_run_id` when it has one. If you run the runtime, read the provider's own words in `diagnostics.provider.message`, which only the operator's view of the problem carries."
+    see:
+      - {title: "Error Model", href: "under-the-hood/error-model.md"}
 
   # --- pipelex.storage. -------------------------------------------------------------------
 

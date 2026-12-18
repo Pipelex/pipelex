@@ -148,7 +148,7 @@ class TestMistralLLMWorkerObjectErrorHandling:
         assert metadata is not None
         assert metadata.status_code == 400
 
-    async def test_wrapped_bad_request_generic_is_content(self, mocker: MockerFixture) -> None:
+    async def test_wrapped_bad_request_generic_is_an_unexplained_refusal(self, mocker: MockerFixture) -> None:
         worker = _make_worker(mocker)
         sdk_exc = _make_mistral_error(400, "Invalid parameter: temperature must be between 0 and 1")
         wrapped = wrap_in_instructor_retry(sdk_exc)
@@ -157,9 +157,9 @@ class TestMistralLLMWorkerObjectErrorHandling:
         with pytest.raises(LLMCompletionError) as exc_info:
             await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-        assert exc_info.value.error_category is InferenceErrorCategory.CONTENT
+        assert exc_info.value.error_category is InferenceErrorCategory.UNKNOWN
         assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHANGE_INPUT
+        assert exc_info.value.user_action.kind is UserActionKind.CONTACT_SUPPORT
         metadata = exc_info.value.provider_metadata
         assert metadata is not None
         assert metadata.status_code == 400

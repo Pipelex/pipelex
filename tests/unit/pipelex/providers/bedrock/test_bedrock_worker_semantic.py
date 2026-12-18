@@ -68,7 +68,7 @@ class TestBedrockWorkerSemantic:
             ("ThrottlingException", "Quota limit exceeded for this account", 429, InferenceErrorCategory.TRANSIENT, UserActionKind.WAIT_AND_RETRY),
             ("ThrottlingException", "Rate exceeded", 429, InferenceErrorCategory.TRANSIENT, UserActionKind.WAIT_AND_RETRY),
             ("AccessDeniedException", "Not authorized", 403, InferenceErrorCategory.CONFIGURATION, UserActionKind.CHECK_CREDENTIALS),
-            ("ValidationException", "Invalid request", 400, InferenceErrorCategory.CONTENT, UserActionKind.CHANGE_INPUT),
+            ("ValidationException", "Invalid request", 400, InferenceErrorCategory.UNKNOWN, UserActionKind.CONTACT_SUPPORT),
             ("ModelNotReadyException", "Model not ready", 503, InferenceErrorCategory.TRANSIENT, UserActionKind.WAIT_AND_RETRY),
             ("ServiceUnavailableException", "Service unavailable", 503, InferenceErrorCategory.TRANSIENT, UserActionKind.WAIT_AND_RETRY),
             # Unhandled error code on a 4xx status: non-retryable client error, not TRANSIENT.

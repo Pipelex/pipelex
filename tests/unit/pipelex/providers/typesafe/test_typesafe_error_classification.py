@@ -14,6 +14,7 @@ from pipelex.cogt.inference.error_classification import (
 from pipelex.cogt.inference.error_classify import InferenceErrorFamily
 from pipelex.cogt.inference.error_render import render_inference_error
 from pipelex.cogt.inference.provider_name import ProviderName
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.providers.typesafe.typesafe_error_classification import classify_typesafe_error
 from tests.unit.pipelex.providers.typesafe.cases import TypesafeCases, rebuild_recorded_exception
 
@@ -143,6 +144,21 @@ class TestTypesafeErrorClassification:
         assert metadata.provider_error_code is None
         assert classification.category is category
         assert classification.user_action_kind is user_action_kind
+
+    def test_another_misuse_of_the_api_is_an_unexplained_refusal(self) -> None:
+        """An ``api_usage_error`` about anything but the model's name reads as any provider's 400 nothing explains."""
+        exception = TypeSafeAPIError(
+            status=400, body={"detail": {"error_type": TYPESAFE_API_USAGE_ERROR_TYPE, "message": "too many assets"}}, headers=Headers()
+        )
+        metadata = extract_typesafe_metadata(exception)
+        classification = classify_typesafe_error(metadata)
+
+        assert metadata.provider_error_code == TYPESAFE_API_USAGE_ERROR_TYPE
+        assert "too many assets" in metadata.message
+        assert classification.category is InferenceErrorCategory.UNKNOWN
+        assert classification.user_action_kind is UserActionKind.CONTACT_SUPPORT
+        assert classification.error_code == PipelexErrorCode.PROVIDER_REQUEST_REFUSED
+        assert classification.is_model_not_found is False
 
     def test_a_rate_limit_carries_its_retry_after(self) -> None:
         exception = TypeSafeRateLimitError(status=429, body={"detail": "Rate limit exceeded"}, headers=Headers({"retry-after": "3"}))
