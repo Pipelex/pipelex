@@ -1049,9 +1049,10 @@ async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str, 
     # On top of the composite router's shared 401/413/422/500: a `read_scope` outside the caller's own (403), the
     # `method_ref` package-not-found 404, the provider rate-limit passthrough (429) — `/execute` is the only route that runs inference, so
     # it is the only one that can be rate-limited upstream — or a caller past its share of `method_ref` fetches (429) and a fetch
-    # past its deadline (503), an upstream service failing the run (502) or not answering in time (504),
-    # the 409 of a client-supplied `pipeline_run_id` still registered for an in-flight run, as on `/start`, and the custom-code sandbox gate's 501 on a
-    # bundle or a fetched package. Its 500 names, beside the shared one's codes, a damaged blob a `files` map names by hash.
+    # past its deadline (503), an upstream service failing the run (502) or not answering in time (504), the 409 of a
+    # client-supplied `pipeline_run_id` still registered for an in-flight run, as on `/start`, and the custom-code sandbox
+    # gate's 501 on a bundle or a fetched package. Its 500 names, beside the shared one's codes, a damaged blob a `files`
+    # map names by hash.
     responses={
         403: PROBLEM_403_READ_SCOPE,
         404: PROBLEM_404_METHOD_PACKAGE,

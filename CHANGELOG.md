@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **A request the provider refuses has its own error code (Breaking)**: when an inference provider answered an HTTP 400 that Pipelex had no specific reading for, the run failed as `runtime.unexpected`, "The runtime met an unexpected error", with an HTTP 500 and a tip that blamed the prompt. It now fails as `pipelex.provider.request_refused`, the first code of the new `pipelex.provider` family, with an HTTP 502: the caller reads that the provider refused the request made to the model, and the tip no longer blames the prompt. The call is still not retried, and the failure still reaches the error trackers. The provider's own words stay in the operator's diagnostics and never reach a caller. On Azure's image models, and on HuggingFace for some answers, those words were missing from the diagnostics too, which named the status alone; they are now there whenever the provider's error states them in its usual JSON form. A 400 Pipelex recognizes, such as inputs over the context window, a file over the size limit, a content policy or a spent quota, keeps its code, and so does every other 4xx.
+- **The API's OpenAPI document declares the 502 and the 504 of `POST /v1/execute`**: the route already answered both when an inference provider or the fetch of a `method_ref` failed, and the document now says so, with the codes each one carries.
+
 ## [v0.141.0] - 2026-12-18
 
 ### Added
@@ -11,11 +18,6 @@
 
 - **The graph page's viewer is `@pipelex/mthds-ui` 0.81.0 (Breaking)**: it was 0.11.0. The page gains the style menu, full screen, an image download and the choice of every direction, and a dry run's steps carry no success mark. It shows a data node's recorded value from the run's I/O contracts and form descriptors, which the page now embeds for the graph's own pipes. `pipelex graph render` takes them from the three files beside the graph file, so keep `pipe_io_contracts.json`, `input_form.json` and `output_form.json` with a saved graph: without them its page shows each data node's concept and structure alone. A dry run's page shows no values, since a dry run makes them up.
 - **`dry_run_pipeline`'s return shape (Breaking)**: it returns a `DryRunPipelineResult` with the fields `graph_spec`, `pipe_ref`, `method_sources` and `pipe_io_artifacts`, where it returned the first two as a pair. Read the fields by name instead of unpacking two values.
-
-### Changed
-
-- **A request the provider refuses has its own error code (Breaking)**: when an inference provider answered an HTTP 400 that Pipelex had no specific reading for, the run failed as `runtime.unexpected`, "The runtime met an unexpected error", with an HTTP 500 and a tip that blamed the prompt. It now fails as `pipelex.provider.request_refused`, the first code of the new `pipelex.provider` family, with an HTTP 502: the caller reads that the provider refused the request made to the model, and the tip no longer blames the prompt. The call is still not retried, and the failure still reaches the error trackers. The provider's own words stay in the operator's diagnostics and never reach a caller. On Azure's image models, and on HuggingFace for some answers, those words were missing from the diagnostics too, which named the status alone; they are now there whenever the provider's error states them in its usual JSON form. A 400 Pipelex recognizes, such as inputs over the context window, a file over the size limit, a content policy or a spent quota, keeps its code, and so does every other 4xx.
-- **The API's OpenAPI document declares the 502 and the 504 of `POST /v1/execute`**: the route already answered both when an inference provider or the fetch of a `method_ref` failed, and the document now says so, with the codes each one carries.
 
 ### Fixed
 
