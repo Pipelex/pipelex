@@ -1,13 +1,18 @@
 from pipelex.cogt.inference.inference_worker_abstract import InferenceWorkerAbstract
 from pipelex.cogt.llm.llm_job_components import LLMJobParams
+from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.backend import InferenceBackend
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.plugins.contract import PLUGIN_API_VERSION
-from pipelex.plugins.inference_backend_registry import InferenceFamily, require_sdk
+from pipelex.plugins.inference_backend_registry import InferenceFamily, ReasoningLevelVocabulary, require_sdk
 from pipelex.plugins.model_handle import ModelHandle
 from pipelex.plugins.registrar import PluginRegistrar
 from pipelex.plugins.sdk_client_registry import SdkClientRegistry
+from pipelex.providers.mistral.mistral_config import MISTRAL_REASONING_LEVELS
 from pipelex.reporting.reporting_protocol import ReportingProtocol
+
+# The Mistral worker sends a manual model an effort, which its `reasoning_levels` may hold to part of Mistral's
+_MISTRAL_REASONING_VOCABULARY = ReasoningLevelVocabulary(levels=MISTRAL_REASONING_LEVELS, thinking_mode=ThinkingMode.MANUAL)
 
 _MISTRAL_MISSING_MSG = (
     "The mistralai SDK is required in order to use Mistral models through the mistralai client. "
@@ -97,7 +102,11 @@ class MistralPlugin:
 
     def register(self, registrar: PluginRegistrar) -> None:
         registrar.add_inference_backend(
-            family=InferenceFamily.LLM, sdk="mistral", make_worker=_make_mistral_worker, check_llm_request=_check_mistral_request
+            family=InferenceFamily.LLM,
+            sdk="mistral",
+            make_worker=_make_mistral_worker,
+            check_llm_request=_check_mistral_request,
+            reasoning_levels=_MISTRAL_REASONING_VOCABULARY,
         )
         registrar.add_inference_backend(family=InferenceFamily.EXTRACT, sdk="mistral", make_worker=_make_mistral_extract_worker)
         registrar.add_model_lister(sdk="mistral", lister=_list_mistral_models)

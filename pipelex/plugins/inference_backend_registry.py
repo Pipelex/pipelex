@@ -124,7 +124,7 @@ def require_sdk(*, spec: str | Sequence[str], extra: str, msg: str, dependency_n
 class ReasoningLevelVocabulary:
     """The reasoning levels an LLM worker sends a model declaring `reasoning_levels`, and the thinking mode it sends them in.
 
-    A worker reads a model's `reasoning_levels` in one thinking mode only: the OpenAI workers send an effort to a manual
+    A worker reads a model's `reasoning_levels` in one thinking mode only: the OpenAI and Mistral workers send an effort to a manual
     model, the Google worker a thinking level to an adaptive one, and a model in any other mode never has its levels read.
     """
 

@@ -27,6 +27,7 @@ from pipelex.cogt.llm.structured_output import StructureMethod
 from pipelex.providers.mistral.mistral_config import MistralConfig
 from pipelex.providers.mistral.mistral_factory import MistralFactory
 from pipelex.providers.mistral.mistral_llm_worker import MistralLLMWorker
+from tests.helpers.reasoning_levels import shipped_llm_config
 
 if TYPE_CHECKING:
     from unittest.mock import AsyncMock
@@ -34,16 +35,6 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
     from pipelex.cogt.llm.thinking_mode import ThinkingMode
-
-MISTRAL_LEVEL_MAP: dict[str, str] = {
-    "none": "disabled",
-    "minimal": "reasoning",
-    "low": "reasoning",
-    "medium": "reasoning",
-    "high": "reasoning",
-    "xhigh": "reasoning",
-    "max": "reasoning",
-}
 
 
 def _response(message: AssistantMessage) -> ChatCompletionResponse:
@@ -90,6 +81,7 @@ def make_worker(
     model.thinking_mode = thinking_mode
     model.structure_method = structure_method
     model.accepts_temperature = accepts_temperature
+    model.reasoning_levels = None
     worker.inference_model = model
     worker.default_max_tokens = 4096
     worker.mistral_factory = MistralFactory()
@@ -97,7 +89,7 @@ def make_worker(
     worker.instructor_for_objects = from_mistral(client=sdk_client, mode=structure_method.as_instructor_mode(), use_async=True)
 
     config = mocker.MagicMock()
-    config.inference.llm.mistral = MistralConfig(effort_to_level_map=MISTRAL_LEVEL_MAP)
+    config.inference.llm.mistral = MistralConfig.model_validate(shipped_llm_config()["mistral"])
     mocker.patch("pipelex.providers.mistral.mistral_llm_worker.get_config", return_value=config)
     return worker, complete_async
 
