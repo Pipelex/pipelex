@@ -1,0 +1,42 @@
+# LLM Integration
+
+Deep integration with large language models for text generation, structured outputs, and vision tasks.
+
+## Overview
+
+Pipelex provides a unified interface for working with LLMs across providers. Write your prompt once, run it on any supported model. The runtime handles provider-specific API differences, token management, and response parsing.
+
+## Structured Output Generation
+
+Two approaches for structured outputs:
+
+- **Two-step** — Generate text first, then parse into a structured concept. More reliable for complex schemas.
+- **Direct JSON** — Generate structured JSON directly from the LLM using provider-native structured output features.
+
+The schema a provider is shown is the structure's own JSON Schema, adapted only where the provider refuses part of it. OpenAI's strict structured outputs, which the OpenAI Responses worker uses, accept the string formats `date-time`, `time`, `date`, `duration`, `email`, `hostname`, `ipv4`, `ipv6` and `uuid`, and refuse a request stating any other: the schema sent to OpenAI leaves such a format out, `uri` among them, and names it in the field's description, while the structure's validators still check the value the model writes (`pipelex/providers/openai/openai_strict_schema.py`). Anthropic's structured outputs accept `uri` too, Gemini's schema allows any format, and the tool modes of the other providers send no strict schema, so they are shown every format as it is.
+
+The provider is also given a name for the schema, as the name of the tool the model calls or of the JSON schema it fills, and that name is the concept's class name, `<domain>__<ConceptCode>`. Providers limit its length and refuse the whole request beyond it: 64 characters for OpenAI, 128 for Anthropic and Gemini, 256 for Mistral. A name over 64 characters, the `ListOf` that opens the name of a list included, is therefore sent as its beginning followed by a short hash of the whole name, so that `legal_tools_Contract_review_of_supplier_agreements__AgreementsWithTheirAppendix` is sent as `legal_tools_Contract_review_of_supplier_agreements__Agr_5e64caaa` (`pipelex/cogt/llm/provider_schema_name.py`). The strictest limit holds for every provider, because the worker for one provider's API also serves other providers and gateways. Only the name sent changes: the class, the concept's reference, the stored outputs and the generated code keep the full name, and a shorter name is sent as it is. A structure class written in Python is sent under its class name too, never under a `title` its `model_config` states, which is free text a provider may refuse as a name.
+
+See [`PipeStructure`](../building-methods/pipes/pipe-operators/PipeStructure.md) for direct text-to-structure conversion, [`PipeLLM`](../building-methods/pipes/pipe-operators/PipeLLM.md) for direct JSON generation, and [Build-time Elaboration](../under-the-hood/build-time-elaboration.md) for how `structuring_method = "preliminary_text"` is rewritten into a two-step sequence at load time.
+
+## Vision Language Models
+
+Include images and PDFs directly in LLM prompts using `@variable` syntax. Support for single documents, multiple documents, and mixed content (text + images + PDFs). The runtime automatically handles document rendering and provider-specific vision API formats.
+
+On a Mistral model whose catalog entry declares `pdf` among its inputs, the prompt's documents reach the model in structured-output requests as well as in text requests: each one is sent as a `document_url` part beside the text and images, so a structured answer reads the documents rather than the text alone.
+
+## Templating Style
+
+Choose how a pipe's inputs are tagged into its prompt — XML tags, back-tick fences, square brackets, or no tag at all. It is declared on the pipe (`templating_style`), with one runtime default for everything that declares nothing, so the same method renders the same prompt shape on every model.
+
+See [Templating Style](../building-methods/templating-style.md).
+
+## System Prompt Inheritance
+
+Define system prompts at the domain level and have them automatically inherited by all PipeLLM operators in that domain. Individual pipes can override the domain-level system prompt when needed.
+
+## Model Presets
+
+Named configurations (temperature, max tokens, model selection, etc.) for consistent model behavior. Define presets once in the model deck, then reference them by name across all your pipelines using `$preset_name` syntax.
+
+See [Optimize Cost & Quality](../building-methods/configure-ai-llm-to-optimize-methods.md).
