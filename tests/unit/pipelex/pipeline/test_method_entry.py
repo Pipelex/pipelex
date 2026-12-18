@@ -77,6 +77,48 @@ class TestMethodEntry:
         assert entry.pipe_ref == "entry_steps.extract"
         assert entry.tree_path == "steps/extract.mthds"
 
+    def test_a_manifest_names_the_pipe_of_the_domain_exporting_it(self, tmp_path: Path) -> None:
+        """A pipe of the same code in a domain the manifest does not export it from is no rival."""
+        _write(
+            directory=tmp_path,
+            files={
+                "METHODS.toml": _manifest(main_pipe="extract", exports={"entry_b": ["extract"]}),
+                "a.mthds": _bundle(domain="entry_a", pipe_code="extract", main_pipe="extract"),
+                "b.mthds": _bundle(domain="entry_b", pipe_code="extract", main_pipe=None),
+            },
+        )
+
+        entry = select_method_entry(tree=list_method_tree(tmp_path))
+
+        assert entry.pipe_ref == "entry_b.extract"
+        assert entry.tree_path == "b.mthds"
+
+    def test_a_signature_and_its_definition_in_one_domain_are_one_main_pipe(self, tmp_path: Path) -> None:
+        """Only several domains make a manifest's main_pipe ambiguous: two bundles of one domain define one pipe."""
+        signature = """domain = "entry_steps"
+
+[pipe.extract]
+description = "Summarize the text"
+inputs      = { text = "Text" }
+output      = "Text"
+"""
+        _write(
+            directory=tmp_path,
+            files={
+                "METHODS.toml": _manifest(main_pipe="extract", exports={"entry_steps": ["extract"]}),
+                "contracts.mthds": signature,
+                "steps.mthds": _bundle(domain="entry_steps", pipe_code="extract", main_pipe=None),
+            },
+        )
+
+        tree = list_method_tree(tmp_path)
+        entry = select_method_entry(tree=tree)
+        # The bundle holding the definition is the one the pipe runs from, whichever of the two sorts first.
+        assert (entry.pipe_ref, entry.tree_path) == ("entry_steps.extract", "steps.mthds")
+        candidates = read_method_candidates(tree=tree)
+        assert select_named_pipe(candidates=candidates, pipe_ref="entry_steps.extract", method_label="here") == entry
+        assert select_named_pipe(candidates=candidates, pipe_ref="extract", method_label="here") == entry
+
     @pytest.mark.parametrize(
         ("files", "expected", "expected_code", "expected_params"),
         [
@@ -127,7 +169,10 @@ class TestMethodEntry:
                     "a.mthds": _bundle(domain="entry_a", pipe_code="first", main_pipe=None),
                     "b/b.mthds": _bundle(domain="entry_b", pipe_code="first", main_pipe=None),
                 },
-                "declares the main_pipe 'first', which several of its bundles define: 'a.mthds' in domain 'entry_a', 'b/b.mthds' in domain 'entry_b'",
+                (
+                    "declares the main_pipe 'first', which bundles of several domains exporting it define: "
+                    "'a.mthds' in domain 'entry_a', 'b/b.mthds' in domain 'entry_b'"
+                ),
                 CoreCode.METHOD_REF_AMBIGUOUS,
                 {"ref": "first", "candidates": ["entry_a.first", "entry_b.first"]},
             ),

@@ -172,8 +172,8 @@ async def _generate_codegen_response(*, request: Request, request_data: CodegenR
     """The body of `codegen_mthds`, timed by `generation_report`, which an invalid verdict declares failed."""
 
     def _projection_response(resolution: ResolvedMethod) -> JSONResponse:
-        # `types` is concept-set-wide: no pipe is selected, so the method's manifest `main_pipe` is unused. A future
-        # per-pipe kind reads it off the resolution and hands it to `resolve_requested_pipe`.
+        # `types` is concept-set-wide: no pipe is selected, so the method's entry pipe is unused. A future
+        # per-pipe kind selects it as `/pipe-io` does, with `select_requested_pipe` and `select_default_pipe`.
         crate = resolution.crate
         generation_report.describe(crate=crate)
         emitted = emit_types(crate, target=request_data.target)

@@ -172,6 +172,18 @@ class _EnumeratedTier(BaseModel):
     tier: _Tier = _Tier.BASIC
 
 
+class _FreeStringTierMapping(BaseModel):
+    """`tiers` maps the user's own keys to any string."""
+
+    tiers: dict[str, str] = Field(default_factory=dict[str, str])
+
+
+class _EnumeratedTierMapping(BaseModel):
+    """The same mapping, its values held to the two spellings."""
+
+    tiers: dict[str, _Tier] = Field(default_factory=dict[str, _Tier])
+
+
 class _EnumeratedTierList(BaseModel):
     """`tiers` accepts a list of the two spellings — the shape a real surface already has."""
 
@@ -860,6 +872,27 @@ mapping    = { entry = "basic" }
         _snapshot(migration_dir=tmp_path, config_model=_FreeStringTier, schema_version=1)
         _snapshot(migration_dir=tmp_path, config_model=_EnumeratedTier, schema_version=2)
         assert check_surface(surface=_surface(config_model=_EnumeratedTier), migration_dir=tmp_path) == []
+
+    def test_a_remap_on_the_values_of_an_open_mapping_accounts_for_the_mapping(self, tmp_path: Path) -> None:
+        """The values narrow on the mapping's `*` path, where the remap reaches them, and the mapping's own path asks for nothing more."""
+        ops = """
+[[migration.ops]]
+kind       = "remap_value"
+table_path = ["tiers"]
+key        = "*"
+mapping    = { entry = "basic" }
+"""
+        _write_ledger(migration_dir=tmp_path, current_schema_version=2, entries=self._entry_with_ops(safety="safe", ops=ops))
+        _snapshot(migration_dir=tmp_path, config_model=_FreeStringTierMapping, schema_version=1)
+        _snapshot(migration_dir=tmp_path, config_model=_EnumeratedTierMapping, schema_version=2)
+        assert check_surface(surface=_surface(config_model=_EnumeratedTierMapping), migration_dir=tmp_path) == []
+
+    def test_narrowed_values_of_an_open_mapping_without_a_bump_are_refused_on_their_own_path(self, tmp_path: Path) -> None:
+        _write_ledger(migration_dir=tmp_path, current_schema_version=1)
+        _snapshot(migration_dir=tmp_path, config_model=_FreeStringTierMapping, schema_version=1)
+        issues = check_surface(surface=_surface(config_model=_EnumeratedTierMapping), migration_dir=tmp_path)
+        assert _kinds(issues) == [CoverageIssueKind.REMOVAL_NEEDS_A_BUMP]
+        assert "'tiers.*'" in issues[0].message
 
     def test_a_remap_on_a_path_does_not_answer_for_a_bound_tightened_on_that_same_path(self, tmp_path: Path) -> None:
         """A remap rewrites spellings; the number `retries = 4` is not a spelling and no mapping reaches it.

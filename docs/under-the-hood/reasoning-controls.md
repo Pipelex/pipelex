@@ -318,6 +318,8 @@ The level is sent as Mistral's `reasoning_effort`, held to the levels the model 
 
 Mistral Small 4 and Mistral Medium reason or do not: their API supports only `"none"` and `"high"`. They declare no `reasoning_levels`, so they are held to `inference.llm.mistral.default_reasoning_levels`, which names `"high"` alone. The older `prompt_mode = "reasoning"` parameter is refused by every current Mistral model.
 
+Until 0.140.0 the map's only level was `reasoning`, sent as `"high"`. A `pipelex.toml` that still names it is read as `high`, and `pipelex migrate` writes that into the file (ledger entry `pipelex-config@10`). A file copied whole from an earlier kit then keeps sending `"high"` for every effort: delete the map from it to take the packaged one above.
+
 Mistral 5 Flash, Mistral 5 Nano and Mistral Large 4 always reason: their API refuses `"none"`, and they reason when the request leaves the parameter out, so they list the `thinking_cannot_be_disabled` constraint and `NONE` on them is refused with an `LLMCapabilityError` before the call is sent.
 
 Mistral does not support `reasoning_budget` or `thinking_mode = "adaptive"`. Both raise `LLMCapabilityError`.

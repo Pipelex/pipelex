@@ -39,7 +39,7 @@ from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipeline.bundle_validator import BundleValidator, DryRunOutput, DryRunStatus
 from pipelex.pipeline.exceptions import ManifestPresentationError, MethodEntryError, TreePythonSyntaxError, ValidateBundleError
 from pipelex.pipeline.manifest_presentation import manifest_presentation_faults
-from pipelex.pipeline.method_entry import read_method_manifest
+from pipelex.pipeline.method_entry import loaded_entry_candidates, read_method_manifest, select_entry, tree_method_label
 from pipelex.pipeline.validate_bundle_translation import (
     reporting_host_library_faults,
     translate_to_validate_bundle_error,
@@ -621,7 +621,7 @@ async def _validate_method_dir(
         if not blueprints:
             msg = "The method holds no .mthds bundle, so it has nothing to validate."
             raise ValidateBundleError(message=msg)
-        _check_manifest_presentation(tree=tree, member_pipes=loaded_pipes)
+        _check_manifest_presentation(tree=tree, member_blueprints=blueprints, member_pipes=loaded_pipes)
         dry_run_results = await BundleValidator().validate_pipes(
             pipes=_pipes_to_dry_run(loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes),
             library_id=library_id,
@@ -639,8 +639,10 @@ async def _validate_method_dir(
     )
 
 
-def _check_manifest_presentation(*, tree: MethodTree, member_pipes: list[PipeAbstract]) -> None:
+def _check_manifest_presentation(*, tree: MethodTree, member_blueprints: list[PipelexBundleBlueprint], member_pipes: list[PipeAbstract]) -> None:
     """Refuse a manifest whose `result_line` or `examples` break a rule only the loaded method can judge.
+
+    They are judged against the pipe a run of the method starts at, which the entry rule names (`select_entry`).
 
     The first fault is raised, and the translation around the validation makes it the verdict's item.
 
@@ -660,9 +662,15 @@ def _check_manifest_presentation(*, tree: MethodTree, member_pipes: list[PipeAbs
         return
     if manifest is None or (manifest.result_line is None and not manifest.examples):
         return
-    main_pipes = [pipe for pipe in member_pipes if manifest.main_pipe is not None and pipe.code == manifest.main_pipe]
-    # A main pipe several bundles define is the entry rule's refusal, never this one's: its examples are then not judged.
-    main_pipe = main_pipes[0] if len(main_pipes) == 1 else None
+    try:
+        entry = select_entry(
+            candidates=loaded_entry_candidates(blueprints=member_blueprints), manifest=manifest, method_label=tree_method_label(tree=tree)
+        )
+    except MethodEntryError:
+        # A main pipe that names no single pipe is the entry rule's refusal, never this one's: its examples are then not judged.
+        main_pipe = None
+    else:
+        main_pipe = next((pipe for pipe in member_pipes if pipe.pipe_ref == entry.pipe_ref), None)
     faults = manifest_presentation_faults(manifest=manifest, tree=tree, main_pipe=main_pipe)
     if not faults:
         return

@@ -120,8 +120,8 @@ DuplicateSecretsProviderError | pipelex.plugin.conflict
 DuplicateServiceErrorCodeError | pipelex.plugin.conflict
 DuplicateStorageProviderError | pipelex.plugin.conflict
 EmptyMethodTreeError | method.invalid
-EntryPipeAmbiguousError | one of request.pipe_ambiguous, request.pipe_unspecified, method.ref_ambiguous
-EntryPipeNotFoundError | one of request.pipe_not_found, request.pipe_unspecified, method.pipe_unresolved
+EntryPipeAmbiguousError | request.pipe_ambiguous
+EntryPipeNotFoundError | request.pipe_not_found
 EnvVarNotFoundError | pipelex.config.variable_missing
 ErrorRegistryError | runtime.unexpected
 EventLogError | abstract

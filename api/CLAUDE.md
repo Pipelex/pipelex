@@ -40,7 +40,7 @@ pipelex_api/
       resolve.py       # POST /v1/resolve (method tree → normalized crate)
       pipe_io.py       # POST /v1/pipe-io (method tree → one pipe's, or every pipe's, I/O artifacts; no dry run)
       codegen.py       # POST /v1/codegen (crate → typed artifacts)
-      crate_ops.py     # Writing and resolving the method's tree, the pipe selection chain, and the invalid-arm envelope the crate routes share
+      crate_ops.py     # Writing and resolving the method's tree, the selection of the requested pipe or of the method's entry pipe, and the invalid-arm envelope the crate routes share
       tools.py         # POST /v1/lint, /v1/format (editor tooling)
       agent/           # GET /v1/models, GET /v1/models/check (the model reference check)
 tests/

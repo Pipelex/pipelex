@@ -408,7 +408,7 @@
       "open_node": false
     },
     "inference.llm.mistral.effort_to_level_map": {
-      "value_type": "dict[str, str]",
+      "value_type": "dict[str, enum | literal]",
       "required": true,
       "default": {
         "none": "disabled",
@@ -422,8 +422,15 @@
       "open_node": true
     },
     "inference.llm.mistral.effort_to_level_map.*": {
-      "value_type": "str",
+      "value_type": "enum | literal",
       "required": true,
+      "enum_members": [
+        "disabled",
+        "high",
+        "low",
+        "max",
+        "medium"
+      ],
       "open_node": false
     },
     "inference.llm.openai": {
