@@ -9,7 +9,7 @@
 
 ### Changed
 
-- **The graph page's viewer is `@pipelex/mthds-ui` 0.81.0 (Breaking)**: it was 0.11.0. The page gains the style menu, full screen, an image download and the choice of every direction, and a dry run's steps carry no success mark. It shows a data node's recorded value from the run's I/O contracts and form descriptors, which the page now embeds for the graph's own pipes. `pipelex graph render` takes them from the three files beside the graph file, so keep `pipe_io_contracts.json`, `input_form.json` and `output_form.json` with a saved graph: without them its page shows each data node's concept and structure alone.
+- **The graph page's viewer is `@pipelex/mthds-ui` 0.81.0 (Breaking)**: it was 0.11.0. The page gains the style menu, full screen, an image download and the choice of every direction, and a dry run's steps carry no success mark. It shows a data node's recorded value from the run's I/O contracts and form descriptors, which the page now embeds for the graph's own pipes. `pipelex graph render` takes them from the three files beside the graph file, so keep `pipe_io_contracts.json`, `input_form.json` and `output_form.json` with a saved graph: without them its page shows each data node's concept and structure alone. A dry run's page shows no values, since a dry run makes them up.
 - **`dry_run_pipeline`'s return shape (Breaking)**: it returns a `DryRunPipelineResult` with the fields `graph_spec`, `pipe_ref`, `method_sources` and `pipe_io_artifacts`, where it returned the first two as a pair. Read the fields by name instead of unpacking two values.
 
 ### Fixed

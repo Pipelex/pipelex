@@ -13,7 +13,7 @@ Every pipeline execution can be visualized as an interactive graph, giving devel
 
 ## Interactive HTML Visualization
 
-Inspect any pipeline execution with a local ReactFlow-based interface. Nodes represent pipes and the data between them, edges show data flow, and clicking a node reveals the pipe's settings, or a piece of data's recorded value and its concept's structure. The visualization supports zooming, panning, and collapsing nested controllers.
+Inspect any pipeline execution with a local ReactFlow-based interface. Nodes represent pipes and the data between them, edges show data flow, and clicking a node reveals the pipe's settings, or a piece of data's recorded value and its concept's structure. A dry run makes its values up, so its graph shows the structure alone. The visualization supports zooming, panning, and collapsing nested controllers.
 
 The toolbar's style menu switches between the detailed style and the simple one, which tells the method in its own words: what each step does, which stage it belongs to, and the thread its subject follows.
 

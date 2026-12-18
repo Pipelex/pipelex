@@ -24,17 +24,17 @@ class CDNAsset(BaseModel):
     crossorigin: Literal["anonymous", "use-credentials"] = "anonymous"
 
 
-MTHDS_UI_VERSION = "0.80.0"
+MTHDS_UI_VERSION = "0.81.0"
 ELKJS_VERSION = "0.11.1"
 
 MTHDS_UI_JS = CDNAsset(
     url=f"https://cdn.jsdelivr.net/npm/@pipelex/mthds-ui@{MTHDS_UI_VERSION}/dist/standalone/graph-viewer.js",
-    integrity="sha384-XbpSwheho+LatAWy0rQwO3WoaFMkb/CyQkQpURJRM+IntUBJqZbzXItu+0SkQYLg",
+    integrity="sha384-OHiXTzg6YZfwoVolvfszIszO+nu/grvYONR7cdvcOX8ikuG7vjjKr5qqR+blC/yn",
 )
 
 MTHDS_UI_CSS = CDNAsset(
     url=f"https://cdn.jsdelivr.net/npm/@pipelex/mthds-ui@{MTHDS_UI_VERSION}/dist/standalone/graph-viewer.css",
-    integrity="sha384-jDP6b19w+wM6Jl2qW0P3junatcRKiKFf68UrC0dk1YEiYGOLoWAtpm199dJ34T2w",
+    integrity="sha384-FEaXn5jDbZP4lsgZgV4aCK51o/6OVdNwZD5AJ+A5BOLX+BGoDZLxYr/9FHHEK0Gj",
 )
 
 ELKJS = CDNAsset(
