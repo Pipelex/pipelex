@@ -2,8 +2,8 @@
 
 Pins `conformance/specs/pipelex-codegen.md#the-pipe-io-route`, in the `conformance` repo beside the
 tests that verify it: the route takes the method's tree as the protocol's `files` map XOR a
-`method_ref`, resolves it through the crate routes' static core, selects a pipe with the per-pipe
-routes' chain, and returns `pipe_io_contracts`, `input_form` and `output_form` keyed by qualified
+`method_ref`, resolves it through the crate routes' static core, selects the requested pipe or the
+method's entry pipe, and returns `pipe_io_contracts`, `input_form` and `output_form` keyed by qualified
 `pipe_ref`, beside `pipe_ref`, `default_pipe_ref`, `pending_signatures`, `is_runnable` and, on
 request, the method's bundles. The pinning cases hold each artifact equal to `/v1/validate`'s
 same-named view for the same tree and pipe; the teardown cases hold the loaded-on-success contract on
@@ -21,11 +21,12 @@ from fastapi.testclient import TestClient
 from mthds.protocol.problem.registry import CoreCode
 from pipelex.errors.problem import ProblemView, make_problem
 from pipelex.interpreter_hub import get_library_manager
-from pipelex.pipeline.exceptions import SCHEMA_UNRENDERABLE_FINDING, PipeIOContractError
+from pipelex.pipeline.exceptions import SCHEMA_UNRENDERABLE_FINDING, MethodEntryError, PipeIOContractError
 from pytest_mock import MockerFixture
 
 from pipelex_api.exception_handlers import register_exception_handlers
 from pipelex_api.limits import MAX_PIPE_CODE_LEN
+from pipelex_api.method_tree_request import REQUEST_METHOD_LABEL, RequestTree, select_tree_entry
 from pipelex_api.problem_view import mark_operator_request
 from pipelex_api.routes import router as api_router
 from tests.unit._constants import (
@@ -112,6 +113,19 @@ def _assert_selection_refusal(response: Any, *, code: CoreCode, params: dict[str
     return problem
 
 
+def _echo_manifest(*, exporting_domains: list[str]) -> str:
+    """A `METHODS.toml` whose `main_pipe` is `echo`, listed under the exports of each of the domains."""
+    exports = "".join(f'\n[exports.{domain}]\npipes = ["echo"]\n' for domain in exporting_domains)
+    return f"""\
+[package]
+name = "documents"
+address = "github.com/pipelex/methods"
+version = "0.1.0"
+description = "A stub package whose entry pipe is read through its exports."
+main_pipe = "echo"
+{exports}"""
+
+
 class TestPipeIoRoute:
     def test_one_pipe_by_default(self):
         client = _build_client()
@@ -194,8 +208,7 @@ class TestPipeIoRoute:
         ],
     )
     def test_default_pipe_ref_is_a_stated_null_without_one_entry_pipe(self, contents: tuple[str, ...], pipe_ref: str):
-        # Where several domains declare a `main_pipe`, `/v1/validate`'s run default names the first;
-        # this route's chain refuses to choose, so its field is null rather than a guess.
+        # Where several bundles declare a `main_pipe` the method has no entry, so the field is null rather than a guess.
         client = _build_client()
         body = _valid_arm(client, {"files": _files(*contents), "pipe_ref": pipe_ref})
         assert body["pipe_ref"] == pipe_ref
@@ -228,8 +241,8 @@ class TestPipeIoRoute:
         assert named["default_pipe_ref"] == "other.shout"
 
     def test_a_manifest_main_pipe_the_closure_lacks_is_no_default_even_beside_a_declaration(self, install_method_package: Callable[..., Path]):
-        # The chain stops at the manifest link: `echo` is not in the closure, and `other`'s own
-        # declared `main_pipe` is not a fall-through. A whole-method request still answers.
+        # The manifest speaks for the method: no bundle defines `echo` in the domain exporting it, and `other`'s own
+        # declared `main_pipe` is not read in its place. A whole-method request still answers.
         install_method_package(files={"other.mthds": SECOND_MAIN_PIPE_MTHDS})
         client = _build_client()
         body = _valid_arm(client, {"method_ref": STUB_METHOD_REF, "all_pipes": True})
@@ -243,15 +256,16 @@ class TestPipeIoRoute:
             response, code=CoreCode.METHOD_PIPE_UNRESOLVED, params={"pipe": "main_pipe", "missing": "echo", "candidates": []}
         )
         assert problem["domain"] == "method"
-        assert problem["diagnostics"]["error_class"] == "EntryPipeNotFoundError"
-        message = problem["diagnostics"]["message"]
-        assert "manifest" in message
-        assert "not found" in message
+        assert problem["diagnostics"]["error_class"] == "MethodEntryError"
+        assert "declares the main_pipe 'echo', exported by 'smoke', which none of its bundles defines" in problem["diagnostics"]["message"]
 
     def test_an_ambiguous_manifest_main_pipe_says_ambiguous(self, install_method_package: Callable[..., Path]):
-        # The manifest names `echo`, declared by both `smoke` and `twin`: the selection refuses it as
-        # ambiguous, naming both candidates, and a whole-method request states no default.
-        install_method_package(files={"smoke.mthds": VALID_MTHDS, "twin.mthds": COLLIDING_ECHO_LIST_MTHDS})
+        # The manifest names `echo`, which it exports from both `smoke` and `twin`, and each defines it: the selection
+        # refuses it as ambiguous, naming both candidates, and a whole-method request states no default.
+        install_method_package(
+            files={"smoke.mthds": VALID_MTHDS, "twin.mthds": COLLIDING_ECHO_LIST_MTHDS},
+            manifest_toml=_echo_manifest(exporting_domains=["smoke", "twin"]),
+        )
         client = _build_client(as_operator=True)
         response = client.post(PIPE_IO_PATH, json={"method_ref": STUB_METHOD_REF})
         # The author's manifest names a pipe that exists twice: an ambiguous reference of the method, never a missing pipe.
@@ -261,16 +275,114 @@ class TestPipeIoRoute:
         assert problem["domain"] == "method"
         assert problem["detail"] == "The reference 'echo' matches several declarations: smoke.echo, twin.echo."
         assert "does not exist" not in problem["title"]
-        assert problem["diagnostics"]["error_class"] == "EntryPipeAmbiguousError"
+        assert problem["diagnostics"]["error_class"] == "MethodEntryError"
         message = problem["diagnostics"]["message"]
-        assert "manifest" in message
-        assert "several domains" in message
-        assert "smoke.echo" in message
-        assert "twin.echo" in message
-        assert "not found" not in message, f"an ambiguous selector must not read as a missing pipe: {message}"
+        assert "declares the main_pipe 'echo', which bundles of several domains exporting it define" in message
+        assert "'smoke.mthds' in domain 'smoke'" in message
+        assert "'twin.mthds' in domain 'twin'" in message
         body = _valid_arm(client, {"method_ref": STUB_METHOD_REF, "all_pipes": True})
         assert body["pipe_ref"] is None
         assert body["default_pipe_ref"] is None
+
+    def test_a_manifest_main_pipe_is_the_pipe_of_the_domain_exporting_it(self):
+        # Both domains define `echo` and the manifest exports only `twin`'s: `smoke`'s pipe of the same code is no rival.
+        client = _build_client()
+        files = {"METHODS.toml": _echo_manifest(exporting_domains=["twin"]), **_files(VALID_MTHDS, COLLIDING_ECHO_LIST_MTHDS)}
+        body = _valid_arm(client, {"files": files})
+        assert body["pipe_ref"] == "twin.echo"
+        assert body["default_pipe_ref"] == "twin.echo"
+
+    @pytest.mark.parametrize(
+        "contents",
+        [
+            pytest.param((VALID_MTHDS,), id="defined-once-elsewhere"),
+            pytest.param((VALID_MTHDS, COLLIDING_ECHO_LIST_MTHDS), id="defined-twice-elsewhere"),
+        ],
+    )
+    def test_a_manifest_main_pipe_no_exporting_domain_defines_is_unresolved(self, contents: tuple[str, ...]):
+        # The manifest exports `echo` from `nomain`, which no bundle declares: a pipe of that code in a domain that does
+        # not list it is never the main pipe, and is offered as a near miss instead.
+        client = _build_client()
+        files = {"METHODS.toml": _echo_manifest(exporting_domains=["nomain"]), **_files(*contents)}
+        response = client.post(PIPE_IO_PATH, json={"files": files})
+        candidates = ["smoke.echo", "twin.echo"][: len(contents)]
+        _assert_selection_refusal(
+            response, code=CoreCode.METHOD_PIPE_UNRESOLVED, params={"pipe": "main_pipe", "missing": "echo", "candidates": candidates}
+        )
+        body = _valid_arm(client, {"files": files, "pipe_ref": "smoke.echo"})
+        assert body["default_pipe_ref"] is None
+
+    def test_a_main_pipe_one_domain_declares_and_defines_in_two_bundles_is_one_pipe(self):
+        # A signature in one bundle and its definition in another are one pipe of one domain, never an ambiguity.
+        client = _build_client()
+        manifest = _echo_manifest(exporting_domains=["research"]).replace("echo", "find_key_findings")
+        files = {"METHODS.toml": manifest, **_files(*HEADER_AND_DEFINITION_BATCH)}
+        body = _valid_arm(client, {"files": files})
+        assert body["default_pipe_ref"] == "research.find_key_findings"
+
+    @pytest.mark.parametrize(
+        ("files", "entry_pipe_ref", "code"),
+        [
+            pytest.param({"main.mthds": VALID_MTHDS}, "smoke.echo", None, id="one-main-pipe"),
+            pytest.param({"main.mthds": NO_MAIN_PIPE_MTHDS}, None, CoreCode.REQUEST_PIPE_UNSPECIFIED, id="no-main-pipe"),
+            pytest.param(
+                {"a.mthds": VALID_MTHDS, "b.mthds": SECOND_MAIN_PIPE_MTHDS}, None, CoreCode.REQUEST_PIPE_UNSPECIFIED, id="several-main-pipes"
+            ),
+            pytest.param(
+                {"METHODS.toml": STUB_METHOD_MANIFEST_NO_MAIN_PIPE, "main.mthds": VALID_MTHDS},
+                None,
+                CoreCode.REQUEST_PIPE_UNSPECIFIED,
+                id="manifest-without-main-pipe",
+            ),
+            pytest.param(
+                {"METHODS.toml": _echo_manifest(exporting_domains=["smoke"]), "a.mthds": VALID_MTHDS, "b.mthds": COLLIDING_ECHO_LIST_MTHDS},
+                "smoke.echo",
+                None,
+                id="exported-by-one-of-two",
+            ),
+            pytest.param(
+                {"METHODS.toml": _echo_manifest(exporting_domains=["nomain"]), "main.mthds": VALID_MTHDS},
+                None,
+                CoreCode.METHOD_PIPE_UNRESOLVED,
+                id="exported-where-undefined",
+            ),
+            pytest.param(
+                {
+                    "METHODS.toml": _echo_manifest(exporting_domains=["smoke", "twin"]),
+                    "a.mthds": VALID_MTHDS,
+                    "b.mthds": COLLIDING_ECHO_LIST_MTHDS,
+                },
+                None,
+                CoreCode.METHOD_REF_AMBIGUOUS,
+                id="exported-by-both",
+            ),
+            pytest.param(
+                {"METHODS.toml": _echo_manifest(exporting_domains=[]), "main.mthds": VALID_MTHDS},
+                None,
+                CoreCode.METHOD_PACKAGE_INVALID,
+                id="exported-by-none",
+            ),
+        ],
+    )
+    def test_the_default_is_the_pipe_a_run_starts_at(self, files: dict[str, str], entry_pipe_ref: str | None, code: CoreCode | None):
+        # One entry rule: this route, the run routes and `/v1/validate` take the same pipe, and where the method has none
+        # this route refuses with the run's own code and parameters.
+        client = _build_client()
+        response = client.post(PIPE_IO_PATH, json={"files": files})
+        validate_response = client.post("/v1/validate", json={"files": files})
+        run_tree = RequestTree.make_from_contents(contents={tree_path: text.encode("utf-8") for tree_path, text in files.items()})
+        if entry_pipe_ref is not None:
+            assert response.json()["default_pipe_ref"] == entry_pipe_ref
+            assert validate_response.json()["default_pipe_ref"] == entry_pipe_ref
+            assert select_tree_entry(tree=run_tree, method_label=REQUEST_METHOD_LABEL).pipe_ref == entry_pipe_ref
+            return
+        assert "default_pipe_ref" not in validate_response.json()
+        with pytest.raises(MethodEntryError) as exc_info:
+            select_tree_entry(tree=run_tree, method_label=REQUEST_METHOD_LABEL)
+        run_problem = exc_info.value.to_problem(view=ProblemView.CALLER)
+        problem = assert_problem(response, status=422, code=str(code))
+        assert run_problem.code == code
+        assert problem == run_problem.model_copy(update={"status": 422}).to_wire()
 
     @pytest.mark.parametrize("all_pipes", [False, True], ids=["one-pipe", "all-pipes"])
     def test_an_ambiguous_pipe_ref_says_ambiguous(self, all_pipes: bool):
@@ -401,7 +513,7 @@ class TestPipeIoRoute:
                 {"pipe_ref": "smoke.not_a_pipe"},
                 CoreCode.REQUEST_PIPE_NOT_FOUND,
                 {"pipe": "smoke.not_a_pipe", "suggestions": []},
-                ("EntryPipeNotFoundError", "not found"),
+                ("EntryPipeNotFoundError", "could not be resolved"),
                 id="unknown-ref",
             ),
             pytest.param(
@@ -409,7 +521,7 @@ class TestPipeIoRoute:
                 {"pipe_ref": "smoke.not_a_pipe", "all_pipes": True},
                 CoreCode.REQUEST_PIPE_NOT_FOUND,
                 {"pipe": "smoke.not_a_pipe", "suggestions": []},
-                ("EntryPipeNotFoundError", "not found"),
+                ("EntryPipeNotFoundError", "could not be resolved"),
                 id="unknown-ref-under-all-pipes",
             ),
             pytest.param(
@@ -418,7 +530,7 @@ class TestPipeIoRoute:
                 # The caller may select any pipe the method declares.
                 CoreCode.REQUEST_PIPE_UNSPECIFIED,
                 {"candidates": ["nomain.echo"]},
-                ("EntryPipeNotFoundError", "declares no `main_pipe`"),
+                ("MethodEntryError", "none of its bundles declares a main_pipe"),
                 id="no-entry-pipe",
             ),
             pytest.param(
@@ -427,7 +539,7 @@ class TestPipeIoRoute:
                 # No selector to name: the caller is told to pick one of the declared entry pipes.
                 CoreCode.REQUEST_PIPE_UNSPECIFIED,
                 {"candidates": ["other.shout", "smoke.echo"]},
-                ("EntryPipeAmbiguousError", "several `main_pipe`s"),
+                ("MethodEntryError", "several of its bundles declare a main_pipe"),
                 id="several-entry-pipes",
             ),
         ],
@@ -442,16 +554,16 @@ class TestPipeIoRoute:
     ):
         # A selection refusal is an input 422 like a malformed request, but under the registry code that names the
         # miss, so a client branches on it: its `type` names the selection, its `params` the selector and the
-        # candidates, and its step the fix for this very miss. The operator reads the entry-lookup class that refused
-        # and its message, `operator_reads`.
+        # candidates, and its step the fix for this very miss. The operator reads the class that refused, the entry
+        # lookup's or the entry rule's, and its message, `operator_reads`.
         client = _build_client(as_operator=True)
         response = client.post(PIPE_IO_PATH, json={"files": _files(*contents), **request_fields})
         problem = _assert_selection_refusal(response, code=code, params=params)
         assert problem["type"] == f"https://mthds.ai/errors/{code}"
         assert problem["type"] != client.post(PIPE_IO_PATH, json={}).json()["type"], "a selection refusal must not share the request-shape type"
         assert problem["next_step"]["kind"] == "change_input"
-        entry_lookup_class, message_fragment = operator_reads
-        assert problem["diagnostics"]["error_class"] == entry_lookup_class
+        refusing_class, message_fragment = operator_reads
+        assert problem["diagnostics"]["error_class"] == refusing_class
         assert message_fragment in problem["diagnostics"]["message"]
 
     @pytest.mark.parametrize(
@@ -488,7 +600,7 @@ class TestPipeIoRoute:
 
     def test_a_bare_pipe_code_resolves_but_is_answered_qualified(self):
         # The engine's entry lookup still accepts a bare request code, falling back across domains, until
-        # `resolve_requested_pipe` refuses one as the pipe-selector ruling asks; that change flips this
+        # `select_requested_pipe` refuses one as the pipe-selector ruling asks; that change flips this
         # test. Meanwhile the valid arm promises a qualified ref, so the answer is read off the resolved
         # pipe, never echoed from the request's own bare spelling.
         client = _build_client()
@@ -496,22 +608,30 @@ class TestPipeIoRoute:
         assert body["pipe_ref"] == "smoke.wrap_echo"
         _assert_keys(body, {"smoke.wrap_echo"})
 
-    def test_a_manifest_without_main_pipe_falls_through_to_the_closures_declaration(self, install_method_package: Callable[..., Path]):
-        # A manifest may declare no `main_pipe`; the chain then falls through to the closure's own
-        # declaration, the default inline `files[]` get, rather than refusing.
-        install_method_package(files={"documents.mthds": VALID_MTHDS}, manifest_toml=STUB_METHOD_MANIFEST_NO_MAIN_PIPE)
-        client = _build_client()
-        body = _valid_arm(client, {"method_ref": STUB_METHOD_REF})
-        assert body["pipe_ref"] == "smoke.echo"
-        assert body["default_pipe_ref"] == "smoke.echo"
-
-    def test_a_method_with_no_entry_pipe_anywhere_is_still_a_422(self, install_method_package: Callable[..., Path]):
-        # The whole chain empty: no `pipe_ref`, a manifest with no `main_pipe`, a closure declaring
-        # none. The manifest only ever adds a default, so the closure arm's refusal stands.
-        install_method_package(files={"documents.mthds": NO_MAIN_PIPE_MTHDS}, manifest_toml=STUB_METHOD_MANIFEST_NO_MAIN_PIPE)
+    @pytest.mark.parametrize(
+        ("content", "candidate"),
+        [
+            pytest.param(VALID_MTHDS, "smoke.echo", id="beside-a-bundle-main-pipe"),
+            pytest.param(NO_MAIN_PIPE_MTHDS, "nomain.echo", id="beside-none"),
+        ],
+    )
+    def test_a_manifest_without_main_pipe_leaves_the_method_without_an_entry(
+        self, install_method_package: Callable[..., Path], content: str, candidate: str
+    ):
+        # The manifest speaks for the method: one declaring no `main_pipe` says it has no entry, and no bundle's own
+        # `main_pipe` is read in its place, as a run naming no pipe is refused.
+        install_method_package(files={"documents.mthds": content}, manifest_toml=STUB_METHOD_MANIFEST_NO_MAIN_PIPE)
         client = _build_client()
         response = client.post(PIPE_IO_PATH, json={"method_ref": STUB_METHOD_REF})
-        _assert_selection_refusal(response, code=CoreCode.REQUEST_PIPE_UNSPECIFIED, params={"candidates": ["nomain.echo"]})
+        _assert_selection_refusal(response, code=CoreCode.REQUEST_PIPE_UNSPECIFIED, params={"candidates": [candidate]})
+
+        whole_method = _valid_arm(client, {"method_ref": STUB_METHOD_REF, "all_pipes": True})
+        assert whole_method["pipe_ref"] is None
+        assert whole_method["default_pipe_ref"] is None
+        _assert_keys(whole_method, {candidate})
+        named = _valid_arm(client, {"method_ref": STUB_METHOD_REF, "pipe_ref": candidate})
+        assert named["pipe_ref"] == candidate
+        assert named["default_pipe_ref"] is None
 
     @pytest.mark.parametrize(
         ("contents", "request_fields"),

@@ -6,6 +6,14 @@
 
 - **Mistral 5 Flash and Mistral 5 Nano**: `mistral-5-flash` and `mistral-5-nano` on the `mistral` backend, and `mistralai/mistral-5-flash` and `mistralai/mistral-5-nano` on `openrouter`, reading text and images (and PDFs on `mistral`) and producing text and structured output. Both always reason, so on `mistral` a request that turns reasoning off (`reasoning_effort = "none"`) is refused before the call is sent, and on `openrouter` they take no reasoning setting at all. Both take only a temperature of 1, which is sent in place of the one a pipe asks for. Mistral serves them in Public Preview.
 
+### Changed
+
+- **The default pipe is the one a run starts at (Breaking)**: `POST /v1/pipe-io` with no `pipe_ref`, its `default_pipe_ref`, and the `default_pipe_ref` of `pipelex codegen contracts` now follow the run's own entry rule. A `METHODS.toml` that declares no `main_pipe` gives no default, where a bundle's own `main_pipe` was read in its place, so `POST /v1/pipe-io` answers such a request with a `422` `request.pipe_unspecified`; name the pipe in `pipe_ref`, send `all_pipes`, or declare a `main_pipe` in the manifest. A manifest's `main_pipe` is now the pipe of a domain that exports it: a pipe of the same code in another domain neither makes it ambiguous nor stands in for it.
+
+### Fixed
+
+- **A manifest's `main_pipe` with a signature and a definition**: a method whose manifest names a pipe that one bundle declares as a signature and another bundle of the same domain defines now starts at that pipe, where the run was refused as ambiguous.
+
 ## [v0.139.0] - 2026-12-18
 
 ### Added

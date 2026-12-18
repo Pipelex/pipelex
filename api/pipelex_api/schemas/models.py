@@ -871,14 +871,13 @@ class MethodTreePipeRequest(MethodTreeRequest):
     """The base of a per-pipe route's request (`/pipe-io`): the method selector plus a pipe selector.
 
     The pipe selector is the **qualified** ref `domain.pipe_code`, mirroring `pipelex codegen inputs
-    --pipe`. It is optional, and an omitted selector defaults with the run routes' precedence: to the
-    `main_pipe` of the `METHODS.toml` at the method tree's root (a fetched package's manifest, or one
-    sent in `files`), the method author's declared entry pipe; otherwise to the closure's declared
-    `main_pipe`, which is what a single-bundle caller almost always wants. A closure that declares no
-    `main_pipe` — or several, across domains — cannot be defaulted from its own declarations, so when
-    no manifest `main_pipe` settles it a route that needs one pipe refuses the omitted selector with an
-    input 422 named for its failure (`crate_ops.resolve_requested_pipe`), never the request-shape
-    `request.invalid` of a malformed body.
+    --pipe`. It is optional, and an omitted selector defaults to the pipe a run naming none starts at,
+    by the MTHDS protocol's rule: the `main_pipe` of the `METHODS.toml` at the method tree's root (a
+    fetched package's manifest, or one sent in `files`), in a domain exporting it, or, in a method with
+    no manifest, the one `main_pipe` its bundles declare, which is what a single-bundle caller almost
+    always wants. A method with no such pipe, its manifest declaring no `main_pipe` for one, has no
+    default, so a route that needs one pipe refuses the omitted selector with the 422 the run answers
+    (`crate_ops.select_default_pipe`), never the request-shape `request.invalid` of a malformed body.
     """
 
     pipe_ref: str | None = Field(
@@ -886,9 +885,10 @@ class MethodTreePipeRequest(MethodTreeRequest):
         min_length=1,
         max_length=MAX_PIPE_CODE_LEN,
         description=(
-            "Qualified pipe ref (`domain.pipe_code`) to select. Optional — defaults to the `main_pipe` of the `METHODS.toml` "
-            "at the method tree's root, else to the closure's declared `main_pipe`; a closure declaring none, or several, "
-            "with no manifest `main_pipe` to settle it, requires it unless `all_pipes` is set."
+            "Qualified pipe ref (`domain.pipe_code`) to select. Optional — defaults to the pipe a run naming none starts at: the "
+            "`main_pipe` of the `METHODS.toml` at the method tree's root, in a domain exporting it, or, in a method with no "
+            "manifest, the one `main_pipe` its bundles declare. A method with no such pipe, its manifest declaring no "
+            "`main_pipe` for one, requires it unless `all_pipes` is set."
         ),
     )
 

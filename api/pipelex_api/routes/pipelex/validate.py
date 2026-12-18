@@ -255,10 +255,10 @@ class ValidReport(PipelexValidationReport):
         description=(
             "The qualified `domain.pipe_code` a caller gets by omitting the pipe selector — the pipe a "
             "selector-less run of THIS request would execute. For a method tree (`files` or a `method_ref`) it is "
-            "the tree's entry pipe by the MTHDS protocol's rule: the `main_pipe` of the `METHODS.toml` at its root, "
-            "else the one `main_pipe` its bundles declare. For inline `mthds_contents` it is the closure's primary "
-            "blueprint's `main_pipe` qualified by its domain. Absent when no entry pipe is determined, in which case a "
-            "selector-less run would be refused too."
+            "the tree's entry pipe by the MTHDS protocol's rule: the `main_pipe` of the `METHODS.toml` at its root, in a "
+            "domain exporting it, or, in a method with no manifest, the one `main_pipe` its bundles declare. For inline "
+            "`mthds_contents` it is the first declared `main_pipe`, qualified by its domain. Absent when no entry pipe is "
+            "determined, in which case a selector-less run would be refused too."
         ),
     )
     input_form: dict[str, PipeInputFormDescriptor] = Field(
@@ -366,15 +366,16 @@ async def validate_mthds(request: Request, request_data: ValidateRequest) -> JSO
       (primary `bundle_blueprint`, `pipe_io_contracts` keyed by namespaced `pipe_ref`, per-pipe
       `validated_pipes` sweep outcomes, `pending_signatures` + `is_runnable` runnability verdict,
       best-effort `graph_spec`) plus the wire extras (`mthds_contents` echo, `message`,
-      `default_pipe_ref`). The graph is drawn from the pipe a selector-less run of this request
-      would execute: on a `method_ref` request whose manifest names a `main_pipe`, that pipe;
-      otherwise the primary blueprint's `main_pipe`. A bundle that declares no `main_pipe`, with
-      no manifest naming one, validates fine and carries `graph_spec=null`, and so does a
-      manifest `main_pipe` the closure does not resolve. Pending signatures are reported as `pending_signatures` +
-      `is_runnable: false`, never as an error. `default_pipe_ref` names the pipe a selector-less
-      run of this same request would execute — on a `method_ref` request that is the fetched
-      manifest's `main_pipe`, which the canonical report cannot see, so the field is the only
-      signal a consumer can project a by-address entry signature from.
+      `default_pipe_ref`). `default_pipe_ref` names the pipe a selector-less run of this same request
+      would execute, and the graph is drawn from it. For a method tree (`files` or `method_ref`) that is
+      the method's entry pipe by the MTHDS protocol's rule: the `main_pipe` of the `METHODS.toml` at its
+      root, in a domain exporting it, or, in a method with no manifest, the one `main_pipe` its bundles
+      declare. A tree with no entry, such as one whose manifest declares no `main_pipe` or whose
+      bundles declare several without a manifest, validates fine with neither field. For inline
+      `mthds_contents`, whose order is the caller's, it is the first declared `main_pipe`. The canonical
+      report cannot see the manifest, so the field is the only signal a consumer can project the entry
+      signature from. Pending signatures are reported as `pending_signatures` + `is_runnable: false`,
+      never as an error.
       The opt-in `views` tokens `input_form` and `output_form` additionally attach the per-pipe
       input-form and output-form descriptors as same-named top-level fields, keyed like
       `pipe_io_contracts`; without a token the matching field is absent and the body is
