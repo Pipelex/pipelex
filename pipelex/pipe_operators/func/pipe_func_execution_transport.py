@@ -243,7 +243,8 @@ async def store_large_values_of_sandbox_response(
 
     - **Every address is checked.** Each document, image or audio the output holds, at any depth, must carry the
       unchanged address of a file of the step's declared inputs, read from the request rather than from anything the
-      sandbox sent, or name a file the function wrote. Any other fails the step as `pipe.output_invalid`, naming the field.
+      sandbox sent, name a file the function wrote, or be a web address. Any other fails the step as
+      `pipe.output_invalid`, naming the field.
     - **The files the function wrote are checked and stored.** The sandbox client brings back the directory the function
       wrote them in, the one it named as the entrypoint's fifth argument, and passes it here as `returned_files_dir`. Each
       file is held to `[interpreter.pipe_func] max_returned_file_bytes`, and the files of the call together to
@@ -271,8 +272,8 @@ async def store_large_values_of_sandbox_response(
     Raises:
         PipeFuncTransportError: The request's crate holds no step of the code the request names, the response names
             another concept than the step's output, or the function wrote a file and no directory was brought back.
-        PipeFuncReturnedFileError: An address of the output is neither a received file nor one the function wrote, or a
-            file the function wrote is refused; it names the fields.
+        PipeFuncReturnedFileError: An address of the output is neither a received file, nor one the function wrote, nor a
+            web address, or a file the function wrote is refused; it names the fields.
     """
     pipe_blueprint = request.crate.pipes.get(request.pipe_code)
     if pipe_blueprint is None:
