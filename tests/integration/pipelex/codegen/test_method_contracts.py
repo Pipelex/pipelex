@@ -12,6 +12,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from mthds.method_tree.lister import list_method_tree
 from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.cli.exceptions import BundleClosureEmptyError
@@ -23,6 +24,7 @@ from pipelex.libraries.crate_normalization import normalize_crate
 from pipelex.pipeline.build_pipe_io_artifacts import build_pipe_io_artifacts
 from pipelex.pipeline.exceptions import MethodEntryError
 from pipelex.pipeline.execution_seams import load_libraries_and_activate
+from pipelex.pipeline.method_entry import select_method_entry
 from pipelex.tools.misc.package_utils import get_package_version
 
 if TYPE_CHECKING:
@@ -94,6 +96,17 @@ main_pipe   = "{main_pipe}"
 
 [exports.contracts_probe]
 pipes = ["{main_pipe}"]
+"""
+
+# The same manifest declaring no main pipe, so the method has no entry whatever its bundles declare.
+ENTRYLESS_MANIFEST_TOML = """\
+[package]
+address     = "github.com/example/contracts-probe"
+version     = "1.0.0"
+description = "Contracts probe"
+
+[exports.contracts_probe]
+pipes = ["process_doc"]
 """
 
 # A second domain declaring its own main pipe, so the closure declares two.
@@ -285,11 +298,66 @@ class TestGenerateMethodContracts:
         assert contracts.default_pipe_ref is None
         assert list(contracts.pipe_io_contracts) == EXPECTED_PIPE_REFS
 
-    def test_a_manifest_main_pipe_in_several_domains_leaves_no_default(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("exporting_domains", "expected"),
+        [
+            (["contracts_probe"], "contracts_probe.extract_doc"),
+            (["contracts_other"], "contracts_other.extract_doc"),
+            (["contracts_probe", "contracts_other"], None),
+            (["contracts_absent"], None),
+        ],
+        ids=["exported-by-one", "exported-by-the-other", "exported-by-both", "exported-by-a-domain-no-bundle-declares"],
+    )
+    def test_a_manifest_main_pipe_is_read_through_its_exports(self, tmp_path: Path, exporting_domains: list[str], expected: str | None) -> None:
+        """Two domains define the manifest's `main_pipe`: the default is the pipe of the one exporting it, as a run takes it."""
         method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="extract_doc")
         (method_dir / "other.mthds").write_text(OTHER_DOMAIN_MTHDS.replace("shorten", "extract_doc"), encoding="utf-8")
+        package_table = MANIFEST_TOML.format(main_pipe="extract_doc").partition("[exports")[0]
+        exports = "".join(f'[exports.{domain}]\npipes = ["extract_doc"]\n' for domain in exporting_domains)
+        (method_dir / "METHODS.toml").write_text(package_table + exports, encoding="utf-8")
 
-        assert generate_method_contracts(library_dirs=[method_dir]).default_pipe_ref is None
+        assert generate_method_contracts(library_dirs=[method_dir]).default_pipe_ref == expected
+        # The default is what a run of the folder starts at, by the same rule over the folder's tree.
+        tree = list_method_tree(method_dir)
+        if expected is None:
+            with pytest.raises(MethodEntryError):
+                select_method_entry(tree=tree)
+        else:
+            assert select_method_entry(tree=tree).pipe_ref == expected
+
+    @pytest.mark.parametrize(
+        ("manifest", "expected"),
+        [
+            (None, "contracts_probe.process_doc"),
+            (MANIFEST_TOML.format(main_pipe="shorten").replace("contracts_probe", "contracts_other"), None),
+        ],
+        ids=["the-nested-package-declares-a-main-pipe-too", "only-the-nested-package-defines-the-manifest-s"],
+    )
+    def test_a_package_nested_in_the_folder_is_never_where_it_starts(self, tmp_path: Path, manifest: str | None, expected: str | None) -> None:
+        """A nested package loads with the folder, so its pipes are described, but it is not the folder's method."""
+        method_dir = _method_folder(tmp_path=tmp_path)
+        if manifest is not None:
+            (method_dir / "METHODS.toml").write_text(manifest, encoding="utf-8")
+        nested_dir = method_dir / "nested"
+        nested_dir.mkdir()
+        nested_manifest = MANIFEST_TOML.format(main_pipe="shorten").replace("contracts_probe", "contracts_other").replace("contracts-probe", "nested")
+        (nested_dir / "METHODS.toml").write_text(nested_manifest, encoding="utf-8")
+        (nested_dir / "other.mthds").write_text(OTHER_DOMAIN_MTHDS, encoding="utf-8")
+
+        contracts = generate_method_contracts(library_dirs=[method_dir])
+
+        assert contracts.default_pipe_ref == expected
+        assert "contracts_other.shorten" in contracts.pipe_io_contracts
+
+    def test_a_manifest_without_main_pipe_leaves_no_default(self, tmp_path: Path) -> None:
+        """The manifest says the method has no entry, so the bundle's own `main_pipe` is not read in its place."""
+        method_dir = _method_folder(tmp_path=tmp_path)
+        (method_dir / "METHODS.toml").write_text(ENTRYLESS_MANIFEST_TOML, encoding="utf-8")
+
+        contracts = generate_method_contracts(library_dirs=[method_dir])
+
+        assert contracts.default_pipe_ref is None
+        assert list(contracts.pipe_io_contracts) == EXPECTED_PIPE_REFS
 
     @pytest.mark.parametrize("manifest_bytes", [b"[package\n", b'[package]\naddress = "\xff"\n'])
     def test_an_unreadable_manifest_is_the_method_s_fault(self, tmp_path: Path, manifest_bytes: bytes) -> None:

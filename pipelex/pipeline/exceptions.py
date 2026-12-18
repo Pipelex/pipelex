@@ -835,8 +835,8 @@ class MethodEntryError(PipelexError):
     ``main_pipe``, which names the bundles' ``main_pipe``s as its candidates when they declare several; the raise site
     chooses ``request.pipe_not_found`` when no bundle of the method defines the pipe the caller named,
     ``request.pipe_ambiguous`` when the caller named a pipe by a bare code that bundles of several domains define,
-    ``method.pipe_unresolved`` when the manifest names a pipe no bundle defines, ``method.ref_ambiguous`` when
-    several bundles define the pipe the manifest names, ``method.package_invalid``
+    ``method.pipe_unresolved`` when no bundle of a domain exporting it defines the pipe the manifest names,
+    ``method.ref_ambiguous`` when bundles of several domains exporting it do, ``method.package_invalid``
     when the manifest cannot be read, ``method.syntax`` when a bundle is not text, and ``method.invalid`` when
     the method holds no bundle at all.
     """

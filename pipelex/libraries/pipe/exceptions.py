@@ -34,9 +34,8 @@ class EntryPipeNotFoundError(PipeNotFoundError):
     The in-body sibling `PipeNotFoundError` reports a ref written inside a bundle, which is a fault
     of the loaded methods and stays unclassified. This one reports a code the caller supplied at an
     entry point (a CLI argument, the `pipe_code` field of a run request, the `--pipe` / `pipe_ref`
-    slice selector of bundle validation), so it is the caller's own typo: ``request.pipe_not_found``, or
-    ``request.pipe_unspecified`` where the caller named no pipe and the method declares no entry pipe. An entry pipe
-    the method itself declares that names no pipe of the method chooses ``method.pipe_unresolved``.
+    slice selector of bundle validation), so it is the caller's own typo: ``request.pipe_not_found``. A caller naming
+    no pipe of a method with no entry is refused by the entry rule instead (``MethodEntryError``).
 
     The message names only the caller's own `pipe_code`, and each raise site owes that invariant: a
     message here may name what the caller typed and nothing from the loaded library. The code's `suggestions` offer
@@ -44,10 +43,7 @@ class EntryPipeNotFoundError(PipeNotFoundError):
     `alias->…` code the pipes that package exports, never its private ones (`PipeLibrary.get_required_entry_pipe`).
     """
 
-    error_code = ErrorCodeSet(
-        default=CoreCode.REQUEST_PIPE_NOT_FOUND,
-        others=(CoreCode.REQUEST_PIPE_UNSPECIFIED, CoreCode.METHOD_PIPE_UNRESOLVED),
-    )
+    error_code = CoreCode.REQUEST_PIPE_NOT_FOUND
     user_action = UserAction(
         kind=UserActionKind.CHANGE_INPUT,
         # Scope-neutral on purpose, because a class-level detail cannot name the scope its raise
@@ -66,9 +62,7 @@ class EntryPipeAmbiguousError(PipeLibraryError):
 
     Raised only by the entry lookup, which searches a bare code across domains precisely because a
     human typed it. Refusing to guess is the right answer, but it is the caller who picks the winner
-    — ``request.pipe_ambiguous``, same reasoning as :class:`EntryPipeNotFoundError`. A request naming no pipe of a
-    method declaring several entry pipes chooses ``request.pipe_unspecified`` with those pipes as its candidates, and
-    an entry pipe the method itself declares that matches pipes in several domains chooses ``method.ref_ambiguous``.
+    — ``request.pipe_ambiguous``, same reasoning as :class:`EntryPipeNotFoundError`.
 
     The message names the caller's own `pipe_code` and the qualified `pipe_ref`s of bundles they
     loaded themselves, the candidates being the only thing that makes the error actionable, and a raise
@@ -79,7 +73,7 @@ class EntryPipeAmbiguousError(PipeLibraryError):
     library would put host `pipe_ref`s in this message.
     """
 
-    error_code = ErrorCodeSet(default=CoreCode.REQUEST_PIPE_AMBIGUOUS, others=(CoreCode.REQUEST_PIPE_UNSPECIFIED, CoreCode.METHOD_REF_AMBIGUOUS))
+    error_code = CoreCode.REQUEST_PIPE_AMBIGUOUS
     user_action = UserAction(
         kind=UserActionKind.CHANGE_INPUT,
         # Both spellings, because both raise sites reach this one detail: the bare-code arm is fixed by

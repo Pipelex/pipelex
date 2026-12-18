@@ -3,19 +3,23 @@
 The rule is the MTHDS protocol's for a request that names no `pipe_code` (`mthds/docs/spec/protocol.md`): a method
 tree has no order, so no bundle is "the first" any more. The method starts at the manifest's `main_pipe` when the tree
 holds a `METHODS.toml` at its root, or else, in a method with no manifest, at the one `main_pipe` its bundles declare.
-A manifest declaring no `main_pipe`, or a method with no manifest whose bundles declare none or several, is refused,
-with the bundles named by their tree paths.
+The manifest's `main_pipe` is the pipe of that code a bundle of a domain listing it under `[exports]` defines, and no
+other domain's pipe of the same code. A manifest declaring no `main_pipe`, or one that names no single pipe so, and a
+method with no manifest whose bundles declare none or several, are refused, with the bundles named by their tree paths.
 
 The rule reads what each bundle declares of where its method starts, its `domain`, its `main_pipe` and the codes of its
 pipes, and nothing else: a bundle whose pipes do not validate still says where its method starts, and is refused when
 the method loads, by the command that loads it. Only a bundle whose declarations cannot be read, such as one that is
 not TOML, is refused here.
 
-`select_entry` applies the rule to bundles already read, wherever their tree was read from; `select_method_entry`
-reads a tree listed from this host's disk. `select_named_pipe` finds the bundle defining a pipe the caller named, for a
-command that acts on a bundle of the method rather than on the method's whole library.
+`select_entry` applies the rule to bundles already read, wherever their tree was read from: `select_method_entry` reads
+a tree listed from this host's disk, and `loaded_entry_candidates` gives the bundles a library already holds, so what
+reports a loaded method's default pipe names the pipe a run of it starts at. `select_named_pipe` finds the bundle
+defining a pipe the caller named, for a command that acts on a bundle of the method rather than on the method's whole
+library.
 """
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Self, cast
 
@@ -41,6 +45,7 @@ from pipelex.tools.misc.toml_utils import load_toml_from_path
 _DOMAIN_KEY = "domain"
 _MAIN_PIPE_KEY = "main_pipe"
 _PIPE_KEY = "pipe"
+_TYPE_KEY = "type"
 
 
 class EntryCandidate(NamedTuple):
@@ -50,6 +55,9 @@ class EntryCandidate(NamedTuple):
     domain: str
     main_pipe: str | None
     pipe_codes: frozenset[str]
+    """Every pipe the bundle declares, its signatures included."""
+    signature_codes: frozenset[str] = frozenset()
+    """Those of `pipe_codes` the bundle declares as a signature, a contract another bundle of the domain may implement."""
 
     @classmethod
     def of_blueprint(cls, *, tree_path: str, blueprint: PipelexBundleBlueprint) -> Self:
@@ -59,11 +67,16 @@ class EntryCandidate(NamedTuple):
             domain=blueprint.domain,
             main_pipe=blueprint.main_pipe,
             pipe_codes=frozenset(blueprint.pipe or {}),
+            signature_codes=frozenset(pipe_code for pipe_code, pipe in (blueprint.pipe or {}).items() if pipe.is_signature),
         )
 
 
 class MethodEntry(NamedTuple):
-    """The pipe a command acts on, and the tree path of the bundle that defines it."""
+    """The pipe a command acts on, and the tree path of the bundle that defines it.
+
+    A pipe several bundles of one domain declare, a signature in one and its definition in another, is placed in the
+    bundle holding the definition, or in the first holding its signature when nothing implements it yet.
+    """
 
     tree_path: str
     pipe_code: str
@@ -87,6 +100,12 @@ def _entry_of(*, candidate: EntryCandidate, pipe_code: str) -> MethodEntry:
     )
 
 
+def _entry_of_one_domain(*, defining: list[EntryCandidate], pipe_code: str) -> MethodEntry:
+    """The one pipe that bundles of a single domain declare under a code, placed in the bundle holding its definition."""
+    implementing = [candidate for candidate in defining if pipe_code not in candidate.signature_codes]
+    return _entry_of(candidate=(implementing or defining)[0], pipe_code=pipe_code)
+
+
 def _declared_candidate(*, tree_path: str, bundle_dict: dict[str, Any]) -> EntryCandidate | None:
     """The candidate a bundle's raw TOML declares, or None when the full parse must say what is wrong with it.
 
@@ -103,8 +122,15 @@ def _declared_candidate(*, tree_path: str, bundle_dict: dict[str, Any]) -> Entry
         return None
     if pipe_table is not None and not isinstance(pipe_table, dict):
         return None
-    pipe_codes = frozenset(cast("dict[str, Any]", pipe_table or {}))
-    return EntryCandidate(tree_path=tree_path, domain=domain, main_pipe=main_pipe, pipe_codes=pipe_codes)
+    pipes = cast("dict[str, Any]", pipe_table or {})
+    return EntryCandidate(
+        tree_path=tree_path,
+        domain=domain,
+        main_pipe=main_pipe,
+        pipe_codes=frozenset(pipes),
+        # A pipe written with no `type` is a signature.
+        signature_codes=frozenset(pipe_code for pipe_code, pipe in pipes.items() if isinstance(pipe, dict) and _TYPE_KEY not in pipe),
+    )
 
 
 def read_entry_candidate(*, tree_path: str, bundle_file: Path) -> EntryCandidate:
@@ -149,6 +175,25 @@ def read_method_candidates(*, tree: MethodTree) -> list[EntryCandidate]:
         for tree_path in tree.tree_paths
         if tree_path.endswith(BUNDLE_SUFFIX)
     ]
+
+
+def loaded_entry_candidates(*, blueprints: Sequence[PipelexBundleBlueprint]) -> list[EntryCandidate]:
+    """The candidates the bundles a library was loaded from make, in tree path order, read without parsing them again.
+
+    Args:
+        blueprints: The method's own bundles, among those the library accumulated (`get_accumulated_blueprints`). The
+            bundles of the packages the method calls are never among these, but a library directory also loads the
+            packages nested in it, which the caller leaves out.
+    """
+    candidates = [EntryCandidate.of_blueprint(tree_path=_loaded_tree_path(blueprint=blueprint), blueprint=blueprint) for blueprint in blueprints]
+    return sorted(candidates, key=lambda candidate: candidate.tree_path)
+
+
+def _loaded_tree_path(*, blueprint: PipelexBundleBlueprint) -> str:
+    """How the entry rule's messages name a loaded bundle: by its path in its method tree, else by its source."""
+    if blueprint.tree_bundle is not None and blueprint.tree_bundle.tree_path is not None:
+        return blueprint.tree_bundle.tree_path
+    return blueprint.source or blueprint.domain
 
 
 def manifest_refusal_reason(*, error: ManifestError) -> ManifestPackageReason | MethodPackageReason:
@@ -200,8 +245,8 @@ def select_entry(*, candidates: list[EntryCandidate], manifest: MethodsManifest 
         method_label: How the messages name the method, such as its folder.
 
     Raises:
-        MethodEntryError: The method holds no bundle, its manifest declares no `main_pipe` or one no single bundle
-            defines, or, with no manifest, its bundles declare none or several.
+        MethodEntryError: The method holds no bundle, its manifest declares no `main_pipe` or one that no domain
+            exporting it, or several, define, or, with no manifest, its bundles declare none or several.
     """
     bundle_paths = [candidate.tree_path for candidate in candidates]
     if not candidates:
@@ -226,7 +271,7 @@ def select_entry(*, candidates: list[EntryCandidate], manifest: MethodsManifest 
         )
         # The run names no pipe, so there is no selector for `request.pipe_ambiguous` to name: the pipes it may name are
         # the candidates of the default code, `request.pipe_unspecified`.
-        declared_refs = sorted(f"{candidate.domain}.{candidate.main_pipe}" for candidate in declaring)
+        declared_refs = sorted({f"{candidate.domain}.{candidate.main_pipe}" for candidate in declaring})
         raise MethodEntryError(msg).with_params(candidates=declared_refs)
     entry_candidate = declaring[0]
     main_pipe = entry_candidate.main_pipe
@@ -238,10 +283,14 @@ def select_entry(*, candidates: list[EntryCandidate], manifest: MethodsManifest 
 
 
 def _manifest_entry(*, candidates: list[EntryCandidate], manifest: MethodsManifest, method_label: str, bundle_paths: list[str]) -> MethodEntry:
-    """The pipe the manifest names as its `main_pipe`, in the one bundle of a domain exporting it that defines it.
+    """The pipe the manifest names as its `main_pipe`: the one of that code defined in a domain exporting it.
+
+    Several bundles of one domain may declare it, a signature in one and its definition in another: they are one pipe,
+    placed in the bundle holding the definition.
 
     Raises:
-        MethodEntryError: The manifest declares no `main_pipe`, or none or several bundles define it.
+        MethodEntryError: The manifest declares no `main_pipe`, or no bundle of a domain exporting it defines it, or
+            bundles of several such domains do.
     """
     main_pipe = manifest.main_pipe
     if main_pipe is None:
@@ -267,16 +316,17 @@ def _manifest_entry(*, candidates: list[EntryCandidate], manifest: MethodsManife
                 candidates=close_pipe_refs(name=main_pipe, pipe_refs=_declared_pipe_refs(candidates=candidates)),
             )
         )
-    if len(defining) > 1:
+    defining_domains = {candidate.domain for candidate in defining}
+    if len(defining_domains) > 1:
         definitions = ", ".join(f"'{candidate.tree_path}' in domain '{candidate.domain}'" for candidate in defining)
         msg = (
-            f"The {MANIFEST_NAME} of the method {method_label} declares the main_pipe '{main_pipe}', which several of its "
-            f"bundles define: {definitions}. Name the pipe to run as domain.pipe_code."
+            f"The {MANIFEST_NAME} of the method {method_label} declares the main_pipe '{main_pipe}', which bundles of several "
+            f"domains exporting it define: {definitions}. Export it from one domain, or name the pipe to run as domain.pipe_code."
         )
         # The manifest's own declaration matches several pipes, which its author resolves: never a pipe that does not exist.
-        defined_refs = sorted(f"{candidate.domain}.{main_pipe}" for candidate in defining)
+        defined_refs = sorted(f"{domain}.{main_pipe}" for domain in defining_domains)
         raise MethodEntryError(msg).with_error_code(CoreCode.METHOD_REF_AMBIGUOUS).with_params(ref=main_pipe, candidates=defined_refs)
-    return _entry_of(candidate=defining[0], pipe_code=main_pipe)
+    return _entry_of_one_domain(defining=defining, pipe_code=main_pipe)
 
 
 def select_method_entry(*, tree: MethodTree) -> MethodEntry:
@@ -323,9 +373,10 @@ def select_named_pipe(*, candidates: list[EntryCandidate], pipe_ref: str, method
         msg = f"No bundle of the method {method_label} defines the pipe '{pipe_ref}'. Its bundles: {_listed(names=bundle_paths)}."
         suggestions = close_pipe_refs(name=pipe_ref, pipe_refs=_declared_pipe_refs(candidates=candidates))
         raise MethodEntryError(msg).with_error_code(CoreCode.REQUEST_PIPE_NOT_FOUND).with_params(pipe=pipe_ref, suggestions=suggestions)
-    if len(defining) > 1:
+    defining_domains = {candidate.domain for candidate in defining}
+    if len(defining_domains) > 1:
         definitions = ", ".join(f"'{candidate.tree_path}' in domain '{candidate.domain}'" for candidate in defining)
         msg = f"Several bundles of the method {method_label} define the pipe '{pipe_ref}': {definitions}. Name the pipe as domain.pipe_code."
-        defined_refs = sorted(f"{candidate.domain}.{qualified_ref.local_code}" for candidate in defining)
+        defined_refs = sorted(f"{domain}.{qualified_ref.local_code}" for domain in defining_domains)
         raise MethodEntryError(msg).with_error_code(CoreCode.REQUEST_PIPE_AMBIGUOUS).with_params(pipe=pipe_ref, candidates=defined_refs)
-    return _entry_of(candidate=defining[0], pipe_code=qualified_ref.local_code)
+    return _entry_of_one_domain(defining=defining, pipe_code=qualified_ref.local_code)
