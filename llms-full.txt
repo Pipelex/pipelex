@@ -6718,7 +6718,18 @@ A stuff has two shapes, and which one you are looking at depends on which side o
 *   **In memory**, a `Stuff` holds a resolved `Concept`: the runtime's own concept model, carrying the definition it needs to work — the description, the `structure_class_name` that names the content class, and what the concept `refines`. That definition is the library's: it comes from the bundle the method loaded.
 *   **On the wire**, a stuff *names* its concept and carries no definition. Every dump of a working memory — the `working_memory.json` a run saves, the agent CLI's `--with-memory` envelope, the runner's response — spells each stuff as `{"stuff_code": …, "stuff_name": …, "concept": "<domain>.<Code>", "content": …}`, which is the form the MTHDS [CLI I/O contract](https://mthds.ai/latest/spec/cli-io-contract/) requires.
 
-A dump is therefore one-way: a stuff cannot be rebuilt from its own dump alone. A reader that needs the definition resolves the ref through the library the method loads — exactly how an input envelope's `"concept": "my_domain.Invoice"` is resolved when a run starts (see [Providing Inputs](provide-inputs.md#the-explicit-format-escape-hatch)), which is why the `--with-memory` envelope of one run can be piped straight into the next — as long as the receiving method declares that same `<domain>.<Code>`. The ref travels with its domain intact, so a method declaring `beta.Invoice` will not accept a stuff named `alpha.Invoice`, even where the two are shaped identically. That is deliberate: binding one domain's definition to another domain's data is the silent mistake the ref form exists to prevent.
+A stuff therefore cannot be rebuilt from its own dump alone: whoever reads it needs a library that holds its concept's definition.
+
+**A saved `working_memory.json` is a record, not something to load again.** It shows what the run held, so that you or a tool can inspect it. Pipelex has no command that reads it back into a working memory, and its contents are not all written in a form that could be: a run on your machine writes a list as `{"items": […]}`, which the runtime does not read back as a list.
+
+**The agent CLI's `--with-memory` envelope can be piped into another `run`, within limits.** Each of its stuffs becomes an input of the next run, its ref resolved through the library the receiving method loads, exactly as an input envelope's `"concept": "my_domain.Invoice"` is resolved (see [Providing Inputs](provide-inputs.md#the-explicit-format-escape-hatch)). It works under these conditions:
+
+*   **The first run is called with `--with-memory --format json`.** The default Markdown output does not carry the working memory, and a run refuses it on stdin.
+*   **The receiving pipe declares every stuff of the envelope as an input, under the same name.** The envelope holds the whole working memory, the first run's own inputs included, and the main output arrives under the name the method gave it, or under `main_stuff` when it gave none. A name the pipe does not declare is refused.
+*   **The receiving method declares the same `<domain>.<Code>`.** The ref travels with its domain intact, so a method declaring `beta.Invoice` will not accept a stuff named `alpha.Invoice`, even where the two are shaped identically. That is deliberate: binding one domain's definition to another domain's data is the silent mistake the ref form exists to prevent.
+*   **No stuff is a list, when the first run executed on your machine.** Its envelope writes a list as `{"items": […]}`, where an input takes a plain JSON list, and the next run reads that object as one single value. A list of texts is refused, and so is a list of a concept with a required field. **A concept whose fields are all optional accepts it as one empty value, and the items are lost without an error.** A run on the hosted Pipelex API answers a list as a plain JSON list, which the next run accepts.
+
+When one of these does not hold, build the next run's inputs from the values you need instead, giving a list as a plain JSON list.
 
 ### The limit of `<domain>.<Code>`, and what this runtime does about it
 
@@ -10017,9 +10028,51 @@ Everything else is refused, executables, archives, HTML pages, XML documents and
 
 **How large a returned file can be.** One file can hold up to `max_returned_file_bytes` under `[interpreter.pipe_func]`, 50 MiB by default, and the files one call returns up to `max_returned_files_bytes` together, 100 MiB by default.
 
-**Which addresses a function may return.** Every document, image or audio the function returns, at any depth of its output, must carry one of two kinds of address: the unchanged address of a file of the inputs the step declares, with the public address it came with or none, or a path `new_file_path` gave. Any other address fails the step, whether it is a storage address, a web address, a local path or a data URL the function made up, so a function never hands on a file it was not given.
+**Which addresses a function may return.** Every document, image or audio the function returns, at any depth of its output, must carry one of three kinds of address:
+
+- the unchanged address of a file of the inputs the step declares, with the public address it came with or none;
+- a path `new_file_path` gave;
+- a web address, `http` or `https`, which the function [chose or built](#returning-a-web-address).
+
+Any other address fails the step, whether it is a storage address, a local path or a data URL the function made up, so a function never hands on a file it was not given.
 
 A refused file or address fails the step as `pipe.output_invalid`, naming the field of the output at fault, such as `url` when the output is the file or `report.url` for a file in its `report` field. The caller is told the field only. The reason, such as the size and the limit, the type the bytes say, or the macros, is in the error's message, which a local run prints and which the operator's diagnostics of a hosted run keep.
+
+## Returning a web address
+
+A function can choose a document rather than build one: look up the page to read in a list, or build its address from a reference. Return a `Document`, an `Image` or an `Audio` whose `url` is that web address:
+
+```python
+# pricing/funcs/pages.py
+
+from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.system.registries.func_registry import pipe_func
+
+PRICE_PAGES = {
+    "omega": "https://example.com/omega/prices",
+    "tudor": "https://example.com/tudor/prices",
+}
+
+
+@pipe_func()
+def choose_price_page(working_memory: WorkingMemory) -> DocumentContent:
+    brand = working_memory.get_stuff_as_str(name="brand")
+    return DocumentContent(url=PRICE_PAGES[brand.lower()])
+```
+
+```toml
+# pricing/pricing.mthds
+
+[pipe.choose_price_page]
+type          = "PipeFunc"
+description   = "Choose the page listing the prices of a brand"
+inputs        = { brand = "Text" }
+output        = "Document"
+function_name = "funcs.pages.choose_price_page"
+```
+
+The address is a reference: this step does not fetch it, unless its output lists [`file_formats`](../../concepts/file-formats.md), which are checked on what the address serves. The next step, such as a [`PipeExtract`](PipeExtract.md), reads it as it reads a web address given as an input, so a page that does not answer fails that step. What the address serves is not held to the types and sizes of a file the function writes. Leave `public_url` unset: a web address is its own public address, and a different one fails the step. So does an address that is malformed or longer than 2,083 characters, the same limit as for a web address given as an input.
 
 ## The function name
 
@@ -13512,7 +13565,7 @@ pipelex build inputs pipe <PIPE_CODE> [OPTIONS]
 pipelex build inputs bundle <PATH> [OPTIONS]
 ```
 
-A folder is read as its [method tree](../../../building-methods/method-trees.md), as [`pipelex run bundle`](../run.md#run-bundle) reads it. With no `--pipe`, the template is for the pipe a run of the folder starts at: the manifest's `main_pipe`, or, with no manifest, the one `main_pipe` its bundles declare. A folder whose bundles declare none, or several, is refused with the message `run bundle` gives, naming each bundle by its path in the tree. The bundle defining that pipe loads with the rest of the method's folder and the `-L` directories, as a run loads it, so a concept or a pipe it takes from a sibling bundle resolves. With `--pipe`, the folder loads as the method's library and the pipe named is looked up there, as a run naming its pipe does. A refusal names the command, as in `Failed to build inputs: ...`. Either way the file is written in the folder unless `--output` says otherwise, so `pipelex run bundle` on the same folder finds it.
+A folder is read as its [method tree](../../../building-methods/method-trees.md), as [`pipelex run bundle`](../run.md#run-bundle) reads it. With no `--pipe`, the template is for the pipe a run of the folder starts at: the manifest's `main_pipe`, or, with no manifest, the one `main_pipe` its bundles declare. A folder whose manifest declares none, or which has no manifest and whose bundles declare none or several, is refused with the message `run bundle` gives, naming each bundle by its path in the tree. The bundle defining that pipe loads with the rest of the method's folder and the `-L` directories, as a run loads it, so a concept or a pipe it takes from a sibling bundle resolves. With `--pipe`, the folder loads as the method's library and the pipe named is looked up there, as a run naming its pipe does. A refusal names the command, as in `Failed to build inputs: ...`. Either way the file is written in the folder unless `--output` says otherwise, so `pipelex run bundle` on the same folder finds it.
 
 **Arguments:**
 
@@ -13723,7 +13776,7 @@ pipelex build output pipe <PIPE_CODE> [OPTIONS]
 pipelex build output bundle <PATH> [OPTIONS]
 ```
 
-A folder is read as its [method tree](../../../building-methods/method-trees.md), as [`pipelex run bundle`](../run.md#run-bundle) reads it. With no `--pipe`, the representation is for the pipe a run of the folder starts at: the manifest's `main_pipe`, or, with no manifest, the one `main_pipe` its bundles declare. A folder whose bundles declare none, or several, is refused with the message `run bundle` gives, naming each bundle by its path in the tree. The bundle defining that pipe loads with the rest of the method's folder and the `-L` directories, as a run loads it, so a concept or a pipe it takes from a sibling bundle resolves. With `--pipe`, the folder loads as the method's library and the pipe named is looked up there, as a run naming its pipe does. A refusal names the command, as in `Failed to build output: ...`. Either way the file is written in the folder unless `--output` says otherwise.
+A folder is read as its [method tree](../../../building-methods/method-trees.md), as [`pipelex run bundle`](../run.md#run-bundle) reads it. With no `--pipe`, the representation is for the pipe a run of the folder starts at: the manifest's `main_pipe`, or, with no manifest, the one `main_pipe` its bundles declare. A folder whose manifest declares none, or which has no manifest and whose bundles declare none or several, is refused with the message `run bundle` gives, naming each bundle by its path in the tree. The bundle defining that pipe loads with the rest of the method's folder and the `-L` directories, as a run loads it, so a concept or a pipe it takes from a sibling bundle resolves. With `--pipe`, the folder loads as the method's library and the pipe named is looked up there, as a run naming its pipe does. A refusal names the command, as in `Failed to build output: ...`. Either way the file is written in the folder unless `--output` says otherwise.
 
 **Arguments:**
 
@@ -13992,7 +14045,7 @@ pipelex-agent run method <NAME> [OPTIONS]
 - `--mock-inputs` - Use mock inputs (requires `--dry-run`)
 - `--graph` / `--no-graph` - Enable/disable execution graph (enabled by default)
 - `--library-dir`, `-L` - Additional library directory
-- `--with-memory` - Include full working memory in output, each stuff naming its concept by ref (`"concept": "<domain>.<Code>"`); piped back into another `run` on stdin, the envelope's stuffs become that run's inputs, provided the receiving method declares the same `<domain>.<Code>` — the ref carries its domain, and a method declaring another one refuses it rather than guessing
+- `--with-memory` - Include full working memory in output, each stuff naming its concept by ref (`"concept": "<domain>.<Code>"`); with `--format json`, the envelope can be piped into another `run` on stdin, where its stuffs become that run's inputs, provided the receiving pipe declares every one of them under the same name and with the same `<domain>.<Code>`, and that none is a list when the first run executed locally (see [Working Memory](../../building-methods/pipes/working-memory.md))
 - `--format` - Success output format: `markdown` (default) or `json`
 - `--error-format` - Error output format: `markdown` or `json` (defaults to the program's `--error-format`, then to `--format`'s value)
 - `--runner local|hosted` - Where the run executes: on this machine, or on the hosted Pipelex API. Defaults to `[run] execution` in `.pipelex/pipelex.toml` (see [Run Configuration](../../configuration/config-practical/run-config.md)), else `local`
@@ -14103,7 +14156,7 @@ pipelex-agent inputs method <NAME> [OPTIONS]
 - `--explicit` - Emit the ceremonial `{concept, content}` envelope form instead of the light values
 - `--error-format` - Error output format: `markdown` or `json` (defaults to the program's `--error-format`, then to `json`; never to `--format`, which here selects the template's serialization)
 
-For `bundle` and `method`, use `--pipe` to target a specific pipe. With no `--pipe`, a method's folder generates the template of the pipe a run of the folder starts at, as `run bundle` selects it; a folder whose bundles declare no `main_pipe`, or several, is refused with the problem `request.pipe_unspecified` and exit code `1`, its `diagnostics.error_class` being `MethodEntryError`, and a folder holding no bundle with the problem `method.invalid`, exit code `1` too. With `--pipe`, the folder loads as the method's library and the pipe is looked up there, as `run bundle <folder> --pipe` runs it.
+For `bundle` and `method`, use `--pipe` to target a specific pipe. With no `--pipe`, a method's folder generates the template of the pipe a run of the folder starts at, as `run bundle` selects it; a folder whose manifest declares no `main_pipe`, or which has no manifest and whose bundles declare none or several, is refused with the problem `request.pipe_unspecified` and exit code `1`, its `diagnostics.error_class` being `MethodEntryError`, and a folder holding no bundle with the problem `method.invalid`, exit code `1` too. With `--pipe`, the folder loads as the method's library and the pipe is looked up there, as `run bundle <folder> --pipe` runs it.
 
 The JSON success envelope names the pipe the template was generated for as `pipe_ref`, the qualified `domain.pipe_code` of the pipe that was resolved, whether you named it with a bare code, a qualified ref, or let it default to the bundle's `main_pipe`. A pipe you reached through a dependency alias keeps that alias, `alias->domain.pipe_code`, since that is the ref that selects it again:
 
@@ -25259,7 +25312,7 @@ The seam is deliberately typed at the MTHDS-protocol level (`ValidationReport` f
 
 `caller_identity` is who asked for the validation: the `user_id` and `extras` the host would state on a run, as a `CallerIdentity` (`pipelex/system/caller_identity.py`). It is required, with `None` meaning "nobody", so a host cannot leave it out by accident: a validation is not a run and has no `RunMetadata` to carry its caller, and without this argument its telemetry — the sweep's `pipe_dry_run` event and its dry runs — reported under the deployment's configured id. The in-process arm hands it to `validate_bundles_in_process`, which makes it the ambient caller for the whole pass; a worker-dispatched arm must carry it to the worker and do the same there. A `PipelexMTHDSProtocol` exposes the caller it was built for as `caller_identity`, so a host runner passes `caller_identity=self.caller_identity`.
 
-`graph_pipe_code` names the pipe the verdict's best-effort `graph_spec` is drawn from. It is resolved the way a run resolves its entry pipe, so a bare pipe code or a qualified `domain.pipe_code` both work, and `None` keeps the default target: the `main_pipe` of the primary blueprint, the first one declaring one. A host passes a target when it knows the pipe a selector-less run of the same request would execute and the bundles do not say so themselves — a method package fetched by address, whose manifest's `main_pipe` outranks the bundles' own declaration and may be the only entry pipe there is. It is required for the same reason as `caller_identity`: a validator that dropped it would silently graph another pipe. A target that does not resolve degrades the graph to `None` like any other graph-arm failure and never changes the verdict. The in-process arm hands it to `validate_bundles_in_process`; a worker-dispatched arm must carry it to the worker's graph arm.
+`graph_pipe_code` names the pipe the verdict's best-effort `graph_spec` is drawn from. It is resolved the way a run resolves its entry pipe, so a bare pipe code or a qualified `domain.pipe_code` both work, and `None` keeps the default target. For a method tree handed as `method_dir`, that is its entry pipe by the MTHDS protocol's rule, and a tree with no entry pipe gets no graph; for `mthds_contents`, it is the first `main_pipe` declared. A host passes a target when the graph must show another pipe, or when it has already settled the pipe a selector-less run of the same request would execute. It is required for the same reason as `caller_identity`: a validator that dropped it would silently graph another pipe. A target that does not resolve degrades the graph to `None` like any other graph-arm failure and never changes the verdict. The in-process arm hands it to `validate_bundles_in_process`; a worker-dispatched arm must carry it to the worker's graph arm.
 
 `submitted_files`, `method_dir` and `methods_dirs` say what the method is made of besides its contents. `submitted_files` are the files submitted with `mthds_contents` that their steps read, such as a `PipeDocGen` step's template file, keyed by the path the step names. `method_dir` names a method sent as a tree, or fetched by address, in place of `mthds_contents`, which is then `None`: the directory the host wrote the tree into and holds as written, with the dependency trees it ships in `methods_dirs`. Each is required, `None` meaning there is none, so a validator cannot drop the files a valid method needs and refuse it for a missing file.
 
@@ -27303,7 +27356,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.140.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.140.1` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -27608,7 +27661,11 @@ Both `PipeJob` and `PipeOutput` carry a `working_memory_raw` field — a plain J
 
 The raw dict still crosses a host runtime's data converter as kajson JSON, and kajson keeps every key of a dict as data. A content whose own keys are named `__class__`, `__module__` or `__kajson_escaped__`, such as a `Composite` component or a key of a `JSON` content's object, travels with those keys moved into one `__kajson_escaped__` entry, a list of `[key, value]` pairs that the decoder puts back, so it comes back as it was written. The class marker kajson writes for an object always names the object's own class.
 
-A working memory therefore has two shapes. In memory, a `Stuff` holds a resolved `Concept` — the runtime's own subclass of the protocol's `ConceptAbstract`, carrying the `description`, the `structure_class_name` and the `refines` the standard keeps in the library a method loads. On the wire, a stuff *names* its concept: every dump — `model_dump`, `smart_dump`, `dump_for_transport`, the `working_memory.json` a run saves, the runner's `PipeOutput` response — emits `{"stuff_code": …, "stuff_name": …, "concept": "<domain>.<Code>", "content": …}`, the form the MTHDS [CLI I/O contract](https://mthds.ai/latest/spec/cli-io-contract/) requires, because `StuffAbstract` serializes `concept` as the ref string. The definition never leaves the runtime, so a dump is one-way: a reader resolves each ref through the concept library the method loaded, the same way the input side resolves an input envelope's `concept`.
+A working memory therefore has two shapes. In memory, a `Stuff` holds a resolved `Concept` — the runtime's own subclass of the protocol's `ConceptAbstract`, carrying the `description`, the `structure_class_name` and the `refines` the standard keeps in the library a method loads. On the wire, a stuff *names* its concept: every dump — `model_dump`, `smart_dump`, `dump_for_transport`, the `working_memory.json` a run saves, the runner's `PipeOutput` response — emits `{"stuff_code": …, "stuff_name": …, "concept": "<domain>.<Code>", "content": …}`, the form the MTHDS [CLI I/O contract](https://mthds.ai/latest/spec/cli-io-contract/) requires, because `StuffAbstract` serializes `concept` as the ref string. The definition never leaves the runtime, so no dump can be typed from itself alone.
+
+**Only the transport dump is written to be read back.** The dumps name the concept in the same way but do not write the content in the same way. `dump_for_transport` writes a list as a plain JSON list whose items each carry the `__pipelex_class__` and `__pipelex_module__` markers of their class, and puts the same markers on the components of a `Composite` and on a single content under `Anything`. `hydrate_working_memory` is written for that form: it resolves each ref through the concept library the method loaded, the same way the input side resolves an input envelope's `concept`, and rebuilds the typed contents. `model_dump`, `smart_dump` and the runner's response write a list as an object, `{"items": […]}`, and carry no marker. Given such a dump, the hydrator takes that object for a single content: a list of a structured concept fails with a `PipeJobError` when the concept has a required field, and otherwise comes back as one content with every field empty, its items dropped without an error; most contents under `Anything` are refused, and the components of a `Composite` come back as plain dicts and lists. A single content of a concept that names its class does hydrate, because both forms write it alike, but that is not a promise about the rest of the dump.
+
+A saved `working_memory.json` is a record of what the run held, for people and tools to inspect, and it is not meant to be read back into a working memory: nothing in the runtime does so. A local `pipelex run` saves the `smart_dump` form, so a list of a structured concept in its file does not read back through `hydrate_working_memory`. The delivery executor saves the `smart_dump` form too, unless the run's output reached it raw across a process boundary: it then saves that dict without its class markers, so a list is a plain JSON list, but nothing names the class of a content under `Anything` or of a `Composite`'s components, and most of those cannot be rebuilt from the file. `pipelex run --hosted` saves the working memory the API answered, which on the hosted platform is the delivery executor's file. A reader of the file therefore cannot assume either way of writing a list.
 
 **This runtime emits and resolves `<domain>.<Code>` only.** The standard also defines `<package_address>::<domain>.<Code>`, the spelling for a concept a *dependency package* contributes, and nothing here writes it or accepts it — that form is not implemented yet. The gap is closed on the reading side rather than on the writing side, by the one rule both readers share, `ConceptProviderAbstract.resolve_wire_concept_ref`: a bare ref is matched against every key the concept library holds for that spelling — the host/native entry keyed by the ref itself, plus each `<alias>-><domain>.<Code>` entry a dependency landed under (`ConceptLibrary.add_dependency_concept`, where the alias is the whole package address on the live route). One candidate resolves, none raises naming the ref, and **more than one raises naming every key that matched**, because a bare ref genuinely cannot say whether the host's `scoring.WeightedScore` or a dependency's was meant, and binding one package's definition to another package's data is a silent data fault rather than a failure. Enumeration is why `list_concept_keys_for_ref` sits on the provider abstraction at all: resolution alone cannot distinguish "one match" from "two".
 
@@ -29438,7 +29495,7 @@ pipelex/test_extras/mthds_corpus/
       inputs.json     optional
 ```
 
-An entry directory is a method's folder whose bundles declare one `main_pipe` between them, or whose `METHODS.toml` names it: the pipe the MTHDS protocol's entry rule starts the folder at, and the bundle defining it is the entry's bundle. That is exactly where `pipelex run bundle <dir>` starts, while `pipelex validate bundle <dir>` judges every bundle of the folder, so an entry directory is a valid CLI argument as it stands. The rule reads only what the bundles declare, so a deliberately invalid entry still resolves as long as its bundle is TOML that declares its `domain` and `main_pipe`; an entry whose one bundle declares a `main_pipe` that is no pipe code, which the rule refuses as `run bundle` does, resolves to that bundle, the one the refusal names. Each entry directory is read as its own method tree's root, with no search for a `METHODS.toml` above it, since the corpus ships inside an installed package whose ancestors are no part of it.
+An entry directory is a method's folder whose bundles declare one `main_pipe` between them, or whose `METHODS.toml` names it: the pipe the MTHDS protocol's entry rule starts the folder at, and the bundle defining it is the entry's bundle. That is exactly where `pipelex run bundle <dir>` starts, while `pipelex validate bundle <dir>` judges every bundle of the folder, so an entry directory is a valid CLI argument as it stands. The rule reads only the manifest and what the bundles declare, and validates no pipe, so a deliberately invalid entry with no manifest still resolves as long as its bundle is TOML that declares its `domain` and `main_pipe`; an entry whose one bundle declares a `main_pipe` that is no pipe code, which the rule refuses as `run bundle` does, resolves to that bundle, the one the refusal names. Each entry directory is read as its own method tree's root, with no search for a `METHODS.toml` above it, since the corpus ships inside an installed package whose ancestors are no part of it.
 
 ## Adding an entry
 
@@ -31319,7 +31376,7 @@ Execute a Pipelex pipeline with flexible inputs and wait for completion.
 
 - At least one of `files`, `method_ref`, `pipe_code` or a method sent the older way (`mthds_contents` or `bundle_b64`) must be provided
 - If only `pipe_code`: Must reference a pipe already registered in the library
-- With `files` and no `pipe_code`: the run starts at the method's entry pipe, the `main_pipe` of its root `METHODS.toml` or else the one `main_pipe` its bundles declare (see [Sending a method as a tree](#sending-a-method-as-a-tree))
+- With `files` and no `pipe_code`: the run starts at the method's entry pipe: the `main_pipe` of its root `METHODS.toml`, in a domain exporting it, or, in a method with no manifest, the one `main_pipe` its bundles declare (see [Sending a method as a tree](#sending-a-method-as-a-tree))
 - With `mthds_contents` and no `pipe_code`: a file must declare `main_pipe`
 - With `pipe_code` beside a method: `pipe_code` specifies which pipe of that method to execute
 
@@ -31441,7 +31498,7 @@ Start a pipeline execution and get its `pipeline_run_id` back with a `202` ack.
 
 - At least one of `files`, `method_ref`, `pipe_code` or a method sent the older way (`mthds_contents` or `bundle_b64`) must be provided
 - If only `pipe_code`: Must reference a pipe already registered in the library
-- With `files` and no `pipe_code`: the run starts at the method's entry pipe, the `main_pipe` of its root `METHODS.toml` or else the one `main_pipe` its bundles declare (see [Sending a method as a tree](#sending-a-method-as-a-tree))
+- With `files` and no `pipe_code`: the run starts at the method's entry pipe: the `main_pipe` of its root `METHODS.toml`, in a domain exporting it, or, in a method with no manifest, the one `main_pipe` its bundles declare (see [Sending a method as a tree](#sending-a-method-as-a-tree))
 - With `mthds_contents` and no `pipe_code`: a file must declare `main_pipe`
 - With `pipe_code` beside a method: `pipe_code` specifies which pipe of that method to execute
 
