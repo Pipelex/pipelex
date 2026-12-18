@@ -249,11 +249,12 @@ def _defs_keys(node: Any) -> set[str]:
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestDottedDomainStructuredRequest:
-    @pytest.fixture
-    def result_class(self, tmp_path: Path, load_test_library: Callable[[list[Path]], None]) -> type[BaseModel]:
+    @pytest.fixture(scope="class")
+    def result_class(self, tmp_path_factory: pytest.TempPathFactory, load_test_library: Callable[[list[Path]], None]) -> type[BaseModel]:
         """The class the library generates for a concept of a dotted domain, holding another concept of that domain."""
-        (tmp_path / "bundle.mthds").write_text(_BUNDLE, encoding="utf-8")
-        load_test_library([tmp_path])
+        library_dir = tmp_path_factory.mktemp("dotted_domain")
+        (library_dir / "bundle.mthds").write_text(_BUNDLE, encoding="utf-8")
+        load_test_library([library_dir])
         concept = get_required_concept("legal_tools.contract_review.Result")
         return get_class_registry().get_required_subclass(name=concept.structure_class_name, base_class=BaseModel)
 
