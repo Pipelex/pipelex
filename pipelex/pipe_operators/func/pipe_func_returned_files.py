@@ -1,15 +1,19 @@
-"""The files a `PipeFunc`'s function returns: checked, stored under the run's own scope, and the only new addresses it may give.
+"""The files a `PipeFunc`'s function returns: those it wrote, checked and stored under the run's own scope, and those it points at.
 
 A function returns a file by writing it where its working memory says (`WorkingMemory.new_file_path`) and returning a
 document or an image whose `url` is that path. The function is the method author's code, so every address in what it
-returns is untrusted, and the code that runs the call holds each file content of the output to one of two kinds:
+returns is untrusted, and the code that runs the call holds each file content of the output to one of three kinds:
 
 - **the unchanged address of a file the step received**, in one of the inputs it declares, at any depth, with the public
   address it came with or none;
-- **a file the function wrote** in the call's directory of returned files, which is checked and then stored.
+- **a file the function wrote** in the call's directory of returned files, which is checked and then stored;
+- **a web address**, `http` or `https`, which the function chose or built. It is kept as a reference and never fetched here,
+  as a web address given as a run's input is: a later fetch by this runtime goes through the guard on outbound fetches,
+  which refuses a private destination. It is its own public address.
 
-Any other address fails the step as `pipe.output_invalid`, naming the field of the output that holds it, so a function
-can never hand on a file of the run, of the host or of another tenant that it was not given.
+Any other address, such as a storage key, a local path or a data URL, fails the step as `pipe.output_invalid`, naming the
+field of the output that holds it, so a function can never hand on a file of the run, of the host or of another tenant that
+it was not given, nor bytes that skipped the checks of a returned file.
 
 A file the function wrote is checked before anything reads it: its size against a limit for one file and another for
 all the files of the call, its type against the platform's list read from its bytes, the absence of macros, and its
@@ -55,11 +59,12 @@ from pipelex.pipe_operators.func.pipe_func_returned_file_types import (
 from pipelex.system.storage_scope import GENERATED_CONTENT_LEAF, is_storage_scope_real
 from pipelex.tools.misc.async_utils import WorkerThreads
 from pipelex.tools.misc.filetype_utils import is_known_file_extension
+from pipelex.tools.misc.http_utils import validate_http_url_syntax
 from pipelex.tools.misc.produced_file_name import MAX_FILE_NAME_BYTES, clean_rendered_name
 from pipelex.tools.storage.storage_file_name import path_safe_file_name
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.uri.data_url_exceptions import DataUrlError
-from pipelex.tools.uri.resolved_uri import ResolvedLocalPath
+from pipelex.tools.uri.resolved_uri import ResolvedHttpUrl, ResolvedLocalPath
 from pipelex.tools.uri.uri_resolver import resolve_uri
 
 RETURNED_FILE_URL_PREFIX: Final[str] = "pipe-func-returned-file:"
@@ -110,7 +115,7 @@ class ReceivedFileAddresses(NamedTuple):
 
 
 def received_file_addresses(*, working_memory: WorkingMemory, input_names: Sequence[str]) -> ReceivedFileAddresses:
-    """The addresses of every file the named inputs hold, at any depth: the only existing addresses a function may return."""
+    """The addresses of every file the named inputs hold, at any depth: the only stored files a function may return unwritten."""
     public_urls_by_url: dict[str, set[str | None]] = {}
     for input_name in input_names:
         stuff = working_memory.get_optional_stuff(input_name)
@@ -133,6 +138,17 @@ def mark_returned_files(*, content: StuffContent, directory: Path) -> None:
         relative_path = _path_in_directory(url=file_content.url, root=root)
         if relative_path is not None:
             file_content.url = f"{RETURNED_FILE_URL_PREFIX}{relative_path}"
+
+
+def _is_web_address(*, url: str) -> bool:
+    """Whether an address is a well-formed `http` or `https` URL, judged on its syntax alone, without touching the network."""
+    try:
+        if not isinstance(resolve_uri(url), ResolvedHttpUrl):
+            return False
+        validate_http_url_syntax(url=url)
+    except (DataUrlError, ValueError):
+        return False
+    return True
 
 
 def _path_in_directory(*, url: str, root: Path) -> str | None:
@@ -208,10 +224,11 @@ async def store_returned_files(
 ) -> None:
     """Check every address the output holds, and check and store each file the function wrote, changing the output in place.
 
-    Every file content of the output, at any depth, the images of a `TextAndImagesContent` included, is either a file the
-    step received, left as it is, or a file the function wrote in `directory`, which is checked, stored under
-    `{storage_scope}/generated/`, and given its stored address. Every address is checked before any file is read, and
-    every file before any is stored, so a refused output stores nothing.
+    Every file content of the output, at any depth, the images of a `TextAndImagesContent` included, is a file the step
+    received, left as it is, a file the function wrote in `directory`, which is checked, stored under
+    `{storage_scope}/generated/`, and given its stored address, or a web address, kept and made its own public address.
+    Every address is checked before any file is read, and every file before any is stored, so a refused output stores
+    nothing.
 
     Args:
         content: The output the function returned, after `mark_returned_files` where the function ran in another process.
@@ -225,8 +242,9 @@ async def store_returned_files(
         output_concept_ref: The concept of the step's output, which the refusal names.
 
     Raises:
-        PipeFuncReturnedFileError: An address is neither received nor a file the function wrote, or a file it wrote is
-            refused; `fields` names each field at fault.
+        PipeFuncReturnedFileError: An address is neither received, nor a file the function wrote, nor a web address, a web
+            address carries another public address than itself, or a file the function wrote is refused; `fields` names each
+            field at fault.
         PipeFuncTransportError: The function wrote a file, and the code that ran it brought the call's directory back to
             no host that can store it.
         PipeFuncExecutionError: A file cannot be stored on a dry run.
@@ -238,15 +256,23 @@ async def store_returned_files(
     for path, file_content in iter_every_file_content(value=content, path=(), with_search_sources=True):
         if file_content.url.startswith(RETURNED_FILE_URL_PREFIX):
             to_store.append((path, file_content, file_content.url.removeprefix(RETURNED_FILE_URL_PREFIX)))
-        elif not received.holds(url=file_content.url, public_url=file_content.public_url):
+        elif received.holds(url=file_content.url, public_url=file_content.public_url):
+            continue
+        elif _is_web_address(url=file_content.url):
+            # A caller is shown the public address, so one that differs would show another file than the one a step reads.
+            if file_content.public_url in {None, file_content.url}:
+                file_content.public_url = file_content.url
+            else:
+                refused_fields.append(_field_of(path=path, attribute="public_url"))
+        else:
             is_url_received = file_content.url in received.public_urls_by_url
             refused_fields.append(_field_of(path=path, attribute="public_url" if is_url_received else "url"))
     if refused_fields:
         listed = ", ".join(f"'{field}'" for field in refused_fields)
         msg = (
             f"The function of pipe '{pipe_code}' returned an address at {listed} that is neither the unchanged address of a file "
-            "the step received in its declared inputs nor a file the function wrote at a path its working memory's "
-            "new_file_path gave"
+            "the step received in its declared inputs, nor a file the function wrote at a path its working memory's "
+            "new_file_path gave, nor a well-formed http(s) address of ordinary length with no public address but itself"
         )
         raise PipeFuncReturnedFileError(msg, pipe_code=pipe_code, output_concept=output_concept_ref, fields=refused_fields)
     if not to_store:
