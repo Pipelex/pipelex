@@ -17,7 +17,10 @@ class TestMthdsParser:
 
         pretty_print(blueprint, title=f"Blueprint {test_name}")
         pretty_print(expected_blueprint, title=f"Expected blueprint {test_name}")
-        assert blueprint == expected_blueprint
+        # The parser keeps the text it read on the blueprint, which two blueprints compare by too.
+        expected_with_text = expected_blueprint.model_copy()
+        expected_with_text.record_mthds_text(mthds_text=mthds_content)
+        assert blueprint == expected_with_text
 
     @pytest.mark.parametrize(("test_name", "invalid_mthds_content", "expected_exception"), InterpreterTestCases.ERROR_TEST_CASES)
     def test_invalid_mthds_should_raise_exception(self, test_name: str, invalid_mthds_content: str, expected_exception: type[Exception]):
@@ -25,6 +28,20 @@ class TestMthdsParser:
         log.verbose(f"Testing invalid MTHDS content: {test_name}")
         with pytest.raises(expected_exception):
             MthdsParser.make_pipelex_bundle_blueprint(mthds_content=invalid_mthds_content)
+
+    @pytest.mark.parametrize("reads_bytes_first", [True, False])
+    def test_keeps_the_text_of_the_file_it_read(self, tmp_path: Path, reads_bytes_first: bool):
+        """The text is the file's as it was parsed, and no serialized form of the blueprint carries it."""
+        bundle_path = tmp_path / "main.mthds"
+        text = 'domain = "kept_text" # a comment no field carries é\n'
+        bundle_path.write_text(text, encoding="utf-8")
+        bundle_data = bundle_path.read_bytes() if reads_bytes_first else None
+
+        blueprint = MthdsParser.make_pipelex_bundle_blueprint(bundle_path=bundle_path, bundle_data=bundle_data)
+        bundle_path.write_text("edited since", encoding="utf-8")
+
+        assert blueprint.mthds_text == text
+        assert "a comment no field carries" not in blueprint.model_dump_json()
 
     def test_toml_syntax_error_carries_mthds_source(self):
         """Parse-level errors must still expose the caller-supplied logical source."""

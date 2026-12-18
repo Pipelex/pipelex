@@ -6,8 +6,11 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from pipelex.graph.method_source import MethodSource
 from pipelex.pipeline.bundle_graph_rendering import generate_view_for_bundle
+from pipelex.pipeline.dry_run_pipeline import DryRunPipelineResult
 from pipelex.tools.misc.chart_utils import FlowchartDirection
+from tests.helpers.pipe_io_artifacts import make_pipe_io_artifacts
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -17,6 +20,8 @@ if TYPE_CHECKING:
 BUNDLE_GRAPH_RENDERING_MODULE = "pipelex.pipeline.bundle_graph_rendering"
 
 BUNDLE_CONTENT = 'domain = "test_domain"\nmain_pipe = "test_pipe"\n'
+METHOD_SOURCES = [MethodSource(name="bundle.mthds", content=BUNDLE_CONTENT)]
+PIPE_IO_ARTIFACTS = make_pipe_io_artifacts()
 
 
 @pytest.mark.asyncio(loop_scope="class")
@@ -38,7 +43,9 @@ class TestGenerateViewForBundle:
         dry_run_mock = mocker.patch(
             f"{BUNDLE_GRAPH_RENDERING_MODULE}.dry_run_pipeline",
             new_callable=mocker.AsyncMock,
-            return_value=(graph_spec_mock, "pipe_code"),
+            return_value=DryRunPipelineResult(
+                graph_spec=graph_spec_mock, pipe_ref="pipe_code", method_sources=METHOD_SOURCES, pipe_io_artifacts=PIPE_IO_ARTIFACTS
+            ),
         )
 
         execution_config_mock = mocker.MagicMock()

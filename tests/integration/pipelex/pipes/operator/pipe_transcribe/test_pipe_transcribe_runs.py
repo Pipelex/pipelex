@@ -159,7 +159,7 @@ class TestPipeTranscribeRuns:
         mp3_only_spec = served_spec.model_copy(update={"inputs": ["audio", "mp3"]})
         mocker.patch("pipelex.kernel.transcription_ops.served_transcription_model", return_value=mp3_only_spec)
 
-        _, pipe_ref = await dry_run_pipeline(mthds_contents=[_bundle(model=TRANSCRIPTION_MODEL)])
+        pipe_ref = (await dry_run_pipeline(mthds_contents=[_bundle(model=TRANSCRIPTION_MODEL)])).pipe_ref
 
         assert pipe_ref.endswith("transcribe_call")
         assert stub_audio_plugin.transcription_jobs == []

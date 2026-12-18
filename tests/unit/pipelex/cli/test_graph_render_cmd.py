@@ -12,6 +12,7 @@ import contextlib
 import io
 import json
 import logging
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import pytest
@@ -19,8 +20,11 @@ import typer
 from rich.console import Console
 
 from pipelex.cli.commands.graph_cmd import graph_render_cmd
+from pipelex.core.pipes.pipe_io_artifacts import render_pipe_io_artifact_files
+from pipelex.graph.graphspec import GraphSpec, NodeKind, NodeSpec, NodeStatus
 from pipelex.tools.log.json_log_sink import EXCEPTION_KEY, LOGGER_KEY, MESSAGE_KEY, JsonLogSink
 from tests.helpers.console_log_rendering import console_sink_on_buffer, installed_log
+from tests.helpers.pipe_io_artifacts import make_pipe_io_artifacts
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -30,6 +34,29 @@ if TYPE_CHECKING:
     from pipelex.tools.log.log_sink import LogSink
 
 GRAPH_CMD = "pipelex.cli.commands.graph_cmd"
+
+
+class TestGraphRenderValues:
+    @pytest.mark.parametrize("has_companions", [True, False])
+    def test_the_page_embeds_the_companions_beside_the_graph(self, mocker: MockerFixture, tmp_path: Path, has_companions: bool) -> None:
+        """A saved graph's page shows the recorded values from the files its run wrote beside it, whatever the graph file is called."""
+        mocker.patch(f"{GRAPH_CMD}.make_pipelex_for_cli")
+        mocker.patch(f"{GRAPH_CMD}.Pipelex.teardown_if_needed")
+        mocker.patch(f"{GRAPH_CMD}.tag")
+        telemetry_manager = mocker.patch(f"{GRAPH_CMD}.get_telemetry_manager").return_value
+        telemetry_manager.telemetry_context.return_value = contextlib.nullcontext()
+        node = NodeSpec(node_id="n1", kind=NodeKind.OPERATOR, domain_code="probe", pipe_code="summarize", status=NodeStatus.SUCCEEDED)
+        graph_spec = GraphSpec(graph_id="g1", created_at=datetime(2026, 1, 1, tzinfo=UTC), nodes=[node])
+        spec_file = tmp_path / "live_run_graph.json"
+        spec_file.write_text(graph_spec.to_json(), encoding="utf-8")
+        if has_companions:
+            for file_name, text in render_pipe_io_artifact_files(make_pipe_io_artifacts(pipe_ref="probe.summarize")).items():
+                (tmp_path / file_name).write_text(text, encoding="utf-8")
+
+        graph_render_cmd(input_file=spec_file, reactflow=True, out=str(tmp_path / "pages"))
+
+        page = (tmp_path / "pages" / "reactflow.html").read_text(encoding="utf-8")
+        assert ('id="mthds-pipe-io-artifacts"' in page) is has_companions
 
 
 class TestGraphRenderFailure:

@@ -21,6 +21,7 @@ from pipelex.pipe_run.pipe_run_protocol import PipeRunProtocol
 from pipelex.pipe_run.result_line import result_line_of_run
 from pipelex.pipe_run.tracing_assembly import RunTraceEvents, assemble_tracing_on_output, read_run_trace_events
 from pipelex.pipeline.build_pipe_io_artifacts import build_pipe_io_artifacts
+from pipelex.pipeline.method_sources import set_method_sources_on_output
 from pipelex.pipeline.usage_stats_reporting import RunInputKinds, RunUsageFacts, input_kinds_of, report_run_usage
 from pipelex.system.error_tracking.error_report import ErrorReportKind, operator_problem_of
 from pipelex.system.error_tracking.error_tracking import has_error_trackers, reaches_error_trackers, report_exception
@@ -363,6 +364,7 @@ class PipeRun(PipeRunProtocol):
             )
             if trace_context.describe_pipe_io and pipe_output.graph_spec is not None:
                 self._build_pipe_io_artifacts_on_output(pipe_output=pipe_output, pipeline_run_id=pipeline_run_id)
+            set_method_sources_on_output(pipe_output=pipe_output, entry_pipe=pipe_job.pipe)
 
         if usage_tally is not None:
             outcome: UsageStatsOutcome

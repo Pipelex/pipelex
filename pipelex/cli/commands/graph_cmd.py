@@ -24,6 +24,7 @@ from pipelex.cli.error_handlers import ErrorContext, is_traceback_requested, pri
 from pipelex.config import get_config
 from pipelex.errors.failure_problem import failure_log_fields
 from pipelex.graph.exceptions import GraphSpecValidationError
+from pipelex.graph.graph_factory import read_pipe_io_artifacts_from_dir
 from pipelex.graph.graph_rendering import render_graph_from_spec
 from pipelex.graph.graphspec import GraphSpec
 from pipelex.pipelex import Pipelex
@@ -100,6 +101,8 @@ def _do_graph_render(
             title=snake_to_title_case(input_file.stem),
             direction=flow_direction,
             include_subgraphs=subgraphs,
+            # A run writes them beside its graphspec, and the page shows the recorded values from them.
+            pipe_io_artifacts=read_pipe_io_artifacts_from_dir(directory=input_file.parent),
         )
     )
 

@@ -40,17 +40,28 @@ class PipeIOArtifacts(BaseModel):
     output_form: OutputForm
 
 
+def dump_pipe_io_artifacts(*, artifacts: PipeIOArtifacts) -> dict[str, dict[str, object]]:
+    """Dump the artifacts under the standard's names, each one `{pipe_ref: entry}` in JSON mode.
+
+    The one spelling of an entry: the sibling files and the graph page's embed both write it.
+    """
+    return {
+        "pipe_io_contracts": {ref: contract.model_dump(mode="json") for ref, contract in artifacts.pipe_io_contracts.items()},
+        "input_form": {ref: descriptor.model_dump(mode="json") for ref, descriptor in artifacts.input_form.items()},
+        "output_form": {ref: descriptor.model_dump(mode="json") for ref, descriptor in artifacts.output_form.items()},
+    }
+
+
 def render_pipe_io_artifact_files(artifacts: PipeIOArtifacts) -> dict[str, str]:
     """Render the artifacts as the three sibling files, file name to text.
 
     Each text is the projection corpus's byte discipline over `{pipe_ref: artifact}` in JSON mode.
     """
+    dumped = dump_pipe_io_artifacts(artifacts=artifacts)
     return {
-        PIPE_IO_CONTRACTS_FILE_NAME: _render_json_text(
-            {ref: contract.model_dump(mode="json") for ref, contract in artifacts.pipe_io_contracts.items()}
-        ),
-        INPUT_FORM_FILE_NAME: _render_json_text({ref: descriptor.model_dump(mode="json") for ref, descriptor in artifacts.input_form.items()}),
-        OUTPUT_FORM_FILE_NAME: _render_json_text({ref: descriptor.model_dump(mode="json") for ref, descriptor in artifacts.output_form.items()}),
+        PIPE_IO_CONTRACTS_FILE_NAME: _render_json_text(dumped["pipe_io_contracts"]),
+        INPUT_FORM_FILE_NAME: _render_json_text(dumped["input_form"]),
+        OUTPUT_FORM_FILE_NAME: _render_json_text(dumped["output_form"]),
     }
 
 
