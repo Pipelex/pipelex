@@ -2,7 +2,9 @@
 
 One selection rule shared by every surface that needs a batch's main pipe (the canonical
 report's ``bundle_blueprint``, the graph arm's target derivation, the Temporal activity,
-library acquisition, dry-run and inputs derivation) — one rule, one implementation.
+library acquisition, dry-run and inputs derivation) — one rule, one implementation. It reads
+contents whose order is the caller's: where a method tree starts is the MTHDS protocol's entry
+rule instead (``pipelex.pipeline.method_entry``), and so is the target of its graph.
 
 Lives in its own dedicated module (not next to ``validate_bundle``) so that callers below
 the validation layer (``execution_seams``, ``dry_run_pipeline``, ``inputs_template``) can use it
@@ -29,7 +31,7 @@ def select_primary_blueprint(blueprints: Sequence[PipelexBundleBlueprint]) -> Pr
     """Select the primary blueprint of a batch: first declaring ``main_pipe``, else first.
 
     The single selection rule shared by every surface that needs a batch's main pipe (the
-    canonical report's ``bundle_blueprint``, the graph arm's target derivation, the Temporal
+    canonical report's ``bundle_blueprint``, the graph arm's target for contents, the Temporal
     activity, library acquisition, dry-run and inputs derivation) — one rule, one
     implementation. ``main_pipe_ref`` is the domain-qualified ref of the primary blueprint's
     ``main_pipe``, or ``None`` when no blueprint in the batch declares one.
@@ -64,7 +66,7 @@ def collect_entry_pipe_refs(blueprints: Sequence[PipelexBundleBlueprint]) -> lis
     guessing at one.
 
     Distinct from :func:`select_primary_blueprint`, which picks the ONE main pipe a batch is
-    canonically about (its graph target, its dry-run target). Both qualify a ``main_pipe`` the same
+    canonically about (the graph target of contents, its dry-run target). Both qualify a ``main_pipe`` the same
     way, but a lint that must judge every declared entry point cannot use a rule that returns one.
 
     Args:

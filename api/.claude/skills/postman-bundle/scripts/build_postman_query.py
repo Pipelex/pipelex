@@ -367,8 +367,7 @@ def build_run_body(
     """Body for /execute and /start: pipe_code + inputs + the method's files.
 
     ``pipe_code`` names the pipe to run; without it the runner starts at the
-    ``main_pipe`` of the tree's root ``METHODS.toml``, else at the one
-    ``main_pipe`` its bundles declare. The async /start adds ``callback_urls`` —
+    method's entry pipe. The async /start adds ``callback_urls`` —
     the webhook(s) the runner POSTs the finished result to. It is omitted for the
     sync /execute.
     """
