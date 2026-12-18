@@ -76,7 +76,7 @@ def _check_acme_request(*, inference_model: InferenceModelSpec, job_params: LLMJ
 
 An LLM backend that registers no check is held to `LLMWorkerAbstract.check_request`, the rule every worker shares: a model whose spec declares `thinking_mode = "none"` takes no reasoning setting. A worker that refuses more overrides `check_request` from the same helpers its calls resolve the request with, so validation and the call never disagree. A check raising `MissingDependencyError`, because the backend's SDK is not installed, leaves the step to the run. A plugin that builds one of the built-in workers for its own `sdk` registers a check calling that worker's `check_request`, as the built-in plugins do.
 
-`reasoning_levels` is for a worker that holds a request to the levels a model declares as its `reasoning_levels` valued constraint, as the built-in OpenAI and Google workers do. A `ReasoningLevelVocabulary` (`pipelex.plugins.inference_backend_registry`) gives the words of the reasoning scale the worker sends and the thinking mode it sends them in, since a worker reads the levels in one mode only:
+`reasoning_levels` is for a worker that holds a request to the levels a model declares as its `reasoning_levels` valued constraint, as the built-in OpenAI, Google and Mistral workers do. A `ReasoningLevelVocabulary` (`pipelex.plugins.inference_backend_registry`) gives the words of the reasoning scale the worker sends and the thinking mode it sends them in, since a worker reads the levels in one mode only:
 
 ```python
 _ACME_REASONING_VOCABULARY = ReasoningLevelVocabulary(levels=frozenset({"low", "medium", "high"}), thinking_mode=ThinkingMode.ADAPTIVE)

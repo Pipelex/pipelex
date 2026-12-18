@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import anthropic
 import httpx
+import httpx2
 import openai
 import pytest
 from instructor import Mode, from_anthropic, from_mistral, from_openai
@@ -145,6 +146,16 @@ class _ScriptedTransport:
     def make_http_client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.MockTransport(self.handle))
 
+    def make_mistral_http_client(self) -> httpx2.AsyncClient:
+        """The Mistral SDK sends through httpx2, the other SDKs here through httpx."""
+
+        def handle(request: httpx2.Request) -> httpx2.Response:
+            status_code, body = self.responses[self.nb_requests]
+            self.nb_requests += 1
+            return httpx2.Response(status_code=status_code, json=body, request=request)
+
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(handle))
+
 
 def _assert_names_a_structured_output(error: LLMCompletionTruncatedError) -> None:
     """The error says a structured output was cut, never a text."""
@@ -202,7 +213,7 @@ def _anthropic_worker(mocker: MockerFixture, *, http_client: httpx.AsyncClient) 
     return worker
 
 
-def _mistral_worker(mocker: MockerFixture, *, http_client: httpx.AsyncClient) -> MistralLLMWorker:
+def _mistral_worker(mocker: MockerFixture, *, http_client: httpx2.AsyncClient) -> MistralLLMWorker:
     worker = object.__new__(MistralLLMWorker)
     worker.extras_factory = None
     worker.inference_model = _inference_model(mocker, name="mistral-large", model_id="mistral-large-latest")
@@ -319,7 +330,7 @@ class TestInstructorIncompleteOutput:
 
     async def test_the_mistral_worker_reads_the_cut_as_output_truncated(self, mocker: MockerFixture) -> None:
         transport = _ScriptedTransport([_MISTRAL_CUT_ANSWER])
-        async with transport.make_http_client() as http_client:
+        async with transport.make_mistral_http_client() as http_client:
             worker = _mistral_worker(mocker, http_client=http_client)
             with pytest.raises(LLMCompletionTruncatedError) as exc_info:
                 await worker._gen_object(llm_job=_structured_job(max_tokens=_MAX_TOKENS), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, cast
 import anthropic
 import botocore.session
 import httpx
+import httpx2
 import openai
 import pytest
 from anthropic.lib.bedrock import AnthropicBedrock
@@ -80,7 +81,12 @@ def _as_google_raises_it(*, status_code: int, body: dict[str, Any]) -> BaseExcep
 
 def _as_mistral_raises_it(*, status_code: int, body: str) -> BaseException:
     """Build the exception as the Mistral SDK raises an error answer, with the response's text as its body."""
-    response = _response(url="https://api.mistral.ai/v1/chat/completions", status_code=status_code, content=body)
+    response = httpx2.Response(
+        status_code=status_code,
+        request=httpx2.Request("POST", "https://api.mistral.ai/v1/chat/completions"),
+        content=body.encode(),
+        headers={"content-type": "application/json"},
+    )
     return SDKError("API error occurred", response, body)
 
 

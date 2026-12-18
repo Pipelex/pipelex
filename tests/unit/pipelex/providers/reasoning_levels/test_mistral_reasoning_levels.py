@@ -60,7 +60,7 @@ class TestMistralReasoningLevels:
 
     @pytest.mark.parametrize("effort", [effort for effort in ReasoningEffort if effort != ReasoningEffort.NONE])
     def test_a_model_declaring_no_levels_is_sent_high(self, effort: ReasoningEffort) -> None:
-        """Mistral Small 4 and Mistral Medium refuse `low` and `medium`, and take `max` without reasoning."""
+        """Mistral Small 4 and Mistral Medium refuse every effort but `none` and `high`."""
         assert _mistral_effort(inference_model=_make_spec(reasoning_levels=None), effort=effort) == "high"
 
     def test_none_is_left_out_and_never_clamped_to_a_level(self) -> None:

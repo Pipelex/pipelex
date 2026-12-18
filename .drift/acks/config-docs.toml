@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:4901bdd2768508b17f384407465afcdea13317850f81a79a02e040d84b8d9ef5"
+digest = "sha256:4f514e2c362d4d86eceac978ca100c1727c156784de1b7acbe1077dc19b5dfda"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-17T22:17:47Z"
-rationale = "real-catch: [interpreter.pipe_func] gained max_returned_file_bytes and max_returned_files_bytes, which no configuration page documented; added docs/configuration/config-practical/pipe-func-config.md (also documenting execution_mode) and its nav entries. Additive keys with defaults in pipelex.toml need no ledger entry; the pipelex-config fingerprint@9 and defaults@9 goldens were regenerated with make umig."
+reviewed_at = "2026-12-18T10:39:09Z"
+rationale = "clean-pass: [inference.llm.mistral] gained default_reasoning_levels and its effort_to_level_map moved from the one level reasoning to the efforts Mistral takes; docs/configuration/config-technical/inference-config.md and inference-backend-config.md describe both, and ledger entry pipelex-config@10 reports a file that still names reasoning, which LLMConfig.validate_effort_to_level_map refuses."
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "real-catch: [interpreter.pipe_func] gained max_returned_file_bytes 
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:7fe51f5767aba2623a81dbb6c690b53a817b04e3"
+"pipelex/pipelex.toml" = "blob:25ce29b3a98617db179494767040f5fddbe6a88c"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"

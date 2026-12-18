@@ -87,5 +87,5 @@ class MistralConfig(ConfigModel):
         )
         if level_str is None:
             return None
-        # The SDK's literal does not name `max`, which its open enum type sends all the same
+        # Every level is a value the SDK's type names: one it does not name would be left out of the request, without an error
         return cast("MistralReasoningEffort", MistralReasoningLevel(level_str).value)

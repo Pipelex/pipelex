@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING, Any, cast
 
-import httpx
+import httpx2
 from mistralai.client import Mistral
 from mistralai.client.errors import MistralError
 from mistralai.client.models import ReasoningEffort as MistralReasoningEffort
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 
 # The Mistral SDK's own errors, a call the API refused or that failed in transport: caught as they are,
 # and told apart from a failure to parse the model's answer when one of them ends instructor's loop.
-_SDK_ERRORS = (MistralError, httpx.TransportError)
+_SDK_ERRORS = (MistralError, httpx2.TransportError)
 
 
 class MistralLLMWorker(LLMWorkerAbstract):
