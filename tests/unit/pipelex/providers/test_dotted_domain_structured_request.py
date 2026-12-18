@@ -26,7 +26,7 @@ from google.genai import types as genai_types
 from instructor import from_anthropic, from_genai, from_mistral, from_openai
 from mistralai.client import Mistral
 from openai import AsyncOpenAI
-from pydantic import BaseModel
+from pydantic import BaseModel, create_model
 
 from pipelex.cogt.content_generation.llm_generate import make_object_list_schema
 from pipelex.cogt.exceptions import LLMCompletionError
@@ -35,6 +35,7 @@ from pipelex.cogt.llm.structured_output import StructureMethod
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.interpreter_hub import get_required_concept
@@ -373,22 +374,24 @@ def _defs_keys(node: Any) -> set[str]:
 @pytest.mark.asyncio(loop_scope="class")
 class TestDottedDomainStructuredRequest:
     @pytest.fixture(scope="class")
-    def result_class(self, tmp_path_factory: pytest.TempPathFactory, load_test_library: Callable[[list[Path]], None]) -> type[BaseModel]:
+    def loaded_library(self, tmp_path_factory: pytest.TempPathFactory, load_test_library: Callable[[list[Path]], None]) -> None:
+        """Both bundles in one library: a second load would replace the first, whose concepts the other tests read."""
+        library_dirs: list[Path] = []
+        for dir_name, bundle in (("dotted_domain", _BUNDLE), ("long_names", _LONG_NAMES_BUNDLE)):
+            library_dir = tmp_path_factory.mktemp(dir_name)
+            (library_dir / "bundle.mthds").write_text(bundle, encoding="utf-8")
+            library_dirs.append(library_dir)
+        load_test_library(library_dirs)
+
+    @pytest.fixture(scope="class")
+    def result_class(self, loaded_library: None) -> type[BaseModel]:  # ruff: ignore[unused-method-argument]
         """The class the library generates for a concept of a dotted domain, holding another concept of that domain."""
-        library_dir = tmp_path_factory.mktemp("dotted_domain")
-        (library_dir / "bundle.mthds").write_text(_BUNDLE, encoding="utf-8")
-        load_test_library([library_dir])
         concept = get_required_concept("legal_tools.contract_review.Result")
         return get_class_registry().get_required_subclass(name=concept.structure_class_name, base_class=BaseModel)
 
     @pytest.fixture(scope="class")
-    def long_name_classes(
-        self, tmp_path_factory: pytest.TempPathFactory, load_test_library: Callable[[list[Path]], None]
-    ) -> dict[str, type[BaseModel]]:
+    def long_name_classes(self, loaded_library: None) -> dict[str, type[BaseModel]]:  # ruff: ignore[unused-method-argument]
         """The classes the library generates, by concept code, under names at the length limit and over it."""
-        library_dir = tmp_path_factory.mktemp("long_names")
-        (library_dir / "bundle.mthds").write_text(_LONG_NAMES_BUNDLE, encoding="utf-8")
-        load_test_library([library_dir])
         classes: dict[str, type[BaseModel]] = {}
         for code in _LONG_NAME_CODES:
             class_name = get_required_concept(f"{_LONG_DOMAIN}.{code}").structure_class_name
@@ -499,6 +502,25 @@ class TestDottedDomainStructuredRequest:
             assert schema.model_json_schema() == json_schema
             assert concept_class.__name__ == class_name
         assert len(set(sent_names)) == len(sent_names)
+
+    @pytest.mark.parametrize("title", ["Commercial invoice", "T" * (MAX_PROVIDER_SCHEMA_NAME_LENGTH + 1)], ids=["with-a-space", "over-the-limit"])
+    @pytest.mark.parametrize("structured_mode", _STRUCTURED_MODES)
+    async def test_the_title_of_a_class_written_in_python_is_not_sent_as_its_name(
+        self, mocker: MockerFixture, structured_mode: _StructuredMode, title: str
+    ) -> None:
+        schema = create_model("Invoice", __base__=StructuredContent, number=(str, ...))
+        schema.model_config["title"] = title
+        schema.model_rebuild(force=True)
+        json_schema = schema.model_json_schema()
+        assert json_schema["title"] == title
+
+        body, answer = await self._generate(mocker, structured_mode=structured_mode, schema=schema, payload={"number": "F-1"})
+
+        for name_path in structured_mode.name_paths:
+            assert _value_at(body=body, path=name_path) == "Invoice", name_path
+        assert isinstance(answer, schema)
+        assert type(answer).__name__ == "Invoice"
+        assert type(answer).model_json_schema() == json_schema == schema.model_json_schema()
 
     @pytest.mark.parametrize("structured_mode", _STRUCTURED_MODES)
     async def test_an_answer_under_a_shortened_name_is_transported_as_its_concepts_class(

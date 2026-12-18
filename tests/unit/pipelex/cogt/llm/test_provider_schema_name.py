@@ -29,11 +29,33 @@ class _Page(BaseModel):
     homepage: _URI_TEXT = Field(description="The page's address")  # pyright: ignore[reportInvalidTypeForm]
 
 
-def _long_named_class(*, title: str | None = None) -> type[BaseModel]:
+class _Node(BaseModel):
+    """A class whose JSON schema has no title at its root, since it refers to itself."""
+
+    children: list[_Node]
+
+
+def _generated_title(page_class: type) -> str:
+    return f"The page {page_class.__name__}"
+
+
+# The ways a class written in Python states its title, none of which is a name to send.
+_OWN_TITLES = [
+    pytest.param(ConfigDict(title="A page"), id="title"),
+    pytest.param(ConfigDict(title="T" * (MAX_PROVIDER_SCHEMA_NAME_LENGTH + 1)), id="long-title"),
+    pytest.param(ConfigDict(model_title_generator=_generated_title), id="generated-title"),
+]
+
+
+def _page_class(*, name: str, model_config: ConfigDict | None = None) -> type[BaseModel]:
     namespace: dict[str, Any] = {"__module__": __name__, "__doc__": _Page.__doc__}
-    if title is not None:
-        namespace["model_config"] = ConfigDict(title=title)
-    return type(_LONG_NAME, (_Page,), namespace)
+    if model_config is not None:
+        namespace["model_config"] = model_config
+    return type(name, (_Page,), namespace)
+
+
+def _long_named_class(*, title: str | None = None) -> type[BaseModel]:
+    return _page_class(name=_LONG_NAME, model_config=None if title is None else ConfigDict(title=title))
 
 
 class TestProviderSchemaName:
@@ -87,6 +109,32 @@ class TestProviderSchemaName:
         assert type(answer).__qualname__ == schema.__qualname__
         assert type(answer).__module__ == schema.__module__
         assert type(answer).model_json_schema() == schema.model_json_schema()
+
+    @pytest.mark.parametrize("class_name", ["Page", _LONG_NAME])
+    @pytest.mark.parametrize("model_config", _OWN_TITLES)
+    def test_a_title_of_its_own_is_not_sent_and_is_kept_by_the_answer(self, model_config: ConfigDict, class_name: str) -> None:
+        schema = _page_class(name=class_name, model_config=model_config)
+        own_json_schema = schema.model_json_schema()
+        assert own_json_schema["title"] != class_name
+
+        prepared_class = prepare_response_model(provider_schema_class(schema=schema))
+
+        assert prepared_class is not None
+        sent_name = provider_schema_name(class_name=class_name)
+        assert prepared_class.__name__ == sent_name
+        assert prepared_class.model_json_schema() == {**own_json_schema, "title": sent_name}
+        answer = restore_schema_class_name(answer=prepared_class.model_validate({"homepage": "https://example.org"}), schema=schema)
+        assert type(answer).__name__ == class_name
+        assert type(answer).model_json_schema() == own_json_schema == schema.model_json_schema()
+
+    def test_a_class_referring_to_itself_is_sent_under_its_name(self) -> None:
+        assert "title" not in _Node.model_json_schema()
+
+        sent_class = provider_schema_class(schema=_Node)
+
+        assert sent_class.__name__ == sent_class.model_json_schema()["title"] == "_Node"
+        answer = restore_schema_class_name(answer=sent_class.model_validate({"children": [{"children": []}]}), schema=_Node)
+        assert type(answer).model_json_schema() == _Node.model_json_schema()
 
     @pytest.mark.parametrize("title", [None, "A page"])
     def test_a_refused_answer_is_still_located_by_its_class(self, title: str | None) -> None:

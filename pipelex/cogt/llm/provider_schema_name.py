@@ -12,6 +12,9 @@ Chat Completions and Anthropic workers also serve other providers and gateways, 
 Only what is sent is shortened. The class handed to instructor is a subclass carrying the shortened name, so the name
 instructor expects back is the one it sent, and once the answer is parsed its class takes the original name back, since
 the runtime reads a content's class by that name: the class markers of a transported working memory, for one.
+
+A class written in Python may also state a title of its own, which instructor sends as the name in some modes. A title is
+free text, of any length and with spaces, so such a class is handed over as a subclass too, titled with the name to send.
 """
 
 import hashlib
@@ -42,15 +45,16 @@ def provider_schema_name(*, class_name: str) -> str:
 
 
 def provider_schema_class(*, schema: type[BaseModelTypeVar]) -> type[BaseModelTypeVar]:
-    """The class to hand instructor: `schema` itself, or a subclass under the shortened name when its name is too long.
+    """The class to hand instructor: `schema` itself when it is named and titled as it must be sent, or else a subclass.
 
     instructor reads the name from the class's `__name__` in some modes and from its JSON schema's title in others, so
-    the subclass carries the shortened name in both. Its validator keeps the title of the caller's class, by which a
+    the subclass carries the name to send in both. Its validator keeps the title of the caller's class, by which a
     refused answer's errors are located (`pipelex.tools.typing.pydantic_utils.located_validation_errors`). The answer
     must go through `restore_schema_class_name` before it leaves the worker.
     """
     sent_name = provider_schema_name(class_name=schema.__name__)
-    if sent_name == schema.__name__:
+    # A class that refers to itself has no title at the root of its JSON schema, and takes one from the subclass
+    if sent_name == schema.__name__ == schema.model_json_schema().get("title"):
         return schema
 
     def model_json_schema(  # kw-only: ignore (pydantic's own classmethod, called positionally by its callers)
@@ -60,9 +64,7 @@ def provider_schema_class(*, schema: type[BaseModelTypeVar]) -> type[BaseModelTy
     ) -> dict[str, Any]:
         parent_schema_writer: Any = super(named_class, cls)
         json_schema = cast("dict[str, Any]", parent_schema_writer.model_json_schema(*args, **kwargs))
-        # Not once the class has its own name back: it then writes the schema of the caller's class
-        if cls.__name__ == sent_name:
-            json_schema["title"] = sent_name
+        json_schema["title"] = sent_name
         return json_schema
 
     namespace: dict[str, Any] = {
@@ -79,14 +81,13 @@ def provider_schema_class(*, schema: type[BaseModelTypeVar]) -> type[BaseModelTy
 
 
 def restore_schema_class_name(*, answer: BaseModelTypeVar, schema: type[BaseModelTypeVar]) -> BaseModelTypeVar:
-    """Give the answer's class the name of `schema` back, when the request was sent under a shortened one.
+    """Give the answer's class the name and the JSON schema of `schema` back, which the request may have changed.
 
-    The answer is an instance of a class made for this one call, by `provider_schema_class` or by instructor over it, so
-    renaming it reaches nothing else. It is then what an answer sent under an unshortened name is: an instance of a
-    subclass of `schema` bearing its name.
+    The answer's class, when it is not `schema` itself, was made for this one call, by `provider_schema_class`, by
+    `openai_strict_schema_class` or by instructor over them, so changing it reaches nothing else.
     """
-    sent_name = provider_schema_name(class_name=schema.__name__)
-    answer_class = type(answer)
-    if sent_name != schema.__name__ and answer_class.__name__ == sent_name:
+    answer_class: Any = type(answer)
+    if answer_class is not schema:
         answer_class.__name__ = schema.__name__
+        answer_class.model_json_schema = schema.model_json_schema
     return answer
