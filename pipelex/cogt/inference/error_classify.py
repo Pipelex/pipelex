@@ -143,8 +143,11 @@ _STATUSLESS_BY_TYPE_NAME: dict[str, _StatuslessVerdict] = {
         InferenceErrorCategory.CAPACITY, UserActionKind.CHECK_BILLING, CoreCode.PROVIDER_QUOTA_EXHAUSTED
     ),
     "LinkupTooManyRequestsError": _StatuslessVerdict(InferenceErrorCategory.TRANSIENT, UserActionKind.WAIT_AND_RETRY, CoreCode.PROVIDER_RATE_LIMITED),
-    # A request Linkup could not take is one we built, so it is ours to fix rather than the caller's.
-    "LinkupInvalidRequestError": _StatuslessVerdict(InferenceErrorCategory.CONTENT, UserActionKind.CHANGE_INPUT, CoreCode.RUNTIME_UNEXPECTED),
+    # What the SDK raises for an HTTP 400 whose code it does not recognize, and for nothing else: the refusal nothing
+    # explains that ``_classify_bad_request`` reads off every other provider's 400.
+    "LinkupInvalidRequestError": _StatuslessVerdict(
+        InferenceErrorCategory.UNKNOWN, UserActionKind.CONTACT_SUPPORT, PipelexErrorCode.PROVIDER_REQUEST_REFUSED
+    ),
     "LinkupNoResultError": _StatuslessVerdict(InferenceErrorCategory.CONTENT, UserActionKind.CHANGE_INPUT, CoreCode.MODEL_NO_RESULT),
     "LinkupFetchResponseTooLargeError": _StatuslessVerdict(InferenceErrorCategory.CONTENT, UserActionKind.CHANGE_INPUT, CoreCode.INPUT_TOO_LARGE),
     "LinkupFetchUrlIsFileError": _StatuslessVerdict(

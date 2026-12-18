@@ -58,8 +58,8 @@ class LinkupExtractErrorHandlingCases:
             "invalid_request",
             LinkupInvalidRequestError,
             "Bad URL format",
-            InferenceErrorCategory.CONTENT,
-            UserActionKind.CHANGE_INPUT,
+            InferenceErrorCategory.UNKNOWN,
+            UserActionKind.CONTACT_SUPPORT,
         ),
         (
             "response_too_large",
@@ -138,8 +138,8 @@ class LinkupSearchErrorHandlingCases:
             "invalid_request",
             LinkupInvalidRequestError,
             "Bad query format",
-            InferenceErrorCategory.CONTENT,
-            UserActionKind.CHANGE_INPUT,
+            InferenceErrorCategory.UNKNOWN,
+            UserActionKind.CONTACT_SUPPORT,
         ),
         (
             "no_result",
