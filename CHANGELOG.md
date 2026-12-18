@@ -5,6 +5,7 @@
 ### Added
 
 - **Mistral 5 Flash and Mistral 5 Nano**: `mistral-5-flash` and `mistral-5-nano` on the `mistral` backend, and `mistralai/mistral-5-flash` and `mistralai/mistral-5-nano` on `openrouter`, reading text and images (and PDFs on `mistral`) and producing text and structured output. Both always reason, so on `mistral` a request that turns reasoning off (`reasoning_effort = "none"`) is refused before the call is sent, and on `openrouter` they take no reasoning setting at all. Both take only a temperature of 1, which is sent in place of the one a pipe asks for. Mistral serves them in Public Preview.
+- **Mistral's reasoning levels in the Inference SPI table**: `MISTRAL_REASONING_LEVELS` (`pipelex.providers.mistral.mistral_config`) is published in the table of `docs/under-the-hood/inference-backend-plugins.md`, so a backend plugin built on the Mistral LLM worker may import it to pass `reasoning_levels` to `PluginRegistrar.add_inference_backend`, in thinking mode `manual`.
 
 ### Changed
 
