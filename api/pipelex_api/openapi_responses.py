@@ -183,6 +183,17 @@ PROBLEM_429: dict[str, Any] = _problem(
 # The 429 of a route taking a `method_ref` that runs no inference, so no provider's rate limit passes through it.
 PROBLEM_429_METHOD_FETCHES: dict[str, Any] = _problem(_PROBLEM_429_METHOD_FETCHES_DESCRIPTION)
 
+PROBLEM_502_EXECUTE: dict[str, Any] = _problem(
+    "An upstream service failed the run. The inference provider: `provider.unavailable`, `provider.failed`, "
+    "`provider.quota_exhausted`, `provider.credential_refused`, or `pipelex.provider.request_refused`, a request the "
+    "provider refused for a reason the runtime does not recognize. Or `method.fetch_failed` — the `method_ref` "
+    "repository could not be fetched. The problem's `retry` says whether to send the request again.",
+)
+
+PROBLEM_504_PROVIDER_TIMEOUT: dict[str, Any] = _problem(
+    "`provider.timeout` — the inference provider did not answer in time.",
+)
+
 PROBLEM_503_METHOD_FETCH: dict[str, Any] = _problem(
     "`runtime.unavailable` — the `method_ref` fetch did not end within `METHOD_FETCH_DEADLINE_SECONDS`, its wait for a "
     "fetch thread included. Send the request again after a while.",
