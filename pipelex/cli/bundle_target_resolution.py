@@ -8,8 +8,9 @@ command:
   method tree under this machine's limits (`[interpreter.method_tree_limits]`). The folder joins the library
   directories, ahead of `-L`. What a command reads of it depends on what the command does (`FolderReading`):
     - A command acting on one pipe, `run`, `inputs` and `build`, acts on the pipe named, else on the pipe the MTHDS
-      protocol says a run naming no pipe starts at (`pipelex.pipeline.method_entry`): the manifest's `main_pipe`, else
-      the one `main_pipe` its bundles declare; none or several is refused, the bundles named by their tree paths.
+      protocol says a run naming no pipe starts at (`pipelex.pipeline.method_entry`): the manifest's `main_pipe`, in
+      a domain exporting it, or, with no manifest, the one `main_pipe` its bundles declare; a method giving no single pipe
+      this way is refused, the bundles named by their tree paths.
     - A command judging the method, `validate` and `fix`, reads the whole tree, every bundle of it, as the protocol's
       validation does, and so needs no pipe to start at.
 - A `.mthds` file named alone is the member of its own file's tree (see `list_bundle_file_tree`), and acts on its own

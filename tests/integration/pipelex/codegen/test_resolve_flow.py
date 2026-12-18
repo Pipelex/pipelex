@@ -9,8 +9,10 @@ import tomli
 from mthds.package.manifest.schema import MTHDS_STANDARD_VERSION
 
 from pipelex.codegen.crate_encoding import encode_crate_json, encode_crate_toml
+from pipelex.codegen.emitters.naming import allocate_ts_type_names
 from pipelex.codegen.emitters.target import CodegenTarget
 from pipelex.codegen.emitters.types_emitter import emit_types
+from pipelex.codegen.resolved_concepts import resolve_concepts_from_crate
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint
 from pipelex.interpreter_hub import get_library_manager
@@ -54,6 +56,25 @@ inputs = { doc = "Text" }
 output = "Score"
 model = "$quick-reasoning"
 prompt = "Compute a score from $doc"
+"""
+
+# Three concepts of one domain whose codes meet the schema identifiers the TypeScript emitter derives: `Foo` takes
+# `FooSchema`, so the concept `FooSchema` needs a suffix, and `FooSchema2` would take `FooSchema2Schema`.
+SCHEMA_SUFFIX_CODES_MTHDS = """\
+domain = "demo"
+description = "Demo domain"
+
+[concept.Foo]
+description = "A foo"
+structure = { value = { description = "the value", type = "text" } }
+
+[concept.FooSchema]
+description = "The schema of a foo"
+structure = { value = { description = "the value", type = "text" } }
+
+[concept.FooSchema2Schema]
+description = "The schema of the second foo schema"
+structure = { value = { description = "the value", type = "text" } }
 """
 
 
@@ -150,3 +171,23 @@ class TestResolveFlow:
             # Score, a leaf, instantiates. Report's fields survive the projection.
             assert module.Score(value=1.0).value == 1.0
             assert {"score", "label"} <= set(module.Report.model_fields)
+
+    def test_a_suffixed_ts_name_leaves_an_authored_schema_code_alone(self, tmp_path: Path):
+        """A suffix whose derived schema identifier is another concept's own code is skipped, so that concept keeps its code."""
+        library_manager = get_library_manager()
+        (tmp_path / "main.mthds").write_text(SCHEMA_SUFFIX_CODES_MTHDS, encoding="utf-8")
+        library_id = load_libraries_and_activate([tmp_path])
+        try:
+            crate = library_manager.get_crate(library_id)
+            assert crate is not None
+            normalized = normalize_crate(crate, mthds_version=MTHDS_STANDARD_VERSION)
+        finally:
+            library_manager.teardown(library_id=library_id)
+
+        ts_names = allocate_ts_type_names(resolve_concepts_from_crate(normalized))
+
+        assert {concept_ref: name for concept_ref, name in ts_names.items() if concept_ref.startswith("demo.")} == {
+            "demo.Foo": "Foo",
+            "demo.FooSchema": "FooSchema3",
+            "demo.FooSchema2Schema": "FooSchema2Schema",
+        }

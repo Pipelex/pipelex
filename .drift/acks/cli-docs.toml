@@ -1,7 +1,7 @@
 contract = "cli-docs"
-digest = "sha256:b8428559546606ebaac1b077045531dfb83952cd55cadaddf73fd799913b2ade"
+digest = "sha256:420a91d182ab053445391fad71a549c723e3eed5773f914e45f9ef3b705b1774"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-18T12:42:55Z"
+reviewed_at = "2026-12-18T12:45:32Z"
 rationale = "real-catch: run.md and agent-cli.md say that the ReactFlow page a run or validate bundle --graph writes contains the method's source, and that sharing it shares the method; the agent CLI's CLAUDE.md describes no graph file content"
 
 [trigger_files]
@@ -50,7 +50,7 @@ rationale = "real-catch: run.md and agent-cli.md say that the ReactFlow page a r
 "pipelex/cli/agent_cli/commands/validate/bundle_cmd.py" = "blob:92d87a0b3f1187b72d6584bc5f29169e998f46ee"
 "pipelex/cli/agent_cli/commands/validate/method_cmd.py" = "blob:19cbf94ca5027983e5fd95b73bc346efaf195c37"
 "pipelex/cli/agent_cli/commands/validate/pipe_cmd.py" = "blob:ca0b7bdce8e9a023e664289907f9db129c77b2cc"
-"pipelex/cli/bundle_target_resolution.py" = "blob:c59957d96c974a0bc1e435b768010391b4c74143"
+"pipelex/cli/bundle_target_resolution.py" = "blob:9124f0af0515f1901601e8957b9e1663f360036a"
 "pipelex/cli/cli_factory.py" = "blob:9768ead842eecbfc9509dc68aafca31957a27439"
 "pipelex/cli/commands/__init__.py" = "blob:e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 "pipelex/cli/commands/build/__init__.py" = "blob:e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"

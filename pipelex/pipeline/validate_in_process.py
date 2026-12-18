@@ -139,8 +139,8 @@ async def validate_bundles_in_process(
     `PipelexValidationReport` via `build_validation_report`: the primary
     `bundle_blueprint`, `pipe_io_contracts` keyed by namespaced `pipe_ref`, the per-pipe
     `validated_pipes` sweep outcomes, and the runnability verdict — `pending_signatures`
-    plus `is_runnable = not pending_signatures`. `graph_spec` is best-effort: when the batch
-    declares a `main_pipe` it is dry-run in-process against the validation library; a
+    plus `is_runnable = not pending_signatures`. `graph_spec` is best-effort: the pipe
+    it is drawn from (see `graph_pipe_code`) is dry-run in-process against the validation library; a
     graph-arm domain failure degrades to `graph_spec=None` with validation still successful.
 
     Args:
