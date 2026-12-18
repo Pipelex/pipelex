@@ -296,24 +296,35 @@ Mistral models use `thinking_mode = "manual"`. The effort mapping is configured 
 ```toml
 [inference.llm.mistral.effort_to_level_map]
 none = "disabled"
-minimal = "reasoning"
-low = "reasoning"
-medium = "reasoning"
-high = "reasoning"
-xhigh = "reasoning"
-max = "reasoning"
+minimal = "low"
+low = "low"
+medium = "medium"
+high = "high"
+xhigh = "max"
+max = "max"
 ```
 
-| ReasoningEffort | Mistral behavior |
-|-----------------|-----------------|
-| `NONE` | `reasoning_effort` omitted (no reasoning) |
-| `MINIMAL` through `MAX` | `reasoning_effort = "high"` |
+The level is sent as Mistral's `reasoning_effort`, held to the levels the model accepts, as described in [Levels a Model Accepts](#levels-a-model-accepts):
 
-Mistral's reasoning models have one reasoning setting, on or off: their `reasoning_effort` parameter accepts only `"none"` and `"high"`, so the `reasoning` level turns reasoning on as `reasoning_effort = "high"`. The older `prompt_mode = "reasoning"` parameter is refused by every current Mistral model.
+| ReasoningEffort | Mistral 5 Flash and Nano | Mistral Large 4 | Mistral Small 4 and Mistral Medium |
+|-----------------|--------------------------|-----------------|------------------------------------|
+| `NONE` | refused | refused | omitted (no reasoning) |
+| `MINIMAL` | `"low"` | `"low"` | `"high"` |
+| `LOW` | `"low"` | `"low"` | `"high"` |
+| `MEDIUM` | `"high"` | `"medium"` | `"high"` |
+| `HIGH` | `"high"` | `"high"` | `"high"` |
+| `XHIGH` | `"max"` | `"high"` | `"high"` |
+| `MAX` | `"max"` | `"high"` | `"high"` |
+
+Mistral Small 4 and Mistral Medium reason or do not: their API supports only `"none"` and `"high"`. They declare no `reasoning_levels`, so they are held to `inference.llm.mistral.default_reasoning_levels`, which names `"high"` alone. The older `prompt_mode = "reasoning"` parameter is refused by every current Mistral model.
+
+Until 0.140.0 the map's only level was `reasoning`, sent as `"high"`. A `pipelex.toml` that still names it is read as `high`, and `pipelex migrate` writes that into the file (ledger entry `pipelex-config@10`). A file copied whole from an earlier kit then keeps sending `"high"` for every effort: delete the map from it to take the packaged one above.
+
+Mistral 5 Flash, Mistral 5 Nano and Mistral Large 4 always reason: their API refuses `"none"`, and they reason when the request leaves the parameter out, so they list the `thinking_cannot_be_disabled` constraint and `NONE` on them is refused with an `LLMCapabilityError` before the call is sent.
 
 Mistral does not support `reasoning_budget` or `thinking_mode = "adaptive"`. Both raise `LLMCapabilityError`.
 
-Temperature is passed normally to the Mistral API regardless of reasoning mode.
+Temperature is passed normally to the Mistral API regardless of reasoning mode, except on a model that declares a `fixed_temperature`, such as Mistral 5 Flash and Mistral 5 Nano, which take only a temperature of 1: that value is sent in place of the one a pipe asks for.
 
 ### Bedrock (aiobotocore native models)
 
@@ -349,13 +360,17 @@ valued_constraints = { reasoning_levels = ["low", "medium", "high", "xhigh", "ma
 # google.toml: Gemini 3.8 Flash refuses thinking levels minimal and xhigh
 ["gemini-3.8-flash"]
 valued_constraints = { reasoning_levels = ["low", "medium", "high"] }
+
+# mistral.toml: Mistral 5 Flash takes low, high and max, and only a temperature of 1
+[mistral-5-flash]
+valued_constraints = { fixed_temperature = 1, reasoning_levels = ["low", "high", "max"] }
 ```
 
-The levels are the ones sent to the provider, after the `effort_to_level_map`, so a model declares only words its provider has: Gemini's thinking levels (`minimal` to `xhigh`) on the `google` SDK, OpenAI's reasoning efforts (`none` to `max`) on the OpenAI SDKs. A declared word the provider lacks, such as `max` on a Gemini model, is refused when the runtime boots, as described below, before any method loads.
+The levels are the ones sent to the provider, after the `effort_to_level_map`, so a model declares only words its provider has: Gemini's thinking levels (`minimal` to `xhigh`) on the `google` SDK, OpenAI's reasoning efforts (`none` to `max`) on the OpenAI SDKs, Mistral's (`low`, `medium`, `high` and `max`) on the `mistral` SDK. A declared word the provider lacks, such as `max` on a Gemini model, is refused when the runtime boots, as described below, before any method loads.
 
-The worker clamps the level the effort maps to onto the declared levels, on the OpenAI SDKs and on the `google` SDK in adaptive mode, a Gemini model in manual mode being sent a budget rather than a level: a level the model accepts is sent as it is, a level below the lowest accepted one goes up to it, a level above the highest goes down to it, and a level inside the range that the model skips goes up to the next one it accepts. So `minimal` reaches the Gemini model above as `low` and `max` reaches it as `high`, and `none` reaches the OpenAI model as `low`. A request is never refused for its level and never sent a level the model refuses.
+The worker clamps the level the effort maps to onto the declared levels, on the OpenAI and `mistral` SDKs and on the `google` SDK in adaptive mode, a Gemini model in manual mode being sent a budget rather than a level: a level the model accepts is sent as it is, a level below the lowest accepted one goes up to it, a level above the highest goes down to it, and a level inside the range that the model skips goes up to the next one it accepts. So `minimal` reaches the Gemini model above as `low` and `max` reaches it as `high`, and `none` reaches the OpenAI model as `low`. A level is never a reason to refuse a request, and a level the model refuses is never sent.
 
-A model that declares no `reasoning_levels` is held to its provider's `default_reasoning_levels` in `pipelex.toml`. OpenAI's leaves out `minimal`, which no GPT model from 5.1 on accepts, and every model the kit sends an OpenAI effort declares its own levels, so the default reaches only a model a project declares; Google's is the levels every Gemini model was sent before models declared their own:
+A model that declares no `reasoning_levels` is held to its provider's `default_reasoning_levels` in `pipelex.toml`. OpenAI's leaves out `minimal`, which no GPT model from 5.1 on accepts, and every model the kit sends an OpenAI effort declares its own levels, so the default reaches only a model a project declares; Google's is the levels every Gemini model was sent before models declared their own; Mistral's is `high`, the one effort every Mistral reasoning model accepts:
 
 ```toml
 [inference.llm.openai]
@@ -363,9 +378,12 @@ default_reasoning_levels = ["none", "low", "medium", "high", "xhigh"]
 
 [inference.llm.google]
 default_reasoning_levels = ["minimal", "low", "medium", "high"]
+
+[inference.llm.mistral]
+default_reasoning_levels = ["high"]
 ```
 
-The clamping applies where a level is sent: the OpenAI Responses and Chat Completions workers, which also serve Azure OpenAI and the other OpenAI-compatible backends, and the Google worker in adaptive mode. A Gemini model in manual mode thinks on a budget, which its `min_thinking_budget` and `max_thinking_budget` bound instead. On the `google` SDK, effort `none` is never a level: it turns thinking off, and a model listing `thinking_cannot_be_disabled` still refuses it. The Anthropic and Mistral workers do not read `reasoning_levels`. Each worker that does registers the levels it sends and the thinking mode it sends them in, and the boot refuses a model whose declaration would be ignored or could not be sent: one whose SDK's worker does not read the levels, one in another thinking mode, such as a manual Gemini model, and one naming a level its provider has no word for.
+The clamping applies where a level is sent: the OpenAI Responses and Chat Completions workers, which also serve Azure OpenAI and the other OpenAI-compatible backends, the Mistral worker, and the Google worker in adaptive mode. A Gemini model in manual mode thinks on a budget, which its `min_thinking_budget` and `max_thinking_budget` bound instead. On the `google` and `mistral` SDKs, effort `none` is never a level: it turns thinking off, and a model listing `thinking_cannot_be_disabled` still refuses it. The Anthropic worker does not read `reasoning_levels`. Each worker that does registers the levels it sends and the thinking mode it sends them in, and the boot refuses a model whose declaration would be ignored or could not be sent: one whose SDK's worker does not read the levels, one in another thinking mode, such as a manual Gemini model, and one naming a level its provider has no word for.
 
 ---
 
@@ -471,7 +489,7 @@ The behavior of `ReasoningEffort.NONE` varies by provider:
 - **OpenAI**: Sends `reasoning_effort="none"` to the API, which is a valid API value that minimizes reasoning. A model that does not declare `none` among its `reasoning_levels` gets its lowest accepted level instead.
 - **Anthropic**: Disabled via `effort_to_level_map` gate — no `thinking` parameter is sent.
 - **Google**: Disabled via `effort_to_level_map` gate, sets `thinking_budget=0`.
-- **Mistral**: Omits `reasoning_effort` (no reasoning).
+- **Mistral**: Omits `reasoning_effort` (no reasoning). A model that lists `thinking_cannot_be_disabled`, such as Mistral 5 Flash, Mistral 5 Nano and Mistral Large 4, refuses it with an `LLMCapabilityError`.
 
 ---
 
@@ -490,7 +508,7 @@ All reasoning-related errors use `LLMCapabilityError` (`pipelex/cogt/exceptions.
 | `thinking_mode = "adaptive"` on OpenAI or Mistral | "adaptive ... not supported" |
 | Any reasoning param on Bedrock (aiobotocore) models | "does not support reasoning parameters" |
 | A manual budget that `max_tokens` cannot hold beside the answer reserve, under the model's `min_thinking_budget` | "cannot think within max_tokens" |
-| `NONE` effort on a Gemini model that lists `thinking_cannot_be_disabled` | "cannot turn thinking off" |
+| `NONE` effort on a Gemini or Mistral model that lists `thinking_cannot_be_disabled` | "cannot turn thinking off" |
 | A `reasoning_levels` declaration its worker would ignore or could not send | The boot fails with the inference backend library's refusal, naming the model, its backend and its SDK |
 | A reasoning setting on a Mistral structured output whose structure method is not `instructor/mistral_tools` | "cannot reason on a structured output" |
 | Both `reasoning_effort` and `reasoning_budget` set | `ValueError` / `LLMSettingValueError` (mutual exclusivity) |
@@ -510,7 +528,7 @@ All reasoning-related errors use `LLMCapabilityError` (`pipelex/cogt/exceptions.
 | `pipelex/providers/openai/openai_config.py` | `OpenAIConfig` with `default_reasoning_levels` and `get_reasoning_level()` returning `ChatCompletionReasoningEffort \| None` |
 | `pipelex/providers/anthropic/anthropic_config.py` | `AnthropicConfig` with `get_reasoning_level()` returning `AnthropicEffortLevel \| None` |
 | `pipelex/providers/google/google_config.py` | `GoogleConfig` with `default_reasoning_levels` and `get_reasoning_level()` returning `genai_types.ThinkingLevel \| None` |
-| `pipelex/providers/mistral/mistral_config.py` | `MistralConfig` with `get_reasoning_level()` returning Mistral's `ReasoningEffort \| None` |
+| `pipelex/providers/mistral/mistral_config.py` | `MistralConfig` with `default_reasoning_levels` and `get_reasoning_level()` returning Mistral's `ReasoningEffort \| None` |
 | `pipelex/cogt/model_backends/model_spec.py` | `InferenceModelSpec.thinking_mode` field, and the `min_thinking_budget` and `max_thinking_budget` bounds and the `reasoning_levels` read from its valued constraints |
 | `pipelex/providers/openai/openai_completions_llm_worker.py` | OpenAI Completions reasoning resolution |
 | `pipelex/providers/openai/openai_responses_llm_worker.py` | OpenAI Responses reasoning resolution |

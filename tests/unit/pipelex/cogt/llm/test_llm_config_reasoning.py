@@ -46,12 +46,12 @@ _DEFAULT_GOOGLE_LEVEL_MAP: dict[str, str] = {
 
 _DEFAULT_MISTRAL_LEVEL_MAP: dict[str, str] = {
     "none": "disabled",
-    "minimal": "reasoning",
-    "low": "reasoning",
-    "medium": "reasoning",
-    "high": "reasoning",
-    "xhigh": "reasoning",
-    "max": "reasoning",
+    "minimal": "low",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "max",
+    "max": "max",
 }
 
 
@@ -98,7 +98,10 @@ def _make_llm_config(
             "effort_to_level_map": google_level_map or _DEFAULT_GOOGLE_LEVEL_MAP,
             "default_reasoning_levels": ["minimal", "low", "medium", "high"],
         },  # type: ignore[arg-type]
-        mistral={"effort_to_level_map": mistral_level_map or _DEFAULT_MISTRAL_LEVEL_MAP},  # type: ignore[arg-type]
+        mistral={
+            "effort_to_level_map": mistral_level_map or _DEFAULT_MISTRAL_LEVEL_MAP,
+            "default_reasoning_levels": ["high"],
+        },  # type: ignore[arg-type]
         schema_reask_max_attempts=schema_reask_max_attempts,
         is_structure_prompt_enabled=True,
         default_max_images=100,
@@ -181,8 +184,7 @@ class TestLLMConfigReasoning:
             pytest.param("anthropic", ReasoningEffort.NONE, None, id="anthropic_disabled"),
             pytest.param("anthropic", ReasoningEffort.HIGH, "high", id="anthropic_high"),
             pytest.param("google", ReasoningEffort.NONE, None, id="google_disabled"),
-            # Mistral HIGH maps to the 'reasoning' level, sent as Mistral's reasoning_effort 'high'.
-            pytest.param("mistral", ReasoningEffort.HIGH, "high", id="mistral_reasoning"),
+            pytest.param("mistral", ReasoningEffort.HIGH, "high", id="mistral_high"),
             pytest.param("mistral", ReasoningEffort.NONE, None, id="mistral_disabled"),
         ],
     )
@@ -190,7 +192,7 @@ class TestLLMConfigReasoning:
         """Each provider maps an effort through its effort_to_level_map, and a 'disabled' level reads as None."""
         config = _make_llm_config()
         match provider:
-            case "openai" | "google":
+            case "openai" | "google" | "mistral":
                 level = getattr(config, provider).get_reasoning_level(effort=effort, inference_model=_spec_declaring_no_levels())
             case _:
                 level = getattr(config, provider).get_reasoning_level(effort)
@@ -265,7 +267,6 @@ class TestLLMConfigReasoning:
             pytest.param("openai", _DEFAULT_OPENAI_LEVEL_MAP, "max", "turbo", id="openai"),
             pytest.param("anthropic", _DEFAULT_ANTHROPIC_LEVEL_MAP, "high", "extreme", id="anthropic"),
             pytest.param("google", _DEFAULT_GOOGLE_LEVEL_MAP, "max", "ultra", id="google"),
-            pytest.param("mistral", _DEFAULT_MISTRAL_LEVEL_MAP, "high", "thinking", id="mistral"),
         ],
     )
     def test_invalid_level_value_rejected(self, provider: str, default_map: dict[str, str], effort_key: str, bad_value: str):
@@ -276,8 +277,12 @@ class TestLLMConfigReasoning:
                 openai_level_map=bad_maps.get("openai"),
                 anthropic_level_map=bad_maps.get("anthropic"),
                 google_level_map=bad_maps.get("google"),
-                mistral_level_map=bad_maps.get("mistral"),
             )
+
+    def test_invalid_mistral_level_value_rejected(self):
+        """Mistral's map is typed on its level enum, so the schema itself refuses the value, naming the levels there are."""
+        with pytest.raises(ValidationError, match=r"effort_to_level_map\.high.*\n.*'low', 'medium', 'high' or 'max'"):
+            _make_llm_config(mistral_level_map={**_DEFAULT_MISTRAL_LEVEL_MAP, "high": "thinking"})
 
     def test_disabled_level_value_always_accepted(self):
         """The 'disabled' value should be accepted by all providers without raising."""
@@ -297,4 +302,4 @@ class TestLLMConfigReasoning:
         )
         assert config.anthropic.get_reasoning_level(ReasoningEffort.HIGH) is None
         assert config.google.get_reasoning_level(effort=ReasoningEffort.HIGH, inference_model=_spec_declaring_no_levels()) is None
-        assert config.mistral.get_reasoning_level(ReasoningEffort.HIGH) is None
+        assert config.mistral.get_reasoning_level(effort=ReasoningEffort.HIGH, inference_model=_spec_declaring_no_levels()) is None

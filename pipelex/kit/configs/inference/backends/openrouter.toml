@@ -364,6 +364,21 @@ inputs = ["text", "images"]
 outputs = ["text", "structured"]
 costs = { input = 0.5, output = 1.5 }
 
+# OpenRouter's prices for the Mistral 5 models, read 2026-12-18, are half of Mistral's own.
+["mistralai/mistral-5-flash"]
+max_tokens = 262144
+inputs = ["text", "images"]
+outputs = ["text", "structured"]
+costs = { input = 0.105, output = 0.3 }
+valued_constraints = { fixed_temperature = 1 }
+
+["mistralai/mistral-5-nano"]
+max_tokens = 262144
+inputs = ["text", "images"]
+outputs = ["text", "structured"]
+costs = { input = 0.0525, output = 0.15 }
+valued_constraints = { fixed_temperature = 1 }
+
 ["mistralai/mistral-nemo"]
 max_tokens = 131072
 inputs = ["text"]

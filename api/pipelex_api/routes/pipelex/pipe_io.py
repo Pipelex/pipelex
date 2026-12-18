@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Annotated, Any, Literal, Union
+from typing import Annotated, Any, Literal, NamedTuple, Union
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -22,17 +22,14 @@ from pipelex_api.openapi_responses import (
 from pipelex_api.problem_view import problem_view_of
 from pipelex_api.routes.pipelex.crate_ops import (
     CrateInvalidReport,
-    RequestedPipe,
     ResolvedMethod,
+    SelectedPipe,
     invalid_crate_report_response,
     project_resolved_method,
-    resolve_requested_pipe,
     select_default_pipe,
+    select_requested_pipe,
 )
 from pipelex_api.schemas.models import MethodTreePipeRequest
-
-if TYPE_CHECKING:
-    from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 
 router = APIRouter(tags=["pipe-io"], route_class=JsonBodyRoute)
 
@@ -84,7 +81,7 @@ class PipeIOValidReport(BaseModel):
         ...,
         description=(
             "The qualified `domain.pipe_code` the selection resolved, read back off the resolved pipe and never echoed from "
-            "the request. `null` only under `all_pipes` when no pipe was requested and the method declares no single entry pipe."
+            "the request. `null` only under `all_pipes` when no pipe was requested and the method has no entry pipe."
         ),
     )
     pipe_io_contracts: PipeIOContracts = Field(..., description="The standard's pipe I/O contracts, keyed by qualified `pipe_ref`.")
@@ -93,9 +90,10 @@ class PipeIOValidReport(BaseModel):
     default_pipe_ref: str | None = Field(
         ...,
         description=(
-            "The method's own entry pipe: the selection chain without the request's `pipe_ref` — the fetched package "
-            "manifest's `main_pipe`, else the closure's single `main_pipe` declaration. A stated `null` when that chain finds "
-            "none or several. Not `/validate`'s field of the same name, which is the run default."
+            "The method's own entry pipe, the one a run naming no pipe starts at, by the MTHDS protocol's rule: the `main_pipe` "
+            "of the `METHODS.toml` at the tree's root, in a domain exporting it, or, in a method with no manifest, the one "
+            "`main_pipe` its bundles declare. A stated `null` when the method has no entry pipe, such as one whose manifest "
+            "declares no `main_pipe`."
         ),
     )
     pending_signatures: list[str] = Field(
@@ -166,10 +164,12 @@ async def pipe_io(request: Request, request_data: PipeIORequest) -> JSONResponse
       `method.package_invalid`, and hash entries this runner does not hold a 422
       `request.blobs_missing`, as on `/validate`; custom Python on a deployment that is not
       sandbox-hosted is a 501 `pipelex.deployment.custom_code_requires_sandbox`, and a Python
-      structure class a 422 `pipelex.deployment.python_structures_refused`; a selection refusal is an
-      input 422 named for its failure, `request.pipe_not_found` for an unknown `pipe_ref` or a
-      single-pipe request whose chain finds no entry pipe, `request.pipe_ambiguous` for an ambiguous
-      one or a chain that finds several; the `method_ref` fetch outcomes are those of `/resolve` (404,
+      structure class a 422 `pipelex.deployment.python_structures_refused`; a selection refusal is a
+      422 named for its failure, `request.pipe_not_found` for a `pipe_ref` naming no pipe and
+      `request.pipe_ambiguous` for a bare code matching several; a request for one pipe naming none,
+      over a method with no entry pipe, is the 422 a run of it answers, `request.pipe_unspecified`
+      when the method names no pipe to start at, `method.pipe_unresolved` or `method.ref_ambiguous`
+      when its manifest's `main_pipe` gives none or several; the `method_ref` fetch outcomes are those of `/resolve` (404,
       422); an artifact that cannot be derived (`PipeIOContractError`) is a 500. All
       `application/problem+json` documents with a registry `code`, via the global handlers.
     """
@@ -183,45 +183,47 @@ async def pipe_io(request: Request, request_data: PipeIORequest) -> JSONResponse
     return outcome
 
 
-def _manifest_main_pipe_if_readable(*, resolution: ResolvedMethod) -> tuple[str | None, bool]:
-    """The manifest's `main_pipe`, and whether the manifest could be read, for a request that named its pipe.
+class _MethodDefault(NamedTuple):
+    """What the method itself says of where it starts: its entry pipe, or None, and the example inputs offered for it."""
 
-    Such a request selects its pipe without the manifest, so a `METHODS.toml` that cannot be read refuses nothing: it
-    only leaves the method's own default unstated.
+    pipe: SelectedPipe | None
+    examples: list[str]
+
+
+def _method_default(*, resolution: ResolvedMethod, request_data: PipeIORequest) -> _MethodDefault:
+    """The method's own entry pipe, the one a run naming no pipe starts at, with its manifest's examples.
+
+    A method with no entry is refused as that run is only when this request depends on one: when it names no pipe and
+    asks for a single one. With `all_pipes`, or beside a named pipe, the answer states no default instead. A manifest
+    that cannot be read refuses every request naming no pipe, and only leaves the default unstated beside a named one,
+    which is selected without reading it.
     """
+    names_pipe = request_data.pipe_ref is not None
     try:
-        return resolution.manifest_main_pipe, True
+        manifest = resolution.read_manifest()
     except MethodEntryError:
-        return None, False
+        if not names_pipe:
+            raise
+        return _MethodDefault(pipe=None, examples=[])
+    examples = list(manifest.examples) if manifest is not None else []
+    try:
+        return _MethodDefault(pipe=select_default_pipe(method_label=resolution.method_label, manifest=manifest), examples=examples)
+    except MethodEntryError:
+        if not names_pipe and not request_data.all_pipes:
+            raise
+        return _MethodDefault(pipe=None, examples=examples)
 
 
 def _pipe_io_response(*, resolution: ResolvedMethod, request_data: PipeIORequest) -> JSONResponse:
     """The valid arm for a resolved method, built in the worker thread that holds its library loaded and current."""
-    # The manifest is read strictly only when the selection depends on it, which is when the request names no pipe.
-    manifest_readable = True
-    if request_data.pipe_ref is None:
-        manifest_main_pipe = resolution.manifest_main_pipe
-    else:
-        manifest_main_pipe, manifest_readable = _manifest_main_pipe_if_readable(resolution=resolution)
-    default_pipe_ref: str | None = None
-    if manifest_readable:
-        default_pipe = select_default_pipe(resolution.crate, manifest_main_pipe=manifest_main_pipe)
-        default_pipe_ref = default_pipe.ref if isinstance(default_pipe, RequestedPipe) else None
-    pipe_ref: str | None
-    described_pipes: list[PipeAbstract]
-    if request_data.all_pipes:
-        # A whole-method answer needs no selection: a requested ref is still resolved (and refused
-        # when it names nothing), but a method with no single entry pipe is described all the same.
-        if request_data.pipe_ref is not None:
-            pipe_ref = resolve_requested_pipe(resolution.crate, pipe_ref=request_data.pipe_ref, manifest_main_pipe=None).ref
-        else:
-            pipe_ref = default_pipe_ref
-        # The closure's own pipes in load order, the order `/validate`'s report walks.
-        described_pipes = get_own_pipes()
-    else:
-        requested = resolve_requested_pipe(resolution.crate, pipe_ref=request_data.pipe_ref, manifest_main_pipe=manifest_main_pipe)
-        pipe_ref = requested.ref
-        described_pipes = [requested.pipe]
+    method_default = _method_default(resolution=resolution, request_data=request_data)
+    default_pipe_ref = method_default.pipe.ref if method_default.pipe is not None else None
+    # A requested ref is always resolved, and refused when it names nothing. No pipe is selected only under `all_pipes`,
+    # whose answer needs none, so a method with no single entry pipe is described all the same.
+    selected = select_requested_pipe(pipe_ref=request_data.pipe_ref) if request_data.pipe_ref is not None else method_default.pipe
+    pipe_ref = selected.ref if selected is not None else None
+    # Under `all_pipes`, the closure's own pipes in load order, the order `/validate`'s report walks.
+    described_pipes = get_own_pipes() if request_data.all_pipes or selected is None else [selected.pipe]
     # Raises `PipeIOContractError` when a pipe's input or output JSON Schema cannot be rendered;
     # it reaches the global handler as a no-verdict 500, exactly as on `/validate`.
     artifacts = build_pipe_io_artifacts(described_pipes)
@@ -235,7 +237,7 @@ def _pipe_io_response(*, resolution: ResolvedMethod, request_data: PipeIORequest
         pending_signatures=pending_signatures,
         is_runnable=not pending_signatures,
         # The examples fill the entry pipe's inputs, so they are offered only beside that pipe, as `pipelex-agent inputs` does.
-        examples=resolution.manifest_examples if manifest_readable and pipe_ref is not None and pipe_ref == default_pipe_ref else [],
+        examples=method_default.examples if pipe_ref is not None and pipe_ref == default_pipe_ref else [],
     )
     # Dumped as `/validate` dumps its valid arm, never with `exclude_none`: that would strip the
     # contracts' `item_count: null` and break the byte equality with `/validate`'s maps.

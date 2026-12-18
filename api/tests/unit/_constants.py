@@ -39,7 +39,7 @@ pipes = ["echo"]
 
 # The same stub manifest with `main_pipe` naming `shout` — a pipe the closure's own declarations
 # would NOT default to (and, beside a second declared main_pipe, could not default at all). Exercises
-# the manifest outranking the closure in the tooling routes' pipe-default chain.
+# the manifest deciding alone where the method starts.
 STUB_METHOD_MANIFEST_MAIN_PIPE_SHOUT = """\
 [package]
 name = "documents"
@@ -55,8 +55,8 @@ pipes = ["echo"]
 pipes = ["shout"]
 """
 
-# The same stub manifest declaring NO `main_pipe` — the chain then falls through to the closure's
-# own declaration, exactly as for inline `files[]`.
+# The same stub manifest declaring NO `main_pipe`: the method then has no entry pipe, whatever its
+# bundles declare.
 STUB_METHOD_MANIFEST_NO_MAIN_PIPE = """\
 [package]
 name = "documents"

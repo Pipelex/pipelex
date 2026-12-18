@@ -29,15 +29,15 @@ class TestNaming:
         assert python_class_name(domain="pipeline", code="Report", needs_qualification=False) == "Report"
 
     def test_python_class_name_qualified_on_collision(self):
-        # The runtime seed uses a double underscore, with dotted domains interpuncted (U+00B7).
+        # The runtime seed uses a double underscore, with each dot of the domain written as an underscore and a capital.
         assert python_class_name(domain="alpha", code="Result", needs_qualification=True) == "alpha__Result"
-        assert python_class_name(domain="legal.contracts", code="Result", needs_qualification=True) == "legal·contracts__Result"
+        assert python_class_name(domain="legal.contracts", code="Result", needs_qualification=True) == "legal_Contracts__Result"
 
     def test_ts_type_name_bare_when_unique(self):
         assert ts_type_name(domain="pipeline", code="Report", needs_qualification=False) == "Report"
 
     def test_ts_type_name_qualified_on_collision(self):
-        # TS cannot use the interpunct; a colliding type PascalCases and joins the domain segments.
+        # In TS a colliding type PascalCases and joins the domain segments.
         assert ts_type_name(domain="alpha", code="Result", needs_qualification=True) == "AlphaResult"
         assert ts_type_name(domain="legal.contracts", code="Result", needs_qualification=True) == "LegalContractsResult"
 

@@ -2,12 +2,13 @@
 
 A qualified concept `domain.Code` yields a type named from `Code` (already PascalCase) when that
 code is unique across the crate; when the code collides across domains, the domain disambiguates.
-The disambiguated spelling differs by target because identifier grammars differ:
+The disambiguated spelling differs by target, each following its own naming style:
 
-- Python allows the interpunct `·` (U+00B7, an `Other_ID_Continue` code point), so it reuses the
-  runtime seed `make_qualified_structure_class_name` (`legal.contracts` + `Result` -> `legal·contracts__Result`);
-- TypeScript does not allow `·` in identifiers, so a colliding TS type PascalCases and joins the
-  domain segments before the code (`legal.contracts` + `Result` -> `LegalContractsResult`). Because
+- Python reuses the runtime seed `make_qualified_structure_class_name`, so a qualified type carries the name of the
+  class the runtime generates for the concept: a double underscore before the code, and each dot of the domain written
+  as an underscore and a capital (`legal.contracts` + `Result` -> `legal_Contracts__Result`);
+- TypeScript PascalCases and joins the domain segments before the code
+  (`legal.contracts` + `Result` -> `LegalContractsResult`). Because
   that spelling is not injective, the TypeScript emitter allocates the final names crate-wide and
   adds deterministic numeric suffixes when distinct concepts still produce the same candidate.
 

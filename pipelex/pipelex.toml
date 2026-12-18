@@ -333,14 +333,19 @@ high = "high"
 xhigh = "xhigh"
 max = "xhigh"
 
+[inference.llm.mistral]
+# The reasoning efforts a model is taken to accept when its spec declares no `reasoning_levels` valued constraint:
+# `high` is the one effort every Mistral reasoning model accepts, so any other is sent only to a model that declares it
+default_reasoning_levels = ["high"]
+
 [inference.llm.mistral.effort_to_level_map]
 none = "disabled"
-minimal = "reasoning"
-low = "reasoning"
-medium = "reasoning"
-high = "reasoning"
-xhigh = "reasoning"
-max = "reasoning"
+minimal = "low"
+low = "low"
+medium = "medium"
+high = "high"
+xhigh = "max"
+max = "max"
 
 [inference.llm.effort_to_budget_maps.anthropic]
 none = 0      # Required by validator; unreachable at runtime (level map gates NONE as disabled before budget lookup)

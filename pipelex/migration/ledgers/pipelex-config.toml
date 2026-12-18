@@ -12,7 +12,7 @@ id = "pipelex-config"
 title = "The main Pipelex configuration"
 base_file = "pipelex.toml"
 tier_glob = "pipelex_*.toml"
-current_schema_version = 9
+current_schema_version = 10
 min_supported_schema_version = 0
 
 # This entry is inserted *below* the reshape rather than appended above it, and the order is what
@@ -552,3 +552,29 @@ answer from 8.39.0 on, so a deployment on an older Gotenberg upgrades it.
 kind = "delete_key"
 table_path = ["runtime", "document_conversion", "gotenberg"]
 key = "version"
+
+# Safe, because the remap legality rule holds: the map's values are enum-typed at this version and `reasoning` is not a
+# member, so a current-valid file cannot carry it. `high` because it is what `reasoning` sent.
+[[migration]]
+id = "pipelex-config@10"
+to_schema_version = 10
+introduced_in = "0.140.0"
+breaking = true
+safety = "safe"
+title = "The Mistral level `reasoning` becomes `high`, the effort it sent"
+description = """
+`[inference.llm.mistral.effort_to_level_map]` had one level, `reasoning`, which turned reasoning on and was sent \
+as Mistral's `reasoning_effort` `high`. Its levels are now the efforts Mistral takes, `low`, `medium`, `high` and \
+`max`, so a file that maps an effort to `reasoning` has it rewritten to `high`, which sends what it sent before.
+"""
+guidance = """
+The rewritten file sends `high` for every effort it mapped to `reasoning`, as before. To let the models with a scale \
+of their own, such as Mistral 5 Flash and Mistral Large 4, reason as much as each effort asks, delete the map from \
+your file: the packaged one sends each effort its own level, held to the levels the model accepts.
+"""
+
+[[migration.ops]]
+kind = "remap_value"
+table_path = ["inference", "llm", "mistral", "effort_to_level_map"]
+key = "*"
+mapping = { reasoning = "high" }

@@ -4,8 +4,8 @@ The canonical `PipelexValidationReport` is manifest-blind: its `bundle_blueprint
 primary blueprint, so a package whose `METHODS.toml` names an entry pipe the closure would not
 default to validates with a report from which a consumer can only derive the WRONG entry pipe, or
 none. These tests pin the route's own field, which applies the run routes' rule — for a method
-tree, the MTHDS protocol's entry rule (the manifest's `main_pipe`, else the one `main_pipe` its
-bundles declare); for inline contents, the closure's primary blueprint — so a by-address consumer
+tree, the MTHDS protocol's entry rule (the manifest's `main_pipe`, or, with no manifest, the one
+`main_pipe` its bundles declare); for inline contents, the closure's primary blueprint — so a by-address consumer
 projects a signature for the pipe `/execute` actually defaults to.
 """
 
@@ -58,9 +58,9 @@ class TestValidateDefaultPipeRef:
         assert "default_pipe_ref" not in body
 
     def test_several_declared_main_pipes_report_the_run_default(self):
-        # The field states the RUN default (`select_primary_blueprint`: first blueprint declaring
-        # `main_pipe`), NOT `/pipe-io`'s stricter rule that 422s on several. `/execute` and
-        # `/start` run this closure happily, so reporting none would make a consumer refuse to
+        # Inline contents keep their order, so their run starts at the first one declaring a `main_pipe`
+        # (`select_primary_blueprint`), where a method tree declaring several has no entry. `/execute` and
+        # `/start` run these contents happily, so reporting none would make a consumer refuse to
         # prepare a method the server would run.
         client = _build_client()
         response = client.post("/v1/validate", json={"mthds_contents": [VALID_MTHDS, SECOND_MAIN_PIPE_MTHDS]})
@@ -68,6 +68,15 @@ class TestValidateDefaultPipeRef:
         body = response.json()
         assert body["is_valid"] is True
         assert body["default_pipe_ref"] == "smoke.echo"
+
+    def test_a_method_tree_declaring_several_main_pipes_reports_none(self):
+        # A tree has no order, so no bundle is the first: the protocol's entry rule gives the same two bundles no entry.
+        client = _build_client()
+        response = client.post("/v1/validate", json={"files": {"a.mthds": VALID_MTHDS, "b.mthds": SECOND_MAIN_PIPE_MTHDS}})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["is_valid"] is True
+        assert "default_pipe_ref" not in body
 
     def test_the_invalid_arm_carries_no_default_pipe_ref(self):
         # No library was assembled, so there is no entry pipe to name — the field follows the other

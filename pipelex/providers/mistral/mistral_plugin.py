@@ -1,14 +1,22 @@
 from pipelex.cogt.inference.inference_worker_abstract import InferenceWorkerAbstract
 from pipelex.cogt.llm.llm_job_components import LLMJobParams
+from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.backend import InferenceBackend
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.plugins.contract import PLUGIN_API_VERSION
-from pipelex.plugins.inference_backend_registry import InferenceFamily, require_sdk
+from pipelex.plugins.inference_backend_registry import InferenceFamily, ReasoningLevelVocabulary, require_extra
 from pipelex.plugins.model_handle import ModelHandle
 from pipelex.plugins.registrar import PluginRegistrar
 from pipelex.plugins.sdk_client_registry import SdkClientRegistry
+from pipelex.providers.mistral.mistral_config import MISTRAL_REASONING_LEVELS
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 
+# The Mistral worker sends a manual model an effort, which its `reasoning_levels` may hold to part of Mistral's
+_MISTRAL_REASONING_VOCABULARY = ReasoningLevelVocabulary(levels=MISTRAL_REASONING_LEVELS, thinking_mode=ThinkingMode.MANUAL)
+
+# Its versions matter, not only its presence: an older SDK drops the effort `max` from the request and sends through another
+# HTTP library, whose errors the workers do not catch
+_MISTRAL_EXTRA = "mistralai"
 _MISTRAL_MISSING_MSG = (
     "The mistralai SDK is required in order to use Mistral models through the mistralai client. "
     "However, you can use Mistral models through bedrock directly "
@@ -24,7 +32,7 @@ def _make_mistral_worker(
     sdk_clients: SdkClientRegistry,
     reporting_delegate: ReportingProtocol | None,
 ) -> InferenceWorkerAbstract:
-    require_sdk(spec="mistralai", extra="mistral", msg=_MISTRAL_MISSING_MSG)
+    require_extra(extra=_MISTRAL_EXTRA, msg=_MISTRAL_MISSING_MSG)
 
     from pipelex.providers.mistral.mistral_factory import MistralFactory  # ruff: ignore[import-outside-top-level]
     from pipelex.providers.mistral.mistral_llm_worker import MistralLLMWorker  # ruff: ignore[import-outside-top-level]
@@ -43,7 +51,7 @@ def _make_mistral_worker(
 
 
 def _check_mistral_request(*, inference_model: InferenceModelSpec, job_params: LLMJobParams, is_structured: bool) -> None:
-    require_sdk(spec="mistralai", extra="mistral", msg=_MISTRAL_MISSING_MSG)
+    require_extra(extra=_MISTRAL_EXTRA, msg=_MISTRAL_MISSING_MSG)
 
     from pipelex.providers.mistral.mistral_llm_worker import MistralLLMWorker  # ruff: ignore[import-outside-top-level]
 
@@ -57,7 +65,7 @@ def _make_mistral_extract_worker(
     sdk_clients: SdkClientRegistry,
     reporting_delegate: ReportingProtocol | None,
 ) -> InferenceWorkerAbstract:
-    require_sdk(spec="mistralai", extra="mistral", msg=_MISTRAL_EXTRACT_MISSING_MSG)
+    require_extra(extra=_MISTRAL_EXTRA, msg=_MISTRAL_EXTRACT_MISSING_MSG)
 
     from pipelex.providers.mistral.mistral_extract_worker import MistralExtractWorker  # ruff: ignore[import-outside-top-level]
     from pipelex.providers.mistral.mistral_factory import MistralFactory  # ruff: ignore[import-outside-top-level]
@@ -84,6 +92,8 @@ async def _list_mistral_models(  # ruff: ignore[unused-async]
     flat: bool,
     any_listed: bool,
 ) -> None:
+    require_extra(extra=_MISTRAL_EXTRA, msg=_MISTRAL_MISSING_MSG)
+
     from pipelex.providers.mistral.mistral_list import list_mistral_models  # ruff: ignore[import-outside-top-level]
 
     list_mistral_models(sdk=sdk, backend_name=backend_name, backend=backend, flat=flat, any_listed=any_listed)
@@ -97,7 +107,11 @@ class MistralPlugin:
 
     def register(self, registrar: PluginRegistrar) -> None:
         registrar.add_inference_backend(
-            family=InferenceFamily.LLM, sdk="mistral", make_worker=_make_mistral_worker, check_llm_request=_check_mistral_request
+            family=InferenceFamily.LLM,
+            sdk="mistral",
+            make_worker=_make_mistral_worker,
+            check_llm_request=_check_mistral_request,
+            reasoning_levels=_MISTRAL_REASONING_VOCABULARY,
         )
         registrar.add_inference_backend(family=InferenceFamily.EXTRACT, sdk="mistral", make_worker=_make_mistral_extract_worker)
         registrar.add_model_lister(sdk="mistral", lister=_list_mistral_models)
