@@ -650,7 +650,7 @@ ReactFlow HTML is generated directly from GraphSpec — no intermediate ViewSpec
 A GraphSpec records what the method's pipes did, not all the method says. From the files, the viewer derives the method's **default readings**, such as the stage each step belongs to and the thread the method's subject follows, as the MTHDS standard defines them, and draws them in its simple style. The page opens in the detailed style, and the toolbar's style menu switches to the simple one. Without the files, the simple style draws the steps with no readings.
 
 !!! warning "The page contains the method's source"
-    The `mthds-sources` element holds the whole text of each file, prompts and comments included. Whoever receives the page can read the method, so share the page only with people you would give the method to. To share a graph without the files, render the saved graph again with `pipelex graph render graphspec.json`. That page still holds what the GraphSpec records: each pipe's blueprint, prompts included, and the run's data.
+    The `mthds-sources` element holds the whole text of each file, prompts and comments included. Whoever receives the page can read the method, so share the page only with people you would give the method to. To share a graph without the files, render the saved graph again with `pipelex graph render graphspec.json`: that page still holds what the GraphSpec records, each pipe's definition, prompts included, and the run's data. To leave the definitions out as well, set `pipe_and_concept_registry = false` under `[interpreter.pipeline_execution.graph.data_inclusion]`: the GraphSpec then carries no registries and no page embeds the files, though the prompts a run rendered stay in its steps' execution data.
 
 **Where the files come from.** The parser keeps the text it read on each bundle blueprint (`PipelexBundleBlueprint.mthds_text`), so the page holds exactly what was loaded for the run and no folder is read again. At the end of a run that has a graph, inside the run's library window, `collect_method_sources` (`pipelex/pipeline/method_sources.py`) gathers them and `PipeRun` sets them on the output as `pipe_output.method_sources`. `dry_run_pipeline` returns them beside the graph.
 
@@ -695,7 +695,7 @@ See [Event-Log Transport and the Scoped Override](#event-log-transport-and-the-s
 [interpreter.pipeline_execution.graph.data_inclusion]
 stuff_json_content = true       # Record each value's full serialized data, once, in GraphSpec.stuff_data
 error_stack_traces = true       # Include full stack traces
-pipe_and_concept_registry = true  # Include pipe and concept registries in the GraphSpec
+pipe_and_concept_registry = true  # Include pipe and concept registries in the GraphSpec, and the method's files in the ReactFlow page
 
 [interpreter.pipeline_execution.graph.graphs_inclusion]
 graphspec_json = true           # Generate GraphSpec JSON, and its three companions beside it

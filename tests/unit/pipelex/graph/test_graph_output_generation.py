@@ -19,6 +19,7 @@ from pipelex.core.pipes.pipe_io_artifacts import (
 from pipelex.graph.graph_config import GraphConfig, GraphsInclusionConfig
 from pipelex.graph.graph_factory import generate_graph_outputs, save_graph_outputs_to_dir
 from pipelex.graph.graphspec import EdgeKind, EdgeSpec, GraphSpec, IOSpec, NodeIOSpec, NodeKind, NodeSpec, NodeStatus, PipelineRef, TimingSpec
+from pipelex.graph.method_source import MethodSource
 from tests.helpers.pipe_io_artifacts import make_pipe_io_artifacts
 from tests.unit.pipelex.graph.conftest import make_graph_config
 
@@ -199,6 +200,24 @@ class TestGraphOutputGeneration:
         assert outputs.mermaidflow_mmd is not None
         assert "step_one" in outputs.mermaidflow_mmd
         assert "step_two" in outputs.mermaidflow_mmd
+
+
+@pytest.mark.asyncio(loop_scope="class")
+class TestMethodSourcesInclusion:
+    @pytest.mark.parametrize("has_registry", [True, False])
+    async def test_the_page_embeds_the_source_only_when_the_definitions_are_included(self, has_registry: bool) -> None:
+        """A config that leaves the pipe and concept definitions out of the graph leaves the method's files out too."""
+        graph_config = _enable_all_outputs(make_graph_config())
+        data_inclusion = graph_config.data_inclusion.model_copy(update={"pipe_and_concept_registry": has_registry})
+        graph_outputs = await generate_graph_outputs(
+            _make_sequence_graphspec(),
+            graph_config=graph_config.model_copy(update={"data_inclusion": data_inclusion}),
+            pipe_code="my_sequence",
+            method_sources=[MethodSource(name="main.mthds", content="# a private comment")],
+        )
+
+        assert graph_outputs.reactflow_html is not None
+        assert ("a private comment" in graph_outputs.reactflow_html) is has_registry
 
 
 def _with_inclusion(inclusion: GraphsInclusionConfig) -> GraphConfig:

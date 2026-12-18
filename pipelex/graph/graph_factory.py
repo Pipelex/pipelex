@@ -92,7 +92,8 @@ async def generate_graph_outputs(
             graphspec's three companion files when the graphspec itself is included. None when the run
             carried none, in which case the companions stay None.
         method_sources: The method's `.mthds` files the graph was built from (`PipeOutput.method_sources`), which
-            the ReactFlow page embeds. None when the caller holds none, in which case the page holds the graph alone.
+            the ReactFlow page embeds. None when the caller holds none, in which case the page holds the graph alone,
+            as it does when the config's `data_inclusion.pipe_and_concept_registry` is off.
 
     Returns:
         GraphOutputs containing generated content as strings (None for disabled outputs).
@@ -152,7 +153,8 @@ async def generate_graph_outputs(
             graph_spec,
             config=effective_rf_config,
             title=page_title,
-            method_sources=method_sources,
+            # The registries hold the method's definitions, so a config that leaves them out leaves the source out too.
+            method_sources=method_sources if graph_config.data_inclusion.pipe_and_concept_registry else None,
         )
 
     return GraphOutputs(
