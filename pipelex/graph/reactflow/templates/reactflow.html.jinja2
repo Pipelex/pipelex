@@ -19,6 +19,9 @@
 </div>
 
 <script type="application/json" id="pipelex-graphspec">{{ graphspec_json | escape_script_tag | safe }}</script>
+{%- if pipe_io_artifacts_json %}
+<script type="application/json" id="mthds-pipe-io-artifacts">{{ pipe_io_artifacts_json | escape_script_tag | safe }}</script>
+{%- endif %}
 {%- if method_sources_json %}
 <script type="application/json" id="mthds-sources">{{ method_sources_json | escape_script_tag | safe }}</script>
 {%- endif %}

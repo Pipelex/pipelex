@@ -57,7 +57,7 @@ class TestDryRunPipelineGraphTransport:
         mocker.patch.object(get_config().runtime.tracing, "is_enabled", False)
         self._forbid_event_log_factory(mocker)
 
-        graph_spec, pipe_code, _ = await dry_run_pipeline(mthds_contents=[_DRY_RUN_GRAPH_MTHDS])
+        graph_spec, pipe_code, _, _ = await dry_run_pipeline(mthds_contents=[_DRY_RUN_GRAPH_MTHDS])
 
         assert pipe_code == f"{_DRY_RUN_GRAPH_DOMAIN}.echo_subject"
         assert graph_spec.meta["mode"] == GraphSpecMode.DRY
@@ -86,7 +86,7 @@ class TestDryRunPipelineGraphTransport:
         mocker.patch.object(get_config().runtime.tracing, "is_enabled", False)
         self._forbid_event_log_factory(mocker)
 
-        graph_spec, pipe_code, _ = await dry_run_pipeline(
+        graph_spec, pipe_code, _, _ = await dry_run_pipeline(
             mthds_contents=[_DRY_RUN_GRAPH_NO_MAIN_MTHDS],
             pipe_code="echo_subject",
         )
@@ -94,6 +94,17 @@ class TestDryRunPipelineGraphTransport:
         assert pipe_code == f"{_DRY_RUN_GRAPH_DOMAIN}_no_main.echo_subject"
         traced_pipe_codes = {node.pipe_code for node in graph_spec.nodes if node.pipe_code}
         assert traced_pipe_codes == {"echo_subject"}
+
+    async def test_the_artifacts_come_with_the_graph_whatever_the_configured_outputs(self, mocker: MockerFixture) -> None:
+        """A caller draws the page it wants from the result, so what the page shows values from is always built."""
+        graphs_inclusion = get_config().interpreter.pipeline_execution.graph.graphs_inclusion
+        mocker.patch.object(graphs_inclusion, "graphspec_json", False)
+        mocker.patch.object(graphs_inclusion, "reactflow_html", False)
+
+        dry_run = await dry_run_pipeline(mthds_contents=[_DRY_RUN_GRAPH_MTHDS])
+
+        assert dry_run.pipe_io_artifacts is not None
+        assert dry_run.pipe_ref in dry_run.pipe_io_artifacts.pipe_io_contracts
 
     async def test_blank_explicit_pipe_code_is_rejected(self) -> None:
         """A blank explicit target must not silently fall back to main_pipe."""

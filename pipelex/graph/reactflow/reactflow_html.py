@@ -7,6 +7,7 @@ injection, consistent with mermaid rendering.
 
 import json
 
+from pipelex.core.pipes.pipe_io_artifacts import PipeIOArtifacts, dump_pipe_io_artifacts
 from pipelex.graph.graphspec import GraphSpec
 from pipelex.graph.method_source import MethodSource
 from pipelex.graph.reactflow.reactflow_config import ReactFlowRenderingConfig
@@ -38,16 +39,35 @@ def _build_viewer_config(config: ReactFlowRenderingConfig) -> dict[str, object]:
     }
 
 
+def _dump_graph_pipe_io_artifacts(*, graphspec: GraphSpec, pipe_io_artifacts: PipeIOArtifacts | None) -> dict[str, dict[str, object]] | None:
+    """Dump the I/O artifacts of the graph's own pipes, what the viewer lays the recorded values out from.
+
+    A run's artifacts describe every pipe of its library, while the viewer looks up only the pipes the graph names, so
+    the others stay out of a page that may be shared. None when no pipe of the graph is described.
+    """
+    if pipe_io_artifacts is None:
+        return None
+    graph_pipe_refs = {f"{node.domain_code}.{node.pipe_code}" for node in graphspec.nodes if node.domain_code and node.pipe_code}
+    dumped = {
+        artifact_name: {pipe_ref: entry for pipe_ref, entry in entries.items() if pipe_ref in graph_pipe_refs}
+        for artifact_name, entries in dump_pipe_io_artifacts(artifacts=pipe_io_artifacts).items()
+    }
+    return dumped if dumped["pipe_io_contracts"] else None
+
+
 def _build_templating_context(
     graphspec: GraphSpec,
     *,
     config: ReactFlowRenderingConfig,
     title: str | None,
     method_sources: list[MethodSource] | None,
+    pipe_io_artifacts: PipeIOArtifacts | None,
 ) -> dict[str, object]:
+    artifacts_dump = _dump_graph_pipe_io_artifacts(graphspec=graphspec, pipe_io_artifacts=pipe_io_artifacts)
     return {
         "title": title or config.default_title,
         "graphspec_json": json.dumps(graphspec.model_dump(mode="json", by_alias=True), indent=2),
+        "pipe_io_artifacts_json": json.dumps(artifacts_dump, indent=2) if artifacts_dump is not None else None,
         "method_sources_json": json.dumps([source.model_dump(mode="json") for source in method_sources], indent=2) if method_sources else None,
         "config_json": json.dumps(_build_viewer_config(config)),
         "theme": config.style.theme,
@@ -63,6 +83,7 @@ def generate_reactflow_html(
     config: ReactFlowRenderingConfig,
     title: str | None = None,
     method_sources: list[MethodSource] | None = None,
+    pipe_io_artifacts: PipeIOArtifacts | None = None,
 ) -> str:
     """Generate HTML with embedded GraphSpec; viewer assets load from jsDelivr (SRI-pinned).
 
@@ -72,6 +93,8 @@ def generate_reactflow_html(
         title: Optional page title, overrides config.default_title.
         method_sources: The method's `.mthds` files the graph was built from, each under a name of its own. They are
             embedded whole, so whoever receives the page receives the method's source. None or empty leaves them out.
+        pipe_io_artifacts: The I/O artifacts of the run that recorded the graph, of which the page embeds those of the
+            graph's own pipes: without them the viewer shows no recorded value. None leaves them out.
 
     Returns:
         Complete HTML page as a string.
@@ -80,7 +103,9 @@ def generate_reactflow_html(
     return render_jinja2_sync(
         template_source=template_source,
         template_category=TemplateCategory.HTML,
-        templating_context=_build_templating_context(graphspec, config=config, title=title, method_sources=method_sources),
+        templating_context=_build_templating_context(
+            graphspec, config=config, title=title, method_sources=method_sources, pipe_io_artifacts=pipe_io_artifacts
+        ),
     )
 
 
@@ -90,11 +115,14 @@ async def generate_reactflow_html_async(
     config: ReactFlowRenderingConfig,
     title: str | None = None,
     method_sources: list[MethodSource] | None = None,
+    pipe_io_artifacts: PipeIOArtifacts | None = None,
 ) -> str:
     """Async variant of `generate_reactflow_html`."""
     template_source = TemplateRegistry.get(_REACTFLOW_TEMPLATE_KEY)
     return await render_jinja2_async(
         template_source=template_source,
         template_category=TemplateCategory.HTML,
-        templating_context=_build_templating_context(graphspec, config=config, title=title, method_sources=method_sources),
+        templating_context=_build_templating_context(
+            graphspec, config=config, title=title, method_sources=method_sources, pipe_io_artifacts=pipe_io_artifacts
+        ),
     )

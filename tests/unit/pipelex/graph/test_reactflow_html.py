@@ -4,12 +4,22 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
+
 from pipelex.config import get_config
+from pipelex.core.pipes.pipe_io_artifacts import (
+    INPUT_FORM_FILE_NAME,
+    OUTPUT_FORM_FILE_NAME,
+    PIPE_IO_CONTRACTS_FILE_NAME,
+    PipeIOArtifacts,
+    render_pipe_io_artifact_files,
+)
 from pipelex.graph.graphspec import GraphSpec, NodeKind, NodeSpec, NodeStatus, PipelineRef
 from pipelex.graph.method_source import MethodSource
 from pipelex.graph.reactflow.reactflow_config import ReactFlowRenderingConfig
 from pipelex.graph.reactflow.reactflow_html import generate_reactflow_html
 from pipelex.graph.reactflow.standalone_assets import ELKJS, MTHDS_UI_CSS, MTHDS_UI_JS
+from tests.helpers.pipe_io_artifacts import make_pipe_io_artifacts
 
 
 class TestReactFlowHtml:
@@ -76,6 +86,68 @@ class TestReactFlowHtml:
         for method_sources in (None, no_sources):
             html = generate_reactflow_html(self._empty_graphspec(), config=self._rf_config(), method_sources=method_sources)
             assert "mthds-sources" not in html
+
+    def _graphspec_of(self, *, domain_code: str, pipe_code: str) -> GraphSpec:
+        node = NodeSpec(node_id="node_1", kind=NodeKind.OPERATOR, domain_code=domain_code, pipe_code=pipe_code, status=NodeStatus.SUCCEEDED)
+        return self._empty_graphspec().model_copy(update={"nodes": [node]})
+
+    def test_embeds_the_artifacts_as_the_companion_files_hold_them(self) -> None:
+        """The viewer shows a recorded value from the artifacts, whose entries are those written beside a graphspec."""
+        artifacts = make_pipe_io_artifacts(pipe_ref="legal.contracts.review")
+        html = generate_reactflow_html(
+            self._graphspec_of(domain_code="legal.contracts", pipe_code="review"), config=self._rf_config(), pipe_io_artifacts=artifacts
+        )
+
+        files = render_pipe_io_artifact_files(artifacts)
+        assert self._embedded_json(html=html, element_id="mthds-pipe-io-artifacts") == {
+            "pipe_io_contracts": json.loads(files[PIPE_IO_CONTRACTS_FILE_NAME]),
+            "input_form": json.loads(files[INPUT_FORM_FILE_NAME]),
+            "output_form": json.loads(files[OUTPUT_FORM_FILE_NAME]),
+        }
+
+    def test_embeds_the_artifacts_of_the_graphs_own_pipes_alone(self) -> None:
+        """A run describes every pipe of its library; another method's pipe never travels in this graph's page."""
+        own, other = make_pipe_io_artifacts(pipe_ref="invoices.review"), make_pipe_io_artifacts(pipe_ref="payroll.compute")
+        artifacts = PipeIOArtifacts(
+            pipe_io_contracts={**own.pipe_io_contracts, **other.pipe_io_contracts},
+            input_form={**own.input_form, **other.input_form},
+            output_form={**own.output_form, **other.output_form},
+        )
+        html = generate_reactflow_html(
+            self._graphspec_of(domain_code="invoices", pipe_code="review"), config=self._rf_config(), pipe_io_artifacts=artifacts
+        )
+
+        embedded = self._embedded_json(html=html, element_id="mthds-pipe-io-artifacts")
+        assert {name: list(entries) for name, entries in embedded.items()} == {
+            "pipe_io_contracts": ["invoices.review"],
+            "input_form": ["invoices.review"],
+            "output_form": ["invoices.review"],
+        }
+        assert "payroll" not in html
+
+    def test_escapes_the_artifacts(self) -> None:
+        """An author's description holding a closing script tag comes back whole and does not end the element."""
+        hostile = "</script><script>alert(1)</script> <!-- "
+        artifacts = make_pipe_io_artifacts(pipe_ref="invoices.review")
+        output_form = artifacts.output_form["invoices.review"]
+        hostile_form = output_form.model_copy(update={"field": output_form.field.model_copy(update={"description": hostile})})
+        html = generate_reactflow_html(
+            self._graphspec_of(domain_code="invoices", pipe_code="review"),
+            config=self._rf_config(),
+            pipe_io_artifacts=artifacts.model_copy(update={"output_form": {"invoices.review": hostile_form}}),
+        )
+
+        embedded = self._embedded_json(html=html, element_id="mthds-pipe-io-artifacts")
+        assert embedded["output_form"]["invoices.review"]["field"]["description"] == hostile
+        assert "<script>alert" not in html
+
+    @pytest.mark.parametrize("artifacts", [None, make_pipe_io_artifacts(pipe_ref="payroll.compute")])
+    def test_leaves_the_artifacts_out_when_none_describes_the_graph(self, artifacts: PipeIOArtifacts | None) -> None:
+        html = generate_reactflow_html(
+            self._graphspec_of(domain_code="invoices", pipe_code="review"), config=self._rf_config(), pipe_io_artifacts=artifacts
+        )
+
+        assert "mthds-pipe-io-artifacts" not in html
 
     def test_custom_title_in_html(self) -> None:
         """Test that custom title appears in HTML."""

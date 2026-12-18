@@ -5,11 +5,12 @@
 ### Added
 
 - **A run's graph page shows the method's readings**: `reactflow.html`, `dry_run.html` and `live_run.html`, written by `pipelex run`, `pipelex-agent run`, `pipelex-agent validate bundle --graph` or a delivery in the run's own process, embed the `.mthds` files the graph was built from, and the toolbar offers the simple style, which draws the stages, the subject's thread and the other default readings derived from them. **The page therefore contains the method's source**, prompts and comments included: sharing the page shares the method. Only the files the run reaches are embedded. `pipelex graph render` on a saved `graphspec.json` writes a page without them, and `pipe_and_concept_registry = false` under `[interpreter.pipeline_execution.graph.data_inclusion]` leaves them out of every page.
+- **`pipelex run --hosted` saves the files describing the graph's data**: `pipe_io_contracts.json`, `input_form.json` and `output_form.json` are written beside `graphspec.json`, as a local run writes them, so `pipelex graph render` shows the hosted run's recorded values.
 
 ### Changed
 
-- **The graph page's viewer is `@pipelex/mthds-ui` 0.80.0 (Breaking)**: it was 0.11.0. The page gains the style menu, full screen, an image download and the choice of every direction, and a dry run's steps carry no success mark. Clicking a data node now shows its concept and structure but no longer the recorded value, which the viewer shows only beside the run's I/O contracts, so read a run's values in `mermaidflow.html`, or in a viewer that reads the files beside `graphspec.json`.
-- **`dry_run_pipeline`'s return shape (Breaking)**: it returns a `DryRunPipelineResult` with the fields `graph_spec`, `pipe_ref` and `method_sources`, where it returned the first two as a pair. Read the fields by name instead of unpacking two values.
+- **The graph page's viewer is `@pipelex/mthds-ui` 0.81.0 (Breaking)**: it was 0.11.0. The page gains the style menu, full screen, an image download and the choice of every direction, and a dry run's steps carry no success mark. It shows a data node's recorded value from the run's I/O contracts and form descriptors, which the page now embeds for the graph's own pipes. `pipelex graph render` takes them from the three files beside the graph file, so keep `pipe_io_contracts.json`, `input_form.json` and `output_form.json` with a saved graph: without them its page shows each data node's concept and structure alone.
+- **`dry_run_pipeline`'s return shape (Breaking)**: it returns a `DryRunPipelineResult` with the fields `graph_spec`, `pipe_ref`, `method_sources` and `pipe_io_artifacts`, where it returned the first two as a pair. Read the fields by name instead of unpacking two values.
 
 ### Fixed
 

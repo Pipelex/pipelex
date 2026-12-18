@@ -17,6 +17,7 @@ from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.base_exceptions import PipelexUnexpectedError
 from pipelex.config import get_config
+from pipelex.core.pipes.pipe_io_artifacts import PipeIOArtifacts
 from pipelex.graph.graphspec import GraphSpec
 from pipelex.graph.method_source import MethodSource
 from pipelex.libraries.pipe.pipe_suggestions import declared_pipe_refs
@@ -38,6 +39,8 @@ class DryRunPipelineResult(NamedTuple):
     """The domain-qualified ref of the pipe the graph draws."""
     method_sources: list[MethodSource] | None
     """The method's `.mthds` files the graph was built from, for a page drawn from it (`PipeOutput.method_sources`)."""
+    pipe_io_artifacts: PipeIOArtifacts | None
+    """What describes the graph's data, for a page that shows its values (`PipeOutput.pipe_io_artifacts`)."""
 
 
 async def dry_run_pipeline(
@@ -64,7 +67,8 @@ async def dry_run_pipeline(
             according to the loaded pipe library's normal resolution rules.
 
     Returns:
-        The graph spec, the domain-qualified ref of the pipe it draws, and the method's files it was drawn from.
+        The graph spec, the domain-qualified ref of the pipe it draws, the method's files it was drawn from, and the
+        artifacts describing its data.
 
     Raises:
         MthdsParserError: If content parsing fails or main_pipe is missing.
@@ -97,6 +101,11 @@ async def dry_run_pipeline(
         mock_inputs=True,
     )
 
+    # A caller may draw a page from the graph whatever the configured outputs are, so the run builds what the page
+    # shows the graph's values from.
+    graphs_inclusion = execution_config.graph.graphs_inclusion.model_copy(update={"reactflow_html": True})
+    execution_config = execution_config.model_copy(update={"graph": execution_config.graph.model_copy(update={"graphs_inclusion": graphs_inclusion})})
+
     runner = PipelexMTHDSProtocol(
         bundle_uris=bundle_uris,
         pipe_run_mode=PipeRunMode.DRY,
@@ -124,4 +133,9 @@ async def dry_run_pipeline(
     if pipeline_ref.domain and pipeline_ref.main_pipe:
         resolved_pipe_ref = f"{pipeline_ref.domain}.{pipeline_ref.main_pipe}"
 
-    return DryRunPipelineResult(graph_spec=pipe_output.graph_spec, pipe_ref=resolved_pipe_ref, method_sources=pipe_output.method_sources)
+    return DryRunPipelineResult(
+        graph_spec=pipe_output.graph_spec,
+        pipe_ref=resolved_pipe_ref,
+        method_sources=pipe_output.method_sources,
+        pipe_io_artifacts=pipe_output.pipe_io_artifacts,
+    )

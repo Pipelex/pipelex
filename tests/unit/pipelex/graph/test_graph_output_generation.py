@@ -17,7 +17,7 @@ from pipelex.core.pipes.pipe_io_artifacts import (
     render_pipe_io_artifact_files,
 )
 from pipelex.graph.graph_config import GraphConfig, GraphsInclusionConfig
-from pipelex.graph.graph_factory import generate_graph_outputs, save_graph_outputs_to_dir
+from pipelex.graph.graph_factory import generate_graph_outputs, read_pipe_io_artifacts_from_dir, save_graph_outputs_to_dir
 from pipelex.graph.graphspec import EdgeKind, EdgeSpec, GraphSpec, IOSpec, NodeIOSpec, NodeKind, NodeSpec, NodeStatus, PipelineRef, TimingSpec
 from pipelex.graph.method_source import MethodSource
 from tests.helpers.pipe_io_artifacts import make_pipe_io_artifacts
@@ -94,6 +94,12 @@ def _make_sequence_graphspec() -> GraphSpec:
         nodes=nodes,
         edges=edges,
     )
+
+
+def _make_described_graphspec() -> GraphSpec:
+    """The graph of the one pipe `make_pipe_io_artifacts` describes."""
+    graph_spec = _make_sequence_graphspec()
+    return graph_spec.model_copy(update={"nodes": [node.model_copy(update={"domain_code": "test_domain"}) for node in graph_spec.nodes]})
 
 
 def _enable_all_outputs(graph_config: GraphConfig) -> GraphConfig:
@@ -339,3 +345,47 @@ class TestGraphspecCompanions:
         save_graph_outputs_to_dir(graph_outputs=outputs, output_dir=tmp_path)
 
         assert stale.read_text(encoding="utf-8") == "{}"
+
+    async def test_the_page_embeds_them_whatever_else_is_written(self) -> None:
+        """The page shows its values from them even in a run writing no graphspec, or one leaving the definitions out."""
+        graph_spec = _make_described_graphspec()
+        config = _with_inclusion(GraphsInclusionConfig(graphspec_json=False, mermaidflow_mmd=False, mermaidflow_html=False, reactflow_html=True))
+        data_inclusion = config.data_inclusion.model_copy(update={"pipe_and_concept_registry": False})
+
+        outputs = await generate_graph_outputs(
+            graph_spec=graph_spec,
+            graph_config=config.model_copy(update={"data_inclusion": data_inclusion}),
+            pipe_io_artifacts=make_pipe_io_artifacts(),
+        )
+
+        assert outputs.pipe_io_contracts_json is None
+        assert outputs.reactflow_html is not None
+        assert 'id="mthds-pipe-io-artifacts"' in outputs.reactflow_html
+
+    async def test_read_back_as_they_were_saved(self, tmp_path: Path) -> None:
+        artifacts = make_pipe_io_artifacts()
+        config = _with_inclusion(GraphsInclusionConfig(graphspec_json=True, mermaidflow_mmd=False, mermaidflow_html=False, reactflow_html=False))
+        outputs = await generate_graph_outputs(graph_spec=_make_sequence_graphspec(), graph_config=config, pipe_io_artifacts=artifacts)
+        save_graph_outputs_to_dir(graph_outputs=outputs, output_dir=tmp_path)
+
+        read_back = read_pipe_io_artifacts_from_dir(directory=tmp_path)
+
+        assert read_back is not None
+        assert render_pipe_io_artifact_files(read_back) == render_pipe_io_artifact_files(artifacts)
+
+    @pytest.mark.parametrize("broken_text", ["{not json", '{"a.b": {"unknown": "PRIVATE"}}', None])
+    async def test_files_that_do_not_read_are_left_out(self, tmp_path: Path, mocker: MockerFixture, broken_text: str | None) -> None:
+        """They only say how values are shown: a missing one is silent, a broken one is said without quoting it."""
+        from pipelex import log as pipelex_log  # ruff: ignore[import-outside-top-level]
+
+        warning_spy = mocker.spy(pipelex_log, "warning")
+        for file_name, text in render_pipe_io_artifact_files(make_pipe_io_artifacts()).items():
+            (tmp_path / file_name).write_text(text, encoding="utf-8")
+        if broken_text is None:
+            (tmp_path / OUTPUT_FORM_FILE_NAME).unlink()
+        else:
+            (tmp_path / OUTPUT_FORM_FILE_NAME).write_text(broken_text, encoding="utf-8")
+
+        assert read_pipe_io_artifacts_from_dir(directory=tmp_path) is None
+        assert len(warning_spy.call_args_list) == (0 if broken_text is None else 1)
+        assert "PRIVATE" not in str(warning_spy.call_args_list)

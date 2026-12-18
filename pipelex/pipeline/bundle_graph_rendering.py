@@ -141,6 +141,7 @@ async def generate_graph_for_bundle(
         pipe_code=dry_run.pipe_ref,
         direction=direction,
         method_sources=dry_run.method_sources,
+        pipe_io_artifacts=dry_run.pipe_io_artifacts,
     )
     # The folder is made once the graph has rendered, so a render that fails leaves no empty numbered folder behind.
     output_dir = make_output_folder(pipe_code=dry_run.pipe_ref)

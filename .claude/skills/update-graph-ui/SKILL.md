@@ -102,7 +102,10 @@ succeed with no `Failed to find a valid digest in the 'integrity' attribute`
 errors in the console. Then open the page of a run of a method (`pipelex run
 bundle … --dry-run --mock-inputs --graph`), switch the toolbar's style menu to
 the simple style, and check that the method's readings show, such as the stage
-bands: they prove the `mthds-sources` element is read.
+bands: they prove the `mthds-sources` element is read. Then click a data node
+in both styles and check that its value shows, not only its concept: it proves
+the `mthds-pipe-io-artifacts` element is read. A change in what the viewer reads
+is in its `docs/static-graph.md`, "Drawing a method in a standalone page".
 
 ### 8. Report
 
