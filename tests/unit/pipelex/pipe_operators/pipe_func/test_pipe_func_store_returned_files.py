@@ -136,6 +136,7 @@ class TestStoreReturnedFiles:
             "s3://another-bucket/secret.xlsx",
             "ftp://example.com/budget.xlsx",
             "https://",
+            "https:///example.com/budget.xlsx",
         ],
     )
     def test_an_address_neither_received_nor_written_fails_the_step_naming_the_field(self, tmp_path: Path, url: str) -> None:
@@ -317,18 +318,19 @@ class TestStoreReturnedFiles:
         assert params["fields"] == ["sources[0].url"]
 
     def test_a_received_search_source_may_be_returned_as_a_document(self, tmp_path: Path) -> None:
-        source_url = "https://example.com/rent-prices"
+        # A stored source, since a web address is accepted whether or not the step received it.
+        source_url = "pipelex-storage://org_abc/uploads/u2/rent-prices.pdf"
         received = received_file_addresses(
             working_memory=memory_holding(found=SearchResultContent(answer="Rent is 900", sources=[DocumentContent(url=source_url)])),
             input_names=["found"],
         )
+        document = DocumentContent(url=source_url)
+        storage = InMemoryStorageProvider()
 
-        _store(
-            content=ListContent[DocumentContent](items=[DocumentContent(url=source_url)]),
-            directory=tmp_path,
-            storage=InMemoryStorageProvider(),
-            received=received,
-        )
+        _store(content=ListContent[DocumentContent](items=[document]), directory=tmp_path, storage=storage, received=received)
+
+        assert document.url == source_url
+        assert storage.root == {}
 
     def test_a_written_file_with_no_directory_brought_back_is_refused(self) -> None:
         with pytest.raises(PipeFuncTransportError):

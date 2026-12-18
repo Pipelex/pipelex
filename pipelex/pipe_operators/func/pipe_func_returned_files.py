@@ -272,7 +272,7 @@ async def store_returned_files(
         msg = (
             f"The function of pipe '{pipe_code}' returned an address at {listed} that is neither the unchanged address of a file "
             "the step received in its declared inputs, nor a file the function wrote at a path its working memory's "
-            "new_file_path gave, nor an http(s) address with no public address but itself"
+            "new_file_path gave, nor a well-formed http(s) address of ordinary length with no public address but itself"
         )
         raise PipeFuncReturnedFileError(msg, pipe_code=pipe_code, output_concept=output_concept_ref, fields=refused_fields)
     if not to_store:

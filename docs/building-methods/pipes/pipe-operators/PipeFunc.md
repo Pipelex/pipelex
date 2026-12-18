@@ -226,7 +226,7 @@ output        = "Document"
 function_name = "funcs.pages.choose_price_page"
 ```
 
-The address is a reference: this step does not fetch it, unless its output lists [`file_formats`](../../concepts/file-formats.md), which are checked on what the address serves. The next step, such as a [`PipeExtract`](PipeExtract.md), reads it as it reads a web address given as an input, so a page that does not answer fails that step. What the address serves is not held to the types and sizes of a file the function writes. Leave `public_url` unset: a web address is its own public address, and a different one fails the step.
+The address is a reference: this step does not fetch it, unless its output lists [`file_formats`](../../concepts/file-formats.md), which are checked on what the address serves. The next step, such as a [`PipeExtract`](PipeExtract.md), reads it as it reads a web address given as an input, so a page that does not answer fails that step. What the address serves is not held to the types and sizes of a file the function writes. Leave `public_url` unset: a web address is its own public address, and a different one fails the step. So does an address that is malformed or longer than 2,083 characters, the same limit as for a web address given as an input.
 
 ## The function name
 
