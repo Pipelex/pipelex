@@ -791,9 +791,11 @@ class WorkingMemory(WorkingMemoryAbstract[Stuff], ContextProviderAbstract):
         Each stuff comes out in the standard's wire form, ``{"concept": "<domain>.<Code>",
         "content": …}`` beside its ``stuff_code`` and ``stuff_name``: ``StuffAbstract``
         serializes ``concept`` as the ref string, so the definition the in-memory ``Concept``
-        carries never leaves the runtime. The dump is one-way — a reader resolves each ref
-        through the concept library the method loads. Refused, as the transport dump is, when writing the contents out
-        would repeat their shared parts past this runtime's limits (`pipelex.core.stuffs.repeated_values`).
+        carries never leaves the runtime. The dump is a record and is not meant to be read back:
+        it writes a list as ``{"items": […]}`` with no class marker, which ``hydrate_working_memory``
+        does not read as a list. ``dump_for_transport`` writes the form that function reads.
+        Refused, as the transport dump is, when writing the contents out would repeat their shared
+        parts past this runtime's limits (`pipelex.core.stuffs.repeated_values`).
         """
         self.ensure_contents_repeats_within_limits()
         return self.model_dump(serialize_as_any=True)
