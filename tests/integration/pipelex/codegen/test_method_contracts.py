@@ -325,6 +325,30 @@ class TestGenerateMethodContracts:
         else:
             assert select_method_entry(tree=tree).pipe_ref == expected
 
+    @pytest.mark.parametrize(
+        ("manifest", "expected"),
+        [
+            (None, "contracts_probe.process_doc"),
+            (MANIFEST_TOML.format(main_pipe="shorten").replace("contracts_probe", "contracts_other"), None),
+        ],
+        ids=["the-nested-package-declares-a-main-pipe-too", "only-the-nested-package-defines-the-manifest-s"],
+    )
+    def test_a_package_nested_in_the_folder_is_never_where_it_starts(self, tmp_path: Path, manifest: str | None, expected: str | None) -> None:
+        """A nested package loads with the folder, so its pipes are described, but it is not the folder's method."""
+        method_dir = _method_folder(tmp_path=tmp_path)
+        if manifest is not None:
+            (method_dir / "METHODS.toml").write_text(manifest, encoding="utf-8")
+        nested_dir = method_dir / "nested"
+        nested_dir.mkdir()
+        nested_manifest = MANIFEST_TOML.format(main_pipe="shorten").replace("contracts_probe", "contracts_other").replace("contracts-probe", "nested")
+        (nested_dir / "METHODS.toml").write_text(nested_manifest, encoding="utf-8")
+        (nested_dir / "other.mthds").write_text(OTHER_DOMAIN_MTHDS, encoding="utf-8")
+
+        contracts = generate_method_contracts(library_dirs=[method_dir])
+
+        assert contracts.default_pipe_ref == expected
+        assert "contracts_other.shorten" in contracts.pipe_io_contracts
+
     def test_a_manifest_without_main_pipe_leaves_no_default(self, tmp_path: Path) -> None:
         """The manifest says the method has no entry, so the bundle's own `main_pipe` is not read in its place."""
         method_dir = _method_folder(tmp_path=tmp_path)

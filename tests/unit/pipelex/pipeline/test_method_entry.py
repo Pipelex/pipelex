@@ -111,7 +111,13 @@ output      = "Text"
             },
         )
 
-        assert select_method_entry(tree=list_method_tree(tmp_path)).pipe_ref == "entry_steps.extract"
+        tree = list_method_tree(tmp_path)
+        entry = select_method_entry(tree=tree)
+        # The bundle holding the definition is the one the pipe runs from, whichever of the two sorts first.
+        assert (entry.pipe_ref, entry.tree_path) == ("entry_steps.extract", "steps.mthds")
+        candidates = read_method_candidates(tree=tree)
+        assert select_named_pipe(candidates=candidates, pipe_ref="entry_steps.extract", method_label="here") == entry
+        assert select_named_pipe(candidates=candidates, pipe_ref="extract", method_label="here") == entry
 
     @pytest.mark.parametrize(
         ("files", "expected", "expected_code", "expected_params"),

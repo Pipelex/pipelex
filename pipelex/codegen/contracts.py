@@ -44,6 +44,7 @@ from pipelex.interpreter_hub import (
     set_current_library,
 )
 from pipelex.libraries.crate_normalization import normalize_crate
+from pipelex.libraries.method_trees import method_tree_root
 from pipelex.methods.package_reason import MethodPackageReason
 from pipelex.pipe_signature.signature_walk import collect_signature_refs
 from pipelex.pipeline.build_pipe_io_artifacts import build_pipe_io_artifacts
@@ -236,23 +237,20 @@ def _default_pipe_ref(*, library_dirs: Sequence[Path], manifest: MethodsManifest
     It is the entry rule's own choice (`select_entry`) over the loaded bundles: the manifest's `main_pipe`, in a domain
     exporting it, and in a method with no manifest the one `main_pipe` its bundles declare. A closure naming one
     `.mthds` file starts at that file's own `main_pipe`, as a run of the file does, whatever the bundles loaded beside
-    it declare.
+    it declare. A closure naming one folder starts in that folder's own method: the packages nested in it load with it,
+    and are described, but a run of the folder never starts in one.
     """
     blueprints = get_library_manager().get_accumulated_blueprints(get_current_library())
-    lone_file = _lone_bundle_file(library_dirs=library_dirs)
-    if lone_file is not None:
-        blueprints = _blueprints_of_file(blueprints=blueprints, bundle_file=lone_file)
+    lone_root = _lone_root(library_dirs=library_dirs)
+    if lone_root is not None and lone_root.is_file():
+        blueprints = _blueprints_of_file(blueprints=blueprints, bundle_file=lone_root)
+    elif lone_root is not None:
+        blueprints = _blueprints_of_method(blueprints=blueprints, method_root=method_tree_root(handed_over=lone_root))
     candidates = loaded_entry_candidates(blueprints=blueprints)
     try:
         return select_entry(candidates=candidates, manifest=manifest, method_label=_CLOSURE_LABEL).pipe_ref
     except MethodEntryError:
         return None
-
-
-def _lone_bundle_file(*, library_dirs: Sequence[Path]) -> Path | None:
-    """The `.mthds` file a closure names when it is exactly one, or `None`."""
-    path = _lone_root(library_dirs=library_dirs)
-    return path if path is not None and path.is_file() else None
 
 
 def _lone_root(*, library_dirs: Sequence[Path]) -> Path | None:
@@ -276,6 +274,17 @@ def _blueprints_of_file(*, blueprints: Sequence[PipelexBundleBlueprint], bundle_
         blueprint
         for blueprint in blueprints
         if blueprint.host_bundle_file is not None and _is_same_file(path=blueprint.host_bundle_file, other=bundle_file)
+    ]
+
+
+def _blueprints_of_method(*, blueprints: Sequence[PipelexBundleBlueprint], method_root: Path) -> list[PipelexBundleBlueprint]:
+    """The loaded bundles that are files of the method tree rooted at `method_root`, and of no package nested in it."""
+    return [
+        blueprint
+        for blueprint in blueprints
+        if blueprint.tree_bundle is not None
+        and blueprint.tree_bundle.tree.directory is not None
+        and _is_same_file(path=blueprint.tree_bundle.tree.directory, other=method_root)
     ]
 
 

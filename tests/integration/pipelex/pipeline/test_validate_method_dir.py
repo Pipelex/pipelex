@@ -231,3 +231,20 @@ class TestValidateMethodDir:
                 await validate_bundle(method_dir=method_dir)
         problem = exc_info.value.to_problem(view=ProblemView.CALLER)
         assert [(item.code, item.params.as_wire() if item.params is not None else None) for item in problem.errors or []] == [expected]
+
+    async def test_the_examples_are_judged_against_the_pipe_the_manifest_exports(self, tmp_path: Path) -> None:
+        """A pipe of the main pipe's code in a domain the manifest does not export it from neither hides the fault nor is judged for it."""
+        manifest = _PRESENTING_MANIFEST.format(result_line="{{ output.text }}", examples='"examples/stray.json"').encode("utf-8")
+        contents = {
+            "METHODS.toml": manifest,
+            "greet.mthds": _GREET_MTHDS,
+            "greet_too.mthds": _SECOND_GREET_MTHDS,
+            "examples/stray.json": _STRAY_EXAMPLE,
+        }
+        tree, method_dir = _written(tmp_path=tmp_path, contents=contents)
+        with WRITTEN_METHOD_TREES.holding(tree=tree), pytest.raises(ValidateBundleError) as exc_info:
+            await validate_bundle(method_dir=method_dir)
+        problem = exc_info.value.to_problem(view=ProblemView.CALLER)
+        assert [(item.code, item.params.as_wire() if item.params is not None else None) for item in problem.errors or []] == [
+            ("method.package_invalid", {"reason": "example_invalid", "path": "examples/stray.json"})
+        ]

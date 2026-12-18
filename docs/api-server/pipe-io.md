@@ -51,7 +51,7 @@ A manifest speaks for the whole method. When it gives no entry pipe, a `main_pip
 | Why the method has no entry pipe | `code` (`422`) | Parameters |
 |---|---|---|
 | It has no manifest, and no bundle declares a `main_pipe`. | `request.pipe_unspecified` | `candidates`: every pipe the method's bundles declare |
-| It has no manifest, and several bundles declare a `main_pipe`. | `request.pipe_unspecified` | `candidates`: the `main_pipe`s they declare |
+| It has no manifest, and several bundles declare a `main_pipe`, be it the same one. | `request.pipe_unspecified` | `candidates`: the `main_pipe`s they declare |
 | Its manifest declares no `main_pipe`. | `request.pipe_unspecified` | `candidates`: every pipe the method's bundles declare |
 | No bundle of a domain listing the manifest's `main_pipe` defines it. | `method.pipe_unresolved` | `pipe`: `main_pipe`; `missing`: the declared code; `candidates`: the pipes with the nearest names |
 | Bundles of several domains listing the manifest's `main_pipe` define it. | `method.ref_ambiguous` | `ref`: the declared code; `candidates`: the pipes it matches |
