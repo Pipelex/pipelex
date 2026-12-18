@@ -14,7 +14,7 @@ info:
   license:
     name: Elastic License 2.0
     identifier: Elastic-2.0
-  version: 0.140.0
+  version: 0.140.1
 paths:
   /health:
     get:
@@ -388,9 +388,10 @@ paths:
                     a 422 `security.input_path_refused`, a malformed entry is a 422 `request.invalid`, and hash entries the
                     runner does not hold are one 422 `request.blobs_missing` whose `missing_blobs` parameter lists every such
                     hash. Its `.mthds` files are the method''s bundles and every other file is one a step may read, such as
-                    a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`, the run starts at the `main_pipe`
-                    of the `METHODS.toml` at the tree''s root, or else at the one `main_pipe` its bundles declare. Custom
-                    `.py` is only honored on a sandbox-hosted deployment.'
+                    a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`, the run starts at the method''s entry
+                    pipe: the `main_pipe` of the `METHODS.toml` at the tree''s root, in a domain exporting it, or, in a method
+                    with no manifest, the one `main_pipe` its bundles declare. Custom `.py` is only honored on a sandbox-hosted
+                    deployment.'
                 dependencies:
                   anyOf:
                   - additionalProperties:
@@ -910,9 +911,10 @@ paths:
                     a 422 `security.input_path_refused`, a malformed entry is a 422 `request.invalid`, and hash entries the
                     runner does not hold are one 422 `request.blobs_missing` whose `missing_blobs` parameter lists every such
                     hash. Its `.mthds` files are the method''s bundles and every other file is one a step may read, such as
-                    a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`, the run starts at the `main_pipe`
-                    of the `METHODS.toml` at the tree''s root, or else at the one `main_pipe` its bundles declare. Custom
-                    `.py` is only honored on a sandbox-hosted deployment.'
+                    a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`, the run starts at the method''s entry
+                    pipe: the `main_pipe` of the `METHODS.toml` at the tree''s root, in a domain exporting it, or, in a method
+                    with no manifest, the one `main_pipe` its bundles declare. Custom `.py` is only honored on a sandbox-hosted
+                    deployment.'
                 dependencies:
                   anyOf:
                   - additionalProperties:
@@ -3102,8 +3104,9 @@ components:
             entry is a 422 `request.invalid`, and hash entries the runner does not hold are one 422 `request.blobs_missing`
             whose `missing_blobs` parameter lists every such hash. Its `.mthds` files are the method''s bundles and every
             other file is one a step may read, such as a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`,
-            the run starts at the `main_pipe` of the `METHODS.toml` at the tree''s root, or else at the one `main_pipe` its
-            bundles declare. Custom `.py` is only honored on a sandbox-hosted deployment. Exactly one of `files` / `method_ref`.'
+            the run starts at the method''s entry pipe: the `main_pipe` of the `METHODS.toml` at the tree''s root, in a domain
+            exporting it, or, in a method with no manifest, the one `main_pipe` its bundles declare. Custom `.py` is only
+            honored on a sandbox-hosted deployment. Exactly one of `files` / `method_ref`.'
         dependencies:
           anyOf:
           - additionalProperties:
@@ -5795,8 +5798,9 @@ components:
             entry is a 422 `request.invalid`, and hash entries the runner does not hold are one 422 `request.blobs_missing`
             whose `missing_blobs` parameter lists every such hash. Its `.mthds` files are the method''s bundles and every
             other file is one a step may read, such as a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`,
-            the run starts at the `main_pipe` of the `METHODS.toml` at the tree''s root, or else at the one `main_pipe` its
-            bundles declare. Custom `.py` is only honored on a sandbox-hosted deployment. Exactly one of `files` / `method_ref`.'
+            the run starts at the method''s entry pipe: the `main_pipe` of the `METHODS.toml` at the tree''s root, in a domain
+            exporting it, or, in a method with no manifest, the one `main_pipe` its bundles declare. Custom `.py` is only
+            honored on a sandbox-hosted deployment. Exactly one of `files` / `method_ref`.'
         dependencies:
           anyOf:
           - additionalProperties:
@@ -7748,8 +7752,9 @@ components:
             entry is a 422 `request.invalid`, and hash entries the runner does not hold are one 422 `request.blobs_missing`
             whose `missing_blobs` parameter lists every such hash. Its `.mthds` files are the method''s bundles and every
             other file is one a step may read, such as a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`,
-            the run starts at the `main_pipe` of the `METHODS.toml` at the tree''s root, or else at the one `main_pipe` its
-            bundles declare. Custom `.py` is only honored on a sandbox-hosted deployment. Exactly one of `files` / `method_ref`.'
+            the run starts at the method''s entry pipe: the `main_pipe` of the `METHODS.toml` at the tree''s root, in a domain
+            exporting it, or, in a method with no manifest, the one `main_pipe` its bundles declare. Custom `.py` is only
+            honored on a sandbox-hosted deployment. Exactly one of `files` / `method_ref`.'
         dependencies:
           anyOf:
           - additionalProperties:
@@ -11554,9 +11559,10 @@ components:
             entry is a 422 `request.invalid`, and hash entries the runner does not hold are one 422 `request.blobs_missing`
             whose `missing_blobs` parameter lists every such hash. Its `.mthds` files are the method''s bundles and every
             other file is one a step may read, such as a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`,
-            the run starts at the `main_pipe` of the `METHODS.toml` at the tree''s root, or else at the one `main_pipe` its
-            bundles declare. Custom `.py` is only honored on a sandbox-hosted deployment. The whole tree is validated, its
-            Python included, by syntax. Exactly one of `mthds_contents` / `files` / `method_ref`.'
+            the run starts at the method''s entry pipe: the `main_pipe` of the `METHODS.toml` at the tree''s root, in a domain
+            exporting it, or, in a method with no manifest, the one `main_pipe` its bundles declare. Custom `.py` is only
+            honored on a sandbox-hosted deployment. The whole tree is validated, its Python included, by syntax. Exactly one
+            of `mthds_contents` / `files` / `method_ref`.'
         dependencies:
           anyOf:
           - additionalProperties:

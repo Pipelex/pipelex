@@ -58,7 +58,7 @@ Execute a Pipelex pipeline with flexible inputs and wait for completion.
 
 - At least one of `files`, `method_ref`, `pipe_code` or a method sent the older way (`mthds_contents` or `bundle_b64`) must be provided
 - If only `pipe_code`: Must reference a pipe already registered in the library
-- With `files` and no `pipe_code`: the run starts at the method's entry pipe, the `main_pipe` of its root `METHODS.toml` or else the one `main_pipe` its bundles declare (see [Sending a method as a tree](#sending-a-method-as-a-tree))
+- With `files` and no `pipe_code`: the run starts at the method's entry pipe: the `main_pipe` of its root `METHODS.toml`, in a domain exporting it, or, in a method with no manifest, the one `main_pipe` its bundles declare (see [Sending a method as a tree](#sending-a-method-as-a-tree))
 - With `mthds_contents` and no `pipe_code`: a file must declare `main_pipe`
 - With `pipe_code` beside a method: `pipe_code` specifies which pipe of that method to execute
 
@@ -180,7 +180,7 @@ Start a pipeline execution and get its `pipeline_run_id` back with a `202` ack.
 
 - At least one of `files`, `method_ref`, `pipe_code` or a method sent the older way (`mthds_contents` or `bundle_b64`) must be provided
 - If only `pipe_code`: Must reference a pipe already registered in the library
-- With `files` and no `pipe_code`: the run starts at the method's entry pipe, the `main_pipe` of its root `METHODS.toml` or else the one `main_pipe` its bundles declare (see [Sending a method as a tree](#sending-a-method-as-a-tree))
+- With `files` and no `pipe_code`: the run starts at the method's entry pipe: the `main_pipe` of its root `METHODS.toml`, in a domain exporting it, or, in a method with no manifest, the one `main_pipe` its bundles declare (see [Sending a method as a tree](#sending-a-method-as-a-tree))
 - With `mthds_contents` and no `pipe_code`: a file must declare `main_pipe`
 - With `pipe_code` beside a method: `pipe_code` specifies which pipe of that method to execute
 

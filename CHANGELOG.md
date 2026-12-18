@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.140.1] - 2026-12-18
+
+### Fixed
+
+- **A `PipeFunc` can return a document it chose on the web**: a function returning `DocumentContent(url="https://…")`, or an image or an audio at such an address, failed the step as `pipe.output_invalid` since v0.139.0, unless the address was one of the step's inputs. An `http` or `https` address is now kept as a reference, at any depth of the output, and the next step reads it as it reads a web address given as an input, with the same refusal of private destinations. It is its own `public_url`, and another one set beside it is refused. A storage key the step was not given, a local path and a data URL still fail the step.
+- **A web address the fetch client cannot read**: an input whose URL has an empty host, such as `https:///example.com`, or holds a line break is refused before the run starts, where it was accepted and failed the step that read it.
+- **The tip for a method with no pipe to start at**: `pipelex-agent` suggested declaring a `main_pipe` in one of the method's bundles even when the method has a `METHODS.toml`, whose `main_pipe` alone counts. The tip now offers a bundle only for a method with no `METHODS.toml`.
+
 ## [v0.140.0] - 2026-12-18
 
 ### Added

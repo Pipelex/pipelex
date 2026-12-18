@@ -690,12 +690,13 @@ class ApiRunner(PipelexMTHDSProtocol):
         `library_dirs` is host context the in-process arm needs; a dispatched arm ignores it (the
         worker loads its own library), so the requirements.txt of the methods they hold is checked here
         first, for every arm, and a method whose requirements are not met is an invalid verdict. A
-        bundle without a declared `main_pipe` validates fine and simply carries `graph_spec=None`
-        (D2 — no precondition).
+        method with no entry pipe validates fine and simply carries `graph_spec=None` (D2 — no
+        precondition).
 
         `graph_pipe_code` is the pipe the best-effort graph is drawn from, resolved the way a run
-        resolves its entry pipe; `None` keeps the runtime's default, the primary blueprint's
-        `main_pipe`. The route passes the entry pipe of a method tree, so the graph shows the pipe a
+        resolves its entry pipe; `None` keeps the runtime's default, the entry pipe of
+        `method_dir`, with no graph when it has none, or the first `main_pipe` inline contents
+        declare. The route passes the entry pipe of a method tree, so the graph shows the pipe a
         selector-less run of that method executes.
 
         `method_dir` is the directory a method tree the request carries was written as, by `files` or
@@ -982,10 +983,11 @@ async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str, 
     tree whole, its `.mthds` files as the method's bundles and every other file as one a step may read, such as a
     `PipeDocGen` template or a `PipeFunc` module, and names each by its tree path. A refusal while loading it is the
     caller's invalid method, a 422. With no `pipe_code`, the run starts at the protocol's entry pipe
-    (`select_tree_entry`): the `main_pipe` of the manifest at the tree's root, else the one `main_pipe` its bundles
-    declare. A `method_ref` is fetched and read from its commit's git objects (`pipelex_api.method_source`), its
-    provenance riding back so the routes can put it on the response, and is counted against `caller_id`, the caller
-    the request's authentication binds (`MethodFetches`). The directory is removed when the run returns.
+    (`select_tree_entry`): the `main_pipe` of the manifest at the tree's root, in a domain exporting it, or, in a
+    method with no manifest, the one `main_pipe` its bundles declare. A `method_ref` is fetched and read
+    from its commit's git objects (`pipelex_api.method_source`), its provenance riding back so the routes can put it on
+    the response, and is counted against `caller_id`, the caller the request's authentication binds (`MethodFetches`).
+    The directory is removed when the run returns.
 
     Inline `mthds_contents` keep their path: the contents load as strings, and the files `resources` sends travel as
     the runtime's `submitted_files`.

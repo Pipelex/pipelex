@@ -64,6 +64,8 @@ class TestValidateUrlResourceExists:
             pytest.param("https://exa mple.com/file.pdf", id="space-in-host"),
             pytest.param("ftp://example.com/file.pdf", id="wrong-scheme"),
             pytest.param("not a url", id="plain-text"),
+            pytest.param("https:///example.com/file.pdf", id="third-slash"),
+            pytest.param("https://example.com/file.pdf\n", id="trailing-newline"),
         ],
     )
     def test_malformed_http_url_syntax_raises(self, url: str) -> None:

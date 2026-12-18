@@ -1,8 +1,8 @@
 contract = "cli-docs"
-digest = "sha256:289a8beafc20979d0e3894345f1c6960beed3ce18ba25e662d309ee86f4ab7ef"
+digest = "sha256:60cce25de4608f3ec1441ae861f533591e12341aac0555148c8f2ad2e2d6d22d"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-15T09:23:43Z"
-rationale = "real-catch: run.md and agent-cli.md document --workspace on every run command and the refusals it meets, and the agent CLI's CLAUDE.md the reading of those refusals"
+reviewed_at = "2026-12-18T12:03:48Z"
+rationale = "real-catch: the trigger change is a docstring stating the entry rule; agent-cli.md, build/inputs.md and build/output.md refused a folder for what its bundles declare even when a manifest decides, and the agent CLI's CLAUDE.md named request.pipe_ambiguous for a folder with no entry pipe, all corrected"
 
 [trigger_files]
 "pipelex/cli/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
@@ -50,7 +50,7 @@ rationale = "real-catch: run.md and agent-cli.md document --workspace on every r
 "pipelex/cli/agent_cli/commands/validate/bundle_cmd.py" = "blob:92d87a0b3f1187b72d6584bc5f29169e998f46ee"
 "pipelex/cli/agent_cli/commands/validate/method_cmd.py" = "blob:19cbf94ca5027983e5fd95b73bc346efaf195c37"
 "pipelex/cli/agent_cli/commands/validate/pipe_cmd.py" = "blob:ca0b7bdce8e9a023e664289907f9db129c77b2cc"
-"pipelex/cli/bundle_target_resolution.py" = "blob:c59957d96c974a0bc1e435b768010391b4c74143"
+"pipelex/cli/bundle_target_resolution.py" = "blob:9124f0af0515f1901601e8957b9e1663f360036a"
 "pipelex/cli/cli_factory.py" = "blob:9768ead842eecbfc9509dc68aafca31957a27439"
 "pipelex/cli/commands/__init__.py" = "blob:e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 "pipelex/cli/commands/build/__init__.py" = "blob:e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
