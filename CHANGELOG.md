@@ -2,9 +2,16 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **The tip for a method with no pipe to start at**: `pipelex-agent` suggested declaring a `main_pipe` in one of the method's bundles even when the method has a `METHODS.toml`, whose `main_pipe` alone counts. The tip now offers a bundle only for a method with no `METHODS.toml`.
+
+## [v0.140.0] - 2026-12-18
+
 ### Added
 
 - **Mistral 5 Flash and Mistral 5 Nano**: `mistral-5-flash` and `mistral-5-nano` on the `mistral` backend, and `mistralai/mistral-5-flash` and `mistralai/mistral-5-nano` on `openrouter`, reading text and images (and PDFs on `mistral`) and producing text and structured output. Both always reason, so on `mistral` a request that turns reasoning off (`reasoning_effort = "none"`) is refused before the call is sent, and on `openrouter` they take no reasoning setting at all. Both take only a temperature of 1, which is sent in place of the one a pipe asks for. Mistral serves them in Public Preview.
+- **Mistral's reasoning levels in the Inference SPI table**: `MISTRAL_REASONING_LEVELS` (`pipelex.providers.mistral.mistral_config`) is published in the table of `docs/under-the-hood/inference-backend-plugins.md`, so a backend plugin built on the Mistral LLM worker may import it to pass `reasoning_levels` to `PluginRegistrar.add_inference_backend`, in thinking mode `manual`.
 
 ### Changed
 
@@ -16,7 +23,6 @@
 
 - **`reasoning_effort = "none"` on Mistral Large 4**: the model always reasons, so the setting was dropped without a word and the request reasoned anyway. It is now refused before the call is sent, once the model's entry lists `thinking_cannot_be_disabled`, as the kit's does.
 - **The Mistral backend on `mistralai` 3.x**: the extra let an install pick up `mistralai` 3.x, whose HTTP library is `httpx2`, while the workers still named `httpx`. A `mistral` backend with an `auth_header` then failed when its client was built, and a connection failure reached the caller as a raw SDK exception rather than a classified inference error.
-- **The tip for a method with no pipe to start at**: `pipelex-agent` suggested declaring a `main_pipe` in one of the method's bundles even when the method has a `METHODS.toml`, whose `main_pipe` alone counts. The tip now offers a bundle only for a method with no `METHODS.toml`.
 - **The install hint of a missing Mistral SDK**: it named `pipelex[mistral]`, an extra that does not exist. It now names `pipelex[mistralai]`.
 - **A manifest's `main_pipe` with a signature and a definition**: a method whose manifest names a pipe that one bundle declares as a signature and another bundle of the same domain defines now starts at that pipe, where the run was refused as ambiguous, and `pipelex-agent validate bundle --graph --pipe` draws such a pipe.
 - **A manifest's `examples` beside a second pipe of the main pipe's code**: validating a method checks the inputs its `examples` fill against the pipe a run starts at, where they were not checked when a pipe of another domain carried the same code.
