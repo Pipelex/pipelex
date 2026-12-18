@@ -65,8 +65,11 @@ def describe_narrowing(*, before: PathFingerprint, after: PathFingerprint, remap
     """
     reasons: list[str] = []
     exempt = _STRING_TYPED_MEMBERS if remapped else frozenset[str]()
-    is_same_open_mapping = before.open_node and after.open_node and _mapping_shape(record=before) == _mapping_shape(record=after)
-    if not is_same_open_mapping and not _is_type_widening(before=before.value_type, after=after.value_type, exempt=exempt):
+    if before.open_node and after.open_node:
+        is_type_widening = _is_open_mapping_widening(before=before.value_type, after=after.value_type)
+    else:
+        is_type_widening = _is_type_widening(before=before.value_type, after=after.value_type, exempt=exempt)
+    if not is_type_widening:
         reasons.append(f"its type went from '{before.value_type}' to '{after.value_type}'")
     reasons.extend(
         _describe_tightenings(
@@ -155,10 +158,16 @@ def is_remappable(*, record: PathFingerprint) -> bool:
     return bool(_union_members(rendered=record.value_type) & _STRING_TYPED_MEMBERS)
 
 
-def _mapping_shape(*, record: PathFingerprint) -> tuple[str | None, list[str]]:
-    """An open mapping's rendered head and key type, without the value type its `*` child records."""
-    head, arguments = _split_container(rendered=record.value_type)
-    return head, arguments[:-1]
+def _is_open_mapping_widening(*, before: str, after: str) -> bool:
+    """Whether an open mapping still accepts every key it did, its values being its `*` child's to answer for."""
+    before_head, before_args = _split_container(rendered=before)
+    after_head, after_args = _split_container(rendered=after)
+    if before_head != after_head:
+        return False
+    return all(
+        _is_type_widening(before=before_key, after=after_key, exempt=frozenset[str]())
+        for before_key, after_key in zip(before_args[:-1], after_args[:-1], strict=True)
+    )
 
 
 def _is_type_widening(*, before: str, after: str, exempt: frozenset[str]) -> bool:

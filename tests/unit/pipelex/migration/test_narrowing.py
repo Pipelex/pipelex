@@ -72,6 +72,7 @@ class TestTheNarrowingRelation:
         [
             ("dict[str, str]", "dict[str, enum | literal]", []),
             ("dict[str, list[str]]", "dict[str, list[int]]", []),
+            ("dict[enum, str]", "dict[str, enum]", []),
             ("dict[str, str]", "dict[enum, str]", ["its type went from 'dict[str, str]' to 'dict[enum, str]'"]),
         ],
     )
@@ -82,8 +83,10 @@ class TestTheNarrowingRelation:
         assert describe_narrowing(before=before, after=after) == expected
 
     def test_an_open_mapping_that_stops_being_one_is_a_narrowing(self) -> None:
+        """The new type starts with the same mapping, so only its no longer being an open node tells the two apart."""
         before = _record(value_type="dict[str, str]", open_node=True)
-        assert describe_narrowing(before=before, after=_record(value_type="str")) == ["its type went from 'dict[str, str]' to 'str'"]
+        after = _record(value_type="dict[str, int] | list[str]")
+        assert describe_narrowing(before=before, after=after) == ["its type went from 'dict[str, str]' to 'dict[str, int] | list[str]'"]
 
     def test_a_union_inside_a_container_is_one_member_not_two(self) -> None:
         """Splitting a rendered type on `|` without respecting brackets would read this as a widening."""
