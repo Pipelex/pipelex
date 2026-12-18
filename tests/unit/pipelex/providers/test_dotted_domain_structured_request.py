@@ -3,8 +3,9 @@
 instructor sends the name of the output class as the name of the tool, or of the response format, and the providers
 refuse a name holding anything but ASCII letters, digits, underscores and dashes, with an HTTP 400. The output class is
 the one the library generates when it loads a bundle, and each worker's structured call is driven through a real
-instructor client over the provider's real SDK client, whose transport is an ``httpx.MockTransport``, so what is
-asserted is the body of the HTTP request. Only the request is under test, so the stub answers each one with a 400.
+instructor client over the provider's real SDK client, whose transport is a ``MockTransport``, so what is asserted is
+the body of the HTTP request. The Mistral SDK sends through ``httpx2``, the other SDKs here through ``httpx``. Only the
+request is under test, so the stub answers each one with a 400.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import re
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import httpx
+import httpx2
 import pytest
 from anthropic import AsyncAnthropic
 from google import genai
@@ -51,6 +53,8 @@ _ACCEPTED_NAME = re.compile(r"^[a-zA-Z0-9_-]+$")
 # Every spelling of the two concepts' class names in a request, whatever it is embedded in: a name, a `$ref`, a prompt.
 _CLASS_NAME_IN_REQUEST = re.compile(r"[^\s\"'`\\/#]*__(?:Result|Clause)")
 
+_REFUSAL_BODY = {"error": {"message": "stubbed refusal", "type": "invalid_request_error"}}
+
 _RESULT_CLASS_NAME = "legal_tools_Contract_review__Result"
 _CLAUSE_CLASS_NAME = "legal_tools_Contract_review__Clause"
 
@@ -72,58 +76,75 @@ main_clause = { type = "concept", concept_ref = "legal_tools.contract_review.Cla
 """
 
 
+class _HttpClients(NamedTuple):
+    """The same stubbed transport behind a client of each HTTP library the SDKs send through."""
+
+    httpx_client: httpx.AsyncClient
+    httpx2_client: httpx2.AsyncClient
+
+
 class _RefusingTransport:
     """Records the JSON body of each request and answers it with a 400, the status that ends a call at once."""
 
     def __init__(self) -> None:
         self.bodies: list[dict[str, Any]] = []
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
-        self.bodies.append(cast("dict[str, Any]", json.loads(request.content)))
-        return httpx.Response(status_code=400, json={"error": {"message": "stubbed refusal", "type": "invalid_request_error"}}, request=request)
+    def handle_httpx(self, request: httpx.Request) -> httpx.Response:
+        self._record(request.content)
+        return httpx.Response(status_code=400, json=_REFUSAL_BODY, request=request)
 
-    def make_client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(transport=httpx.MockTransport(self.handle))
+    def handle_httpx2(self, request: httpx2.Request) -> httpx2.Response:
+        self._record(request.content)
+        return httpx2.Response(status_code=400, json=_REFUSAL_BODY, request=request)
+
+    def make_httpx_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(self.handle_httpx))
+
+    def make_httpx2_client(self) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(self.handle_httpx2))
+
+    def _record(self, content: bytes) -> None:
+        self.bodies.append(cast("dict[str, Any]", json.loads(content)))
 
 
-def _openai_responses_worker(mocker: MockerFixture, structure_method: StructureMethod, http_client: httpx.AsyncClient) -> LLMWorkerAbstract:
+def _openai_responses_worker(mocker: MockerFixture, structure_method: StructureMethod, http_clients: _HttpClients) -> LLMWorkerAbstract:
     worker, _ = openai_responses_request.make_worker(
         mocker, thinking_mode=ThinkingMode.NONE, response=openai_responses_request.function_call_response()
     )
-    sdk_client = AsyncOpenAI(api_key="test-key", max_retries=0, http_client=http_client)
+    sdk_client = AsyncOpenAI(api_key="test-key", max_retries=0, http_client=http_clients.httpx_client)
     worker.instructor_for_objects = from_openai(client=sdk_client, mode=structure_method.as_instructor_mode())
     return worker
 
 
-def _openai_completions_worker(mocker: MockerFixture, structure_method: StructureMethod, http_client: httpx.AsyncClient) -> LLMWorkerAbstract:
+def _openai_completions_worker(mocker: MockerFixture, structure_method: StructureMethod, http_clients: _HttpClients) -> LLMWorkerAbstract:
     worker, _ = openai_completions_request.make_worker(
         mocker, thinking_mode=ThinkingMode.NONE, response=openai_completions_request.tool_call_completion()
     )
-    sdk_client = AsyncOpenAI(api_key="test-key", max_retries=0, http_client=http_client)
+    sdk_client = AsyncOpenAI(api_key="test-key", max_retries=0, http_client=http_clients.httpx_client)
     worker.instructor_for_objects = from_openai(client=sdk_client, mode=structure_method.as_instructor_mode())
     return worker
 
 
-def _anthropic_worker(mocker: MockerFixture, structure_method: StructureMethod, http_client: httpx.AsyncClient) -> LLMWorkerAbstract:
+def _anthropic_worker(mocker: MockerFixture, structure_method: StructureMethod, http_clients: _HttpClients) -> LLMWorkerAbstract:
     worker, _ = anthropic_structured_request.make_structured_worker(mocker, structure_method=structure_method)
-    sdk_client = AsyncAnthropic(api_key="test-key", max_retries=0, http_client=http_client)
+    sdk_client = AsyncAnthropic(api_key="test-key", max_retries=0, http_client=http_clients.httpx_client)
     worker.instructor_for_objects = from_anthropic(client=sdk_client, mode=structure_method.as_instructor_mode())
     return worker
 
 
-def _mistral_worker(mocker: MockerFixture, structure_method: StructureMethod, http_client: httpx.AsyncClient) -> LLMWorkerAbstract:
+def _mistral_worker(mocker: MockerFixture, structure_method: StructureMethod, http_clients: _HttpClients) -> LLMWorkerAbstract:
     worker, _ = mistral_request.make_worker(
         mocker, thinking_mode=ThinkingMode.NONE, response=mistral_request.tool_call_response(), structure_method=structure_method
     )
-    sdk_client = Mistral(api_key="test-key", async_client=http_client)
+    sdk_client = Mistral(api_key="test-key", async_client=http_clients.httpx2_client)
     worker.instructor_for_objects = from_mistral(client=sdk_client, mode=structure_method.as_instructor_mode(), use_async=True)
     return worker
 
 
-def _google_worker(mocker: MockerFixture, structure_method: StructureMethod, http_client: httpx.AsyncClient) -> LLMWorkerAbstract:
+def _google_worker(mocker: MockerFixture, structure_method: StructureMethod, http_clients: _HttpClients) -> LLMWorkerAbstract:
     # The shape of the helper's own answer is never used: the instructor client is replaced below
     worker = google_structured_request.make_structured_worker(mocker, structure_method=structure_method, captured={})
-    sdk_client = genai.Client(api_key="test-key", http_options=genai_types.HttpOptions(httpx_async_client=http_client))
+    sdk_client = genai.Client(api_key="test-key", http_options=genai_types.HttpOptions(httpx_async_client=http_clients.httpx_client))
     worker.instructor_for_objects = from_genai(client=sdk_client, mode=structure_method.as_instructor_mode(), use_async=True)
     return worker
 
@@ -131,7 +152,7 @@ def _google_worker(mocker: MockerFixture, structure_method: StructureMethod, htt
 class _StructuredMode(NamedTuple):
     """One way a worker hands the output class to its provider, and where the class's name sits in the request."""
 
-    make_worker: Callable[[MockerFixture, StructureMethod, httpx.AsyncClient], LLMWorkerAbstract]
+    make_worker: Callable[[MockerFixture, StructureMethod, _HttpClients], LLMWorkerAbstract]
     structure_method: StructureMethod
     # The paths to the output class's name; none when the method sends the schema without naming it
     name_paths: list[list[str | int]]
@@ -269,8 +290,9 @@ class TestDottedDomainStructuredRequest:
         llm_job.job_params.seed = None
         transport = _RefusingTransport()
 
-        async with transport.make_client() as http_client:
-            worker = structured_mode.make_worker(mocker, structured_mode.structure_method, http_client)
+        async with transport.make_httpx_client() as httpx_client, transport.make_httpx2_client() as httpx2_client:
+            http_clients = _HttpClients(httpx_client=httpx_client, httpx2_client=httpx2_client)
+            worker = structured_mode.make_worker(mocker, structured_mode.structure_method, http_clients)
             with pytest.raises(LLMCompletionError):
                 await worker._gen_object(llm_job=llm_job, schema=schema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
