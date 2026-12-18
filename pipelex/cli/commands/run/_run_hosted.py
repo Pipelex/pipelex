@@ -25,6 +25,7 @@ from pipelex.base_exceptions import PipelexError
 from pipelex.cli.commands.run._run_core import load_run_inputs
 from pipelex.cli.commands.run._run_output_folder import make_run_output_folder
 from pipelex.cli.error_handlers import handle_validate_bundle_error, print_problem_items, print_problem_rows, print_traceback_if_requested
+from pipelex.core.pipes.pipe_io_artifacts import PipeIOArtifacts, render_pipe_io_artifact_files
 from pipelex.hosted.client_factory import make_hosted_client
 from pipelex.hosted.error_rendering import describe_hosted_error
 from pipelex.hosted.exceptions import HostedRunError, HostedRunInterruptedError
@@ -273,9 +274,10 @@ def execute_hosted_run(
     `workspace_id` is `--workspace`, the workspace the run goes in and its files are uploaded to.
 
     The outputs go to `<output_dir>/<output_label>_output_NN/`: `main_stuff.json` (and `main_stuff.md` for a text
-    output), `working_memory.json`, and `graphspec.json` when the hosted API returned the run's graph, which
-    `pipelex graph render` turns into a viewer. A stored text of the main output is saved as its text; one that could not
-    be loaded is saved as its reference, and the command reports it on stderr and still exits 0, since the run completed.
+    output), `working_memory.json`, and `graphspec.json` when the hosted API returned the run's graph, with the three
+    files describing its data beside it, which `pipelex graph render` turns into a viewer. A stored text of the main
+    output is saved as its text; one that could not be loaded is saved as its reference, and the command reports it on
+    stderr and still exits 0, since the run completed.
 
     The run's id is printed as soon as the hosted API acknowledges the start. Interrupted by Ctrl-C, the command names
     the run, which keeps going on the hosted API, and exits 130.
@@ -362,6 +364,12 @@ def execute_hosted_run(
         graphspec_path = output_path / _GRAPHSPEC_FILENAME
         save_as_json_to_path(object_to_save=results.graph_spec, path=graphspec_path)
         saved.append(_GRAPHSPEC_FILENAME)
+        # The graphspec's companions, as a local run writes them: a viewer shows the graph's values from them.
+        if results.pipe_io_contracts is not None and results.input_form is not None and results.output_form is not None:
+            artifacts = PipeIOArtifacts(pipe_io_contracts=results.pipe_io_contracts, input_form=results.input_form, output_form=results.output_form)
+            for file_name, text in render_pipe_io_artifact_files(artifacts).items():
+                (output_path / file_name).write_text(text, encoding="utf-8")
+                saved.append(file_name)
 
     stored_text_error = outcome.stored_text_error
     if stored_text_error is None:

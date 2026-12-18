@@ -240,7 +240,7 @@ class TestRunGraphIoMultiplicity:
     async def test_dry_run_marks_every_list(self, mocker: MockerFixture) -> None:
         teardown_spy = mocker.spy(GraphTracer, "teardown")
 
-        assembled_graph, _ = await dry_run_pipeline(mthds_contents=[_DRY_BUNDLE])
+        assembled_graph = (await dry_run_pipeline(mthds_contents=[_DRY_BUNDLE])).graph_spec
         in_process_graph = _in_process_graph(teardown_spy)
 
         for graph in (assembled_graph, in_process_graph):

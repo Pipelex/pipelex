@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     from pipelex.core.concepts.concept import Concept
     from pipelex.core.pipes.pipe_io_artifacts import PipeIOArtifacts
     from pipelex.core.pipes.pipe_output import PipeOutput
+    from pipelex.graph.method_source import MethodSource
     from pipelex.pipe_run.delivery_assignment import DeliveryAssignment, StorageTarget, WebhookTarget
     from pipelex.tools.storage.storage_provider_abstract import StorageKind
 
@@ -408,7 +409,12 @@ class DeliveryExecutor:
 
         graph_spec = pipe_output.graph_spec
         if graph_spec:
-            await self._generate_graph_files(graph_spec, pipe_io_artifacts=pipe_output.pipe_io_artifacts, files=files)
+            await self._generate_graph_files(
+                graph_spec,
+                pipe_io_artifacts=pipe_output.pipe_io_artifacts,
+                method_sources=pipe_output.method_sources,
+                files=files,
+            )
 
         return files
 
@@ -629,13 +635,21 @@ class DeliveryExecutor:
             files=files, filename="main_stuff_viewer.html", render=render_stuff_viewer(main_stuff), content_type="text/html"
         )
 
-    async def _generate_graph_files(self, graph_spec: Any, *, pipe_io_artifacts: PipeIOArtifacts | None, files: dict[str, ResultFile]) -> None:
+    async def _generate_graph_files(
+        self,
+        graph_spec: Any,
+        *,
+        pipe_io_artifacts: PipeIOArtifacts | None,
+        method_sources: list[MethodSource] | None,
+        files: dict[str, ResultFile],
+    ) -> None:
         try:
             graph_config = get_config().interpreter.pipeline_execution.graph
             graph_outputs = await generate_graph_outputs(
                 graph_spec=graph_spec,
                 graph_config=graph_config,
                 pipe_io_artifacts=pipe_io_artifacts,
+                method_sources=method_sources,
             )
             self._add_optional_text_file(files=files, filename="graphspec.json", text=graph_outputs.graphspec_json, content_type="application/json")
             # The graphspec's companions, under the standard's names beside it.

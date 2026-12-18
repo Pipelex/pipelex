@@ -90,8 +90,8 @@ class TraceContext(BaseModel):
             (driven by ``is_generate_usage``). Independent of ``emit_graph_events`` so cost reporting
             survives ``--no-graph``.
         describe_pipe_io: Whether the run builds the three I/O artifacts that describe its graphspec's
-            data (driven by ``graphs_inclusion.graphspec_json``). Off for a run that writes no
-            graphspec, and for validate's own graph dry run, which already built them for its report.
+            data (driven by ``graphs_inclusion.graphspec_json`` and ``graphs_inclusion.reactflow_html``). Off
+            for a run that writes neither, and for validate's own graph dry run, which already built them for its report.
         run_mode: Whether the run is live or a dry run. Every trace event the run emits states it, the
             usage events an activity emits included, which have this context and nothing else of the run.
             Required, with no default: a context built without it would stamp a dry run's events as live.
