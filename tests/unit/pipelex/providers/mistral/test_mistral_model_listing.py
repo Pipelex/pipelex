@@ -3,14 +3,14 @@
 # The lister the Mistral plugin registers receives the backend being listed, and asks that backend's own endpoint with
 # its own key: a gateway backend, whatever its name, lists what the gateway serves rather than what `api.mistral.ai`
 # serves to the backend named `mistral`. The call goes through a real Mistral SDK client whose HTTP client answers
-# through an `httpx.MockTransport`.
+# through an `httpx2.MockTransport`.
 
 from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
-import httpx
+import httpx2
 import pytest
 
 from pipelex.cogt.model_backends.backend import InferenceBackend
@@ -31,20 +31,20 @@ _GATEWAY_MODEL_ID = "mistral-served-by-the-gateway"
 @pytest.mark.asyncio(loop_scope="class")
 class TestMistralModelListing:
     async def test_the_registered_lister_lists_the_backend_it_is_given(self, mocker: MockerFixture) -> None:
-        requests: list[httpx.Request] = []
+        requests: list[httpx2.Request] = []
 
-        def handle(request: httpx.Request) -> httpx.Response:
+        def handle(request: httpx2.Request) -> httpx2.Response:
             requests.append(request)
             card: dict[str, Any] = {"id": _GATEWAY_MODEL_ID, "type": "base", "capabilities": {}, "max_context_length": 32000}
-            return httpx.Response(200, json={"object": "list", "data": [card]})
+            return httpx2.Response(200, json={"object": "list", "data": [card]})
 
-        mock_transport = httpx.MockTransport(handle)
+        mock_transport = httpx2.MockTransport(handle)
 
-        def make_sync_client(**kwargs: Any) -> httpx.Client:
-            return httpx.Client(transport=mock_transport, **kwargs)
+        def make_sync_client(**kwargs: Any) -> httpx2.Client:
+            return httpx2.Client(transport=mock_transport, **kwargs)
 
-        def make_async_client(**kwargs: Any) -> httpx.AsyncClient:
-            return httpx.AsyncClient(transport=mock_transport, **kwargs)
+        def make_async_client(**kwargs: Any) -> httpx2.AsyncClient:
+            return httpx2.AsyncClient(transport=mock_transport, **kwargs)
 
         mocker.patch("mistralai.client.sdk.httpx", new=SimpleNamespace(Client=make_sync_client, AsyncClient=make_async_client))
         console = mocker.Mock()

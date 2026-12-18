@@ -1,6 +1,6 @@
 from typing import Any
 
-import httpx
+import httpx2
 from mistralai.client import Mistral
 from mistralai.client.errors import MistralError
 from mistralai.client.models import DocumentURLChunkTypedDict, ImageURLChunkTypedDict
@@ -109,7 +109,7 @@ class MistralExtractWorker(ExtractWorkerAbstract):
                 mime_type=mime_type,
                 http_headers=http_headers,
             )
-        except (MistralError, httpx.TransportError) as sdk_exc:
+        except (MistralError, httpx2.TransportError) as sdk_exc:
             raise self._classified_file_route_error(sdk_exc=sdk_exc) from sdk_exc
         return await self._ocr(document=document, extract_job_params=extract_job_params, http_headers=http_headers)
 
@@ -140,14 +140,14 @@ class MistralExtractWorker(ExtractWorkerAbstract):
                 image_min_size=image_min_size,
                 http_headers=http_headers,
             )
-        except (MistralError, httpx.TransportError) as sdk_exc:
+        except (MistralError, httpx2.TransportError) as sdk_exc:
             raise self._classified_error(sdk_exc=sdk_exc) from sdk_exc
 
         return await MistralFactory.make_extract_output_from_mistral_response(
             mistral_extract_response=extract_response,
         )
 
-    def _classified_file_route_error(self, *, sdk_exc: MistralError | httpx.TransportError) -> CogtError:
+    def _classified_file_route_error(self, *, sdk_exc: MistralError | httpx2.TransportError) -> CogtError:
         """The pipelex error a failed upload or signed URL raises, classified as an extract failure.
 
         Neither call names the OCR model, so a 404 on them is not the model-not-found it reads as on the OCR request:
@@ -173,7 +173,7 @@ class MistralExtractWorker(ExtractWorkerAbstract):
         )
         return failure
 
-    def _classified_error(self, *, sdk_exc: MistralError | httpx.TransportError) -> CogtError:
+    def _classified_error(self, *, sdk_exc: MistralError | httpx2.TransportError) -> CogtError:
         """The pipelex error a failed call to the Mistral API raises, classified as an extract failure."""
         metadata = extract_mistral_metadata(sdk_exc)
         classification = classify_inference_error(metadata, family=InferenceErrorFamily.EXTRACT)

@@ -25,6 +25,7 @@ from pipelex.plugins.exceptions import InferenceBackendRegistrationError
 from pipelex.plugins.inference_backend_registry import InferenceBackendRegistry, InferenceFamily, ReasoningLevelVocabulary
 from pipelex.plugins.registrar import PluginRegistrar
 from pipelex.providers.google.google_config import GoogleThinkingLevel
+from pipelex.providers.mistral.mistral_config import MistralReasoningLevel
 from pipelex.providers.openai.openai_config import OpenAIReasoningLevel
 from pipelex.runtime_boot import RuntimeBoot
 
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
     from pipelex.system.configuration.configs import PipelexConfig
 
 _OPENAI = ReasoningLevelVocabulary(levels=frozenset(level.value for level in OpenAIReasoningLevel), thinking_mode=ThinkingMode.MANUAL)
+_MISTRAL = ReasoningLevelVocabulary(levels=frozenset(level.value for level in MistralReasoningLevel), thinking_mode=ThinkingMode.MANUAL)
 _GOOGLE = ReasoningLevelVocabulary(levels=frozenset(level.value for level in GoogleThinkingLevel), thinking_mode=ThinkingMode.ADAPTIVE)
 
 
@@ -80,7 +82,7 @@ class TestReasoningLevelVocabularies:
             ("google", _GOOGLE),
             ("anthropic", None),
             ("bedrock_anthropic", None),
-            ("mistral", None),
+            ("mistral", _MISTRAL),
             ("bedrock_boto3", None),
             ("bedrock_aioboto", None),
         ],
@@ -105,6 +107,7 @@ class TestReasoningLevelVocabularies:
             ("google", ["low", "high", "xhigh"], ThinkingMode.ADAPTIVE),
             ("openai_responses", ["low", "medium", "high", "xhigh", "max"], ThinkingMode.MANUAL),
             ("openai", ["none", "low"], ThinkingMode.MANUAL),
+            ("mistral", ["low", "high", "max"], ThinkingMode.MANUAL),
             ("anthropic", None, ThinkingMode.ADAPTIVE),
             ("google", None, ThinkingMode.MANUAL),
             # An SDK no plugin registered: its backend's plugin is not installed, which the run reports
@@ -115,7 +118,7 @@ class TestReasoningLevelVocabularies:
         spec = _make_spec(sdk=sdk, reasoning_levels=reasoning_levels, thinking_mode=thinking_mode)
         _build_registry().refuse_unread_reasoning_levels(model_specs=[spec])
 
-    @pytest.mark.parametrize("sdk", ["anthropic", "bedrock_anthropic", "mistral", "bedrock_aioboto"])
+    @pytest.mark.parametrize("sdk", ["anthropic", "bedrock_anthropic", "bedrock_aioboto"])
     def test_a_declaration_on_an_sdk_whose_worker_does_not_read_it_is_refused(self, sdk: str) -> None:
         with pytest.raises(InferenceBackendLibraryError) as exc_info:
             _build_registry().refuse_unread_reasoning_levels(model_specs=[_make_spec(sdk=sdk, reasoning_levels=["low", "high"])])
@@ -132,6 +135,7 @@ class TestReasoningLevelVocabularies:
             ("google", ThinkingMode.NONE, "adaptive"),
             ("openai_responses", ThinkingMode.ADAPTIVE, "manual"),
             ("openai", ThinkingMode.NONE, "manual"),
+            ("mistral", ThinkingMode.NONE, "manual"),
         ],
     )
     def test_a_declaration_on_a_model_in_a_mode_its_worker_does_not_read_it_in_is_refused(

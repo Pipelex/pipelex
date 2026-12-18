@@ -6,6 +6,17 @@
 
 - **Mistral 5 Flash and Mistral 5 Nano**: `mistral-5-flash` and `mistral-5-nano` on the `mistral` backend, and `mistralai/mistral-5-flash` and `mistralai/mistral-5-nano` on `openrouter`, reading text and images (and PDFs on `mistral`) and producing text and structured output. Both always reason, so on `mistral` a request that turns reasoning off (`reasoning_effort = "none"`) is refused before the call is sent, and on `openrouter` they take no reasoning setting at all. Both take only a temperature of 1, which is sent in place of the one a pipe asks for. Mistral serves them in Public Preview.
 
+### Changed
+
+- **Each Mistral model reasons as much as the effort asks (Breaking)**: on the `mistral` backend every `reasoning_effort` but `none` was sent as `high`. It is now sent as the nearest level the model accepts: `low`, `high` or `max` on Mistral 5 Flash and Mistral 5 Nano, `low`, `medium` or `high` on Mistral Large 4 (`mistral-large` and `mistral-large-4`), and still `high` on Mistral Small 4 and Mistral Medium, which have no other. A Mistral model of your own declares its levels as `valued_constraints = { reasoning_levels = [...] }`, which used to fail the boot, and one that declares none is held to the new `[inference.llm.mistral] default_reasoning_levels`. The levels of `[inference.llm.mistral.effort_to_level_map]` are now `low`, `medium`, `high` and `max`: a `pipelex.toml` of yours that maps an effort to `reasoning` is refused, so write `high` there, which sends what it sent before, or delete the override. **Migration:** `pipelex migrate` names the file but leaves the value for you to change (ledger entry `pipelex-config@10`). An `inference/backends/mistral.toml` you already have is never rewritten: to give its `mistral-large` and `mistral-large-4` their levels, add `listed_constraints = ["thinking_cannot_be_disabled"]` and `valued_constraints = { reasoning_levels = ["low", "medium", "high"] }` to both.
+- **`mistralai` 3.5 or later (Breaking)**: the `mistralai` extra requires the first release that sends the reasoning effort `max`, which an older one left out of the request without an error. A Mistral model used with an older one is refused with a missing-dependency error, so upgrade through the extra, `pip install -U "pipelex[mistralai]"`. It sends its requests through `httpx2`, which the extra now installs, so code that catches the Mistral SDK's transport errors or hands it an HTTP client names `httpx2` in place of `httpx`.
+
+### Fixed
+
+- **`reasoning_effort = "none"` on Mistral Large 4**: the model always reasons, so the setting was dropped without a word and the request reasoned anyway. It is now refused before the call is sent, once the model's entry lists `thinking_cannot_be_disabled`, as the kit's does.
+- **The Mistral backend on `mistralai` 3.x**: the extra let an install pick up `mistralai` 3.x, whose HTTP library is `httpx2`, while the workers still named `httpx`. A `mistral` backend with an `auth_header` then failed when its client was built, and a connection failure reached the caller as a raw SDK exception rather than a classified inference error.
+- **The install hint of a missing Mistral SDK**: it named `pipelex[mistral]`, an extra that does not exist. It now names `pipelex[mistralai]`.
+
 ## [v0.139.0] - 2026-12-18
 
 ### Added

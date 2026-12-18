@@ -12,7 +12,7 @@ id = "pipelex-config"
 title = "The main Pipelex configuration"
 base_file = "pipelex.toml"
 tier_glob = "pipelex_*.toml"
-current_schema_version = 9
+current_schema_version = 10
 min_supported_schema_version = 0
 
 # This entry is inserted *below* the reshape rather than appended above it, and the order is what
@@ -552,3 +552,29 @@ answer from 8.39.0 on, so a deployment on an older Gotenberg upgrades it.
 kind = "delete_key"
 table_path = ["runtime", "document_conversion", "gotenberg"]
 key = "version"
+
+# `unsafe` because the level map is a free string to pydantic: its provider's level enum is held to by a validator, which
+# the fingerprint does not see, so the schema cannot prove a spelling stale and the remap is reported, never applied.
+[[migration]]
+id = "pipelex-config@10"
+to_schema_version = 10
+introduced_in = "0.140.0"
+breaking = true
+safety = "unsafe"
+title = "Replace the Mistral level `reasoning` with the reasoning effort to send, by hand"
+description = """
+`[inference.llm.mistral.effort_to_level_map]` had one level, `reasoning`, which turned reasoning on and was sent \
+as Mistral's `reasoning_effort` `high`. Its levels are now the efforts Mistral takes, `low`, `medium`, `high` and \
+`max`, so a file that still maps an effort to `reasoning` is refused when the configuration loads.
+"""
+guidance = """
+`high` in place of `reasoning` sends what was sent before. To let the models with a scale of their own, such as \
+Mistral 5 Flash and Mistral Large 4, reason as much as each effort asks, delete the override instead: the packaged \
+map sends each effort its own level, held to the levels the model accepts.
+"""
+
+[[migration.ops]]
+kind = "remap_value"
+table_path = ["inference", "llm", "mistral", "effort_to_level_map"]
+key = "*"
+mapping = { reasoning = "high" }

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import aiofiles
-import httpx
+import httpx2
 from mistralai.client import Mistral
 from mistralai.client.models import (
     ChatCompletionRequestMessage,
@@ -62,14 +62,14 @@ class MistralExtraField(StrEnum):
     AUTH_HEADER = "auth_header"
 
 
-# How httpx itself prints the value of a header it knows to be secret
+# How httpx2 itself prints the value of a header it knows to be secret
 _MASKED_HEADER_VALUE = "[secure]"
 
 
 class _HeaderMaskingLogger(Logger):
     """The SDK's debug logger, with the value of one header masked wherever a request's or a response's headers are logged.
 
-    With MISTRAL_DEBUG set, the SDK logs every request's headers, and httpx masks only `Authorization` and
+    With MISTRAL_DEBUG set, the SDK logs every request's headers, and httpx2 masks only `Authorization` and
     `Proxy-Authorization` when it prints them: a backend's own auth header would be logged with the key in it.
     """
 
@@ -82,7 +82,7 @@ class _HeaderMaskingLogger(Logger):
         self.inner.debug(msg, *(self._masked(arg=arg) for arg in args), **kwargs)
 
     def _masked(self, *, arg: Any) -> Any:
-        if isinstance(arg, httpx.Headers) and self.masked_header in arg:
+        if isinstance(arg, httpx2.Headers) and self.masked_header in arg:
             masked_headers = arg.copy()
             masked_headers[self.masked_header] = _MASKED_HEADER_VALUE
             return masked_headers
@@ -171,11 +171,11 @@ class MistralFactory:
         )
         sdk_configuration = sdk_client.sdk_configuration
         for http_client in (sdk_configuration.client, sdk_configuration.async_client):
-            if not isinstance(http_client, (httpx.Client, httpx.AsyncClient)):
-                msg = f"The Mistral SDK built a '{type(http_client)}' HTTP client for backend '{backend.name}', not an httpx client"
+            if not isinstance(http_client, (httpx2.Client, httpx2.AsyncClient)):
+                msg = f"The Mistral SDK built a '{type(http_client)}' HTTP client for backend '{backend.name}', not an httpx2 client"
                 raise SdkTypeError(msg)
             http_client.headers[auth_header] = backend.api_key
-            # The SDK's clients follow redirects, and httpx drops only `Authorization` when one leaves the origin:
+            # The SDK's clients follow redirects, and httpx2 drops only `Authorization` when one leaves the origin:
             # a redirect from the gateway would replay the key in its own header to wherever it points.
             http_client.follow_redirects = False
         return sdk_client

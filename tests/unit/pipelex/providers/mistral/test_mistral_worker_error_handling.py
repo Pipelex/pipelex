@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import httpx
+import httpx2
 import pytest
 from mistralai.client.errors import MistralError
 
@@ -29,10 +29,10 @@ from tests.unit.pipelex.providers.mistral.cases import (
 )
 
 
-def _mock_httpx_response(status_code: int) -> httpx.Response:
-    """Create a minimal httpx.Response for constructing MistralError."""
-    request = httpx.Request("POST", "https://api.mistral.ai/v1/test")
-    return httpx.Response(status_code=status_code, request=request)
+def _mock_httpx_response(status_code: int) -> httpx2.Response:
+    """Create a minimal httpx2.Response for constructing MistralError."""
+    request = httpx2.Request("POST", "https://api.mistral.ai/v1/test")
+    return httpx2.Response(status_code=status_code, request=request)
 
 
 def _make_mistral_error(status_code: int, message: str) -> MistralError:

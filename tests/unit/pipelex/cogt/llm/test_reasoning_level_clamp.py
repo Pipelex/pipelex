@@ -13,6 +13,7 @@ from pipelex.cogt.exceptions import LLMConfigError
 from pipelex.cogt.llm.llm_job_components import ReasoningEffort
 from pipelex.cogt.llm.reasoning_config_base import REASONING_LEVEL_SCALE, clamp_reasoning_level, resolve_reasoning_level_str
 from pipelex.providers.google.google_config import GoogleThinkingLevel
+from pipelex.providers.mistral.mistral_config import MistralReasoningLevel
 from pipelex.providers.openai.openai_config import OpenAIReasoningLevel
 from tests.helpers.reasoning_levels import ProviderLevel
 
@@ -27,7 +28,7 @@ class TestReasoningLevelClamp:
     def test_the_scale_is_the_reasoning_effort_words_in_order(self) -> None:
         assert REASONING_LEVEL_SCALE == ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
-    @pytest.mark.parametrize("level_type", [GoogleThinkingLevel, OpenAIReasoningLevel])
+    @pytest.mark.parametrize("level_type", [GoogleThinkingLevel, MistralReasoningLevel, OpenAIReasoningLevel])
     def test_every_provider_level_is_on_the_scale(self, level_type: type[StrEnum]) -> None:
         assert {member.value for member in level_type} <= set(REASONING_LEVEL_SCALE)
 
