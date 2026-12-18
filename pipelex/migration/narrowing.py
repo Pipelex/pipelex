@@ -57,10 +57,19 @@ def describe_narrowing(*, before: PathFingerprint, after: PathFingerprint, remap
     and for nothing else: a number the old type accepted and the new one does not (``int | literal``
     becoming ``literal``) is a value no mapping reaches, and so is a tightened bound. Both must
     still be reported, or they ride under the remap into a ``safe`` entry.
+
+    An open mapping answers here for its own shape only. What its *values* accept is the record of its
+    ``*`` child, which is compared on its own path, the one an operation can address: reporting it on
+    the mapping too would demand a second accounting that no remap could give, a mapping's own value
+    being a table.
     """
     reasons: list[str] = []
     exempt = _STRING_TYPED_MEMBERS if remapped else frozenset[str]()
-    if before.value_type != after.value_type and not _is_type_widening(before=before.value_type, after=after.value_type, exempt=exempt):
+    if before.open_node and after.open_node:
+        is_type_widening = _is_open_mapping_widening(before=before.value_type, after=after.value_type)
+    else:
+        is_type_widening = _is_type_widening(before=before.value_type, after=after.value_type, exempt=exempt)
+    if not is_type_widening:
         reasons.append(f"its type went from '{before.value_type}' to '{after.value_type}'")
     reasons.extend(
         _describe_tightenings(
@@ -147,6 +156,18 @@ def is_remappable(*, record: PathFingerprint) -> bool:
     is the enumerated one, so they are remappable there — through `key = "*"`.
     """
     return bool(_union_members(rendered=record.value_type) & _STRING_TYPED_MEMBERS)
+
+
+def _is_open_mapping_widening(*, before: str, after: str) -> bool:
+    """Whether an open mapping still accepts every key it did, its values being its `*` child's to answer for."""
+    before_head, before_args = _split_container(rendered=before)
+    after_head, after_args = _split_container(rendered=after)
+    if before_head != after_head:
+        return False
+    return all(
+        _is_type_widening(before=before_key, after=after_key, exempt=frozenset[str]())
+        for before_key, after_key in zip(before_args[:-1], after_args[:-1], strict=True)
+    )
 
 
 def _is_type_widening(*, before: str, after: str, exempt: frozenset[str]) -> bool:

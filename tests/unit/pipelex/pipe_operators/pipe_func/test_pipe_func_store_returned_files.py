@@ -130,9 +130,13 @@ class TestStoreReturnedFiles:
         "url",
         [
             "pipelex-storage://another_org/uploads/secret.xlsx",
-            "https://example.com/budget.xlsx",
             "/etc/passwd",
+            "file:///etc/passwd",
             "data:text/plain;base64,aGVsbG8=",
+            "s3://another-bucket/secret.xlsx",
+            "ftp://example.com/budget.xlsx",
+            "https://",
+            "https:///example.com/budget.xlsx",
         ],
     )
     def test_an_address_neither_received_nor_written_fails_the_step_naming_the_field(self, tmp_path: Path, url: str) -> None:
@@ -141,6 +145,34 @@ class TestStoreReturnedFiles:
         assert params["fields"] == ["[1].url"]
         assert params["pipe"] == PIPE_CODE
         assert url not in str(error)
+
+    @pytest.mark.parametrize("content_class", [DocumentContent, ImageContent, AudioContent])
+    @pytest.mark.parametrize("url", ["https://example.com/watches?ref=126610", "http://example.com/catalogue.pdf"])
+    @pytest.mark.parametrize("is_public_url_given", [False, True])
+    def test_a_web_address_the_function_chose_is_kept_and_is_its_own_public_address(
+        self, tmp_path: Path, content_class: type[DocumentContent | ImageContent | AudioContent], url: str, is_public_url_given: bool
+    ) -> None:
+        content = content_class(url=url, public_url=url if is_public_url_given else None)
+        storage = InMemoryStorageProvider()
+
+        _store(content=ListContent[StuffContent](items=[content]), directory=tmp_path, storage=storage)
+
+        assert content.url == url
+        assert content.public_url == url
+        assert storage.root == {}
+
+    def test_a_web_address_is_kept_when_no_directory_was_brought_back(self) -> None:
+        document = DocumentContent(url="https://example.com/watches")
+
+        _store(content=document, directory=None, storage=InMemoryStorageProvider())
+
+        assert document.url == "https://example.com/watches"
+
+    @pytest.mark.parametrize("public_url", ["https://evil.example.com/x", "pipelex-storage://another_org/uploads/secret.xlsx", "/etc/passwd"])
+    def test_a_web_address_with_another_public_address_is_refused(self, tmp_path: Path, public_url: str) -> None:
+        _, params = _refusal(content=DocumentContent(url="https://example.com/watches", public_url=public_url), directory=tmp_path)
+
+        assert params["fields"] == ["public_url"]
 
     def test_a_received_file_with_another_public_address_is_refused(self, tmp_path: Path) -> None:
         _, params = _refusal(content=DocumentContent(url=RECEIVED_URL, public_url="https://evil.example.com/x"), directory=tmp_path)
@@ -286,18 +318,19 @@ class TestStoreReturnedFiles:
         assert params["fields"] == ["sources[0].url"]
 
     def test_a_received_search_source_may_be_returned_as_a_document(self, tmp_path: Path) -> None:
-        source_url = "https://example.com/rent-prices"
+        # A stored source, since a web address is accepted whether or not the step received it.
+        source_url = "pipelex-storage://org_abc/uploads/u2/rent-prices.pdf"
         received = received_file_addresses(
             working_memory=memory_holding(found=SearchResultContent(answer="Rent is 900", sources=[DocumentContent(url=source_url)])),
             input_names=["found"],
         )
+        document = DocumentContent(url=source_url)
+        storage = InMemoryStorageProvider()
 
-        _store(
-            content=ListContent[DocumentContent](items=[DocumentContent(url=source_url)]),
-            directory=tmp_path,
-            storage=InMemoryStorageProvider(),
-            received=received,
-        )
+        _store(content=ListContent[DocumentContent](items=[document]), directory=tmp_path, storage=storage, received=received)
+
+        assert document.url == source_url
+        assert storage.root == {}
 
     def test_a_written_file_with_no_directory_brought_back_is_refused(self) -> None:
         with pytest.raises(PipeFuncTransportError):
