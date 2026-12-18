@@ -8,7 +8,8 @@ not raw dumps, so the schemas flow into the hosted API's committed OpenAPI artif
 `build_validation_report` is the single assembly point: both backends construct the report
 through it from the same ingredients, so a future report field is populated everywhere or
 nowhere. Primary-blueprint selection (`bundle_blueprint`) goes through
-`select_primary_blueprint` — the same rule the graph arm uses for its target.
+`select_primary_blueprint` — the same rule the graph arm uses for its target when the method is
+given as contents; a method tree's graph is drawn from its entry pipe.
 """
 
 from collections.abc import Sequence

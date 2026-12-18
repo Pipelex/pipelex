@@ -51,11 +51,12 @@ def _resolve_bundle_path(*, directory: Path) -> Path:
     """Pick the entry's bundle file by the MTHDS protocol's entry rule, the one ``pipelex run bundle <dir>`` starts at.
 
     The contract says an entry directory is a valid CLI argument as it stands: a method's folder whose entry the rule
-    selects, the ``main_pipe`` of its ``METHODS.toml`` or, with no manifest, the one its bundles declare, so ``run bundle
-    <dir>`` starts at it while ``validate bundle <dir>`` judges the folder whole. That claim is made true by calling the
-    rule the CLI calls (``select_method_entry`` over the folder's method tree) rather than by keeping a corpus copy of it:
-    a copy is how the two drift. The rule reads only the bundles' declarations, so an entry whose bundle is deliberately invalid
-    resolves as long as it declares its ``main_pipe``. Only the rendering of a failure is ours.
+    selects, the ``main_pipe`` of its ``METHODS.toml`` or, with no manifest, the one its bundles declare, so ``run
+    bundle <dir>`` starts at it while ``validate bundle <dir>`` judges the folder whole. That claim is made true by
+    calling the rule the CLI calls (``select_method_entry`` over the folder's method tree) rather than by keeping a
+    corpus copy of it: a copy is how the two drift. The rule reads only the manifest and the bundles' declarations,
+    never validating a pipe, so an entry with no manifest whose bundle is deliberately invalid resolves as long as it
+    declares its ``main_pipe``. Only the rendering of a failure is ours.
 
     The rule refuses a bundle whose declarations it cannot read, a ``main_pipe`` that is no pipe code among them, as
     ``run bundle <dir>`` refuses it. An entry authored to trigger that refusal holds that one bundle, which is the

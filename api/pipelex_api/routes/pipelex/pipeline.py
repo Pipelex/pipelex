@@ -694,8 +694,9 @@ class ApiRunner(PipelexMTHDSProtocol):
         precondition).
 
         `graph_pipe_code` is the pipe the best-effort graph is drawn from, resolved the way a run
-        resolves its entry pipe; `None` keeps the runtime's default, the primary blueprint's
-        `main_pipe`. The route passes the entry pipe of a method tree, so the graph shows the pipe a
+        resolves its entry pipe; `None` keeps the runtime's default, the entry pipe of
+        `method_dir`, with no graph when it has none, or the first `main_pipe` inline contents
+        declare. The route passes the entry pipe of a method tree, so the graph shows the pipe a
         selector-less run of that method executes.
 
         `method_dir` is the directory a method tree the request carries was written as, by `files` or

@@ -3,9 +3,10 @@
 For inline contents the runtime's graph arm draws the primary blueprint's `main_pipe`. A method
 tree, fetched by `method_ref` or sent as `files`, starts at its entry pipe by the MTHDS protocol's
 rule, the manifest's `main_pipe` in a domain exporting it, or, with no manifest, the one its bundles
-declare: the route hands the runtime that pipe as the graph target, so `graph_spec` and `default_pipe_ref` name the same pipe, and a tree
-with no entry pipe gets neither. These tests read the target twice: off the graph the real
-in-process validator draws, and off the call a dispatched validator receives.
+declare: the route hands the runtime that pipe as the graph target, so `graph_spec` and
+`default_pipe_ref` name the same pipe, and a tree with no entry pipe gets neither. These tests read
+the target twice: off the graph the real in-process validator draws, and off the call a dispatched
+validator receives.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -92,8 +93,8 @@ def _graphed_pipe_ref(body: dict[str, Any]) -> str:
 
 class TestValidateGraphTarget:
     def test_a_package_whose_manifest_alone_names_the_entry_pipe_is_graphed(self, install_method_package: Callable[..., Path]) -> None:
-        # The bundle declares no `main_pipe`, so the runtime's default target is nothing and the
-        # graph used to be null although `default_pipe_ref` named the manifest's pipe.
+        # The bundle declares no `main_pipe`: a graph drawn from the bundles alone would be null
+        # although `default_pipe_ref` names the manifest's pipe.
         install_method_package(files={"documents.mthds": NO_MAIN_PIPE_MTHDS}, manifest_toml=STUB_METHOD_MANIFEST_NOMAIN_ENTRY)
         client = _build_client()
 
