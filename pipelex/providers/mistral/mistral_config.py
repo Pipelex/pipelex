@@ -22,8 +22,9 @@ class MistralReasoningLevel(StrEnum):
     def as_reasoning_effort(self) -> MistralReasoningEffort:
         """The `reasoning_effort` value that turns this level on.
 
-        Mistral's reasoning models take `reasoning_effort`, refuse every value but `none` and `high`, and refuse
-        the older `prompt_mode="reasoning"` this level was first sent as.
+        Mistral's reasoning models take `reasoning_effort` and refuse the older `prompt_mode="reasoning"` this level
+        was first sent as. Most refuse every value but `none` and `high`; Mistral 5 Flash and Nano also take `low` and
+        `max` but refuse `none`, and `high` is the one value every reasoning model accepts.
         """
         match self:
             case MistralReasoningLevel.REASONING:

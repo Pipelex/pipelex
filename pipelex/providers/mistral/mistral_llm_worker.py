@@ -25,6 +25,7 @@ from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.llm.llm_job_components import LLMJobParams
 from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
+from pipelex.cogt.model_backends.constraints import ListedConstraint
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict
 from pipelex.config import get_config
@@ -140,7 +141,15 @@ class MistralLLMWorker(LLMWorkerAbstract):
             match thinking_mode:
                 case ThinkingMode.MANUAL:
                     mistral_effort = get_config().inference.llm.mistral.get_reasoning_level(effort=effort)
-                    return UNSET if mistral_effort is None else mistral_effort
+                    if mistral_effort is not None:
+                        return mistral_effort
+                    if ListedConstraint.THINKING_CANNOT_BE_DISABLED in inference_model.listed_constraints:
+                        msg = (
+                            f"Model '{inference_model.desc}' cannot turn thinking off, so it cannot take reasoning_effort 'none': "
+                            f"set another reasoning effort, or remove the reasoning setting"
+                        )
+                        raise LLMCapabilityError(msg).with_params(capability="turning its reasoning off")
+                    return UNSET
                 case ThinkingMode.ADAPTIVE:
                     msg = f"Model '{inference_model.desc}' has thinking_mode=adaptive which is not supported for Mistral models"
                     raise LLMCapabilityError(msg).with_params(capability="adaptive reasoning through this provider's API")

@@ -306,14 +306,16 @@ max = "reasoning"
 
 | ReasoningEffort | Mistral behavior |
 |-----------------|-----------------|
-| `NONE` | `reasoning_effort` omitted (no reasoning) |
+| `NONE` | `reasoning_effort` omitted (no reasoning), or refused on a model that lists `thinking_cannot_be_disabled` |
 | `MINIMAL` through `MAX` | `reasoning_effort = "high"` |
 
 Mistral's reasoning models have one reasoning setting, on or off: their `reasoning_effort` parameter accepts only `"none"` and `"high"`, so the `reasoning` level turns reasoning on as `reasoning_effort = "high"`. The older `prompt_mode = "reasoning"` parameter is refused by every current Mistral model.
 
+Mistral 5 Flash and Mistral 5 Nano always reason: their API refuses `"none"`, so they list the `thinking_cannot_be_disabled` constraint and `NONE` on them is refused with an `LLMCapabilityError` before the call is sent. They also accept `"low"` and `"max"`, which the worker does not send yet: every effort other than `NONE` reaches them as `"high"`, as it does every Mistral model.
+
 Mistral does not support `reasoning_budget` or `thinking_mode = "adaptive"`. Both raise `LLMCapabilityError`.
 
-Temperature is passed normally to the Mistral API regardless of reasoning mode.
+Temperature is passed normally to the Mistral API regardless of reasoning mode, except on a model that declares a `fixed_temperature`, such as Mistral 5 Flash and Mistral 5 Nano, which take only a temperature of 1: that value is sent in place of the one a pipe asks for.
 
 ### Bedrock (aiobotocore native models)
 
@@ -471,7 +473,7 @@ The behavior of `ReasoningEffort.NONE` varies by provider:
 - **OpenAI**: Sends `reasoning_effort="none"` to the API, which is a valid API value that minimizes reasoning. A model that does not declare `none` among its `reasoning_levels` gets its lowest accepted level instead.
 - **Anthropic**: Disabled via `effort_to_level_map` gate — no `thinking` parameter is sent.
 - **Google**: Disabled via `effort_to_level_map` gate, sets `thinking_budget=0`.
-- **Mistral**: Omits `reasoning_effort` (no reasoning).
+- **Mistral**: Omits `reasoning_effort` (no reasoning). A model that lists `thinking_cannot_be_disabled`, such as Mistral 5 Flash and Mistral 5 Nano, refuses it with an `LLMCapabilityError`.
 
 ---
 
@@ -490,7 +492,7 @@ All reasoning-related errors use `LLMCapabilityError` (`pipelex/cogt/exceptions.
 | `thinking_mode = "adaptive"` on OpenAI or Mistral | "adaptive ... not supported" |
 | Any reasoning param on Bedrock (aiobotocore) models | "does not support reasoning parameters" |
 | A manual budget that `max_tokens` cannot hold beside the answer reserve, under the model's `min_thinking_budget` | "cannot think within max_tokens" |
-| `NONE` effort on a Gemini model that lists `thinking_cannot_be_disabled` | "cannot turn thinking off" |
+| `NONE` effort on a Gemini or Mistral model that lists `thinking_cannot_be_disabled` | "cannot turn thinking off" |
 | A `reasoning_levels` declaration its worker would ignore or could not send | The boot fails with the inference backend library's refusal, naming the model, its backend and its SDK |
 | A reasoning setting on a Mistral structured output whose structure method is not `instructor/mistral_tools` | "cannot reason on a structured output" |
 | Both `reasoning_effort` and `reasoning_budget` set | `ValueError` / `LLMSettingValueError` (mutual exclusivity) |

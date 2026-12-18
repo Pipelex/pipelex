@@ -4,6 +4,7 @@ from pytest_mock import MockerFixture
 from pipelex.cogt.exceptions import LLMCapabilityError
 from pipelex.cogt.llm.llm_job_components import LLMJobParams, ReasoningEffort
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
+from pipelex.cogt.model_backends.constraints import ListedConstraint
 from pipelex.providers.mistral.mistral_llm_worker import MistralLLMWorker
 
 _MISTRAL_LEVEL_MAP: dict[str, str] = {
@@ -17,12 +18,13 @@ _MISTRAL_LEVEL_MAP: dict[str, str] = {
 }
 
 
-def _make_worker(mocker: MockerFixture, thinking_mode: ThinkingMode) -> MistralLLMWorker:
+def _make_worker(mocker: MockerFixture, thinking_mode: ThinkingMode, listed_constraints: list[ListedConstraint] | None = None) -> MistralLLMWorker:
     """Create a minimal MistralLLMWorker with a mocked inference_model."""
     worker = object.__new__(MistralLLMWorker)
     worker.extras_factory = None
     mock_model = mocker.MagicMock()
     mock_model.thinking_mode = thinking_mode
+    mock_model.listed_constraints = listed_constraints or []
     mock_model.desc = "test-model"
     worker.inference_model = mock_model
     return worker
@@ -109,6 +111,21 @@ class TestMistralReasoning:
         job_params = LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.NONE)
         result = worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
         assert result is UNSET
+
+    def test_none_effort_is_refused_on_a_model_that_cannot_turn_thinking_off(self, mocker: MockerFixture):
+        """Mistral 5 Flash and Nano always reason and refuse `none`, so the worker refuses it before sending the request."""
+        worker = _make_worker(mocker, thinking_mode=ThinkingMode.MANUAL, listed_constraints=[ListedConstraint.THINKING_CANNOT_BE_DISABLED])
+        _mock_config(mocker)
+        job_params = LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.NONE)
+        with pytest.raises(LLMCapabilityError, match="cannot turn thinking off"):
+            worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+    def test_another_effort_still_reasons_on_a_model_that_cannot_turn_thinking_off(self, mocker: MockerFixture):
+        worker = _make_worker(mocker, thinking_mode=ThinkingMode.MANUAL, listed_constraints=[ListedConstraint.THINKING_CANNOT_BE_DISABLED])
+        _mock_config(mocker)
+        job_params = LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.LOW)
+        result = worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        assert result == "high"
 
     def test_no_reasoning_params_returns_unset(self, mocker: MockerFixture):
         """When neither reasoning_effort nor reasoning_budget is set, returns UNSET."""
