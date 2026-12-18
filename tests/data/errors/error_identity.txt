@@ -120,8 +120,8 @@ DuplicateSecretsProviderError | pipelex.plugin.conflict
 DuplicateServiceErrorCodeError | pipelex.plugin.conflict
 DuplicateStorageProviderError | pipelex.plugin.conflict
 EmptyMethodTreeError | method.invalid
-EntryPipeAmbiguousError | one of request.pipe_ambiguous, request.pipe_unspecified, method.ref_ambiguous
-EntryPipeNotFoundError | one of request.pipe_not_found, request.pipe_unspecified, method.pipe_unresolved
+EntryPipeAmbiguousError | request.pipe_ambiguous
+EntryPipeNotFoundError | request.pipe_not_found
 EnvVarNotFoundError | pipelex.config.variable_missing
 ErrorRegistryError | runtime.unexpected
 EventLogError | abstract
@@ -135,7 +135,7 @@ ExtractCapabilityError | model.capability_unsupported
 ExtractHandleNotFoundError | pipelex.config.invalid
 ExtractInputError | one of runtime.unexpected, model.capability_unsupported
 ExtractInputFormatError | input.file_type_unsupported
-ExtractJobFailureError | inherits cause, else runtime.unexpected; or chosen: runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, provider.outcome_unknown, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted
+ExtractJobFailureError | inherits cause, else runtime.unexpected; or chosen: runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, provider.outcome_unknown, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted, pipelex.provider.request_refused
 ExtractModelNotFoundError | model.unavailable
 FileHeadReaderMisconfiguredError | runtime.misconfigured
 FileInputWalkBudgetError | pipelex.deployment.file_input_walk_budget_exceeded
@@ -164,7 +164,7 @@ HostedRunPollingError | client.follow_failed
 HostedRunSourceError | client.argument_invalid
 HubSlotAlreadyClaimedError | pipelex.plugin.conflict
 HuggingFaceProviderUnknownError | pipelex.config.invalid
-ImgGenGenerationError | inherits cause, else provider.outcome_unknown; or chosen: runtime.unexpected, runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted
+ImgGenGenerationError | inherits cause, else provider.outcome_unknown; or chosen: runtime.unexpected, runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted, pipelex.provider.request_refused
 ImgGenHandleNotFoundError | pipelex.config.invalid
 ImgGenModelNotFoundError | model.unavailable
 ImgGenOutputTruncatedError | model.output_truncated
@@ -197,7 +197,7 @@ JsonTypeError | one of request.invalid, pipelex.config.invalid, runtime.unexpect
 JudgmentAnswerMismatchError | model.output_schema_mismatch
 JudgmentCapabilityError | one of model.capability_unsupported, model.context_exceeded, pipelex.config.invalid
 JudgmentHandleNotFoundError | pipelex.config.invalid
-JudgmentJobFailureError | inherits cause, else runtime.unexpected; or chosen: runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, provider.outcome_unknown, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted
+JudgmentJobFailureError | inherits cause, else runtime.unexpected; or chosen: runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, provider.outcome_unknown, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted, pipelex.provider.request_refused
 JudgmentModelMissingError | model.unspecified
 JudgmentModelNotFoundError | model.unavailable
 JudgmentOutputFieldsError | runtime.unexpected
@@ -207,7 +207,7 @@ KeptPdfConflictError | runtime.unexpected
 KitError | runtime.unexpected
 KitIndexLoadingError | runtime.unexpected
 LLMCapabilityError | one of model.capability_unsupported, model.context_exceeded
-LLMCompletionError | inherits cause, else runtime.unexpected; or chosen: runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, provider.outcome_unknown, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted
+LLMCompletionError | inherits cause, else runtime.unexpected; or chosen: runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, provider.outcome_unknown, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted, pipelex.provider.request_refused
 LLMCompletionRefusedError | model.content_refused
 LLMCompletionTruncatedError | one of model.output_truncated, model.context_exceeded
 LLMConfigError | pipelex.config.invalid
@@ -313,6 +313,7 @@ PipeFuncFunctionError | method.function_invalid
 PipeFuncInputFileError | one of input.file_unreadable, input.reference_not_found, input.url_unreachable, input.too_large
 PipeFuncPackageSetUnstatedError | runtime.misconfigured
 PipeFuncRaisedError | pipe.function_raised
+PipeFuncReturnedFileError | pipe.output_invalid
 PipeFuncTransportError | runtime.misconfigured
 PipeIOContractError | method.concept_invalid
 PipeImgGenFactoryError | model.context_exceeded
@@ -380,6 +381,7 @@ RepeatedValuesOverLimitError | pipelex.deployment.repeated_values_over_limit
 ReservedAudioConverterMethodError | pipelex.plugin.broken
 ReservedServiceErrorCodeError | pipelex.plugin.broken
 RetiredPluginEntryPointGroupError | pipelex.plugin.broken
+ReturnedFileTypeError | runtime.unexpected
 RoutingProfileBlueprintValueError | pipelex.config.invalid
 RoutingProfileDisabledBackendError | pipelex.config.invalid
 RoutingProfileLibraryError | pipelex.config.invalid
@@ -387,7 +389,7 @@ RoutingProfileLibraryNotFoundError | pipelex.config.invalid
 RunParameterError | request.invalid
 SdkTypeError | runtime.unexpected
 SearchHandleNotFoundError | pipelex.config.invalid
-SearchJobFailureError | inherits cause, else runtime.unexpected; or chosen: runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, provider.outcome_unknown, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted
+SearchJobFailureError | inherits cause, else runtime.unexpected; or chosen: runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, provider.outcome_unknown, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted, pipelex.provider.request_refused
 SearchModelNotFoundError | model.unavailable
 SecretNotFoundError | pipelex.config.variable_missing
 SecretVersionUnsupportedError | runtime.unsupported
@@ -395,7 +397,7 @@ SecurityError | abstract
 SemVerError | method.package_invalid
 SpeechGenDeckVoiceError | pipelex.config.invalid
 SpeechGenHandleNotFoundError | pipelex.config.invalid
-SpeechGenJobFailureError | inherits cause, else provider.outcome_unknown; or chosen: runtime.unexpected, runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted
+SpeechGenJobFailureError | inherits cause, else provider.outcome_unknown; or chosen: runtime.unexpected, runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted, pipelex.provider.request_refused
 SpeechGenModelMissingError | model.unspecified
 SpeechGenModelNotFoundError | model.unavailable
 SpeechTextEmptyError | pipe.prompt_empty
@@ -444,7 +446,7 @@ TraceContextRunModeError | runtime.unexpected
 TraceEventModeError | runtime.unexpected
 TraceEventTooLargeError | runtime.unexpected
 TranscriptionHandleNotFoundError | pipelex.config.invalid
-TranscriptionJobFailureError | inherits cause, else runtime.unexpected; or chosen: runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, provider.outcome_unknown, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted
+TranscriptionJobFailureError | inherits cause, else runtime.unexpected; or chosen: runtime.misconfigured, provider.rate_limited, provider.unavailable, provider.timeout, provider.failed, provider.response_invalid, provider.credential_refused, provider.quota_exhausted, provider.outcome_unknown, model.unavailable, model.capability_unsupported, model.context_exceeded, model.content_refused, model.output_schema_mismatch, model.no_result, input.too_large, input.file_type_unsupported, input.file_unreadable, input.reference_not_found, input.url_unreachable, security.input_url_refused, security.method_url_refused, pipelex.config.invalid, pipelex.config.credential_missing, pipelex.billing.credit_exhausted, pipelex.provider.request_refused
 TranscriptionModelMissingError | model.unspecified
 TranscriptionModelNotFoundError | model.unavailable
 TranscriptionSpeakerMissingError | model.speaker_missing
@@ -484,6 +486,7 @@ WorkingMemoryConsistencyError | runtime.unexpected
 WorkingMemoryError | abstract
 WorkingMemoryFactoryError | runtime.unexpected
 WorkingMemoryFileNotHandedOverError | method.wiring_invalid
+WorkingMemoryNewFileError | method.wiring_invalid
 WorkingMemoryStuffAttributeNotFoundError | one of method.wiring_invalid, method.template_private_name
 WorkingMemoryStuffNotFoundError | runtime.unexpected
 WorkingMemoryTypeError | one of method.wiring_invalid, input.invalid

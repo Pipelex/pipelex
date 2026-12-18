@@ -496,8 +496,10 @@ async def pipeline_run_setup(
                 store_writer_id=store_writer_id,
                 emit_graph_events=is_generate_graph,
                 emit_usage_events=is_generate_usage,
-                # The I/O artifacts are the graphspec's companions: a run that writes no graphspec builds none.
-                describe_pipe_io=is_generate_graph and execution_config.graph.graphs_inclusion.graphspec_json,
+                # The I/O artifacts are the graphspec's companions, and what the ReactFlow page shows its values from: a
+                # run that writes neither builds none.
+                describe_pipe_io=is_generate_graph
+                and (execution_config.graph.graphs_inclusion.graphspec_json or execution_config.graph.graphs_inclusion.reactflow_html),
                 run_mode=pipe_run_mode,
             )
 

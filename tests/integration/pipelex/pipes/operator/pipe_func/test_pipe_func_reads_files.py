@@ -2,6 +2,8 @@ import asyncio
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 from uuid import uuid4
 
 import openpyxl
@@ -71,17 +73,19 @@ inputs = {{ photo = "Image", budget = "Document" }}
 output = "Text"
 steps = [{{ pipe = "read_workbook", result = "cell" }}, {{ pipe = "read_undeclared", result = "cell_again" }}]
 
-[pipe.point_nowhere]
+[pipe.lose_the_file]
 type = "PipeFunc"
-description = "Return a document whose file does not exist"
-output = "Document"
-function_name = "{_MODULE}.reads_files_point_nowhere"
+description = "Delete the stored file of the document, as a file removed while a run goes on"
+inputs = {{ budget = "Document" }}
+output = "Text"
+function_name = "{_MODULE}.reads_files_lose_the_file"
 
 [pipe.read_a_missing_file]
 type = "PipeSequence"
-description = "Read the document a step returned without its file"
+description = "Read a document whose file was deleted after the run started"
+inputs = {{ budget = "Document" }}
 output = "Text"
-steps = [{{ pipe = "point_nowhere", result = "budget" }}, {{ pipe = "read_workbook", result = "cell" }}]
+steps = [{{ pipe = "lose_the_file", result = "lost" }}, {{ pipe = "read_workbook", result = "cell" }}]
 
 [pipe.read_twice]
 type = "PipeParallel"
@@ -141,8 +145,12 @@ def reads_files_pass_along(working_memory: WorkingMemory) -> DocumentContent:
 
 
 @pipe_func()
-def reads_files_point_nowhere(working_memory: WorkingMemory) -> DocumentContent:  # ruff: ignore[unused-function-argument] - a PipeFunc's signature
-    return DocumentContent(url=f"pipelex-storage://{READ_SCOPE}/uploads/nowhere/budget.xlsx")
+async def reads_files_lose_the_file(working_memory: WorkingMemory) -> TextContent:
+    # The local storage the tests use names each stored file by its local path.
+    stored_file_url = await get_storage_provider().public_url(uri=working_memory.get_stuff_as_document(name="budget").url)
+    assert stored_file_url is not None
+    Path(url2pathname(str(urlsplit(stored_file_url).path))).unlink()
+    return TextContent(text="lost")
 
 
 async def _overwrite_and_read(*, working_memory: WorkingMemory, name: str, other: str) -> TextContent:
@@ -249,7 +257,7 @@ class TestPipeFuncReadsFiles:
 
     async def test_a_missing_file_fails_the_step_before_its_function_runs(self) -> None:
         with pytest.raises(PipelexError) as exc_info:
-            await _execute(pipe_code="read_a_missing_file", inputs={})
+            await _execute(pipe_code="read_a_missing_file", inputs={"budget": DocumentContent(url=await _workbook_url())})
 
         problem = exc_info.value.to_problem(view=ProblemView.CALLER)
         assert problem.code == CoreCode.INPUT_REFERENCE_NOT_FOUND

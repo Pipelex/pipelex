@@ -69,6 +69,17 @@ class WorkingMemoryFileNotHandedOverError(WorkingMemoryError):
     error_code = CoreCode.METHOD_WIRING_INVALID
 
 
+class WorkingMemoryNewFileError(WorkingMemoryError):
+    """A function asked its working memory for the path of a new file it could not be given.
+
+    A `PipeFunc` step gives its function a directory of its own for the files it returns, for the duration of the call:
+    the function asks for a path there by a plain file name, never by a path. The class is what a step reports of what
+    its function raised, so its name says what happened.
+    """
+
+    error_code = CoreCode.METHOD_WIRING_INVALID
+
+
 class InputShapingError(PipelexError):
     """Base for signature-driven input-shaping failures (Smart Inputs, D4).
 

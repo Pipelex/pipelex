@@ -143,8 +143,11 @@ _STATUSLESS_BY_TYPE_NAME: dict[str, _StatuslessVerdict] = {
         InferenceErrorCategory.CAPACITY, UserActionKind.CHECK_BILLING, CoreCode.PROVIDER_QUOTA_EXHAUSTED
     ),
     "LinkupTooManyRequestsError": _StatuslessVerdict(InferenceErrorCategory.TRANSIENT, UserActionKind.WAIT_AND_RETRY, CoreCode.PROVIDER_RATE_LIMITED),
-    # A request Linkup could not take is one we built, so it is ours to fix rather than the caller's.
-    "LinkupInvalidRequestError": _StatuslessVerdict(InferenceErrorCategory.CONTENT, UserActionKind.CHANGE_INPUT, CoreCode.RUNTIME_UNEXPECTED),
+    # What the SDK raises for an HTTP 400 whose code it does not recognize, and for nothing else: the refusal nothing
+    # explains that ``_classify_bad_request`` reads off every other provider's 400.
+    "LinkupInvalidRequestError": _StatuslessVerdict(
+        InferenceErrorCategory.UNKNOWN, UserActionKind.CONTACT_SUPPORT, PipelexErrorCode.PROVIDER_REQUEST_REFUSED
+    ),
     "LinkupNoResultError": _StatuslessVerdict(InferenceErrorCategory.CONTENT, UserActionKind.CHANGE_INPUT, CoreCode.MODEL_NO_RESULT),
     "LinkupFetchResponseTooLargeError": _StatuslessVerdict(InferenceErrorCategory.CONTENT, UserActionKind.CHANGE_INPUT, CoreCode.INPUT_TOO_LARGE),
     "LinkupFetchUrlIsFileError": _StatuslessVerdict(
@@ -302,13 +305,26 @@ def _caller_material_code(*, metadata: SDKErrorEnvelope) -> ErrorCode | None:
     return None
 
 
-def _bad_request_error_code(*, metadata: SDKErrorEnvelope) -> ErrorCode:
-    """The code of a provider 400, which says what the provider refused when it says it, and is ours otherwise.
+def _classify_bad_request(*, metadata: SDKErrorEnvelope) -> ClassificationResult:
+    """Classify a provider 400: the caller's material when a signal says so, a refusal nothing explains otherwise.
 
-    A 400 no signal of :func:`_caller_material_code` recognises is most likely a request of ours the provider could
-    not take.
+    A 400 no signal of :func:`_caller_material_code` recognises may come from the request the runtime built as well as
+    from a setting or an input of the method, so it blames neither: its category is ``UNKNOWN``, its advice is to
+    contact support, and its code, ``pipelex.provider.request_refused``, is in the runtime's domain, so the failure
+    reaches whoever runs the runtime, the only reader of the provider's own words.
     """
-    return _caller_material_code(metadata=metadata) or CoreCode.RUNTIME_UNEXPECTED
+    caller_material_code = _caller_material_code(metadata=metadata)
+    if caller_material_code is not None:
+        return ClassificationResult(
+            category=InferenceErrorCategory.CONTENT,
+            user_action_kind=UserActionKind.CHANGE_INPUT,
+            error_code=caller_material_code,
+        )
+    return ClassificationResult(
+        category=InferenceErrorCategory.UNKNOWN,
+        user_action_kind=UserActionKind.CONTACT_SUPPORT,
+        error_code=PipelexErrorCode.PROVIDER_REQUEST_REFUSED,
+    )
 
 
 def classify_inference_error(metadata: SDKErrorEnvelope, *, family: InferenceErrorFamily) -> ClassificationResult:
@@ -415,11 +431,7 @@ def classify_inference_error(metadata: SDKErrorEnvelope, *, family: InferenceErr
         )
 
     if status_code == 400:
-        return ClassificationResult(
-            category=InferenceErrorCategory.CONTENT,
-            user_action_kind=UserActionKind.CHANGE_INPUT,
-            error_code=_bad_request_error_code(metadata=metadata),
-        )
+        return _classify_bad_request(metadata=metadata)
 
     if status_code >= 500:
         return _classify_server_error(status_code=status_code, family=family)

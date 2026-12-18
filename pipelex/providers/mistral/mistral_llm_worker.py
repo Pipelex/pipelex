@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING, Any, cast
 
-import httpx
+import httpx2
 from mistralai.client import Mistral
 from mistralai.client.errors import MistralError
 from mistralai.client.models import ReasoningEffort as MistralReasoningEffort
@@ -24,7 +24,9 @@ from pipelex.cogt.llm.instructor_retry import make_instructor_schema_retrying
 from pipelex.cogt.llm.llm_job import LLMJob
 from pipelex.cogt.llm.llm_job_components import LLMJobParams
 from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
+from pipelex.cogt.llm.provider_schema_name import provider_schema_class, restore_schema_class_name
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
+from pipelex.cogt.model_backends.constraints import ListedConstraint
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict
 from pipelex.config import get_config
@@ -43,7 +45,7 @@ if TYPE_CHECKING:
 
 # The Mistral SDK's own errors, a call the API refused or that failed in transport: caught as they are,
 # and told apart from a failure to parse the model's answer when one of them ends instructor's loop.
-_SDK_ERRORS = (MistralError, httpx.TransportError)
+_SDK_ERRORS = (MistralError, httpx2.TransportError)
 
 
 class MistralLLMWorker(LLMWorkerAbstract):
@@ -85,7 +87,9 @@ class MistralLLMWorker(LLMWorkerAbstract):
         A reasoning reply carries its answer beside a thinking chunk in a list of content chunks, which instructor's
         JSON parsers read as one string and refuse on every attempt; its tool mode reads the tool call and validates.
         So a structured output with a reasoning setting needs the tool structure method.
+        A `reasoning_levels` declaration naming a level Mistral has no reasoning effort for is refused whatever the setting.
         """
+        get_config().inference.llm.mistral.check_reasoning_levels(inference_model=inference_model)
         reasoning_effort = cls._resolve_reasoning_effort(inference_model=inference_model, job_params=job_params)
         if not is_structured or reasoning_effort is UNSET:
             return
@@ -111,7 +115,8 @@ class MistralLLMWorker(LLMWorkerAbstract):
     ) -> "OptionalNullable[MistralReasoningEffort]":
         """Resolve reasoning parameters to a Mistral reasoning_effort value.
 
-        Mistral's reasoning models take `reasoning_effort` and refuse the older `prompt_mode="reasoning"`.
+        Mistral's reasoning models take `reasoning_effort` and refuse the older `prompt_mode="reasoning"`. The effort
+        sent is held to the levels the model accepts.
 
         Args:
             inference_model: The spec of the model the request goes to.
@@ -139,8 +144,16 @@ class MistralLLMWorker(LLMWorkerAbstract):
             effort = job_params.reasoning_effort
             match thinking_mode:
                 case ThinkingMode.MANUAL:
-                    mistral_effort = get_config().inference.llm.mistral.get_reasoning_level(effort=effort)
-                    return UNSET if mistral_effort is None else mistral_effort
+                    mistral_effort = get_config().inference.llm.mistral.get_reasoning_level(effort=effort, inference_model=inference_model)
+                    if mistral_effort is not None:
+                        return mistral_effort
+                    if ListedConstraint.THINKING_CANNOT_BE_DISABLED in inference_model.listed_constraints:
+                        msg = (
+                            f"Model '{inference_model.desc}' cannot turn thinking off, so it cannot take reasoning_effort 'none': "
+                            f"set another reasoning effort, or remove the reasoning setting"
+                        )
+                        raise LLMCapabilityError(msg).with_params(capability="turning its reasoning off")
+                    return UNSET
                 case ThinkingMode.ADAPTIVE:
                     msg = f"Model '{inference_model.desc}' has thinking_mode=adaptive which is not supported for Mistral models"
                     raise LLMCapabilityError(msg).with_params(capability="adaptive reasoning through this provider's API")
@@ -293,7 +306,7 @@ class MistralLLMWorker(LLMWorkerAbstract):
         attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens)
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
-                response_model=schema,
+                response_model=provider_schema_class(schema=schema),
                 # instructor declares OpenAI's message type but hands Mistral's dicts to `chat.complete_async` unchanged,
                 # which a `document_url` part needs: OpenAI's type has no such part
                 messages=cast("list[ChatCompletionMessageParam]", messages),
@@ -350,4 +363,4 @@ class MistralLLMWorker(LLMWorkerAbstract):
         if not attempts.has_usage and (llm_tokens_usage := llm_job.job_report.llm_tokens_usage) and (usage := completion.usage):
             llm_tokens_usage.nb_tokens_by_category = self.mistral_factory.make_nb_tokens_by_category(usage=usage)
 
-        return result_object
+        return restore_schema_class_name(answer=result_object, schema=schema)

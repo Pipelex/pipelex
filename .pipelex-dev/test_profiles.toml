@@ -139,6 +139,8 @@ mistralai = [
   "mistral-large-3",
   "mistral-large-4",
   "mistral-large",
+  "mistral-5-flash",
+  "mistral-5-nano",
 ]
 
 # --- Moonshot AI Models ---

@@ -1,4 +1,4 @@
-"""Model specs and probes shared by the tests of the reasoning levels the Google and OpenAI workers send."""
+"""Model specs and probes shared by the tests of the reasoning levels the Google, Mistral and OpenAI workers send."""
 
 import tomllib
 from enum import StrEnum
@@ -16,6 +16,7 @@ from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.providers.google.google_config import GoogleConfig
 from pipelex.providers.google.google_llm_worker import GoogleLLMWorker
+from pipelex.providers.mistral.mistral_config import MistralConfig
 from pipelex.providers.openai.openai_completions_llm_worker import OpenAICompletionsLLMWorker
 from pipelex.providers.openai.openai_config import OpenAIConfig
 from pipelex.providers.openai.openai_responses_llm_worker import OpenAIResponsesLLMWorker
@@ -25,6 +26,8 @@ SHIPPED_CONFIG_PATH = Path(__file__).parents[2] / "pipelex" / "pipelex.toml"
 GEMINI_4_CARBON_LEVELS = ["low", "medium", "high"]
 GEMINI_4_HYDROGEN_LEVELS = ["low", "medium", "high", "xhigh"]
 GEMINI_3_8_FLASH_LEVELS = ["low", "medium", "high"]
+MISTRAL_5_LEVELS = ["low", "high", "max"]
+MISTRAL_LARGE_4_LEVELS = ["low", "medium", "high"]
 GPT_6_2_LEVELS = ["low", "medium", "high", "xhigh", "max"]
 
 
@@ -60,7 +63,7 @@ def make_llm_spec(
     )
 
 
-def patch_llm_config(mocker: MockerFixture, *, module: str, provider: str, provider_config: GoogleConfig | OpenAIConfig) -> None:
+def patch_llm_config(mocker: MockerFixture, *, module: str, provider: str, provider_config: GoogleConfig | MistralConfig | OpenAIConfig) -> None:
     llm_config = mocker.MagicMock()
     setattr(llm_config, provider, provider_config)
     mocker.patch(f"{module}.get_config", return_value=mocker.MagicMock(inference=mocker.MagicMock(llm=llm_config)))

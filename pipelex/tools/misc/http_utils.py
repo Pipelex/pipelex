@@ -1,3 +1,4 @@
+import httpx
 from pydantic import HttpUrl, TypeAdapter, ValidationError
 
 from pipelex.tools.misc.exceptions import LocalFileMissingError, UrlSyntaxError
@@ -17,6 +18,9 @@ _HTTP_URL_ADAPTER = TypeAdapter(HttpUrl)
 def validate_http_url_syntax(*, url: str) -> None:
     """Check that ``url`` is a well-formed http(s) URL, without touching the network.
 
+    The string is checked as it stands, since it is kept and fetched as it stands: pydantic reads ``https:///example.com``
+    or an address ending in a newline as the URL they resemble, where the fetch client finds no host or refuses to parse.
+
     Raises:
         UrlSyntaxError: If the URL does not parse as an http(s) URL.
     """
@@ -29,6 +33,14 @@ def validate_http_url_syntax(*, url: str) -> None:
         first_error = errors[0]["msg"] if errors else "not a valid http(s) URL"
         msg = f"The URL is not a valid http(s) URL: {first_error}"
         raise UrlSyntaxError(msg) from exc
+    try:
+        fetched_host = httpx.URL(url).host
+    except httpx.InvalidURL as exc:
+        msg = "The URL is not a valid http(s) URL: it cannot be parsed as it is written"
+        raise UrlSyntaxError(msg) from exc
+    if not fetched_host:
+        msg = "The URL is not a valid http(s) URL: empty host"
+        raise UrlSyntaxError(msg)
 
 
 def get_user_agent() -> str:

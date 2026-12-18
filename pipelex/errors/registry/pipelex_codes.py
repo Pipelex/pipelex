@@ -39,6 +39,7 @@ class PipelexErrorCode(StrEnum):
     REQUEST_DEPENDENCY_KEY_MISMATCH = "pipelex.request.dependency_key_mismatch"
     INPUT_IMAGE_DIMENSIONS_UNSUPPORTED = "pipelex.input.image_dimensions_unsupported"
     INPUT_PROMPT_TOO_LARGE = "pipelex.input.prompt_too_large"
+    PROVIDER_REQUEST_REFUSED = "pipelex.provider.request_refused"
     STORAGE_URI_INVALID = "pipelex.storage.uri_invalid"
     STORAGE_NOT_FOUND = "pipelex.storage.not_found"
     STORAGE_OBJECT_MISSING = "pipelex.storage.object_missing"
@@ -453,6 +454,22 @@ class InputPromptTooLargeParams(PipelexErrorParams):
     model: str
     size: int = Field(ge=0)
     limit: int = Field(ge=0)
+
+
+class ProviderRequestRefusedParams(PipelexErrorParams):
+    """The parameters of `pipelex.provider.request_refused`.
+
+    The provider refused the request.
+
+    Attributes:
+        model: The model the request was made to.
+        provider: The provider that refused the request, when it is known.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.PROVIDER_REQUEST_REFUSED
+
+    model: str
+    provider: str | None = None
 
 
 class StorageUriInvalidParams(PipelexErrorParams):
@@ -1270,6 +1287,7 @@ PIPELEX_ERROR_PARAMS: dict[PipelexErrorCode, type[PipelexErrorParams]] = {
     PipelexErrorCode.REQUEST_DEPENDENCY_KEY_MISMATCH: RequestDependencyKeyMismatchParams,
     PipelexErrorCode.INPUT_IMAGE_DIMENSIONS_UNSUPPORTED: InputImageDimensionsUnsupportedParams,
     PipelexErrorCode.INPUT_PROMPT_TOO_LARGE: InputPromptTooLargeParams,
+    PipelexErrorCode.PROVIDER_REQUEST_REFUSED: ProviderRequestRefusedParams,
     PipelexErrorCode.STORAGE_URI_INVALID: StorageUriInvalidParams,
     PipelexErrorCode.STORAGE_NOT_FOUND: StorageNotFoundParams,
     PipelexErrorCode.STORAGE_OBJECT_MISSING: StorageObjectMissingParams,
@@ -1623,6 +1641,17 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         actor_step_detail="Send fewer or lighter images, or a shorter text, then send the request again.",
         other_step="change_input",
         other_step_detail="Pass this to the caller, whose images and text together exceed what the model '{model}' takes in one request.",
+    ),
+    PipelexErrorCode.PROVIDER_REQUEST_REFUSED: PipelexErrorEntry(
+        title="The provider refused the request",
+        domain="runtime",
+        retry="no",
+        status=502,
+        detail="The provider refused the request made to the model '{model}', for a reason the runtime does not recognize.",
+        actor_step="report",
+        actor_step_detail="Report this to whoever runs the runtime, who can read the provider's own reason.",
+        other_step="report",
+        other_step_detail="Report this to whoever runs the runtime, who can read the provider's own reason.",
     ),
     PipelexErrorCode.STORAGE_URI_INVALID: PipelexErrorEntry(
         title="The storage address is malformed",

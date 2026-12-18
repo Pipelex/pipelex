@@ -9,7 +9,11 @@ worker's error family, with a human-readable message and a structured
 The runtime states the parameters it reserves from what it knows: every failure
 rendered as ``model.unavailable``, whichever path chose the code, carries the
 ``model`` (the deck's handle), its ``model_type`` and the ``reason`` the
-classification implies, and a context overflow carries its ``model`` and ``limit``.
+classification implies, a context overflow carries its ``model`` and ``limit``, and
+a refusal nothing explains carries its ``model``.
+
+The provider's own words are never a parameter: they ride the error's message and its
+``provider_metadata``, which reach the operator's diagnostics alone.
 """
 
 import math
@@ -194,6 +198,12 @@ def _render_detail(metadata: SDKErrorEnvelope, *, classification: Classification
         case UserActionKind.CHANGE_MODEL:
             return "The requested model was not found — pick an available model."
         case UserActionKind.CONTACT_SUPPORT | UserActionKind.UNKNOWN:
+            if classification.error_code is PipelexErrorCode.PROVIDER_REQUEST_REFUSED:
+                return (
+                    "The provider refused the request for a reason Pipelex does not recognize, so nothing tells whether the inputs, "
+                    "a setting or the request Pipelex built caused it, and the same request will be refused again — contact support "
+                    "with the provider's message."
+                )
             return "The error could not be classified — contact support if the problem persists."
 
 
@@ -270,6 +280,9 @@ def render_inference_error(
             # never as numbers the runtime can read, so the prompt's size and the window's are given only when a
             # service's body states them; a service entry may not read `model` or `limit`, which these values set.
             rendered.with_params(model=model_handle, limit=ModelContextExceededLimit.CONTEXT_WINDOW)
+        case PipelexErrorCode.PROVIDER_REQUEST_REFUSED:
+            # The model alone: the provider's reason may quote anything the request held, so it stays the operator's.
+            rendered.with_params(model=model_handle)
         case CoreCode() | PipelexErrorCode():
             pass
     return rendered

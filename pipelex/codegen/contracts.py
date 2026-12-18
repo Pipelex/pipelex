@@ -41,17 +41,16 @@ from pipelex.interpreter_hub import (
     get_library_manager,
     get_own_pipes,
     get_pipe_library,
-    get_required_entry_pipe,
     set_current_library,
 )
 from pipelex.libraries.crate_normalization import normalize_crate
-from pipelex.libraries.pipe.exceptions import EntryPipeAmbiguousError, PipeNotFoundError
+from pipelex.libraries.method_trees import method_tree_root
 from pipelex.methods.package_reason import MethodPackageReason
 from pipelex.pipe_signature.signature_walk import collect_signature_refs
 from pipelex.pipeline.build_pipe_io_artifacts import build_pipe_io_artifacts
 from pipelex.pipeline.exceptions import MethodEntryError
 from pipelex.pipeline.execution_seams import load_libraries_and_activate
-from pipelex.pipeline.method_entry import manifest_refusal_reason
+from pipelex.pipeline.method_entry import loaded_entry_candidates, manifest_refusal_reason, select_entry
 from pipelex.pipeline.validate_bundle import build_pending_signatures
 from pipelex.tools.misc.package_utils import get_package_version
 
@@ -62,9 +61,13 @@ if TYPE_CHECKING:
     from mthds.package.manifest.schema import MethodsManifest
 
     from pipelex.libraries.library_crate import LibraryCrate
+    from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipelexBundleBlueprint
 
 #: The file name `pipelex codegen contracts` writes when no `--output` is given.
 DEFAULT_CONTRACTS_FILE_NAME = "contracts.json"
+
+# How the entry rule's refusals would name the closure; the document states a refusal as a `null` default, never its message.
+_CLOSURE_LABEL = "given"
 
 
 class MethodContracts(BaseModel):
@@ -83,9 +86,9 @@ class MethodContracts(BaseModel):
     default_pipe_ref: str | None = Field(
         ...,
         description=(
-            "The method's own entry pipe, qualified: the `main_pipe` of the method's `METHODS.toml` when it declares one, "
-            "else the `main_pipe` of the one `.mthds` file the closure names, else the closure's single declared `main_pipe`. "
-            "`null` when the one that decides is absent, when several are declared, or when it selects no single pipe."
+            "The method's own entry pipe, qualified, the one a run naming no pipe starts at: the `main_pipe` of the method's "
+            "`METHODS.toml`, in a domain exporting it, or, with no manifest, the one `main_pipe` the closure's bundles declare. "
+            "For a closure of one `.mthds` file, that file's own `main_pipe`. `null` when such a run is refused."
         ),
     )
     pending_signatures: list[str] = Field(
@@ -137,7 +140,7 @@ def build_method_contracts(*, crate: LibraryCrate, library_dirs: Sequence[Path],
     return MethodContracts(
         engine_version=get_package_version(),
         crate_fingerprint=crate.fingerprint,
-        default_pipe_ref=_default_pipe_ref(crate=crate, library_dirs=library_dirs, manifest=manifest),
+        default_pipe_ref=_default_pipe_ref(library_dirs=library_dirs, manifest=manifest),
         pending_signatures=pending_signatures,
         is_runnable=not pending_signatures,
         is_runnable_by_pipe={pipe.pipe_ref: not collect_signature_refs(pipe=pipe) for pipe in described_pipes},
@@ -228,34 +231,26 @@ def find_method_manifest(*, library_dirs: Sequence[Path]) -> MethodsManifest | N
         ) from exc
 
 
-def _default_pipe_ref(*, crate: LibraryCrate, library_dirs: Sequence[Path], manifest: MethodsManifest | None) -> str | None:
-    """The method's own entry pipe, read back qualified off the pipe it selects, or `None`.
+def _default_pipe_ref(*, library_dirs: Sequence[Path], manifest: MethodsManifest | None) -> str | None:
+    """The pipe a run of the closure starts at when it names none, qualified, or `None` where that run is refused.
 
-    The manifest's `main_pipe` decides when it declares one, as on the `/v1/pipe-io` route: one that selects no pipe,
-    or matches pipes in several domains, leaves the method with no default, never falling through to the bundles'
-    declarations. Without it, a closure naming one `.mthds` file starts at that file's own `main_pipe`, as a run of the
-    file does, whatever the bundles loaded beside it declare. Any other closure starts at its single declared
-    `main_pipe`, as `pipelex codegen inputs` defaults: one declaring none, or several across its domains, has no default.
+    It is the entry rule's own choice (`select_entry`) over the loaded bundles: the manifest's `main_pipe`, in a domain
+    exporting it, and in a method with no manifest the one `main_pipe` its bundles declare. A closure naming one
+    `.mthds` file starts at that file's own `main_pipe`, as a run of the file does, whatever the bundles loaded beside
+    it declare. A closure naming one folder starts in that folder's own method: the packages nested in it load with it,
+    and are described, but a run of the folder never starts in one.
     """
-    lone_file = _lone_bundle_file(library_dirs=library_dirs)
-    if manifest is not None and manifest.main_pipe:
-        candidates = [manifest.main_pipe]
-    elif lone_file is not None:
-        candidates = _main_pipe_refs_of_file(bundle_file=lone_file)
-    else:
-        candidates = [f"{domain_code}.{domain.main_pipe}" for domain_code, domain in crate.domains.items() if domain.main_pipe]
-    if len(candidates) != 1:
-        return None
+    blueprints = get_library_manager().get_accumulated_blueprints(get_current_library())
+    lone_root = _lone_root(library_dirs=library_dirs)
+    if lone_root is not None and lone_root.is_file():
+        blueprints = _blueprints_of_file(blueprints=blueprints, bundle_file=lone_root)
+    elif lone_root is not None:
+        blueprints = _blueprints_of_method(blueprints=blueprints, method_root=method_tree_root(handed_over=lone_root))
+    candidates = loaded_entry_candidates(blueprints=blueprints)
     try:
-        return get_required_entry_pipe(pipe_code=candidates[0]).pipe_ref
-    except (PipeNotFoundError, EntryPipeAmbiguousError):
+        return select_entry(candidates=candidates, manifest=manifest, method_label=_CLOSURE_LABEL).pipe_ref
+    except MethodEntryError:
         return None
-
-
-def _lone_bundle_file(*, library_dirs: Sequence[Path]) -> Path | None:
-    """The `.mthds` file a closure names when it is exactly one, or `None`."""
-    path = _lone_root(library_dirs=library_dirs)
-    return path if path is not None and path.is_file() else None
 
 
 def _lone_root(*, library_dirs: Sequence[Path]) -> Path | None:
@@ -267,18 +262,29 @@ def _lone_root(*, library_dirs: Sequence[Path]) -> Path | None:
     return roots[0] if len({root.resolve() for root in roots}) == 1 else None
 
 
-def _main_pipe_refs_of_file(*, bundle_file: Path) -> list[str]:
-    """The qualified `main_pipe` the loaded library's bundle read from `bundle_file` declares, or none.
+def _blueprints_of_file(*, blueprints: Sequence[PipelexBundleBlueprint], bundle_file: Path) -> list[PipelexBundleBlueprint]:
+    """The loaded bundle read from `bundle_file`, or none.
 
-    A file of a method tree loads with its sibling bundles, so the closure's declarations are not the file's own.
+    A file of a method tree loads with its sibling bundles, whose declarations are not the file's own.
     The files are compared by identity: the load names a bundle as the disk spells it, where the path given may
     spell it in another letter case on a file system that ignores case. A bundle whose file is gone by now, removed
     by another process since the load, is not the one given.
     """
     return [
-        f"{blueprint.domain}.{blueprint.main_pipe}"
-        for blueprint in get_library_manager().get_accumulated_blueprints(get_current_library())
-        if blueprint.main_pipe and blueprint.host_bundle_file is not None and _is_same_file(path=blueprint.host_bundle_file, other=bundle_file)
+        blueprint
+        for blueprint in blueprints
+        if blueprint.host_bundle_file is not None and _is_same_file(path=blueprint.host_bundle_file, other=bundle_file)
+    ]
+
+
+def _blueprints_of_method(*, blueprints: Sequence[PipelexBundleBlueprint], method_root: Path) -> list[PipelexBundleBlueprint]:
+    """The loaded bundles that are files of the method tree rooted at `method_root`, and of no package nested in it."""
+    return [
+        blueprint
+        for blueprint in blueprints
+        if blueprint.tree_bundle is not None
+        and blueprint.tree_bundle.tree.directory is not None
+        and _is_same_file(path=blueprint.tree_bundle.tree.directory, other=method_root)
     ]
 
 

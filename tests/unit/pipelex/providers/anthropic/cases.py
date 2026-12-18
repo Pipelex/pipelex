@@ -43,7 +43,7 @@ class AnthropicErrorHandlingCases:
         (
             "generic_bad_request",
             "Invalid parameter: max_tokens must be positive",
-            InferenceErrorCategory.CONTENT,
+            InferenceErrorCategory.UNKNOWN,
             None,
         ),
         (

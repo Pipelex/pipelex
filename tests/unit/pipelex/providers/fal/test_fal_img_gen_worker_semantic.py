@@ -55,7 +55,7 @@ class TestFalImgGenWorkerSemantic:
             (429, InferenceErrorCategory.TRANSIENT, UserActionKind.WAIT_AND_RETRY),
             (401, InferenceErrorCategory.CONFIGURATION, UserActionKind.CHECK_CREDENTIALS),
             (403, InferenceErrorCategory.CONFIGURATION, UserActionKind.CHECK_CREDENTIALS),
-            (400, InferenceErrorCategory.CONTENT, UserActionKind.CHANGE_INPUT),
+            (400, InferenceErrorCategory.UNKNOWN, UserActionKind.CONTACT_SUPPORT),
             # Unhandled 4xx: non-retryable client error, not TRANSIENT.
             (409, InferenceErrorCategory.CONFIGURATION, UserActionKind.CHANGE_INPUT),
             (422, InferenceErrorCategory.CONFIGURATION, UserActionKind.CHANGE_INPUT),

@@ -28,7 +28,7 @@ def _replacements_of(debug_calls: Sequence[Any], *, stuff_name: str) -> list[str
 class TestDryRunConditionOutcomeIsolation:
     async def test_an_outcome_reads_the_slot_as_the_condition_received_it(self) -> None:
         """`b_polish` runs after `a_rewrite` and reads `draft`: it must read `first_draft`'s value."""
-        graph_spec, _ = await dry_run_pipeline(mthds_contents=[DryRunConditionCases.SLOT_CROSS_READ_MTHDS])
+        graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.SLOT_CROSS_READ_MTHDS])).graph_spec
 
         first_draft_digest = only_output(node_by_code(graph_spec, "first_draft")).digest
         polish_read_digest = input_named(node_by_code(graph_spec, "b_polish"), "draft").digest
@@ -48,7 +48,7 @@ class TestDryRunConditionOutcomeIsolation:
 
     async def test_the_default_outcome_names_the_shared_stuff(self) -> None:
         """The default outcome runs last, so its value is the one the next step reads."""
-        graph_spec, _ = await dry_run_pipeline(mthds_contents=[DryRunConditionCases.SLOT_CROSS_READ_MTHDS])
+        graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.SLOT_CROSS_READ_MTHDS])).graph_spec
 
         shared_digest = only_output(node_by_code(graph_spec, "route")).digest
         assert only_output(node_by_code(graph_spec, "b_polish")).digest == shared_digest

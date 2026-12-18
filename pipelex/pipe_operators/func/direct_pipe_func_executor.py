@@ -3,6 +3,7 @@ import shutil
 import tempfile
 from contextlib import AbstractAsyncContextManager, nullcontext
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from mthds.method_tree.exceptions import MethodTreeRefusedError, TreeSourceError
 from mthds.method_tree.models import MethodTree
@@ -20,6 +21,7 @@ from pipelex.core.method_trees.tree_python import TREE_PYTHON_HOLD
 from pipelex.core.stuffs.stored_value_loader import load_stored_values
 from pipelex.core.stuffs.stored_value_storer import store_large_values
 from pipelex.core.stuffs.stored_value_walker import find_unloaded_stored_values
+from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.interpreter_hub import get_library_manager, get_required_pipe
 from pipelex.kernel.func_ops import coerce_function_output, invoke_function
@@ -32,11 +34,22 @@ from pipelex.pipe_operators.func.pipe_func_call_context import get_pipe_func_cal
 from pipelex.pipe_operators.func.pipe_func_execution_dtos import PipeFuncExecutionRequest, PipeFuncExecutionResponse
 from pipelex.pipe_operators.func.pipe_func_executor_protocol import PipeFuncExecutionResult, PipeFuncExecutorProtocol
 from pipelex.pipe_operators.func.pipe_func_input_files import memory_with_input_files, read_input_file_paths
+from pipelex.pipe_operators.func.pipe_func_returned_files import (
+    ReturnedFilesCall,
+    configured_returned_file_limits,
+    mark_returned_files,
+    received_file_addresses,
+    returned_files_directory,
+    store_returned_files,
+)
 from pipelex.pipe_run.pipe_run_params import PipeRunParams
 from pipelex.runtime_bridge.primitives.rehydration import rehydrate_library_and_memory
 from pipelex.runtime_hub import get_storage_provider
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.system.storage_scope import GENERATED_CONTENT_LEAF
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 # The library id the transported run rebuilds under. Internal to one process (a fresh sandbox box or a
 # one-shot subprocess), so a fixed id is safe — there is no other library to collide with.
@@ -81,23 +94,47 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
         working_memory: WorkingMemory,
         pipe_run_params: PipeRunParams,
     ) -> PipeFuncExecutionResult:
-        # The step names the inputs it declares for its call in flight, as it names its function; a call that names none
-        # finds the step in the current library.
+        # The step names the inputs it declares and its output's concept for its call in flight, as it names its function;
+        # a call that names none finds the step in the current library.
         call_in_flight = get_pipe_func_call_in_flight(pipe_ref=pipe_code)
-        input_names = call_in_flight.input_names if call_in_flight else resolve_pipe_func(pipe_code=pipe_code).inputs.declared_names
-        async with memory_with_input_files(
-            working_memory=working_memory,
-            input_names=input_names,
-            read_scope=job_metadata.run_metadata.read_scope,
-            storage_provider=get_storage_provider(),
-        ) as call_memory:
-            return await self._run_pipe_func(
+        input_names: Sequence[str]
+        output_concept_ref: str
+        if call_in_flight is not None:
+            input_names = call_in_flight.input_names
+            output_concept_ref = call_in_flight.output_concept_ref
+        else:
+            pipe_func = resolve_pipe_func(pipe_code=pipe_code)
+            input_names = pipe_func.inputs.declared_names
+            output_concept_ref = pipe_func.output.concept.concept_ref
+        async with (
+            memory_with_input_files(
+                working_memory=working_memory,
+                input_names=input_names,
+                read_scope=job_metadata.run_metadata.read_scope,
+                storage_provider=get_storage_provider(),
+            ) as call_memory,
+            returned_files_directory() as returned_dir,
+        ):
+            returned_files = ReturnedFilesCall(
+                directory=returned_dir,
+                received=received_file_addresses(working_memory=call_memory, input_names=input_names),
+                output_concept_ref=output_concept_ref,
+            )
+            execution_result = await self._run_pipe_func(
                 job_metadata=job_metadata,
                 pipe_code=pipe_code,
                 function_name=function_name,
-                working_memory=call_memory,
+                working_memory=call_memory.with_returned_files_directory(directory=returned_dir),
                 is_storage_reachable=True,
             )
+            await self._store_output(
+                job_metadata=job_metadata,
+                pipe_code=pipe_code,
+                content=execution_result.content,
+                returned_files=returned_files,
+                is_storage_reachable=True,
+            )
+            return execution_result
 
     async def _run_pipe_func(
         self,
@@ -108,18 +145,17 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
         working_memory: WorkingMemory,
         is_storage_reachable: bool,
     ) -> PipeFuncExecutionResult:
-        """Run the step's function here, loading the stored values it may read first and storing the large ones it returns.
+        """Run the step's function here, loading the stored values it may read first.
 
         The function reads its memory synchronously, so every stored `Text`, `Markdown`, `Html` or `JSON` value the
-        memory holds is loaded before it runs, under the run's read scope; and every inline one it returns past the inline
-        threshold is stored under `{storage_scope}/generated/` once it has, so a large output travels as its reference.
-        Both need the run's storage, which a sandbox does not reach: there, `is_storage_reachable` is false, and the host
-        that dispatched the call did both on its side (`inline_stored_values_for_sandbox`,
-        `store_large_values_of_sandbox_response` in `pipe_func_execution_transport`).
+        memory holds is loaded before it runs, under the run's read scope. That needs the run's storage, which a sandbox
+        does not reach: there, `is_storage_reachable` is false, and the host that dispatched the call loaded them on its
+        side (`inline_stored_values_for_sandbox` in `pipe_func_execution_transport`). What the function returned is then
+        `_store_output`'s.
 
         `working_memory` is the call's own view of the memory, which holds the local copies of the files of the step's
-        declared inputs: its caller wrote them before this, so a file that cannot be read fails the call before the
-        function runs, and deletes them after it.
+        declared inputs and the directory where the function writes the files it returns: its caller wrote the copies
+        before this, so a file that cannot be read fails the call before the function runs, and deletes both after it.
         """
         if is_storage_reachable:
             await self._load_stored_values(job_metadata=job_metadata, working_memory=working_memory)
@@ -144,17 +180,54 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
         # Outside the function's failure: the kernel's coercion refusing what the function returned is the step's
         # output failing, `FuncOutputTypeError` with `pipe.output_invalid`, whatever shape it refused.
         call_result = coerce_function_output(function=function, function_output=function_output, function_name=function_name)
-        if is_storage_reachable:
-            await store_large_values(
-                roots={"output": call_result.content},
-                storage_provider=get_storage_provider(),
-                storage_scope=job_metadata.run_metadata.storage_scope,
-                leaf=GENERATED_CONTENT_LEAF,
-            )
         return PipeFuncExecutionResult(
             content=call_result.content,
             function_module=call_result.function_module,
             function_qualname=call_result.function_qualname,
+        )
+
+    @staticmethod
+    async def _store_output(
+        *,
+        job_metadata: JobMetadata,
+        pipe_code: str,
+        content: StuffContent,
+        returned_files: ReturnedFilesCall,
+        is_storage_reachable: bool,
+    ) -> None:
+        """Check the addresses of what the function returned, and store the files it wrote and the large values it returned.
+
+        Where this process reaches the run's storage, every file content of the output is held to the step's received
+        files, to web addresses, kept as references, and to the files the function wrote, each of which is checked and
+        stored under `{storage_scope}/generated/` (`store_returned_files`), and every inline value past the inline
+        threshold is stored there too, so a large output travels as its reference. A sandbox reaches no
+        storage: there, the paths of the files the function wrote are only made relative to their directory
+        (`mark_returned_files`), and the host that dispatched the call does the rest once
+        its client brought the directory back (`store_large_values_of_sandbox_response` in `pipe_func_execution_transport`).
+
+        It runs after the function's deadline, which is the function's own.
+
+        Raises:
+            PipeFuncReturnedFileError: An address of the output, or a file the function wrote, is refused.
+        """
+        if not is_storage_reachable:
+            mark_returned_files(content=content, directory=returned_files.directory)
+            return
+        await store_returned_files(
+            content=content,
+            directory=returned_files.directory,
+            received=returned_files.received,
+            storage_provider=get_storage_provider(),
+            storage_scope=job_metadata.run_metadata.storage_scope,
+            limits=configured_returned_file_limits(),
+            pipe_code=pipe_code,
+            output_concept_ref=returned_files.output_concept_ref,
+        )
+        await store_large_values(
+            roots={"output": content},
+            storage_provider=get_storage_provider(),
+            storage_scope=job_metadata.run_metadata.storage_scope,
+            leaf=GENERATED_CONTENT_LEAF,
         )
 
     @staticmethod
@@ -208,6 +281,7 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
         tree_root: Path,
         is_storage_reachable: bool = False,
         input_files_dir: Path | None = None,
+        returned_files_dir: Path | None = None,
     ) -> PipeFuncExecutionResponse:
         """Run a transported call with its Python root at `tree_root`, a directory holding the files of the call's tree.
 
@@ -227,6 +301,13 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
         wrote it (`write_input_files_for_sandbox`) and its sandbox client carried it over: the function opens them through
         `working_memory.file_path(document)`. Left out, a process that reaches the run's storage reads the files itself, as
         a local run does, and one that does not hands the function none, so `file_path` refuses every file.
+
+        `returned_files_dir` is the directory where the function writes the files it returns (`new_file_path`), an existing
+        one the sandbox client brings back to the host once the call is over, the paths in the response then naming them
+        relative to it (`mark_returned_files`); the host checks and stores them (`store_large_values_of_sandbox_response`).
+        Left out, the call writes them in a temporary directory of its own, deleted when it ends: a process that reaches the
+        run's storage stores them itself before that, and in one that does not, the host refuses every file the function
+        wrote, since none comes back.
 
         Raises:
             PipeFuncExecutionError: The call's files cannot be read back as a tree, the manifest of its input files names a
@@ -258,6 +339,7 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
                     written_pipe_trees=written_pipe_trees,
                     is_storage_reachable=is_storage_reachable,
                     input_files_dir=input_files_dir,
+                    returned_files_dir=returned_files_dir,
                 )
         finally:
             TREE_PYTHON_HOLD.release(holder=TRANSPORTED_LIBRARY_ID)
@@ -293,6 +375,7 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
         written_pipe_trees: dict[str, MethodTree],
         is_storage_reachable: bool,
         input_files_dir: Path | None,
+        returned_files_dir: Path | None,
     ) -> PipeFuncExecutionResponse:
         # The crate was validated where it was assembled. Only its concepts and the one step called are built here: the
         # concepts type the memory and the output, and the step binds its function. No other step is, since building a
@@ -337,17 +420,32 @@ class DirectPipeFuncExecutor(PipeFuncExecutorProtocol):
         # deadline. Best-effort in-process — a blocking sync function keeps its worker thread; the
         # hard kill is the execution boundary's job (the sandbox destroys the box, the subprocess is
         # terminated). The files of the inputs are read before the deadline starts, which is the function's own.
+        returned_files_scope: AbstractAsyncContextManager[Path] = (
+            nullcontext(returned_files_dir) if returned_files_dir is not None else returned_files_directory()
+        )
         try:
-            async with memory_scope as call_memory:
+            async with memory_scope as call_memory, returned_files_scope as returned_dir:
+                returned_files = ReturnedFilesCall(
+                    directory=returned_dir,
+                    received=received_file_addresses(working_memory=call_memory, input_names=pipe_func.inputs.declared_names),
+                    output_concept_ref=pipe_func.output.concept.concept_ref,
+                )
                 execution_result = await asyncio.wait_for(
                     self._run_pipe_func(
                         job_metadata=request.job_metadata,
                         pipe_code=request.pipe_code,
                         function_name=request.function_name,
-                        working_memory=call_memory,
+                        working_memory=call_memory.with_returned_files_directory(directory=returned_dir),
                         is_storage_reachable=is_storage_reachable,
                     ),
                     timeout=request.timeout_seconds,
+                )
+                await self._store_output(
+                    job_metadata=request.job_metadata,
+                    pipe_code=request.pipe_code,
+                    content=execution_result.content,
+                    returned_files=returned_files,
+                    is_storage_reachable=is_storage_reachable,
                 )
         except TimeoutError as exc:
             msg = f"PipeFunc '{request.function_name}' exceeded its {request.timeout_seconds}s timeout"

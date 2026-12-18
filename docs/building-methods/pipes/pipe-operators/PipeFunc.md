@@ -110,7 +110,7 @@ function_name = "funcs.budget.total_budget"
 
 **Which files you can open.** Every file of the inputs the step declares in `inputs`, at any depth: each item of a `Document[]`, a document or an image held by a field of a structured concept, the images and the view of a `Page`. Pass the content as you read it from the memory, such as `working_memory.file_path(claim.photo)`. A file that only an undeclared input holds is refused with an error saying so, even though the function sees that input in its working memory: declare the input in the step's `inputs`. The sources of a `SearchResult` are web pages it cites rather than files, so they have no local copy.
 
-**What the path names.** A temporary copy made for this one call, whose name is the file's own with any unsafe character removed. The extension is kept, and added from the file's type when the name has none or ends in something that is no extension, as `budget.v2` does, since some libraries, `openpyxl` among them, refuse a path whose extension they do not know. The copy is deleted when the function returns, so return what you read from it and never its path, as a document's `url` for instance. Returning the document you were given is fine: it keeps its own `url`. Changing the copy changes nothing of the original, and two steps running at once each have their own.
+**What the path names.** A temporary copy made for this one call, whose name is the file's own with any unsafe character removed. The extension is kept, and added from the file's type when the name has none or ends in something that is no extension, as `budget.v2` does, since some libraries, `openpyxl` among them, refuse a path whose extension they do not know. The copy is deleted when the function returns, so return what you read from it and never its path, as a document's `url` for instance: such an address fails the step. Returning the document you were given is fine: it keeps its own `url`. To return a changed copy of the file, write it as a [returned file](#returning-a-file). Changing the copy changes nothing of the original, and two steps running at once each have their own.
 
 **When a file cannot be read.** Every file of the declared inputs is read before the function runs, whether or not the function opens it. A file that does not exist, a URL that does not answer, a file too large or a file the run may not read fails the step before any of your code runs, with an error naming the input, such as `claims[2].photo`. So a step that only passes a document along fails too when the document's file cannot be read.
 
@@ -131,6 +131,102 @@ workbook.close()
 ```
 
 `pandas.read_excel` also stays well below the default mode. Read-only mode gives no links, though: its cells have no `hyperlink` attribute, so a function that reads the link behind a cell must use the default mode, and is the one memory limits. Reading every cell of a large workbook also takes time, whatever the mode, and a sandbox gives a function a short time limit.
+
+## Returning a file
+
+A function can build a file, such as a filled-in copy of a workbook it received, and return it as the step's output. Ask the working memory for a path with `working_memory.new_file_path(name="...")`, write the file there, and return a `Document` or an `Image` whose `url` is that path. This function appends a row to the user's workbook and returns the workbook:
+
+```python
+# budgeting/funcs/budget.py
+
+import openpyxl
+
+from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.system.registries.func_registry import pipe_func
+
+
+@pipe_func()
+def add_expense(working_memory: WorkingMemory) -> DocumentContent:
+    """Append a row to the budget workbook, keeping all its formatting."""
+    document = working_memory.get_stuff_as_document(name="budget")
+    workbook = openpyxl.load_workbook(working_memory.file_path(document))
+    workbook.worksheets[0].append(["Food", 120])
+    path = working_memory.new_file_path(name="budget.xlsx")
+    workbook.save(path)
+    return DocumentContent(url=str(path))
+```
+
+```toml
+# budgeting/budgeting.mthds
+
+[pipe.add_expense]
+type          = "PipeFunc"
+description   = "Append an expense to the budget workbook"
+inputs        = { budget = "Document" }
+output        = "Document"
+function_name = "funcs.budget.add_expense"
+```
+
+Once the function returns, the step checks the file and stores it with the run's other files, under the run's own storage, so deleting the run deletes it. The document the step outputs then carries the stored address, the type read from the file's bytes and the file's name, whatever the function wrote in them, and the next step and the caller open it as any other stored file. The user's own workbook is never changed. A file can be returned anywhere in the output: as the output itself, as an item of a list such as `Document[]`, or in a field of a structured concept.
+
+**The name.** `new_file_path` takes a plain file name, never a path: a name holding `/` or `\` is refused, and characters a file system refuses become hyphens. Each call gives a new path, so two files of one name never meet. The extension must agree with what you write; a name without one, such as `"report"`, is given the one the file's bytes say. To have the stored file called something else, set the content's `filename`, again a plain name. The paths are deleted when the call ends.
+
+**What a function may return.** A returned file is judged on its bytes, never on its name or on the `mime_type` the function sets, and it may be one of these ordinary document types:
+
+- a PDF document, a Word document (`.docx`), an Excel workbook (`.xlsx`) or a PowerPoint presentation (`.pptx`);
+- a CSV file (`.csv`) or a plain text file (`.txt`), in UTF-8;
+- a PNG, JPEG, WebP or GIF image. An `Image` holds an image only, while a `Document` may hold any of these types.
+
+Everything else is refused, executables, archives, HTML pages, XML documents and SVG drawings among them, and so is a file holding macros, whatever its extension: an `.xlsm`, a `.docm` or a `.pptm`, and an `.xlsx` holding a VBA project or an Excel 4.0 macro sheet alike. So is an Office file that could bring macros in another way: one embedding another file, an OLE object or an ActiveX control, and one attaching a template. A method narrows the list further with its output's [`file_formats`](../../concepts/file-formats.md): a step whose output takes only `xlsx` refuses a returned PDF.
+
+**How large a returned file can be.** One file can hold up to `max_returned_file_bytes` under `[interpreter.pipe_func]`, 50 MiB by default, and the files one call returns up to `max_returned_files_bytes` together, 100 MiB by default.
+
+**Which addresses a function may return.** Every document, image or audio the function returns, at any depth of its output, must carry one of three kinds of address:
+
+- the unchanged address of a file of the inputs the step declares, with the public address it came with or none;
+- a path `new_file_path` gave;
+- a web address, `http` or `https`, which the function [chose or built](#returning-a-web-address).
+
+Any other address fails the step, whether it is a storage address, a local path or a data URL the function made up, so a function never hands on a file it was not given.
+
+A refused file or address fails the step as `pipe.output_invalid`, naming the field of the output at fault, such as `url` when the output is the file or `report.url` for a file in its `report` field. The caller is told the field only. The reason, such as the size and the limit, the type the bytes say, or the macros, is in the error's message, which a local run prints and which the operator's diagnostics of a hosted run keep.
+
+## Returning a web address
+
+A function can choose a document rather than build one: look up the page to read in a list, or build its address from a reference. Return a `Document`, an `Image` or an `Audio` whose `url` is that web address:
+
+```python
+# pricing/funcs/pages.py
+
+from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.document_content import DocumentContent
+from pipelex.system.registries.func_registry import pipe_func
+
+PRICE_PAGES = {
+    "omega": "https://example.com/omega/prices",
+    "tudor": "https://example.com/tudor/prices",
+}
+
+
+@pipe_func()
+def choose_price_page(working_memory: WorkingMemory) -> DocumentContent:
+    brand = working_memory.get_stuff_as_str(name="brand")
+    return DocumentContent(url=PRICE_PAGES[brand.lower()])
+```
+
+```toml
+# pricing/pricing.mthds
+
+[pipe.choose_price_page]
+type          = "PipeFunc"
+description   = "Choose the page listing the prices of a brand"
+inputs        = { brand = "Text" }
+output        = "Document"
+function_name = "funcs.pages.choose_price_page"
+```
+
+The address is a reference: this step does not fetch it, unless its output lists [`file_formats`](../../concepts/file-formats.md), which are checked on what the address serves. The next step, such as a [`PipeExtract`](PipeExtract.md), reads it as it reads a web address given as an input, so a page that does not answer fails that step. What the address serves is not held to the types and sizes of a file the function writes. Leave `public_url` unset: a web address is its own public address, and a different one fails the step. So does an address that is malformed or longer than 2,083 characters, the same limit as for a web address given as an input.
 
 ## The function name
 
@@ -163,6 +259,8 @@ The guard covers imports only. A file your function reads with `open()` is not c
 On a sandbox-hosted deployment, the runner never imports a method's Python. Validation proves each function's form from the method's files, and each call of a `PipeFunc` step runs in a sandbox that receives every file of the step's tree except its `.mthds` files, written at their paths in the tree, the tree's root first on the import path. The run carries none of those files: it names the step's tree by its digest, and whoever runs the call reads the files through the deployment's method file store. A run handed to a worker goes on after the folder the runner read the method from is gone, because the orchestrator that hands it over first copies the trees of the run's steps into the store the worker reads. A structure class is refused wherever the load finds one, in the library directory's own tree or in a package or repository nested in it. The sandbox generates the `structures` module from the method's concepts, so a function can `from structures import <domain>__<Concept>` without the method shipping a copy.
 
 A sandbox has no network access and reaches no storage, so the deployment hands it the data of the call: the run's working memory, the stored texts in it included, and, when the deployment's sandbox plugin hands files over, [the files of the inputs the step declares](#opening-the-file-of-an-input). The deployment reads those files itself, under the run's own read permissions, before it starts the sandbox, and hands over no other file of the run: a document of an undeclared input stays a reference. `working_memory.file_path(document)` is then called as it is locally. On a deployment whose sandbox plugin does not hand files over, it refuses every file, with an error saying that the working memory was handed none.
+
+A file a function writes with [`new_file_path`](#returning-a-file) is brought back from the sandbox by the deployment, when its sandbox plugin does so, and checked and stored there under the same rules as locally; on a deployment whose plugin does not, a step whose function returns a file fails, saying that the deployment brings no returned file back. Every address the function returns is checked on the deployment's side too, against the files of the step's declared inputs as the deployment sent them.
 
 The Daytona sandbox receives no storage credential and reaches no network. A document or an image in the working memory may carry a `public_url`, possibly a temporary signed link, which your function can read and return but cannot fetch there.
 

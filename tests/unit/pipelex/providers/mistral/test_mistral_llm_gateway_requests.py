@@ -1,7 +1,8 @@
 # The Mistral LLM worker reaches a gateway: its client points at the backend's endpoint, and an extras factory's headers ride on each call.
+# The reasoning effort it resolves is in the request's body too: an SDK can drop a value it does not know while serializing it.
 #
-# The text and structured calls are driven over a real Mistral SDK client whose transport is an `httpx.MockTransport`,
-# so the test reads the URL and the headers that reach the wire, through instructor's real loop on the structured path.
+# The text and structured calls are driven over a real Mistral SDK client whose transport is an `httpx2.MockTransport`,
+# so the test reads the URL, the headers and the body that reach the wire, through instructor's real loop on the structured path.
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import base64
 import json
 from typing import TYPE_CHECKING, Any
 
-import httpx
+import httpx2
 import pytest
 from instructor import Mode, from_mistral
 from mistralai.client import Mistral
@@ -19,12 +20,16 @@ from typing_extensions import override
 from pipelex.cogt.document.prompt_document import PromptDocumentBase64, PromptDocumentUri
 from pipelex.cogt.image.prompt_image import PromptImageDetail, PromptImageUri
 from pipelex.cogt.inference.inference_constants import InferenceOutputType
+from pipelex.cogt.llm.llm_job_components import ReasoningEffort
 from pipelex.cogt.llm.llm_prompt import LLMPrompt
+from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.plugins.backend_extras_factory import BackendExtrasFactory
+from pipelex.providers.mistral.mistral_config import MistralConfig, MistralReasoningLevel
 from pipelex.providers.mistral.mistral_exceptions import MistralWorkerConfigurationError
 from pipelex.providers.mistral.mistral_factory import MistralFactory
 from pipelex.providers.mistral.mistral_llm_worker import MistralLLMWorker
 from tests.helpers.instructor_test_utils import DummySchema, make_llm_job
+from tests.helpers.reasoning_levels import make_llm_spec, patch_llm_config, shipped_llm_config
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -92,17 +97,19 @@ class _RecordingTransport:
 
     def __init__(self, answer: dict[str, Any]):
         self.answer = answer
-        self.requests: list[httpx.Request] = []
+        self.requests: list[httpx2.Request] = []
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
-        return httpx.Response(200, json=self.answer)
+        return httpx2.Response(200, json=self.answer)
 
-    def make_client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(transport=httpx.MockTransport(self.handle))
+    def make_client(self) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(self.handle))
 
 
-def _llm_worker(mocker: MockerFixture, *, transport: _RecordingTransport, extras_factory: BackendExtrasFactory | None) -> MistralLLMWorker:
+def _llm_worker(
+    mocker: MockerFixture, *, transport: _RecordingTransport, extras_factory: BackendExtrasFactory | None, sends_reasoning: bool = False
+) -> MistralLLMWorker:
     """A worker whose text and instructor clients share one SDK client pointed at the gateway endpoint."""
     sdk_client = Mistral(api_key="test-key", server_url=_GATEWAY_ENDPOINT, async_client=transport.make_client())
     worker = object.__new__(MistralLLMWorker)
@@ -118,8 +125,9 @@ def _llm_worker(mocker: MockerFixture, *, transport: _RecordingTransport, extras
     worker.mistral_factory = MistralFactory()
     worker.mistral_client_for_text = sdk_client
     worker.instructor_for_objects = from_mistral(client=sdk_client, mode=Mode.TOOLS, use_async=True)
-    # The reasoning setting is not under test: the worker sends none, as the SDK's own UNSET
-    mocker.patch.object(MistralLLMWorker, "_resolve_reasoning_effort", return_value=UNSET)
+    if not sends_reasoning:
+        # The reasoning setting is not under test: the worker sends none, as the SDK's own UNSET
+        mocker.patch.object(MistralLLMWorker, "_resolve_reasoning_effort", return_value=UNSET)
     return worker
 
 
@@ -206,3 +214,25 @@ class TestMistralLLMGatewayRequests:
             {"type": "document_url", "document_url": f"data:application/pdf;base64,{_PDF_BASE64}"},
             {"type": "document_url", "document_url": _DOCUMENT_HTTP_URL},
         ]
+
+    @pytest.mark.parametrize("is_structured", [True, False])
+    @pytest.mark.parametrize("level", list(MistralReasoningLevel))
+    async def test_every_reasoning_level_reaches_the_wire(self, mocker: MockerFixture, level: MistralReasoningLevel, is_structured: bool) -> None:
+        """The SDK leaves out of the body, without an error, an effort its own type does not name, as mistralai 2.x did with `max`."""
+        mistral_config = MistralConfig.model_validate(shipped_llm_config()["mistral"])
+        transport = _RecordingTransport(_TOOL_ANSWER if is_structured else _TEXT_ANSWER)
+        worker = _llm_worker(mocker, transport=transport, extras_factory=None, sends_reasoning=True)
+        patch_llm_config(mocker, module="pipelex.providers.mistral.mistral_llm_worker", provider="mistral", provider_config=mistral_config)
+        worker.inference_model = make_llm_spec(
+            sdk="mistral", thinking_mode=ThinkingMode.MANUAL, reasoning_levels=[accepted.value for accepted in MistralReasoningLevel]
+        )
+        llm_job = make_llm_job(mocker)
+        llm_job.job_params.reasoning_effort = ReasoningEffort(level.value)
+
+        if is_structured:
+            await worker._gen_object(llm_job=llm_job, schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        else:
+            await worker._gen_text(llm_job=llm_job)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        (request,) = transport.requests
+        assert json.loads(request.content)["reasoning_effort"] == level.value

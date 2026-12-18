@@ -45,8 +45,8 @@ class FalErrorHandlingCases:
             "bad_request_400",
             400,
             "Invalid parameter",
-            InferenceErrorCategory.CONTENT,
-            UserActionKind.CHANGE_INPUT,
+            InferenceErrorCategory.UNKNOWN,
+            UserActionKind.CONTACT_SUPPORT,
         ),
         (
             # An image generation is billed and not idempotent, so a failure after it was sent is an unknown outcome.

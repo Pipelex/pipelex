@@ -13,6 +13,8 @@ Two steps do the work, and this guide shows how they fit together:
 
 The reference pages hold every field and every rule; this page shows the shape of the two methods and the rules an author runs into first.
 
+A third way needs no declared columns: a [`PipeFunc`](pipes/pipe-operators/PipeFunc.md#returning-a-file) can open the workbook with `openpyxl`, add the rows and return the workbook as a file it built, which keeps whatever formatting `openpyxl` keeps. It suits a method whose target columns are known only when it runs.
+
 !!! note "The document generation plugin writes the workbook"
     An `xlsx` step is printed by the `pipelex-xlsx` engine of the Pipelex document generation plugin, which the hosted Pipelex API runs. A runtime without the plugin refuses a method with such a step when it loads, naming the missing engine (see [Document engines](pipes/pipe-operators/PipeDocGen.md#document-engines)). Reading the workbook with `PipeStructure` needs only Pipelex, with the `tabular` extra when you run it yourself.
 

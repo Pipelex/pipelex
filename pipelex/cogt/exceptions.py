@@ -122,6 +122,7 @@ INFERENCE_FAILURE_CODES: tuple[ErrorCode, ...] = (
     PipelexErrorCode.CONFIG_INVALID,
     PipelexErrorCode.CONFIG_CREDENTIAL_MISSING,
     PipelexErrorCode.BILLING_CREDIT_EXHAUSTED,
+    PipelexErrorCode.PROVIDER_REQUEST_REFUSED,
 )
 
 

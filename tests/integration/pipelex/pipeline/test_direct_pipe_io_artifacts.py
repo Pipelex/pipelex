@@ -47,13 +47,13 @@ prompt = "Say $subject"
 """
 
 
-def _config(*, generate_graph: bool, graphspec_json: bool = True) -> PipelineExecutionConfig:
+def _config(*, generate_graph: bool, graphspec_json: bool = True, reactflow_html: bool = True) -> PipelineExecutionConfig:
     config = get_config().interpreter.pipeline_execution.with_execution_overrides(
         generate_graph=generate_graph,
         generate_usage=False,
         mock_inputs=True,
     )
-    inclusion = config.graph.graphs_inclusion.model_copy(update={"graphspec_json": graphspec_json})
+    inclusion = config.graph.graphs_inclusion.model_copy(update={"graphspec_json": graphspec_json, "reactflow_html": reactflow_html})
     return config.model_copy(update={"graph": config.graph.model_copy(update={"graphs_inclusion": inclusion})})
 
 
@@ -115,12 +115,20 @@ class TestDirectPipeIOArtifacts:
         assert pipe_output.pipe_io_artifacts_error is not None
         assert "simulated render failure" in pipe_output.pipe_io_artifacts_error
 
-    async def test_graphspec_json_off_carries_no_artifacts(self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture) -> None:
-        """The artifacts are the graphspec's companions: a run that writes no graphspec builds none, whatever else it renders."""
+    async def test_the_page_alone_carries_artifacts(self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture) -> None:
+        """The ReactFlow page shows its values from the artifacts, so a run writing the page and no graphspec builds them."""
+        self._enable_ndjson_tracing(mocker, str(tmp_path_factory.mktemp("traces_artifacts_page_alone")))
+
+        pipe_output = await self._run(_config(generate_graph=True, graphspec_json=False))
+
+        assert pipe_output.pipe_io_artifacts is not None
+
+    async def test_neither_graphspec_nor_page_carries_no_artifacts(self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture) -> None:
+        """The artifacts describe the graphspec and the page: a run that writes neither builds none, whatever else it renders."""
         self._enable_ndjson_tracing(mocker, str(tmp_path_factory.mktemp("traces_artifacts_no_graphspec")))
         builder = mocker.patch("pipelex.pipe_run.pipe_run.build_pipe_io_artifacts")
 
-        pipe_output = await self._run(_config(generate_graph=True, graphspec_json=False))
+        pipe_output = await self._run(_config(generate_graph=True, graphspec_json=False, reactflow_html=False))
 
         assert pipe_output.graph_spec is not None
         assert pipe_output.pipe_io_artifacts is None

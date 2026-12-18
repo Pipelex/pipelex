@@ -97,7 +97,7 @@ def _resolve_sdk_exception_type(exc: BaseException, *, status_code: int | None) 
 
 
 # The transport error classes of the HTTP clients an SDK may send through besides httpx, by module and class name:
-# httpx2, httpx's fork, through which google-genai 3 sends, and aiohttp, through which it sends whenever aiohttp is installed:
+# httpx2, httpx's fork, through which google-genai 3 and mistralai 3 send, and aiohttp, through which google-genai sends whenever it is installed:
 # its connection and payload errors, not its base `ClientError`, which also covers a URL it refuses
 _OPTIONAL_TRANSPORT_ERRORS: tuple[tuple[str, str], ...] = (
     ("httpx2", "TransportError"),
@@ -263,8 +263,8 @@ class ProviderErrorMetadata(BaseModel):
         Checks the structured ``provider_error_code`` (e.g. FAL surfaces
         ``ContentPolicyViolation`` here without echoing it into the message),
         the rendered ``message``, and the in-process ``body`` payload. ``body``
-        is scanned because Azure REST returns the safety phrasing only in the
-        response body — never in the ``HTTPStatusError`` message — and ``body``
+        is scanned because a provider may say it elsewhere than in the sentence the
+        message carries, as Azure REST does in its error's code, and ``body``
         is ``exclude=True`` on serialization so the scan stays in-process.
         """
         if self.provider_error_code and "contentpolicy" in self.provider_error_code.lower():
@@ -283,7 +283,7 @@ class ProviderErrorMetadata(BaseModel):
         (OpenAI puts ``context_length_exceeded`` in ``code`` beside a generic ``type``, which the Extract step
         prefers), then the wording each provider gives such a refusal, in its rendered message or in the in-process
         ``body``, as the content-policy check reads them: a raw ``httpx`` error, such as Azure REST's, renders only
-        its status and URL, and keeps the provider's words in the body alone. The classifier reads it on a 400 and on
+        its status and URL, and its message adds one sentence of the body, cut at a length. The classifier reads it on a 400 and on
         any other 4xx, which a gateway may answer such a refusal with, and the Render step words its next step from
         the code the classifier picks, so a phrase in a 5xx, or quoted in a failure that reached no status, says
         nothing.
@@ -1051,6 +1051,36 @@ def _parse_response_text_body(response: Any) -> tuple[Any | None, str | None]:
     return parsed_dict, code
 
 
+# The most characters of a provider's own words an extractor adds to an exception's text, its first ones
+_MAX_REFUSAL_WORDS_LENGTH = 1000
+
+
+def _with_refusal_words(*, message: str, body: Any) -> str:
+    """Add to an exception's text the provider's own sentence, read from the error body, when the text leaves it out.
+
+    An ``httpx.HTTPStatusError``, which is all Azure REST raises, renders its status and its URL alone, and the hub
+    renders nothing of a body in some shapes. The message is the one place whoever runs the runtime reads why the
+    provider refused. The body itself stays in-process, since it can carry account ids or credential fragments, so only
+    the sentence a JSON error body states is taken, ``error.message``, ``error``, ``message`` or ``detail``, never its
+    other members, and nothing of a body in any other form. To be called for an error answer alone: a successful body
+    can hold what the model generated.
+    """
+    if not isinstance(body, dict):
+        return message
+    body_dict = cast("dict[str, Any]", body)
+    error_section: Any = body_dict.get("error")
+    nested_message: Any = cast("dict[str, Any]", error_section).get("message") if isinstance(error_section, dict) else error_section
+    for candidate in (nested_message, body_dict.get("message"), body_dict.get("detail")):
+        if isinstance(candidate, str) and candidate.strip():
+            words = candidate.strip()
+            if words in message:
+                return message
+            if len(words) > _MAX_REFUSAL_WORDS_LENGTH:
+                words = f"{words[:_MAX_REFUSAL_WORDS_LENGTH]}…"
+            return f"{message}\n{words}"
+    return message
+
+
 def _google_provider_error_code_from_details(details: Any) -> str | None:
     """Read the symbolic ``status`` (e.g. ``RESOURCE_EXHAUSTED``) from a Google error payload.
 
@@ -1159,13 +1189,15 @@ def extract_azure_metadata(exc: BaseException) -> ProviderErrorMetadata:
     exception layer like Anthropic/OpenAI. We read fields off ``exc.response``
     when available (status code, headers, body) and JSON-parse the body on a
     best-effort basis. ``httpx.ConnectError`` / ``httpx.TimeoutException`` carry
-    only a request; every status-related field comes back as ``None``.
+    only a request; every status-related field comes back as ``None``. The exception's text names the status and the
+    URL alone, so the message adds the body's own sentence (see ``_with_refusal_words``).
     """
-    return _build_azure_metadata(
+    metadata = _build_azure_metadata(
         response=getattr(exc, "response", None),
         sdk_exception_type=type(exc).__name__,
         message=describe_exception_without_input(exc=exc),
     )
+    return metadata.model_copy(update={"message": _with_refusal_words(message=metadata.message, body=metadata.body)})
 
 
 def extract_azure_metadata_from_response(response: Any, *, sdk_exception_type: str, message: str) -> ProviderErrorMetadata:
@@ -1251,7 +1283,10 @@ def extract_huggingface_metadata(exc: BaseException) -> ProviderErrorMetadata:
     mirrored onto ``exc.request_id`` by ``HfHubHTTPError.__init__`` (sourced from
     headers like ``X-Request-Id`` / ``X-Amzn-Trace-Id`` / ``X-Amz-Cf-Id``).
     Network-level failures (``InferenceTimeoutError``, raw ``httpx`` exceptions)
-    carry no response metadata; every status field comes back as ``None``.
+    carry no response metadata; every status field comes back as ``None``. The hub
+    renders a body's ``error`` and ``errors`` into its text and drops any other
+    shape, such as ``{"detail": ...}``, whose sentence the message then adds (see
+    ``_with_refusal_words``).
     """
     response = getattr(exc, "response", None)
     status_code = getattr(response, "status_code", None)
@@ -1268,7 +1303,7 @@ def extract_huggingface_metadata(exc: BaseException) -> ProviderErrorMetadata:
     return ProviderErrorMetadata(
         provider=ProviderName.HUGGINGFACE,
         sdk_exception_type=type(exc).__name__,
-        message=describe_exception_without_input(exc=exc),
+        message=_with_refusal_words(message=describe_exception_without_input(exc=exc), body=body),
         status_code=status_code,
         request_id=request_id,
         retry_after_seconds=retry_after_seconds,

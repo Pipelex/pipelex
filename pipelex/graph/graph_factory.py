@@ -6,6 +6,7 @@ JSON, Mermaid (mermaidflow), ReactFlow, and HTML content.
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
@@ -15,20 +16,22 @@ from pipelex.core.pipes.pipe_io_artifacts import (
     INPUT_FORM_FILE_NAME,
     OUTPUT_FORM_FILE_NAME,
     PIPE_IO_CONTRACTS_FILE_NAME,
+    PipeIOArtifacts,
     render_pipe_io_artifact_files,
 )
 from pipelex.graph.mermaidflow.mermaid_html import render_mermaid_html_async, render_mermaid_html_with_data_async
 from pipelex.graph.mermaidflow.mermaidflow_factory import MermaidflowFactory
 from pipelex.graph.reactflow.reactflow_html import generate_reactflow_html_async
 from pipelex.system.telemetry.otel_constants import OTelLogAttr
+from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.string_utils import snake_to_title_case
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from pipelex.core.pipes.pipe_io_artifacts import PipeIOArtifacts
     from pipelex.graph.graph_config import GraphConfig
     from pipelex.graph.graphspec import GraphSpec
+    from pipelex.graph.method_source import MethodSource
     from pipelex.tools.misc.chart_utils import FlowchartDirection
 
 
@@ -69,6 +72,7 @@ async def generate_graph_outputs(
     direction: FlowchartDirection | None = None,
     include_subgraphs: bool = True,
     pipe_io_artifacts: PipeIOArtifacts | None = None,
+    method_sources: list[MethodSource] | None = None,
 ) -> GraphOutputs:
     """Generate graph outputs from a GraphSpec based on configuration.
 
@@ -87,8 +91,12 @@ async def generate_graph_outputs(
         direction: Flowchart direction override for both Mermaid and ReactFlow outputs. When None, each renderer uses its own config default.
         include_subgraphs: Whether to render controller hierarchy as subgraphs in Mermaid output.
         pipe_io_artifacts: The run's I/O artifacts (`PipeOutput.pipe_io_artifacts`), rendered as the
-            graphspec's three companion files when the graphspec itself is included. None when the run
-            carried none, in which case the companions stay None.
+            graphspec's three companion files when the graphspec itself is included, and embedded in the
+            ReactFlow page, which shows no recorded value without them. None when the run carried none, in
+            which case the companions stay None.
+        method_sources: The method's `.mthds` files the graph was built from (`PipeOutput.method_sources`), which
+            the ReactFlow page embeds. None when the caller holds none, in which case the page holds the graph alone,
+            as it does when the config's `data_inclusion.pipe_and_concept_registry` is off.
 
     Returns:
         GraphOutputs containing generated content as strings (None for disabled outputs).
@@ -148,6 +156,10 @@ async def generate_graph_outputs(
             graph_spec,
             config=effective_rf_config,
             title=page_title,
+            # The registries hold the method's definitions, so a config that leaves them out leaves the source out too.
+            method_sources=method_sources if graph_config.data_inclusion.pipe_and_concept_registry else None,
+            # Declarations, like the companion files beside the graphspec: no data inclusion setting leaves either out.
+            pipe_io_artifacts=pipe_io_artifacts,
         )
 
     return GraphOutputs(
@@ -226,3 +238,30 @@ def save_graph_outputs_to_dir(
         saved_files["reactflow_html"] = file_path
 
     return saved_files
+
+
+def read_pipe_io_artifacts_from_dir(*, directory: Path) -> PipeIOArtifacts | None:
+    """Read back the companions `save_graph_outputs_to_dir` writes beside a graphspec.
+
+    Args:
+        directory: The graphspec's own directory, which its companions sit in whatever the graphspec file is called.
+
+    Returns:
+        The artifacts, or None when the three files are not all there or do not read as artifacts. They only say how a
+        graph's values are shown, so an unreadable one is logged and never costs the caller its graph.
+    """
+    paths = {
+        "pipe_io_contracts": directory / PIPE_IO_CONTRACTS_FILE_NAME,
+        "input_form": directory / INPUT_FORM_FILE_NAME,
+        "output_form": directory / OUTPUT_FORM_FILE_NAME,
+    }
+    if not all(path.is_file() for path in paths.values()):
+        return None
+    try:
+        return PipeIOArtifacts.model_validate({name: json.loads(path.read_text(encoding="utf-8")) for name, path in paths.items()})
+    except (OSError, ValueError) as read_error:
+        log.warning(
+            "The I/O artifacts beside a graphspec could not be read",
+            fields={OTelLogAttr.FILE_PATH: str(directory), **error_fields(exc=read_error, validated_type=PipeIOArtifacts)},
+        )
+        return None

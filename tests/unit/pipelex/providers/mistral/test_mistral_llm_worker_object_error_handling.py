@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import httpx
+import httpx2
 import pytest
 from mistralai.client import Mistral
 from mistralai.client.errors import MistralError
@@ -24,9 +24,9 @@ from pipelex.providers.mistral.mistral_llm_worker import MistralLLMWorker
 from tests.helpers.instructor_test_utils import DummySchema, make_llm_job, wrap_in_instructor_retry
 
 
-def _mock_httpx_response(status_code: int, headers: dict[str, str] | None = None, text: str = "") -> httpx.Response:
-    request = httpx.Request("POST", "https://api.mistral.ai/v1/chat/completions")
-    return httpx.Response(status_code=status_code, request=request, headers=headers or {}, text=text)
+def _mock_httpx_response(status_code: int, headers: dict[str, str] | None = None, text: str = "") -> httpx2.Response:
+    request = httpx2.Request("POST", "https://api.mistral.ai/v1/chat/completions")
+    return httpx2.Response(status_code=status_code, request=request, headers=headers or {}, text=text)
 
 
 def _make_mistral_error(
@@ -148,7 +148,7 @@ class TestMistralLLMWorkerObjectErrorHandling:
         assert metadata is not None
         assert metadata.status_code == 400
 
-    async def test_wrapped_bad_request_generic_is_content(self, mocker: MockerFixture) -> None:
+    async def test_wrapped_bad_request_generic_is_an_unexplained_refusal(self, mocker: MockerFixture) -> None:
         worker = _make_worker(mocker)
         sdk_exc = _make_mistral_error(400, "Invalid parameter: temperature must be between 0 and 1")
         wrapped = wrap_in_instructor_retry(sdk_exc)
@@ -157,9 +157,9 @@ class TestMistralLLMWorkerObjectErrorHandling:
         with pytest.raises(LLMCompletionError) as exc_info:
             await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-        assert exc_info.value.error_category is InferenceErrorCategory.CONTENT
+        assert exc_info.value.error_category is InferenceErrorCategory.UNKNOWN
         assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHANGE_INPUT
+        assert exc_info.value.user_action.kind is UserActionKind.CONTACT_SUPPORT
         metadata = exc_info.value.provider_metadata
         assert metadata is not None
         assert metadata.status_code == 400
@@ -262,8 +262,8 @@ class TestMistralLLMWorkerObjectErrorHandling:
         [
             (_make_mistral_error(500, "Internal server error"), InferenceErrorCategory.TRANSIENT),
             (_make_mistral_error(429, "Rate limit exceeded. Please retry after 20s"), InferenceErrorCategory.TRANSIENT),
-            (httpx.ConnectError("Connection refused"), InferenceErrorCategory.TRANSIENT),
-            (httpx.ReadTimeout("Read timed out"), InferenceErrorCategory.TRANSIENT),
+            (httpx2.ConnectError("Connection refused"), InferenceErrorCategory.TRANSIENT),
+            (httpx2.ReadTimeout("Read timed out"), InferenceErrorCategory.TRANSIENT),
         ],
     )
     async def test_raw_sdk_transport_error_is_classified(
@@ -272,8 +272,8 @@ class TestMistralLLMWorkerObjectErrorHandling:
         sdk_exc: Exception,
         expected_category: InferenceErrorCategory,
     ) -> None:
-        """W2.3 regression: a raw ``MistralError`` / ``httpx`` transport exception from
-        ``create_with_completion`` is classified, never flattened to ``UNKNOWN``. The ``httpx``
+        """W2.3 regression: a raw ``MistralError`` / ``httpx2`` transport exception from
+        ``create_with_completion`` is classified, never flattened to ``UNKNOWN``. The ``httpx2``
         cases cover the Mistral SDK's habit of letting raw connection / timeout errors propagate
         outside the ``MistralError`` hierarchy — which the worker's added ``except`` clause catches.
         """

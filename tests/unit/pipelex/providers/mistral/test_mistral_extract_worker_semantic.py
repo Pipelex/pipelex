@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import httpx
+import httpx2
 import pytest
 from mistralai.client.errors import MistralError
 from mthds.protocol.problem.registry import CoreCode
@@ -21,8 +21,8 @@ from pipelex.tools.uri.prepared_file import PreparedFileLocalPath
 
 
 def _make_mistral_error(status_code: int, message: str) -> MistralError:
-    request = httpx.Request("POST", "https://api.mistral.ai/v1/ocr")
-    response = httpx.Response(status_code=status_code, request=request, headers={"x-request-id": "mst-1"})
+    request = httpx2.Request("POST", "https://api.mistral.ai/v1/ocr")
+    response = httpx2.Response(status_code=status_code, request=request, headers={"x-request-id": "mst-1"})
     return MistralError(message, raw_response=response)
 
 
@@ -65,7 +65,7 @@ class TestMistralExtractWorkerSemantic:
             # NOTE: a 404 is not in this parametrized set — the Extract worker specializes
             # it to ExtractModelNotFoundError, covered by its own dedicated test.
             (400, "Request blocked by content_policy", InferenceErrorCategory.CONTENT, UserActionKind.CHANGE_INPUT),
-            (400, "Invalid request", InferenceErrorCategory.CONTENT, UserActionKind.CHANGE_INPUT),
+            (400, "Invalid request", InferenceErrorCategory.UNKNOWN, UserActionKind.CONTACT_SUPPORT),
             (500, "Server error", InferenceErrorCategory.TRANSIENT, UserActionKind.WAIT_AND_RETRY),
             # Unrecognized 4xx (e.g. 418) classifies as non-retryable CONFIGURATION via the unified ladder.
             (418, "I'm a teapot", InferenceErrorCategory.CONFIGURATION, UserActionKind.CHANGE_INPUT),
@@ -108,23 +108,23 @@ class TestMistralExtractWorkerSemantic:
     @pytest.mark.parametrize(
         ("exc_class", "expected_sdk_type"),
         [
-            (httpx.ConnectError, "ConnectError"),
-            (httpx.ConnectTimeout, "ConnectTimeout"),
-            (httpx.ReadError, "TransportError"),
-            (httpx.RemoteProtocolError, "TransportError"),
+            (httpx2.ConnectError, "ConnectError"),
+            (httpx2.ConnectTimeout, "ConnectTimeout"),
+            (httpx2.ReadError, "TransportError"),
+            (httpx2.RemoteProtocolError, "TransportError"),
         ],
     )
     async def test_httpx_transport_error_image_path_is_wrapped_as_transient(
         self,
         mocker: MockerFixture,
-        exc_class: type[httpx.TransportError],
+        exc_class: type[httpx2.TransportError],
         expected_sdk_type: str,
     ) -> None:
-        """A direct httpx.TransportError on the image OCR path must surface as TRANSIENT
+        """A direct httpx2.TransportError on the image OCR path must surface as TRANSIENT
         ExtractJobFailureError, matching the Mistral LLM worker's transport-error handling.
         """
         worker = _make_worker(mocker)
-        request = httpx.Request("POST", "https://api.mistral.ai/v1/ocr")
+        request = httpx2.Request("POST", "https://api.mistral.ai/v1/ocr")
         sdk_exc = exc_class("transport failure", request=request)
         cast_client: Any = worker.mistral_client
         cast_client.ocr.process_async.side_effect = sdk_exc
@@ -154,13 +154,13 @@ class TestMistralExtractWorkerSemantic:
         self,
         mocker: MockerFixture,
     ) -> None:
-        """The document OCR path must also catch httpx.TransportError. Without this, a
+        """The document OCR path must also catch httpx2.TransportError. Without this, a
         statusless transport failure escapes raw and bypasses the Extract/Classify/Render
         pipeline.
         """
         worker = _make_worker(mocker)
-        request = httpx.Request("POST", "https://api.mistral.ai/v1/ocr")
-        sdk_exc = httpx.ReadError("connection reset", request=request)
+        request = httpx2.Request("POST", "https://api.mistral.ai/v1/ocr")
+        sdk_exc = httpx2.ReadError("connection reset", request=request)
         cast_client: Any = worker.mistral_client
         cast_client.ocr.process_async.side_effect = sdk_exc
 
@@ -206,7 +206,7 @@ class TestMistralExtractWorkerSemantic:
                 id="rate_limited",
             ),
             pytest.param(
-                httpx.ConnectTimeout("connect timed out", request=httpx.Request("POST", "https://api.mistral.ai/v1/files")),
+                httpx2.ConnectTimeout("connect timed out", request=httpx2.Request("POST", "https://api.mistral.ai/v1/files")),
                 InferenceErrorCategory.TRANSIENT,
                 UserActionKind.WAIT_AND_RETRY,
                 id="transport_error",
@@ -217,7 +217,7 @@ class TestMistralExtractWorkerSemantic:
         self,
         mocker: MockerFixture,
         tmp_path: Path,
-        sdk_exc: MistralError | httpx.TransportError,
+        sdk_exc: MistralError | httpx2.TransportError,
         expected_category: InferenceErrorCategory,
         expected_kind: UserActionKind,
     ) -> None:

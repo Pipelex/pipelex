@@ -20,6 +20,7 @@ from pipelex.cogt.inference.error_render import render_inference_error
 from pipelex.cogt.inference.provider_name import ProviderName
 from pipelex.cogt.inference.service_error_vocabulary import ServiceErrorCode, ServiceErrorVocabulary
 from pipelex.errors.problem import ProblemView
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -92,8 +93,9 @@ class TestClassification:
         classification = classify_inference_error(_metadata(status_code=400, code="svc-unheard-of"), family=InferenceErrorFamily.LLM)
 
         assert classification.service_error_code is None
-        assert classification.category == InferenceErrorCategory.CONTENT
-        assert classification.user_action_kind == UserActionKind.CHANGE_INPUT
+        assert classification.category == InferenceErrorCategory.UNKNOWN
+        assert classification.error_code == PipelexErrorCode.PROVIDER_REQUEST_REFUSED
+        assert classification.user_action_kind == UserActionKind.CONTACT_SUPPORT
 
     @pytest.mark.parametrize("vocabulary", [None, ServiceErrorVocabulary({})], ids=["no-vocabulary", "empty-vocabulary"])
     def test_without_the_contribution_the_ladder_reads_the_status(self, mocker: MockerFixture, vocabulary: ServiceErrorVocabulary | None) -> None:
@@ -102,7 +104,8 @@ class TestClassification:
         classification = classify_inference_error(_metadata(status_code=400, code=_NOT_CONFIGURED.code), family=InferenceErrorFamily.LLM)
 
         assert classification.service_error_code is None
-        assert classification.category == InferenceErrorCategory.CONTENT
+        assert classification.category == InferenceErrorCategory.UNKNOWN
+        assert classification.error_code == PipelexErrorCode.PROVIDER_REQUEST_REFUSED
 
     def test_a_statusless_failure_never_reads_the_vocabulary(self, mocker: MockerFixture) -> None:
         """A transport failure carries no code a service rendered; it stays a transient network error."""

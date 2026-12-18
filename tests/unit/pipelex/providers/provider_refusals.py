@@ -12,6 +12,7 @@ from typing import Any
 import anthropic
 import botocore.session
 import httpx
+import httpx2
 import openai
 import pytest
 from botocore.exceptions import ClientError
@@ -71,7 +72,10 @@ def anthropic_status_refusal(*, body: Body, status_code: int) -> BaseException:
 
 
 def mistral_refusal(body: Body) -> BaseException:
-    with httpx.Client(transport=answering(body=body)) as http_client:
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(status_code=400, json=body, request=request)
+
+    with httpx2.Client(transport=httpx2.MockTransport(handle)) as http_client:
         client = Mistral(api_key="unused-in-this-test", server_url=ORIGIN, client=http_client)
         with pytest.raises(MistralError) as exc_info:
             client.chat.complete(model="mistral-large-latest", messages=[UserMessage(content="Summarize the contract.")])

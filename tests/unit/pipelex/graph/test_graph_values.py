@@ -152,25 +152,18 @@ class TestGraphValues:
         embedded: dict[str, Any] = json.loads(html[start:end])
         return embedded
 
-    def test_each_value_sits_on_the_one_item_the_viewer_reads(self) -> None:
+    def test_the_page_embeds_each_value_once_in_the_table(self) -> None:
+        """The viewer reads a value from `stuff_data` by digest, so the page embeds the spec as it is."""
         graph = _graph(
             nodes=[
                 _node(node_id="read_1", inputs=[IOSpec(name="brief", digest="d_brief")], outputs=[IOSpec(name="report", digest="d_report")]),
                 _node(node_id="read_2", inputs=[IOSpec(name="brief", digest="d_brief"), IOSpec(name="report", digest="d_report")]),
-                _node(node_id="read_3", inputs=[IOSpec(name="brief", digest="d_brief")], outputs=[IOSpec(name="report", digest="d_report")]),
             ],
             stuff_data={"d_brief": "the brief", "d_report": _REPORT},
         )
 
         embedded = self._embedded_graph(graph=graph)
 
-        assert "stuff_data" not in embedded
-        placed = [
-            (node["id"], direction, item["digest"])
-            for node in embedded["nodes"]
-            for direction in ("inputs", "outputs")
-            for item in node["io"][direction]
-            if item.get("data") is not None
-        ]
-        assert placed == [("read_1", "inputs", "d_brief"), ("read_1", "outputs", "d_report")]
-        assert embedded["nodes"][0]["io"]["outputs"][0]["data"] == _REPORT
+        assert embedded["stuff_data"] == {"d_brief": "the brief", "d_report": _REPORT}
+        items = [item for node in embedded["nodes"] for direction in ("inputs", "outputs") for item in node["io"][direction]]
+        assert all(item.get("data") is None for item in items)

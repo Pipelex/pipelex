@@ -14,7 +14,7 @@ info:
   license:
     name: Elastic License 2.0
     identifier: Elastic-2.0
-  version: 0.138.2
+  version: 0.141.0
 paths:
   /health:
     get:
@@ -388,9 +388,10 @@ paths:
                     a 422 `security.input_path_refused`, a malformed entry is a 422 `request.invalid`, and hash entries the
                     runner does not hold are one 422 `request.blobs_missing` whose `missing_blobs` parameter lists every such
                     hash. Its `.mthds` files are the method''s bundles and every other file is one a step may read, such as
-                    a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`, the run starts at the `main_pipe`
-                    of the `METHODS.toml` at the tree''s root, or else at the one `main_pipe` its bundles declare. Custom
-                    `.py` is only honored on a sandbox-hosted deployment.'
+                    a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`, the run starts at the method''s entry
+                    pipe: the `main_pipe` of the `METHODS.toml` at the tree''s root, in a domain exporting it, or, in a method
+                    with no manifest, the one `main_pipe` its bundles declare. Custom `.py` is only honored on a sandbox-hosted
+                    deployment.'
                 dependencies:
                   anyOf:
                   - additionalProperties:
@@ -688,9 +689,24 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDocument'
+        '502':
+          description: 'An upstream service failed the run. The inference provider: `provider.unavailable`, `provider.failed`,
+            `provider.quota_exhausted`, `provider.credential_refused`, or `pipelex.provider.request_refused`, a request the
+            provider refused for a reason the runtime does not recognize. Or `method.fetch_failed` — the `method_ref` repository
+            could not be fetched. The problem''s `retry` says whether to send the request again.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
         '503':
           description: '`runtime.unavailable` — the `method_ref` fetch did not end within `METHOD_FETCH_DEADLINE_SECONDS`,
             its wait for a fetch thread included. Send the request again after a while.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
+        '504':
+          description: '`provider.timeout` — the inference provider did not answer in time.'
           content:
             application/problem+json:
               schema:
@@ -910,9 +926,10 @@ paths:
                     a 422 `security.input_path_refused`, a malformed entry is a 422 `request.invalid`, and hash entries the
                     runner does not hold are one 422 `request.blobs_missing` whose `missing_blobs` parameter lists every such
                     hash. Its `.mthds` files are the method''s bundles and every other file is one a step may read, such as
-                    a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`, the run starts at the `main_pipe`
-                    of the `METHODS.toml` at the tree''s root, or else at the one `main_pipe` its bundles declare. Custom
-                    `.py` is only honored on a sandbox-hosted deployment.'
+                    a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`, the run starts at the method''s entry
+                    pipe: the `main_pipe` of the `METHODS.toml` at the tree''s root, in a domain exporting it, or, in a method
+                    with no manifest, the one `main_pipe` its bundles declare. Custom `.py` is only honored on a sandbox-hosted
+                    deployment.'
                 dependencies:
                   anyOf:
                   - additionalProperties:
@@ -1216,35 +1233,36 @@ paths:
         \ could be produced*.\n\nResponse contract:\n\n- **Valid verdict (200, `is_valid: true`):** the `ValidReport` arm\
         \ — the canonical report\n  (primary `bundle_blueprint`, `pipe_io_contracts` keyed by namespaced `pipe_ref`, per-pipe\n\
         \  `validated_pipes` sweep outcomes, `pending_signatures` + `is_runnable` runnability verdict,\n  best-effort `graph_spec`)\
-        \ plus the wire extras (`mthds_contents` echo, `message`,\n  `default_pipe_ref`). The graph is drawn from the pipe\
-        \ a selector-less run of this request\n  would execute: on a `method_ref` request whose manifest names a `main_pipe`,\
-        \ that pipe;\n  otherwise the primary blueprint's `main_pipe`. A bundle that declares no `main_pipe`, with\n  no manifest\
-        \ naming one, validates fine and carries `graph_spec=null`, and so does a\n  manifest `main_pipe` the closure does\
-        \ not resolve. Pending signatures are reported as `pending_signatures` +\n  `is_runnable: false`, never as an error.\
-        \ `default_pipe_ref` names the pipe a selector-less\n  run of this same request would execute — on a `method_ref`\
-        \ request that is the fetched\n  manifest's `main_pipe`, which the canonical report cannot see, so the field is the\
-        \ only\n  signal a consumer can project a by-address entry signature from.\n  The opt-in `views` tokens `input_form`\
-        \ and `output_form` additionally attach the per-pipe\n  input-form and output-form descriptors as same-named top-level\
-        \ fields, keyed like\n  `pipe_io_contracts`; without a token the matching field is absent and the body is\n  byte-identical\
-        \ to a request that omits `views`. They are separate tokens because they answer\n  separate questions — a caller building\
-        \ a fill-in form wants the inputs, a caller rendering a\n  result or registering a tool signature with a return type\
-        \ wants the output.\n- **Invalid verdict (200, `is_valid: false`):** the `InvalidReport` arm — `errors[]`, one problem\
-        \ item per\n  error with its own code (incl. one located item per pipe whose dry run failed, with the failure's code),\
-        \ the\n  items of the verdict's problem — + `message`, with the structural artifacts absent. The runner\n  returns\
-        \ this as a value (a `BundleValidationFailure` with validation items) regardless of backend — the\n  in-process arm\
-        \ from the bundle's `ValidateBundleError`, the dispatched arm recovered from the\n  worker — so the route maps it\
-        \ to a 200 by matching validation diagnostics, never by catching an\n  exception. A returned failure without validation\
-        \ diagnostics is a backend, configuration or runtime\n  fault, and its problem is answered as every raised failure's\
-        \ is.\n- **Either arm:** a member with no value is absent rather than `null`, at the arm's top level and in its\n\
-        \  problem items; the structured artifacts of the valid arm keep their own serialization.\n- **No verdict (non-2xx):**\
-        \ a malformed request body, an `mthds_sources` length mismatch, or\n  more or fewer than one of `files` / `method_ref`\
-        \ / `mthds_contents` is a request-shape **422**, and so is a forbidden\n  `orchestration_mode` override; a host-wiring\
-        \ programmer error or a genuine orchestrator fault is a\n  **5xx**; auth is **401/403**. A `method_ref` **resolution\
-        \ failure** is also a no-verdict condition —\n  never an `is_valid: false`: each answers the status its code declares,\
-        \ such as a **422** for a\n  malformed reference, a **502** for a failed fetch, a **404** for no matching package\
-        \ in the\n  repository and a **422** for the method's Python structure classes, and the custom-code sandbox gate\n\
-        \  a **501**. All are `application/problem+json` documents carrying a registry `code`, rendered by the\n  global handlers\
-        \ in `pipelex_api.exception_handlers` — routes never shape them."
+        \ plus the wire extras (`mthds_contents` echo, `message`,\n  `default_pipe_ref`). `default_pipe_ref` names the pipe\
+        \ a selector-less run of this same request\n  would execute, and the graph is drawn from it. For a method tree (`files`\
+        \ or `method_ref`) that is\n  the method's entry pipe by the MTHDS protocol's rule: the `main_pipe` of the `METHODS.toml`\
+        \ at its\n  root, in a domain exporting it, or, in a method with no manifest, the one `main_pipe` its bundles\n  declare.\
+        \ A tree with no entry, such as one whose manifest declares no `main_pipe` or whose\n  bundles declare several without\
+        \ a manifest, validates fine with neither field. For inline\n  `mthds_contents`, whose order is the caller's, it is\
+        \ the first declared `main_pipe`. The canonical\n  report cannot see the manifest, so the field is the only signal\
+        \ a consumer can project the entry\n  signature from. Pending signatures are reported as `pending_signatures` + `is_runnable:\
+        \ false`,\n  never as an error.\n  The opt-in `views` tokens `input_form` and `output_form` additionally attach the\
+        \ per-pipe\n  input-form and output-form descriptors as same-named top-level fields, keyed like\n  `pipe_io_contracts`;\
+        \ without a token the matching field is absent and the body is\n  byte-identical to a request that omits `views`.\
+        \ They are separate tokens because they answer\n  separate questions — a caller building a fill-in form wants the\
+        \ inputs, a caller rendering a\n  result or registering a tool signature with a return type wants the output.\n- **Invalid\
+        \ verdict (200, `is_valid: false`):** the `InvalidReport` arm — `errors[]`, one problem item per\n  error with its\
+        \ own code (incl. one located item per pipe whose dry run failed, with the failure's code), the\n  items of the verdict's\
+        \ problem — + `message`, with the structural artifacts absent. The runner\n  returns this as a value (a `BundleValidationFailure`\
+        \ with validation items) regardless of backend — the\n  in-process arm from the bundle's `ValidateBundleError`, the\
+        \ dispatched arm recovered from the\n  worker — so the route maps it to a 200 by matching validation diagnostics,\
+        \ never by catching an\n  exception. A returned failure without validation diagnostics is a backend, configuration\
+        \ or runtime\n  fault, and its problem is answered as every raised failure's is.\n- **Either arm:** a member with\
+        \ no value is absent rather than `null`, at the arm's top level and in its\n  problem items; the structured artifacts\
+        \ of the valid arm keep their own serialization.\n- **No verdict (non-2xx):** a malformed request body, an `mthds_sources`\
+        \ length mismatch, or\n  more or fewer than one of `files` / `method_ref` / `mthds_contents` is a request-shape **422**,\
+        \ and so is a forbidden\n  `orchestration_mode` override; a host-wiring programmer error or a genuine orchestrator\
+        \ fault is a\n  **5xx**; auth is **401/403**. A `method_ref` **resolution failure** is also a no-verdict condition\
+        \ —\n  never an `is_valid: false`: each answers the status its code declares, such as a **422** for a\n  malformed\
+        \ reference, a **502** for a failed fetch, a **404** for no matching package in the\n  repository and a **422** for\
+        \ the method's Python structure classes, and the custom-code sandbox gate\n  a **501**. All are `application/problem+json`\
+        \ documents carrying a registry `code`, rendered by the\n  global handlers in `pipelex_api.exception_handlers` — routes\
+        \ never shape them."
       operationId: validate_mthds_v1_validate_post
       requestBody:
         content:
@@ -1486,11 +1504,13 @@ paths:
         \ 422s (`request.invalid`); a `files` map that is not a method tree is a 422\n  `method.package_invalid`, and hash\
         \ entries this runner does not hold a 422\n  `request.blobs_missing`, as on `/validate`; custom Python on a deployment\
         \ that is not\n  sandbox-hosted is a 501 `pipelex.deployment.custom_code_requires_sandbox`, and a Python\n  structure\
-        \ class a 422 `pipelex.deployment.python_structures_refused`; a selection refusal is an\n  input 422 named for its\
-        \ failure, `request.pipe_not_found` for an unknown `pipe_ref` or a\n  single-pipe request whose chain finds no entry\
-        \ pipe, `request.pipe_ambiguous` for an ambiguous\n  one or a chain that finds several; the `method_ref` fetch outcomes\
-        \ are those of `/resolve` (404,\n  422); an artifact that cannot be derived (`PipeIOContractError`) is a 500. All\n\
-        \  `application/problem+json` documents with a registry `code`, via the global handlers."
+        \ class a 422 `pipelex.deployment.python_structures_refused`; a selection refusal is a\n  422 named for its failure,\
+        \ `request.pipe_not_found` for a `pipe_ref` naming no pipe and\n  `request.pipe_ambiguous` for a bare code matching\
+        \ several; a request for one pipe naming none,\n  over a method with no entry pipe, is the 422 a run of it answers,\
+        \ `request.pipe_unspecified`\n  when the method names no pipe to start at, `method.pipe_unresolved` or `method.ref_ambiguous`\n\
+        \  when its manifest's `main_pipe` gives none or several; the `method_ref` fetch outcomes are those of `/resolve`\
+        \ (404,\n  422); an artifact that cannot be derived (`PipeIOContractError`) is a 500. All\n  `application/problem+json`\
+        \ documents with a registry `code`, via the global handlers."
       operationId: pipe_io_v1_pipe_io_post
       requestBody:
         content:
@@ -3099,8 +3119,9 @@ components:
             entry is a 422 `request.invalid`, and hash entries the runner does not hold are one 422 `request.blobs_missing`
             whose `missing_blobs` parameter lists every such hash. Its `.mthds` files are the method''s bundles and every
             other file is one a step may read, such as a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`,
-            the run starts at the `main_pipe` of the `METHODS.toml` at the tree''s root, or else at the one `main_pipe` its
-            bundles declare. Custom `.py` is only honored on a sandbox-hosted deployment. Exactly one of `files` / `method_ref`.'
+            the run starts at the method''s entry pipe: the `main_pipe` of the `METHODS.toml` at the tree''s root, in a domain
+            exporting it, or, in a method with no manifest, the one `main_pipe` its bundles declare. Custom `.py` is only
+            honored on a sandbox-hosted deployment. Exactly one of `files` / `method_ref`.'
         dependencies:
           anyOf:
           - additionalProperties:
@@ -5792,8 +5813,9 @@ components:
             entry is a 422 `request.invalid`, and hash entries the runner does not hold are one 422 `request.blobs_missing`
             whose `missing_blobs` parameter lists every such hash. Its `.mthds` files are the method''s bundles and every
             other file is one a step may read, such as a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`,
-            the run starts at the `main_pipe` of the `METHODS.toml` at the tree''s root, or else at the one `main_pipe` its
-            bundles declare. Custom `.py` is only honored on a sandbox-hosted deployment. Exactly one of `files` / `method_ref`.'
+            the run starts at the method''s entry pipe: the `main_pipe` of the `METHODS.toml` at the tree''s root, in a domain
+            exporting it, or, in a method with no manifest, the one `main_pipe` its bundles declare. Custom `.py` is only
+            honored on a sandbox-hosted deployment. Exactly one of `files` / `method_ref`.'
         dependencies:
           anyOf:
           - additionalProperties:
@@ -7745,8 +7767,9 @@ components:
             entry is a 422 `request.invalid`, and hash entries the runner does not hold are one 422 `request.blobs_missing`
             whose `missing_blobs` parameter lists every such hash. Its `.mthds` files are the method''s bundles and every
             other file is one a step may read, such as a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`,
-            the run starts at the `main_pipe` of the `METHODS.toml` at the tree''s root, or else at the one `main_pipe` its
-            bundles declare. Custom `.py` is only honored on a sandbox-hosted deployment. Exactly one of `files` / `method_ref`.'
+            the run starts at the method''s entry pipe: the `main_pipe` of the `METHODS.toml` at the tree''s root, in a domain
+            exporting it, or, in a method with no manifest, the one `main_pipe` its bundles declare. Custom `.py` is only
+            honored on a sandbox-hosted deployment. Exactly one of `files` / `method_ref`.'
         dependencies:
           anyOf:
           - additionalProperties:
@@ -7827,9 +7850,10 @@ components:
             minLength: 1
           - type: 'null'
           title: Pipe Ref
-          description: Qualified pipe ref (`domain.pipe_code`) to select. Optional — defaults to the `main_pipe` of the `METHODS.toml`
-            at the method tree's root, else to the closure's declared `main_pipe`; a closure declaring none, or several, with
-            no manifest `main_pipe` to settle it, requires it unless `all_pipes` is set.
+          description: 'Qualified pipe ref (`domain.pipe_code`) to select. Optional — defaults to the pipe a run naming none
+            starts at: the `main_pipe` of the `METHODS.toml` at the method tree''s root, in a domain exporting it, or, in
+            a method with no manifest, the one `main_pipe` its bundles declare. A method with no such pipe, its manifest declaring
+            no `main_pipe` for one, requires it unless `all_pipes` is set.'
         all_pipes:
           type: boolean
           title: All Pipes
@@ -7869,8 +7893,8 @@ components:
           - type: 'null'
           title: Pipe Ref
           description: The qualified `domain.pipe_code` the selection resolved, read back off the resolved pipe and never
-            echoed from the request. `null` only under `all_pipes` when no pipe was requested and the method declares no single
-            entry pipe.
+            echoed from the request. `null` only under `all_pipes` when no pipe was requested and the method has no entry
+            pipe.
         pipe_io_contracts:
           additionalProperties:
             $ref: '#/components/schemas/PipeIOContract'
@@ -7894,9 +7918,10 @@ components:
           - type: string
           - type: 'null'
           title: Default Pipe Ref
-          description: 'The method''s own entry pipe: the selection chain without the request''s `pipe_ref` — the fetched
-            package manifest''s `main_pipe`, else the closure''s single `main_pipe` declaration. A stated `null` when that
-            chain finds none or several. Not `/validate`''s field of the same name, which is the run default.'
+          description: 'The method''s own entry pipe, the one a run naming no pipe starts at, by the MTHDS protocol''s rule:
+            the `main_pipe` of the `METHODS.toml` at the tree''s root, in a domain exporting it, or, in a method with no manifest,
+            the one `main_pipe` its bundles declare. A stated `null` when the method has no entry pipe, such as one whose
+            manifest declares no `main_pipe`.'
         pending_signatures:
           items:
             type: string
@@ -11451,9 +11476,10 @@ components:
           title: Default Pipe Ref
           description: 'The qualified `domain.pipe_code` a caller gets by omitting the pipe selector — the pipe a selector-less
             run of THIS request would execute. For a method tree (`files` or a `method_ref`) it is the tree''s entry pipe
-            by the MTHDS protocol''s rule: the `main_pipe` of the `METHODS.toml` at its root, else the one `main_pipe` its
-            bundles declare. For inline `mthds_contents` it is the closure''s primary blueprint''s `main_pipe` qualified by
-            its domain. Absent when no entry pipe is determined, in which case a selector-less run would be refused too.'
+            by the MTHDS protocol''s rule: the `main_pipe` of the `METHODS.toml` at its root, in a domain exporting it, or,
+            in a method with no manifest, the one `main_pipe` its bundles declare. For inline `mthds_contents` it is the first
+            declared `main_pipe`, qualified by its domain. Absent when no entry pipe is determined, in which case a selector-less
+            run would be refused too.'
         rendered_markdown:
           anyOf:
           - type: string
@@ -11548,9 +11574,10 @@ components:
             entry is a 422 `request.invalid`, and hash entries the runner does not hold are one 422 `request.blobs_missing`
             whose `missing_blobs` parameter lists every such hash. Its `.mthds` files are the method''s bundles and every
             other file is one a step may read, such as a `PipeDocGen` template or a `PipeFunc` module. With no `pipe_code`,
-            the run starts at the `main_pipe` of the `METHODS.toml` at the tree''s root, or else at the one `main_pipe` its
-            bundles declare. Custom `.py` is only honored on a sandbox-hosted deployment. The whole tree is validated, its
-            Python included, by syntax. Exactly one of `mthds_contents` / `files` / `method_ref`.'
+            the run starts at the method''s entry pipe: the `main_pipe` of the `METHODS.toml` at the tree''s root, in a domain
+            exporting it, or, in a method with no manifest, the one `main_pipe` its bundles declare. Custom `.py` is only
+            honored on a sandbox-hosted deployment. The whole tree is validated, its Python included, by syntax. Exactly one
+            of `mthds_contents` / `files` / `method_ref`.'
         dependencies:
           anyOf:
           - additionalProperties:

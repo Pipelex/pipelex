@@ -333,14 +333,19 @@ high = "high"
 xhigh = "xhigh"
 max = "xhigh"
 
+[inference.llm.mistral]
+# The reasoning efforts a model is taken to accept when its spec declares no `reasoning_levels` valued constraint:
+# `high` is the one effort every Mistral reasoning model accepts, so any other is sent only to a model that declares it
+default_reasoning_levels = ["high"]
+
 [inference.llm.mistral.effort_to_level_map]
 none = "disabled"
-minimal = "reasoning"
-low = "reasoning"
-medium = "reasoning"
-high = "reasoning"
-xhigh = "reasoning"
-max = "reasoning"
+minimal = "low"
+low = "low"
+medium = "medium"
+high = "high"
+xhigh = "max"
+max = "max"
 
 [inference.llm.effort_to_budget_maps.anthropic]
 none = 0      # Required by validator; unreachable at runtime (level map gates NONE as disabled before budget lookup)
@@ -512,6 +517,10 @@ max_pipe_runs = 100000
 # runs them in a remote box. Any non-"direct" mode carries customer PipeFunc code as source text and
 # executes it only inside an isolated sandbox, never imported here.
 execution_mode = "direct"
+# The most bytes one file a function returns may hold (50 MiB), and the most all the files one call returns may hold
+# together (100 MiB). A file past either fails the step, naming the output's field that holds it.
+max_returned_file_bytes = 52428800
+max_returned_files_bytes = 104857600
 
 ####################################################################################################
 # Pipeline execution config

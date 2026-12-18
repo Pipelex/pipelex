@@ -30,6 +30,7 @@ from pipelex.cli._cli import app as pipelex_app
 from pipelex.cli.commands.run.bundle_cmd import run_bundle_cmd
 from pipelex.cli.commands.run.method_cmd import run_method_cmd
 from pipelex.cli.commands.run.pipe_cmd import run_pipe_cmd
+from pipelex.core.pipes.pipe_io_artifacts import render_pipe_io_artifact_files
 from pipelex.errors.problem import UNKNOWN_CODE_ITEM_DETAIL
 from pipelex.hosted.client_factory import PIPELEX_API_KEY_ENV_KEY, PIPELEX_BASE_URL_ENV_KEY
 from pipelex.hosted.error_rendering import HOSTED_MISSING_KEY_NEXT_STEP, HOSTED_WORKSPACE_NOT_FOUND_NEXT_STEP, describe_hosted_error
@@ -38,6 +39,7 @@ from pipelex.hosted.hosted_run import HostedRunOutcome, HostedRunRequest
 from pipelex.hosted.run_config import RunExecution
 from pipelex.system.configuration.config_loader import config_manager
 from pipelex.system.environment import PIPELEX_HOME_ENV_KEY, PIPELEXPATH_ENV_KEY
+from tests.helpers.pipe_io_artifacts import make_pipe_io_artifacts
 from tests.unit.pipelex.cli.agent_cli.cases import PipeIoItems
 from tests.unit.pipelex.hosted.cases import HostedRefusals, HostedStoredTexts, HostedVersions
 
@@ -161,6 +163,18 @@ class TestRunHostedCli:
         assert (saved_dir / "main_stuff.md").read_text(encoding="utf-8") == REPORT_TEXT
         assert json.loads((saved_dir / "working_memory.json").read_text(encoding="utf-8"))["root"]["main_stuff"]["concept"] == "native.Text"
         assert json.loads((saved_dir / "graphspec.json").read_text(encoding="utf-8"))["graph_id"] == "run_42"
+
+    def test_the_graph_is_saved_with_the_files_describing_it(self, run_hosted: AsyncMock, bundle_dir: Path, tmp_path: Path) -> None:
+        """`pipelex graph render` reads them beside the graphspec, under the names and bytes a local run gives them."""
+        artifacts = make_pipe_io_artifacts(pipe_ref="probe.summarize")
+        results = RunResults.model_validate({**HOSTED_RESULTS, **artifacts.model_dump(mode="json")})
+        run_hosted.return_value = HostedRunOutcome(results=results)
+
+        run_bundle_cmd(path=str(bundle_dir), hosted=True, output_dir=str(tmp_path / "results"), no_pretty_print=True)
+
+        saved_dir = tmp_path / "results" / "summarize_output_01"
+        for file_name, text in render_pipe_io_artifact_files(artifacts).items():
+            assert (saved_dir / file_name).read_text(encoding="utf-8") == text
 
     def test_no_graph_saves_no_graphspec(self, run_hosted: AsyncMock, bundle_dir: Path, tmp_path: Path) -> None:
         run_bundle_cmd(path=str(bundle_dir), hosted=True, output_dir=str(tmp_path / "results"), graph=False, no_pretty_print=True)

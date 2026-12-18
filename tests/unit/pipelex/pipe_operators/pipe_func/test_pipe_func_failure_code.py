@@ -150,7 +150,7 @@ async def _failure_of(*, pipe_func: PipeFunc, executor: PipeFuncExecutorProtocol
     job_metadata = JobMetadata(run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="user", pipeline_run_id="run"))
     with (
         scoped_pipe_func_executor(pipe_func_executor=executor),
-        pipe_func_call_in_flight(pipe_ref=pipe_func.pipe_ref, function=function, input_names=[]),
+        pipe_func_call_in_flight(pipe_ref=pipe_func.pipe_ref, function=function, input_names=[], output_concept_ref="native.Text"),
         pytest.raises(PipeRunError) as exc_info,
     ):
         await pipe_func._live_run_operator_pipe(  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]

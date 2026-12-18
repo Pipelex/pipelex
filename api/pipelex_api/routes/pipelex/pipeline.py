@@ -63,7 +63,9 @@ from pipelex_api.openapi_responses import (
     PROBLEM_500_HELD_BLOBS,
     PROBLEM_501_RUN_POLICY,
     PROBLEM_501_START,
+    PROBLEM_502_EXECUTE,
     PROBLEM_503_METHOD_FETCH,
+    PROBLEM_504_PROVIDER_TIMEOUT,
 )
 from pipelex_api.request_refusals import WHOLE_BODY_FIELD, callback_url_refusal_in, refused_request_error
 from pipelex_api.routes.pipelex.utils import get_current_iso_timestamp
@@ -690,12 +692,13 @@ class ApiRunner(PipelexMTHDSProtocol):
         `library_dirs` is host context the in-process arm needs; a dispatched arm ignores it (the
         worker loads its own library), so the requirements.txt of the methods they hold is checked here
         first, for every arm, and a method whose requirements are not met is an invalid verdict. A
-        bundle without a declared `main_pipe` validates fine and simply carries `graph_spec=None`
-        (D2 — no precondition).
+        method with no entry pipe validates fine and simply carries `graph_spec=None` (D2 — no
+        precondition).
 
         `graph_pipe_code` is the pipe the best-effort graph is drawn from, resolved the way a run
-        resolves its entry pipe; `None` keeps the runtime's default, the primary blueprint's
-        `main_pipe`. The route passes the entry pipe of a method tree, so the graph shows the pipe a
+        resolves its entry pipe; `None` keeps the runtime's default, the entry pipe of
+        `method_dir`, with no graph when it has none, or the first `main_pipe` inline contents
+        declare. The route passes the entry pipe of a method tree, so the graph shows the pipe a
         selector-less run of that method executes.
 
         `method_dir` is the directory a method tree the request carries was written as, by `files` or
@@ -982,10 +985,11 @@ async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str, 
     tree whole, its `.mthds` files as the method's bundles and every other file as one a step may read, such as a
     `PipeDocGen` template or a `PipeFunc` module, and names each by its tree path. A refusal while loading it is the
     caller's invalid method, a 422. With no `pipe_code`, the run starts at the protocol's entry pipe
-    (`select_tree_entry`): the `main_pipe` of the manifest at the tree's root, else the one `main_pipe` its bundles
-    declare. A `method_ref` is fetched and read from its commit's git objects (`pipelex_api.method_source`), its
-    provenance riding back so the routes can put it on the response, and is counted against `caller_id`, the caller
-    the request's authentication binds (`MethodFetches`). The directory is removed when the run returns.
+    (`select_tree_entry`): the `main_pipe` of the manifest at the tree's root, in a domain exporting it, or, in a
+    method with no manifest, the one `main_pipe` its bundles declare. A `method_ref` is fetched and read
+    from its commit's git objects (`pipelex_api.method_source`), its provenance riding back so the routes can put it on
+    the response, and is counted against `caller_id`, the caller the request's authentication binds (`MethodFetches`).
+    The directory is removed when the run returns.
 
     Inline `mthds_contents` keep their path: the contents load as strings, and the files `resources` sends travel as
     the runtime's `submitted_files`.
@@ -1045,9 +1049,10 @@ async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str, 
     # On top of the composite router's shared 401/413/422/500: a `read_scope` outside the caller's own (403), the
     # `method_ref` package-not-found 404, the provider rate-limit passthrough (429) — `/execute` is the only route that runs inference, so
     # it is the only one that can be rate-limited upstream — or a caller past its share of `method_ref` fetches (429) and a fetch
-    # past its deadline (503), the 409 of a client-supplied `pipeline_run_id`
-    # still registered for an in-flight run, as on `/start`, and the custom-code sandbox gate's 501 on a
-    # bundle or a fetched package. Its 500 names, beside the shared one's codes, a damaged blob a `files` map names by hash.
+    # past its deadline (503), an upstream service failing the run (502) or not answering in time (504), the 409 of a
+    # client-supplied `pipeline_run_id` still registered for an in-flight run, as on `/start`, and the custom-code sandbox
+    # gate's 501 on a bundle or a fetched package. Its 500 names, beside the shared one's codes, a damaged blob a `files`
+    # map names by hash.
     responses={
         403: PROBLEM_403_READ_SCOPE,
         404: PROBLEM_404_METHOD_PACKAGE,
@@ -1055,7 +1060,9 @@ async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str, 
         429: PROBLEM_429,
         500: PROBLEM_500_HELD_BLOBS,
         501: PROBLEM_501_RUN_POLICY,
+        502: PROBLEM_502_EXECUTE,
         503: PROBLEM_503_METHOD_FETCH,
+        504: PROBLEM_504_PROVIDER_TIMEOUT,
     },
     # Documented body = the protocol's RunRequest plus THIS server's own extensions:
     # `pipeline_run_id`, `callback_urls` and `orchestration_mode` (a policy-gated per-request override). The

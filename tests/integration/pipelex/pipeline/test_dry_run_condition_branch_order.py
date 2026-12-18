@@ -131,7 +131,7 @@ class TestDryRunConditionBranchOrder:
             return _OrderedDependencySet(values=sorted(real, reverse=reverse))
 
         mocker.patch.object(PipeCondition, "pipe_dependencies", ordered_dependencies)
-        graph_spec, _ = await dry_run_pipeline(mthds_contents=[_CONDITION_MTHDS])
+        graph_spec = (await dry_run_pipeline(mthds_contents=[_CONDITION_MTHDS])).graph_spec
         return [(node.pipe_code, [output.name for output in node.node_io.outputs]) for node in graph_spec.nodes if node.pipe_code]
 
     async def test_branch_iteration_order_does_not_change_the_graph(self, mocker: MockerFixture) -> None:

@@ -1,7 +1,7 @@
-"""The default pipe of the contracts document: the manifest's `main_pipe` first, else the closure's single one.
+"""The default pipe of the contracts document: the entry rule's choice over the bundles the closure loaded.
 
-The engine's entry lookup is stubbed, so each branch of the selection is pinned, including those a loaded and
-validated library rarely reaches, such as a declared `main_pipe` the lookup cannot select.
+The rule itself is pinned by `tests/unit/pipelex/pipeline/test_method_entry.py`; these tests pin what the document hands
+it, the loaded bundles and the manifest, and that a refusal is a `None` default.
 """
 
 from __future__ import annotations
@@ -12,9 +12,7 @@ import pytest
 from mthds.package.manifest.schema import DomainExports, MethodsManifest
 
 from pipelex.codegen.contracts import _default_pipe_ref  # pyright: ignore[reportPrivateUsage]
-from pipelex.core.domains.domain_blueprint import DomainBlueprint
-from pipelex.libraries.library_crate import LibraryCrate
-from pipelex.libraries.pipe.exceptions import EntryPipeAmbiguousError, PipeNotFoundError
+from pipelex.pipeline.method_entry import EntryCandidate
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -22,72 +20,58 @@ if TYPE_CHECKING:
 CONTRACTS = "pipelex.codegen.contracts"
 
 
-def _crate(*, main_pipes: dict[str, str | None]) -> LibraryCrate:
-    return LibraryCrate(
-        domains={domain: DomainBlueprint(code=domain, description="d", main_pipe=main_pipe) for domain, main_pipe in main_pipes.items()}
-    )
+def _candidate(*, domain: str, pipe_codes: list[str], main_pipe: str | None = None) -> EntryCandidate:
+    return EntryCandidate(tree_path=f"{domain}.mthds", domain=domain, main_pipe=main_pipe, pipe_codes=frozenset(pipe_codes))
 
 
-def _manifest(*, main_pipe: str) -> MethodsManifest:
+def _manifest(*, main_pipe: str | None, exporting_domains: list[str]) -> MethodsManifest:
     return MethodsManifest(
         address="github.com/example/probe",
         version="1.0.0",
         description="Probe",
         main_pipe=main_pipe,
-        exports={"scoring": DomainExports(pipes=[main_pipe])},
+        exports={domain: DomainExports(pipes=["draft"]) for domain in exporting_domains},
     )
 
 
-def _selecting(mocker: MockerFixture, *, pipe_ref: str) -> None:
-    mocker.patch(f"{CONTRACTS}.get_required_entry_pipe").return_value.pipe_ref = pipe_ref
-
-
 class TestDefaultPipeRef:
-    def test_the_closure_s_single_main_pipe_without_a_manifest(self, mocker: MockerFixture) -> None:
-        _selecting(mocker, pipe_ref="scoring.run_scoring")
-
-        assert _default_pipe_ref(crate=_crate(main_pipes={"scoring": "run_scoring"}), library_dirs=[], manifest=None) == "scoring.run_scoring"
-
-    def test_several_main_pipes_have_no_default(self, mocker: MockerFixture) -> None:
-        lookup = mocker.patch(f"{CONTRACTS}.get_required_entry_pipe")
-
-        assert _default_pipe_ref(crate=_crate(main_pipes={"a": "run_a", "b": "run_b"}), library_dirs=[], manifest=None) is None
-        lookup.assert_not_called()
-
-    def test_no_main_pipe_has_no_default(self) -> None:
-        assert _default_pipe_ref(crate=_crate(main_pipes={"scoring": None}), library_dirs=[], manifest=None) is None
-
-    @pytest.mark.parametrize("lookup_error", [PipeNotFoundError("gone"), EntryPipeAmbiguousError("twice")])
-    def test_a_declared_main_pipe_that_selects_no_pipe_has_no_default(self, mocker: MockerFixture, lookup_error: Exception) -> None:
-        mocker.patch(f"{CONTRACTS}.get_required_entry_pipe", side_effect=lookup_error)
-
-        assert _default_pipe_ref(crate=_crate(main_pipes={"scoring": "run_scoring"}), library_dirs=[], manifest=None) is None
-
-    def test_the_manifest_main_pipe_wins_over_the_closure_s(self, mocker: MockerFixture) -> None:
-        lookup = mocker.patch(f"{CONTRACTS}.get_required_entry_pipe")
-        lookup.return_value.pipe_ref = "scoring.draft"
-
-        selected = _default_pipe_ref(crate=_crate(main_pipes={"scoring": "run_scoring"}), library_dirs=[], manifest=_manifest(main_pipe="draft"))
-
-        assert selected == "scoring.draft"
-        assert lookup.call_args.kwargs["pipe_code"] == "draft"
-
-    def test_the_manifest_settles_several_main_pipes(self, mocker: MockerFixture) -> None:
-        _selecting(mocker, pipe_ref="scoring.draft")
-
-        assert (
-            _default_pipe_ref(crate=_crate(main_pipes={"a": "run_a", "b": "run_b"}), library_dirs=[], manifest=_manifest(main_pipe="draft"))
-            == "scoring.draft"
-        )
-
-    @pytest.mark.parametrize("lookup_error", [PipeNotFoundError("gone"), EntryPipeAmbiguousError("twice")])
-    def test_a_manifest_main_pipe_selecting_no_single_pipe_has_no_default_and_never_falls_through(
-        self, mocker: MockerFixture, lookup_error: Exception
+    @pytest.mark.parametrize(
+        ("candidates", "manifest", "expected"),
+        [
+            pytest.param([_candidate(domain="a", pipe_codes=["run_a"], main_pipe="run_a")], None, "a.run_a", id="one-main-pipe"),
+            pytest.param([_candidate(domain="a", pipe_codes=["run_a"])], None, None, id="no-main-pipe"),
+            pytest.param(
+                [_candidate(domain="a", pipe_codes=["run_a"], main_pipe="run_a"), _candidate(domain="b", pipe_codes=["run_b"], main_pipe="run_b")],
+                None,
+                None,
+                id="several-main-pipes",
+            ),
+            pytest.param(
+                [_candidate(domain="a", pipe_codes=["run_a", "draft"], main_pipe="run_a")],
+                _manifest(main_pipe="draft", exporting_domains=["a"]),
+                "a.draft",
+                id="the-manifest-wins-over-the-bundle",
+            ),
+            pytest.param(
+                [_candidate(domain="a", pipe_codes=["run_a"], main_pipe="run_a")],
+                _manifest(main_pipe="draft", exporting_domains=["a"]),
+                None,
+                id="the-manifest-never-falls-through",
+            ),
+            pytest.param(
+                [_candidate(domain="a", pipe_codes=["draft"], main_pipe="draft")],
+                _manifest(main_pipe=None, exporting_domains=["a"]),
+                None,
+                id="a-manifest-without-main-pipe-never-falls-through",
+            ),
+            pytest.param([], None, None, id="no-bundle"),
+        ],
+    )
+    def test_the_default_is_the_entry_rule_s_choice(
+        self, mocker: MockerFixture, candidates: list[EntryCandidate], manifest: MethodsManifest | None, expected: str | None
     ) -> None:
-        lookup = mocker.patch(f"{CONTRACTS}.get_required_entry_pipe", side_effect=lookup_error)
+        mocker.patch(f"{CONTRACTS}.get_current_library", return_value="library")
+        mocker.patch(f"{CONTRACTS}.get_library_manager")
+        mocker.patch(f"{CONTRACTS}.loaded_entry_candidates", return_value=candidates)
 
-        selected = _default_pipe_ref(crate=_crate(main_pipes={"scoring": "run_scoring"}), library_dirs=[], manifest=_manifest(main_pipe="draft"))
-
-        assert selected is None
-        # The one lookup is the manifest's: the bundles' own `main_pipe` is never tried after it.
-        lookup.assert_called_once_with(pipe_code="draft")
+        assert _default_pipe_ref(library_dirs=[], manifest=manifest) == expected

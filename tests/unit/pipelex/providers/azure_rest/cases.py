@@ -45,8 +45,8 @@ class AzureErrorHandlingCases:
             "bad_request_400",
             400,
             "Invalid parameter value",
-            InferenceErrorCategory.CONTENT,
-            UserActionKind.CHANGE_INPUT,
+            InferenceErrorCategory.UNKNOWN,
+            UserActionKind.CONTACT_SUPPORT,
         ),
         (
             # A 5xx is returned after the request reached Azure — Azure may have generated (and

@@ -11,7 +11,7 @@ from pipelex.mthds_parsing.exceptions import BundleElaboratorError, MthdsParserE
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipelexBundleBlueprint
 from pipelex.mthds_parsing.validation_error_categorizer import PIPELEX_BUNDLE_BLUEPRINT_SOURCE_FIELD, categorize_blueprint_validation_error
 from pipelex.tools.misc.exceptions import TomlError
-from pipelex.tools.misc.toml_utils import load_toml_from_bytes, load_toml_from_content, load_toml_from_path
+from pipelex.tools.misc.toml_utils import load_toml_from_bytes, load_toml_from_content
 from pipelex.tools.typing.pydantic_utils import format_pydantic_validation_error
 
 
@@ -94,18 +94,18 @@ class MthdsParser(BaseModel):
         """
         blueprint_dict: dict[str, Any]
         validation_context: BundleValidationContext
+        mthds_text: str
         try:
             if bundle_path is not None:
-                blueprint_dict = (
-                    load_toml_from_bytes(data=bundle_data, source=bundle_path)
-                    if bundle_data is not None
-                    else load_toml_from_path(path=str(bundle_path))
-                )
+                file_data = bundle_data if bundle_data is not None else Path(bundle_path).read_bytes()
+                blueprint_dict = load_toml_from_bytes(data=file_data, source=bundle_path)
+                mthds_text = file_data.decode()
                 blueprint_dict[PIPELEX_BUNDLE_BLUEPRINT_SOURCE_FIELD] = mthds_source if mthds_source is not None else str(bundle_path)
                 validation_context = BundleValidationContext(file_origin=BundleFileOrigin.METHOD_TREE)
             elif mthds_content is not None:
                 validation_context = BundleValidationContext(file_origin=file_origin)
                 blueprint_dict = load_toml_from_content(content=mthds_content)
+                mthds_text = mthds_content
                 # Seed the logical source unconditionally (``None`` when unnamed): this
                 # overrides any ``source`` the bundle text declared and keeps the success
                 # path (``model_validate`` below) and the error path (the categorizer,
@@ -175,4 +175,5 @@ class MthdsParser(BaseModel):
         # Only a bundle read from a file here may read beside it: a content string's `mthds_source` is a label.
         if bundle_path is not None:
             elaborated_blueprint.mark_read_from_host_file(bundle_file=Path(bundle_path))
+        elaborated_blueprint.record_mthds_text(mthds_text=mthds_text)
         return elaborated_blueprint

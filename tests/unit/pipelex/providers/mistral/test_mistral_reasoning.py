@@ -4,17 +4,9 @@ from pytest_mock import MockerFixture
 from pipelex.cogt.exceptions import LLMCapabilityError
 from pipelex.cogt.llm.llm_job_components import LLMJobParams, ReasoningEffort
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
+from pipelex.providers.mistral.mistral_config import MistralConfig
 from pipelex.providers.mistral.mistral_llm_worker import MistralLLMWorker
-
-_MISTRAL_LEVEL_MAP: dict[str, str] = {
-    "none": "disabled",
-    "minimal": "reasoning",
-    "low": "reasoning",
-    "medium": "reasoning",
-    "high": "reasoning",
-    "xhigh": "reasoning",
-    "max": "reasoning",
-}
+from tests.helpers.reasoning_levels import patch_llm_config, shipped_llm_config
 
 
 def _make_worker(mocker: MockerFixture, thinking_mode: ThinkingMode) -> MistralLLMWorker:
@@ -23,25 +15,20 @@ def _make_worker(mocker: MockerFixture, thinking_mode: ThinkingMode) -> MistralL
     worker.extras_factory = None
     mock_model = mocker.MagicMock()
     mock_model.thinking_mode = thinking_mode
+    mock_model.listed_constraints = []
+    mock_model.reasoning_levels = None
     mock_model.desc = "test-model"
     worker.inference_model = mock_model
     return worker
 
 
 def _mock_config(mocker: MockerFixture) -> None:
-    """Mock get_config() to return a mistral_config with the effort_to_level_map."""
-    from pipelex.providers.mistral.mistral_config import MistralConfig  # ruff: ignore[import-outside-top-level]
-
-    mistral_config = MistralConfig(effort_to_level_map=_MISTRAL_LEVEL_MAP)
-    mocker.patch(
-        "pipelex.providers.mistral.mistral_llm_worker.get_config",
-        return_value=mocker.MagicMock(
-            inference=mocker.MagicMock(
-                llm=mocker.MagicMock(
-                    mistral=mistral_config,
-                ),
-            ),
-        ),
+    """Patch in the shipped Mistral config, its effort map and default levels."""
+    patch_llm_config(
+        mocker,
+        module="pipelex.providers.mistral.mistral_llm_worker",
+        provider="mistral",
+        provider_config=MistralConfig.model_validate(shipped_llm_config()["mistral"]),
     )
 
 
@@ -61,30 +48,6 @@ class TestMistralReasoning:
         job_params = LLMJobParams(temperature=0.5, reasoning_budget=4096)
         with pytest.raises(LLMCapabilityError, match="does not support reasoning_budget; Mistral uses reasoning_effort instead"):
             worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-    @pytest.mark.parametrize(
-        ("effort", "expected_mistral_effort"),
-        [
-            (ReasoningEffort.MINIMAL, "high"),
-            (ReasoningEffort.LOW, "high"),
-            (ReasoningEffort.MEDIUM, "high"),
-            (ReasoningEffort.HIGH, "high"),
-            (ReasoningEffort.XHIGH, "high"),
-            (ReasoningEffort.MAX, "high"),
-        ],
-    )
-    def test_reasoning_effort_maps_correctly(
-        self,
-        mocker: MockerFixture,
-        effort: ReasoningEffort,
-        expected_mistral_effort: str,
-    ):
-        """Each non-NONE ReasoningEffort maps to the `reasoning` level, which Mistral turns on as reasoning_effort `high`."""
-        worker = _make_worker(mocker, thinking_mode=ThinkingMode.MANUAL)
-        _mock_config(mocker)
-        job_params = LLMJobParams(temperature=0.5, reasoning_effort=effort)
-        result = worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-        assert result == expected_mistral_effort
 
     def test_thinking_mode_none_raises_capability_error(self, mocker: MockerFixture):
         """Models with thinking_mode=none should raise LLMCapabilityError."""

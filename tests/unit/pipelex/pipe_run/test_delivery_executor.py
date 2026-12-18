@@ -34,7 +34,8 @@ from pipelex.core.stuffs.stuff import Stuff
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.errors.problem import PipelexProblem, ProblemView, caller_view_of
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.graph.graphspec import GraphSpec, PipelineRef
+from pipelex.graph.graphspec import GraphSpec, NodeKind, NodeSpec, NodeStatus, PipelineRef
+from pipelex.graph.method_source import MethodSource
 from pipelex.interpreter_hub import get_concept_library, get_current_library_id_or_none, get_library_manager, scoped_current_library
 from pipelex.pipe_run import caller_webhook_delivery as caller_webhook_delivery_module
 from pipelex.pipe_run import delivery_executor as delivery_executor_module
@@ -106,6 +107,7 @@ def _make_output_mock(mocker: MockerFixture) -> MockType:
     mock_output.tokens_usages = None
     mock_output.usage_assembly_error = None
     mock_output.pipe_io_artifacts = None
+    mock_output.method_sources = None
     return mock_output
 
 
@@ -516,6 +518,35 @@ class TestDeliveryExecutor:
         assert "graphspec.json" in files
         for file_name in _COMPANION_FILE_NAMES:
             assert file_name in files
+
+    async def test_generate_result_files_embeds_the_artifacts_in_the_page(self, mocker: MockerFixture) -> None:
+        """The delivered page shows the recorded values from the artifacts the output carries, a worker's included."""
+        mock_output = _make_output_mock(mocker)
+        mock_output.working_memory_raw = {"root": {"main_stuff": {"content": {"text": "hi"}}}, "aliases": {}}
+        graph_spec = _make_graph_spec()
+        node = NodeSpec(node_id="n1", kind=NodeKind.OPERATOR, domain_code="probe", pipe_code="summarize", status=NodeStatus.SUCCEEDED)
+        mock_output.graph_spec = graph_spec.model_copy(update={"nodes": [node]})
+        mock_output.pipe_io_artifacts = make_pipe_io_artifacts(pipe_ref="probe.summarize")
+
+        files = await DeliveryExecutor().generate_result_files(mock_output, read_scope=None)
+
+        assert b'id="mthds-pipe-io-artifacts"' in files["reactflow.html"].data
+
+    @pytest.mark.parametrize("has_sources", [True, False])
+    async def test_generate_result_files_embeds_the_methods_files_in_the_page(self, mocker: MockerFixture, has_sources: bool) -> None:
+        """The delivered page holds the files the run carried, and no such element when it carried none."""
+        mock_output = _make_output_mock(mocker)
+        mock_output.working_memory_raw = {"root": {"main_stuff": {"content": {"text": "hi"}}}, "aliases": {}}
+        mock_output.graph_spec = _make_graph_spec()
+        if has_sources:
+            mock_output.method_sources = [MethodSource(name="main.mthds", content="THE METHOD TEXT")]
+
+        files = await DeliveryExecutor().generate_result_files(mock_output, read_scope=None)
+
+        page = files["reactflow.html"].data.decode("utf-8")
+        assert ('id="mthds-sources"' in page) is has_sources
+        assert ("THE METHOD TEXT" in page) is has_sources
+        assert "THE METHOD TEXT" not in files["graphspec.json"].data.decode("utf-8")
 
     async def test_generate_result_files_omits_the_companions_without_artifacts(self, mocker: MockerFixture) -> None:
         mock_output = _make_output_mock(mocker)
