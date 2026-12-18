@@ -18,8 +18,9 @@ def _record(
     value_type: str = "int",
     enum_members: list[str] | None = None,
     constraints: dict[ConstraintKind, int | float] | None = None,
+    open_node: bool = False,
 ) -> PathFingerprint:
-    return PathFingerprint(value_type=value_type, required=True, enum_members=enum_members, constraints=constraints)
+    return PathFingerprint(value_type=value_type, required=True, enum_members=enum_members, constraints=constraints, open_node=open_node)
 
 
 class TestTheNarrowingRelation:
@@ -65,6 +66,24 @@ class TestTheNarrowingRelation:
         for nothing else: a number the old type accepted and the new one does not is still a narrowing.
         """
         assert describe_narrowing(before=_record(value_type=before_type), after=_record(value_type=after_type), remapped=True) == expected
+
+    @pytest.mark.parametrize(
+        ("before_type", "after_type", "expected"),
+        [
+            ("dict[str, str]", "dict[str, enum | literal]", []),
+            ("dict[str, list[str]]", "dict[str, list[int]]", []),
+            ("dict[str, str]", "dict[enum, str]", ["its type went from 'dict[str, str]' to 'dict[enum, str]'"]),
+        ],
+    )
+    def test_an_open_mapping_leaves_its_values_to_their_own_record(self, before_type: str, after_type: str, expected: list[str]) -> None:
+        """The values are compared on the mapping's `*` path, where an operation reaches them; its keys have no record but this one."""
+        before = _record(value_type=before_type, open_node=True)
+        after = _record(value_type=after_type, open_node=True)
+        assert describe_narrowing(before=before, after=after) == expected
+
+    def test_an_open_mapping_that_stops_being_one_is_a_narrowing(self) -> None:
+        before = _record(value_type="dict[str, str]", open_node=True)
+        assert describe_narrowing(before=before, after=_record(value_type="str")) == ["its type went from 'dict[str, str]' to 'str'"]
 
     def test_a_union_inside_a_container_is_one_member_not_two(self) -> None:
         """Splitting a rendered type on `|` without respecting brackets would read this as a widening."""

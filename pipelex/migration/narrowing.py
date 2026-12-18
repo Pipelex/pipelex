@@ -57,10 +57,16 @@ def describe_narrowing(*, before: PathFingerprint, after: PathFingerprint, remap
     and for nothing else: a number the old type accepted and the new one does not (``int | literal``
     becoming ``literal``) is a value no mapping reaches, and so is a tightened bound. Both must
     still be reported, or they ride under the remap into a ``safe`` entry.
+
+    An open mapping answers here for its own shape only. What its *values* accept is the record of its
+    ``*`` child, which is compared on its own path, the one an operation can address: reporting it on
+    the mapping too would demand a second accounting that no remap could give, a mapping's own value
+    being a table.
     """
     reasons: list[str] = []
     exempt = _STRING_TYPED_MEMBERS if remapped else frozenset[str]()
-    if before.value_type != after.value_type and not _is_type_widening(before=before.value_type, after=after.value_type, exempt=exempt):
+    is_same_open_mapping = before.open_node and after.open_node and _mapping_shape(record=before) == _mapping_shape(record=after)
+    if not is_same_open_mapping and not _is_type_widening(before=before.value_type, after=after.value_type, exempt=exempt):
         reasons.append(f"its type went from '{before.value_type}' to '{after.value_type}'")
     reasons.extend(
         _describe_tightenings(
@@ -147,6 +153,12 @@ def is_remappable(*, record: PathFingerprint) -> bool:
     is the enumerated one, so they are remappable there — through `key = "*"`.
     """
     return bool(_union_members(rendered=record.value_type) & _STRING_TYPED_MEMBERS)
+
+
+def _mapping_shape(*, record: PathFingerprint) -> tuple[str | None, list[str]]:
+    """An open mapping's rendered head and key type, without the value type its `*` child records."""
+    head, arguments = _split_container(rendered=record.value_type)
+    return head, arguments[:-1]
 
 
 def _is_type_widening(*, before: str, after: str, exempt: frozenset[str]) -> bool:
