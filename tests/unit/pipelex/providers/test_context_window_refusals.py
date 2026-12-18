@@ -30,6 +30,7 @@ from pipelex.cogt.inference.error_render import render_inference_error
 from pipelex.cogt.inference.provider_name import ProviderName
 from pipelex.errors.error_codes import error_code_spec
 from pipelex.errors.problem import ProblemView
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.providers.openai.openai_completions_llm_worker import OpenAICompletionsLLMWorker
 from tests.helpers.completion_stop import make_text_llm_job
 from tests.unit.pipelex.providers.provider_refusals import (
@@ -168,13 +169,23 @@ _REFUSALS = [
     ),
     pytest.param(gemini_refusal, _GEMINI_INPUT_TOKEN_COUNT, extract_google_metadata, CoreCode.MODEL_CONTEXT_EXCEEDED, id="gemini-input-token-count"),
     pytest.param(bedrock_refusal, _BEDROCK_INPUT_TOO_LONG, extract_bedrock_metadata, CoreCode.MODEL_CONTEXT_EXCEEDED, id="bedrock-input-too-long"),
-    pytest.param(openai_refusal, _OPENAI_INVALID_TYPE, extract_openai_metadata, CoreCode.RUNTIME_UNEXPECTED, id="openai-invalid-type"),
+    pytest.param(openai_refusal, _OPENAI_INVALID_TYPE, extract_openai_metadata, PipelexErrorCode.PROVIDER_REQUEST_REFUSED, id="openai-invalid-type"),
     pytest.param(
-        anthropic_refusal, _ANTHROPIC_FIELD_REQUIRED, extract_anthropic_metadata, CoreCode.RUNTIME_UNEXPECTED, id="anthropic-field-required"
+        anthropic_refusal,
+        _ANTHROPIC_FIELD_REQUIRED,
+        extract_anthropic_metadata,
+        PipelexErrorCode.PROVIDER_REQUEST_REFUSED,
+        id="anthropic-field-required",
     ),
-    pytest.param(mistral_refusal, _MISTRAL_INVALID_MESSAGE, extract_mistral_metadata, CoreCode.RUNTIME_UNEXPECTED, id="mistral-invalid-message"),
-    pytest.param(gemini_refusal, _GEMINI_INVALID_PAYLOAD, extract_google_metadata, CoreCode.RUNTIME_UNEXPECTED, id="gemini-invalid-payload"),
-    pytest.param(bedrock_refusal, _BEDROCK_INVALID_MODEL, extract_bedrock_metadata, CoreCode.RUNTIME_UNEXPECTED, id="bedrock-invalid-model"),
+    pytest.param(
+        mistral_refusal, _MISTRAL_INVALID_MESSAGE, extract_mistral_metadata, PipelexErrorCode.PROVIDER_REQUEST_REFUSED, id="mistral-invalid-message"
+    ),
+    pytest.param(
+        gemini_refusal, _GEMINI_INVALID_PAYLOAD, extract_google_metadata, PipelexErrorCode.PROVIDER_REQUEST_REFUSED, id="gemini-invalid-payload"
+    ),
+    pytest.param(
+        bedrock_refusal, _BEDROCK_INVALID_MODEL, extract_bedrock_metadata, PipelexErrorCode.PROVIDER_REQUEST_REFUSED, id="bedrock-invalid-model"
+    ),
 ]
 
 
@@ -201,13 +212,14 @@ class TestContextWindowRefusals:
             model_handle="test-model",
         )
 
-        assert classification.category is InferenceErrorCategory.CONTENT
-        assert classification.user_action_kind is UserActionKind.CHANGE_INPUT
+        is_over_the_window = expected_error_code == CoreCode.MODEL_CONTEXT_EXCEEDED
+        assert classification.category is (InferenceErrorCategory.CONTENT if is_over_the_window else InferenceErrorCategory.UNKNOWN)
+        assert classification.user_action_kind is (UserActionKind.CHANGE_INPUT if is_over_the_window else UserActionKind.CONTACT_SUPPORT)
         assert classification.error_code == expected_error_code
         assert isinstance(rendered, LLMCompletionError)
         assert rendered.resolve_error_code() == expected_error_code
         assert rendered.user_action is not None
-        assert ("context window" in rendered.user_action.detail) is (expected_error_code == CoreCode.MODEL_CONTEXT_EXCEEDED)
+        assert ("context window" in rendered.user_action.detail) is is_over_the_window
 
     @pytest.mark.parametrize(
         ("raise_refusal", "answer", "extract_metadata"),

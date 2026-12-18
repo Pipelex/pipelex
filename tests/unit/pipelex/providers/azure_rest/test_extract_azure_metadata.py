@@ -9,6 +9,7 @@ body is the raw JSON text the API returned) and connection/timeout shapes
 from __future__ import annotations
 
 import httpx
+import pytest
 
 from pipelex.cogt.inference.error_classification import extract_azure_metadata
 
@@ -67,6 +68,23 @@ class TestExtractAzureMetadata:
         )
         metadata = extract_azure_metadata(exc)
         assert metadata.provider_error_code == "ContentFilter"
+
+    @pytest.mark.parametrize(
+        ("text", "words"),
+        [
+            pytest.param('{"error": {"code": "invalid_request", "message": "bad size", "account": "acct-1"}}', "bad size", id="nested"),
+            pytest.param('{"error": "bad size", "account": "acct-1"}', "bad size", id="error_is_the_sentence"),
+            pytest.param('{"code": "BadSize", "message": "bad size", "account": "acct-1"}', "bad size", id="flat"),
+            pytest.param('{"message": "' + "x" * 5000 + '"}', "x" * 1000 + "…", id="cut_at_a_length"),
+        ],
+    )
+    def test_the_message_adds_the_sentence_of_the_error_body(self, text: str, words: str) -> None:
+        """The exception's own text names the status and the URL alone; nothing but the sentence leaves the body."""
+        assert extract_azure_metadata(_make_status_error(400, text=text)).message == f"error\n{words}"
+
+    @pytest.mark.parametrize("text", ["", "{}", "bad size", '{"error": {"code": "BadSize"}}', '{"detail": [{"input": "the prompt"}]}'])
+    def test_a_body_with_no_sentence_leaves_the_message_as_it_is(self, text: str) -> None:
+        assert extract_azure_metadata(_make_status_error(400, text=text)).message == "error"
 
     def test_html_error_body_falls_back_to_raw_string(self) -> None:
         exc = _make_status_error(

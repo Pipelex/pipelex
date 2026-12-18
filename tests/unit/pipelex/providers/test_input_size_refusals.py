@@ -30,6 +30,7 @@ from pipelex.cogt.inference.error_render import render_inference_error
 from pipelex.cogt.inference.provider_name import ProviderName
 from pipelex.errors.error_codes import error_code_spec
 from pipelex.errors.problem import ProblemView
+from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.providers.openai.openai_completions_llm_worker import OpenAICompletionsLLMWorker
 from tests.helpers.completion_stop import make_text_llm_job
 from tests.unit.pipelex.providers.provider_refusals import (
@@ -169,10 +170,16 @@ class TestInputSizeRefusals:
                 anthropic_refusal,
                 _ANTHROPIC_MAX_TOKENS_OVER_BOUND,
                 extract_anthropic_metadata,
-                CoreCode.RUNTIME_UNEXPECTED,
+                PipelexErrorCode.PROVIDER_REQUEST_REFUSED,
                 id="anthropic-max-tokens",
             ),
-            pytest.param(openai_refusal, _OPENAI_MAX_TOKENS_OVER_BOUND, extract_openai_metadata, CoreCode.RUNTIME_UNEXPECTED, id="openai-max-tokens"),
+            pytest.param(
+                openai_refusal,
+                _OPENAI_MAX_TOKENS_OVER_BOUND,
+                extract_openai_metadata,
+                PipelexErrorCode.PROVIDER_REQUEST_REFUSED,
+                id="openai-max-tokens",
+            ),
             pytest.param(
                 anthropic_refusal,
                 _ANTHROPIC_PROMPT_TOO_LONG,
@@ -180,8 +187,10 @@ class TestInputSizeRefusals:
                 CoreCode.MODEL_CONTEXT_EXCEEDED,
                 id="anthropic-prompt-too-long",
             ),
-            pytest.param(gemini_refusal, _GEMINI_NO_PAGES, extract_google_metadata, CoreCode.RUNTIME_UNEXPECTED, id="gemini-no-pages"),
-            pytest.param(anthropic_refusal, _PROFILE_OVER_SIZE, extract_anthropic_metadata, CoreCode.RUNTIME_UNEXPECTED, id="profile-over-size"),
+            pytest.param(gemini_refusal, _GEMINI_NO_PAGES, extract_google_metadata, PipelexErrorCode.PROVIDER_REQUEST_REFUSED, id="gemini-no-pages"),
+            pytest.param(
+                anthropic_refusal, _PROFILE_OVER_SIZE, extract_anthropic_metadata, PipelexErrorCode.PROVIDER_REQUEST_REFUSED, id="profile-over-size"
+            ),
         ],
     )
     def test_a_400_naming_another_limit_keeps_its_own_reading(
@@ -191,7 +200,7 @@ class TestInputSizeRefusals:
         extract_metadata: Callable[[BaseException], ProviderErrorMetadata],
         expected_error_code: ErrorCode,
     ) -> None:
-        """A max_tokens over its bound is our request's, a prompt over the window is the window's, and Gemini's no-pages is ambiguous.
+        """A max_tokens over its bound and Gemini's ambiguous no-pages are refusals nothing explains, and a prompt over the window is the window's.
 
         A size phrase is read only from a word boundary, so a longer word ending in its first word, such as "profile", is not it.
         """

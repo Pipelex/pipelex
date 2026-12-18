@@ -87,6 +87,7 @@ from pipelex.providers.reportlab.pdf_elements import (
     RULE_COLOR,
     SANS_BOLD_FONT,
     SANS_FONT,
+    CellText,
     PdfStyles,
     TableCell,
     build_pdf_styles,
@@ -692,8 +693,8 @@ class _LayoutWriter:
         displayed_rows = [[display_scalar(value=row.get(column.key)) for column in block.columns] for row in block.rows]
         extents = [
             measure_column(
-                header=column.label,
-                cells=(displayed_row[index] for displayed_row in displayed_rows),
+                header=CellText(text=column.label, font_names=(SANS_BOLD_FONT,)),
+                cells=(CellText(text=displayed_row[index]) for displayed_row in displayed_rows),
                 available_width=FRAME_WIDTH,
                 column_count=column_count,
             )

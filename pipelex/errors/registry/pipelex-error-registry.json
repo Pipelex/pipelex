@@ -1,5 +1,5 @@
 {
-  "version": "0.141.0",
+  "version": "0.142.0",
   "prefix": "pipelex",
   "base_url": "https://docs.pipelex.com/errors",
   "families": [
@@ -26,6 +26,10 @@
     {
       "family": "pipelex.input",
       "description": "Refusals of a run's input that name a fact no core code carries."
+    },
+    {
+      "family": "pipelex.provider",
+      "description": "Refusals of an inference provider that no core code describes."
     },
     {
       "family": "pipelex.storage",
@@ -802,6 +806,44 @@
         {
           "title": "Judgment",
           "href": "features/judgment.md"
+        }
+      ]
+    },
+    {
+      "code": "pipelex.provider.request_refused",
+      "title": "The provider refused the request",
+      "domain": "runtime",
+      "retry": "no",
+      "raised_as": "problem",
+      "status": 502,
+      "detail": "The provider refused the request made to the model '{model}', for a reason the runtime does not recognize.",
+      "steps": {
+        "actor": {
+          "kind": "report",
+          "detail": "Report this to whoever runs the runtime, who can read the provider's own reason."
+        },
+        "other": {
+          "kind": "report",
+          "detail": "Report this to whoever runs the runtime, who can read the provider's own reason."
+        }
+      },
+      "params": {
+        "model": {
+          "type": "identifier",
+          "description": "The model the request was made to."
+        },
+        "provider": {
+          "type": "identifier",
+          "optional": true,
+          "description": "The provider that refused the request, when it is known."
+        }
+      },
+      "meaning": "The inference provider answered the request with an HTTP 400, and nothing in its answer matches a refusal the runtime recognizes, such as inputs over what the model can read, a file over the provider's size limit or a content policy. The request the runtime built may be at fault, and so may a setting or an input of the method, so the failure is reported to whoever runs the runtime. The same request would be refused again.",
+      "what_to_do": "Report the problem to whoever runs the runtime, with its `pipeline_run_id` when it has one. If you run the runtime, read the provider's own words in `diagnostics.provider.message`, which only the operator's view of the problem carries.",
+      "see": [
+        {
+          "title": "Error Model",
+          "href": "under-the-hood/error-model.md"
         }
       ]
     },

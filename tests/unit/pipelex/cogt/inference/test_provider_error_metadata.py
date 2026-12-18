@@ -221,7 +221,7 @@ class TestProviderErrorMetadata:
         assert metadata.is_context_window_exceeded is expected
 
     def test_is_context_window_exceeded_reads_the_wording_in_the_body(self) -> None:
-        """A raw httpx error renders only its status and URL, so the provider's wording is in the body alone."""
+        """The wording is read in the body too, where the message does not carry it."""
         body = {
             "error": {
                 "code": "invalid_request",
@@ -231,7 +231,7 @@ class TestProviderErrorMetadata:
         request = httpx.Request("POST", "https://test.openai.azure.com/openai/deployments/flux/images/generations")
         with pytest.raises(httpx.HTTPStatusError) as exc_info:
             httpx.Response(status_code=400, json=body, request=request).raise_for_status()
-        metadata = extract_azure_metadata(exc_info.value)
+        metadata = extract_azure_metadata(exc_info.value).model_copy(update={"message": str(exc_info.value)})
         assert "context" not in metadata.message.lower()
 
         assert metadata.is_context_window_exceeded is True

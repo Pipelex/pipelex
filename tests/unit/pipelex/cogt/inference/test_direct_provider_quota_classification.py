@@ -227,7 +227,7 @@ class TestDirectProviderQuotaClassification:
             ("self_set_spend_limit_400", 400, DirectProviderQuotaCases.ANTHROPIC_SELF_SET_LIMIT_BODY, CoreCode.PROVIDER_QUOTA_EXHAUSTED),
             ("workspace_spend_limit_400", 400, DirectProviderQuotaCases.ANTHROPIC_WORKSPACE_LIMIT_BODY, CoreCode.PROVIDER_QUOTA_EXHAUSTED),
             ("per_minute_rate_limit_429", 429, DirectProviderQuotaCases.ANTHROPIC_RATE_LIMIT_BODY, CoreCode.PROVIDER_RATE_LIMITED),
-            ("malformed_request_400", 400, DirectProviderQuotaCases.ANTHROPIC_INVALID_REQUEST_BODY, CoreCode.RUNTIME_UNEXPECTED),
+            ("malformed_request_400", 400, DirectProviderQuotaCases.ANTHROPIC_INVALID_REQUEST_BODY, PipelexErrorCode.PROVIDER_REQUEST_REFUSED),
             # The credit sentence decides a 400 `invalid_request_error` alone: on a 403 it is a credential refusal
             ("credit_sentence_on_a_403", 403, DirectProviderQuotaCases.ANTHROPIC_CREDIT_BALANCE_BODY, CoreCode.PROVIDER_CREDENTIAL_REFUSED),
         ],

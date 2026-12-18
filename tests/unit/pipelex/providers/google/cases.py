@@ -76,7 +76,7 @@ class GoogleErrorHandlingCases:
             "bad_request_400_generic",
             400,
             "Invalid parameter: temperature must be between 0 and 2",
-            InferenceErrorCategory.CONTENT,
+            InferenceErrorCategory.UNKNOWN,
             None,
         ),
         (

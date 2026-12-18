@@ -65,7 +65,7 @@ class TestMistralExtractWorkerSemantic:
             # NOTE: a 404 is not in this parametrized set — the Extract worker specializes
             # it to ExtractModelNotFoundError, covered by its own dedicated test.
             (400, "Request blocked by content_policy", InferenceErrorCategory.CONTENT, UserActionKind.CHANGE_INPUT),
-            (400, "Invalid request", InferenceErrorCategory.CONTENT, UserActionKind.CHANGE_INPUT),
+            (400, "Invalid request", InferenceErrorCategory.UNKNOWN, UserActionKind.CONTACT_SUPPORT),
             (500, "Server error", InferenceErrorCategory.TRANSIENT, UserActionKind.WAIT_AND_RETRY),
             # Unrecognized 4xx (e.g. 418) classifies as non-retryable CONFIGURATION via the unified ladder.
             (418, "I'm a teapot", InferenceErrorCategory.CONFIGURATION, UserActionKind.CHANGE_INPUT),

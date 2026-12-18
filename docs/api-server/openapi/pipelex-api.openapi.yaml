@@ -14,7 +14,7 @@ info:
   license:
     name: Elastic License 2.0
     identifier: Elastic-2.0
-  version: 0.141.0
+  version: 0.142.0
 paths:
   /health:
     get:
@@ -689,9 +689,24 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDocument'
+        '502':
+          description: 'An upstream service failed the run. The inference provider: `provider.unavailable`, `provider.failed`,
+            `provider.quota_exhausted`, `provider.credential_refused`, or `pipelex.provider.request_refused`, a request the
+            provider refused for a reason the runtime does not recognize. Or `method.fetch_failed` — the `method_ref` repository
+            could not be fetched. The problem''s `retry` says whether to send the request again.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
         '503':
           description: '`runtime.unavailable` — the `method_ref` fetch did not end within `METHOD_FETCH_DEADLINE_SECONDS`,
             its wait for a fetch thread included. Send the request again after a while.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDocument'
+        '504':
+          description: '`provider.timeout` — the inference provider did not answer in time.'
           content:
             application/problem+json:
               schema:

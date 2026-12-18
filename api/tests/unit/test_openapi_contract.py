@@ -60,7 +60,7 @@ MTHDS_PROTOCOL_OPERATIONS = {
 
 # The extra statuses each route can produce on top of COMMON_STATUSES.
 ROUTE_EXTRA_STATUSES = {
-    ("/v1/execute", "post"): (403, 404, 429, 501),
+    ("/v1/execute", "post"): (403, 404, 429, 501, 502, 504),
     ("/v1/start", "post"): (403, 404, 409, 501),
     ("/v1/validate", "post"): (403, 404, 501),
     ("/v1/resolve", "post"): (403, 404, 501),
