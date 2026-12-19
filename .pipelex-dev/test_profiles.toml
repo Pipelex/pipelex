@@ -199,6 +199,9 @@ xai = [
   "grok-3-mini-fast",
 ]
 
+# --- Z.ai Models (GLM) ---
+zai = ["glm-5.3", "glm-5.3-flash"]
+
 [collections.img_gen]
 # --- Stable Diffusion Models ---
 stable_diffusion = ["fast-lightning-sdxl"]
