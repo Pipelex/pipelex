@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **DeepSeek V4.1 Flash, GLM 5.3 and GLM 5.3 Flash on the `mistral` backend**: `deepseek-v4.1-flash-1017`, `glm-5.3` and `glm-5.3-flash`, open-weight models of DeepSeek and Z.ai that Mistral hosts on its own API. All three read text and PDFs and produce text and structured output, and all but `glm-5.3` read images. They take the reasoning levels `low`, `high` and `max`. `deepseek-v4.1-flash-1017` reasons only when a pipe asks for it, while the two GLM models always reason, so `reasoning_effort = "none"` on them is refused before the call is sent. Mistral serves `deepseek-v4.1-flash-1017` in Public Preview.
+
 ### Changed
 
 - **`pipelex-sdk` is now pinned to `0.90.0`**: a project that installs `pipelex` beside its own exact `pipelex-sdk` pin has to move that pin with it. `mthds` stays at `0.33.0`.

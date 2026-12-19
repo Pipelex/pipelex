@@ -164,6 +164,39 @@ valued_constraints = { fixed_temperature = 1, reasoning_levels = [
   "max",
 ] }
 
+# --- DeepSeek and Z.ai models hosted by Mistral -------------------------------
+# Open-weight models of other makers that Mistral serves on its own API. Probed on 2026-12-19: all three take
+# reasoning_effort low, high and max and refuse medium, and take any temperature. DeepSeek V4.1 Flash, in Public
+# Preview, reasons only when asked to. The GLM models always reason: they refuse none. GLM 5.3 refuses images.
+["deepseek-v4.1-flash-1017"]
+model_id = "deepseek-v4-1-flash-1017"
+max_tokens = 131072
+inputs = ["text", "images", "pdf"]
+outputs = ["text", "structured"]
+costs = { input = 0.3, output = 1.2 }
+thinking_mode = "manual"
+valued_constraints = { reasoning_levels = ["low", "high", "max"] }
+
+["glm-5.3"]
+model_id = "zai-glm-5-3"
+max_tokens = 131072
+inputs = ["text", "pdf"]
+outputs = ["text", "structured"]
+costs = { input = 1.4, output = 4.4 }
+thinking_mode = "manual"
+listed_constraints = ["thinking_cannot_be_disabled"]
+valued_constraints = { reasoning_levels = ["low", "high", "max"] }
+
+["glm-5.3-flash"]
+model_id = "zai-glm-5-3-flash"
+max_tokens = 131072
+inputs = ["text", "images", "pdf"]
+outputs = ["text", "structured"]
+costs = { input = 0.15, output = 0.5 }
+thinking_mode = "manual"
+listed_constraints = ["thinking_cannot_be_disabled"]
+valued_constraints = { reasoning_levels = ["low", "high", "max"] }
+
 ################################################################################
 # EXTRACTION MODELS
 ################################################################################

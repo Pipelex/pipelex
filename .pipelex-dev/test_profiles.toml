@@ -82,6 +82,7 @@ anthropic = [
 deepseek = [
   "deepseek-v3.1",
   "deepseek-r1-distill-llama-70b",
+  "deepseek-v4.1-flash-1017",
 ]
 
 # --- Google Models (Gemini) ---
