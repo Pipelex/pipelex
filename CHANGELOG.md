@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **`pipelex-sdk` is now pinned to `0.90.0`**: a project that installs `pipelex` beside its own exact `pipelex-sdk` pin has to move that pin with it. `mthds` stays at `0.33.0`.
+
 ## [v0.142.0] - 2026-12-18
 
 ### Changed
