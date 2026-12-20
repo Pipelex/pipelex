@@ -554,7 +554,7 @@ The rewrite gives that typing to every io item on the shared stuff whose node is
 
 When the condition declares a list over an outcome giving one value, the value becomes the one item of a list the condition makes (`pipelex/pipe_controllers/one_item_list.py`), and it is that list, not the value, that the outcome leaves in the slot and that the merge moves. The value keeps its own digest and its own producer, the outcome's pipe, and a `BATCH_AGGREGATE` edge leads from it to the list, so what reads the list is drawn after the pipe that gave the value. A `PipeSequence` declaring a list over a last step giving one value records its list the same way, in a live run as in a dry one.
 
-An outcome that is a `PipeParallel` or a `PipeBatch` writes the shared stuff as a controller, combining its branches or aggregating its items into it, so it is no producer of the stuff. `GraphAnalysis` still counts it as one of the stuff's writers, so the stuff belongs to the condition all the same.
+An outcome that is a `PipeParallel` or a `PipeBatch` writes the shared stuff as a controller, combining its branches or aggregating its items into it, so it is no producer of the stuff. `GraphAnalysis` still counts it as one of the stuff's writers, so the stuff belongs to the condition all the same. A condition that makes a list of one outcome's value while another outcome gives a list is itself one of the writers, and the stuff belongs to it too, whatever contains it.
 
 ### Data Flow Edge Generation
 
@@ -606,7 +606,7 @@ consumers = analysis.get_consumers(digest="abc123")
 | `stuff_registry` | Digest → StuffInfo |
 | `stuff_producers` | Digest → producer node IDs, more than one for a dry-run condition's output |
 | `stuff_consumers` | Digest → consumer node IDs |
-| `shared_stuff_controllers` | Digest → the deepest controller containing every writer, for a stuff with several writers: its producers, and the parallel or batch controllers combining or aggregating into it. That controller's output item types the stuff in `stuff_registry` |
+| `shared_stuff_controllers` | Digest → the deepest controller holding every writer, itself included, for a stuff with several writers: its producers, and the controllers combining or aggregating into it, a parallel, a batch, or a condition or a sequence making a list of one item. That controller's output item types the stuff in `stuff_registry` |
 
 ---
 
@@ -635,7 +635,7 @@ print(mermaidflow.mermaid_code)
 - Operators rendered as rectangles inside subgraphs
 - Stuff nodes (data items) rendered as stadium shapes
 - DATA edges connect producers → stuff → consumers
-- A stuff with several writers is rendered once, inside the deepest controller containing them all, never inside a parallel outcome combining into it, with an edge from each producer
+- A stuff with several writers is rendered once, inside the deepest controller holding them all, which may be one of them, never inside a parallel outcome combining into it, with an edge from each producer
 
 In the standalone viewer (`mermaidflow.html`), clicking a stuff node opens its JSON content, and an image or PDF output also offers a preview rendered from the URL that JSON carries.
 

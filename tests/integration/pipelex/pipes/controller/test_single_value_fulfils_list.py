@@ -568,6 +568,47 @@ class TestSingleValueFulfilsListGraph:
                 for digest in (edge.source_stuff_digest, edge.target_stuff_digest):
                     assert digest is None or digest in digests, f"the edge {edge} names a stuff no node holds"
 
+    @pytest.mark.parametrize("is_main_pipe", [True, False], ids=["the-main-pipe", "inside-a-sequence"])
+    async def test_a_dry_run_draws_the_list_inside_the_condition_making_it(self, mocker: MockerFixture, is_main_pipe: bool) -> None:
+        """One outcome gives the list and the condition makes it of the other's value, so the condition is itself a writer of it.
+
+        The condition then owns the stuff, whose label is its declaration, `Anything[]`, and not the one outcome's that wrote it.
+        """
+        mixed_condition = """
+[pipe.count_words]
+type = "PipeLLM"
+description = "Counts the words of a sentence"
+inputs = { sentence = "Text" }
+output = "Number"
+prompt = "Count the words of $sentence"
+
+[pipe.split_or_count]
+type = "PipeCondition"
+description = "Splits a sentence, or counts its words"
+inputs = { sentence = "Text" }
+output = "Anything[]"
+expression = "'split'"
+outcomes = { split = "split_words", count = "count_words" }
+default_outcome = "fail"
+"""
+        bundle = (
+            _bundle_running(main_pipe="split_or_count")
+            if is_main_pipe
+            else _bundle('{ pipe = "split_or_count", result = "findings" }', output="Anything[]")
+        ) + mixed_condition
+
+        _, graphs = await self._graphs(mocker=mocker, bundle=bundle, inputs=_ONE, mode=PipeRunMode.DRY)
+
+        for graph in graphs:
+            condition_node = node_by_code(graph, "split_or_count")
+            list_digest = only_output(condition_node).digest
+            assert list_digest is not None
+            analysis = GraphAnalysis.from_graphspec(graph)
+            assert analysis.shared_stuff_controllers == {list_digest: condition_node.node_id}
+            stuff_info = analysis.get_stuff_info(list_digest)
+            assert stuff_info is not None
+            assert stuff_info.concept_label == "Anything[]"
+
     async def test_lists_sharing_the_code_of_a_batch_branch_each_lead_from_their_own_item(self, mocker: MockerFixture) -> None:
         """Under a batch, every outcome of a dry-run condition makes its list under the branch's code, so the code alone does not
         say which controller made which list: each edge ends at the sequence that wrapped the item it leaves.

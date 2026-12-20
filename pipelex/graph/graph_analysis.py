@@ -93,8 +93,9 @@ class GraphAnalysis(BaseModel):
     shared_stuff_controllers: dict[str, str] = Field(
         default_factory=dict,
         description=(
-            "Map of digest to the deepest controller containing every writer, for a stuff with several writers: its "
-            "producers, and the parallel or batch controllers whose branches combine or whose items aggregate into it. "
+            "Map of digest to the deepest controller holding every writer, itself included, for a stuff with several "
+            "writers: its producers, and the controllers whose branches combine or whose items aggregate into it, a "
+            "parallel, a batch, or a condition or a sequence making a list of one item. "
             "A renderer places the stuff inside that controller, whose own output item types it."
         ),
     )
@@ -175,11 +176,12 @@ class GraphAnalysis(BaseModel):
         stuff_producers = dict(stuff_producers)
         stuff_consumers = dict(stuff_consumers)
 
-        # A stuff with several writers belongs to the deepest controller containing them all: the
-        # condition whose outcomes write it. A writer is a producer, or a parallel or batch controller
-        # whose combined or aggregated output it is, since such an outcome writes the stuff as a
-        # controller. That controller's own output item types the stuff, since only its declaration
-        # covers every writer when the outcomes write different concepts.
+        # A stuff with several writers belongs to the deepest controller holding them all: the
+        # condition whose outcomes write it. A writer is a producer, or a controller whose combined
+        # or aggregated output it is, since such an outcome writes the stuff as a controller, and so
+        # does the condition itself when it makes a list of an outcome's one value. The owning
+        # controller's own output item types the stuff, since only its declaration covers every
+        # writer when the outcomes write different concepts.
         stuff_writers: dict[str, list[str]] = {digest: list(producer_node_ids) for digest, producer_node_ids in stuff_producers.items()}
         for edge in graph.edges:
             if (edge.kind.is_parallel_combine or edge.kind.is_batch_aggregate) and edge.target_stuff_digest:
@@ -219,10 +221,14 @@ class GraphAnalysis(BaseModel):
 
     @classmethod
     def _deepest_common_controller(cls, *, node_ids: list[str], parent_by_node: dict[str, str]) -> str | None:
-        """The deepest controller containing every node of `node_ids`, or None when they share no ancestor."""
-        other_ancestor_sets = [set(cls._ancestors_of(node_id=node_id, parent_by_node=parent_by_node)) for node_id in node_ids[1:]]
-        for candidate in cls._ancestors_of(node_id=node_ids[0], parent_by_node=parent_by_node):
-            if all(candidate in ancestor_set for ancestor_set in other_ancestor_sets):
+        """The deepest controller that is or contains every node of `node_ids`, or None when there is none.
+
+        A node counts as its own candidate, since a controller may write the stuff one of its own pipes produces: a condition makes
+        a list of one outcome's value, which a dry run merges with the list another outcome gives.
+        """
+        first_lineage, *other_lineages = [[node_id, *cls._ancestors_of(node_id=node_id, parent_by_node=parent_by_node)] for node_id in node_ids]
+        for candidate in first_lineage:
+            if all(candidate in lineage for lineage in other_lineages):
                 return candidate
         return None
 

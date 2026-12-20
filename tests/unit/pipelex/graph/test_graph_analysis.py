@@ -3,6 +3,8 @@
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 
+import pytest
+
 from pipelex.graph.graph_analysis import GraphAnalysis
 from pipelex.graph.graphspec import (
     EdgeKind,
@@ -741,3 +743,54 @@ class TestGraphAnalysis:
         analysis = GraphAnalysis.from_graphspec(self._parallel_outcome_graph(with_fallback=False))
 
         assert analysis.shared_stuff_controllers == {}
+
+    @pytest.mark.parametrize("is_inside_a_sequence", [True, False])
+    def test_a_condition_writing_the_stuff_its_outcome_produces_owns_it(self, is_inside_a_sequence: bool) -> None:
+        """A condition makes a list of one outcome's value, which is the list its other outcome gives: it holds every writer, itself
+        included, and nothing above it need hold them.
+        """
+        nodes: list[dict[str, Any]] = [
+            {
+                "node_id": "route",
+                "kind": NodeKind.CONTROLLER,
+                "pipe_code": "route",
+                "status": NodeStatus.SUCCEEDED,
+                "node_io": NodeIOSpec(outputs=[IOSpec(name="findings", concept="Anything", multiplicity=True, digest="d_shared")]),
+            },
+            {
+                "node_id": "split_words",
+                "kind": NodeKind.OPERATOR,
+                "pipe_code": "split_words",
+                "status": NodeStatus.SUCCEEDED,
+                "node_io": NodeIOSpec(outputs=[IOSpec(name="findings", concept="Text", multiplicity=True, digest="d_shared")]),
+            },
+            {
+                "node_id": "count_words",
+                "kind": NodeKind.OPERATOR,
+                "pipe_code": "count_words",
+                "status": NodeStatus.SUCCEEDED,
+                "node_io": NodeIOSpec(outputs=[IOSpec(name="findings", concept="Number", digest="d_count")]),
+            },
+        ]
+        edges: list[dict[str, Any]] = [
+            {"edge_id": "c1", "source": "route", "target": "split_words", "kind": EdgeKind.CONTAINS},
+            {"edge_id": "c2", "source": "route", "target": "count_words", "kind": EdgeKind.CONTAINS},
+            {
+                "edge_id": "b1",
+                "source": "count_words",
+                "target": "route",
+                "kind": EdgeKind.BATCH_AGGREGATE,
+                "source_stuff_digest": "d_count",
+                "target_stuff_digest": "d_shared",
+            },
+        ]
+        if is_inside_a_sequence:
+            nodes.append({"node_id": "main", "kind": NodeKind.CONTROLLER, "pipe_code": "main", "status": NodeStatus.SUCCEEDED})
+            edges.append({"edge_id": "c3", "source": "main", "target": "route", "kind": EdgeKind.CONTAINS})
+
+        analysis = GraphAnalysis.from_graphspec(self._make_graph(nodes=nodes, edges=edges))
+
+        assert analysis.shared_stuff_controllers == {"d_shared": "route"}
+        stuff_info = analysis.get_stuff_info("d_shared")
+        assert stuff_info is not None
+        assert stuff_info.concept_label == "Anything[]"
