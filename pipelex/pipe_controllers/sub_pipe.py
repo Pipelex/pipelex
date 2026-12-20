@@ -86,6 +86,8 @@ class SubPipe(BaseModel):
         # promised the step's own answer.
         if self.output_multiplicity is not None:
             sub_pipe_run_params.output_multiplicity = self.output_multiplicity
+            # What reads this step's result was checked against this request, whatever a condition above waived for its own.
+            sub_pipe_run_params.is_output_multiplicity_compared = True
 
         sub_pipe = get_required_pipe(pipe_code=self.pipe_code, referring_pipe_code=calling_pipe_code)
 

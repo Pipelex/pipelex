@@ -39,7 +39,7 @@ from pipelex.pipe_controllers.binding.binding_derivation import BindingDerivatio
 from pipelex.pipe_controllers.binding.binding_step import BindingOutcome, BindingStep
 from pipelex.pipe_controllers.binding.exceptions import BindingStepRunError
 from pipelex.pipe_controllers.controller_walk_memo import copy_of_needed_inputs, current_library_state, is_independent_of_walk
-from pipelex.pipe_controllers.one_item_list import OneItemListWrap
+from pipelex.pipe_controllers.one_item_list import OneItemListWrap, drop_request_already_met
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.returned_multiplicity import refuse_unhonoured_request
 from pipelex.pipe_controllers.sequence.exceptions import PipeSequenceValueError
@@ -1106,6 +1106,7 @@ class PipeSequence(PipeController):
         output_name: str | None = None,
         library_crate: "LibraryCrate | None" = None,
     ) -> PipeOutput:
+        pipe_run_params = drop_request_already_met(controller=self, pipe_run_params=pipe_run_params)
         evolving_memory = working_memory
         typed_flow: SequenceTypedFlow | None = None
         # By step index, each binding the run derived from the value its root held, the flow having no spec for that root.
@@ -1142,14 +1143,12 @@ class PipeSequence(PipeController):
             # Only the last step gives the sequence's result, so it alone takes the code and the count the caller asks for
             if is_last_step:
                 last_pipe = get_required_pipe(pipe_code=sub_pipe.pipe_code, referring_pipe_code=self.code)
-                is_request_passed_on = sub_pipe.output_multiplicity is None and sub_pipe.batch_params is None
-                if is_request_passed_on:
+                if sub_pipe.output_multiplicity is None and sub_pipe.batch_params is None:
                     asked_last_pipe = last_pipe
                 wrap = OneItemListWrap.make_if_owed(
                     controller=self,
                     giving_pipe=last_pipe,
                     given_spec=sub_pipe.result_spec(step_pipe=last_pipe),
-                    is_request_passed_on=is_request_passed_on,
                     pipe_run_params=pipe_run_params,
                 )
                 sub_pipe_run_params = wrap.giving_run_params() if wrap else pipe_run_params
@@ -1170,7 +1169,7 @@ class PipeSequence(PipeController):
         # A wrapped value is stored under the caller's result as the list it became, and the last step keeps its own under its result.
         is_wrapped = wrap is not None and wrap.apply(working_memory=evolving_memory, output_name=output_name, job_metadata=job_metadata)
         refuse_unhonoured_request(
-            asked_multiplicity=pipe_run_params.output_multiplicity,
+            asked_multiplicity=pipe_run_params.compared_output_multiplicity,
             asked_pipe=self,
             giving_pipe=asked_last_pipe,
             working_memory=evolving_memory,
@@ -1244,7 +1243,6 @@ class PipeSequence(PipeController):
                 controller=self,
                 giving_pipe=None,
                 given_spec=derived_binding.stuff_spec,
-                is_request_passed_on=False,
                 pipe_run_params=pipe_run_params,
             )
         # The caller's code is the sequence's result's: the bound value's, or the list's when the value becomes its one item.

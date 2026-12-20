@@ -81,6 +81,13 @@ def raise_undeclared_multiplicity(
     ) from failure
 
 
+def is_request_comparable(*, asked_multiplicity: VariableMultiplicity, asked_pipe: "PipeAbstract") -> bool:
+    """Whether a pipe's result is held to what the pipe is asked for: one `Anything` or `Dynamic` asked for a single output may be a list."""
+    if is_multiple_multiplicity(multiplicity=asked_multiplicity) or asked_pipe.output.is_multiple():
+        return True
+    return asked_pipe.output.concept.code not in {NativeConceptCode.DYNAMIC, NativeConceptCode.ANYTHING}
+
+
 def refuse_unhonoured_request(
     *,
     asked_multiplicity: VariableMultiplicity | None,
@@ -107,27 +114,12 @@ def refuse_unhonoured_request(
     Raises:
         PipeRouterError: The refusal, coded `pipe.output_multiplicity`.
     """
-    if asked_multiplicity is None:
+    if asked_multiplicity is None or not is_request_comparable(asked_multiplicity=asked_multiplicity, asked_pipe=asked_pipe):
         return
     is_list_asked = is_multiple_multiplicity(multiplicity=asked_multiplicity)
-    asked_output = asked_pipe.output
-    if not is_list_asked and not asked_output.is_multiple() and asked_output.concept.code in {NativeConceptCode.DYNAMIC, NativeConceptCode.ANYTHING}:
-        return
     given_stuff = working_memory.get_optional_main_stuff()
     if given_stuff is None or is_list_of_values(stuff=given_stuff) == is_list_asked:
         return
-    raise_unhonoured_request(asked_multiplicity=asked_multiplicity, asked_pipe=asked_pipe, giving_pipe=giving_pipe, pipe_run_params=pipe_run_params)
-
-
-def raise_unhonoured_request(
-    *,
-    asked_multiplicity: VariableMultiplicity,
-    asked_pipe: "PipeAbstract",
-    giving_pipe: "PipeAbstract | None",
-    pipe_run_params: "PipeRunParams",
-) -> NoReturn:
-    """Refuse a result whose multiplicity is not the one asked for, the arguments being those of `refuse_unhonoured_request`."""
-    is_list_asked = is_multiple_multiplicity(multiplicity=asked_multiplicity)
     asked_label: str
     if not is_list_asked:
         asked_label = "a single output"

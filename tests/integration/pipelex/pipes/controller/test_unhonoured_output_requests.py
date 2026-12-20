@@ -174,6 +174,58 @@ steps = [
   {{ pipe = "guess_word", result = "second_guess" }},
 ]
 
+[pipe.shout_once]
+type = "PipeSequence"
+description = "Writes a sentence louder, as one value"
+inputs = {{ sentence = "Text" }}
+output = "Text"
+steps = [
+  {{ pipe = "shout", result = "loud" }},
+]
+
+[pipe.keep]
+type = "PipeSequence"
+description = "Ends by binding the sentence itself"
+inputs = {{ sentence = "Text" }}
+output = "Text"
+steps = [
+  {{ from = "sentence", result = "kept" }},
+]
+
+[pipe.guess_three_words]
+type = "PipeLLM"
+description = "Guesses three words that could follow a sentence"
+inputs = {{ sentence = "Text" }}
+output = "Text[3]"
+prompt = "Three words that could follow $sentence"
+
+[pipe.guess_two_words]
+type = "PipeSequence"
+description = "Ends by a step asking for two words"
+inputs = {{ sentence = "Text" }}
+output = "Text[]"
+steps = [
+  {{ pipe = "guess_word", result = "guess", nb_output = 2 }},
+]
+
+[pipe.guess_once]
+type = "PipeSequence"
+description = "Guesses one word"
+inputs = {{ sentence = "Text" }}
+output = "Text"
+steps = [
+  {{ pipe = "guess_word", result = "guess" }},
+]
+
+[pipe.split_at_the_end_for_one]
+type = "PipeSequence"
+description = "Ends by a step asking one value of a sequence that splits the sentence"
+inputs = {{ sentence = "Text" }}
+output = "Text"
+steps = [
+  {{ pipe = "split_at_the_end", result = "split_for_one", nb_output = 1 }},
+]
+
 [pipe.archive]
 type = "PipeParallel"
 description = "Keeps the words guessed after a sentence"
@@ -212,6 +264,11 @@ steps = [
 """
 
 
+def _bundle_running(*, main_pipe: str) -> str:
+    """The bundle with one of its own pipes as the main one, so that no step asks it for anything."""
+    return _PIPES.replace('main_pipe = "main"', f'main_pipe = "{main_pipe}"')
+
+
 def _asking(called_pipe: str, request: str, *, output: str, inputs: str = 'sentence = "Text"') -> str:
     """The bundle whose main sequence asks one pipe for another multiplicity than its own."""
     return _bundle(f'{{ pipe = "{called_pipe}", result = "asked", {request} }}', output=output, inputs=inputs)
@@ -238,6 +295,55 @@ async def _assert_refused(
 
 
 _MODES = pytest.mark.parametrize("mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
+
+_OUTER_CONDITION = """
+[pipe.outer]
+type = "PipeCondition"
+description = "Routes to one pipe, as a list"
+inputs = {{ sentence = "Text" }}
+output = "Text[]"
+expression = "'only'"
+outcomes = {{ only = "{inner_pipe}" }}
+default_outcome = "fail"
+"""
+
+_OUTER_SEQUENCE = """
+[pipe.outer]
+type = "PipeSequence"
+description = "Runs one pipe, as a list"
+inputs = {{ sentence = "Text" }}
+output = "Text[]"
+steps = [
+  {{ pipe = "{inner_pipe}", result = "inner" }},
+]
+"""
+
+_ROUTE_TO_SPLIT = _OUTER_CONDITION.format(inner_pipe="split_words").replace("pipe.outer", "pipe.route_to_split")
+
+_ANYTHING_CONDITION = """
+[pipe.route_to_any]
+type = "PipeCondition"
+description = "Routes to one pipe, as anything"
+inputs = {{ sentence = "Text" }}
+output = "Anything"
+expression = "'only'"
+outcomes = {{ only = "{outcome}" }}
+default_outcome = "fail"
+"""
+
+
+def _outer(*, kind: str, inner_pipe: str) -> str:
+    """The pipe `outer`, a condition or a sequence declaring a list over one other pipe."""
+    template = _OUTER_CONDITION if kind == "condition" else _OUTER_SEQUENCE
+    return template.format(inner_pipe=inner_pipe)
+
+
+def _as_anything(*, outcome: str, request: str | None) -> str:
+    """The bundle whose main pipe is a condition declaring one `Anything` over the outcome, or a step asking it for something."""
+    condition = _ANYTHING_CONDITION.format(outcome=outcome)
+    if request is None:
+        return _bundle_running(main_pipe="route_to_any") + condition
+    return _asking("route_to_any", request, output="Anything") + condition
 
 
 @pytest.mark.asyncio(loop_scope="class")
@@ -303,7 +409,7 @@ class TestUnhonouredOutputRequests:
     ) -> None:
         """No step asks the main pipe for anything, so it is the controller that compares its result with the run's request."""
         await _assert_refused(
-            bundle=_PIPES.replace('main_pipe = "main"', f'main_pipe = "{main_pipe}"'),
+            bundle=_bundle_running(main_pipe=main_pipe),
             inputs=_ONE,
             mode=mode,
             path=path,
@@ -364,3 +470,120 @@ class TestUnhonouredOutputRequests:
 
         assert isinstance(pipe_output.working_memory.get_stuff(name="first_guess").content, TextContent)
         assert pipe_output.main_stuff_as_list(item_type=TextContent).nb_items == 3
+
+    @_MODES
+    @pytest.mark.parametrize("request_option", ["", "multiple_output = true"])
+    @pytest.mark.parametrize("outer_kind", ["condition", "sequence"])
+    @pytest.mark.parametrize("inner_pipe", ["route_to_one", "shout_once", "keep"])
+    async def test_a_list_asked_of_a_controller_declaring_one_asks_for_nothing_new(
+        self, inner_pipe: str, outer_kind: str, request_option: str, mode: PipeRunMode
+    ) -> None:
+        """Regression: the request was forwarded to the inner controller, which declares one value and refused it for being one,
+        before the outer controller made its list of it.
+        """
+        bundle = _asking("outer", request_option, output="Text[]") if request_option else _bundle_running(main_pipe="outer")
+
+        pipe_output = await _run(bundle=bundle + _outer(kind=outer_kind, inner_pipe=inner_pipe), inputs=_ONE, mode=mode)
+
+        assert pipe_output.main_stuff_as_list(item_type=TextContent).nb_items == 1
+
+    @_MODES
+    @pytest.mark.parametrize("outer_kind", ["condition", "sequence"])
+    async def test_a_list_the_run_asks_of_a_controller_declaring_one_asks_for_nothing_new(self, outer_kind: str, mode: PipeRunMode) -> None:
+        bundle = _bundle_running(main_pipe="outer") + _outer(kind=outer_kind, inner_pipe="route_to_one")
+
+        pipe_output = await _run(bundle=bundle, inputs=_ONE, mode=mode, output_multiplicity=True)
+
+        assert pipe_output.main_stuff_as_list(item_type=TextContent).nb_items == 1
+
+    @pytest.mark.parametrize("outer_kind", ["condition", "sequence"])
+    @pytest.mark.parametrize(
+        ("inner_pipe", "request_option", "nb_items"),
+        [
+            pytest.param("guess_three_words", "multiple_output = true", 3, id="a-pipe-declaring-a-count"),
+            pytest.param("guess_two_words", "multiple_output = true", 2, id="a-last-step-with-its-own-count"),
+            pytest.param("guess_once", "multiple_output = true", 1, id="a-model-asked-for-nothing"),
+            pytest.param("guess_once", "nb_output = 3", 3, id="a-model-asked-for-a-count"),
+        ],
+    )
+    async def test_the_declarations_alone_decide_the_items_unless_a_count_is_asked_for(
+        self, inner_pipe: str, request_option: str, nb_items: int, outer_kind: str
+    ) -> None:
+        """`multiple_output = true` changes nothing to what a controller declaring a list gives, and a count still reaches the model."""
+        output = "Text[3]" if request_option.startswith("nb_output") else "Text[]"
+        bundle = _asking("outer", request_option, output=output) + _outer(kind=outer_kind, inner_pipe=inner_pipe)
+
+        pipe_output = await _run(bundle=bundle, inputs=_ONE, mode=PipeRunMode.DRY)
+
+        assert pipe_output.main_stuff_as_list(item_type=TextContent).nb_items == nb_items
+
+    @_MODES
+    @pytest.mark.parametrize("outer_kind", ["condition", "sequence"])
+    async def test_a_count_still_fails_below_a_nested_controller(self, outer_kind: str, mode: PipeRunMode) -> None:
+        await _assert_refused(
+            bundle=_asking("outer", "nb_output = 3", output="Text[3]") + _outer(kind=outer_kind, inner_pipe="shout_once"),
+            inputs=_ONE,
+            mode=mode,
+            path=["main", "outer", "shout_once", "shout"],
+            declared="list",
+            produced="single",
+        )
+
+    @_MODES
+    @pytest.mark.parametrize("called_pipe", ["route_to_one", "shout_once"])
+    async def test_several_outputs_asked_of_a_controller_declaring_one_value_still_fail(self, called_pipe: str, mode: PipeRunMode) -> None:
+        """A controller declaring one value is asked for something new, so it forwards the request and its answer is compared."""
+        await _assert_refused(
+            bundle=_asking(called_pipe, "multiple_output = true", output="Text[]"),
+            inputs=_ONE,
+            mode=mode,
+            path=["main", called_pipe, "shout"],
+            declared="list",
+            produced="single",
+        )
+
+    @_MODES
+    @pytest.mark.parametrize("request_option", ["nb_output = 1", "multiple_output = false", None])
+    @pytest.mark.parametrize("outcome", ["split_words", "split_at_the_end", "route_to_split"])
+    async def test_one_anything_may_be_a_list_however_deep_it_is_given(self, outcome: str, request_option: str | None, mode: PipeRunMode) -> None:
+        """Regression: the sequence or the condition below the `Anything` refused the list that the `Anything` allows. Without a
+        step, the run itself asks for one output.
+        """
+        options: dict[str, Any] = {} if request_option else {"output_multiplicity": 1}
+        bundle = _as_anything(outcome=outcome, request=request_option) + _ROUTE_TO_SPLIT
+
+        pipe_output = await _run(bundle=bundle, inputs=_MANY, mode=mode, **options)
+
+        assert isinstance(pipe_output.main_stuff.content, ListContent)
+
+    @pytest.mark.parametrize("outcome", ["guess_words", "guess_at_the_end"])
+    async def test_a_model_below_one_anything_still_honours_the_request(self, outcome: str) -> None:
+        """The request is forwarded below the `Anything`: only the comparison is waived."""
+        guess_at_the_end = _outer(kind="sequence", inner_pipe="guess_words").replace("pipe.outer", "pipe.guess_at_the_end")
+
+        pipe_output = await _run(bundle=_as_anything(outcome=outcome, request="nb_output = 1") + guess_at_the_end, inputs=_ONE, mode=PipeRunMode.DRY)
+
+        assert isinstance(pipe_output.main_stuff.content, TextContent)
+
+    @_MODES
+    async def test_a_step_of_its_own_below_one_anything_still_refuses_a_list(self, mode: PipeRunMode) -> None:
+        """That step is typed by its own request, which the `Anything` above it says nothing about."""
+        await _assert_refused(
+            bundle=_as_anything(outcome="split_at_the_end_for_one", request="nb_output = 1"),
+            inputs=_MANY,
+            mode=mode,
+            path=["main", "route_to_any", "split_at_the_end_for_one", "split_at_the_end", "split_words"],
+            declared="single",
+            produced="list",
+        )
+
+    @_MODES
+    async def test_a_list_below_a_condition_declaring_a_list_still_fails_when_one_value_is_asked_for(self, mode: PipeRunMode) -> None:
+        await _assert_refused(
+            bundle=_asking("outer", "nb_output = 1", output="Text") + _outer(kind="condition", inner_pipe="split_at_the_end"),
+            inputs=_MANY,
+            mode=mode,
+            path=["main", "outer", "split_at_the_end", "split_words"],
+            declared="single",
+            produced="list",
+        )

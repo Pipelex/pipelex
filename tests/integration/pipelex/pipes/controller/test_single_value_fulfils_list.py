@@ -394,18 +394,20 @@ branches = [
         ("called_pipe", "step_option", "nb_items"),
         [
             pytest.param("guess_as_a_list", "nb_output = 3", 3, id="a-sequence-asked-for-a-count"),
-            pytest.param("guess_as_a_list", "multiple_output = true", None, id="a-sequence-asked-for-several"),
+            pytest.param("guess_as_a_list", "multiple_output = true", 1, id="a-sequence-asked-for-several"),
             pytest.param("guess_word", "nb_output = 3", 3, id="a-pipe-asked-for-a-count"),
         ],
     )
-    async def test_a_value_asked_for_as_a_list_is_not_wrapped_again(self, called_pipe: str, step_option: str, nb_items: int | None) -> None:
-        """The count reaches the pipe, declared single, which honours it: its list is the result, never a list of it."""
+    async def test_a_value_asked_for_as_a_list_is_not_wrapped_again(self, called_pipe: str, step_option: str, nb_items: int) -> None:
+        """A count reaches the pipe, declared single, which honours it: its list is the result, never a list of it. Several
+        outputs ask nothing new of a sequence declaring a list, so its pipe is asked for nothing and its one value is wrapped once.
+        """
         bundle = _bundle(f'{{ pipe = "{called_pipe}", result = "words", {step_option} }}')
 
         pipe_output = await _run(bundle=bundle, inputs=_ONE, mode=PipeRunMode.DRY)
 
         texts = _texts(content=pipe_output.main_stuff.content)
-        assert nb_items is None or len(texts) == nb_items
+        assert len(texts) == nb_items
 
     @pytest.mark.parametrize("called_pipe", ["shout_as_a_list", "keep_as_a_list", "route"])
     async def test_a_pipe_that_cannot_give_several_still_gives_a_list(self, called_pipe: str) -> None:

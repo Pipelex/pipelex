@@ -40,9 +40,9 @@ from pipelex.pipe_controllers.absence_taint import (
 from pipelex.pipe_controllers.condition.pipe_condition_blueprint import ConditionExpressionField, describe_expression_parse_failure
 from pipelex.pipe_controllers.condition.special_outcome import SpecialOutcome
 from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, is_independent_of_walk
-from pipelex.pipe_controllers.one_item_list import OneItemListWrap
+from pipelex.pipe_controllers.one_item_list import OneItemListWrap, drop_request_already_met
 from pipelex.pipe_controllers.pipe_controller import PipeController
-from pipelex.pipe_controllers.returned_multiplicity import refuse_unhonoured_request
+from pipelex.pipe_controllers.returned_multiplicity import is_request_comparable, refuse_unhonoured_request
 from pipelex.pipe_machinery.memory_writes import AlternativeWrites, MemoryWrite, SlotTaint, merge_alternative_writes, write_after_lift
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_machinery.template_guard_lint import lint_authored_template
@@ -726,6 +726,7 @@ class PipeCondition(PipeController):
         output_name: str | None = None,
         library_crate: "LibraryCrate | None" = None,
     ) -> PipeOutput:
+        pipe_run_params = self._outcome_run_params(pipe_run_params=pipe_run_params)
         evaluated_expression = await self._evaluate_expression(
             job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params
         )
@@ -793,7 +794,7 @@ class PipeCondition(PipeController):
 
         # Recorded only now: a choice whose pipe cannot run is a failure of the condition, never an outcome it took.
         self._record_resolution(job_metadata=job_metadata, evaluated_expression=evaluated_expression, outcome=outcome)
-        asked_multiplicity = pipe_run_params.output_multiplicity
+        asked_multiplicity = pipe_run_params.compared_output_multiplicity
         wrap = self._owed_wrap(outcome_pipe=chosen_pipe, pipe_run_params=pipe_run_params)
         pipe_output = await get_pipe_router().run(
             pipe_job=PipeJobFactory.make_pipe_job(
@@ -816,13 +817,24 @@ class PipeCondition(PipeController):
         )
         return pipe_output
 
+    def _outcome_run_params(self, *, pipe_run_params: PipeRunParams) -> PipeRunParams:
+        """The run params the outcomes run with: the caller's, without a request the declared list already meets, and with no
+        comparison below this condition when its own result is held to none.
+
+        A sequence or a condition an outcome runs would otherwise refuse a list that the `Anything` declared here allows.
+        """
+        pipe_run_params = drop_request_already_met(controller=self, pipe_run_params=pipe_run_params)
+        asked_multiplicity = pipe_run_params.compared_output_multiplicity
+        if asked_multiplicity is None or is_request_comparable(asked_multiplicity=asked_multiplicity, asked_pipe=self):
+            return pipe_run_params
+        return pipe_run_params.model_copy(update={"is_output_multiplicity_compared": False})
+
     def _owed_wrap(self, *, outcome_pipe: PipeAbstract, pipe_run_params: PipeRunParams) -> OneItemListWrap | None:
         """The wrap owed when this condition declares a list over an outcome pipe giving one value, else None."""
         return OneItemListWrap.make_if_owed(
             controller=self,
             giving_pipe=outcome_pipe,
             given_spec=outcome_pipe.output,
-            is_request_passed_on=True,
             pipe_run_params=pipe_run_params,
         )
 
@@ -914,6 +926,7 @@ class PipeCondition(PipeController):
         output_name: str | None = None,
         library_crate: "LibraryCrate | None" = None,
     ) -> PipeOutput:
+        pipe_run_params = self._outcome_run_params(pipe_run_params=pipe_run_params)
         # Validate that the expression template is valid
         try:
             _ = self.expression_read_paths
@@ -957,7 +970,7 @@ class PipeCondition(PipeController):
         # after the condition read the value a live run falls back to when nothing matches. The graph
         # then shows the condition's result as one stuff that every outcome produces, which the merge
         # registered below records.
-        asked_multiplicity = pipe_run_params.output_multiplicity
+        asked_multiplicity = pipe_run_params.compared_output_multiplicity
         received_stuff_codes = {stuff.stuff_code for stuff in working_memory.root.values()}
         outcome_slots: list[DryRunOutcomeSlot] = []
         outcome_pipes = self.outcome_group_pipes()
