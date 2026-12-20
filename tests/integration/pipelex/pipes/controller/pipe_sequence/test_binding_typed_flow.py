@@ -280,6 +280,15 @@ steps = [
   { from = "invoice.total", result = "total" },
 ]
 
+[pipe.read_total_as_a_list]
+type = "PipeSequence"
+description = "Binds the total of an invoice, as a list of one"
+inputs = { invoice = "Invoice" }
+output = "Number[]"
+steps = [
+  { from = "invoice.total", result = "total" },
+]
+
 [pipe.read_amounts]
 type = "PipeSequence"
 description = "Binds the amounts of an invoice's lines"
@@ -675,6 +684,8 @@ class TestBindingTypedFlow:
             pytest.param("read_total", "multiple_output = true", "Number[]", "multiple outputs", id="a-list-of-a-single-value"),
             pytest.param("read_amounts", "nb_output = 3", "Number[]", "3 outputs", id="a-count-of-a-list"),
             pytest.param("read_amounts", "nb_output = 1", "Number", "a single output", id="a-single-value-of-a-list"),
+            pytest.param("read_amounts", "multiple_output = false", "Number", "a single output", id="a-refused-list-of-a-list"),
+            pytest.param("read_total_as_a_list", "nb_output = 2", "Number[]", "2 outputs", id="a-count-of-a-list-of-one"),
         ],
     )
     def test_a_count_a_final_binding_cannot_honour_is_refused(
@@ -697,6 +708,8 @@ class TestBindingTypedFlow:
         [
             pytest.param("read_total", "nb_output = 1", "Number", id="one-output-of-a-single-value"),
             pytest.param("read_amounts", "multiple_output = true", "Number[]", id="multiple-outputs-of-a-list"),
+            pytest.param("read_total_as_a_list", "multiple_output = true", "Number[]", id="multiple-outputs-of-a-list-of-one"),
+            pytest.param("read_total_as_a_list", "nb_output = 1", "Number", id="one-output-of-a-list-of-one"),
         ],
     )
     def test_a_count_a_final_binding_honours_is_accepted(
@@ -770,6 +783,7 @@ class TestBindingTypedFlow:
         ("output", "steps", "expected_output"),
         [
             pytest.param("Number", ['{ from = "parcel.weight", result = "weight" }'], 7.5, id="a-final-binding"),
+            pytest.param("Number[]", ['{ from = "parcel.weight", result = "weight" }'], [7.5], id="a-final-binding-of-a-list-item"),
             pytest.param(
                 "Text",
                 ['{ from = "parcel.weight", result = "weight" }', '{ pipe = "write_note", result = "note" }'],
@@ -779,7 +793,7 @@ class TestBindingTypedFlow:
         ],
     )
     async def test_a_root_a_pipe_unresolved_at_validation_stores_is_bound_when_it_runs(
-        self, load_empty_library: Callable[[], str], mocker: MockerFixture, output: str, steps: list[str], expected_output: float | str
+        self, load_empty_library: Callable[[], str], mocker: MockerFixture, output: str, steps: list[str], expected_output: float | str | list[float]
     ) -> None:
         """A pipe that does not resolve at validation is assumed to deliver, so the binding reading what it stores is derived
         when it runs, from the value it finds, and runs when that value fits what reads it.
@@ -795,6 +809,9 @@ class TestBindingTypedFlow:
 
         if isinstance(expected_output, str):
             assert response.pipe_output.main_stuff_as_str == expected_output
+        elif isinstance(expected_output, list):
+            items = response.pipe_output.main_stuff_as_list(item_type=NumberContent).items
+            assert [item.number for item in items] == expected_output
         else:
             assert response.pipe_output.main_stuff_as_number.number == expected_output
 

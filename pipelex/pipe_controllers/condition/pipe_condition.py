@@ -16,7 +16,13 @@ from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.inputs.input_stuff_specs_factory import InputStuffSpecsFactory
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
-from pipelex.core.pipes.variable_multiplicity import PresenceMarker, VariableMultiplicity, is_multiplicity_compatible, multiplicity_kind
+from pipelex.core.pipes.variable_multiplicity import (
+    PresenceMarker,
+    VariableMultiplicity,
+    is_multiplicity_compatible,
+    multiplicity_kind,
+    normalize_variable_multiplicity,
+)
 from pipelex.core.stuffs.stuff import Stuff
 from pipelex.graph.condition_output_merge import ConditionOutputMerge, ConditionOutputTyping
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
@@ -34,6 +40,7 @@ from pipelex.pipe_controllers.absence_taint import (
 from pipelex.pipe_controllers.condition.pipe_condition_blueprint import ConditionExpressionField, describe_expression_parse_failure
 from pipelex.pipe_controllers.condition.special_outcome import SpecialOutcome
 from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, is_independent_of_walk
+from pipelex.pipe_controllers.one_item_list import OneItemListWrap
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_machinery.memory_writes import AlternativeWrites, MemoryWrite, SlotTaint, merge_alternative_writes, write_after_lift
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
@@ -60,8 +67,9 @@ class DryRunOutcomeSlot(BaseModel):
 
     Attributes:
         declared_concept: The concept code the outcome pipe declares as its output.
-        declared_list: Whether the outcome pipe declares a list output.
-        stuff: The stuff the outcome wrote into the slot, or None where it resolved the slot absent.
+        declared_list: Whether the outcome is declared to leave a list: its pipe declares one, or the condition wraps its one value.
+        stuff: The stuff the outcome left in the slot, its value wrapped where the condition wraps it, or None where it resolved the
+            slot absent.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -378,19 +386,28 @@ class PipeCondition(PipeController):
         """Refuse an outcome pipe whose output multiplicity the declared output does not fit, the default outcome's included.
 
         What reads the condition's result is checked against the declaration, so an outcome giving a list under a declared single
-        value, or the reverse, would reach it unchecked. An open list takes a fixed count, and a fixed count only itself. One
-        `Anything` or `Dynamic` takes any outcome. The presence markers are compared apart from this.
+        value, or the reverse, would reach it unchecked. An open list takes a fixed count, and an outcome always giving one value,
+        which the run makes a list of one item (`OneItemListWrap`); a fixed count takes only itself. One `Anything` or `Dynamic`
+        takes any outcome. The presence markers are otherwise compared apart from this.
 
         Raises:
             PipeValidationError: ``INADEQUATE_OUTPUT_MULTIPLICITY`` naming the outcome pipe, and what to declare instead.
         """
         if self._is_output_open_to_any_outcome:
             return
+        unfitting_pipes = [
+            outcome_pipe
+            for outcome_pipe in outcome_pipes
+            if not is_multiplicity_compatible(source_multiplicity=outcome_pipe.output.multiplicity, target_multiplicity=self.output.multiplicity)
+        ]
+        if not unfitting_pipes:
+            return
+        skippable_pipe_refs = self._skippable_outcome_refs()
         unfitting_pipe = next(
             (
                 outcome_pipe
-                for outcome_pipe in outcome_pipes
-                if not is_multiplicity_compatible(source_multiplicity=outcome_pipe.output.multiplicity, target_multiplicity=self.output.multiplicity)
+                for outcome_pipe in unfitting_pipes
+                if not self._is_wrapped_as_one_item(outcome_pipe=outcome_pipe, list_spec=self.output, skippable_pipe_refs=skippable_pipe_refs)
             ),
             None,
         )
@@ -400,7 +417,8 @@ class PipeCondition(PipeController):
         outcome_ref = unfitting_pipe.output.to_bundle_representation(relative_to_domain=self.domain_code)
         msg = (
             f"PipeCondition '{self.code}' declares its output as '{declared_ref}', but its outcome pipe '{unfitting_pipe.code}' gives "
-            f"'{outcome_ref}'. {self._multiplicity_remedy(outcome_pipes=outcome_pipes)}"
+            f"'{outcome_ref}'{self._unwrapped_note(outcome_pipe=unfitting_pipe, skippable_pipe_refs=skippable_pipe_refs)}. "
+            f"{self._multiplicity_remedy(outcome_pipes=outcome_pipes, skippable_pipe_refs=skippable_pipe_refs)}"
         )
         raise PipeValidationError(
             message=msg,
@@ -417,25 +435,56 @@ class PipeCondition(PipeController):
             else MethodOutputMultiplicityMismatchExpected.SINGLE,
         )
 
-    def _multiplicity_remedy(self, *, outcome_pipes: list[PipeAbstract]) -> str:
+    def _skippable_outcome_refs(self) -> set[str]:
+        """The outcome pipes giving one value that a run skips when one of the condition's optional inputs is absent."""
+        return {
+            outcome_pipe.pipe_ref
+            for outcome_pipe, trigger_scan in self._outcome_trigger_scans(visited_pipes=None)
+            if not outcome_pipe.output.is_multiple() and trigger_scan.trigger_taint is not None
+        }
+
+    @staticmethod
+    def _is_wrapped_as_one_item(*, outcome_pipe: PipeAbstract, list_spec: StuffSpec, skippable_pipe_refs: set[str]) -> bool:
+        """Whether an outcome pipe always gives one value, which the run makes the one item of the list `list_spec` declares."""
+        return outcome_pipe.output.fulfils_as_one_item(list_spec=list_spec) and outcome_pipe.pipe_ref not in skippable_pipe_refs
+
+    def _unwrapped_note(self, *, outcome_pipe: PipeAbstract, skippable_pipe_refs: set[str]) -> str:
+        """Why an open list does not take the one value an outcome pipe gives, as it takes others, empty when it is no such case."""
+        if normalize_variable_multiplicity(multiplicity=self.output.multiplicity) is not True:
+            return ""
+        if outcome_pipe.output.presence.is_optional:
+            return ", which may be absent, and an absent value is not an empty list"
+        if outcome_pipe.pipe_ref in skippable_pipe_refs:
+            return " and may be skipped, its result then absent, and an absent value is not an empty list"
+        return ", which may itself be a list"
+
+    def _multiplicity_remedy(self, *, outcome_pipes: list[PipeAbstract], skippable_pipe_refs: set[str]) -> str:
         """What to change when an outcome's multiplicity does not fit: an output this check and those after it accept, so its
-        concept and its `?` are advised with its multiplicity. A list is advised open, which takes any count.
+        concept and its `?` are advised with its multiplicity. A list is advised open, which takes any count and one value.
         """
         outcome_concepts = {outcome_pipe.output.concept.concept_ref: outcome_pipe.output.concept for outcome_pipe in outcome_pipes}
         anything_concept = get_native_concept(native_concept=NativeConceptCode.ANYTHING)
         common_concept = next(iter(outcome_concepts.values())) if len(outcome_concepts) == 1 else anything_concept
         presence = PresenceMarker.OPTIONAL if self._may_output_be_absent() else PresenceMarker.PLAIN
+        open_list_spec = StuffSpec(concept=common_concept, multiplicity=True)
         list_ref = self._render_output_ref(concept=common_concept, multiplicity=True)
-        list_pipes = [outcome_pipe for outcome_pipe in outcome_pipes if outcome_pipe.output.is_multiple()]
-        if not list_pipes:
+        if not any(outcome_pipe.output.is_multiple() for outcome_pipe in outcome_pipes):
             return f"Declare the condition's output as '{self._render_output_ref(concept=common_concept, presence=presence)}'."
-        if len(list_pipes) == len(outcome_pipes) and not self._continue_reachable:
-            return f"Declare the condition's output as '{list_ref}'."
-        continue_advice = ", with a pipe giving an empty one in place of 'continue'" if self._continue_reachable else ""
-        return (
-            f"Declare the condition's output as '{self._render_output_ref(concept=anything_concept, presence=presence)}', which takes any "
-            f"outcome, or make every outcome give a list{continue_advice}, and declare it as '{list_ref}'."
+        is_list_taking_all = all(
+            outcome_pipe.output.is_multiple()
+            or self._is_wrapped_as_one_item(outcome_pipe=outcome_pipe, list_spec=open_list_spec, skippable_pipe_refs=skippable_pipe_refs)
+            for outcome_pipe in outcome_pipes
         )
+        if is_list_taking_all and not self._continue_reachable:
+            return f"Declare the condition's output as '{list_ref}'."
+        any_outcome_ref = self._render_output_ref(concept=anything_concept, presence=presence)
+        list_advice: str
+        if is_list_taking_all:
+            list_advice = "replace 'continue' with a pipe giving an empty list"
+        else:
+            continue_advice = ", with a pipe giving an empty one in place of 'continue'" if self._continue_reachable else ""
+            list_advice = f"make every outcome give a list{continue_advice}"
+        return f"Declare the condition's output as '{any_outcome_ref}', which takes any outcome, or {list_advice}, and declare it as '{list_ref}'."
 
     def _may_output_be_absent(self) -> bool:
         """Whether a single declared output has to carry `?`, or carries it already: a list is never absent, only empty."""
@@ -451,7 +500,8 @@ class PipeCondition(PipeController):
         """Validate the output for the pipe condition.
 
         Rules:
-        1. The output's multiplicity MUST fit every mapped pipe's, unless the output is one Anything or Dynamic.
+        1. The output's multiplicity MUST fit every mapped pipe's, unless the output is one Anything or Dynamic. An open list also
+           fits a mapped pipe that always gives one value.
         2. If all mapped pipes have the same output concept, PipeCondition's output MUST be that same concept.
         3. If mapped pipes have different output concepts, PipeCondition's output MUST be Anything.
 
@@ -742,15 +792,29 @@ class PipeCondition(PipeController):
 
         # Recorded only now: a choice whose pipe cannot run is a failure of the condition, never an outcome it took.
         self._record_resolution(job_metadata=job_metadata, evaluated_expression=evaluated_expression, outcome=outcome)
-        return await get_pipe_router().run(
+        wrap = self._owed_wrap(outcome_pipe=chosen_pipe, pipe_run_params=pipe_run_params)
+        pipe_output = await get_pipe_router().run(
             pipe_job=PipeJobFactory.make_pipe_job(
                 pipe=chosen_pipe,
                 job_metadata=job_metadata.for_child_at(segment=self.outcome_group_segment(pipe=chosen_pipe)),
                 working_memory=working_memory,
-                pipe_run_params=pipe_run_params,
+                pipe_run_params=wrap.giving_run_params() if wrap else pipe_run_params,
                 output_name=output_name,
                 library_crate=library_crate,
             ),
+        )
+        if wrap:
+            wrap.apply(working_memory=pipe_output.working_memory, output_name=output_name, job_metadata=job_metadata)
+        return pipe_output
+
+    def _owed_wrap(self, *, outcome_pipe: PipeAbstract, pipe_run_params: PipeRunParams) -> OneItemListWrap | None:
+        """The wrap owed when this condition declares a list over an outcome pipe giving one value, else None."""
+        return OneItemListWrap.make_if_owed(
+            controller=self,
+            giving_pipe=outcome_pipe,
+            given_spec=outcome_pipe.output,
+            is_request_passed_on=True,
+            pipe_run_params=pipe_run_params,
         )
 
     def outcome_group_segment(self, *, pipe: PipeAbstract) -> str:
@@ -889,17 +953,21 @@ class PipeCondition(PipeController):
         outcome_pipes = self.outcome_group_pipes()
         for outcome_index, outcome_pipe in enumerate(outcome_pipes):
             is_last_outcome = outcome_index == len(outcome_pipes) - 1
+            outcome_run_params = pipe_run_params if is_last_outcome else pipe_run_params.make_deep_copy()
+            wrap = self._owed_wrap(outcome_pipe=outcome_pipe, pipe_run_params=outcome_run_params)
             outcome_output = await outcome_pipe.run_pipe(
                 job_metadata=job_metadata.for_child_at(segment=self.outcome_group_segment(pipe=outcome_pipe)),
                 working_memory=working_memory if is_last_outcome else working_memory.make_deep_copy(),
-                pipe_run_params=pipe_run_params if is_last_outcome else pipe_run_params.make_deep_copy(),
+                pipe_run_params=wrap.giving_run_params() if wrap else outcome_run_params,
                 output_name=output_name,
                 library_crate=library_crate,
             )
+            if wrap:
+                wrap.apply(working_memory=outcome_output.working_memory, output_name=output_name, job_metadata=job_metadata)
             outcome_slots.append(
                 DryRunOutcomeSlot(
                     declared_concept=outcome_pipe.output.concept.code,
-                    declared_list=bool(outcome_pipe.output.multiplicity),
+                    declared_list=wrap is not None or outcome_pipe.output.is_multiple(),
                     stuff=outcome_output.working_memory.get_optional_main_stuff(),
                 )
             )

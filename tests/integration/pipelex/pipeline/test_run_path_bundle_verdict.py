@@ -64,7 +64,7 @@ main_pipe   = "prepare_notices"
 type        = "PipeSequence"
 description = "Prepare the notices for the harbour board"
 inputs      = { tide_times = "Text" }
-output      = "Text[]"
+output      = "Text[2]"
 steps       = [{ pipe = "write_tide_notice", result = "tide_notice" }]
 
 [pipe.write_tide_notice]

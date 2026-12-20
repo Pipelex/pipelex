@@ -39,6 +39,7 @@ from pipelex.pipe_controllers.binding.binding_derivation import BindingDerivatio
 from pipelex.pipe_controllers.binding.binding_step import BindingOutcome, BindingStep
 from pipelex.pipe_controllers.binding.exceptions import BindingStepRunError
 from pipelex.pipe_controllers.controller_walk_memo import copy_of_needed_inputs, current_library_state, is_independent_of_walk
+from pipelex.pipe_controllers.one_item_list import OneItemListWrap
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.sequence.exceptions import PipeSequenceValueError
 from pipelex.pipe_controllers.sequence.sequence_typed_flow import (
@@ -429,8 +430,9 @@ class PipeSequence(PipeController):
         does not bind.
 
         A binding binds what its path derives, whatever count its caller asks for, so the request could only reach the called
-        sequence's own steps, where a value typed single would hold a list. A batched step runs each branch with the pipe's own
-        multiplicity, so its count is never asked of the sequence.
+        sequence's own steps, where a value typed single would hold a list. A called sequence declaring a list gives one even when
+        its binding binds one value, which becomes its one item, so asking it for a list is honoured. A batched step runs each
+        branch with the pipe's own multiplicity, so its count is never asked of the sequence.
 
         Raises:
             PipeValidationError: ``INADEQUATE_OUTPUT_MULTIPLICITY`` naming the step and the binding.
@@ -456,6 +458,8 @@ class PipeSequence(PipeController):
                 requested_multiplicity = True
                 requested_label = "multiple outputs"
             if is_multiplicity_compatible(source_multiplicity=bound_spec.multiplicity, target_multiplicity=requested_multiplicity):
+                continue
+            if requested_multiplicity is True and bound_spec.fulfils_as_one_item(list_spec=step_pipe.output):
                 continue
             final_binding = step_pipe.sequential_sub_pipes[-1]
             binding_label = final_binding.label if isinstance(final_binding, BindingStep) else "a binding step"
@@ -701,11 +705,13 @@ class PipeSequence(PipeController):
         """Validate the output for the pipe sequence.
 
         The output of the pipe sequence should match the output of the last step, both in terms of concept
-        compatibility and multiplicity. A last step that binds a value is checked by the spec it derives, exactly
+        compatibility and multiplicity. A sequence declaring an open list also takes a last step that always gives one value,
+        which the run makes a list of one item (`OneItemListWrap`). A last step that binds a value is checked by the spec it derives, exactly
         as a pipe step is checked by its pipe's output.
         """
         last_step = self.sequential_sub_pipes[-1]
         last_step_concept: Concept
+        last_step_result_spec: StuffSpec
         # How the messages below name the last step after "the last step", each form carrying its own leading separator: a binding
         # step as written is an appositive, set off by commas, while a pipe step's code is a plain name.
         last_step_label: str
@@ -719,6 +725,7 @@ class PipeSequence(PipeController):
                 # checked here, and the run checks the binding it derives against the output (`_refuse_runtime_output_mismatch`).
                 self._refuse_escaping_absence(taint_analysis=self._analyze_taint(visited_pipes=None, typed_flow=typed_flow))
                 return
+            last_step_result_spec = binding_spec
             last_step_concept = binding_spec.concept
             last_step_label = f", the {last_step.label},"
             # A binding's own maybe-absence is the taint pass's to report, as its result's taint.
@@ -777,15 +784,23 @@ class PipeSequence(PipeController):
                 expected_output_ref=expected_output_ref,
             ).with_params(declared=self.output.concept.concept_ref, expected=[last_step_concept.concept_ref], pipe_type=self.type)
 
-        # Check multiplicity compatibility
-        if not is_multiplicity_compatible(
+        # Check multiplicity compatibility. A value that may be absent is refused here and not as an escaping absence below, whose
+        # remedy, the `?` marker, no list can carry.
+        may_be_absent = expected_output_presence.is_optional
+        is_one_item = last_step_result_spec.fulfils_as_one_item(list_spec=self.output) and not may_be_absent
+        if not is_one_item and not is_multiplicity_compatible(
             source_multiplicity=effective_last_step_output_multiplicity,
             target_multiplicity=self.output.multiplicity,
         ):
             declared_output_ref = self.output.to_bundle_representation(relative_to_domain=self.domain_code)
+            absence_note = (
+                " One value becomes a list of one item only when it is always there: an absent value is not an empty list."
+                if may_be_absent and self.output.is_multiple()
+                else ""
+            )
             msg = (
                 f"PipeSequence output multiplicity mismatch: the sequence '{self.code}' declares its output as "
-                f"'{declared_output_ref}', but its last step{last_step_label} yields '{expected_output_ref}'. "
+                f"'{declared_output_ref}', but its last step{last_step_label} yields '{expected_output_ref}'.{absence_note} "
                 f"Update the sequence's output to '{expected_output_ref}' (or change the last step)."
             )
             raise PipeValidationError(
@@ -807,7 +822,33 @@ class PipeSequence(PipeController):
         """The absence-taint boundary check (D6): a maybe-absent slot ending the sequence must be matched by an optional
         (`?`) declared output, or the taint silently escapes the boundary.
         """
-        if taint_analysis.output_taint is not None and not self.output.presence.is_optional:
+        if taint_analysis.output_taint is None:
+            return
+        if self.output.is_multiple():
+            # Only a binding whose root the flow cannot type brings a list here, any other last step having its multiplicity compared
+            # first. No list can carry `?`, so the refusal is the one of a value that does not fulfil it.
+            declared_ref = self.output.to_bundle_representation(relative_to_domain=self.domain_code)
+            single_ref = StuffSpec(concept=self.output.concept, presence=PresenceMarker.OPTIONAL).to_bundle_representation(
+                relative_to_domain=self.domain_code
+            )
+            msg = (
+                f"PipeSequence '{self.code}' declares its output as '{declared_ref}', but what its last step gives may be absent at run "
+                f"time, and an absent value is not an empty list. {taint_analysis.output_taint.describe()} Fix: declare the sequence "
+                f"output '{single_ref}' when the last step gives one value, absorb the absence with an optional input ('X?') on an earlier "
+                "step and guard its use, or assert presence with a force input ('X!')."
+            )
+            raise PipeValidationError(
+                message=msg,
+                error_type=PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY,
+                domain_code=self.domain_code,
+                pipe_code=self.code,
+                provided_concept_code=self.output.concept.concept_ref,
+                variable_names=[taint_analysis.output_taint.origin_slot_name],
+            ).with_params(
+                declared=multiplicity_kind(multiplicity=self.output.multiplicity),
+                expected=multiplicity_kind(multiplicity=None),
+            )
+        if not self.output.presence.is_optional:
             msg = (
                 f"PipeSequence '{self.code}' output '{self.output.concept.concept_ref}' may resolve absent at run time, "
                 f"but the output is not declared optional. {taint_analysis.output_taint.describe()} "
@@ -1068,6 +1109,8 @@ class PipeSequence(PipeController):
         typed_flow: SequenceTypedFlow | None = None
         # By step index, each binding the run derived from the value its root held, the flow having no spec for that root.
         runtime_bindings: dict[int, DerivedBinding] = {}
+        # The wrap owed when the sequence declares a list and its last step gives one value, decided as that step runs.
+        wrap: OneItemListWrap | None = None
         # The sequence records how many steps it runs as it starts. Each step's pipe is named by its invocation path,
         # whose `step_<n>` segment is the step's number among the steps the author wrote.
         self._register_execution_data(job_metadata=job_metadata, execution_data={"step_count": self.traced_step_count()})
@@ -1077,7 +1120,7 @@ class PipeSequence(PipeController):
             if isinstance(sub_pipe, BindingStep):
                 if typed_flow is None:
                     typed_flow = self.build_typed_flow()
-                self._run_binding_step(
+                wrap = self._run_binding_step(
                     binding_step=sub_pipe,
                     step_index=sub_pipe_index,
                     typed_flow=typed_flow,
@@ -1094,7 +1137,17 @@ class PipeSequence(PipeController):
                 )
             # Only the last step should apply the final_stuff_code
             if is_last_step:
-                sub_pipe_run_params = pipe_run_params.model_copy()
+                last_pipe = get_required_pipe(pipe_code=sub_pipe.pipe_code, referring_pipe_code=self.code)
+                wrap = OneItemListWrap.make_if_owed(
+                    controller=self,
+                    giving_pipe=last_pipe,
+                    given_spec=sub_pipe.result_spec(step_pipe=last_pipe),
+                    is_request_passed_on=sub_pipe.output_multiplicity is None,
+                    pipe_run_params=pipe_run_params,
+                )
+                sub_pipe_run_params = wrap.giving_run_params() if wrap else pipe_run_params
+                # A copy of its own: the step writes its count and its batch into the run params it is given.
+                sub_pipe_run_params = sub_pipe_run_params.model_copy()
             else:
                 sub_pipe_run_params = pipe_run_params.model_copy(update=({"final_stuff_code": None}))
             # A step that batches runs as the PipeBatch made for it, at the step's own segment.
@@ -1107,7 +1160,9 @@ class PipeSequence(PipeController):
             )
             evolving_memory = pipe_output.working_memory
 
-        if output_name:
+        # A wrapped value is stored under the caller's result as the list it became, and the last step keeps its own under its result.
+        is_wrapped = wrap is not None and wrap.apply(working_memory=evolving_memory, output_name=output_name, job_metadata=job_metadata)
+        if output_name and not is_wrapped:
             self._store_output_under_result(working_memory=evolving_memory, output_name=output_name)
         return PipeOutput(
             working_memory=evolving_memory,
@@ -1148,12 +1203,15 @@ class PipeSequence(PipeController):
         job_metadata: JobMetadata,
         pipe_run_params: PipeRunParams,
         is_last_step: bool,
-    ) -> None:
+    ) -> OneItemListWrap | None:
         """Bind one value into the working memory, as a node of the execution graph producing the stuff it binds.
 
         A binding whose root the flow cannot type, a value a pipe that did not resolve at validation stored, is derived from
         the value the run holds under it, recorded in `runtime_bindings`, and checked against the sequence's output when it
         ends the sequence; it is skipped when the root holds a recorded absence.
+
+        Returns:
+            The wrap owed when the binding ends a sequence declaring a list and binds one value, else None.
 
         Raises:
             BindingStepRunError: When the path cannot be walked from the concept of the value the root holds, or when the
@@ -1166,6 +1224,17 @@ class PipeSequence(PipeController):
             runtime_bindings[step_index] = derived_binding
             if is_last_step:
                 self._refuse_runtime_output_mismatch(binding_step=binding_step, derived_binding=derived_binding)
+        wrap: OneItemListWrap | None = None
+        if is_last_step and derived_binding is not None:
+            wrap = OneItemListWrap.make_if_owed(
+                controller=self,
+                giving_pipe=None,
+                given_spec=derived_binding.stuff_spec,
+                is_request_passed_on=False,
+                pipe_run_params=pipe_run_params,
+            )
+        # The caller's code is the sequence's result's: the bound value's, or the list's when the value becomes its one item.
+        result_code = pipe_run_params.final_stuff_code if is_last_step and wrap is None else None
         node_id = binding_step.trace_start(job_metadata=job_metadata, working_memory=working_memory, domain_code=self.domain_code)
         outcome: BindingOutcome | None = None
         try:
@@ -1178,7 +1247,7 @@ class PipeSequence(PipeController):
                     result_concept=derived_binding.stuff_spec.concept,
                     calling_pipe_code=self.code,
                     run_mode=pipe_run_params.run_mode,
-                    stuff_code=pipe_run_params.final_stuff_code if is_last_step else None,
+                    stuff_code=result_code,
                 )
             )
             # Closed before the outcome counts as returned: closing writes the bound value out, which the run's graph may
@@ -1191,6 +1260,7 @@ class PipeSequence(PipeController):
             # the error it raised is the one propagating.
             if outcome is None:
                 binding_step.trace_error(job_metadata=job_metadata, node_id=node_id, error=sys.exc_info()[1])
+        return wrap
 
     def _derived_binding(
         self, *, binding_step: BindingStep, step_index: int, typed_flow: SequenceTypedFlow, working_memory: WorkingMemory
@@ -1237,7 +1307,9 @@ class PipeSequence(PipeController):
         """
         bound_spec = derived_binding.stuff_spec
         is_concept_ok = get_concept_library().is_compatible(tested_concept=bound_spec.concept, wanted_concept=self.output.concept)
-        is_multiplicity_ok = is_multiplicity_compatible(source_multiplicity=bound_spec.multiplicity, target_multiplicity=self.output.multiplicity)
+        is_multiplicity_ok = is_multiplicity_compatible(
+            source_multiplicity=bound_spec.multiplicity, target_multiplicity=self.output.multiplicity
+        ) or bound_spec.fulfils_as_one_item(list_spec=self.output)
         is_presence_ok = not derived_binding.derivation.may_find_nothing or self.output.presence.is_optional
         if is_concept_ok and is_multiplicity_ok and is_presence_ok:
             return

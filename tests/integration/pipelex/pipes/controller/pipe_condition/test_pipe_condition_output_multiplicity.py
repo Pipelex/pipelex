@@ -1,7 +1,8 @@
 """A condition's declared output multiplicity fits every pipe it can run, or the method is refused when it loads.
 
 What reads a condition's result, a sequence step or a batch among them, is checked against what the condition declares. One that
-declares a single value over an outcome giving a list would let a list through where one value was promised, or the reverse.
+declares a single value over an outcome giving a list would let a list through where one value was promised. An open list also takes an
+outcome that always gives one value, which the run makes a list of one item (`test_single_value_fulfils_list`).
 """
 
 from collections.abc import Callable
@@ -22,6 +23,7 @@ _OUTCOME_PIPES = {
     "one_note": "Text",
     "one_note_by_count": "Text[1]",
     "maybe_note": "Text?",
+    "any_note": "Anything",
     "many_notes": "Text[]",
     "three_notes": "Text[3]",
     "one_letter": "Letter",
@@ -55,6 +57,18 @@ output = "Text?"
 expression = "topic"
 outcomes = { write = "one_note" }
 default_outcome = "continue"
+"""
+
+# One `Anything`, which is a list here, as nothing can tell before the run.
+_ANY_NOTE = """
+[pipe.any_note]
+type = "PipeCondition"
+description = "Writes whatever its outcome writes"
+inputs = { topic = "Text" }
+output = "Anything"
+expression = "topic"
+outcomes = { write = "many_notes" }
+default_outcome = "fail"
 """
 
 # What takes the place of `continue` where the outcomes give lists: the notes of a topic nothing was written about.
@@ -101,10 +115,10 @@ def _condition(*, output: str, outcomes: list[str], default_outcome: str, code: 
     With `topic` optional, an outcome pipe, which reads it plainly, is skipped without it.
     """
     outcome_pipes = "".join(
-        _OUTCOME_PIPE.format(code=pipe_code, output=ref) for pipe_code, ref in _OUTCOME_PIPES.items() if pipe_code != "maybe_note"
+        _OUTCOME_PIPE.format(code=pipe_code, output=ref) for pipe_code, ref in _OUTCOME_PIPES.items() if pipe_code not in {"maybe_note", "any_note"}
     )
     outcomes_table = ", ".join(f'case_{index} = "{outcome}"' for index, outcome in enumerate(outcomes))
-    return f"""{_HEAD}{outcome_pipes}{_MAYBE_NOTE}{_NO_NOTE}
+    return f"""{_HEAD}{outcome_pipes}{_MAYBE_NOTE}{_ANY_NOTE}{_NO_NOTE}
 [pipe.{code}]
 type = "PipeCondition"
 description = "Routes the topic"
@@ -149,23 +163,52 @@ class TestPipeConditionOutputMultiplicity:
                 id="one-value-over-a-list",
             ),
             pytest.param(
-                _condition(output="Text[]", outcomes=["many_notes"], default_outcome="one_note"),
-                (
-                    "PipeCondition 'main' declares its output as 'Text[]', but its outcome pipe 'one_note' gives 'Text'. Declare the "
-                    "condition's output as 'Anything', which takes any outcome, or make every outcome give a list, and declare it as 'Text[]'."
-                ),
-                "single",
-                id="a-list-over-a-default-outcome-giving-one-value",
+                _condition(output="Text", outcomes=["many_notes"], default_outcome="one_note"),
+                "gives 'Text[]'. Declare the condition's output as 'Text[]'.",
+                "list",
+                id="one-value-over-a-mix",
             ),
             pytest.param(
-                _condition(output="Text[]", outcomes=["one_note"], default_outcome="fail"),
+                _condition(output="Text[3]", outcomes=["one_note"], default_outcome="fail"),
                 "gives 'Text'. Declare the condition's output as 'Text'.",
                 "single",
-                id="a-list-over-one-value",
+                id="a-fixed-count-over-one-value",
+            ),
+            pytest.param(
+                _condition(output="Text[3]", outcomes=["three_notes"], default_outcome="one_note"),
+                "gives 'Text'. Declare the condition's output as 'Text[]'.",
+                "single",
+                id="a-fixed-count-over-a-mix",
+            ),
+            pytest.param(
+                _condition(output="Text[]", outcomes=["many_notes"], default_outcome="maybe_note"),
+                (
+                    "PipeCondition 'main' declares its output as 'Text[]', but its outcome pipe 'maybe_note' gives 'Text?', which may be absent, "
+                    "and an absent value is not an empty list. Declare the condition's output as 'Anything?', which takes any outcome, or make "
+                    "every outcome give a list, and declare it as 'Text[]'."
+                ),
+                "single",
+                id="a-list-over-a-mix-one-optional",
+            ),
+            pytest.param(
+                _condition(output="Text[]", outcomes=["one_note"], default_outcome="fail", topic="Text?"),
+                "gives 'Text' and may be skipped, its result then absent, and an absent value is not an empty list. Declare the condition's output "
+                "as 'Text?'.",
+                "single",
+                id="a-list-over-one-value-skipped-without-the-topic",
+            ),
+            pytest.param(
+                _condition(output="Anything[]", outcomes=["any_note"], default_outcome="many_notes"),
+                (
+                    "gives 'Anything', which may itself be a list. Declare the condition's output as 'Anything', which takes any outcome, or make "
+                    "every outcome give a list, and declare it as 'Anything[]'."
+                ),
+                "single",
+                id="a-list-of-anything-over-one-anything",
             ),
             pytest.param(
                 _condition(output="Text[]", outcomes=["maybe_note"], default_outcome="fail"),
-                "gives 'Text?'. Declare the condition's output as 'Text?'.",
+                "gives 'Text?', which may be absent, and an absent value is not an empty list. Declare the condition's output as 'Text?'.",
                 "single",
                 id="a-list-over-one-optional-value",
             ),
@@ -194,21 +237,12 @@ class TestPipeConditionOutputMultiplicity:
                 id="one-value-over-lists-of-different-concepts",
             ),
             pytest.param(
-                _condition(output="Anything[]", outcomes=["many_letters"], default_outcome="one_note"),
-                (
-                    "Declare the condition's output as 'Anything', which takes any outcome, or make every outcome give a list, and declare it as "
-                    "'Anything[]'."
-                ),
-                "single",
-                id="a-list-of-anything-over-one-value",
-            ),
-            pytest.param(
                 # What `continue` asks for, `?`, is there, and no list can carry it.
                 _condition(output="Text?", outcomes=["many_notes"], default_outcome="continue"),
                 (
                     "PipeCondition 'main' declares its output as 'Text?', but its outcome pipe 'many_notes' gives 'Text[]'. Declare the "
-                    "condition's output as 'Anything?', which takes any outcome, or make every outcome give a list, with a pipe giving an empty "
-                    "one in place of 'continue', and declare it as 'Text[]'."
+                    "condition's output as 'Anything?', which takes any outcome, or replace 'continue' with a pipe giving an empty list, and "
+                    "declare it as 'Text[]'."
                 ),
                 "list",
                 id="an-optional-value-over-a-list-beside-continue",
@@ -240,6 +274,9 @@ class TestPipeConditionOutputMultiplicity:
             pytest.param(
                 _condition(output="Anything[]", outcomes=["many_notes"], default_outcome="many_letters"), id="a-list-of-anything-over-lists"
             ),
+            pytest.param(_condition(output="Text[]", outcomes=["many_notes"], default_outcome="one_note"), id="an-open-list-over-a-mix"),
+            pytest.param(_condition(output="Text[]", outcomes=["one_note"], default_outcome="one_note_by_count"), id="an-open-list-over-one-value"),
+            pytest.param(_condition(output="Anything[]", outcomes=["many_letters"], default_outcome="one_note"), id="a-list-of-anything-over-a-mix"),
             pytest.param(_condition(output="Anything?", outcomes=["many_notes"], default_outcome="continue"), id="anything-optional-beside-continue"),
             pytest.param(_condition(output="Text?", outcomes=["one_note"], default_outcome="continue"), id="an-optional-value-beside-continue"),
         ],
@@ -258,13 +295,17 @@ class TestPipeConditionOutputMultiplicity:
             pytest.param("Text", ["three_notes"], "fail", "Text[]", None, "Text", id="lists-of-a-fixed-count"),
             pytest.param("Text?", ["many_notes"], "fail", "Text[]", None, "Text", id="lists-declared-optional"),
             pytest.param("Text", ["many_notes"], "many_letters", "Anything[]", None, "Text", id="lists-of-different-concepts"),
-            pytest.param("Text[]", ["one_note"], "fail", "Text", None, "Text", id="single-values"),
-            pytest.param("Text[]", ["one_note"], "one_letter", "Anything", None, "Text", id="single-values-of-different-concepts"),
+            pytest.param("Text[3]", ["one_note"], "fail", "Text", None, "Text", id="single-values"),
+            pytest.param("Text[3]", ["one_note"], "one_letter", "Anything", None, "Text", id="single-values-of-different-concepts"),
             pytest.param("Text[]", ["maybe_note"], "fail", "Text?", None, "Text", id="single-values-one-optional"),
             pytest.param("Text[]", ["one_note"], "fail", "Text?", None, "Text?", id="single-values-one-skipped-without-the-topic"),
-            pytest.param("Text", ["many_notes"], "one_note", "Anything", None, "Text", id="a-mix"),
-            pytest.param("Text", ["many_notes"], "one_note", "Text[]", ["many_notes"], "Text", id="a-mix-made-lists"),
-            pytest.param("Text?", ["many_notes"], "one_note", "Anything?", None, "Text", id="a-mix-declared-optional"),
+            pytest.param("Text", ["many_notes"], "one_note", "Text[]", None, "Text", id="a-mix"),
+            pytest.param("Text?", ["many_notes"], "one_note", "Text[]", None, "Text", id="a-mix-declared-optional"),
+            pytest.param("Text", ["many_notes"], "one_letter", "Anything[]", None, "Text", id="a-mix-of-different-concepts"),
+            pytest.param("Text[3]", ["three_notes"], "one_note", "Text[]", None, "Text", id="a-mix-over-a-fixed-count"),
+            pytest.param("Anything[]", ["many_notes"], "any_note", "Anything", None, "Text", id="a-mix-one-anything"),
+            pytest.param("Anything[]", ["any_note"], "fail", "Anything", None, "Text", id="one-anything"),
+            pytest.param("Text[]", ["many_notes"], "maybe_note", "Text[]", ["many_notes"], "Text", id="a-mix-one-optional-made-lists"),
             pytest.param("Text", ["many_notes"], "maybe_note", "Anything?", None, "Text", id="a-mix-one-optional"),
             pytest.param("Text", ["many_notes"], "one_note", "Anything?", None, "Text?", id="a-mix-one-skipped-without-the-topic"),
             pytest.param("Text?", ["many_notes"], "continue", "Anything?", None, "Text", id="lists-beside-continue"),
@@ -275,9 +316,9 @@ class TestPipeConditionOutputMultiplicity:
                 ["many_notes", "one_note"],
                 "continue",
                 "Text[]",
-                ["many_notes", "no_note"],
+                ["many_notes", "one_note", "no_note"],
                 "Text",
-                id="a-mix-made-lists-in-place-of-continue",
+                id="a-mix-in-place-of-continue",
             ),
         ],
     )
@@ -299,8 +340,8 @@ class TestPipeConditionOutputMultiplicity:
         assert refusal.error_type == PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY
         advice = refusal.message.split("Declare the condition's output as", maxsplit=1)[1]
         assert f" '{advised}'" in advice
-        assert ("make every outcome give a list" in advice) == ("which takes any outcome" in advice)
-        assert ("in place of 'continue'" in advice) == (default_outcome == "continue")
+        assert (", and declare it as" in advice) == ("which takes any outcome" in advice)
+        assert ("'continue'" in advice) == (default_outcome == "continue")
 
         repaired_outcomes = advised_outcomes or outcomes
         repaired = _condition(
@@ -324,6 +365,7 @@ class TestPipeConditionOutputMultiplicity:
         [
             pytest.param("Text?", ["one_note"], "continue", id="single-values"),
             pytest.param("Text[]", ["many_notes"], "no_note", id="lists-in-place-of-continue"),
+            pytest.param("Text[]", ["one_note"], "no_note", id="single-values-made-lists-in-place-of-continue"),
             pytest.param("Anything?", ["many_notes"], "continue", id="lists"),
             pytest.param("Anything?", ["many_notes", "one_letter"], "continue", id="a-mix"),
         ],
