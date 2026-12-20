@@ -1,0 +1,65 @@
+domain      = "delivery_stops"
+description = "Printing the stops a delivery van makes"
+main_pipe   = "print_route_sheet"
+
+[concept.Stop]
+description = "A place where the van stops"
+
+[concept.Stop.structure]
+town = { type = "text", description = "The town of the stop", required = true }
+
+[concept.DeliveryRoute]
+description = "The route of a delivery van"
+
+[concept.DeliveryRoute.structure]
+service  = { type = "text", description = "The service the van runs: express or regular", required = true }
+terminus = { type = "concept", concept_ref = "Stop", description = "The last stop of the route", required = true }
+stops    = { type = "list", item_type = "concept", item_concept_ref = "Stop", description = "Every stop of the route", required = true }
+
+[pipe.print_route_sheet]
+type = "PipeSequence"
+description = "Selects the stops the van makes, then prints one line per stop"
+inputs = { route = "DeliveryRoute" }
+output = "Text[]"
+steps = [
+  { pipe = "select_stops", result = "served_stops" },
+  { pipe = "print_stop_line", batch_over = "served_stops", batch_as = "stop", result = "stop_lines" },
+]
+
+# An express van makes one stop, and the condition declares a list, so that stop becomes a list of one.
+[pipe.select_stops]
+type            = "PipeCondition"
+description     = "Selects the terminus alone for an express service, and every stop for a regular one"
+inputs          = { route = "DeliveryRoute" }
+output          = "Stop[]"
+expression      = "route.service"
+default_outcome = "fail"
+
+[pipe.select_stops.outcomes]
+express = "keep_terminus"
+regular = "keep_every_stop"
+
+[pipe.keep_terminus]
+type = "PipeSequence"
+description = "Keeps the terminus of the route"
+inputs = { route = "DeliveryRoute" }
+output = "Stop"
+steps = [
+  { from = "route.terminus", result = "terminus" },
+]
+
+[pipe.keep_every_stop]
+type = "PipeSequence"
+description = "Keeps every stop of the route"
+inputs = { route = "DeliveryRoute" }
+output = "Stop[]"
+steps = [
+  { from = "route.stops", result = "every_stop" },
+]
+
+[pipe.print_stop_line]
+type        = "PipeCompose"
+description = "Prints the line of one stop"
+inputs      = { stop = "Stop" }
+output      = "Text"
+template    = "Stop at {{ stop.town }}"

@@ -1,0 +1,31 @@
+domain      = "contract_reading"
+description = "Selecting the pages of a contract to read"
+main_pipe   = "select_pages"
+
+# The two outcomes give a list of pages and a single page. The condition declares a list, so the single page becomes a list of one.
+[pipe.select_pages]
+type                = "PipeCondition"
+description         = "Select the pages of a contract to read"
+inputs              = { contract = "Document", cover_page = "Page", scope = "Text" }
+output              = "Page[]"
+expression_template = "{{ scope }}"
+default_outcome     = "fail"
+
+[pipe.select_pages.outcomes]
+whole = "extract_pages"
+cover = "keep_cover_page"
+
+[pipe.extract_pages]
+type        = "PipeExtract"
+description = "Extract every page of the contract"
+inputs      = { contract = "Document" }
+output      = "Page[]"
+
+[pipe.keep_cover_page]
+type = "PipeSequence"
+description = "Keep the cover page alone"
+inputs = { cover_page = "Page" }
+output = "Page"
+steps = [
+  { from = "cover_page", result = "kept_page" },
+]

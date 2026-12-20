@@ -1,0 +1,10 @@
+name = "controller_condition_contract_pages"
+description = "A condition declaring a list of pages, one outcome giving every page of a contract and the other its cover page alone, which becomes a list of one page"
+
+validity = "valid"
+tier = "dry"
+granularity = "focused"
+
+covers = [
+  "controller.condition",
+]
