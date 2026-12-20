@@ -1238,6 +1238,9 @@ class PipeAbstract(ABC, BaseModel):
             working_memory.record_new_main_absence(skip_record)
 
         for companion_slot in self.lifted_companion_slots():
+            if companion_slot.slot_name == output_name:
+                # The pipe's result is stored after what its steps store, so it holds the name, as on a run.
+                continue
             companion_record = AbsenceRecord(
                 variable_name=companion_slot.slot_name,
                 kind=AbsenceKind.SKIPPED,
