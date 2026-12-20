@@ -135,6 +135,54 @@ The pipe will always produce exactly 5 headlines.
 - Produce a specific number of variations for comparison
 - Match external requirements (e.g., "always provide 3 recommendations")
 
+### One value where a list is declared
+
+A `PipeCondition` or a `PipeSequence` that declares its output as an open list, such as `Page[]`, also accepts a pipe giving one `Page`. Its result is then a real list of one page:
+
+```toml
+[pipe.select_pages]
+type                = "PipeCondition"
+description         = "Select the pages of a contract to read"
+inputs              = { contract = "Document", cover_page = "Page", scope = "Text" }
+output              = "Page[]"
+expression_template = "{{ scope }}"
+default_outcome     = "fail"
+
+[pipe.select_pages.outcomes]
+whole = "extract_pages"
+cover = "keep_cover_page"
+
+[pipe.extract_pages]
+type        = "PipeExtract"
+description = "Extract every page of the contract"
+inputs      = { contract = "Document" }
+output      = "Page[]"
+
+[pipe.keep_cover_page]
+type        = "PipeSequence"
+description = "Keep the cover page alone"
+inputs      = { cover_page = "Page" }
+output      = "Page"
+steps = [
+  { from = "cover_page", result = "kept_page" },
+]
+```
+
+When `scope` is `whole`, the condition gives every page `extract_pages` returns. When it is `cover`, it gives a list holding the one page `keep_cover_page` gives. Whatever reads the result finds a list either way: the output of the run, a later step, a batch, a loop in a template or the code of a `PipeFunc`. A sequence follows the same rule with its last step, a pipe or a [binding step](pipe-controllers/PipeSequence.md#binding-steps), and that last step still stores its own single value under its own `result`.
+
+A controller that oversteps one of these limits is refused when the method loads, with `inadequate_output_multiplicity`:
+
+- **Only an open list takes one value.** A controller declaring `Page[3]` needs a list of three.
+- **A list never becomes one value.** A sequence declaring `Page` refuses a last step that gives `Page[]`.
+- **One `Anything` or `Dynamic` does not fulfil a list**, since the value it stands for may be a list already.
+- **A value that may be absent does not fulfil a list.** A pipe giving `Page?`, or one that may be skipped, may produce nothing, which is not the same as producing an empty list.
+
+The rule follows what the pipes declare, with a step's `nb_output` or `multiple_output` counted in, and never the value they return. A step asking for several items gives a list, which is not put inside another one, and a step asking for a single one, with `nb_output = 1` or `multiple_output = false`, gives one value. A pipe that declares one value and returns a list, as a `PipeFunc` can, breaks its declaration, and the run fails with `pipe.output_multiplicity`, naming that pipe.
+
+!!! note "What a pipe reads is not covered"
+
+    The rule holds for the output a condition or a sequence declares, and nowhere else. A step reading `Page[]` where one `Page` is stored, or a `batch_over` naming one value, is still refused. To hand one value to a pipe that reads a list, first run a sequence of one step declaring the list, such as a sequence declaring `Page[]` whose step is `{ from = "page", result = "kept_page" }`.
+
 ## Input Multiplicity
 
 Input multiplicity specifies whether a pipe expects a single item or multiple items as input. This allows you to design pipes that explicitly require lists or explicitly require single items.
@@ -203,7 +251,7 @@ Create a single unified summary that captures the key points across all document
 ```
 
 !!! info "Declare the list a pipe reads"
-    A pipe that reads several items declares its input with `[]`, or `[N]` for a fixed count, even when it processes them all together in one prompt. Inside a `PipeSequence`, validation checks every step against what the steps before it stored (see [What each step reads](pipe-controllers/PipeSequence.md#what-each-step-reads)): a step whose pipe reads a single `Page` where an extraction stored `Page[]` is refused with `input_stuff_spec_mismatch`, and so is a step reading a list where a single value was stored.
+    A pipe that reads several items declares its input with `[]`, or `[N]` for a fixed count, even when it processes them all together in one prompt. Inside a `PipeSequence`, validation checks every step against what the steps before it stored (see [What each step reads](pipe-controllers/PipeSequence.md#what-each-step-reads)): a step whose pipe reads a single `Page` where an extraction stored `Page[]` is refused with `input_stuff_spec_mismatch`, and so is a step reading a list where a single value was stored, which [a sequence of one step](#one-value-where-a-list-is-declared) turns into a list.
 
     The list notation is also what lets you:
 
@@ -234,7 +282,7 @@ Describe their similarities, differences, and relative strengths.
 
 !!! note "A count of one is not a list"
 
-    `Concept[1]` declares a **single** instance, not a one-item list — it is the same slot as `Concept`, with the count written out. Nothing wraps such a value in an array, so a fixed count only ever means a real list when it is 2 or more. This holds everywhere the count appears: on an input, on an output, in the validate report, and at run time, where a `[1]` input takes the value itself and refuses a list exactly as a bare declaration does. `Concept[0]` is invalid.
+    `Concept[1]` declares a **single** instance, not a one-item list — it is the same slot as `Concept`, with the count written out. Writing the count never wraps the value in an array, so a fixed count only ever means a real list when it is 2 or more. Like any single value, it becomes a list of one item when the `PipeCondition` or the `PipeSequence` giving it declares an open list (see [One value where a list is declared](#one-value-where-a-list-is-declared)). This holds everywhere the count appears: on an input, on an output, in the validate report, and at run time, where a `[1]` input takes the value itself and refuses a list exactly as a bare declaration does. `Concept[0]` is invalid.
 
 ## Practical Use Cases
 

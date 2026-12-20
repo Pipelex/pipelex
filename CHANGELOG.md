@@ -5,10 +5,16 @@
 ### Added
 
 - **DeepSeek V4.1 Flash, GLM 5.3 and GLM 5.3 Flash on the `mistral` backend**: `deepseek-v4.1-flash-1017`, `glm-5.3` and `glm-5.3-flash`, open-weight models of DeepSeek and Z.ai that Mistral hosts on its own API. All three read text and PDFs and produce text and structured output, and all but `glm-5.3` read images. They take the reasoning levels `low`, `high` and `max`. `deepseek-v4.1-flash-1017` reasons only when a pipe asks for it, while the two GLM models always reason, so `reasoning_effort = "none"` on them is refused before the call is sent. Mistral serves `deepseek-v4.1-flash-1017` in Public Preview.
+- **One value where a condition or a sequence declares a list**: a `PipeCondition` or a `PipeSequence` whose output is an open list, such as `Page[]`, now accepts an outcome or a last step giving one `Page`, a binding step included, and its result is a real list of one page. Such a method was refused when it loaded, with `inadequate_output_multiplicity`. A condition can therefore declare `Page[]` when one outcome extracts every page of a document and another keeps a single one, and the later step, the batch or the template reading the result finds a list either way. What a controller cannot turn into a list is still refused: `Page` under `Page[3]`, `Page[]` under `Page`, a single `Anything` or `Dynamic`, and a value that may be absent, `Page?`. So is a step reading `Page[]`, or a `batch_over`, where one `Page` is stored: run a one-step sequence declaring `Page[]` first. A pipe that declares one value and returns a list where it would become the list's one item fails the run with `pipe.output_multiplicity`, naming that pipe. In the run graph, the value leads to its list through a `batch_aggregate` edge. See "One value where a list is declared" in `docs/building-methods/pipes/understanding-multiplicity.md`.
 
 ### Changed
 
+- **A value that may be absent under a declared list is always refused as a multiplicity fault**: a sequence declaring `Page[]` that ends by binding from a name that may hold nothing, stored by a pipe validation cannot resolve, was refused with `optional_not_handled`, whose advice to add `?` no list output can follow. It is now refused with `inadequate_output_multiplicity`, as every other such sequence.
 - **`pipelex-sdk` is now pinned to `0.90.0`**: a project that installs `pipelex` beside its own exact `pipelex-sdk` pin has to move that pin with it. `mthds` stays at `0.33.0`.
+
+### Fixed
+
+- **A step's `multiple_output = false` was ignored**: on a step calling a pipe that declares a list, it now asks for a single output, as `nb_output = 1` does and as the documentation says. The step's result is then typed as one value, so a method that wrote it while still reading a list downstream is refused when it loads: remove the setting.
 
 ## [v0.142.0] - 2026-12-18
 

@@ -42,7 +42,7 @@ A pipe step is a table with the following keys:
 | `pipe`   | string | The name of the pipe to execute for this step.                     | Yes      |
 | `result` | string | The name to give to this step's output in the working memory, a plain `snake_case` input name such as `pages` (see [Stored names](#stored-names)). When omitted, the output is stored only in the unnamed `main_stuff` slot (the default output), so later steps can pick it up as their implicit input but cannot reference it by a dedicated name. | No       |
 | `nb_output` | integer | Request a fixed number of outputs from this step's pipe. Cannot be combined with `multiple_output`. | No       |
-| `multiple_output` | boolean | Request a variable number of outputs from this step's pipe (the model decides how many). Cannot be combined with `nb_output`. | No       |
+| `multiple_output` | boolean | `true` requests a variable number of outputs from this step's pipe (the model decides how many), and `false` a single one, as `nb_output = 1` does. Cannot be combined with `nb_output`. | No       |
 | `batch_over` | string | The list in the working memory to batch this step over, running the pipe once per item: a name, or a dotted path to a list held in a field, such as `catalog.pages`, which is a binding followed by a batch (see [Batching over a field](#batching-over-a-field)). Must be provided together with `batch_as`. See [Understanding Multiplicity](../understanding-multiplicity.md). | No       |
 | `batch_as` | string | The name each item takes in the working memory during a `batch_over` run, under which the step's pipe reads it through an input declared as one value: a plain `snake_case` input name, like `result` (see [Stored names](#stored-names)). Must differ from `batch_over` (e.g. `batch_over = "items"`, `batch_as = "item"`). | No       |
 
@@ -64,6 +64,8 @@ A binding step is a table with exactly these two keys:
 !!! important "Output Concept Matching"
     The output concept of the `PipeSequence` has to match the output of its last step: the output of the last pipe, or the concept a binding step derives when the sequence ends with one. A batched last step yields one flat list, `X[]`, whatever its pipe gives for each item, a single `X` or a list of them, and whatever `nb_output` it asks for, so the sequence declares a variable list.
 
+    The multiplicity has to match too, with one addition: a sequence declaring an open list, `Page[]`, also accepts a last step that gives one `Page`, a binding step included. The sequence's result is then a list of one page, and the last step still stores the page itself under its own `result`. A last step whose one value may be absent, or is a single `Anything` or `Dynamic`, does not fulfil a list. See [One value where a list is declared](../understanding-multiplicity.md#one-value-where-a-list-is-declared).
+
 ## What each step reads
 
 Validation follows the values through the sequence, one step after the other, and checks every pipe step against what it reads. At each step, a name in working memory holds the concept and multiplicity of the value last stored under it:
@@ -80,7 +82,7 @@ In pipe 'process_cv', step 2 (pipe 'analyze_one_cv') reads 'cv_pages' as 'Page',
 ```
 
 -   The concept must be compatible with the read, as a sequence's output must be with its last step's: the same concept or a concept refining it, for instance, and any concept when the step reads `Anything` or `Dynamic`.
--   The multiplicity must match: a list is not a single value, and a single value is not a list. A fixed count such as `Color[5]` satisfies a step reading a variable list `Color[]`, and no other count.
+-   The multiplicity must match: a list is not a single value, and a single value is not a list, though a [sequence of one step](../understanding-multiplicity.md#one-value-where-a-list-is-declared) makes a list of it. A fixed count such as `Color[5]` satisfies a step reading a variable list `Color[]`, and no other count.
 -   A step's `batch_over` must name a list, whose items its pipe reads as the batch item's concept.
 -   A batched step's pipe must declare the item named by `batch_as` as one value, since each run receives one item of the list. An item declared as a list, `pages = "Page[]"` or `pages = "Page[3]"`, is refused, whatever its concept. Declare the item as one value, or [batch a sequence that does the whole work for one item](PipeBatch.md#keeping-each-items-results-together).
 -   A name whose values may have different concepts, as when the outcomes of a `PipeCondition` store it under different concepts, must satisfy the read with each of them, including the value it held before when an outcome stores nothing under it.
@@ -165,8 +167,8 @@ The bound value is a deep copy taken when the step runs: changing the root after
 ### What validation checks
 
 -   A step that reads a bound name is checked against the derived concept and multiplicity, as every step is checked against what it reads (see [What each step reads](#what-each-step-reads)): reading `total_amount` as `Text` when the binding derives a `Number` is refused with `input_stuff_spec_mismatch`, and `batch_over` a bound name requires a list.
--   A sequence ending with a binding step is checked as one ending with a pipe: its output concept with `inadequate_output_concept`, its multiplicity with `inadequate_output_multiplicity`, and a maybe-absent result with `optional_not_handled`.
--   A step asking a sequence that ends with a binding step for a count of outputs, with `nb_output` or `multiple_output`, is refused with `inadequate_output_multiplicity` when the binding does not bind that count: a binding binds what its path derives, whatever count its caller asks for. A batched step asks its branches for nothing, so it is not checked.
+-   A sequence ending with a binding step is checked as one ending with a pipe: its output concept with `inadequate_output_concept`, its multiplicity with `inadequate_output_multiplicity`, and a maybe-absent result with `optional_not_handled`, or with `inadequate_output_multiplicity` when the sequence declares a list, which no absent value fulfils.
+-   A step asking a sequence that ends with a binding step for a count of outputs, with `nb_output` or `multiple_output`, is refused with `inadequate_output_multiplicity` when the binding does not bind that count: a binding binds what its path derives, whatever count its caller asks for. Asking for a list, with `multiple_output = true`, is accepted when the called sequence declares one, also when its binding binds one value, which becomes the list's one item. A batched step asks its branches for nothing, so it is not checked.
 -   A root that is neither an input of the sequence nor stored by an earlier step on every run is refused with `missing_input_variable`.
 -   A malformed step is refused with `binding_step_invalid`: `pipe` beside `from`, a binding without `result`, a binding carrying `nb_output`, `multiple_output`, `batch_over` or `batch_as`, a `from` or a `result` outside its grammar, and a dotted `batch_over` outside the path grammar or on a `PipeParallel` branch. The schema refuses each of these too.
 

@@ -49,14 +49,16 @@ What reads a condition's result, a later step or a batch, is checked against the
 | The condition declares | Every outcome pipe gives |
 | ---------------------- | ------------------------ |
 | `Text` | `Text`, or `Text[1]`, which is the same |
-| `Text[]` | a list, `Text[]` or `Text[3]` |
+| `Text[]` | a list, `Text[]` or `Text[3]`, or one value, `Text`, which becomes a list of one item |
 | `Text[3]` | `Text[3]` |
-| `Anything[]` | a list, of any concept |
+| `Anything[]` | a list, or one value, of any concept but a single `Anything` or `Dynamic` |
 | `Anything` | anything, one value or a list, of any concept |
 
-When every outcome gives a list, declare an open one, `Text[]`, which takes any count, and when every outcome gives one value, declare `Text`. When some give one value and others a list, declare `Anything`, or make every outcome give a list and declare `Text[]`. Where the concepts differ, `Anything` takes the place of `Text`. The special outcomes `continue` and `fail` run no pipe, so they are not compared, and neither is the `?` marker, which has its own rules below.
+When every outcome gives a list, declare an open one, `Text[]`, which takes any count, and when every outcome gives one value, declare `Text`. When some give one value and others a list, declare `Text[]` as well. Where the concepts differ, `Anything` takes the place of `Text`. The special outcomes `continue` and `fail` run no pipe, so they are not compared, and neither is the `?` marker, which has its own rules below, except that one value that may be absent never fulfils a list.
 
-A list cannot be marked optional, so a condition whose outcomes give lists cannot use `continue` and declare `Text[]`. Map the case with nothing to do to a pipe giving an empty list in place of `continue`, or declare the output as `Anything?`, which takes any outcome.
+**One value under a declared list becomes a list of one item.** When the condition declares `Text[]` and the outcome that runs gives one `Text`, the condition's result is a real list holding that text, so a later step, a batch or a template reads a list whichever outcome ran. An outcome does not fulfil a list when its output is `Text?`, when it may be skipped because an input the condition declares optional is absent, or when it gives one `Anything` or `Dynamic`, which may be a list already. [One value where a list is declared](../understanding-multiplicity.md#one-value-where-a-list-is-declared) shows a complete example and every limit of the rule.
+
+A list cannot be marked optional, so a condition declaring `Text[]` cannot use `continue`. Map the case with nothing to do to a pipe giving an empty list in place of `continue`, or declare the output as `Anything?`, which takes any outcome.
 
 ### Example: Simple routing based on category
 
