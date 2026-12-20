@@ -726,6 +726,8 @@ class PipeCondition(PipeController):
         output_name: str | None = None,
         library_crate: "LibraryCrate | None" = None,
     ) -> PipeOutput:
+        # Read before a request the declared list already meets is dropped: the result is still compared with it.
+        asked_multiplicity = pipe_run_params.compared_output_multiplicity
         pipe_run_params = self._outcome_run_params(pipe_run_params=pipe_run_params)
         evaluated_expression = await self._evaluate_expression(
             job_metadata=job_metadata, working_memory=working_memory, pipe_run_params=pipe_run_params
@@ -794,7 +796,6 @@ class PipeCondition(PipeController):
 
         # Recorded only now: a choice whose pipe cannot run is a failure of the condition, never an outcome it took.
         self._record_resolution(job_metadata=job_metadata, evaluated_expression=evaluated_expression, outcome=outcome)
-        asked_multiplicity = pipe_run_params.compared_output_multiplicity
         wrap = self._owed_wrap(outcome_pipe=chosen_pipe, pipe_run_params=pipe_run_params)
         pipe_output = await get_pipe_router().run(
             pipe_job=PipeJobFactory.make_pipe_job(
@@ -926,6 +927,8 @@ class PipeCondition(PipeController):
         output_name: str | None = None,
         library_crate: "LibraryCrate | None" = None,
     ) -> PipeOutput:
+        # Read before a request the declared list already meets is dropped: the result is still compared with it.
+        asked_multiplicity = pipe_run_params.compared_output_multiplicity
         pipe_run_params = self._outcome_run_params(pipe_run_params=pipe_run_params)
         # Validate that the expression template is valid
         try:
@@ -970,7 +973,6 @@ class PipeCondition(PipeController):
         # after the condition read the value a live run falls back to when nothing matches. The graph
         # then shows the condition's result as one stuff that every outcome produces, which the merge
         # registered below records.
-        asked_multiplicity = pipe_run_params.compared_output_multiplicity
         received_stuff_codes = {stuff.stuff_code for stuff in working_memory.root.values()}
         outcome_slots: list[DryRunOutcomeSlot] = []
         outcome_pipes = self.outcome_group_pipes()

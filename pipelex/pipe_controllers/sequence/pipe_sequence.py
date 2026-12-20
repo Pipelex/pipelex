@@ -1106,6 +1106,8 @@ class PipeSequence(PipeController):
         output_name: str | None = None,
         library_crate: "LibraryCrate | None" = None,
     ) -> PipeOutput:
+        # Read before a request the declared list already meets is dropped: the result is still compared with it.
+        asked_multiplicity = pipe_run_params.compared_output_multiplicity
         pipe_run_params = drop_request_already_met(controller=self, pipe_run_params=pipe_run_params)
         evolving_memory = working_memory
         typed_flow: SequenceTypedFlow | None = None
@@ -1113,7 +1115,7 @@ class PipeSequence(PipeController):
         runtime_bindings: dict[int, DerivedBinding] = {}
         # The wrap owed when the sequence declares a list and its last step gives one value, decided as that step runs.
         wrap: OneItemListWrap | None = None
-        # The pipe of the last step, when the count the sequence's caller asks for reaches it: a step with a count of its own asks
+        # The pipe of the last step, when it answers for what the sequence's caller asks for: a step with a count of its own asks
         # for that one, a batched step always gives a list, and a binding what its path derives.
         asked_last_pipe: PipeAbstract | None = None
         # The sequence records how many steps it runs as it starts. Each step's pipe is named by its invocation path,
@@ -1169,7 +1171,7 @@ class PipeSequence(PipeController):
         # A wrapped value is stored under the caller's result as the list it became, and the last step keeps its own under its result.
         is_wrapped = wrap is not None and wrap.apply(working_memory=evolving_memory, output_name=output_name, job_metadata=job_metadata)
         refuse_unhonoured_request(
-            asked_multiplicity=pipe_run_params.compared_output_multiplicity,
+            asked_multiplicity=asked_multiplicity,
             asked_pipe=self,
             giving_pipe=asked_last_pipe,
             working_memory=evolving_memory,

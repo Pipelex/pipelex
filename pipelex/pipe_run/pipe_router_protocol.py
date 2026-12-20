@@ -72,9 +72,10 @@ class PipeRouterProtocol(Protocol):
             # retry here. This handler is error propagation, not retry, and it is where a pipe's
             # failure gets its location: whatever the pipe's run raised leaves as a
             # PipeRouterError naming this pipe and its stack, chained to the failure, whose report
-            # is the failure's root fault. The one failure located elsewhere is a batch's refusal of
-            # a branch's result: the branch pipe's run has ended when the batch judges it, so
-            # `PipeBatch` locates it at the branch pipe itself. Resilience is the Temporal track's job.
+            # is the failure's root fault. The failures located elsewhere are a controller's refusals of
+            # the multiplicity of a result (`raise_undeclared_multiplicity`): the run of the pipe that
+            # gave it has ended when the batch, the condition or the sequence judges it, so the
+            # controller locates it at that pipe itself. Resilience is the Temporal track's job.
             await self._after_failing_run(pipe_job, error=exc)
             if find_failure_location(error=exc) is not None:
                 # A router below already located it: the innermost location is the one reported.

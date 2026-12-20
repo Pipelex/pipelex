@@ -30,7 +30,8 @@ def drop_request_already_met(*, controller: "PipeAbstract", pipe_run_params: Pip
 
     It gives a list already, so the request asks for nothing new. Passed on, it would reach a pipe declaring one value, which is
     refused for giving that value before the controller makes a list of it. A controller declaring one value passes the request
-    on, and a count is always passed on.
+    on, and a count is always passed on. The controller still compares its own result with the request, which it reads first: a
+    pipe declaring a list may return one value, which nothing makes a list of.
     """
     if pipe_run_params.output_multiplicity is True and controller.output.multiplicity is True:
         return pipe_run_params.model_copy(update={"output_multiplicity": None})

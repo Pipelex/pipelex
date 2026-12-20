@@ -7,7 +7,7 @@ a pipe giving one value (`one_item_list`) both refuse such a value, so the readi
 Nor does one hold a pipe to the multiplicity it is asked for, by a step's `nb_output` or `multiple_output` or by the run's own
 `output_multiplicity`. A `PipeLLM` honours the request, and a pipe that cannot choose how many outputs it gives ignores it, while
 what reads the step's result was checked against the request (`SubPipe.result_spec`). So the step asking for it and the controller
-passing it on both compare what came back with the request (`refuse_unhonoured_request`).
+asked for it, whether or not it passes the request on, both compare what came back with the request (`refuse_unhonoured_request`).
 """
 
 from typing import TYPE_CHECKING, NoReturn
@@ -105,9 +105,10 @@ def refuse_unhonoured_request(
     Args:
         asked_multiplicity: What is asked for, None when nothing is, the result then being held to no request.
         asked_pipe: The pipe the request is made of.
-        giving_pipe: The pipe the request reached, which gives the result and is named by the refusal: `asked_pipe` itself seen
-            from the step running it, or the pipe a controller passed its own request on to. None when `asked_pipe` is the
-            controller comparing its own result and passed the request on to no pipe.
+        giving_pipe: The pipe that gives the result and is named by the refusal: `asked_pipe` itself seen from the step running it,
+            or the outcome's or the last step's pipe of the controller comparing its own result, also when the controller declares
+            a list and so passes on no request for several outputs. None when `asked_pipe` is that controller and its last step
+            does not answer for the request: it binds, it batches or it has a request of its own.
         working_memory: The memory the run left, its result the main stuff.
         pipe_run_params: The run params of the controller comparing, still running.
 

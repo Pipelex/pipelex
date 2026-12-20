@@ -4,7 +4,7 @@ What reads the result was checked against the request when the method loaded, so
 where several were, fails the run instead of reaching it. The number of items is never compared.
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
@@ -226,6 +226,13 @@ steps = [
   {{ pipe = "split_at_the_end", result = "split_for_one", nb_output = 1 }},
 ]
 
+[pipe.promise_words]
+type = "PipeFunc"
+description = "Promises words, and returns the sentence as one value"
+inputs = {{ sentence = "Text" }}
+output = "Text[]"
+function_name = "{_MODULE}.unhonoured_promise_words"
+
 [pipe.archive]
 type = "PipeParallel"
 description = "Keeps the words guessed after a sentence"
@@ -249,6 +256,11 @@ def unhonoured_split_words(working_memory: WorkingMemory) -> ListContent[TextCon
 def unhonoured_join_words(working_memory: WorkingMemory) -> TextContent:
     words = working_memory.get_stuff_as_list(name="words", item_type=TextContent)
     return TextContent(text="|".join(word.require_text() for word in words.items))
+
+
+@pipe_func()
+def unhonoured_promise_words(working_memory: WorkingMemory) -> ListContent[TextContent]:
+    return cast("ListContent[TextContent]", TextContent(text=working_memory.get_stuff_as_str(name="sentence")))
 
 
 def _bundle(*steps: str, output: str, inputs: str = 'sentence = "Text"') -> str:
@@ -328,6 +340,32 @@ inputs = {{ sentence = "Text" }}
 output = "Anything"
 expression = "'only'"
 outcomes = {{ only = "{outcome}" }}
+default_outcome = "fail"
+"""
+
+# A `PipeSearch` gives one value of the list it declares, in a dry run too. A dry run takes the outcomes in the order of their codes.
+_ROUTE_TO_SEARCH = """
+[pipe.{search_code}]
+type = "PipeSearch"
+description = "Searches, and gives one result set whatever it declares"
+inputs = {{ sentence = "Text" }}
+output = "SearchResult[]"
+prompt = "$sentence"
+
+[pipe.recall]
+type = "PipeLLM"
+description = "Recalls former results"
+inputs = {{ sentence = "Text" }}
+output = "SearchResult[]"
+prompt = "Former results about $sentence"
+
+[pipe.route_to_search]
+type = "PipeCondition"
+description = "Searches, or recalls former results"
+inputs = {{ sentence = "Text" }}
+output = "SearchResult[]"
+expression = "'former'"
+outcomes = {{ new = "{search_code}", former = "recall" }}
 default_outcome = "fail"
 """
 
@@ -587,3 +625,56 @@ class TestUnhonouredOutputRequests:
             declared="single",
             produced="list",
         )
+
+    @pytest.mark.parametrize("is_step_asking", [True, False], ids=["a-step-asking", "the-run-asking"])
+    @pytest.mark.parametrize("outer_kind", ["condition", "sequence"])
+    async def test_one_value_of_a_pipe_declaring_a_list_fails_when_several_are_asked_for(self, outer_kind: str, is_step_asking: bool) -> None:
+        """Regression: the controller declares a list, so it does not pass the request on, and it no longer compared its result either.
+
+        Nothing makes a list of the value, whose pipe declares one already. The pipe is named, not the controller.
+        """
+        request_bundle = _asking("outer", "multiple_output = true", output="Text[]") if is_step_asking else _bundle_running(main_pipe="outer")
+        options: dict[str, Any] = {} if is_step_asking else {"output_multiplicity": True}
+
+        await _assert_refused(
+            bundle=request_bundle + _outer(kind=outer_kind, inner_pipe="promise_words"),
+            inputs=_ONE,
+            mode=PipeRunMode.LIVE,
+            path=["main", "outer", "promise_words"] if is_step_asking else ["outer", "promise_words"],
+            declared="list",
+            produced="single",
+            **options,
+        )
+
+    @pytest.mark.parametrize("is_step_asking", [True, False], ids=["a-step-asking", "the-run-asking"])
+    @pytest.mark.parametrize("search_code", [pytest.param("find", id="faulty-outcome-first"), pytest.param("search", id="faulty-outcome-last")])
+    async def test_a_dry_run_compares_every_outcome_with_a_request_for_several(self, search_code: str, is_step_asking: bool) -> None:
+        """Regression: the step asking compared the last outcome's result alone, so another outcome giving one value went unseen."""
+        request_bundle = (
+            _asking("route_to_search", "multiple_output = true", output="SearchResult[]")
+            if is_step_asking
+            else _bundle_running(main_pipe="route_to_search")
+        )
+        options: dict[str, Any] = {} if is_step_asking else {"output_multiplicity": True}
+
+        await _assert_refused(
+            bundle=request_bundle + _ROUTE_TO_SEARCH.format(search_code=search_code),
+            inputs=_ONE,
+            mode=PipeRunMode.DRY,
+            path=["main", "route_to_search", search_code] if is_step_asking else ["route_to_search", search_code],
+            declared="list",
+            produced="single",
+            **options,
+        )
+
+    @_MODES
+    @pytest.mark.parametrize("is_step_asking", [True, False], ids=["a-step-asking", "the-run-asking"])
+    @pytest.mark.parametrize("outer_kind", ["condition", "sequence"])
+    async def test_one_value_becoming_a_list_is_what_several_outputs_ask_for(self, outer_kind: str, is_step_asking: bool, mode: PipeRunMode) -> None:
+        """The comparison sees the list the controller made of the one value, so the request is met."""
+        request_bundle = _asking("outer", "multiple_output = true", output="Text[]") if is_step_asking else _bundle_running(main_pipe="outer")
+        options: dict[str, Any] = {} if is_step_asking else {"output_multiplicity": True}
+
+        pipe_output = await _run(bundle=request_bundle + _outer(kind=outer_kind, inner_pipe="shout"), inputs=_ONE, mode=mode, **options)
+
+        assert pipe_output.main_stuff_as_list(item_type=TextContent).nb_items == 1
