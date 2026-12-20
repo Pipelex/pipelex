@@ -10,6 +10,8 @@ run time, taint terminates.
 
 Plural slots are never tainted (D4): a skipped plural output normalizes to an empty list and a
 batched step compacts absent branch results, so a list slot is always guaranteed (possibly empty).
+A step asking one value of a controller that declares a list stores a single slot, which the pipe
+giving it inside that controller may leave absent (`asked_single_output_taint`).
 
 The walk logic itself lives on the controllers (`PipeSequence.analyze_taint`,
 `PipeParallel.analyze_branch_taint`, `PipeCondition.analyze_outcome_taint`); this module holds
@@ -109,6 +111,48 @@ def optional_input_taints(*, pipe: PipeAbstract) -> dict[str, SlotTaint]:
         for input_name, stuff_spec in pipe.inputs.root.items()
         if stuff_spec.presence.is_optional and not stuff_spec.is_multiple()
     }
+
+
+def absent_input_taints(*, pipe: PipeAbstract, absent_input_name: str | None) -> dict[str, SlotTaint]:
+    """The slots a controller's own frame finds absent when its caller does not give one of its optional inputs, none for `None`."""
+    return {input_name: taint for input_name, taint in optional_input_taints(pipe=pipe).items() if input_name == absent_input_name}
+
+
+def asked_single_output_taint(
+    *, called_pipe: PipeAbstract, slot_taints: dict[str, SlotTaint], output_slot_name: str | None, visited_pipes: set[str]
+) -> SlotTaint | None:
+    """Why a step asking one value of a pipe that declares a list may store nothing, though the pipe itself is not skipped.
+
+    The pipe's declaration cannot say it, a list carrying no `?`, so the pipe is asked (`PipeAbstract.single_output_absence`): once
+    per optional input that the caller's slot of that name may leave absent, then for an absence of its own. An optional input the
+    caller always gives is left out, whatever the pipe would do without it.
+
+    Args:
+        called_pipe: The pipe the step runs, asked for one value.
+        slot_taints: The caller's maybe-absent slots as the step runs.
+        output_slot_name: The name the step stores its result under, if any.
+        visited_pipes: The recursion guard, the caller included.
+    """
+    if not called_pipe.output.is_multiple():
+        return None
+    slot_note = f" → slot '{output_slot_name}'" if output_slot_name else ""
+    nothing_given = f"pipe '{called_pipe.code}', asked for a single output, then gives none{slot_note}"
+    for input_name, input_taint in optional_input_taints(pipe=called_pipe).items():
+        caller_taint = slot_taints.get(input_name)
+        if caller_taint is None:
+            continue
+        absence = called_pipe.single_output_absence(absent_input_name=input_name, visited_pipes=visited_pipes)
+        if absence is not None and absence.source == input_taint.source:
+            # The absence is the caller's, so it is told from where it started there rather than from the called pipe's input.
+            return SlotTaint(
+                source=caller_taint.source,
+                origin_slot_name=caller_taint.origin_slot_name,
+                chain=(*caller_taint.chain, *absence.chain, nothing_given),
+            )
+    own_absence = called_pipe.single_output_absence(absent_input_name=None, visited_pipes=visited_pipes)
+    if own_absence is None:
+        return None
+    return SlotTaint(source=own_absence.source, origin_slot_name=own_absence.origin_slot_name, chain=(*own_absence.chain, nothing_given))
 
 
 def scan_taint_triggers(pipe: PipeAbstract, *, slot_taints: dict[str, SlotTaint], visited_pipes: set[str] | None = None) -> TaintTriggerScan:

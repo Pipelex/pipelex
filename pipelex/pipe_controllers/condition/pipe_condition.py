@@ -33,6 +33,8 @@ from pipelex.pipe_controllers.absence_taint import (
     ForceConsumptionInfo,
     LiftableStepInfo,
     TaintTriggerScan,
+    absent_input_taints,
+    asked_single_output_taint,
     is_plural_step_result,
     optional_input_taints,
     scan_taint_triggers,
@@ -198,6 +200,41 @@ class PipeCondition(PipeController):
             memo.memory_writes = written
         return dict(written)
 
+    @override
+    def single_output_absence(self, *, absent_input_name: str | None, visited_pipes: set[str]) -> SlotTaint | None:
+        """Why an outcome, which the request for one value is passed on to, may give nothing: it is skipped, or it is itself a
+        controller declaring a list that may give none. The expression is not read, so any outcome counts.
+        """
+        if self.visit_key in visited_pipes:
+            return None
+        memo = self._current_walk_memo()
+        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
+        if is_kept and absent_input_name in memo.single_output_absences:
+            return memo.single_output_absences[absent_input_name]
+        absence = self._first_outcome_absence(
+            input_taints=absent_input_taints(pipe=self, absent_input_name=absent_input_name), visited_pipes=visited_pipes | {self.visit_key}
+        )
+        if is_kept:
+            memo.single_output_absences[absent_input_name] = absence
+        return absence
+
+    def _first_outcome_absence(self, *, input_taints: dict[str, SlotTaint], visited_pipes: set[str]) -> SlotTaint | None:
+        """The absence of the first outcome, in the order of the outcome pipe codes, that may give nothing when asked for one value."""
+        for outcome_pipe, trigger_scan in self._outcome_trigger_scans(input_taints=input_taints, visited_pipes=visited_pipes):
+            trigger_taint = trigger_scan.trigger_taint
+            if trigger_taint is not None:
+                return SlotTaint(
+                    source=trigger_taint.source,
+                    origin_slot_name=trigger_taint.origin_slot_name,
+                    chain=(*trigger_taint.chain, f"pipe '{outcome_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent"),
+                )
+            absence = asked_single_output_taint(
+                called_pipe=outcome_pipe, slot_taints=input_taints, output_slot_name=None, visited_pipes=visited_pipes
+            )
+            if absence is not None:
+                return absence
+        return None
+
     @classmethod
     def _writes_after_outcome_lift(
         cls, *, outcome_pipe: PipeAbstract, writes: dict[str, MemoryWrite], trigger_scan: TaintTriggerScan
@@ -235,7 +272,7 @@ class PipeCondition(PipeController):
         """
         liftable_steps: list[LiftableStepInfo] = []
         force_consumptions: list[ForceConsumptionInfo] = []
-        for outcome_pipe, trigger_scan in self._outcome_trigger_scans(visited_pipes=visited_pipes):
+        for outcome_pipe, trigger_scan in self._outcome_trigger_scans(input_taints=optional_input_taints(pipe=self), visited_pipes=visited_pipes):
             for asserting_name in trigger_scan.asserting_force_names:
                 force_consumptions.append(
                     ForceConsumptionInfo(
@@ -259,9 +296,10 @@ class PipeCondition(PipeController):
                 )
         return ConditionTaintAnalysis(liftable_steps=tuple(liftable_steps), force_consumptions=tuple(force_consumptions))
 
-    def _outcome_trigger_scans(self, *, visited_pipes: set[str] | None) -> list[tuple[PipeAbstract, TaintTriggerScan]]:
-        """How each outcome pipe that resolves consumes the condition's `?` inputs, in the order of the outcome pipe codes."""
-        input_taints = optional_input_taints(pipe=self)
+    def _outcome_trigger_scans(
+        self, *, input_taints: dict[str, SlotTaint], visited_pipes: set[str] | None
+    ) -> list[tuple[PipeAbstract, TaintTriggerScan]]:
+        """How each outcome pipe that resolves consumes the inputs that may be absent, in the order of the outcome pipe codes."""
         trigger_scans: list[tuple[PipeAbstract, TaintTriggerScan]] = []
         for outcome_pipe_code in sorted(self.pipe_dependencies()):
             outcome_pipe = get_optional_pipe(pipe_code=outcome_pipe_code)
@@ -440,7 +478,7 @@ class PipeCondition(PipeController):
         """The outcome pipes giving one value that a run skips when one of the condition's optional inputs is absent."""
         return {
             outcome_pipe.pipe_ref
-            for outcome_pipe, trigger_scan in self._outcome_trigger_scans(visited_pipes=None)
+            for outcome_pipe, trigger_scan in self._outcome_trigger_scans(input_taints=optional_input_taints(pipe=self), visited_pipes=None)
             if not outcome_pipe.output.is_multiple() and trigger_scan.trigger_taint is not None
         }
 
@@ -493,7 +531,7 @@ class PipeCondition(PipeController):
             return True
         return any(
             not outcome_pipe.output.is_multiple() and (outcome_pipe.output.presence.is_optional or trigger_scan.trigger_taint is not None)
-            for outcome_pipe, trigger_scan in self._outcome_trigger_scans(visited_pipes=None)
+            for outcome_pipe, trigger_scan in self._outcome_trigger_scans(input_taints=optional_input_taints(pipe=self), visited_pipes=None)
         )
 
     @override
@@ -543,7 +581,7 @@ class PipeCondition(PipeController):
             # An outcome that the condition's own `?` inputs may lift resolves the condition's result absent, unless the
             # result is a list, which the lift leaves empty (D4). The expression is not read, so an outcome it chooses only
             # when the input is present is refused too, and forcing the input on that outcome (`!`) is the guarded remedy.
-            for outcome_pipe, trigger_scan in self._outcome_trigger_scans(visited_pipes=None):
+            for outcome_pipe, trigger_scan in self._outcome_trigger_scans(input_taints=optional_input_taints(pipe=self), visited_pipes=None):
                 if trigger_scan.trigger_taint is None:
                     continue
                 if is_plural_step_result(outcome_pipe, step_output_multiplicity=None, has_batch_params=False):

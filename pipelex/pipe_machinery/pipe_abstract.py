@@ -34,7 +34,7 @@ from pipelex.graph.node_problem import make_node_problem
 from pipelex.graph.stuff_io_spec import GraphValuesMeter, make_stuff_io_spec
 from pipelex.language.contract_facts import PATTERN_INPUT_SEARCH_BUDGET_SECONDS, PatternSearchBudget
 from pipelex.libraries.library_crate import LibraryCrate
-from pipelex.pipe_machinery.memory_writes import MemoryWrite
+from pipelex.pipe_machinery.memory_writes import MemoryWrite, SlotTaint
 from pipelex.pipe_machinery.pipe_blueprint import PipeCategory, PipeType, valid_pipe_type_tags
 from pipelex.pipe_machinery.received_file_formats import checking_fetched_files, make_fetched_input_constraints
 from pipelex.pipe_run.pipe_run_budget import scoped_pipe_run_budget, spend_pipe_run
@@ -869,6 +869,19 @@ class PipeAbstract(ABC, BaseModel):
             visited_pipes: The `visit_key` of each pipe currently being processed, to prevent infinite recursion.
         """
         return {}
+
+    def single_output_absence(self, *, absent_input_name: str | None, visited_pipes: set[str]) -> SlotTaint | None:  # ruff: ignore[unused-method-argument] (the overrides walk)
+        """Why the pipe, which declares a list and is asked for one value, may give nothing though it runs, `None` when it always gives one.
+
+        A pipe that runs gives what it is asked for, so nothing is absent. A controller passing the request on to a pipe it runs
+        overrides this: that pipe, skipped, gives an empty list when it is asked for a list, and nothing when it is asked for one value.
+
+        Args:
+            absent_input_name: The optional input of the pipe that its caller may not give, `None` to look only for an absence
+                that arises inside the pipe. A pipe is asked once per such input, since each makes the result absent by itself.
+            visited_pipes: The `visit_key` of each pipe currently being processed, to prevent infinite recursion.
+        """
+        return None
 
     def _pipe_run_fields(self, *, pipe_run_params: PipeRunParams) -> dict[str, Any]:
         """The fields of the pipe announcement, the ones the console's pipe-run layout draws as the pipe tree.

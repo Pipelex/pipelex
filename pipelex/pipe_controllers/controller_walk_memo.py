@@ -32,7 +32,7 @@ from typing_extensions import override
 
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.interpreter_hub import get_concept_library, get_optional_pipe, get_pipe_library
-from pipelex.pipe_machinery.memory_writes import MemoryWrite
+from pipelex.pipe_machinery.memory_writes import MemoryWrite, SlotTaint
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 
 
@@ -52,6 +52,8 @@ class ControllerWalkMemo(BaseModel):
     needed_inputs: InputStuffSpecs | None = None
     memory_writes: dict[str, MemoryWrite] | None = None
     required_variables: frozenset[str] | None = None
+    # By the optional input the caller may not give, `None` for none: why the controller, asked for one value, may give nothing.
+    single_output_absences: dict[str | None, SlotTaint | None] = Field(default_factory=dict[str | None, SlotTaint | None])
 
     def is_valid_for(self, *, owner: object, library_state: tuple[int, int]) -> bool:
         return self.owner is owner and self.library_state == library_state

@@ -58,6 +58,8 @@ When every outcome gives a list, declare an open one, `Text[]`, which takes any 
 
 **One value under a declared list becomes a list of one item.** When the condition declares `Text[]` and the outcome that runs gives one `Text`, the condition's result is a real list holding that text, so a later step, a batch or a template reads a list whichever outcome ran. An outcome does not fulfil a list when its output is `Text?`, when it may be skipped because an input the condition declares optional is absent, or when it gives one `Anything` or `Dynamic`, which may be a list already. [One value where a list is declared](../understanding-multiplicity.md#one-value-where-a-list-is-declared) shows a complete example and every limit of the rule.
 
+An outcome giving a list may be skipped, since the condition's result is then an empty list. A step that asks the condition for one value, with `nb_output = 1` or `multiple_output = false`, gets nothing in that case, so its result may be absent and the sequence running it has to account for it (see [Asking a pipe for another count](../understanding-multiplicity.md#asking-a-pipe-for-another-count)).
+
 A list cannot be marked optional, so a condition declaring `Text[]` cannot use `continue`. Map the case with nothing to do to a pipe giving an empty list in place of `continue`, or declare the output as `Anything?`, which takes any outcome.
 
 ### Example: Simple routing based on category

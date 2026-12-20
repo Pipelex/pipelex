@@ -30,6 +30,8 @@ from pipelex.pipe_controllers.absence_taint import (
     LiftableStepInfo,
     SequenceTaintAnalysis,
     TaintTriggerScan,
+    absent_input_taints,
+    asked_single_output_taint,
     is_plural_step_result,
     optional_input_taints,
     scan_taint_triggers,
@@ -176,7 +178,9 @@ class PipeSequence(PipeController):
         if is_kept and memo.memory_writes is not None:
             return dict(memo.memory_writes)
         typed_flow = self._build_typed_flow(visited_pipes=visited_pipes)
-        taint_analysis = self._analyze_taint(visited_pipes=visited_pipes | {self.visit_key}, typed_flow=typed_flow)
+        taint_analysis = self._analyze_taint(
+            visited_pipes=visited_pipes | {self.visit_key}, typed_flow=typed_flow, input_taints=optional_input_taints(pipe=self)
+        )
         written = {
             name: MemoryWrite(
                 stuff_spec=slot.stuff_spec,
@@ -189,6 +193,25 @@ class PipeSequence(PipeController):
         if is_kept:
             memo.memory_writes = written
         return dict(written)
+
+    @override
+    def single_output_absence(self, *, absent_input_name: str | None, visited_pipes: set[str]) -> SlotTaint | None:
+        """Why the last step, which the request for one value is passed on to, may give nothing: the taint walk of the steps says so."""
+        if self.visit_key in visited_pipes:
+            return None
+        memo = self._current_flow_memo()
+        is_kept = self._is_independent_of_walk(memo=memo, visited_pipes=visited_pipes)
+        if is_kept and absent_input_name in memo.single_output_absences:
+            return memo.single_output_absences[absent_input_name]
+        absence = self._analyze_taint(
+            visited_pipes=visited_pipes | {self.visit_key},
+            typed_flow=self._build_typed_flow(visited_pipes=visited_pipes),
+            input_taints=absent_input_taints(pipe=self, absent_input_name=absent_input_name),
+            is_asked_for_one_value=True,
+        ).output_taint
+        if is_kept:
+            memo.single_output_absences[absent_input_name] = absence
+        return absence
 
     def _walk_needed_inputs(self, *, visited_pipes: set[str]) -> tuple[InputStuffSpecs, set[str]]:
         """The inputs the steps need from the sequence's caller, and, among them, the roots of binding steps.
@@ -724,7 +747,9 @@ class PipeSequence(PipeController):
             if binding_spec is None:
                 # A root a pipe that does not resolve stored: nothing says what the binding derives, so only its absence is
                 # checked here, and the run checks the binding it derives against the output (`_refuse_runtime_output_mismatch`).
-                self._refuse_escaping_absence(taint_analysis=self._analyze_taint(visited_pipes=None, typed_flow=typed_flow))
+                self._refuse_escaping_absence(
+                    taint_analysis=self._analyze_taint(visited_pipes=None, typed_flow=typed_flow, input_taints=optional_input_taints(pipe=self))
+                )
                 return
             last_step_result_spec = binding_spec
             last_step_concept = binding_spec.concept
@@ -876,9 +901,16 @@ class PipeSequence(PipeController):
         runtime value-supersedes-record invariant. What a step stores besides its result, a nested
         controller's names (`step_memory_writes`), carries its own absence the same way.
         """
-        return self._analyze_taint(visited_pipes=None, typed_flow=None)
+        return self._analyze_taint(visited_pipes=None, typed_flow=None, input_taints=optional_input_taints(pipe=self))
 
-    def _analyze_taint(self, *, visited_pipes: set[str] | None, typed_flow: SequenceTypedFlow | None) -> SequenceTaintAnalysis:
+    def _analyze_taint(
+        self,
+        *,
+        visited_pipes: set[str] | None,
+        typed_flow: SequenceTypedFlow | None,
+        input_taints: dict[str, SlotTaint],
+        is_asked_for_one_value: bool = False,
+    ) -> SequenceTaintAnalysis:
         """The taint walk, over a typed flow already built when `typed_flow` is given, whose per-step stores it then reads
         instead of computing them again.
 
@@ -886,8 +918,12 @@ class PipeSequence(PipeController):
         leaves on the slots: a step is then scanned for its consumptions only while some slot may be absent, since with none
         it lifts on nothing, and only the `!` lint reads what it consumes. That keeps a caller's needed inputs, which read
         `memory_writes` for every nested controller, from walking each nested controller's needs a second time.
+
+        `input_taints` are the inputs the walk takes to be maybe absent: every optional one when the sequence is validated. When a
+        caller asks the sequence for one value (`is_asked_for_one_value`), the last step is asked for it, unless it has a request of
+        its own or batches.
         """
-        slot_taints = optional_input_taints(pipe=self)
+        slot_taints = dict(input_taints)
 
         liftable_steps: list[LiftableStepInfo] = []
         force_consumptions: list[ForceConsumptionInfo] = []
@@ -946,9 +982,12 @@ class PipeSequence(PipeController):
             # The step's own output presence. A plural result is never tainted (D4): a lifted
             # plural output normalizes to an empty list and a batched step compacts.
             output_slot_name = sequential_sub_pipe.output_name
+            step_output_multiplicity = sequential_sub_pipe.output_multiplicity
+            if is_asked_for_one_value and step_output_multiplicity is None and step_index == len(self.sequential_sub_pipes) - 1:
+                step_output_multiplicity = False
             is_plural_result = is_plural_step_result(
                 sub_pipe,
-                step_output_multiplicity=sequential_sub_pipe.output_multiplicity,
+                step_output_multiplicity=step_output_multiplicity,
                 has_batch_params=sequential_sub_pipe.batch_params is not None,
             )
             step_output_taint: SlotTaint | None = None
@@ -967,6 +1006,10 @@ class PipeSequence(PipeController):
                     step_output_taint = SlotTaint(
                         source=f"optional output of pipe '{sub_pipe.code}'",
                         origin_slot_name=output_slot_name or sub_pipe.code,
+                    )
+                else:
+                    step_output_taint = asked_single_output_taint(
+                        called_pipe=sub_pipe, slot_taints=slot_taints, output_slot_name=output_slot_name, visited_pipes=writes_visited_pipes
                     )
 
             # What the step stores besides its result: a nested sequence's steps, a condition's outcome, or an
