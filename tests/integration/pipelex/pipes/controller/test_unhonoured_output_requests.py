@@ -580,6 +580,12 @@ class TestUnhonouredOutputRequests:
             produced="single",
         )
 
+    async def test_several_outputs_asked_of_a_controller_declaring_one_value_reach_its_last_step(self) -> None:
+        """The last step's model honours the request, which is how the test sees that the controller passed it on."""
+        pipe_output = await _run(bundle=_asking("guess_once", "multiple_output = true", output="Text[]"), inputs=_ONE, mode=PipeRunMode.DRY)
+
+        assert isinstance(pipe_output.main_stuff.content, ListContent)
+
     @_MODES
     @pytest.mark.parametrize("request_option", ["nb_output = 1", "multiple_output = false", None])
     @pytest.mark.parametrize("outcome", ["split_words", "split_at_the_end", "route_to_split"])
