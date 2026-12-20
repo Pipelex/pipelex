@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import contextlib
-import itertools
 import json
+import re
 import threading
-import time
 from typing import TYPE_CHECKING, Any, cast
 
 import jsonschema
@@ -190,14 +189,68 @@ def _charging_nothing(*, budget: contract_facts.PatternSearchBudget) -> contextl
     return contextlib.nullcontext(budget)
 
 
-def _slow_codes(*, count: int, prefix: str = "") -> list[str]:
-    """Distinct codes the backtracking pattern matches, each after a search of a few milliseconds."""
-    return [f"{'a' * 24}b{prefix}{'c' * index_code}x" for index_code in range(count)]
+_SEARCH_SECONDS = 0.0625
+"""How long each search takes on a `_SearchClock`: under the per-value limit, and a power of two, so that the sums a budget
+keeps of it are exact."""
+
+_BUDGETED_SEARCHES = 4
+"""How many searches the budget under test pays for, far fewer than the values a test gives it."""
+
+
+class _SearchClock:
+    """A clock only pattern searches move, each by `_SEARCH_SECONDS`, which keeps the texts searched, in order.
+
+    It stands in for the machine's clock and for the engine's own time limit, so how many searches a budget pays for is
+    exact, however fast or loaded the machine is. A text is kept only when it is really searched: one refused because a
+    budget is spent, or answered from a search the budget decided, is not.
+    """
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.searched_texts: list[str] = []
+
+    @classmethod
+    def install(cls, *, mocker: MockerFixture) -> _SearchClock:
+        """Run every pattern search from here on, in this test, on a new clock.
+
+        Validating a method searches the mock values its dry run draws, so a test that validates one first installs the
+        clock afterwards, with the small budget it sets.
+        """
+        clock = cls()
+        mocker.patch.object(contract_facts, "monotonic", side_effect=lambda: clock.now)
+        mocker.patch.object(contract_facts, "_compiled_pattern", side_effect=clock.compiled_pattern)
+        return clock
+
+    def compiled_pattern(self, *, pattern: str) -> _ClockedPattern:
+        """The pattern compiled so that its searches run on this clock."""
+        return _ClockedPattern(clock=self, compiled=re.compile(pattern))
+
+
+class _ClockedPattern:
+    """A compiled pattern whose searches take `_SEARCH_SECONDS` of a `_SearchClock`, stopped at their time limit as the
+    engine's are.
+    """
+
+    def __init__(self, *, clock: _SearchClock, compiled: re.Pattern[str]) -> None:
+        self.clock = clock
+        self.compiled = compiled
+
+    def search(self, text: str, *, timeout: float) -> re.Match[str] | None:
+        self.clock.searched_texts.append(text)
+        self.clock.now += min(timeout, _SEARCH_SECONDS)
+        if timeout < _SEARCH_SECONDS:
+            raise TimeoutError
+        return self.compiled.search(text)
+
+
+def _matching_codes(*, count: int) -> list[str]:
+    """Distinct codes the backtracking pattern matches: a value repeated is searched once, its outcome kept by the budget."""
+    return [f"ab{index_code}x" for index_code in range(count)]
 
 
 def _examples_backtracking_mthds(*, count: int) -> str:
-    """A structure field whose pattern backtracks before it matches, with many examples it matches."""
-    examples = ", ".join(f'"{code}"' for code in _slow_codes(count=count))
+    """A structure field with many examples its pattern matches."""
+    examples = ", ".join(f'"{code}"' for code in _matching_codes(count=count))
     return f"""
 domain = "facts_load_budget_test"
 description = "A structure field whose examples are slow to search"
@@ -490,28 +543,25 @@ class TestContractFactProjection:
     async def test_the_values_of_one_input_share_one_pattern_search_budget(
         self, mocker: MockerFixture, load_empty_library: Callable[[], str], job_metadata: JobMetadata
     ) -> None:
-        """Values that each match only after a long backtrack, under the per-value limit, are refused once the input's
-        shared budget runs out, so a long list cannot spend the per-value limit once per item.
+        """Values that each match after a slow search, under the per-value limit, are refused once the input's shared
+        budget runs out, so a long list cannot spend the per-value limit once per item.
         """
-        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 0.3)
         outer_library_id = load_empty_library()
         try:
             result = await validate_bundle(mthds_contents=[_BACKTRACKING_MTHDS])
             pipe = next(pipe for pipe in result.pipes if pipe.code == "list_codes")
-            # Distinct values: a value repeated is searched once, its outcome kept by the budget.
-            codes = ["a" * 26 + "b" + "c" * index_code + "x" for index_code in range(40)]
-            assert contract_facts.search_pattern(text=codes[0], pattern="^(?:(a|aa)+$|.*x)") is True
+            clock = _SearchClock.install(mocker=mocker)
+            mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * _SEARCH_SECONDS)
+            codes = _matching_codes(count=40)
             working_memory = WorkingMemoryFactory.make_from_pipeline_inputs(
                 cast("PipelineInputs", {"codes": codes}), concept_provider=get_concept_library(), input_specs=pipe.inputs, read_scope=None
             )
-            started = time.perf_counter()
-            with pytest.raises(PipeRunInputsError, match="could not be checked against the pattern") as exc_info:
+            with pytest.raises(PipeRunInputsError, match="the values of one input share were spent") as exc_info:
                 await pipe.ensure_inputs_honour_their_contracts(
                     working_memory=working_memory, pipe_run_params=PipeRunParamsFactory.make_run_params(), job_metadata=job_metadata
                 )
-            elapsed = time.perf_counter() - started
             assert exc_info.value.resolve_error_code() == CoreCode.INPUT_INVALID
-            assert elapsed < 0.3 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+            assert clock.searched_texts == codes[:_BUDGETED_SEARCHES]
         finally:
             _teardown_validation_library(outer_library_id)
 
@@ -521,12 +571,9 @@ class TestContractFactProjection:
         """Slots each within their own budget are refused once the run's inputs together pass the run's budget, and the
         check runs off the event loop.
 
-        The searches' clock is a counter, so each search is charged exactly 0.01 s: one slot's four values stay within the
-        run's 0.1 s, and only the three slots together pass it, however fast the machine searches.
+        One slot's four values stay within the ten searches the run's budget pays for, and only the three slots together
+        pass it.
         """
-        mocker.patch.object(pattern_search_budgets, "get_max_run_input_pattern_search_seconds", return_value=0.1)
-        clock_ticks = itertools.count()
-        mocker.patch.object(contract_facts, "monotonic", side_effect=lambda: next(clock_ticks) * 0.01)
         checking_threads: set[str] = set()
         real_contract_break = input_contract_check.contract_break
 
@@ -539,18 +586,18 @@ class TestContractFactProjection:
         try:
             result = await validate_bundle(mthds_contents=[_SLOTS_BACKTRACKING_MTHDS])
             pipe = next(pipe for pipe in result.pipes if pipe.code == "list_all_codes")
+            clock = _SearchClock.install(mocker=mocker)
+            mocker.patch.object(pattern_search_budgets, "get_max_run_input_pattern_search_seconds", return_value=10 * _SEARCH_SECONDS)
             inputs = {f"codes_{slot}": [f"{slot}{index_code}x" for index_code in range(4)] for slot in ("a", "b", "c")}
             working_memory = WorkingMemoryFactory.make_from_pipeline_inputs(
                 cast("PipelineInputs", inputs), concept_provider=get_concept_library(), input_specs=pipe.inputs, read_scope=None
             )
-            started = time.perf_counter()
             with pytest.raises(PipeRunInputsError, match="one run's inputs share were spent") as exc_info:
                 await pipe.ensure_inputs_honour_their_contracts(
                     working_memory=working_memory, pipe_run_params=PipeRunParamsFactory.make_run_params(), job_metadata=job_metadata
                 )
-            elapsed = time.perf_counter() - started
             assert exc_info.value.resolve_error_code() == CoreCode.INPUT_INVALID
-            assert elapsed < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+            assert clock.searched_texts == [code for codes in inputs.values() for code in codes][:10]
             assert checking_threads
             assert all(name.startswith("pipelex-run-input") for name in checking_threads)
         finally:
@@ -559,24 +606,24 @@ class TestContractFactProjection:
     async def test_the_items_of_one_structured_input_share_one_pattern_search_budget(
         self, mocker: MockerFixture, load_empty_library: Callable[[], str]
     ) -> None:
-        """A structured input's items whose field each matches only after a long backtrack are refused while they are
-        shaped, once the input's shared budget runs out.
+        """A structured input's items whose field each matches after a slow search are refused while they are shaped,
+        once the input's shared budget runs out.
         """
-        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 0.1)
         outer_library_id = load_empty_library()
         try:
             result = await validate_bundle(mthds_contents=[_STRUCTURED_BACKTRACKING_MTHDS])
             pipe = next(pipe for pipe in result.pipes if pipe.code == "list_tickets")
-            tickets = [{"code": code} for code in _slow_codes(count=60)]
-            started = time.perf_counter()
+            clock = _SearchClock.install(mocker=mocker)
+            mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * _SEARCH_SECONDS)
+            codes = _matching_codes(count=60)
+            tickets = [{"code": code} for code in codes]
             with pytest.raises(InputShapingError, match="could not be built") as exc_info:
                 WorkingMemoryFactory.make_from_pipeline_inputs(
                     cast("PipelineInputs", {"tickets": tickets}), concept_provider=get_concept_library(), input_specs=pipe.inputs, read_scope=None
                 )
-            elapsed = time.perf_counter() - started
             # The caller's refusal names the field, never its value; the validator's own sentence is the cause.
             assert "the values of one input share were spent" in str(exc_info.value.__cause__)
-            assert elapsed < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+            assert clock.searched_texts == codes[:_BUDGETED_SEARCHES]
         finally:
             _teardown_validation_library(outer_library_id)
 
@@ -589,19 +636,21 @@ class TestContractFactProjection:
         content_generator: ContentGeneratorProtocol,
         is_validated_by_the_leaf: bool,
     ) -> None:
-        """The objects a model writes for one list, each with a field that matches only after a long backtrack, are
-        refused once the output's shared budget runs out, whether the leaf validated them into the caller's class or
+        """The objects a model writes for one list, each with a field that matches after a slow search, are refused
+        once the output's shared budget runs out, whether the leaf validated them into the caller's class or
         handed back objects the generator validates.
         """
-        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 0.1)
         outer_library_id = load_empty_library()
         try:
             result = await validate_bundle(mthds_contents=[_STRUCTURED_BACKTRACKING_MTHDS])
             pipe = next(pipe for pipe in result.pipes if pipe.code == "list_tickets")
+            clock = _SearchClock.install(mocker=mocker)
+            mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * _SEARCH_SECONDS)
             ticket_concept = pipe.inputs.get_required_stuff_spec(variable_name="tickets").concept
             ticket_class = get_class_registry().get_required_subclass(name=ticket_concept.structure_class_name, base_class=StuffContent)
             rebuilt_ticket_class = create_model(ticket_class.__name__, code=(str, ...))
-            rows = [{"code": code} for code in _slow_codes(count=60)]
+            codes = _matching_codes(count=60)
+            rows = [{"code": code} for code in codes]
 
             def leaf_writing_tickets(**_: Any) -> list[BaseModel]:
                 if is_validated_by_the_leaf:
@@ -609,7 +658,6 @@ class TestContractFactProjection:
                 return [rebuilt_ticket_class.model_validate(row) for row in rows]
 
             mocker.patch.object(content_generator_module, "llm_gen_object_list", new=mocker.AsyncMock(side_effect=leaf_writing_tickets))
-            started = time.perf_counter()
             with pytest.raises(ValidationError, match="the values of one output share were spent"):
                 await content_generator.make_object_list(
                     job_metadata=job_metadata,
@@ -620,7 +668,7 @@ class TestContractFactProjection:
                     ),
                     llm_setting_for_object_list=LLMSetting(model="test-model", temperature=0.5),
                 )
-            assert time.perf_counter() - started < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+            assert clock.searched_texts == codes[:_BUDGETED_SEARCHES]
         finally:
             _teardown_validation_library(outer_library_id)
 
@@ -631,18 +679,20 @@ class TestContractFactProjection:
         job_metadata: JobMetadata,
         content_generator: ContentGeneratorProtocol,
     ) -> None:
-        """The objects of one list a model writes, each with a field that matches only after a long backtrack, are refused
-        once the output's shared budget runs out where the model's answer is validated, as on a worker that generates
+        """The objects of one list a model writes, each with a field that matches after a slow search, are refused once
+        the output's shared budget runs out where the model's answer is validated, as on a worker that generates
         them for another runtime, with no budget opened around the generation.
         """
-        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 0.1)
         outer_library_id = load_empty_library()
         try:
             result = await validate_bundle(mthds_contents=[_STRUCTURED_BACKTRACKING_MTHDS])
             pipe = next(pipe for pipe in result.pipes if pipe.code == "list_tickets")
+            clock = _SearchClock.install(mocker=mocker)
+            mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * _SEARCH_SECONDS)
             ticket_concept = pipe.inputs.get_required_stuff_spec(variable_name="tickets").concept
             ticket_class = get_class_registry().get_required_subclass(name=ticket_concept.structure_class_name, base_class=StuffContent)
-            rows = [{"code": code} for code in _slow_codes(count=60)]
+            codes = _matching_codes(count=60)
+            rows = [{"code": code} for code in codes]
 
             def answer_validated_by_the_worker(*, llm_job: Any, schema: type[BaseModel]) -> BaseModel:  # ruff: ignore[unused-function-argument]
                 return schema.model_validate({"items": rows})
@@ -651,7 +701,6 @@ class TestContractFactProjection:
             worker.gen_object = mocker.AsyncMock(side_effect=answer_validated_by_the_worker)
             mocker.patch.object(llm_generate_module, "get_llm_worker", return_value=worker)
             mocker.patch.object(content_generator_module, "charging_pattern_searches_to", side_effect=_charging_nothing)
-            started = time.perf_counter()
             with pytest.raises(ValidationError, match="the values of one output share were spent"):
                 await content_generator.make_object_list(
                     job_metadata=job_metadata,
@@ -662,53 +711,54 @@ class TestContractFactProjection:
                     ),
                     llm_setting_for_object_list=LLMSetting(model="test-model", temperature=0.5),
                 )
-            assert time.perf_counter() - started < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+            assert clock.searched_texts == codes[:_BUDGETED_SEARCHES]
         finally:
             _teardown_validation_library(outer_library_id)
 
     async def test_the_objects_of_one_list_another_runtime_returns_share_one_pattern_search_budget(
         self, load_empty_library: Callable[[], str], mocker: MockerFixture
     ) -> None:
-        """The objects of one list generated elsewhere and returned as data, each with a field that matches only after a
-        long backtrack, are refused once the output's shared budget runs out while the caller validates them.
+        """The objects of one list generated elsewhere and returned as data, each with a field that matches after a slow
+        search, are refused once the output's shared budget runs out while the caller validates them.
         """
-        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 0.1)
         outer_library_id = load_empty_library()
         try:
             result = await validate_bundle(mthds_contents=[_STRUCTURED_BACKTRACKING_MTHDS])
             pipe = next(pipe for pipe in result.pipes if pipe.code == "list_tickets")
+            clock = _SearchClock.install(mocker=mocker)
+            mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * _SEARCH_SECONDS)
             ticket_concept = pipe.inputs.get_required_stuff_spec(variable_name="tickets").concept
             ticket_class = get_class_registry().get_required_subclass(name=ticket_concept.structure_class_name, base_class=StuffContent)
             rebuilt_ticket_class = create_model(ticket_class.__name__, code=(str, ...))
+            codes = _matching_codes(count=60)
             generation = LLMObjectListGeneration[Any](
-                generated_objects=[rebuilt_ticket_class.model_validate({"code": code}) for code in _slow_codes(count=60)],
+                generated_objects=[rebuilt_ticket_class.model_validate({"code": code}) for code in codes],
                 rendered_prompt=LLMPromptTrace(user_text="write the tickets"),
             )
-            started = time.perf_counter()
             with pytest.raises(ValidationError, match="the values of one output share were spent"):
                 revalidate_object_list_generation(generation=generation, object_class=ticket_class, is_mock_built=False, dump_mode="json")
-            assert time.perf_counter() - started < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+            assert clock.searched_texts == codes[:_BUDGETED_SEARCHES]
         finally:
             _teardown_validation_library(outer_library_id)
 
     async def test_the_structures_one_construct_composes_share_one_pattern_search_budget(
         self, mocker: MockerFixture, load_empty_library: Callable[[], str]
     ) -> None:
-        """The structures one construct composes, each with a field that matches only after a long backtrack, are refused
-        once the output's shared budget runs out, rather than each spending the per-value limit.
+        """The structures one construct composes, each with a field that matches after a slow search, are refused once
+        the output's shared budget runs out, rather than each spending the per-value limit.
         """
-        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", 0.1)
+        clock = _SearchClock.install(mocker=mocker)
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * _SEARCH_SECONDS)
         outer_library_id = load_empty_library()
+        codes = _matching_codes(count=60)
         inputs = {
-            "raws": {"concept": "facts_compose_budget_test.RawTicket", "content": [{"code": code} for code in _slow_codes(count=60)]},
+            "raws": {"concept": "facts_compose_budget_test.RawTicket", "content": [{"code": code} for code in codes]},
         }
         try:
-            started = time.perf_counter()
             with pytest.raises(PipelexError) as exc_info:
                 await PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE).execute(
                     mthds_contents=[_COMPOSED_BACKTRACKING_MTHDS], pipe_code="batch_tickets", inputs=cast("PipelineInputs", inputs)
                 )
-            elapsed = time.perf_counter() - started
             # The run's refusal names the field, never its value; the validator's own sentence is down its causes.
             causes: list[BaseException] = []
             cause: BaseException | None = exc_info.value
@@ -716,7 +766,7 @@ class TestContractFactProjection:
                 causes.append(cause)
                 cause = cause.__cause__ or cause.__context__
             assert any("the values of one output share were spent" in str(cause) for cause in causes)
-            assert elapsed < 0.1 + 3 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+            assert clock.searched_texts == codes[:_BUDGETED_SEARCHES]
         finally:
             _teardown_validation_library(outer_library_id)
 
@@ -726,13 +776,12 @@ class TestContractFactProjection:
         """A field whose many examples are each slow to search refuses its pattern as malformed once the load's budget is
         spent, rather than holding the load for as long as it has examples.
         """
-        mocker.patch.object(pattern_search_budgets, "get_max_method_load_pattern_search_seconds", return_value=0.1)
+        clock = _SearchClock.install(mocker=mocker)
+        mocker.patch.object(pattern_search_budgets, "get_max_method_load_pattern_search_seconds", return_value=_BUDGETED_SEARCHES * _SEARCH_SECONDS)
         outer_library_id = load_empty_library()
         try:
-            started = time.perf_counter()
             with pytest.raises(PipelexError) as exc_info:
                 await validate_bundle(mthds_contents=[_examples_backtracking_mthds(count=200)])
-            elapsed = time.perf_counter() - started
         finally:
             _teardown_validation_library(outer_library_id)
         problem = exc_info.value.to_problem(view=ProblemView.CALLER)
@@ -740,7 +789,7 @@ class TestContractFactProjection:
         assert [(item.code, item.params.as_wire() if item.params is not None else None) for item in items] == [
             (CoreCode.METHOD_CONTRACT_FACT_INVALID, {"field_path": "concept.Ticket.structure.code", "fact": "pattern", "reason": "malformed"})
         ]
-        assert elapsed < 0.1 + 10 * contract_facts.PATTERN_SEARCH_TIMEOUT_SECONDS
+        assert clock.searched_texts == _matching_codes(count=200)[:_BUDGETED_SEARCHES]
 
     async def test_a_misplaced_fact_is_refused_as_contract_fact_invalid(self, load_empty_library: Callable[[], str]) -> None:
         """A fact its site's value class rules out is refused under the standard's code, with its fact, reason and site."""
