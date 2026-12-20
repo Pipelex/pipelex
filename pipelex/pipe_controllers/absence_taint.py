@@ -10,8 +10,8 @@ run time, taint terminates.
 
 Plural slots are never tainted (D4): a skipped plural output normalizes to an empty list and a
 batched step compacts absent branch results, so a list slot is always guaranteed (possibly empty).
-A step asking one value of a controller that declares a list stores a single slot, which the pipe
-giving it inside that controller may leave absent (`asked_single_output_taint`).
+A step or a branch asking one value of a controller that can give a list stores a single slot, which
+the pipe giving it inside that controller may leave absent (`asked_single_output_taint`).
 
 The walk logic itself lives on the controllers (`PipeSequence.analyze_taint`,
 `PipeParallel.analyze_branch_taint`, `PipeCondition.analyze_outcome_taint`); this module holds
@@ -26,6 +26,7 @@ from typing import NamedTuple
 
 from pydantic.dataclasses import dataclass
 
+from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.inputs.input_stuff_specs import NamedStuffSpec
 from pipelex.core.pipes.variable_multiplicity import PresenceMarker, VariableMultiplicity
 from pipelex.pipe_machinery.memory_writes import SlotTaint
@@ -119,21 +120,30 @@ def absent_input_taints(*, pipe: PipeAbstract, absent_input_name: str | None) ->
 
 
 def asked_single_output_taint(
-    *, called_pipe: PipeAbstract, slot_taints: dict[str, SlotTaint], output_slot_name: str | None, visited_pipes: set[str]
+    *,
+    called_pipe: PipeAbstract,
+    is_one_value_asked: bool,
+    slot_taints: dict[str, SlotTaint],
+    output_slot_name: str | None,
+    visited_pipes: set[str],
 ) -> SlotTaint | None:
-    """Why a step asking one value of a pipe that declares a list may store nothing, though the pipe itself is not skipped.
+    """Why a step asking one value of a pipe that can give a list may store nothing, though the pipe itself is not skipped.
 
-    The pipe's declaration cannot say it, a list carrying no `?`, so the pipe is asked (`PipeAbstract.single_output_absence`): once
-    per optional input that the caller's slot of that name may leave absent, then for an absence of its own. An optional input the
-    caller always gives is left out, whatever the pipe would do without it.
+    Such a pipe declares a list, or one `Anything` or `Dynamic`, which a list fits too. Its declaration cannot say that the value
+    may be absent, a list carrying no `?` and being empty when nobody asks for one value. So the pipe is asked
+    (`PipeAbstract.single_output_absence`): once per optional input that the caller's slot of that name may leave absent, then
+    for an absence of its own. An optional input the caller always gives is left out, whatever the pipe would do without it.
 
     Args:
-        called_pipe: The pipe the step runs, asked for one value.
+        called_pipe: The pipe the step or the branch runs, whose result is not a list here.
+        is_one_value_asked: Whether the call carries a request for one value, its own or one passed on. Without it, one `Anything`
+            over a skipped pipe declaring a list is an empty list.
         slot_taints: The caller's maybe-absent slots as the step runs.
         output_slot_name: The name the step stores its result under, if any.
         visited_pipes: The recursion guard, the caller included.
     """
-    if not called_pipe.output.is_multiple():
+    is_open_to_a_list = called_pipe.output.concept.code in {NativeConceptCode.DYNAMIC, NativeConceptCode.ANYTHING}
+    if not called_pipe.output.is_multiple() and not (is_one_value_asked and is_open_to_a_list):
         return None
     slot_note = f" → slot '{output_slot_name}'" if output_slot_name else ""
     nothing_given = f"pipe '{called_pipe.code}', asked for a single output, then gives none{slot_note}"

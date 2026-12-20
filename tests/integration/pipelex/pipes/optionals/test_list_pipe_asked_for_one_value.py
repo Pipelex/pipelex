@@ -1,4 +1,4 @@
-"""A step asks a condition or a sequence declaring a list for one value, and what gives that value may be skipped.
+"""A step or a parallel's branch asks a controller that can give a list for one value, and what gives that value may be skipped.
 
 A skipped pipe asked for a list gives an empty one, and a skipped pipe asked for one value gives nothing. The request reaches the
 pipe inside the called controller, so the step's result may be absent although the controller declares a list, which no `?` marks.
@@ -26,12 +26,31 @@ domain = "one_asked_of_a_list"
 description = "Controllers declaring a list, asked for one value"
 main_pipe = "main"
 
+[concept.AnsweredReport]
+description = "A report holding an answer"
+
+[concept.AnsweredReport.structure]
+answer = { type = "concept", concept_ref = "native.Text", description = "The answer", required = true }
+
+[concept.OpenReport]
+description = "A report that may hold an answer"
+
+[concept.OpenReport.structure]
+answer = { type = "concept", concept_ref = "native.Text", description = "The answer, if any", required = false }
+
 [pipe.guess_words]
 type = "PipeLLM"
 description = "Guesses the words that follow a sentence"
 inputs = { sentence = "Text" }
 output = "Text[]"
 prompt = "Words that could follow $sentence"
+
+[pipe.guess_whatever]
+type = "PipeLLM"
+description = "Guesses things whose concept the run decides"
+inputs = { sentence = "Text" }
+output = "Dynamic[]"
+prompt = "Whatever could follow $sentence"
 
 [pipe.guess_words_anyway]
 type = "PipeLLM"
@@ -72,6 +91,13 @@ description = "Reads the answer plainly"
 inputs = { answer = "Text" }
 output = "Text"
 template = "Read: $answer"
+
+[pipe.read_anything]
+type = "PipeLLM"
+description = "Reads an answer of any kind plainly"
+inputs = { answer = "Anything" }
+output = "Text"
+prompt = "Sum up $answer"
 """
 
 _ASK_ONE = '{ pipe = "route", result = "answer", nb_output = 1 }'
@@ -103,7 +129,23 @@ steps = [
 """
 
 
+def _parallel(code: str, branch: str, *, output: str = "Composite", sentence: str = "Text?") -> str:
+    return f"""
+[pipe.{code}]
+type = "PipeParallel"
+description = "Runs the branches of a case"
+inputs = {{ sentence = "{sentence}" }}
+output = "{output}"
+add_each_output = true
+branches = [
+  {branch},
+]
+"""
+
+
 _ROUTE = _condition("route", outcome="guess_words")
+_RUN_BRANCHES = '{ pipe = "branches", result = "report" }'
+_TAKE_ANSWER = '{ from = "answer", result = "taken" }'
 
 
 async def _dry_run(*, bundle: str, inputs: "PipelineInputs") -> PipeOutput:
@@ -165,6 +207,70 @@ class TestListPipeAskedForOneValue:
         assert "its last step 'route' yields 'Text?'" in str(refusal)
 
     @pytest.mark.parametrize(
+        "called_pipes",
+        [
+            pytest.param(_ROUTE + _parallel("branches", _ASK_ONE), id="a-condition-asked-with-nb-output"),
+            pytest.param(
+                _ROUTE + _parallel("branches", '{ pipe = "route", result = "answer", multiple_output = false }'),
+                id="a-condition-asked-with-multiple-output",
+            ),
+            pytest.param(
+                _sequence("route", '{ pipe = "guess_words", result = "words" }') + _parallel("branches", _ASK_ONE),
+                id="a-sequence",
+            ),
+        ],
+    )
+    async def test_a_list_over_a_branch_result_that_may_be_absent_is_refused(self, called_pipes: str) -> None:
+        refusal = await _refusal(bundle=called_pipes + _sequence("main", _RUN_BRANCHES, _TAKE_ANSWER))
+
+        assert refusal.error_type == PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY
+        assert refusal.pipe_code == "main"
+
+    async def test_a_branch_asking_one_value_of_an_anything_is_followed(self) -> None:
+        called_pipes = _condition("route", outcome="guess_words", output="Anything") + _parallel("branches", _ASK_ONE)
+
+        refusal = await _refusal(bundle=called_pipes + _sequence("main", _RUN_BRANCHES, '{ pipe = "read_anything", result = "read" }'))
+
+        assert refusal.error_type == PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY
+        assert refusal.pipe_code == "main"
+
+    async def test_a_required_field_over_a_branch_result_that_may_be_absent_is_refused(self) -> None:
+        """Regression: the method loaded, and the run without the input failed as the branches were combined."""
+        refusal = await _refusal(bundle=_ROUTE + _parallel("main", _ASK_ONE, output="AnsweredReport"))
+
+        assert refusal.error_type == PipeValidationErrorType.OPTIONAL_BRANCH_REQUIRED_FIELD
+        assert refusal.pipe_code == "main"
+        assert refusal.variable_names == ["answer"]
+        assert "optional input 'sentence' of pipe 'main'" in str(refusal)
+
+    @pytest.mark.parametrize(
+        ("open_output", "outcome"),
+        [pytest.param("Anything", "guess_words", id="anything"), pytest.param("Dynamic", "guess_whatever", id="dynamic")],
+    )
+    @pytest.mark.parametrize(
+        ("main_steps", "main_output", "error_type"),
+        [
+            pytest.param([_ASK_ONE], "Anything", PipeValidationErrorType.OPTIONAL_NOT_HANDLED, id="the-result-itself"),
+            pytest.param(
+                [_ASK_ONE, '{ pipe = "read_anything", result = "read" }'],
+                "Text[]",
+                PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY,
+                id="a-later-step-reading-it-plainly",
+            ),
+        ],
+    )
+    async def test_one_value_of_a_condition_open_to_any_outcome_is_refused(
+        self, main_steps: list[str], main_output: str, error_type: PipeValidationErrorType, open_output: str, outcome: str
+    ) -> None:
+        """A condition declaring one `Anything` takes an outcome giving a list, which a request for one value reaches too."""
+        route = _condition("route", outcome=outcome, output=open_output)
+
+        refusal = await _refusal(bundle=route + _sequence("main", *main_steps, output=main_output))
+
+        assert refusal.error_type == error_type
+        assert refusal.pipe_code == "main"
+
+    @pytest.mark.parametrize(
         ("bundle", "refused_pipe"),
         [
             pytest.param(_ROUTE + _sequence("main", _ASK_ONE, output="Text"), "main", id="the-result-itself"),
@@ -207,6 +313,21 @@ class TestListPipeAskedForOneValue:
                 _ROUTE + _sequence("main", '{ from = "sentence", result = "kept" }', _ASK_ONE, sentence="Text"),
                 id="an-earlier-step-changes-nothing",
             ),
+            pytest.param(
+                _ROUTE + _parallel("branches", _ASK_ONE, sentence="Text") + _sequence("main", _RUN_BRANCHES, _TAKE_ANSWER, sentence="Text"),
+                id="the-parallel-requires-the-input",
+            ),
+            pytest.param(
+                _condition("route", outcome="guess_words", output="Anything")
+                + _sequence("main", _ASK_ONE, '{ pipe = "read_anything", result = "read" }', sentence="Text"),
+                id="the-caller-of-an-anything-requires-the-input",
+            ),
+            pytest.param(
+                _sequence("inner", '{ pipe = "shout", result = "word" }', output="Text", sentence="Text")
+                + _sequence("route", '{ pipe = "inner", result = "shouted" }', '{ pipe = "guess_from_word", result = "words" }')
+                + _sequence("main", _ASK_ONE, sentence="Text"),
+                id="a-nested-sequence-storing-a-name-requires-the-input",
+            ),
         ],
     )
     async def test_one_value_always_there_still_becomes_a_list(self, bundle: str) -> None:
@@ -214,14 +335,37 @@ class TestListPipeAskedForOneValue:
 
         assert pipe_output.main_stuff_as_list(item_type=TextContent).nb_items == 1
 
-    async def test_without_a_request_the_skipped_pipe_gives_an_empty_list(self) -> None:
-        bundle = _ROUTE + _sequence("main", '{ pipe = "route", result = "answer" }')
-
+    @pytest.mark.parametrize(
+        "bundle",
+        [
+            pytest.param(_ROUTE + _sequence("main", '{ pipe = "route", result = "answer" }'), id="a-list"),
+            pytest.param(
+                _condition("route", outcome="guess_words", output="Anything")
+                + _sequence("main", '{ pipe = "route", result = "answer" }', output="Anything"),
+                id="an-anything",
+            ),
+            pytest.param(
+                _condition("route", outcome="guess_whatever", output="Dynamic")
+                + _sequence("main", '{ pipe = "route", result = "answer" }', output="Anything"),
+                id="a-dynamic",
+            ),
+            pytest.param(
+                _ROUTE + _parallel("branches", '{ pipe = "route", result = "answer" }') + _sequence("main", _RUN_BRANCHES, _TAKE_ANSWER),
+                id="a-parallel-branch",
+            ),
+        ],
+    )
+    async def test_without_a_request_the_skipped_pipe_gives_an_empty_list(self, bundle: str) -> None:
         pipe_output = await _dry_run(bundle=bundle, inputs={})
 
         content = pipe_output.main_stuff.content
         assert isinstance(content, ListContent)
         assert content.nb_items == 0
+
+    async def test_an_optional_field_takes_a_branch_result_that_may_be_absent(self) -> None:
+        pipe_output = await _dry_run(bundle=_ROUTE + _parallel("main", _ASK_ONE, output="OpenReport"), inputs={})
+
+        assert pipe_output.main_stuff.content.smart_dump()["answer"] is None
 
     async def test_a_single_output_marked_optional_may_be_absent(self) -> None:
         """The remedy the refusal offers: the caller declares that its one value may be absent."""

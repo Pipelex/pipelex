@@ -1009,7 +1009,11 @@ class PipeSequence(PipeController):
                     )
                 else:
                     step_output_taint = asked_single_output_taint(
-                        called_pipe=sub_pipe, slot_taints=slot_taints, output_slot_name=output_slot_name, visited_pipes=writes_visited_pipes
+                        called_pipe=sub_pipe,
+                        is_one_value_asked=step_output_multiplicity is not None,
+                        slot_taints=slot_taints,
+                        output_slot_name=output_slot_name,
+                        visited_pipes=writes_visited_pipes,
                     )
 
             # What the step stores besides its result: a nested sequence's steps, a condition's outcome, or an

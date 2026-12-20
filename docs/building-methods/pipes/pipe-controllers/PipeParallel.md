@@ -26,7 +26,7 @@ Anything else is rejected at validation time: scalar native concepts (`Text`, `I
 
 ### Combining under absence
 
-A branch result may legitimately be **absent** at run time: the branch pipe declares an optional output (`?`), or the branch is lifted (skipped) because a plain input is fed by one of the parallel's own optional (`?`) inputs. The combine handles absence by output kind:
+A branch result may legitimately be **absent** at run time: the branch pipe declares an optional output (`?`), or the branch is lifted (skipped) because a plain input is fed by one of the parallel's own optional (`?`) inputs, or the branch asks one value, with `nb_output = 1` or `multiple_output = false`, of a condition or a sequence where the pipe giving that value may be skipped (see [Asking a pipe for another count](../understanding-multiplicity.md#asking-a-pipe-for-another-count)). The combine handles absence by output kind:
 
 -   **`Composite` output**: the absent component is simply omitted from the combined object (an absence note is kept in the ledger for observability).
 -   **Structured output, non-required field**: the absence is absorbed as the field's default (`null` unless the field declares another default).

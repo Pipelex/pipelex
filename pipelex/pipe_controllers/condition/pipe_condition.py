@@ -229,7 +229,7 @@ class PipeCondition(PipeController):
                     chain=(*trigger_taint.chain, f"pipe '{outcome_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent"),
                 )
             absence = asked_single_output_taint(
-                called_pipe=outcome_pipe, slot_taints=input_taints, output_slot_name=None, visited_pipes=visited_pipes
+                called_pipe=outcome_pipe, is_one_value_asked=True, slot_taints=input_taints, output_slot_name=None, visited_pipes=visited_pipes
             )
             if absence is not None:
                 return absence
