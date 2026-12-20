@@ -280,6 +280,15 @@ steps = [
   { from = "invoice.total", result = "total" },
 ]
 
+[pipe.read_total_as_a_list]
+type = "PipeSequence"
+description = "Binds the total of an invoice, as a list of one"
+inputs = { invoice = "Invoice" }
+output = "Number[]"
+steps = [
+  { from = "invoice.total", result = "total" },
+]
+
 [pipe.read_amounts]
 type = "PipeSequence"
 description = "Binds the amounts of an invoice's lines"
@@ -675,6 +684,8 @@ class TestBindingTypedFlow:
             pytest.param("read_total", "multiple_output = true", "Number[]", "multiple outputs", id="a-list-of-a-single-value"),
             pytest.param("read_amounts", "nb_output = 3", "Number[]", "3 outputs", id="a-count-of-a-list"),
             pytest.param("read_amounts", "nb_output = 1", "Number", "a single output", id="a-single-value-of-a-list"),
+            pytest.param("read_amounts", "multiple_output = false", "Number", "a single output", id="a-refused-list-of-a-list"),
+            pytest.param("read_total_as_a_list", "nb_output = 2", "Number[]", "2 outputs", id="a-count-of-a-list-of-one"),
         ],
     )
     def test_a_count_a_final_binding_cannot_honour_is_refused(
@@ -697,6 +708,8 @@ class TestBindingTypedFlow:
         [
             pytest.param("read_total", "nb_output = 1", "Number", id="one-output-of-a-single-value"),
             pytest.param("read_amounts", "multiple_output = true", "Number[]", id="multiple-outputs-of-a-list"),
+            pytest.param("read_total_as_a_list", "multiple_output = true", "Number[]", id="multiple-outputs-of-a-list-of-one"),
+            pytest.param("read_total_as_a_list", "nb_output = 1", "Number", id="one-output-of-a-list-of-one"),
         ],
     )
     def test_a_count_a_final_binding_honours_is_accepted(
@@ -752,9 +765,10 @@ class TestBindingTypedFlow:
         assert message_fragment in str(exc_info.value)
 
     @pytest.mark.asyncio(loop_scope="class")
-    async def test_a_single_binding_over_a_root_the_run_made_a_list_is_a_run_error(self) -> None:
-        """Regression: a count asked of the whole run reaches the sequence's own steps, so the step typed as writing one invoice
-        wrote two, and the binding of its total returned the first total alone. It now refuses to choose.
+    async def test_a_count_asked_of_the_run_is_not_asked_of_the_step_a_final_binding_reads(self) -> None:
+        """Regression: a count asked of the whole run reached the sequence's own steps, so the step typed as writing one invoice
+        wrote two, and the binding of its total returned the first total alone. The step now writes the one invoice it is typed as
+        writing, and the sequence, whose binding gives one total where two are asked for, is what the failure names.
         """
         with pytest.raises(PipelexError) as exc_info:
             await PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.DRY).execute(
@@ -763,13 +777,14 @@ class TestBindingTypedFlow:
 
         message = str(exc_info.value)
         assert "Pipe 'read_written_total' failed" in message
-        assert "Binding 'invoice.total' was derived as a single value, but its root 'invoice' holds a list of 2 items" in message
+        assert "Pipe 'read_written_total' is asked for 2 outputs, but its last step does not take the request, and gave a single value" in message
 
     @pytest.mark.asyncio(loop_scope="class")
     @pytest.mark.parametrize(
         ("output", "steps", "expected_output"),
         [
             pytest.param("Number", ['{ from = "parcel.weight", result = "weight" }'], 7.5, id="a-final-binding"),
+            pytest.param("Number[]", ['{ from = "parcel.weight", result = "weight" }'], [7.5], id="a-final-binding-of-a-list-item"),
             pytest.param(
                 "Text",
                 ['{ from = "parcel.weight", result = "weight" }', '{ pipe = "write_note", result = "note" }'],
@@ -779,7 +794,7 @@ class TestBindingTypedFlow:
         ],
     )
     async def test_a_root_a_pipe_unresolved_at_validation_stores_is_bound_when_it_runs(
-        self, load_empty_library: Callable[[], str], mocker: MockerFixture, output: str, steps: list[str], expected_output: float | str
+        self, load_empty_library: Callable[[], str], mocker: MockerFixture, output: str, steps: list[str], expected_output: float | str | list[float]
     ) -> None:
         """A pipe that does not resolve at validation is assumed to deliver, so the binding reading what it stores is derived
         when it runs, from the value it finds, and runs when that value fits what reads it.
@@ -795,6 +810,9 @@ class TestBindingTypedFlow:
 
         if isinstance(expected_output, str):
             assert response.pipe_output.main_stuff_as_str == expected_output
+        elif isinstance(expected_output, list):
+            items = response.pipe_output.main_stuff_as_list(item_type=NumberContent).items
+            assert [item.number for item in items] == expected_output
         else:
             assert response.pipe_output.main_stuff_as_number.number == expected_output
 

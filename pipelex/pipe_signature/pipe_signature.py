@@ -6,9 +6,10 @@ from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.pipe_output import PipeOutput
+from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.pipe_machinery.pipe_blueprint import PipeType
 from pipelex.pipe_machinery.pipe_reading_stored_inputs import PipeReadingStoredInputs
-from pipelex.pipe_run.pipe_run_params import PipeRunParams
+from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_to_apply
 from pipelex.pipe_signature.exceptions import PipeSignatureNotExecutableError
 from pipelex.system.job_metadata import JobMetadata
 
@@ -19,7 +20,8 @@ if TYPE_CHECKING:
 class PipeSignature(PipeReadingStoredInputs):
     """Runtime pipe for a contract-only `PipeSignatureBlueprint`.
 
-    Dry-run mints a mock output via the declared `StuffSpec`. Live-run raises
+    Dry-run mints a mock output via the declared `StuffSpec`, in the multiplicity its caller asks for: the implementation to come
+    is assumed to honour the request, since nothing says yet that it will not. Live-run raises
     `PipeSignatureNotExecutableError` to enforce that signatures must be replaced with
     a real implementation before the pipeline ships.
     """
@@ -104,7 +106,14 @@ class PipeSignature(PipeReadingStoredInputs):
         library_crate: "LibraryCrate | None" = None,
     ) -> PipeOutput:
         mock_name = output_name or self.code
-        typed_named = WorkingMemoryFactory.convert_stuff_spec_to_typed_named(stuff_spec=self.output, name=mock_name)
+        resolution = output_multiplicity_to_apply(
+            base_multiplicity=self.output.multiplicity, override_multiplicity=pipe_run_params.output_multiplicity
+        )
+        mock_spec = StuffSpec(
+            concept=self.output.concept,
+            multiplicity=(resolution.specific_output_count or True) if resolution.is_multiple_outputs_enabled else None,
+        )
+        typed_named = WorkingMemoryFactory.convert_stuff_spec_to_typed_named(stuff_spec=mock_spec, name=mock_name)
         mock_stuff = WorkingMemoryFactory.make_mock_stuff(typed_named_stuff_spec=typed_named)
         working_memory.set_new_main_stuff(stuff=mock_stuff, name=mock_name)
         return PipeOutput(working_memory=working_memory, pipeline_run_id=job_metadata.run_metadata.pipeline_run_id)

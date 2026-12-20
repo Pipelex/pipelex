@@ -8,7 +8,7 @@ from pipelex import log
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.absence import AbsenceRecord
 from pipelex.core.memory.working_memory import WorkingMemory
-from pipelex.core.pipes.exceptions import PIPE_OUTPUT_NAME, PipeRunError, PipeValidationError
+from pipelex.core.pipes.exceptions import PipeRunError, PipeValidationError
 from pipelex.core.pipes.inputs.input_stuff_specs import InputStuffSpecs
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
@@ -20,13 +20,12 @@ from pipelex.interpreter_hub import get_concept_library, get_pipe_router, get_re
 from pipelex.pipe_controllers.batch.batch_contract import listed_item_refusal
 from pipelex.pipe_controllers.batch.branch_file_constraints import BranchFileConstraints
 from pipelex.pipe_controllers.pipe_controller import PipeController
-from pipelex.pipe_run.exceptions import PipeRouterError
+from pipelex.pipe_controllers.returned_multiplicity import is_list_of_values, raise_undeclared_multiplicity
 from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.pipe_run.pipe_job_factory import PipeJobFactory
 from pipelex.pipe_run.pipe_run_params import BatchParams, PipeRunParams
 from pipelex.system.invocation_path import item_segment
 from pipelex.system.job_metadata import JobMetadata
-from pipelex.system.registries.class_registry_access import get_class_registry
 from pipelex.tools.misc.async_utils import gather_bounded
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path
 from pipelex.validation_error_types import PipeValidationErrorType
@@ -477,25 +476,18 @@ class PipeBatch(PipeController):
         annotation says, and a `PipeSearch` gives one result whatever it declares. The batch joins or keeps a result as the
         pipe declares it, so such a value would have it store what its type denies, a list of lists among them.
 
-        A pipe declaring one `Anything` or `Dynamic` may return a list, which is one item. A concept's Python class may itself be a
-        list, `structure = "Basket"` naming a `ListContent` subclass: an instance of it is one value, whatever it holds, and a list
-        of them is a plain `ListContent`. The class read is that of the concept the result carries, which a pipe may give in place
-        of an equivalent one it declares.
+        A pipe declaring one `Anything` or `Dynamic` may return a list, which is one item, and one value of a concept whose Python
+        class is itself a list is one value (`is_list_of_values`).
 
         Raises:
-            PipeRouterError: The refusal, a `PipeRunError` coded `pipe.output_multiplicity`, located at the branch pipe, whose
-                declaration the result contradicts. The branch's own run has ended by now, so no router below the batch's is left
-                to locate it there, and the batch's would name the batch, which for a step or a branch no author wrote.
+            PipeRouterError: The refusal, coded `pipe.output_multiplicity` and located at the branch pipe, whose declaration the result
+                contradicts, never at the batch, which for a step or a branch no author wrote.
         """
         is_list_declared = branch_pipe.output.is_multiple()
         branch_concept = branch_pipe.output.concept
         if not is_list_declared and branch_concept.code in {NativeConceptCode.DYNAMIC, NativeConceptCode.ANYTHING}:
             return
-        structure_class = get_class_registry().get_class(name=branch_stuff.concept.structure_class_name)
-        is_one_value_of_its_class = (
-            structure_class is not None and issubclass(structure_class, ListContent) and isinstance(branch_stuff.content, structure_class)
-        )
-        is_list_returned = branch_stuff.is_list and not is_one_value_of_its_class
+        is_list_returned = is_list_of_values(stuff=branch_stuff)
         if is_list_returned == is_list_declared:
             return
         declared_ref = branch_pipe.output.to_bundle_representation(relative_to_domain=branch_pipe.domain_code)
@@ -508,23 +500,9 @@ class PipeBatch(PipeController):
             f"{branch_index + 1} of '{list_label}' returned {produced_label}. Declare its output as '{produced_ref}', as must the "
             f"inner pipe or the function's return type that gives it, or make it return {declared_label}."
         )
-        failure = (
-            PipeRunError(message=msg, run_mode=pipe_run_params.run_mode, pipe_code=branch_pipe.code)
-            .with_error_code(CoreCode.PIPE_OUTPUT_MULTIPLICITY)
-            .with_params(
-                output=PIPE_OUTPUT_NAME,
-                declared="list" if is_list_declared else "single",
-                produced="single" if is_list_declared else "list",
-            )
+        raise_undeclared_multiplicity(
+            message=msg, returning_pipe_code=branch_pipe.code, is_list_declared=is_list_declared, pipe_run_params=pipe_run_params
         )
-        raise PipeRouterError.make_located(
-            failure=failure,
-            run_mode=pipe_run_params.run_mode,
-            pipe_code=branch_pipe.code,
-            output_name=None,
-            # The batch is still running, so its own code ends the stack, as it did when the branch pipe ran under it.
-            pipe_stack=[*pipe_run_params.pipe_stack, branch_pipe.code],
-        ) from failure
 
     def _register_fan_out(self, *, job_metadata: JobMetadata, item_count: int, branch_pipe: "PipeAbstract") -> None:
         """Record the batch's width and the pipe each item runs, in its execution data and as its fan-out trace event."""

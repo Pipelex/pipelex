@@ -282,9 +282,9 @@ class GraphTracerProtocol(Protocol):
             item_stuff_code: The stuff_code of the branch's result, a list the output list joins included.
             item_index: The rank of that result among those of the branches that gave one, counted from 0. It is the index in the
                 output list only when every branch gave a single value.
-            batch_controller_node_id: The node_id of the PipeBatch controller that will produce the output list.
-                If provided, this will be used as the target node for BATCH_AGGREGATE edges instead of
-                looking up the producer from stuff_producer_map (which may be overwritten by parent controllers).
+            batch_controller_node_id: The node_id of the controller that will produce the output list: a PipeBatch, or a
+                PipeCondition or a PipeSequence making a list of one item. If provided, this will be used as the target node for
+                the item's BATCH_AGGREGATE edge.
         """
         ...
 

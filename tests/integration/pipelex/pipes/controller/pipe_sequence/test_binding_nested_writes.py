@@ -537,3 +537,18 @@ class TestBindingNestedWrites:
 
         assert exc_info.value.error_type == PipeValidationErrorType.OPTIONAL_NOT_HANDLED
         assert "optional input 'doc'" in str(exc_info.value)
+
+    def test_an_untyped_root_ending_a_sequence_declaring_a_list_is_told_what_a_list_cannot_carry(
+        self, load_empty_library: Callable[[], str], mocker: MockerFixture
+    ) -> None:
+        """An absence does not fulfil a list, and no list can be declared `?`, so the advice is the one optional value, which loads."""
+        hide_pipe_from_sequence_analyses(mocker=mocker, pipe_code="weigh_parcel")
+        with pytest.raises(PipeValidationError) as exc_info:
+            _load_sequence(mthds_content=_untyped_root_bundle(output="Number[]", ends_with_the_binding=True), library_id=load_empty_library())
+
+        assert exc_info.value.error_type == PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY
+        assert "an absent value is not an empty list" in str(exc_info.value)
+        assert "optional input 'doc'" in str(exc_info.value)
+        assert "declare the sequence output 'Number?'" in str(exc_info.value)
+
+        _load_sequence(mthds_content=_untyped_root_bundle(output="Number?", ends_with_the_binding=True), library_id=load_empty_library())

@@ -189,6 +189,10 @@ class PipeRunParams(BaseModel):
 
     final_stuff_code: str | None = None
     output_multiplicity: VariableMultiplicity | None = None
+    # Whether a controller compares its result with `output_multiplicity`. False below a condition declaring one `Anything` or
+    # `Dynamic` and asked for a single output, which may be a list: the request still reaches a pipe that honours it, such as a
+    # PipeLLM, but a list is no refusal, until a step makes a request of its own.
+    is_output_multiplicity_compared: bool = True
     dynamic_output_concept_ref: str | None = None
     batch_params: BatchParams | None = None
     params: dict[str, Any] = Field(default_factory=dict)
@@ -215,6 +219,11 @@ class PipeRunParams(BaseModel):
         payloads cross the Temporal activity boundary.
         """
         return CogtRunParams(run_mode=self.run_mode, is_mock_usage=self.is_mock_usage)
+
+    @property
+    def compared_output_multiplicity(self) -> VariableMultiplicity | None:
+        """The request a controller run with these params compares its result with, None when there is none to compare."""
+        return self.output_multiplicity if self.is_output_multiplicity_compared else None
 
     @property
     def pipe_stack_str(self) -> str:

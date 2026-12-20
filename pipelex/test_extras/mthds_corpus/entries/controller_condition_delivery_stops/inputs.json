@@ -1,0 +1,22 @@
+{
+  "route": {
+    "concept": "delivery_stops.DeliveryRoute",
+    "content": {
+      "service": "express",
+      "terminus": {
+        "town": "Douarnenez"
+      },
+      "stops": [
+        {
+          "town": "Quimper"
+        },
+        {
+          "town": "Locronan"
+        },
+        {
+          "town": "Douarnenez"
+        }
+      ]
+    }
+  }
+}

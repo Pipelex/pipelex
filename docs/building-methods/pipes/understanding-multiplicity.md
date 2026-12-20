@@ -135,6 +135,66 @@ The pipe will always produce exactly 5 headlines.
 - Produce a specific number of variations for comparison
 - Match external requirements (e.g., "always provide 3 recommendations")
 
+### One value where a list is declared
+
+A `PipeCondition` or a `PipeSequence` that declares its output as an open list, such as `Page[]`, also accepts a pipe giving one `Page`. Its result is then a real list of one page:
+
+```toml
+[pipe.select_pages]
+type                = "PipeCondition"
+description         = "Select the pages of a contract to read"
+inputs              = { contract = "Document", cover_page = "Page", scope = "Text" }
+output              = "Page[]"
+expression_template = "{{ scope }}"
+default_outcome     = "fail"
+
+[pipe.select_pages.outcomes]
+whole = "extract_pages"
+cover = "keep_cover_page"
+
+[pipe.extract_pages]
+type        = "PipeExtract"
+description = "Extract every page of the contract"
+inputs      = { contract = "Document" }
+output      = "Page[]"
+
+[pipe.keep_cover_page]
+type        = "PipeSequence"
+description = "Keep the cover page alone"
+inputs      = { cover_page = "Page" }
+output      = "Page"
+steps = [
+  { from = "cover_page", result = "kept_page" },
+]
+```
+
+When `scope` is `whole`, the condition gives every page `extract_pages` returns. When it is `cover`, it gives a list holding the one page `keep_cover_page` gives. Whatever reads the result finds a list either way: the output of the run, a later step, a batch, a loop in a template or the code of a `PipeFunc`. A sequence follows the same rule with its last step, a pipe or a [binding step](pipe-controllers/PipeSequence.md#binding-steps), and that last step still stores its own single value under its own `result`.
+
+A controller that oversteps one of these limits is refused when the method loads, with `inadequate_output_multiplicity`:
+
+- **Only an open list takes one value.** A controller declaring `Page[3]` needs a list of three.
+- **A list never becomes one value.** A sequence declaring `Page` refuses a last step that gives `Page[]`.
+- **One `Anything` or `Dynamic` does not fulfil a list**, since the value it stands for may be a list already.
+- **A value that may be absent does not fulfil a list.** A pipe giving `Page?`, or one that may be skipped, may produce nothing, which is not the same as producing an empty list. Nor does one value asked of a condition or a sequence declaring a list, when the pipe giving it there may be skipped (see [Asking a pipe for another count](#asking-a-pipe-for-another-count)).
+
+The rule follows what the pipes declare, with a step's `nb_output` or `multiple_output` counted in, and never the value they return. A step asking for several items gives a list, which is not put inside another one, and a step asking for a single one, with `nb_output = 1` or `multiple_output = false`, gives one value (see [Asking a pipe for another count](#asking-a-pipe-for-another-count)). A pipe that declares one value and returns a list, as a `PipeFunc` can, breaks its declaration, and the run fails with `pipe.output_multiplicity`, naming that pipe.
+
+!!! note "What a pipe reads is not covered"
+
+    The rule holds for the output a condition or a sequence declares, and nowhere else. A step reading `Page[]` where one `Page` is stored, or a `batch_over` naming one value, is still refused. To hand one value to a pipe that reads a list, first run a sequence of one step declaring the list, such as a sequence declaring `Page[]` whose step is `{ from = "page", result = "kept_page" }`.
+
+### Asking a pipe for another count
+
+A step of a controller can ask its pipe for another multiplicity than the one the pipe declares: `nb_output = 3` asks for three outputs, `multiple_output = true` for a list of any length, and `nb_output = 1` or `multiple_output = false` for a single value. What reads the step's result is checked against what the step asks for, so a step with `nb_output = 3` on a pipe declaring `Text` stores a `Text[3]`.
+
+Not every pipe can honour such a request. A `PipeLLM` gives what it is asked for, and a `PipeImgGen` the number of images it is asked for, while a `PipeFunc`, a `PipeCompose`, a `PipeExtract` or a `PipeSearch` gives the same thing whatever the step asks. **A pipe that gives one value where several are asked for, or a list where one value is asked for, fails the run** with `pipe.output_multiplicity`, naming the pipe. Validation finds it too, since a dry run makes the same comparison. Remove `nb_output` or `multiple_output` from the step, or have the result given by a pipe that honours it.
+
+- **Through a condition or a sequence.** A `PipeCondition` passes the request on to the outcome it runs, and a `PipeSequence` to its last step, unless that step has an `nb_output` or a `multiple_output` of its own. One request is not passed on: `multiple_output = true` asks nothing new of a condition or a sequence that declares an open list, such as `Text[]`, which then gives the list it gives when it is asked for nothing. Its result is still compared with the request: an outcome or a last step whose pipe declares a list and returns one value, as a `PipeFunc` can, fails the run. The other steps of the sequence, and the branches of a `PipeParallel`, keep their own multiplicity.
+- **A count is not fulfilled by a list of one.** A condition or a sequence declaring `Text[]` makes [a list of one value](#one-value-where-a-list-is-declared) when it is asked for nothing, and so when it is asked for a list with `multiple_output = true`. Asked for `nb_output = 3`, it fails the run when it is given one value, since the next step expects three.
+- **One value asked of a list may be absent.** A pipe giving `Text[]` gives an empty list when it is skipped, but nothing when it is asked for a single value. So a step or a parallel's branch with `nb_output = 1` or `multiple_output = false` on a condition or a sequence declaring `Text[]`, or on a condition declaring one `Anything` over an outcome giving `Text[]`, may store nothing, when the pipe its request reaches reads plainly a value that may be absent. Validation looks inside the called condition or sequence, starting from what the calling sequence or parallel may lack, and treats the result as a value that may be absent: a sequence declaring `Text[]` or `Text` over it is refused, and so is a parallel whose combined output has a required field for it. See [Controllers Under Absence](understanding-optionality.md#controllers-under-absence) for the case where validation refuses a value that would always be there. Remove the request to keep the empty list, require the input in the calling sequence, take it as `Text?` in the pipe that reads it, or declare the sequence's output `Text?`.
+- **The number of items is not compared.** A model may give fewer or more items than it is asked for, and the run goes on with the list it gave.
+- **Nothing is compared** when the pipe was skipped and gave nothing, or when it declares one `Anything` or `Dynamic` and is asked for a single value, since that one value may be a list. Below a `PipeCondition` declaring one `Anything` or `Dynamic` and asked for a single value, the conditions and the sequences its outcomes run compare nothing either. They still pass the request on, so a `PipeLLM` gives one value, and a step among them with an `nb_output` or a `multiple_output` of its own is compared with it as usual. A [pipe signature](signature-pipes.md) is assumed to honour the request, and its mock output is what the step asks for.
+
 ## Input Multiplicity
 
 Input multiplicity specifies whether a pipe expects a single item or multiple items as input. This allows you to design pipes that explicitly require lists or explicitly require single items.
@@ -203,7 +263,7 @@ Create a single unified summary that captures the key points across all document
 ```
 
 !!! info "Declare the list a pipe reads"
-    A pipe that reads several items declares its input with `[]`, or `[N]` for a fixed count, even when it processes them all together in one prompt. Inside a `PipeSequence`, validation checks every step against what the steps before it stored (see [What each step reads](pipe-controllers/PipeSequence.md#what-each-step-reads)): a step whose pipe reads a single `Page` where an extraction stored `Page[]` is refused with `input_stuff_spec_mismatch`, and so is a step reading a list where a single value was stored.
+    A pipe that reads several items declares its input with `[]`, or `[N]` for a fixed count, even when it processes them all together in one prompt. Inside a `PipeSequence`, validation checks every step against what the steps before it stored (see [What each step reads](pipe-controllers/PipeSequence.md#what-each-step-reads)): a step whose pipe reads a single `Page` where an extraction stored `Page[]` is refused with `input_stuff_spec_mismatch`, and so is a step reading a list where a single value was stored, which [a sequence of one step](#one-value-where-a-list-is-declared) turns into a list.
 
     The list notation is also what lets you:
 
@@ -234,7 +294,7 @@ Describe their similarities, differences, and relative strengths.
 
 !!! note "A count of one is not a list"
 
-    `Concept[1]` declares a **single** instance, not a one-item list — it is the same slot as `Concept`, with the count written out. Nothing wraps such a value in an array, so a fixed count only ever means a real list when it is 2 or more. This holds everywhere the count appears: on an input, on an output, in the validate report, and at run time, where a `[1]` input takes the value itself and refuses a list exactly as a bare declaration does. `Concept[0]` is invalid.
+    `Concept[1]` declares a **single** instance, not a one-item list — it is the same slot as `Concept`, with the count written out. Writing the count never wraps the value in an array, so a fixed count only ever means a real list when it is 2 or more. Like any single value, it becomes a list of one item when the `PipeCondition` or the `PipeSequence` giving it declares an open list (see [One value where a list is declared](#one-value-where-a-list-is-declared)). This holds everywhere the count appears: on an input, on an output, in the validate report, and at run time, where a `[1]` input takes the value itself and refuses a list exactly as a bare declaration does. `Concept[0]` is invalid.
 
 ## Practical Use Cases
 

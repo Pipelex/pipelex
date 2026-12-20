@@ -50,7 +50,7 @@ description = "Read the pages of a tide almanac"
 type        = "PipeSequence"
 description = "Summarize the tide almanac"
 inputs      = {{ almanac_text = "Text" }}
-output      = "Text[]"
+output      = "Text[2]"
 steps       = [{{ pipe = "write_summary", result = "summary" }}]
 
 [pipe.write_summary]

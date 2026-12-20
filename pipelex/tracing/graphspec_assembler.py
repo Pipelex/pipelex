@@ -291,7 +291,7 @@ class _AssemblerState:
         self._explicit_edges: list[EdgeSpec] = []
         self._stuff_producer_map: dict[str, str] = {}
         self._batch_item_map: dict[str, tuple[str | None, list[tuple[str, int]]]] = {}
-        self._batch_aggregate_map: dict[str, tuple[str | None, list[tuple[str, int]]]] = {}
+        self._batch_aggregate_map: dict[str, list[tuple[str, int, str | None]]] = {}
         self._parallel_combine_map: dict[str, tuple[str, list[tuple[str, str]]]] = {}
         self._condition_output_merges: list[ConditionOutputMerge] = []
         # The live conditions that have chosen their outcome, by condition node id, each with the outcome-map key it
@@ -563,10 +563,8 @@ class _AssemblerState:
         item_list.append((event.item_stuff_code, event.item_index))
 
     def _handle_batch_aggregate(self, event: BatchAggregateEvent) -> None:
-        if event.output_list_stuff_code not in self._batch_aggregate_map:
-            self._batch_aggregate_map[event.output_list_stuff_code] = (event.batch_controller_node_id, [])
-        _existing_controller_id, item_list = self._batch_aggregate_map[event.output_list_stuff_code]
-        item_list.append((event.item_stuff_code, event.item_index))
+        item_entries = self._batch_aggregate_map.setdefault(event.output_list_stuff_code, [])
+        item_entries.append((event.item_stuff_code, event.item_index, event.batch_controller_node_id))
 
     def _handle_parallel_combine(self, event: ParallelCombineEvent) -> None:
         # branch_producer_node_ids already snapshotted at emit time
@@ -699,12 +697,12 @@ class _AssemblerState:
 
         Mirrors GraphTracer._generate_batch_aggregate_edges() (graph_tracer.py:269-301).
         """
-        for output_list_stuff_code, (batch_controller_node_id, item_entries) in self._batch_aggregate_map.items():
-            target_node_id = batch_controller_node_id or self._stuff_producer_map.get(output_list_stuff_code)
-            if not target_node_id:
-                continue
+        for output_list_stuff_code, item_entries in self._batch_aggregate_map.items():
+            for item_stuff_code, item_index, batch_controller_node_id in item_entries:
+                target_node_id = batch_controller_node_id or self._stuff_producer_map.get(output_list_stuff_code)
+                if not target_node_id:
+                    continue
 
-            for item_stuff_code, item_index in item_entries:
                 item_producer_id = self._stuff_producer_map.get(item_stuff_code)
                 if item_producer_id and item_producer_id != target_node_id:
                     self._add_generated_edge(
