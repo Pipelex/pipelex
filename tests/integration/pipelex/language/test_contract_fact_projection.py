@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
 import threading
 from typing import TYPE_CHECKING, Any, cast
 
@@ -54,6 +53,7 @@ from pipelex.pipeline.validation_errors import warning_problem_items
 from pipelex.runtime_hub import get_class_registry
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.validation_error_types import PipeValidationErrorType
+from tests.helpers.pattern_search_clock import SEARCH_SECONDS, SearchClock, codes_ending_in_x
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -189,68 +189,13 @@ def _charging_nothing(*, budget: contract_facts.PatternSearchBudget) -> contextl
     return contextlib.nullcontext(budget)
 
 
-_SEARCH_SECONDS = 0.0625
-"""How long each search takes on a `_SearchClock`: under the per-value limit, and a power of two, so that the sums a budget
-keeps of it are exact."""
-
 _BUDGETED_SEARCHES = 4
 """How many searches the budget under test pays for, far fewer than the values a test gives it."""
 
 
-class _SearchClock:
-    """A clock only pattern searches move, each by `_SEARCH_SECONDS`, which keeps the texts searched, in order.
-
-    It stands in for the machine's clock and for the engine's own time limit, so how many searches a budget pays for is
-    exact, however fast or loaded the machine is. A text is kept only when it is really searched: one refused because a
-    budget is spent, or answered from a search the budget decided, is not.
-    """
-
-    def __init__(self) -> None:
-        self.now = 0.0
-        self.searched_texts: list[str] = []
-
-    @classmethod
-    def install(cls, *, mocker: MockerFixture) -> _SearchClock:
-        """Run every pattern search from here on, in this test, on a new clock.
-
-        Validating a method searches the mock values its dry run draws, so a test that validates one first installs the
-        clock afterwards, with the small budget it sets.
-        """
-        clock = cls()
-        mocker.patch.object(contract_facts, "monotonic", side_effect=lambda: clock.now)
-        mocker.patch.object(contract_facts, "_compiled_pattern", side_effect=clock.compiled_pattern)
-        return clock
-
-    def compiled_pattern(self, *, pattern: str) -> _ClockedPattern:
-        """The pattern compiled so that its searches run on this clock."""
-        return _ClockedPattern(clock=self, compiled=re.compile(pattern))
-
-
-class _ClockedPattern:
-    """A compiled pattern whose searches take `_SEARCH_SECONDS` of a `_SearchClock`, stopped at their time limit as the
-    engine's are.
-    """
-
-    def __init__(self, *, clock: _SearchClock, compiled: re.Pattern[str]) -> None:
-        self.clock = clock
-        self.compiled = compiled
-
-    def search(self, text: str, *, timeout: float) -> re.Match[str] | None:
-        self.clock.searched_texts.append(text)
-        self.clock.now += min(timeout, _SEARCH_SECONDS)
-        if timeout < _SEARCH_SECONDS:
-            raise TimeoutError
-        return self.compiled.search(text)
-
-
-def _matching_codes(*, count: int) -> list[str]:
-    """Distinct codes the backtracking pattern matches: a value repeated is searched once, its outcome kept by the budget."""
-    return [f"ab{index_code}x" for index_code in range(count)]
-
-
 def _examples_backtracking_mthds(*, count: int) -> str:
     """A structure field with many examples its pattern matches."""
-    examples = ", ".join(f'"{code}"' for code in _matching_codes(count=count))
+    examples = ", ".join(f'"{code}"' for code in codes_ending_in_x(count=count))
     return f"""
 domain = "facts_load_budget_test"
 description = "A structure field whose examples are slow to search"
@@ -550,9 +495,9 @@ class TestContractFactProjection:
         try:
             result = await validate_bundle(mthds_contents=[_BACKTRACKING_MTHDS])
             pipe = next(pipe for pipe in result.pipes if pipe.code == "list_codes")
-            clock = _SearchClock.install(mocker=mocker)
-            mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * _SEARCH_SECONDS)
-            codes = _matching_codes(count=40)
+            clock = SearchClock.install(mocker=mocker)
+            mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * SEARCH_SECONDS)
+            codes = codes_ending_in_x(count=40)
             working_memory = WorkingMemoryFactory.make_from_pipeline_inputs(
                 cast("PipelineInputs", {"codes": codes}), concept_provider=get_concept_library(), input_specs=pipe.inputs, read_scope=None
             )
@@ -586,8 +531,8 @@ class TestContractFactProjection:
         try:
             result = await validate_bundle(mthds_contents=[_SLOTS_BACKTRACKING_MTHDS])
             pipe = next(pipe for pipe in result.pipes if pipe.code == "list_all_codes")
-            clock = _SearchClock.install(mocker=mocker)
-            mocker.patch.object(pattern_search_budgets, "get_max_run_input_pattern_search_seconds", return_value=10 * _SEARCH_SECONDS)
+            clock = SearchClock.install(mocker=mocker)
+            mocker.patch.object(pattern_search_budgets, "get_max_run_input_pattern_search_seconds", return_value=10 * SEARCH_SECONDS)
             inputs = {f"codes_{slot}": [f"{slot}{index_code}x" for index_code in range(4)] for slot in ("a", "b", "c")}
             working_memory = WorkingMemoryFactory.make_from_pipeline_inputs(
                 cast("PipelineInputs", inputs), concept_provider=get_concept_library(), input_specs=pipe.inputs, read_scope=None
@@ -613,9 +558,9 @@ class TestContractFactProjection:
         try:
             result = await validate_bundle(mthds_contents=[_STRUCTURED_BACKTRACKING_MTHDS])
             pipe = next(pipe for pipe in result.pipes if pipe.code == "list_tickets")
-            clock = _SearchClock.install(mocker=mocker)
-            mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * _SEARCH_SECONDS)
-            codes = _matching_codes(count=60)
+            clock = SearchClock.install(mocker=mocker)
+            mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * SEARCH_SECONDS)
+            codes = codes_ending_in_x(count=60)
             tickets = [{"code": code} for code in codes]
             with pytest.raises(InputShapingError, match="could not be built") as exc_info:
                 WorkingMemoryFactory.make_from_pipeline_inputs(
@@ -644,12 +589,12 @@ class TestContractFactProjection:
         try:
             result = await validate_bundle(mthds_contents=[_STRUCTURED_BACKTRACKING_MTHDS])
             pipe = next(pipe for pipe in result.pipes if pipe.code == "list_tickets")
-            clock = _SearchClock.install(mocker=mocker)
-            mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * _SEARCH_SECONDS)
+            clock = SearchClock.install(mocker=mocker)
+            mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * SEARCH_SECONDS)
             ticket_concept = pipe.inputs.get_required_stuff_spec(variable_name="tickets").concept
             ticket_class = get_class_registry().get_required_subclass(name=ticket_concept.structure_class_name, base_class=StuffContent)
             rebuilt_ticket_class = create_model(ticket_class.__name__, code=(str, ...))
-            codes = _matching_codes(count=60)
+            codes = codes_ending_in_x(count=60)
             rows = [{"code": code} for code in codes]
 
             def leaf_writing_tickets(**_: Any) -> list[BaseModel]:
@@ -687,11 +632,11 @@ class TestContractFactProjection:
         try:
             result = await validate_bundle(mthds_contents=[_STRUCTURED_BACKTRACKING_MTHDS])
             pipe = next(pipe for pipe in result.pipes if pipe.code == "list_tickets")
-            clock = _SearchClock.install(mocker=mocker)
-            mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * _SEARCH_SECONDS)
+            clock = SearchClock.install(mocker=mocker)
+            mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * SEARCH_SECONDS)
             ticket_concept = pipe.inputs.get_required_stuff_spec(variable_name="tickets").concept
             ticket_class = get_class_registry().get_required_subclass(name=ticket_concept.structure_class_name, base_class=StuffContent)
-            codes = _matching_codes(count=60)
+            codes = codes_ending_in_x(count=60)
             rows = [{"code": code} for code in codes]
 
             def answer_validated_by_the_worker(*, llm_job: Any, schema: type[BaseModel]) -> BaseModel:  # ruff: ignore[unused-function-argument]
@@ -725,12 +670,12 @@ class TestContractFactProjection:
         try:
             result = await validate_bundle(mthds_contents=[_STRUCTURED_BACKTRACKING_MTHDS])
             pipe = next(pipe for pipe in result.pipes if pipe.code == "list_tickets")
-            clock = _SearchClock.install(mocker=mocker)
-            mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * _SEARCH_SECONDS)
+            clock = SearchClock.install(mocker=mocker)
+            mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * SEARCH_SECONDS)
             ticket_concept = pipe.inputs.get_required_stuff_spec(variable_name="tickets").concept
             ticket_class = get_class_registry().get_required_subclass(name=ticket_concept.structure_class_name, base_class=StuffContent)
             rebuilt_ticket_class = create_model(ticket_class.__name__, code=(str, ...))
-            codes = _matching_codes(count=60)
+            codes = codes_ending_in_x(count=60)
             generation = LLMObjectListGeneration[Any](
                 generated_objects=[rebuilt_ticket_class.model_validate({"code": code}) for code in codes],
                 rendered_prompt=LLMPromptTrace(user_text="write the tickets"),
@@ -747,10 +692,10 @@ class TestContractFactProjection:
         """The structures one construct composes, each with a field that matches after a slow search, are refused once
         the output's shared budget runs out, rather than each spending the per-value limit.
         """
-        clock = _SearchClock.install(mocker=mocker)
-        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * _SEARCH_SECONDS)
+        clock = SearchClock.install(mocker=mocker)
+        mocker.patch.object(contract_facts, "PATTERN_INPUT_SEARCH_BUDGET_SECONDS", _BUDGETED_SEARCHES * SEARCH_SECONDS)
         outer_library_id = load_empty_library()
-        codes = _matching_codes(count=60)
+        codes = codes_ending_in_x(count=60)
         inputs = {
             "raws": {"concept": "facts_compose_budget_test.RawTicket", "content": [{"code": code} for code in codes]},
         }
@@ -776,8 +721,8 @@ class TestContractFactProjection:
         """A field whose many examples are each slow to search refuses its pattern as malformed once the load's budget is
         spent, rather than holding the load for as long as it has examples.
         """
-        clock = _SearchClock.install(mocker=mocker)
-        mocker.patch.object(pattern_search_budgets, "get_max_method_load_pattern_search_seconds", return_value=_BUDGETED_SEARCHES * _SEARCH_SECONDS)
+        clock = SearchClock.install(mocker=mocker)
+        mocker.patch.object(pattern_search_budgets, "get_max_method_load_pattern_search_seconds", return_value=_BUDGETED_SEARCHES * SEARCH_SECONDS)
         outer_library_id = load_empty_library()
         try:
             with pytest.raises(PipelexError) as exc_info:
@@ -789,7 +734,7 @@ class TestContractFactProjection:
         assert [(item.code, item.params.as_wire() if item.params is not None else None) for item in items] == [
             (CoreCode.METHOD_CONTRACT_FACT_INVALID, {"field_path": "concept.Ticket.structure.code", "fact": "pattern", "reason": "malformed"})
         ]
-        assert clock.searched_texts == _matching_codes(count=200)[:_BUDGETED_SEARCHES]
+        assert clock.searched_texts == codes_ending_in_x(count=200)[:_BUDGETED_SEARCHES]
 
     async def test_a_misplaced_fact_is_refused_as_contract_fact_invalid(self, load_empty_library: Callable[[], str]) -> None:
         """A fact its site's value class rules out is refused under the standard's code, with its fact, reason and site."""
