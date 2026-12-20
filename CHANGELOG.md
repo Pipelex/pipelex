@@ -9,11 +9,13 @@
 
 ### Changed
 
+- **A pipe that does not give the multiplicity a step asks for fails the run (Breaking)**: a step asking for several outputs, with `nb_output = 3` or `multiple_output = true`, of a pipe that gives one value whatever it is asked for, such as a `PipeCompose`, or for a single one, with `nb_output = 1` or `multiple_output = false`, of a pipe that gives its list all the same, such as a `PipeFunc` or a `PipeExtract`, loaded, ran, and handed the next step something else than it reads. The run now fails with `pipe.output_multiplicity`, naming the pipe, and validation finds it, since the dry run makes the same comparison. It is made through a `PipeCondition` and a `PipeSequence` too, which also compare their result with the run's own `output_multiplicity` when one of them is the main pipe. To repair such a method, remove `nb_output` or `multiple_output` from the step. A list with another number of items than was asked for is still accepted. See "Asking a pipe for another count" in `docs/building-methods/pipes/understanding-multiplicity.md`.
 - **A value that may be absent under a declared list is always refused as a multiplicity fault**: a sequence declaring `Page[]` that ends by binding from a name that may hold nothing, stored by a pipe validation cannot resolve, was refused with `optional_not_handled`, whose advice to add `?` no list output can follow. It is now refused with `inadequate_output_multiplicity`, as every other such sequence.
 - **`pipelex-sdk` is now pinned to `0.90.0`**: a project that installs `pipelex` beside its own exact `pipelex-sdk` pin has to move that pin with it. `mthds` stays at `0.33.0`.
 
 ### Fixed
 
+- **The count asked of a sequence or of a parallel reached the steps and branches that do not give its result**: calling a `PipeSequence` with `nb_output` or `multiple_output`, or running it with `output_multiplicity`, also changed what its earlier steps gave, so a step declaring a list could give one value to the next one. The same happened to the branches of a `PipeParallel`. Only the last step of the sequence is now asked for that count.
 - **A step's `multiple_output = false` was ignored**: on a step calling a pipe that declares a list, it now asks for a single output, as `nb_output = 1` does and as the documentation says. The step's result is then typed as one value, so a method that wrote it while still reading a list downstream is refused when it loads: remove the setting.
 
 ## [v0.142.0] - 2026-12-18

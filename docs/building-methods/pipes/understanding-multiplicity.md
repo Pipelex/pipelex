@@ -177,11 +177,22 @@ A controller that oversteps one of these limits is refused when the method loads
 - **One `Anything` or `Dynamic` does not fulfil a list**, since the value it stands for may be a list already.
 - **A value that may be absent does not fulfil a list.** A pipe giving `Page?`, or one that may be skipped, may produce nothing, which is not the same as producing an empty list.
 
-The rule follows what the pipes declare, with a step's `nb_output` or `multiple_output` counted in, and never the value they return. A step asking for several items gives a list, which is not put inside another one, and a step asking for a single one, with `nb_output = 1` or `multiple_output = false`, gives one value. A pipe that declares one value and returns a list, as a `PipeFunc` can, breaks its declaration, and the run fails with `pipe.output_multiplicity`, naming that pipe.
+The rule follows what the pipes declare, with a step's `nb_output` or `multiple_output` counted in, and never the value they return. A step asking for several items gives a list, which is not put inside another one, and a step asking for a single one, with `nb_output = 1` or `multiple_output = false`, gives one value (see [Asking a pipe for another count](#asking-a-pipe-for-another-count)). A pipe that declares one value and returns a list, as a `PipeFunc` can, breaks its declaration, and the run fails with `pipe.output_multiplicity`, naming that pipe.
 
 !!! note "What a pipe reads is not covered"
 
     The rule holds for the output a condition or a sequence declares, and nowhere else. A step reading `Page[]` where one `Page` is stored, or a `batch_over` naming one value, is still refused. To hand one value to a pipe that reads a list, first run a sequence of one step declaring the list, such as a sequence declaring `Page[]` whose step is `{ from = "page", result = "kept_page" }`.
+
+### Asking a pipe for another count
+
+A step of a controller can ask its pipe for another multiplicity than the one the pipe declares: `nb_output = 3` asks for three outputs, `multiple_output = true` for a list of any length, and `nb_output = 1` or `multiple_output = false` for a single value. What reads the step's result is checked against what the step asks for, so a step with `nb_output = 3` on a pipe declaring `Text` stores a `Text[3]`.
+
+Not every pipe can honour such a request. A `PipeLLM` gives what it is asked for, and a `PipeImgGen` the number of images it is asked for, while a `PipeFunc`, a `PipeCompose`, a `PipeExtract` or a `PipeSearch` gives the same thing whatever the step asks. **A pipe that gives one value where several are asked for, or a list where one value is asked for, fails the run** with `pipe.output_multiplicity`, naming the pipe. Validation finds it too, since a dry run makes the same comparison. Remove `nb_output` or `multiple_output` from the step, or have the result given by a pipe that honours it.
+
+- **Through a condition or a sequence.** A `PipeCondition` passes the request on to the outcome it runs, and a `PipeSequence` to its last step, unless that step has an `nb_output` or a `multiple_output` of its own. The other steps of the sequence, and the branches of a `PipeParallel`, keep their own multiplicity.
+- **A count is not fulfilled by a list of one.** A condition or a sequence declaring `Text[]` makes [a list of one value](#one-value-where-a-list-is-declared) when it is asked for nothing, or for a list with `multiple_output = true`. Asked for `nb_output = 3`, it fails the run when it is given one value, since the next step expects three.
+- **The number of items is not compared.** A model may give fewer or more items than it is asked for, and the run goes on with the list it gave.
+- **Nothing is compared** when the pipe was skipped and gave nothing, or when it declares one `Anything` or `Dynamic` and is asked for a single value, since that one value may be a list. A [pipe signature](signature-pipes.md) is assumed to honour the request, and its mock output is what the step asks for.
 
 ## Input Multiplicity
 
