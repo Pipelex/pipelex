@@ -270,7 +270,7 @@ Each builder takes the mode from the run itself, never from a default. The in-pr
 | `CONTAINS` | Parent-child containment (controller → children) |
 | `SELECTED_OUTCOME` | From a live `PipeCondition` to the pipe of the outcome it chose, labelled with the outcome-map key the value matched, unlabelled when the default outcome was taken. Both builders derive it from the condition's `condition_resolved` event and the start of the chosen pipe (see [Decisions at Decision Time](#decisions-at-decision-time)) |
 | `BATCH_ITEM` | Batch fan-out: input list → item extracted for each batch iteration |
-| `BATCH_AGGREGATE` | Batch fan-in: item outputs → aggregated output list, one edge per branch, also when the branch gave a list whose items the output list holds |
+| `BATCH_AGGREGATE` | Batch fan-in: item outputs → aggregated output list, one edge per branch, also when the branch gave a list whose items the output list holds. Also the one value → the list of one item a `PipeCondition` or a `PipeSequence` makes of it |
 | `PARALLEL_COMBINE` | Branch outputs → combined output in PipeParallel |
 
 Every `EdgeSpec` also carries an `optional` boolean (default `false`). On a `DATA` edge it marks that the producer's output is declared optional (`?` presence marker) — the value flowed on this run but may be absent on others. Renderers can use it to draw the edge distinctly (e.g. dashed).
@@ -401,7 +401,7 @@ The mode a trace states is the one the run's pipes run in, which is not always t
 | `edge` | The tracer draws an edge | Its source, target, kind, label and stuff digests |
 | `controller_output` | A controller registers an output it produced | The node and the output |
 | `batch_item` | A `PipeBatch` extracts an item from its input list | The list and item digests, the item index and the batch's node |
-| `batch_aggregate` | A `PipeBatch` adds an item's result to its output list, or the items of the list that result is | The digests of the output list and of the result, `item_index`, the rank of the result among those of the items that gave one, which is not its place in the output list once lists are joined, and the batch's node |
+| `batch_aggregate` | A `PipeBatch` adds an item's result to its output list, or the items of the list that result is | The digests of the output list and of the result, `item_index`, the rank of the result among those of the items that gave one, which is not its place in the output list once lists are joined, and the batch's node. A `PipeCondition` or a `PipeSequence` records the same event, with the rank `0` and its own node, when it makes a list of one item of the value it was given |
 | `parallel_combine` | A `PipeParallel` combines its branch outputs | The combined digest, the branch digests and their producers |
 | `condition_output_merge` | A dry-run `PipeCondition` merges its outcomes' outputs (see [A Dry-Run Condition's Output](#a-dry-run-conditions-output)) | The merge record |
 | `condition_resolved` | A live `PipeCondition`'s choice is final, before anything runs under it | The condition's node, `rendered_value`, the value its expression rendered, and `selected_outcome`, the outcome-map key the value matched, or `null` when the default outcome was taken |
@@ -552,7 +552,9 @@ Each outcome's io item keeps its own concept and multiplicity, so its node still
 
 The rewrite gives that typing to every io item on the shared stuff whose node is not inside the condition's outcomes, read off the finished graph's `CONTAINS` edges: the condition's own item, every controller whose output is the condition's, such as a sequence ending on the condition or a batch branch's sequence, and every step reading the stuff. A consumer typing a stuff from the first item naming its digest, which is an enclosing controller's, therefore reads the declaration rather than the concept of whichever outcome ran last. When several typed conditions are merged onto one stuff, an item takes the typing of the outermost one whose outcomes it is not inside, and a node inside another condition's outcomes takes a typing only when it is that typed condition or encloses it: an outer outcome sequence ending on an inner condition carries the inner typing, while the inner condition's sibling outcome keeps its own concept.
 
-An outcome that is a `PipeParallel` or a `PipeBatch` writes the shared stuff as a controller, combining its branches or aggregating its items into it, so it is no producer of the stuff. `GraphAnalysis` still counts it as one of the stuff's writers, so the stuff belongs to the condition all the same.
+When the condition declares a list over an outcome giving one value, the value becomes the one item of a list the condition makes (`pipelex/pipe_controllers/one_item_list.py`), and it is that list, not the value, that the outcome leaves in the slot and that the merge moves. The value keeps its own digest and its own producer, the outcome's pipe, and a `BATCH_AGGREGATE` edge leads from it to the list, so what reads the list is drawn after the pipe that gave the value. A `PipeSequence` declaring a list over a last step giving one value records its list the same way, in a live run as in a dry one.
+
+An outcome that is a `PipeParallel` or a `PipeBatch` writes the shared stuff as a controller, combining its branches or aggregating its items into it, so it is no producer of the stuff. `GraphAnalysis` still counts it as one of the stuff's writers, so the stuff belongs to the condition all the same. A condition that makes a list of one outcome's value while another outcome gives a list is itself one of the writers, and the stuff belongs to it too, whatever contains it.
 
 ### Data Flow Edge Generation
 
@@ -604,7 +606,7 @@ consumers = analysis.get_consumers(digest="abc123")
 | `stuff_registry` | Digest → StuffInfo |
 | `stuff_producers` | Digest → producer node IDs, more than one for a dry-run condition's output |
 | `stuff_consumers` | Digest → consumer node IDs |
-| `shared_stuff_controllers` | Digest → the deepest controller containing every writer, for a stuff with several writers: its producers, and the parallel or batch controllers combining or aggregating into it. That controller's output item types the stuff in `stuff_registry` |
+| `shared_stuff_controllers` | Digest → the deepest controller holding every writer, itself included, for a stuff with several writers: its producers, and the controllers combining or aggregating into it, a parallel, a batch, or a condition or a sequence making a list of one item. That controller's output item types the stuff in `stuff_registry` |
 
 ---
 
@@ -633,7 +635,7 @@ print(mermaidflow.mermaid_code)
 - Operators rendered as rectangles inside subgraphs
 - Stuff nodes (data items) rendered as stadium shapes
 - DATA edges connect producers → stuff → consumers
-- A stuff with several writers is rendered once, inside the deepest controller containing them all, never inside a parallel outcome combining into it, with an edge from each producer
+- A stuff with several writers is rendered once, inside the deepest controller holding them all, which may be one of them, never inside a parallel outcome combining into it, with an edge from each producer
 
 In the standalone viewer (`mermaidflow.html`), clicking a stuff node opens its JSON content, and an image or PDF output also offers a preview rendered from the URL that JSON carries.
 

@@ -1,0 +1,10 @@
+name = "controller_condition_delivery_stops"
+description = "A condition declaring a list of stops whose chosen outcome gives a single stop, which a batch then reads as a list of one stop"
+
+validity = "valid"
+tier = "offline"
+granularity = "focused"
+
+covers = [
+  "controller.condition",
+]

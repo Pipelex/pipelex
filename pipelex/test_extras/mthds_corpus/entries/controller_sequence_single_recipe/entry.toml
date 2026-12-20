@@ -1,0 +1,10 @@
+name = "controller_sequence_single_recipe"
+description = "A sequence declaring a list of recipes that ends by binding a single recipe, which becomes a list of one recipe the next step loops over"
+
+validity = "valid"
+tier = "offline"
+granularity = "focused"
+
+covers = [
+  "controller.sequence",
+]

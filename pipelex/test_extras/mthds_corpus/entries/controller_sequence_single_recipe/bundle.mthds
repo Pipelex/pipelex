@@ -1,0 +1,36 @@
+domain      = "recipe_booklet"
+description = "Printing a booklet from the recipe of the day"
+main_pipe   = "print_booklet"
+
+[concept.Recipe]
+description = "A recipe ready to be cooked"
+
+[concept.Recipe.structure]
+title = { type = "text", description = "The title of the recipe", required = true }
+
+[pipe.print_booklet]
+type = "PipeSequence"
+description = "Gathers the recipes of the booklet, then prints its contents page"
+inputs = { recipe_of_the_day = "Recipe" }
+output = "Text"
+steps = [
+  { pipe = "gather_recipes", result = "recipes" },
+  { pipe = "print_contents_page", result = "contents_page" },
+]
+
+# The last step binds one recipe and the sequence declares a list, so the recipe becomes a list of one.
+[pipe.gather_recipes]
+type = "PipeSequence"
+description = "Gathers the recipe of the day as the only recipe of the booklet"
+inputs = { recipe_of_the_day = "Recipe" }
+output = "Recipe[]"
+steps = [
+  { from = "recipe_of_the_day", result = "kept_recipe" },
+]
+
+[pipe.print_contents_page]
+type        = "PipeCompose"
+description = "Prints one line per recipe of the booklet"
+inputs      = { recipes = "Recipe[]" }
+output      = "Text"
+template    = "{% for recipe in recipes %}- {{ recipe.title }}\n{% endfor %}"

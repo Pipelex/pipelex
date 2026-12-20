@@ -183,10 +183,12 @@ class GraphTracer(GraphTracerProtocol):
         # Maps list_stuff_code -> (batch_controller_node_id, [(item_stuff_code, item_index), ...])
         # The batch_controller_node_id is tracked to ensure BATCH_ITEM edges can source from the correct node
         self._batch_item_map: dict[str, tuple[str | None, list[tuple[str, int]]]] = {}
-        # Maps output_list_stuff_code -> (batch_controller_node_id, [(item_stuff_code, item_index), ...])
+        # Maps output_list_stuff_code -> [(item_stuff_code, item_index, batch_controller_node_id), ...]
         # The batch_controller_node_id is tracked to ensure BATCH_AGGREGATE edges target the correct node
-        # (the PipeBatch), not a parent controller that may later register as producer of the same stuff
-        self._batch_aggregate_map: dict[str, tuple[str | None, list[tuple[str, int]]]] = {}
+        # (the PipeBatch), not a parent controller that may later register as producer of the same stuff.
+        # It is tracked per item: the outcomes of a dry-run condition that is a batch's branch each make a list of one item under
+        # the branch's one stuff code, and each list is another controller's
+        self._batch_aggregate_map: dict[str, list[tuple[str, int, str | None]]] = {}
         # Maps combined_stuff_code -> (parallel_controller_node_id, [(branch_stuff_code, branch_producer_node_id)])
         # Used to create PARALLEL_COMBINE edges from branch outputs to combined output
         # The branch_producer_node_id is snapshotted at registration time, before register_controller_output
@@ -542,7 +544,8 @@ class GraphTracer(GraphTracerProtocol):
         """Generate BATCH_AGGREGATE edges from item producers to output list producer.
 
         For each registered batch aggregation, create edges from the branch pipe
-        outputs to the PipeBatch node that produces the aggregated list.
+        outputs to the node that produces the aggregated list, a PipeBatch, or a
+        PipeCondition or a PipeSequence making a list of one item.
 
         The target node is determined as follows:
         1. If batch_controller_node_id was provided during registration, use that
@@ -552,14 +555,14 @@ class GraphTracer(GraphTracerProtocol):
         may be overwritten when a parent controller (e.g., PipeSequence) finishes after
         the PipeBatch and registers the same output stuff as its own output.
         """
-        for output_list_stuff_code, (batch_controller_node_id, item_entries) in self._batch_aggregate_map.items():
-            # Determine the target node for aggregate edges
-            # Prefer the explicitly tracked batch controller node_id if available
-            target_node_id = batch_controller_node_id or self._stuff_producer_map.get(output_list_stuff_code)
-            if not target_node_id:
-                continue
+        for output_list_stuff_code, item_entries in self._batch_aggregate_map.items():
+            for item_stuff_code, item_index, batch_controller_node_id in item_entries:
+                # Determine the target node for the aggregate edge
+                # Prefer the explicitly tracked batch controller node_id if available
+                target_node_id = batch_controller_node_id or self._stuff_producer_map.get(output_list_stuff_code)
+                if not target_node_id:
+                    continue
 
-            for item_stuff_code, item_index in item_entries:
                 # Find the producer of this item (the branch pipe)
                 item_producer_id = self._stuff_producer_map.get(item_stuff_code)
                 if item_producer_id and item_producer_id != target_node_id:
@@ -669,18 +672,14 @@ class GraphTracer(GraphTracerProtocol):
             output_list_stuff_code: The stuff_code of the output list.
             item_stuff_code: The stuff_code of the branch's result, a list the output list joins included.
             item_index: The rank of that result among those of the branches that gave one, counted from 0.
-            batch_controller_node_id: The node_id of the PipeBatch controller that will produce the output list.
-                If provided, this will be used as the target node for BATCH_AGGREGATE edges.
+            batch_controller_node_id: The node_id of the controller that will produce the output list: a PipeBatch, or a
+                PipeCondition or a PipeSequence making a list of one item. If provided, this will be used as the target node for
+                the item's BATCH_AGGREGATE edge.
         """
         if not self._is_active:
             return
-        if output_list_stuff_code not in self._batch_aggregate_map:
-            self._batch_aggregate_map[output_list_stuff_code] = (batch_controller_node_id, [])
-        # Unpack tuple to append to the item list (tuples are immutable, but the contained list is mutable)
-        _existing_controller_id, item_list = self._batch_aggregate_map[output_list_stuff_code]
-        item_list.append((item_stuff_code, item_index))
-        # Note: We keep the first batch_controller_node_id registered for this output list
-        # (all items for the same output list should come from the same batch controller)
+        item_entries = self._batch_aggregate_map.setdefault(output_list_stuff_code, [])
+        item_entries.append((item_stuff_code, item_index, batch_controller_node_id))
 
         # Emit BatchAggregateEvent
         if self._event_log is not None:

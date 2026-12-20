@@ -39,10 +39,9 @@ class SubPipeFactory:
                 output_multiplicity = True
         elif blueprint.nb_output:
             output_multiplicity = blueprint.nb_output
-        elif blueprint.multiple_output:
-            output_multiplicity = True
         else:
-            batch_params = None
+            # `false` asks the pipe for a single output, as `nb_output = 1` does, where an absent field asks for nothing.
+            output_multiplicity = blueprint.multiple_output
 
         return SubPipe(
             pipe_code=blueprint.pipe,

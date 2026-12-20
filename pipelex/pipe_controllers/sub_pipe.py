@@ -14,6 +14,7 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.interpreter_hub import get_pipe_router, get_required_pipe
 from pipelex.pipe_controllers.batch.pipe_batch import PipeBatch
 from pipelex.pipe_controllers.condition.pipe_condition import PipeCondition
+from pipelex.pipe_controllers.returned_multiplicity import refuse_unhonoured_request
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_run.pipe_job_factory import PipeJobFactory
 from pipelex.pipe_run.pipe_run_params import BatchParams, PipeRunParams, output_multiplicity_to_apply
@@ -51,7 +52,8 @@ class SubPipe(BaseModel):
         the pipe outputs a list, the items of the branches' lists joined in branch order. It is an `X[]` whatever the pipe
         outputs and whatever count the step asks for, since its length depends on the branches and an absent branch result is
         dropped from it, and it is never absent. Any other step stores the pipe's output, its multiplicity overridden by the
-        step's `nb_output` or `multiple_output`, and a single result keeps the pipe's presence.
+        step's `nb_output` or `multiple_output`, and a single result keeps the pipe's presence. The run refuses a pipe that gives a
+        list or one value against that override (`refuse_unhonoured_request`).
         """
         if self.batch_params is not None:
             return StuffSpec(concept=step_pipe.output.concept, multiplicity=True)
@@ -84,6 +86,8 @@ class SubPipe(BaseModel):
         # promised the step's own answer.
         if self.output_multiplicity is not None:
             sub_pipe_run_params.output_multiplicity = self.output_multiplicity
+            # What reads this step's result was checked against this request, whatever a condition above waived for its own.
+            sub_pipe_run_params.is_output_multiplicity_compared = True
 
         sub_pipe = get_required_pipe(pipe_code=self.pipe_code, referring_pipe_code=calling_pipe_code)
 
@@ -227,4 +231,12 @@ class SubPipe(BaseModel):
                 ),
             )
 
+        if self.batch_params is None:
+            refuse_unhonoured_request(
+                asked_multiplicity=self.output_multiplicity,
+                asked_pipe=sub_pipe,
+                giving_pipe=sub_pipe,
+                working_memory=pipe_output.working_memory,
+                pipe_run_params=sub_pipe_run_params,
+            )
         return pipe_output

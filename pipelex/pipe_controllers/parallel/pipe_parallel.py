@@ -39,6 +39,7 @@ from pipelex.pipe_controllers.absence_taint import (
     ForceConsumptionInfo,
     LiftableStepInfo,
     ParallelTaintAnalysis,
+    asked_single_output_taint,
     is_plural_step_result,
     optional_input_taints,
     scan_taint_triggers,
@@ -336,12 +337,13 @@ class PipeParallel(PipeController):
         inputs (a tainted slot declared plain at the parallel's boundary lifts the whole
         parallel — the enclosing controller's concern, not this walk's). A branch is
         maybe-absent when it is liftable (a plain input fed by an optional input of the
-        parallel) or when its pipe declares an optional output; a plural branch result is
+        parallel), when its pipe declares an optional output, or when it asks one value of a
+        controller that may give none (`asked_single_output_taint`); a plural branch result is
         never maybe-absent (D4: compaction / empty list).
 
         Args:
             visited_pipes: The recursion guard of the walk this one runs inside, `memory_writes`'s, handed to each branch's
-                needed inputs; `None` for a walk of its own.
+                needed inputs and to the pipe it asks for one value; `None` for a walk of its own.
         """
         input_taints = optional_input_taints(pipe=self)
         branch_taints: dict[str, SlotTaint] = {}
@@ -396,6 +398,16 @@ class PipeParallel(PipeController):
                     source=f"optional output of branch pipe '{branch_pipe.code}' (result '{sub_pipe.output_name}')",
                     origin_slot_name=sub_pipe.output_name,
                 )
+            else:
+                asked_taint = asked_single_output_taint(
+                    called_pipe=branch_pipe,
+                    is_one_value_asked=sub_pipe.output_multiplicity is not None,
+                    slot_taints=input_taints,
+                    output_slot_name=sub_pipe.output_name,
+                    visited_pipes=visited_pipes or {self.visit_key},
+                )
+                if asked_taint is not None:
+                    branch_taints[sub_pipe.output_name] = asked_taint
         return ParallelTaintAnalysis(
             branch_taints=branch_taints,
             liftable_steps=tuple(liftable_steps),
@@ -530,11 +542,14 @@ class PipeParallel(PipeController):
 
         async def _run_branch(*, branch_index: int) -> PipeOutput:
             sub_pipe = self.parallel_sub_pipes[branch_index]
+            # The count this pipe's caller asks for is asked of the combined output, which no branch gives.
+            branch_run_params = pipe_run_params.make_deep_copy()
+            branch_run_params.output_multiplicity = None
             return await sub_pipe.run_pipe(
                 calling_pipe_code=self.code,
                 job_metadata=job_metadata.for_child_at(segment=branch_segment(branch_number=branch_index + 1)),
                 working_memory=working_memory.make_deep_copy(),
-                sub_pipe_run_params=pipe_run_params.make_deep_copy(),
+                sub_pipe_run_params=branch_run_params,
                 library_crate=library_crate,
             )
 

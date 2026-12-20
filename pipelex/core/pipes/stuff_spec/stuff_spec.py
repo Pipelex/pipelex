@@ -7,11 +7,13 @@ from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
 from pipelex.core.concepts.concept_representation_generator import ConceptRepresentationFormat
 from pipelex.core.concepts.file_format_fields import FileFormatField
+from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.pipes.variable_multiplicity import (
     PresenceMarker,
     VariableMultiplicity,
     format_concept_with_multiplicity,
     is_multiple_multiplicity,
+    normalize_variable_multiplicity,
 )
 
 STUFF_SPEC_GRAPH_CONTEXT: Final[Mapping[str, Any]] = {"is_for_graph": True}
@@ -142,6 +144,26 @@ class StuffSpec(BaseModel):
 
     def is_multiple(self) -> bool:
         return is_multiple_multiplicity(multiplicity=self.multiplicity)
+
+    def fulfils_as_one_item(self, *, list_spec: "StuffSpec") -> bool:
+        """Whether one value of this spec fulfils the open list a controller declares as its output, by becoming its one item.
+
+        This is the one question the output of a `PipeCondition` and of a `PipeSequence` asks beside `is_multiplicity_compatible`,
+        whose answer stays strict and which every read keeps to itself. The load accepts what it says yes to, and the run wraps
+        the same (`pipelex.pipe_controllers.one_item_list`), so neither can move without the other. It compares no concept.
+
+        A fixed count is never fulfilled by one value. One `Anything` or `Dynamic` may be a list, which nothing knows before the run,
+        so wrapping it could build a list of lists. A value that may be absent is not one item: an absence is not an empty list.
+
+        Args:
+            list_spec: The output the controller declares.
+        """
+        return (
+            normalize_variable_multiplicity(multiplicity=list_spec.multiplicity) is True
+            and not self.is_multiple()
+            and not self.presence.is_optional
+            and self.concept.code not in {NativeConceptCode.DYNAMIC, NativeConceptCode.ANYTHING}
+        )
 
     def to_bundle_representation(self, *, relative_to_domain: str | None = None) -> str:
         """Render this spec as a bundle ref string (concept + multiplicity + presence marker).

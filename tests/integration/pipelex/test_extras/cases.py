@@ -189,6 +189,17 @@ class OfflineRunExpectations:
             ),
             "loading_list": Bound(concept_ref="native.Text", content={"text": "- QP-1001\n- QP-1002\n- BR-2001\n"}),
         },
+        # The chosen outcome gives a single stop, which the condition declaring a list makes a list of one stop.
+        "controller_condition_delivery_stops": {
+            "served_stops": Bound(concept_ref="delivery_stops.Stop", content={"items": [{"town": "Douarnenez"}]}),
+            "stop_lines": Bound(concept_ref="native.Text", content={"items": [{"text": "Stop at Douarnenez"}]}),
+        },
+        # The last step keeps its single recipe under its own name, and the sequence declaring a list gives a list of one.
+        "controller_sequence_single_recipe": {
+            "kept_recipe": Bound(concept_ref="recipe_booklet.Recipe", content={"title": "Buckwheat galettes"}),
+            "recipes": Bound(concept_ref="recipe_booklet.Recipe", content={"items": [{"title": "Buckwheat galettes"}]}),
+            "contents_page": Bound(concept_ref="native.Text", content={"text": "- Buckwheat galettes\n"}),
+        },
         # Every input but the destination is left out: each field reading one holds nothing or takes its default.
         "feature_optionals_parcel_label": {
             MAIN_STUFF_NAME: Bound(

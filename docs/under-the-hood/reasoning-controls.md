@@ -306,21 +306,21 @@ max = "max"
 
 The level is sent as Mistral's `reasoning_effort`, held to the levels the model accepts, as described in [Levels a Model Accepts](#levels-a-model-accepts):
 
-| ReasoningEffort | Mistral 5 Flash and Nano | Mistral Large 4 | Mistral Small 4 and Mistral Medium |
-|-----------------|--------------------------|-----------------|------------------------------------|
-| `NONE` | refused | refused | omitted (no reasoning) |
-| `MINIMAL` | `"low"` | `"low"` | `"high"` |
-| `LOW` | `"low"` | `"low"` | `"high"` |
-| `MEDIUM` | `"high"` | `"medium"` | `"high"` |
-| `HIGH` | `"high"` | `"high"` | `"high"` |
-| `XHIGH` | `"max"` | `"high"` | `"high"` |
-| `MAX` | `"max"` | `"high"` | `"high"` |
+| ReasoningEffort | Mistral 5 Flash and Nano, GLM 5.3 and GLM 5.3 Flash | DeepSeek V4.1 Flash | Mistral Large 4 | Mistral Small 4 and Mistral Medium |
+|-----------------|------------------------------------------------------|---------------------|-----------------|------------------------------------|
+| `NONE` | refused | omitted (no reasoning) | refused | omitted (no reasoning) |
+| `MINIMAL` | `"low"` | `"low"` | `"low"` | `"high"` |
+| `LOW` | `"low"` | `"low"` | `"low"` | `"high"` |
+| `MEDIUM` | `"high"` | `"high"` | `"medium"` | `"high"` |
+| `HIGH` | `"high"` | `"high"` | `"high"` | `"high"` |
+| `XHIGH` | `"max"` | `"max"` | `"high"` | `"high"` |
+| `MAX` | `"max"` | `"max"` | `"high"` | `"high"` |
 
 Mistral Small 4 and Mistral Medium reason or do not: their API supports only `"none"` and `"high"`. They declare no `reasoning_levels`, so they are held to `inference.llm.mistral.default_reasoning_levels`, which names `"high"` alone. The older `prompt_mode = "reasoning"` parameter is refused by every current Mistral model.
 
 Until 0.140.0 the map's only level was `reasoning`, sent as `"high"`. A `pipelex.toml` that still names it is read as `high`, and `pipelex migrate` writes that into the file (ledger entry `pipelex-config@10`). A file copied whole from an earlier kit then keeps sending `"high"` for every effort: delete the map from it to take the packaged one above.
 
-Mistral 5 Flash, Mistral 5 Nano and Mistral Large 4 always reason: their API refuses `"none"`, and they reason when the request leaves the parameter out, so they list the `thinking_cannot_be_disabled` constraint and `NONE` on them is refused with an `LLMCapabilityError` before the call is sent.
+Mistral 5 Flash, Mistral 5 Nano, Mistral Large 4, GLM 5.3 and GLM 5.3 Flash always reason: Mistral's API refuses `"none"`, and they reason when the request leaves the parameter out, so they list the `thinking_cannot_be_disabled` constraint and `NONE` on them is refused with an `LLMCapabilityError` before the call is sent.
 
 Mistral does not support `reasoning_budget` or `thinking_mode = "adaptive"`. Both raise `LLMCapabilityError`.
 
@@ -489,7 +489,7 @@ The behavior of `ReasoningEffort.NONE` varies by provider:
 - **OpenAI**: Sends `reasoning_effort="none"` to the API, which is a valid API value that minimizes reasoning. A model that does not declare `none` among its `reasoning_levels` gets its lowest accepted level instead.
 - **Anthropic**: Disabled via `effort_to_level_map` gate — no `thinking` parameter is sent.
 - **Google**: Disabled via `effort_to_level_map` gate, sets `thinking_budget=0`.
-- **Mistral**: Omits `reasoning_effort` (no reasoning). A model that lists `thinking_cannot_be_disabled`, such as Mistral 5 Flash, Mistral 5 Nano and Mistral Large 4, refuses it with an `LLMCapabilityError`.
+- **Mistral**: Omits `reasoning_effort` (no reasoning). A model that lists `thinking_cannot_be_disabled`, such as Mistral 5 Flash, Mistral Large 4 or GLM 5.3, refuses it with an `LLMCapabilityError`.
 
 ---
 
