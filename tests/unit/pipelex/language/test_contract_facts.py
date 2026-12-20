@@ -5,9 +5,11 @@ from typing import Annotated, Any
 import pytest
 import regex
 from pydantic import create_model
+from pytest_mock import MockerFixture
 
 from pipelex.core.concepts.contract_fact_projection import ContractFacts
 from pipelex.core.concepts.exceptions import ContractFactInvalidError
+from pipelex.language import contract_facts
 from pipelex.language.contract_facts import (
     _CACHE_MISS,  # pyright: ignore[reportPrivateUsage]
     _COMPILE_VERDICTS,  # pyright: ignore[reportPrivateUsage]
@@ -120,16 +122,18 @@ class TestContractFacts:
         findings = value_findings(facts=facts, site_type=site_type, default_value=default_value)
         assert [(finding.fact, finding.reason) for finding in findings] == [(fact, ContractFactReason.VALUE_BREAKS_CONTRACT)]
 
-    def test_a_catastrophic_pattern_is_stopped_and_refuses_the_value(self) -> None:
-        """A pattern that backtracks without bound is searched with a time limit: the value is refused, never let through,
-        and the search returns within a small multiple of the limit rather than doubling with each character.
+    def test_a_catastrophic_pattern_is_stopped_and_refuses_the_value(self, mocker: MockerFixture) -> None:
+        """A pattern that backtracks without bound is searched with a time limit, which the engine is given and stops at:
+        the value is refused, never let through.
         """
-        started = time.perf_counter()
-        message = constraint_break_message(value="a" * 40 + "!", facts={"pattern": "^(a|aa)+$"})
-        elapsed = time.perf_counter() - started
+        pattern = "^(a|aa)+$"
+        engine = mocker.Mock(wraps=regex.compile(pattern))
+        mocker.patch.object(contract_facts, "_compiled_pattern", return_value=engine)
+        message = constraint_break_message(value="a" * 40 + "!", facts={"pattern": pattern})
         assert message is not None
-        assert "could not be checked against the pattern" in message
-        assert elapsed < 20 * PATTERN_SEARCH_TIMEOUT_SECONDS
+        assert f"the search passed its time limit of {PATTERN_SEARCH_TIMEOUT_SECONDS} s" in message
+        # A search the engine stops early is made again for the time left, so the first limit given is the longest.
+        assert max(call.kwargs["timeout"] for call in engine.search.call_args_list) == PATTERN_SEARCH_TIMEOUT_SECONDS
 
     def test_a_spent_search_budget_refuses_the_next_value_without_searching_it(self) -> None:
         """Values sharing a budget stop being searched once it is spent: the next one is refused as not checked, at once,
