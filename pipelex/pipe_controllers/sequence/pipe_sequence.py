@@ -41,6 +41,7 @@ from pipelex.pipe_controllers.binding.exceptions import BindingStepRunError
 from pipelex.pipe_controllers.controller_walk_memo import copy_of_needed_inputs, current_library_state, is_independent_of_walk
 from pipelex.pipe_controllers.one_item_list import OneItemListWrap
 from pipelex.pipe_controllers.pipe_controller import PipeController
+from pipelex.pipe_controllers.returned_multiplicity import refuse_unhonoured_request
 from pipelex.pipe_controllers.sequence.exceptions import PipeSequenceValueError
 from pipelex.pipe_controllers.sequence.sequence_typed_flow import (
     DerivedBinding,
@@ -1111,6 +1112,9 @@ class PipeSequence(PipeController):
         runtime_bindings: dict[int, DerivedBinding] = {}
         # The wrap owed when the sequence declares a list and its last step gives one value, decided as that step runs.
         wrap: OneItemListWrap | None = None
+        # The pipe of the last step, when the count the sequence's caller asks for reaches it: a step with a count of its own asks
+        # for that one, a batched step always gives a list, and a binding what its path derives.
+        asked_last_pipe: PipeAbstract | None = None
         # The sequence records how many steps it runs as it starts. Each step's pipe is named by its invocation path,
         # whose `step_<n>` segment is the step's number among the steps the author wrote.
         self._register_execution_data(job_metadata=job_metadata, execution_data={"step_count": self.traced_step_count()})
@@ -1135,21 +1139,24 @@ class PipeSequence(PipeController):
                 self._refuse_runtime_consumer_mismatch(
                     step_index=sub_pipe_index, step=sub_pipe, typed_flow=typed_flow, runtime_bindings=runtime_bindings
                 )
-            # Only the last step should apply the final_stuff_code
+            # Only the last step gives the sequence's result, so it alone takes the code and the count the caller asks for
             if is_last_step:
                 last_pipe = get_required_pipe(pipe_code=sub_pipe.pipe_code, referring_pipe_code=self.code)
+                is_request_passed_on = sub_pipe.output_multiplicity is None and sub_pipe.batch_params is None
+                if is_request_passed_on:
+                    asked_last_pipe = last_pipe
                 wrap = OneItemListWrap.make_if_owed(
                     controller=self,
                     giving_pipe=last_pipe,
                     given_spec=sub_pipe.result_spec(step_pipe=last_pipe),
-                    is_request_passed_on=sub_pipe.output_multiplicity is None,
+                    is_request_passed_on=is_request_passed_on,
                     pipe_run_params=pipe_run_params,
                 )
                 sub_pipe_run_params = wrap.giving_run_params() if wrap else pipe_run_params
                 # A copy of its own: the step writes its count and its batch into the run params it is given.
                 sub_pipe_run_params = sub_pipe_run_params.model_copy()
             else:
-                sub_pipe_run_params = pipe_run_params.model_copy(update=({"final_stuff_code": None}))
+                sub_pipe_run_params = pipe_run_params.model_copy(update={"final_stuff_code": None, "output_multiplicity": None})
             # A step that batches runs as the PipeBatch made for it, at the step's own segment.
             pipe_output = await sub_pipe.run_pipe(
                 calling_pipe_code=self.code,
@@ -1162,6 +1169,13 @@ class PipeSequence(PipeController):
 
         # A wrapped value is stored under the caller's result as the list it became, and the last step keeps its own under its result.
         is_wrapped = wrap is not None and wrap.apply(working_memory=evolving_memory, output_name=output_name, job_metadata=job_metadata)
+        refuse_unhonoured_request(
+            asked_multiplicity=pipe_run_params.output_multiplicity,
+            asked_pipe=self,
+            giving_pipe=asked_last_pipe,
+            working_memory=evolving_memory,
+            pipe_run_params=pipe_run_params,
+        )
         if output_name and not is_wrapped:
             self._store_output_under_result(working_memory=evolving_memory, output_name=output_name)
         return PipeOutput(

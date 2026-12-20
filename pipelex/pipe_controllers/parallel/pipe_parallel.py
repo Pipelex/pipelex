@@ -530,11 +530,14 @@ class PipeParallel(PipeController):
 
         async def _run_branch(*, branch_index: int) -> PipeOutput:
             sub_pipe = self.parallel_sub_pipes[branch_index]
+            # The count this pipe's caller asks for is asked of the combined output, which no branch gives.
+            branch_run_params = pipe_run_params.make_deep_copy()
+            branch_run_params.output_multiplicity = None
             return await sub_pipe.run_pipe(
                 calling_pipe_code=self.code,
                 job_metadata=job_metadata.for_child_at(segment=branch_segment(branch_number=branch_index + 1)),
                 working_memory=working_memory.make_deep_copy(),
-                sub_pipe_run_params=pipe_run_params.make_deep_copy(),
+                sub_pipe_run_params=branch_run_params,
                 library_crate=library_crate,
             )
 

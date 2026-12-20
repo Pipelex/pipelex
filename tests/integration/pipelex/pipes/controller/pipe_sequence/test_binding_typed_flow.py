@@ -765,9 +765,10 @@ class TestBindingTypedFlow:
         assert message_fragment in str(exc_info.value)
 
     @pytest.mark.asyncio(loop_scope="class")
-    async def test_a_single_binding_over_a_root_the_run_made_a_list_is_a_run_error(self) -> None:
-        """Regression: a count asked of the whole run reaches the sequence's own steps, so the step typed as writing one invoice
-        wrote two, and the binding of its total returned the first total alone. It now refuses to choose.
+    async def test_a_count_asked_of_the_run_is_not_asked_of_the_step_a_final_binding_reads(self) -> None:
+        """Regression: a count asked of the whole run reached the sequence's own steps, so the step typed as writing one invoice
+        wrote two, and the binding of its total returned the first total alone. The step now writes the one invoice it is typed as
+        writing, and the sequence, whose binding gives one total where two are asked for, is what the failure names.
         """
         with pytest.raises(PipelexError) as exc_info:
             await PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.DRY).execute(
@@ -776,7 +777,7 @@ class TestBindingTypedFlow:
 
         message = str(exc_info.value)
         assert "Pipe 'read_written_total' failed" in message
-        assert "Binding 'invoice.total' was derived as a single value, but its root 'invoice' holds a list of 2 items" in message
+        assert "Pipe 'read_written_total' is asked for 2 outputs, but its last step does not take the request, and gave a single value" in message
 
     @pytest.mark.asyncio(loop_scope="class")
     @pytest.mark.parametrize(

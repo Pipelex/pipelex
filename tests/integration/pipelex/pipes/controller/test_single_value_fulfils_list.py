@@ -500,7 +500,7 @@ default_outcome = "fail"
         assert problem.code == CoreCode.PIPE_OUTPUT_MULTIPLICITY
         assert problem.params is not None
         assert problem.params.as_wire() == {"pipe": "split_words", "output": "output", "declared": "single", "produced": "list"}
-        assert "Remove `nb_output` or `multiple_output` from the step running it" in str(exc_info.value.__cause__)
+        assert "Remove `nb_output` or `multiple_output` from the step asking for it" in str(exc_info.value.__cause__)
 
     async def test_a_pipe_declared_as_a_list_returning_one_value_is_not_wrapped(self) -> None:
         """Wrapping follows the declaration, so it never hides a pipe that promised a list and returned one value."""

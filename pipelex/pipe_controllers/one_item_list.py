@@ -14,7 +14,7 @@ from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
-from pipelex.pipe_controllers.returned_multiplicity import is_list_of_values, raise_undeclared_multiplicity
+from pipelex.pipe_controllers.returned_multiplicity import is_list_of_values, raise_undeclared_multiplicity, raise_unhonoured_request
 from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_to_apply
 
 if TYPE_CHECKING:
@@ -34,6 +34,7 @@ class OneItemListWrap(NamedTuple):
             shape contradicts the one it derives.
         is_list_asked: Whether the giving pipe is asked for several outputs by the controller's own caller. It returns a list when
             it honours the request, such as a `PipeLLM`, and one value when it cannot, such as a `PipeCompose`.
+        asked_count: The count the controller's caller asks for, if any, which a list of one item does not fulfil.
         pipe_run_params: The controller's run params.
         final_stuff_code: The code the controller's caller gives its result. Kept apart from the run params, which a pipe run with
             them may change.
@@ -42,6 +43,7 @@ class OneItemListWrap(NamedTuple):
     controller: "PipeAbstract"
     giving_pipe: "PipeAbstract | None"
     is_list_asked: bool
+    asked_count: int | None
     pipe_run_params: PipeRunParams
     final_stuff_code: str | None
 
@@ -77,6 +79,7 @@ class OneItemListWrap(NamedTuple):
             controller=controller,
             giving_pipe=giving_pipe,
             is_list_asked=is_request_passed_on and asked_multiplicity is not None,
+            asked_count=resolution.specific_output_count,
             pipe_run_params=pipe_run_params,
             final_stuff_code=pipe_run_params.final_stuff_code,
         )
@@ -103,7 +106,8 @@ class OneItemListWrap(NamedTuple):
             Whether the value was wrapped: an absent one leaves nothing to wrap, and a list the caller asked for is the result.
 
         Raises:
-            PipeRouterError: The giving pipe returned a list, which neither its declaration nor the caller asks for.
+            PipeRouterError: The giving pipe returned a list, which neither its declaration nor the caller asks for, or the caller
+                asks for a count and one value was given.
         """
         given_stuff = working_memory.resolve_main_stuff()
         if isinstance(given_stuff, AbsenceRecord):
@@ -112,6 +116,14 @@ class OneItemListWrap(NamedTuple):
             if self.is_list_asked:
                 return False
             self._refuse_returned_list(giving_pipe=self.giving_pipe)
+        if self.asked_count is not None:
+            # What reads the result expects that count, which a list of one would not give it.
+            raise_unhonoured_request(
+                asked_multiplicity=self.asked_count,
+                asked_pipe=self.controller,
+                giving_pipe=self.giving_pipe if self.is_list_asked else None,
+                pipe_run_params=self.pipe_run_params,
+            )
         items: list[StuffContent] = [given_stuff.content]
         content: ListContent[StuffContent] = ListContent(items=items)
         # A value asked for as a list and given as one value took the caller's code with it, so the list then makes its own.
@@ -126,21 +138,14 @@ class OneItemListWrap(NamedTuple):
     def _refuse_returned_list(self, *, giving_pipe: "PipeAbstract") -> NoReturn:
         pipe_code = giving_pipe.code
         declared_ref = giving_pipe.output.to_bundle_representation(relative_to_domain=giving_pipe.domain_code)
-        msg: str
-        if giving_pipe.output.is_multiple():
-            msg = (
-                f"The last step of '{self.controller.code}' asks pipe '{pipe_code}' for a single output, but '{pipe_code}', whose output is "
-                f"declared '{declared_ref}', returned a list. Remove `nb_output` or `multiple_output` from the step running it."
-            )
-        else:
-            list_ref = StuffSpec(concept=giving_pipe.output.concept, multiplicity=True).to_bundle_representation(
-                relative_to_domain=giving_pipe.domain_code
-            )
-            msg = (
-                f"Pipe '{pipe_code}' declares its output as '{declared_ref}', a single value, but its run for '{self.controller.code}' "
-                f"returned a list. Declare its output as '{list_ref}', as must the inner pipe or the function's return type that gives it, or "
-                "make it return a single value."
-            )
+        list_ref = StuffSpec(concept=giving_pipe.output.concept, multiplicity=True).to_bundle_representation(
+            relative_to_domain=giving_pipe.domain_code
+        )
+        msg = (
+            f"Pipe '{pipe_code}' declares its output as '{declared_ref}', a single value, but its run for '{self.controller.code}' "
+            f"returned a list. Declare its output as '{list_ref}', as must the inner pipe or the function's return type that gives it, or "
+            "make it return a single value."
+        )
         raise_undeclared_multiplicity(message=msg, returning_pipe_code=pipe_code, is_list_declared=False, pipe_run_params=self.pipe_run_params)
 
     def _trace(self, *, list_stuff: "Stuff", item_stuff: "Stuff", job_metadata: "JobMetadata") -> None:

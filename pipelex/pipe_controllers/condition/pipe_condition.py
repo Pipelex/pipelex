@@ -42,6 +42,7 @@ from pipelex.pipe_controllers.condition.special_outcome import SpecialOutcome
 from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, is_independent_of_walk
 from pipelex.pipe_controllers.one_item_list import OneItemListWrap
 from pipelex.pipe_controllers.pipe_controller import PipeController
+from pipelex.pipe_controllers.returned_multiplicity import refuse_unhonoured_request
 from pipelex.pipe_machinery.memory_writes import AlternativeWrites, MemoryWrite, SlotTaint, merge_alternative_writes, write_after_lift
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_machinery.template_guard_lint import lint_authored_template
@@ -792,6 +793,7 @@ class PipeCondition(PipeController):
 
         # Recorded only now: a choice whose pipe cannot run is a failure of the condition, never an outcome it took.
         self._record_resolution(job_metadata=job_metadata, evaluated_expression=evaluated_expression, outcome=outcome)
+        asked_multiplicity = pipe_run_params.output_multiplicity
         wrap = self._owed_wrap(outcome_pipe=chosen_pipe, pipe_run_params=pipe_run_params)
         pipe_output = await get_pipe_router().run(
             pipe_job=PipeJobFactory.make_pipe_job(
@@ -805,6 +807,13 @@ class PipeCondition(PipeController):
         )
         if wrap:
             wrap.apply(working_memory=pipe_output.working_memory, output_name=output_name, job_metadata=job_metadata)
+        refuse_unhonoured_request(
+            asked_multiplicity=asked_multiplicity,
+            asked_pipe=self,
+            giving_pipe=chosen_pipe,
+            working_memory=pipe_output.working_memory,
+            pipe_run_params=pipe_run_params,
+        )
         return pipe_output
 
     def _owed_wrap(self, *, outcome_pipe: PipeAbstract, pipe_run_params: PipeRunParams) -> OneItemListWrap | None:
@@ -948,6 +957,7 @@ class PipeCondition(PipeController):
         # after the condition read the value a live run falls back to when nothing matches. The graph
         # then shows the condition's result as one stuff that every outcome produces, which the merge
         # registered below records.
+        asked_multiplicity = pipe_run_params.output_multiplicity
         received_stuff_codes = {stuff.stuff_code for stuff in working_memory.root.values()}
         outcome_slots: list[DryRunOutcomeSlot] = []
         outcome_pipes = self.outcome_group_pipes()
@@ -964,6 +974,14 @@ class PipeCondition(PipeController):
             )
             if wrap:
                 wrap.apply(working_memory=outcome_output.working_memory, output_name=output_name, job_metadata=job_metadata)
+            # Each outcome is compared, since the step running this condition sees the last one's result alone.
+            refuse_unhonoured_request(
+                asked_multiplicity=asked_multiplicity,
+                asked_pipe=self,
+                giving_pipe=outcome_pipe,
+                working_memory=outcome_output.working_memory,
+                pipe_run_params=outcome_run_params,
+            )
             outcome_slots.append(
                 DryRunOutcomeSlot(
                     declared_concept=outcome_pipe.output.concept.code,
