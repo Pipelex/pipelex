@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Annotated, Any, NamedTuple, TypeVar, cast
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -85,6 +85,7 @@ from pipelex_api.schemas.models import (
     PipelexApiStartRequest,
     PipelexApiStartResponse,
     PipelineApiExtras,
+    PipelineApiStartExtras,
     RunRequest,
 )
 from pipelex_api.security import AuthMode, get_auth_mode
@@ -835,8 +836,14 @@ def _refuse_reserved_object_keys(request_data: dict[str, Any]) -> None:
         raise ReservedObjectKeyError(msg, keys=[shown_key])
 
 
-def _validate_extras(request_data: dict[str, Any]) -> PipelineApiExtras:
-    """Validate the API-server-only fields `PipelineApiExtras` declares, read straight off the body.
+_ExtrasT = TypeVar("_ExtrasT", bound=PipelineApiExtras)
+
+
+def _validate_extras(request_data: dict[str, Any], *, extras_model: type[_ExtrasT]) -> _ExtrasT:
+    """Validate the API-server-only fields `extras_model` declares, read straight off the body.
+
+    `/execute` validates against `PipelineApiExtras` and `/start` against `PipelineApiStartExtras`, which adds the fields
+    only `/start` reads, so a start-only field sent to `/execute` is an undeclared key, ignored as any other.
 
     The whole body is validated rather than a hand-copied subset of its keys: the model
     ignores keys it does not declare, so a field added to it is read off the wire with no
@@ -849,7 +856,7 @@ def _validate_extras(request_data: dict[str, Any]) -> PipelineApiExtras:
     `security.input_url_refused`, whatever else failed (`callback_url_refusal_in`).
     """
     try:
-        return PipelineApiExtras.model_validate(request_data)
+        return extras_model.model_validate(request_data)
     except ValidationError as exc:
         faults = exc.errors()
         raise (callback_url_refusal_in(faults=faults) or refused_request_error(faults=faults, located_by_request_part=False)) from exc
@@ -881,7 +888,7 @@ def _coerce_correlation_field(value: Any) -> str | None:
 
 
 class _ParsedRunRequest(NamedTuple):
-    """A run request's body as the routes read it: the typed request, its extras, and its raw bytes."""
+    """An `/execute` request's body as the route reads it: the typed request, its extras, and its raw bytes."""
 
     run_request: RunRequest
     extras: PipelineApiExtras
@@ -889,14 +896,35 @@ class _ParsedRunRequest(NamedTuple):
     """The raw body, which a method sent as `files` is read from, keeping what only the JSON text holds."""
 
 
+class _ParsedStartRequest(NamedTuple):
+    """A `/start` request's body as the route reads it: the typed request, its start extras, and its raw bytes."""
+
+    run_request: RunRequest
+    extras: PipelineApiStartExtras
+    body: bytes
+    """The raw body, which a method sent as `files` is read from, keeping what only the JSON text holds."""
+
+
 async def _parse_request(request: Request) -> _ParsedRunRequest:
+    """Parse and validate an `/execute` request's body (`_parse_body`)."""
+    run_request, extras, body = await _parse_body(request, extras_model=PipelineApiExtras)
+    return _ParsedRunRequest(run_request=run_request, extras=extras, body=body)
+
+
+async def _parse_start_request(request: Request) -> _ParsedStartRequest:
+    """Parse and validate a `/start` request's body (`_parse_body`), its start-only extras included."""
+    run_request, extras, body = await _parse_body(request, extras_model=PipelineApiStartExtras)
+    return _ParsedStartRequest(run_request=run_request, extras=extras, body=body)
+
+
+async def _parse_body(request: Request, *, extras_model: type[_ExtrasT]) -> tuple[RunRequest, _ExtrasT, bytes]:
     """Parse and validate the request body.
 
     Splits the body into:
       1. The upstream `RunRequest` (pipe_code, mthds_contents, inputs, …),
          parsed as plain JSON by `_decode_body`, then refused by `_refuse_reserved_object_keys` if it carries a class marker.
-      2. `PipelineApiExtras` (pipeline_run_id, callback_urls, orchestration_mode,
-         storage_scope, analytics_groups) validated by Pydantic — callback_urls
+      2. `extras_model`, `PipelineApiExtras` or `/start`'s `PipelineApiStartExtras` (pipeline_run_id, callback_urls,
+         orchestration_mode, storage_scope, analytics_groups, …) validated by Pydantic — callback_urls
          are checked for scheme + private/loopback hosts to harden against SSRF.
 
     Body size is capped upstream by `request_body_size_middleware`.
@@ -916,7 +944,7 @@ async def _parse_request(request: Request) -> _ParsedRunRequest:
     # earliest known identity onto the request).
     request.state.pipe_code = _coerce_correlation_field(request_data.get("pipe_code"))
     request.state.pipeline_run_id = _coerce_correlation_field(request_data.get("pipeline_run_id"))
-    extras = _validate_extras(request_data)
+    extras = _validate_extras(request_data, extras_model=extras_model)
     try:
         run_request = RunRequest.from_body(request_data)
     except ValidationError as exc:
@@ -926,7 +954,7 @@ async def _parse_request(request: Request) -> _ParsedRunRequest:
         # instead, which needs no catch here: it is a `PipelexError` carrying `request.invalid` or
         # `request.unsupported`, and the global handler answers it with its code.
         raise refused_request_error(faults=exc.errors(), located_by_request_part=False) from exc
-    return _ParsedRunRequest(run_request=run_request, extras=extras, body=body)
+    return run_request, extras, body
 
 
 class _ResolvedRunSource(NamedTuple):
@@ -1175,7 +1203,7 @@ async def execute(request: Request) -> JSONResponse:
 )
 async def start(
     request: Request,
-    parsed: Annotated[_ParsedRunRequest, Depends(_parse_request)],
+    parsed: Annotated[_ParsedStartRequest, Depends(_parse_start_request)],
 ) -> PipelexApiStartResponse:
     """Start a method run and return its pipeline_run_id with a 202 ack (MTHDS Protocol `POST /start`).
 

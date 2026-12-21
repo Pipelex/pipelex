@@ -297,11 +297,11 @@ class RunRequest(BaseModel):
         has_bundle = request_body.get("bundle_b64") is not None or request_body.get("files") is not None
         if request_body.get("pipe_code") is not None or mthds_contents or has_bundle or request_body.get("method_ref") is not None:
             return
-        # `PipelineApiExtras` is defined below in this module — resolved at call time, which is
+        # `PipelineApiStartExtras` is defined below in this module — resolved at call time, which is
         # always after import. Its fields are the API-server-only keys the routes DO handle —
-        # `_validate_extras` validates the body against this very model — so naming one of them
-        # as "not handled" would be a lie.
-        handled_keys = set(cls.model_fields) | set(PipelineApiExtras.model_fields) | {"mthds_content"}
+        # `_validate_extras` validates the body against it, or against `PipelineApiExtras`, whose fields
+        # it extends — so naming one of them as "not handled" would be a lie.
+        handled_keys = set(cls.model_fields) | set(PipelineApiStartExtras.model_fields) | {"mthds_content"}
         unhandled_keys = sorted(key for key in request_body if key not in handled_keys)
         if not unhandled_keys:
             return
@@ -583,11 +583,11 @@ class PipelineApiExtras(BaseModel):
     are defined and handled by the implementation that owns them). The upstream
     protocol models don't know about `callback_urls`.
 
-    `storage_scope`, `read_scope`, `analytics_groups`, `method_key`, `capture_pipe_codes`, `max_declared_item_count`,
-    `template_bindings` and `validated_runtime_version` are the host-computed run context: data a multi-tenant host knows
-    about its own tenancy and sends in the
-    body, as opposed to the caller's identity, which arrives on a trusted header. The
-    runtime carries them opaquely and validates them again at its own seam.
+    `storage_scope`, `read_scope`, `analytics_groups`, `method_key`, `capture_pipe_codes`, `max_declared_item_count` and
+    `template_bindings` are the host-computed run context: data a multi-tenant host knows about its own tenancy and sends
+    in the body, as opposed to the caller's identity, which arrives on a trusted header. The runtime carries them opaquely
+    and validates them again at its own seam. `/start` reads one more, `validated_runtime_version`
+    (`PipelineApiStartExtras`).
     """
 
     model_config = ConfigDict(extra="ignore")
@@ -602,12 +602,6 @@ class PipelineApiExtras(BaseModel):
     capture_pipe_codes: bool | None = Field(default=None, description=_CAPTURE_PIPE_CODES_DESCRIPTION)
     max_declared_item_count: RequestMaxDeclaredItemCount = max_declared_item_count_field()
     template_bindings: list[TemplateBinding] | None = Field(default=None, description=_TEMPLATE_BINDINGS_DESCRIPTION)
-    validated_runtime_version: str | None = Field(
-        default=None,
-        description=_VALIDATED_RUNTIME_VERSION_DESCRIPTION,
-        pattern=_VALIDATED_RUNTIME_VERSION_PATTERN,
-        max_length=_VALIDATED_RUNTIME_VERSION_MAX_LENGTH,
-    )
 
     @field_validator("method_key")
     @classmethod
@@ -727,12 +721,28 @@ class PipelineApiExtras(BaseModel):
         return value
 
 
+class PipelineApiStartExtras(PipelineApiExtras):
+    """Validates the API-server-only fields on `/start` requests: every `/execute` extension plus the start-only ones.
+
+    `validated_runtime_version` is the host's validation stamp for the method, which lets the orchestrator's worker skip
+    validating the method again before the run. `/execute` loads the method in the request and has no worker to tell, so
+    it does not read the field: on its body it is an undeclared key, ignored as any other.
+    """
+
+    validated_runtime_version: str | None = Field(
+        default=None,
+        description=_VALIDATED_RUNTIME_VERSION_DESCRIPTION,
+        pattern=_VALIDATED_RUNTIME_VERSION_PATTERN,
+        max_length=_VALIDATED_RUNTIME_VERSION_MAX_LENGTH,
+    )
+
+
 class PipelexApiStartRequest(StartRequest):
     """Documented body of `POST /start` — the protocol's `StartRequest` plus THIS server's extensions.
 
     Used only to publish the OpenAPI request schema: the protocol model no
     longer advertises implementation extensions, so this server documents the
-    ones it implements itself. Wire validation happens in `PipelineApiExtras`.
+    ones it implements itself. Wire validation happens in `PipelineApiStartExtras`.
     """
 
     callback_urls: list[str] | None = Field(default=None, description=_CALLBACK_URLS_DESCRIPTION)

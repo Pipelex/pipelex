@@ -1138,7 +1138,7 @@ paths:
 
                 longer advertises implementation extensions, so this server documents the
 
-                ones it implements itself. Wire validation happens in `PipelineApiExtras`.'
+                ones it implements itself. Wire validation happens in `PipelineApiStartExtras`.'
         required: true
       responses:
         '202':
