@@ -37,6 +37,7 @@ from pipelex.cogt.llm.provider_schema_name import provider_schema_class, restore
 from pipelex.cogt.llm.structured_output import StructureMethod
 from pipelex.cogt.llm.thinking_budget import fit_thinking_budget
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
+from pipelex.cogt.model_backends.constraints import ListedConstraint
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
 from pipelex.cogt.usage.token_category import NbTokensByCategoryDict
 from pipelex.config import get_config
@@ -282,12 +283,7 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
             case ThinkingMode.ADAPTIVE:
                 anthropic_effort = get_config().inference.llm.anthropic.get_reasoning_level(effort=effort)
                 if anthropic_effort is None:
-                    # NONE effort means don't enable thinking at all
-                    return _ThinkingParams(
-                        thinking=None,
-                        output_config=None,
-                        suppress_temperature=False,
-                    )
+                    return cls._thinking_off_params(inference_model=inference_model)
                 thinking_config: ThinkingConfigParam = {"type": "adaptive"}
                 output_config = OutputConfigParam(effort=anthropic_effort)  # type: ignore[typeddict-item]  # pyright: ignore[reportArgumentType]
                 return _ThinkingParams(
@@ -298,12 +294,7 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
             case ThinkingMode.MANUAL:
                 anthropic_effort = get_config().inference.llm.anthropic.get_reasoning_level(effort=effort)
                 if anthropic_effort is None:
-                    # NONE effort means don't enable thinking
-                    return _ThinkingParams(
-                        thinking=None,
-                        output_config=None,
-                        suppress_temperature=False,
-                    )
+                    return cls._thinking_off_params(inference_model=inference_model)
                 budget = get_config().inference.llm.get_reasoning_budget(
                     family=cls.reasoning_budget_family,
                     effort=effort,
@@ -324,6 +315,21 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
             case ThinkingMode.NONE:
                 msg = f"Model '{inference_model.desc}' does not support reasoning (thinking_mode=none)"
                 raise LLMCapabilityError(msg).with_params(capability="reasoning")
+
+    @classmethod
+    def _thinking_off_params(cls, *, inference_model: InferenceModelSpec) -> _ThinkingParams:
+        """Build the params of a request that asks for no thinking, which a model that always thinks would ignore and think anyway."""
+        if ListedConstraint.THINKING_CANNOT_BE_DISABLED in inference_model.listed_constraints:
+            msg = (
+                f"Model '{inference_model.desc}' cannot turn thinking off, so it cannot take reasoning_effort 'none': "
+                f"set another reasoning effort, or remove the reasoning setting"
+            )
+            raise LLMCapabilityError(msg).with_params(capability="turning its reasoning off")
+        return _ThinkingParams(
+            thinking=None,
+            output_config=None,
+            suppress_temperature=False,
+        )
 
     @classmethod
     def _build_thinking_params_for_budget(

@@ -1,9 +1,14 @@
+import tomllib
+from typing import Any
+
 import pytest
 from pytest_mock import MockerFixture
 
 from pipelex.cogt.exceptions import LLMCapabilityError
 from pipelex.cogt.llm.llm_job_components import LLMJobParams, ReasoningEffort
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
+from pipelex.cogt.model_backends.constraints import ListedConstraint
+from pipelex.kit.paths import get_kit_configs_dir
 from pipelex.providers.anthropic.anthropic_config import AnthropicConfig
 from pipelex.providers.anthropic.anthropic_llm_worker import AnthropicLLMWorker
 
@@ -152,6 +157,33 @@ class TestAnthropicReasoning:
         assert result.thinking is None
         assert result.suppress_temperature is False
         budget_mock.assert_not_called()
+
+    def test_adaptive_mode_effort_none_sends_no_thinking(self, mocker: MockerFixture):
+        worker = _make_worker(mocker, thinking_mode=ThinkingMode.ADAPTIVE)
+        worker.inference_model.listed_constraints = [ListedConstraint.TEMPERATURE_UNSUPPORTED]
+        _mock_config(mocker)
+        job_params = LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.NONE)
+        result = worker._build_thinking_params(inference_model=worker.inference_model, job_params=job_params, max_tokens=100000)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        assert result.thinking is None
+        assert result.output_config is None
+
+    @pytest.mark.parametrize("is_structured", [False, True])
+    @pytest.mark.parametrize("thinking_mode", [ThinkingMode.ADAPTIVE, ThinkingMode.MANUAL])
+    def test_effort_none_is_refused_on_a_model_that_always_thinks(self, mocker: MockerFixture, thinking_mode: ThinkingMode, is_structured: bool):
+        """The API would think anyway, so the request check refuses the setting rather than dropping it."""
+        worker = _make_worker(mocker, thinking_mode=thinking_mode)
+        worker.inference_model.max_tokens = 64000
+        worker.inference_model.listed_constraints = [ListedConstraint.THINKING_CANNOT_BE_DISABLED]
+        _mock_config(mocker)
+        job_params = LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.NONE)
+        with pytest.raises(LLMCapabilityError, match="cannot turn thinking off"):
+            AnthropicLLMWorker.check_request(inference_model=worker.inference_model, job_params=job_params, is_structured=is_structured)
+
+    @pytest.mark.parametrize("handle", ["claude-5.6-opus", "claude-5.6-sonnet"])
+    def test_the_kit_models_that_always_think_say_so(self, handle: str):
+        backend_file = get_kit_configs_dir() / "inference" / "backends" / "anthropic.toml"
+        model_table: dict[str, Any] = tomllib.loads(backend_file.read_text(encoding="utf-8"))[handle]
+        assert "thinking_cannot_be_disabled" in model_table["listed_constraints"]
 
     def test_effort_budget_capped_by_max_tokens(self, mocker: MockerFixture):
         """Effort-resolved budget is capped to leave a quarter of max_tokens for the answer when max_tokens is small."""
