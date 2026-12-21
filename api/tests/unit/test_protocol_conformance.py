@@ -193,17 +193,17 @@ class TestProtocolConformance:
         )
 
         # --- fake orchestrator: deliver in-process --------------------------------
-        async def fake_start(*, pipe_job: Any, delivery_assignment: DeliveryAssignment) -> PipelexPipeDispatchAck:
+        async def fake_start(*, order: Any, method: Any, delivery_assignment: DeliveryAssignment) -> PipelexPipeDispatchAck:  # noqa: ARG001
             await DeliveryExecutor().execute(
                 pipe_output=None,
                 storage_scope="conformance-caller",
                 read_scope=None,
-                pipeline_run_id=pipe_job.job_metadata.run_metadata.pipeline_run_id,
+                pipeline_run_id=order.pipeline_run_id,
                 delivery_assignment=delivery_assignment,
                 status=DeliveryStatus.COMPLETED,
             )
             return PipelexPipeDispatchAck(
-                pipeline_run_id=pipe_job.job_metadata.run_metadata.pipeline_run_id,
+                pipeline_run_id=order.pipeline_run_id,
                 workflow_id="wf-conformance-1",
             )
 

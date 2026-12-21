@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, NamedTuple, cast
@@ -8,20 +9,19 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from mthds.protocol.problem.registry import CoreCode
 from pipelex.base_exceptions import PipelexUnexpectedError
-from pipelex.config import get_config
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.errors.bundle_validation_failure import BundleValidationFailure
 from pipelex.errors.problem import ProblemView
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
-from pipelex.interpreter_hub import get_current_library_id_or_none
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.libraries.method_requirements import ensure_served_method_requirements_met
 from pipelex.libraries.method_tree_listing import MethodTreeListing, scoped_tree_listing
 from pipelex.pipe_run.exceptions import AsyncExecutionNotEnabledError
 from pipelex.pipe_run.pipe_run_protocol import PipeRunProtocol
 from pipelex.pipeline.exceptions import ValidateBundleError
+from pipelex.pipeline.pipe_run_order import OrderedMethod
 from pipelex.pipeline.pipeline_response import PipelexRunResultExecute, PipelexRunResultStart, RunState
-from pipelex.pipeline.pipeline_run_setup import pipeline_run_setup, release_run_setup
+from pipelex.pipeline.pipeline_run_setup import make_pipe_run_order
 from pipelex.pipeline.runner import PipelexMTHDSProtocol, refuse_method_files
 from pipelex.pipeline.validate_bundle_translation import translate_to_validate_bundle_error
 from pipelex.reporting.usage_records import apply_tokens_usage_wire_shape
@@ -89,13 +89,12 @@ from pipelex_api.schemas.models import (
 from pipelex_api.security import AuthMode, get_auth_mode
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Mapping
 
     from mthds.method_tree.file_entry import MethodFiles
     from mthds.protocol.pipe_output import VariableMultiplicity
     from mthds.protocol.pipeline_inputs import PipelineInputs
     from mthds.protocol.working_memory import WorkingMemoryAbstract
-    from pipelex.core.memory.working_memory import WorkingMemory
     from pipelex.methods.fetching import MethodProvenance
     from pipelex.pipe_run.delivery_assignment import DeliveryAssignment
     from pipelex.pipe_run.pipe_job import PipeJob
@@ -357,6 +356,30 @@ def _missing_bundle_validator_error(*, mode: str, api_config: ApiConfig) -> Miss
     return MissingBundleValidatorError(mode=mode).with_error_code(PipelexErrorCode.PLUGIN_NOT_FOUND)
 
 
+def _ordered_method_of(
+    *,
+    library_dirs: list[str] | None,
+    methods_dirs: list[Path] | None,
+    mthds_contents: list[str] | None,
+    submitted_files: Mapping[str, bytes] | None,
+) -> OrderedMethod:
+    """Where a started run's method is in this process: the one directory the route wrote its tree into, or its contents.
+
+    Raises:
+        PipelexUnexpectedError: The runner holds more than one library directory, or none beside no contents: the route
+            hands a started run exactly one method, so either is an in-process misuse.
+    """
+    if library_dirs:
+        if len(library_dirs) != 1 or mthds_contents is not None:
+            msg = "A started run's method is one written tree or content strings: the runner was handed several."
+            raise PipelexUnexpectedError(msg)
+        return OrderedMethod(method_dir=Path(library_dirs[0]), methods_dirs=methods_dirs)
+    if mthds_contents is None:
+        msg = "A started run carries its method: the runner was handed neither a written tree nor content strings."
+        raise PipelexUnexpectedError(msg)
+    return OrderedMethod(mthds_contents=mthds_contents, submitted_files=submitted_files or None)
+
+
 class ApiRunner(PipelexMTHDSProtocol):
     """API runner that dispatches `execute`, `start`, and `validate` through the per-call plugin registries.
 
@@ -475,46 +498,36 @@ class ApiRunner(PipelexMTHDSProtocol):
         callback_urls: list[str] | None = None,
         request_id: str | None = None,
         requested_orchestration_mode: str | None = None,
+        validated_runtime_version: str | None = None,
     ) -> PipelexRunResultStart:
-        """Start a method execution asynchronously without waiting for completion.
+        """Start a method run asynchronously: hand it to the resolved orchestrator, loading nothing.
 
-        Dispatch is orchestrator-agnostic: the rich `PipeJob` is built locally (so
-        `request_id`, `output_multiplicity`, `dynamic_output_concept_ref`, the run
-        registration, and telemetry all survive) and then handed to the resolved
-        `orchestration_mode`'s orchestrator via its fire-and-forget `start` arm, through the
-        hub's `OrchestratorRegistry`. The base imports no `temporalio` / orchestrator SDK; the
-        async-capable Temporal arm (returning a `workflow_id` immediately) is contributed by the
-        `pipelex-temporal` plugin when installed.
+        `/start` only dispatches. It does not judge the method's `requirements.txt`, load its library, resolve its entry
+        pipe, shape its inputs or open a tracer: the orchestrator's worker does all of that, and is the only process that
+        loads the method (`pipelex.pipeline.ordered_run_setup`). What the start keeps needs no method: the webhook
+        signing checks, the orchestration mode and its fire-and-forget capability, the parameters the host states for
+        the run (`make_pipe_run_order`, the checks a run's setup makes before it registers anything), the run's id,
+        minted here when the caller chose none, and the dispatch of a `PipeRunOrder` with the `OrderedMethod` saying
+        where the method is in this process. A method the worker cannot load fails as a run, with the typed error this
+        start answered while it loaded the method itself, recorded on the run.
 
-        `/start` is genuinely fire-and-forget, so it is HONEST about its capability: the resolved
-        mode's orchestrator is looked up and its `supports_fire_and_forget` checked BEFORE any
-        library load. A blocking-only orchestrator (the in-process `direct` base) cannot honor
-        async delivery, so it is refused with a 501 (`runtime.unsupported`) — use
-        `/execute` — rather than silently running blocking and acking. A mode with no registered
-        orchestrator fails loud with `MissingOrchestratorError` (carrying the install hint), also
-        before any library load.
+        `/start` is genuinely fire-and-forget, so it is HONEST about its capability: the resolved mode's orchestrator is
+        looked up and its `supports_fire_and_forget` checked before dispatch. A blocking-only orchestrator (the
+        in-process `direct` base) is refused with a 501 (`runtime.unsupported`) — use `/execute`. A mode with no
+        registered orchestrator fails loud with `MissingOrchestratorError` (carrying the install hint).
 
-        Once the orchestrator's `start` returned, dispatched or refused, the run's setup is released: its
-        tracer, its entry in this process's run registry and its library. The run goes on, if it does, where
-        the orchestrator put it, so this process keeps nothing of it, and a later run may take the same
-        `pipeline_run_id` as soon as the orchestrator no longer holds a run under it.
+        `pipeline_run_id` is the client-supplied run identifier, honored (the protocol lets an implementation decline
+        it), and `StartAck.pipeline_run_id` echoes it, or the one minted here. `callback_urls` are the caller's webhooks:
+        each receives the run's signed `run.finished` event, and a runner whose operator configured no signing secret
+        refuses them with a 422 before anything is dispatched. The deployment's own completion target,
+        `COMPLETION_CALLBACK_URL`, is notified beside them (`pipelex_api.run_webhooks`). `extra` is the protocol's
+        generic extension slot, which nothing on the wire reaches: a non-empty value is an in-process misuse and is
+        rejected. `request_id` rides the order to the worker for log correlation. `requested_orchestration_mode` is the
+        optional per-request backend override, resolved against the deployment's policy. `validated_runtime_version` is
+        the runtime version the host's validation stamp says validated the method: a worker running that version does
+        not validate it again, and any other validates it (load and dry run) before it runs.
 
-        `pipeline_run_id` is the client-supplied run identifier — this source-available runner
-        honors it (protocol: implementations MAY decline it, but then MUST 422;
-        we accept it, and `StartAck.pipeline_run_id` echoes it back as authoritative).
-        `callback_urls` is THIS server's extension (the caller's webhooks) — the wire
-        layer validates it (`PipelineApiExtras`) and passes it here by name. Each URL receives the
-        run's signed `run.finished` event, a failed run's problem in the caller's view, and a runner
-        whose operator configured no signing secret refuses them with a 422 before anything loads.
-        The deployment's own completion target, `COMPLETION_CALLBACK_URL`, is notified beside them,
-        with its own notice and signature (`pipelex_api.run_webhooks`).
-        `extra` is the protocol's generic extension slot; this runner's wire
-        extras are parsed by the route layer, so nothing reaches it — a
-        non-empty value is an in-process misuse and is rejected. `request_id`
-        is an API-layer extra threaded into `RunMetadata.request_id` for log
-        correlation, so it reaches the job a worker is handed. `requested_orchestration_mode` is the optional per-request backend override
-        (`PipelineApiExtras.orchestration_mode`); it is resolved against the deployment's
-        `api.toml` policy and a forbidden override is refused with a 422.
+        The ack carries no `crate_fingerprint`: no crate is built here, the worker builds it.
         """
         # The route resolves a method sent as `files` into a written tree before it calls this runner, which takes it
         # as its library directory, so the map reaches the runner only from in-process code, and is refused as the
@@ -525,16 +538,20 @@ class ApiRunner(PipelexMTHDSProtocol):
             # value here is a fault of the in-process code calling this runner, never the caller's.
             msg = f"ApiRunner defines no extension args beyond its named ones; got {sorted(extra)}."
             raise PipelexUnexpectedError(msg)
+        if inputs is not None and not isinstance(inputs, dict):
+            # The route passes the inputs as the caller sent them, a JSON object: a working memory reaches this runner
+            # only from in-process code, and it cannot travel to a worker as raw inputs.
+            msg = f"ApiRunner.start takes the run's inputs as raw JSON, never as a {type(inputs).__name__}."
+            raise PipelexUnexpectedError(msg)
         # The caller's webhooks this runner cannot sign, and a completion target it cannot sign, are refused before
-        # anything else is looked up or loaded.
+        # anything else is looked up.
         caller_urls = start_caller_webhook_urls(callback_urls=callback_urls, pipeline_run_id=pipeline_run_id)
         ensure_caller_webhooks_signable(caller_urls=caller_urls)
         ensure_completion_target_configured()
-        # Resolve the effective orchestration mode FIRST — a per-request override the deployment
-        # policy forbids is refused (422) here. Then look up the orchestrator and check its async
-        # capability: `/start` is fire-and-forget, so a blocking-only orchestrator (direct on the
-        # agnostic base) is refused HONESTLY with a 501 `runtime.unsupported` instead of silently
-        # running blocking and acking. Both gates run BEFORE pipeline_run_setup so a doomed request never loads a library.
+        # Resolve the effective orchestration mode — a per-request override the deployment policy forbids is refused
+        # (422) here. Then look up the orchestrator and check its async capability: `/start` is fire-and-forget, so a
+        # blocking-only orchestrator (direct on the agnostic base) is refused HONESTLY with a 501 `runtime.unsupported`
+        # instead of silently running blocking and acking.
         api_config = get_api_config()
         orchestration_mode = resolve_orchestration_mode(requested_orchestration_mode, config=api_config)
         orchestrator = get_orchestrator_registry().get_optional(mode=orchestration_mode)
@@ -546,28 +563,17 @@ class ApiRunner(PipelexMTHDSProtocol):
                 f"async-capable orchestration, and this deployment has none. Use /execute (synchronous) instead."
             )
             raise AsyncExecutionNotEnabledError(msg)
-        # The method's trees are listed once for the request: the requirements check lists them, and the job's load
-        # takes them from the same listing.
-        tree_listing = MethodTreeListing()
-        await self._ensure_served_method_requirements_met(tree_listing=tree_listing)
         created_at = get_current_iso_timestamp()
-        pipelex_inputs: PipelineInputs | WorkingMemory | None = cast("PipelineInputs | WorkingMemory | None", inputs)
-
-        execution_config = self.execution_config or get_config().interpreter.pipeline_execution
-        # The caller's current library, which the run gives back once it is dispatched or refused.
-        prev_library_id = get_current_library_id_or_none()
-        # Wire and runtime share the `pipeline_run_id` name (master D1 as
-        # revised — the id rename was reversed).
-        pipe_job, resolved_pipeline_run_id, run_library_id = await pipeline_run_setup(
-            execution_config=execution_config,
-            library_id=self.library_id,
+        method = _ordered_method_of(
             library_dirs=self.library_dirs,
-            # A method the request carries as a tree is the caller's, as the base `execute` threads it too.
-            library_dirs_are_callers=self.library_dirs_are_callers,
-            pipe_code=pipe_code,
+            methods_dirs=self.methods_dirs,
             mthds_contents=mthds_contents,
-            bundle_uris=self.bundle_uris,
-            inputs=pipelex_inputs,
+            submitted_files=self.submitted_files,
+        )
+        order = make_pipe_run_order(
+            pipeline_run_id=pipeline_run_id,
+            pipe_code=pipe_code,
+            inputs=cast("dict[str, Any] | None", inputs),
             output_name=output_name,
             output_multiplicity=output_multiplicity,
             dynamic_output_concept_ref=dynamic_output_concept_ref,
@@ -575,58 +581,28 @@ class ApiRunner(PipelexMTHDSProtocol):
             user_id=self.user_id,
             storage_scope=self.storage_scope,
             read_scope=self.read_scope,
-            # The base `execute` threads this itself; `start` builds its job
-            # here, so a group left out of this call is dropped with no error
-            # and the run's spans lose their groups while the ack still says 202.
             extras=self.extras,
-            # The run's method and its pipe-code setting, which the base `execute` threads too: left out of this call,
-            # the run's spans would lose their method and fall back to the deployment's pipe-code setting.
             method_id=self.method_id,
             method_address=self.method_address,
             capture_pipe_codes=self.capture_pipe_codes,
-            # The request's maximum declared item count, which the base `execute` threads too: left out of this call, the
-            # method would load under the deployment's maximum and its job would carry none to the worker.
             max_declared_item_count=self.max_declared_item_count,
-            # The host's template bindings, which the base `execute` threads too: left out of this call, every step naming
-            # a template role would print on its fallback.
             template_bindings=self.template_bindings,
-            # The packages the request ships, which the base `execute` threads too.
-            methods_dirs=self.methods_dirs,
-            # The files submitted with the contents, such as a template file, which the base `execute` threads too.
-            submitted_files=self.submitted_files,
-            pipeline_run_id=pipeline_run_id,
             request_id=request_id,
-            tree_listing=tree_listing,
+            validated_runtime_version=validated_runtime_version,
         )
-
         # Its results stored (with NO `key_prefix`: the runtime owns the `results/` leaf), the deployment's completion
         # target notified, then the caller's webhooks sent their event. The completion URL is dropped from the caller's
         # again now that the run's id is resolved, since the deployment's URL may name it.
-        try:
-            delivery_assignment = start_delivery_assignment(caller_urls=caller_urls, pipeline_run_id=resolved_pipeline_run_id)
-
-            # Dispatch the locally-built job through the resolved mode's orchestrator (looked up and
-            # capability-checked above) via its fire-and-forget `start` arm — the same final dispatch
-            # `run_pipe_via_bridge` performs, but fed the rich PipeJob instead of the lossy
-            # `PipelexPipeRunInput` (which carries no request_id / output_multiplicity /
-            # dynamic_output_concept_ref and skips run registration + telemetry). `start` genuinely
-            # enqueues the job and returns a `PipelexPipeDispatchAck` (ids only) immediately.
-            dispatch_ack = await orchestrator.start(pipe_job=pipe_job, delivery_assignment=delivery_assignment)
-        finally:
-            # Whether the orchestrator took the run or refused it, nothing of it runs from this process once its `start`
-            # returned: an orchestrator copies every tree the job names before it returns (`OrchestratorProtocol`), and a
-            # run still in flight elsewhere is the orchestrator's to refuse a second time. So what the setup registered,
-            # the run's tracer, its id in this process's registry and its library, is released on every exit, the
-            # caller can submit the id again once the run is no longer in flight, and a failure keeps propagating.
-            release_run_setup(pipe_job=pipe_job, library_id=run_library_id, prev_library_id=prev_library_id)
+        delivery_assignment = start_delivery_assignment(caller_urls=caller_urls, pipeline_run_id=order.pipeline_run_id)
+        # The orchestrator hands the method over before `start` returns (`OrchestratorProtocol`): the route removes the
+        # directory it wrote the method into once this returns.
+        dispatch_ack = await orchestrator.start(order=order, method=method, delivery_assignment=delivery_assignment)
 
         return PipelexRunResultStart(
-            pipeline_run_id=resolved_pipeline_run_id,
+            pipeline_run_id=order.pipeline_run_id,
             created_at=created_at,
             state=RunState.STARTED,
             workflow_id=dispatch_ack.workflow_id,
-            # The crate the job was built from, which a host records beside the run's tree digest.
-            crate_fingerprint=pipe_job.job_metadata.run_metadata.crate_fingerprint,
         )
 
     async def _ensure_served_method_requirements_met(self, *, tree_listing: MethodTreeListing) -> None:
@@ -977,7 +953,9 @@ async def _request_method_of(*, run_request: RunRequest, body: bytes, blob_store
 
 
 @asynccontextmanager
-async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str, caller_id: str) -> AsyncGenerator[_ResolvedRunSource, None]:
+async def _run_source(
+    *, run_request: RunRequest, body: bytes, blob_scope: str, caller_id: str, selects_entry: bool = True
+) -> AsyncGenerator[_ResolvedRunSource, None]:
     """Resolve the request's run source: a method tree (`files`, `bundle_b64` or a `method_ref`), or the inline contents.
 
     A method tree is written into a temporary directory in a worker thread and held as written, then handed to the runner as its one
@@ -989,7 +967,8 @@ async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str, 
     method with no manifest, the one `main_pipe` its bundles declare. A `method_ref` is fetched and read
     from its commit's git objects (`pipelex_api.method_source`), its provenance riding back so the routes can put it on
     the response, and is counted against `caller_id`, the caller the request's authentication binds (`MethodFetches`).
-    The directory is removed when the run returns.
+    The directory is removed when the run returns. `selects_entry` False leaves `pipe_code` as the caller named it, None
+    included, for a route that loads nothing, `/start`, whose worker selects the entry pipe as it loads the method.
 
     Inline `mthds_contents` keep their path: the contents load as strings, and the files `resources` sends travel as
     the runtime's `submitted_files`.
@@ -1023,7 +1002,7 @@ async def _run_source(*, run_request: RunRequest, body: bytes, blob_scope: str, 
         )
         return
     pipe_code = run_request.pipe_code
-    if not pipe_code:
+    if not pipe_code and selects_entry:
         # Reading the entry pipe parses every bundle, so it runs as a method load: off the event loop, its pattern
         # searches charged to one method load's budget.
         entry = await run_method_load(select_tree_entry, tree=request_method.tree, method_label=method_label)
@@ -1211,15 +1190,13 @@ async def start(
     blob_scope = resolve_blob_scope(request, read_scope=scopes.read_scope)
     # A binding names a file by hash: one the caller's own blobs do not hold is refused before the method is fetched.
     await require_bound_templates_held(blob_scope=blob_scope, template_bindings=extras.template_bindings)
-    # The run source is written out only for the synchronous setup phase: `start` builds the
-    # PipeJob before it enqueues, its crate naming each method tree by digest, so the temp dir (a
-    # tree's, sent or fetched) is no longer needed once `start` returns — cleanup on context
-    # exit is safe for the async path. The worker reads a tree's files through its own method file
-    # store, never from this directory: the orchestrator copies every tree the job's crate names
-    # into that store before its `start` returns (`OrchestratorProtocol`), while this process's
-    # library still serves them, and no orchestrator keeping a job running after `start` returned
-    # may rely on this process's store.
-    async with _run_source(run_request=run_request, body=body, blob_scope=blob_scope, caller_id=get_request_user_id(request)) as source:
+    # The run source is written out only until the dispatch: the runner loads nothing, it hands the orchestrator an order
+    # naming the run and the method's place in this process, and the orchestrator hands the method to its worker before
+    # its `start` returns (`OrchestratorProtocol`), so the temporary directory a tree was written into is removed once
+    # it has. No entry pipe is selected here, which would parse every bundle: the worker selects it as it loads the method.
+    async with _run_source(
+        run_request=run_request, body=body, blob_scope=blob_scope, caller_id=get_request_user_id(request), selects_entry=False
+    ) as source:
         runner = ApiRunner(
             user_id=get_request_user_id(request),
             storage_scope=scopes.storage_scope,
@@ -1246,6 +1223,7 @@ async def start(
             callback_urls=extras.callback_urls,
             request_id=request_id_of(request),
             requested_orchestration_mode=extras.orchestration_mode,
+            validated_runtime_version=extras.validated_runtime_version,
         )
     # The ack plus this server's provenance extension: `(address, tag, commit_sha, tree_digest,
     # display_name)` for a `method_ref` run, null otherwise — the caller (and, on hosted, the

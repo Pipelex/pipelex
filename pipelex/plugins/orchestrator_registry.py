@@ -5,6 +5,7 @@ from pipelex.runtime_bridge.orchestration_mode import OrchestrationMode
 if TYPE_CHECKING:
     from pipelex.pipe_run.delivery_assignment import DeliveryAssignment
     from pipelex.pipe_run.pipe_job import PipeJob
+    from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
     from pipelex.runtime_bridge.payloads import PipelexPipeDispatchAck, PipelexPipeRunOutput
 
 
@@ -23,8 +24,15 @@ class OrchestratorProtocol(Protocol):
 
     - ``execute`` is the BLOCKING arm — it awaits completion and returns the completed-run
       ``PipelexPipeRunOutput`` (which therefore always carries a main stuff).
-    - ``start`` is the FIRE_AND_FORGET arm — it genuinely enqueues the job and returns
-      a ``PipelexPipeDispatchAck`` (ids only; nothing has run yet).
+    - ``start`` is the FIRE_AND_FORGET arm — it genuinely enqueues the run and returns
+      a ``PipelexPipeDispatchAck`` (ids only; nothing has run yet). It receives no ``PipeJob``:
+      a start loads nothing, so it is handed a ``PipeRunOrder`` naming the run (its id, the pipe
+      code the caller named or none, the raw inputs, the run's metadata) and an ``OrderedMethod``
+      saying where the method is in this process. The orchestrator hands the method to the
+      process that runs the run, and that process alone loads it, through
+      ``pipelex.pipeline.ordered_run_setup.ordered_run_setup``, which validates a method no stamp
+      vouches for, selects the entry pipe, loads, shapes the inputs, opens the tracer and builds
+      the job.
 
     ``supports_fire_and_forget`` is the capability the runner reads *before* dispatch:
     ``/start`` rejects (honestly, with a 4xx) when the resolved mode's orchestrator
@@ -32,7 +40,7 @@ class OrchestratorProtocol(Protocol):
     orchestrator with ``supports_fire_and_forget = False`` implements ``start`` by
     raising — the gate keeps it unreachable.
 
-    The method files a job reads travel by reference: its ``library_crate`` names each method
+    The method files a job handed to ``execute`` reads travel by reference: its ``library_crate`` names each method
     tree by its digest and carries none of its files, which this process's libraries hold for
     the request (``LOCAL_METHOD_FILES``), served from the bytes a request submitted or from the
     directory a tree was listed from, which may be a temporary directory the runner deletes. An
@@ -45,6 +53,12 @@ class OrchestratorProtocol(Protocol):
     the job in this process, to its end before its ``execute`` returns, copies nothing; one that
     keeps a job running after its ``start`` returned copies the trees as an out-of-process one
     does, wherever the job runs, since the library holding them is gone by then.
+
+    The method of an order handed to ``start`` is in this process only until ``start`` returns: a tree the runner wrote
+    into a temporary directory, held as written (``pipelex.libraries.written_trees``) with its methods directories, or
+    content strings with the files submitted beside them. The orchestrator hands it over before ``start`` returns, the
+    trees by digest through the store its workers read (or carried whole), the content strings and submitted files
+    carried or stored likewise, and its worker rebuilds an ``OrderedMethod`` naming its own copy.
     """
 
     supports_fire_and_forget: bool
@@ -59,7 +73,8 @@ class OrchestratorProtocol(Protocol):
     async def start(
         self,
         *,
-        pipe_job: "PipeJob",
+        order: "PipeRunOrder",
+        method: "OrderedMethod",
         delivery_assignment: "DeliveryAssignment | None",
     ) -> "PipelexPipeDispatchAck": ...
 

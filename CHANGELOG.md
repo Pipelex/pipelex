@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **`validated_runtime_version` on `POST /v1/start`**: a Pipelex-API extension naming the runtime version whose validation passed the method, as the host's validation stamp records it. A worker running that version loads the method once, for the run; with no value, or another version, it validates the method (load and dry run) first.
+
+### Changed
+
+- **`POST /v1/start` loads nothing (Breaking)**: the server no longer judges the method's `requirements.txt`, loads its bundles, selects its entry pipe, shapes its inputs or opens a tracer before it dispatches, so a burst of starts no longer holds it on method loads. The orchestrator's worker loads the method, and a method that does not load, inputs that do not fit, or a method with no single entry pipe end the run `FAILED` with the typed problem `/start` used to answer with a `422`. The start's acknowledgement carries `crate_fingerprint: null`. Malformed run parameters (scopes, extras, run id, template bindings, item counts) are still refused synchronously.
+- **`OrchestratorProtocol.start` takes an order (Breaking)**: `start(order=PipeRunOrder, method=OrderedMethod, delivery_assignment=…)` replaces `start(pipe_job=…)`. `PipeRunOrder` is a JSON-safe model naming the run (id, pipe code or none, raw inputs, metadata, `validated_runtime_version`) and `OrderedMethod` says where the method is in the runner's process; the orchestrator hands the method to its worker before `start` returns, and the worker sets the run up with `pipelex.pipeline.ordered_run_setup.ordered_run_setup`, which validates a method no stamp vouches for, selects the entry pipe, loads it and yields the `PipeJob`. `validate_run_parameters` in `pipelex.pipeline.pipeline_run_setup` is the one statement of the checks a run's setup makes before it registers anything.
+
 ## [v0.143.0] - 2026-12-20
 
 ### Added

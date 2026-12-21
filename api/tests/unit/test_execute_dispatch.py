@@ -36,6 +36,7 @@ from pipelex.errors.unsupported_reasons import METHOD_FILES_UNSUPPORTED_REASON
 from pipelex.graph.graphspec import GraphSpec
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment
 from pipelex.pipe_run.pipe_job import PipeJob
+from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
 from pipelex.pipeline.request_exceptions import PipelexRequestError
 from pipelex.plugins.orchestrator_registry import OrchestratorRegistry
 from pipelex.runtime_bridge.exceptions import MissingOrchestratorError
@@ -135,7 +136,7 @@ class _StubOrchestrator:
             workflow_id=None,
         )
 
-    async def start(self, *, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:
+    async def start(self, *, order: PipeRunOrder, method: OrderedMethod, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:
         msg = "/execute drives the blocking `execute` arm; `start` must not be reached."
         raise NotImplementedError(msg)
 

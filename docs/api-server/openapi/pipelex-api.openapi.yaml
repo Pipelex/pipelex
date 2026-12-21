@@ -1115,6 +1115,19 @@ paths:
                     with a warning, never failing the run. At most one file per role and format, and at most 64 bindings;
                     any other value is a 422 `request.invalid` naming this field. Omit it and every step naming a role prints
                     on its fallback.'
+                validated_runtime_version:
+                  anyOf:
+                  - type: string
+                    maxLength: 64
+                    pattern: ^[0-9A-Za-z.+_-]+$
+                  - type: 'null'
+                  title: Validated Runtime Version
+                  description: 'PIPELEX-API EXTENSION (not part of the MTHDS Protocol), read by `/start` alone — the Pipelex
+                    runtime version whose validation passed this run''s method, as the host''s validation stamp for the method''s
+                    tree records it. `/start` loads no method: the worker running the run loads it, and a worker running this
+                    version does not validate it again, its only load being the one the run needs. Omit it, or send another
+                    version, and the worker validates the method (load and dry run) before it runs, failing the run with the
+                    invalid verdict when it is invalid.'
               additionalProperties: true
               type: object
               title: PipelexApiStartRequest

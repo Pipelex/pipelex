@@ -460,6 +460,18 @@ _CAPTURE_PIPE_CODES_DESCRIPTION = (
     "part of it. Omit it to keep the deployment's setting."
 )
 
+_VALIDATED_RUNTIME_VERSION_DESCRIPTION = (
+    "PIPELEX-API EXTENSION (not part of the MTHDS Protocol), read by `/start` alone — the Pipelex runtime version whose "
+    "validation passed this run's method, as the host's validation stamp for the method's tree records it. `/start` "
+    "loads no method: the worker running the run loads it, and a worker running this version does not validate it "
+    "again, its only load being the one the run needs. Omit it, or send another version, and the worker validates the "
+    "method (load and dry run) before it runs, failing the run with the invalid verdict when it is invalid."
+)
+
+# A version as a package index writes one: letters, digits, dots, `+`, `-` and `_`.
+_VALIDATED_RUNTIME_VERSION_PATTERN = r"^[0-9A-Za-z.+_-]+$"
+_VALIDATED_RUNTIME_VERSION_MAX_LENGTH = 64
+
 MAX_DECLARED_ITEM_COUNT_DESCRIPTION = (
     "PIPELEX-API EXTENSION (not part of the MTHDS Protocol) — raises, for this request alone, the most items the method "
     "may declare for one slot, an input or an output written `Concept[N]` or a controller step's `nb_output`, and the "
@@ -571,8 +583,9 @@ class PipelineApiExtras(BaseModel):
     are defined and handled by the implementation that owns them). The upstream
     protocol models don't know about `callback_urls`.
 
-    `storage_scope`, `read_scope`, `analytics_groups`, `method_key`, `capture_pipe_codes`, `max_declared_item_count` and
-    `template_bindings` are the host-computed run context: data a multi-tenant host knows about its own tenancy and sends in the
+    `storage_scope`, `read_scope`, `analytics_groups`, `method_key`, `capture_pipe_codes`, `max_declared_item_count`,
+    `template_bindings` and `validated_runtime_version` are the host-computed run context: data a multi-tenant host knows
+    about its own tenancy and sends in the
     body, as opposed to the caller's identity, which arrives on a trusted header. The
     runtime carries them opaquely and validates them again at its own seam.
     """
@@ -589,6 +602,12 @@ class PipelineApiExtras(BaseModel):
     capture_pipe_codes: bool | None = Field(default=None, description=_CAPTURE_PIPE_CODES_DESCRIPTION)
     max_declared_item_count: RequestMaxDeclaredItemCount = max_declared_item_count_field()
     template_bindings: list[TemplateBinding] | None = Field(default=None, description=_TEMPLATE_BINDINGS_DESCRIPTION)
+    validated_runtime_version: str | None = Field(
+        default=None,
+        description=_VALIDATED_RUNTIME_VERSION_DESCRIPTION,
+        pattern=_VALIDATED_RUNTIME_VERSION_PATTERN,
+        max_length=_VALIDATED_RUNTIME_VERSION_MAX_LENGTH,
+    )
 
     @field_validator("method_key")
     @classmethod
@@ -725,6 +744,12 @@ class PipelexApiStartRequest(StartRequest):
     capture_pipe_codes: bool | None = Field(default=None, description=_CAPTURE_PIPE_CODES_DESCRIPTION)
     max_declared_item_count: RequestMaxDeclaredItemCount = max_declared_item_count_field()
     template_bindings: list[TemplateBinding] | None = Field(default=None, description=_TEMPLATE_BINDINGS_DESCRIPTION)
+    validated_runtime_version: str | None = Field(
+        default=None,
+        description=_VALIDATED_RUNTIME_VERSION_DESCRIPTION,
+        pattern=_VALIDATED_RUNTIME_VERSION_PATTERN,
+        max_length=_VALIDATED_RUNTIME_VERSION_MAX_LENGTH,
+    )
 
 
 class PipelexApiExecuteRequest(RunRequest):

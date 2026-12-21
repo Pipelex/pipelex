@@ -21,6 +21,7 @@ from pipelex.runtime_bridge.serialization import PIPE_DISPATCH_ERRORS, serialize
 if TYPE_CHECKING:
     from pipelex.pipe_run.delivery_assignment import DeliveryAssignment
     from pipelex.pipe_run.pipe_job import PipeJob
+    from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
     from pipelex.runtime_bridge.payloads import PipelexPipeDispatchAck, PipelexPipeRunOutput
 
 
@@ -54,9 +55,9 @@ class DirectOrchestrator:
             workflow_id=None,
         )
 
-    async def start(self, *, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:  # ruff: ignore[unused-method-argument] — protocol signature; unreachable behind the supports_fire_and_forget gate
+    async def start(self, *, order: PipeRunOrder, method: OrderedMethod, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:  # ruff: ignore[unused-method-argument] — protocol signature; unreachable behind the supports_fire_and_forget gate
         msg = (
-            f"DIRECT orchestrator cannot fire-and-forget pipe '{pipe_job.pipe.code}': in-process execution has no genuine async path. "
+            f"DIRECT orchestrator cannot fire-and-forget run '{order.pipeline_run_id}': in-process execution has no genuine async path. "
             "Callers must check `supports_fire_and_forget` before dispatching a fire-and-forget job."
         )
         raise PipelexBridgeDispatchError(msg).with_error_code(CoreCode.RUNTIME_UNEXPECTED)

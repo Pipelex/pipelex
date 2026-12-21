@@ -18,10 +18,11 @@ An **orchestrator** is what knows how to run a pipe under one token. Core names 
 
 ```
 <host-side bridge entry>(input_payload)       # not open core
-  → build the PipeJob (boundary decode + library scope + trace_context)
+  → build the PipeJob (boundary decode + library scope + trace_context)   # BLOCKING only
   → orchestrator = get_orchestrator_registry().get_optional(mode=orchestration_mode)
   → if orchestrator is None: raise MissingOrchestratorError(mode)   # generic, names no orchestrator
-  → return await orchestrator.execute(pipe_job=..., delivery_assignment=...)   # or orchestrator.start(...) for FIRE_AND_FORGET
+  → return await orchestrator.execute(pipe_job=..., delivery_assignment=...)
+  # FIRE_AND_FORGET loads nothing: orchestrator.start(order=..., method=..., delivery_assignment=...)
 ```
 
 The registry is built once at boot from whatever the discovered plugins contributed (`build_registrar` → `OrchestratorRegistry` on the hub). There is no `match orchestration_mode:` anywhere in the bridge — the token set is open, so validation is the registry lookup itself; adding a mode's behavior means registering an orchestrator for its token, nothing in core changes.
@@ -43,10 +44,28 @@ class OrchestratorProtocol(Protocol):
 
     async def execute(self, *, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeRunOutput: ...
 
-    async def start(self, *, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck: ...
+    async def start(
+        self, *, order: PipeRunOrder, method: OrderedMethod, delivery_assignment: DeliveryAssignment | None
+    ) -> PipelexPipeDispatchAck: ...
 ```
 
 The delivery axis is split into two methods so each return type is truthful on its own. `execute` is the BLOCKING arm: it awaits completion and returns the completed-run `PipelexPipeRunOutput` — which always carries a main stuff (`main_stuff_name` is required, no "not finished yet" escape hatch). `start` is the FIRE_AND_FORGET arm: it genuinely enqueues the job and returns a `PipelexPipeDispatchAck` (`pipeline_run_id` + `workflow_id`, nothing more — nothing has run yet). `supports_fire_and_forget` is the capability a runner reads *before* dispatch — `/start` rejects honestly (4xx) when the resolved mode cannot do genuine async, instead of silently running blocking and acking; an orchestrator that cannot (like core's DIRECT) implements `start` by raising, unreachable behind that gate.
+
+### `start` takes an order, and the worker alone loads the method
+
+`execute` receives a built `PipeJob`, since the synchronous `/execute` runs the job and its process is the worker. `start` receives none: the runner's `/start` loads nothing, so that a burst of starts never holds the runner on method loads. It hands the orchestrator two values (`pipelex/pipeline/pipe_run_order.py`):
+
+- a `PipeRunOrder`, a JSON-safe pydantic model that crosses to the worker as it is: the run's id (the caller's, or one the runner minted), the `pipe_code` the caller named or `None` for the method's entry pipe, the raw `inputs` as the caller sent them, the output settings, the requested `pipe_run_mode`, and the run's metadata (`user_id`, `storage_scope`, `read_scope`, `extras`, `method_id`, `method_address`, `capture_pipe_codes`, `max_declared_item_count`, `template_bindings`, `request_id`), plus `validated_runtime_version`, the runtime version the host's validation stamp vouches for. The runner built it through `make_pipe_run_order` (`pipelex/pipeline/pipeline_run_setup.py`), which makes the checks a run's setup makes before it registers anything (`validate_run_parameters`), so a malformed request is still refused synchronously;
+- an `OrderedMethod`, local to the runner's process: the directory the method's tree was written into, held as written (`pipelex.libraries.written_trees`), with its methods directories, or the content strings with the files submitted beside them.
+
+The orchestrator hands the method to the process that runs the run before its `start` returns, since the runner removes the directory once it does: a tree by its digest through the store its workers read, as a worker-dispatched validation hands its trees over, and content strings and submitted files carried or stored likewise. That process rebuilds an `OrderedMethod` naming its own copy and sets the run up with `ordered_run_setup` (`pipelex/pipeline/ordered_run_setup.py`), an async context manager yielding the `PipeJob`:
+
+```python
+async with ordered_run_setup(order=order, method=method) as pipe_job:
+    ...  # serialize the job for the workflow, or run it
+```
+
+It does what the runner's `/start` did in the request until it only dispatched. A method whose `validated_runtime_version` is not the running runtime's version (`running_runtime_version()`), an unstamped one included, is validated first, load and dry run, as `/validate` judges it; a stamped one is loaded once, for the run. With no `pipe_code`, a tree's entry pipe is selected by the MTHDS protocol's rule. Then `pipeline_run_setup` loads the method as the caller's own, its `requirements.txt` judged by the load, resolves the pipe, shapes the raw inputs, opens the tracer and builds the job. A method that does not load raises the `ValidateBundleError` the start answered while it loaded the method itself, so the run fails with `method.invalid` and its located items, and a run with no single entry pipe or with inputs that do not fit fails with the start's former code too. The setup is released when the body exits, however it exits.
 
 A plugin contributes one per token it serves by calling the registrar menu in its `register`, passing the token as a raw string (no enum, no cast):
 
@@ -200,7 +219,7 @@ The probe lives in a slot below both hubs, `workflow_execution_slot`, because it
 
 A run names the files of its method by the digest of their method tree, and a leaf reads one, such as a `PipeDocGen` step's template file at its print or the files of an out-of-process `PipeFunc` call, through the method file store (`MethodFileStoreProtocol` in `pipelex/core/method_trees/method_file_store.py`): `read_tree_listing(tree_digest=…, read_scope=…)` returns the tree's listing, and `read_blob(sha256=…, read_scope=…)` a file's bytes, each `None` when the store does not hold it for that read scope. The caller checks the listing against the digest and each blob against the listing (`pipelex/core/method_trees/method_files.py`), so a store only serves bytes. A plugin whose activities run apart from the process that loaded the method claims the slot with `claim_method_file_store`, a thunk like the others, and its store serves the trees that process listed, from wherever the host put them. The slot is kernel-tier, a store constructing no `Pipe`. Unclaimed, the hub's core default is the local store, `LOCAL_METHOD_FILES`, which serves the trees this process's libraries hold while they hold them.
 
-The host puts them there at one moment: an orchestrator that runs a job out of process copies every tree the job's crate names into the store its workers read **before its `execute` or `start` returns**. The runner may drop the library holding a tree and the files it was listed from as soon as the orchestrator returns: `/start` deletes the temporary directory it wrote a request's files into when `start` returns. `read_stored_trees(tree_digests=pipe_job.library_crate.tree_digests(), read_scope=…)` in `pipelex/core/method_trees/method_files.py` reads them for that copy, each one as a store keeps it, its listing under the tree's digest and each distinct file under its SHA-256, checked against the digest. The contract is on `OrchestratorProtocol` too. An orchestrator running the job in the runner's process copies nothing.
+The host puts them there at one moment: an orchestrator that runs a job out of process copies every tree the job's crate names into the store its workers read **before its `execute` returns**, and every tree of an order's method before its `start` returns. The runner may drop the library holding a tree and the files it was listed from as soon as the orchestrator returns: `/start` deletes the temporary directory it wrote a request's files into when `start` returns. `read_stored_trees(tree_digests=pipe_job.library_crate.tree_digests(), read_scope=…)` in `pipelex/core/method_trees/method_files.py` reads them for that copy, each one as a store keeps it, its listing under the tree's digest and each distinct file under its SHA-256, checked against the digest. The contract is on `OrchestratorProtocol` too. An orchestrator running the job in the runner's process copies nothing. A `start` has no crate yet: the trees it hands over are the order's method, its written tree held in `WRITTEN_METHOD_TREES` and its methods directories, and the worker's setup builds the crate as it loads them.
 
 Because the gate is a name-match, `boot_orchestrator` must name a plugin that actually registered. After discovery, `Pipelex.setup` rejects a `boot_orchestrator` that no registered plugin carries — a typo or a missing plugin (e.g. `--orchestrator temporal` without the Temporal plugin installed) raises `UnknownBootOrchestratorError` instead of silently running in-process: nothing would claim the hub slots, so the process would otherwise fall through to the core defaults and execute on the wrong runtime. The check matches against **plugin names** (the same namespace the gate uses), not the `orchestration_mode` registry — a plugin's name and the token(s) it serves are separate namespaces that *may* differ, even where a shipped plugin keeps them identical (our Temporal plugin is named `temporal` and serves `temporal`). The error names no specific plugin, keeping core decoupled.
 
@@ -255,7 +274,7 @@ What an out-of-tree orchestrator imports *is* a contract. The SPI is a documente
 
 Our Temporal plugin — external, closed-source, shipped as its own distribution — is the reference orchestrator plugin. Its `register`:
 
-- **always** (regardless of the boot gate): contributes a single `TemporalOrchestrator` registered once under the `"temporal"` token (import-light; `temporalio` is pulled lazily inside `execute`/`start`), the matching `TemporalBundleValidator` under the same token (the worker-dispatched `/validate` arm), and an HTTP error mapper classifying Temporal transport faults. The orchestrator advertises `supports_fire_and_forget = True`; its `execute` awaits completion and reports `make_workflow_id(...)`, its `start` enqueues the workflow and returns a `PipelexPipeDispatchAck` carrying the workflow id;
+- **always** (regardless of the boot gate): contributes a single `TemporalOrchestrator` registered once under the `"temporal"` token (import-light; `temporalio` is pulled lazily inside `execute`/`start`), the matching `TemporalBundleValidator` under the same token (the worker-dispatched `/validate` arm), and an HTTP error mapper classifying Temporal transport faults. The orchestrator advertises `supports_fire_and_forget = True`; its `execute` awaits completion and reports `make_workflow_id(...)`, its `start` hands the order's method to the workers, enqueues the workflow with the order, and returns a `PipelexPipeDispatchAck` carrying the workflow id, the workflow's first activity setting the run up through `ordered_run_setup`;
 - **only when `boot_orchestrator == "temporal"`**: claims the content-generator / task-manager / pipe-router / pipe-run / isolated-execution-probe hub slots with thunks and registers the teardown callback — booting this process as a Temporal-default runtime.
 
 The orchestrator itself keeps the `WorkflowExecutionError` catch and the `make_workflow_id` recompute in the blocking `execute` arm. It serializes its `PipeOutput` through `pipelex.runtime_bridge.serialization`, shared with the core DIRECT orchestrator so the boundary shape cannot drift.
