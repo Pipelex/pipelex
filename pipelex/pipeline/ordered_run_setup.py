@@ -4,14 +4,17 @@ A fire-and-forget start loads nothing (`pipelex.pipeline.pipe_run_order`). The o
 and its own copy of the method, and calls `ordered_run_setup` in the first step of the run, which does what the start
 did in the request until it only dispatched:
 
-1. **Validates the method when no stamp vouches for it.** An order whose `validated_runtime_version` is the version of
+1. **Judges a written tree's `requirements.txt`** before anything loads, as `/execute` and `/validate` do, naming no
+   path on this host (`ensure_served_method_requirements_met`): the tree is the caller's, written out on the worker.
+2. **Validates the method when no stamp vouches for it.** An order whose `validated_runtime_version` is the version of
    the runtime running here names a method its host's validation stamp records as valid for this runtime: it is not
    validated again, and its only load is the one the run needs. Any other order, an unstamped method or one stamped by
    another runtime, is validated first, load and dry run, as `/validate` judges it (`validate_bundles_in_process`), under
    the run's own maximum declared item count and `/validate`'s budgets and deadline, and an invalid method is refused
    with the `ValidateBundleError` its validation gives, before anything of the run is registered.
-2. **Selects the entry pipe** of a method tree when the caller named none, by the MTHDS protocol's rule.
-3. **Sets the run up** (`pipeline_run_setup`): loads the method, its `requirements.txt` judged as the load judges it,
+3. **Selects the entry pipe** of a method tree when the caller named none, by the MTHDS protocol's rule, naming the
+   method as its host named it, the request's or the package's address, and never by its folder on the worker.
+4. **Sets the run up** (`pipeline_run_setup`): loads the method, its `requirements.txt` judged as the load judges it,
    resolves the pipe, shapes the raw inputs, opens the tracer and builds the `PipeJob`.
 
 A method the worker cannot load fails as a run with the typed error the start answered when it loaded the method itself:
@@ -31,9 +34,10 @@ from pathlib import Path
 from pipelex.config import get_config
 from pipelex.interpreter_hub import get_current_library_id_or_none
 from pipelex.libraries.method_load_threads import run_method_load
+from pipelex.libraries.method_requirements import ensure_served_method_requirements_met
 from pipelex.libraries.method_tree_listing import MethodTreeListing
 from pipelex.pipe_run.pipe_job import PipeJob
-from pipelex.pipeline.method_entry import select_method_entry
+from pipelex.pipeline.method_entry import REQUEST_METHOD_LABEL, select_method_entry
 from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
 from pipelex.pipeline.pipeline_run_setup import pipeline_run_setup, release_run_setup
 from pipelex.pipeline.validate_bundle_translation import translate_to_validate_bundle_error
@@ -47,7 +51,14 @@ def running_runtime_version() -> str:
     return metadata.version("pipelex")
 
 
-def _select_tree_entry_pipe(*, method_dir: Path, tree_listing: MethodTreeListing) -> str:
+def ordered_method_label(*, order: PipeRunOrder) -> str:
+    """How the entry rule's messages name an ordered run's method: its package's quoted address, else as sent in the request."""
+    if order.method_address is not None:
+        return f"'{order.method_address}'"
+    return REQUEST_METHOD_LABEL
+
+
+def _select_tree_entry_pipe(*, method_dir: Path, tree_listing: MethodTreeListing, method_label: str) -> str:
     """The pipe a run of the method tree written at `method_dir` starts at, the caller having named none.
 
     Blocking work, run in the method-load pool: it lists the tree through the listing the run's load takes it from and
@@ -59,7 +70,7 @@ def _select_tree_entry_pipe(*, method_dir: Path, tree_listing: MethodTreeListing
     """
     with translate_to_validate_bundle_error():
         tree = tree_listing.method_tree(handed_over=method_dir)
-        return select_method_entry(tree=tree).pipe_ref
+        return select_method_entry(tree=tree, method_label=method_label).pipe_ref
 
 
 async def validate_ordered_method(*, order: PipeRunOrder, method: OrderedMethod, tree_listing: MethodTreeListing) -> None:
@@ -116,18 +127,25 @@ async def ordered_run_setup(
         when the body exits, however it exits.
 
     Raises:
-        ValidateBundleError: The method is invalid, by its validation when no stamp vouches for it, or by its load.
+        ValidateBundleError: The method is invalid, by its requirements, by its validation when no stamp vouches for it,
+            or by its load.
         MethodEntryError: The caller named no pipe and the method has no single pipe to start at.
         PipelexError: Any refusal of the run's setup, such as inputs that do not shape, with its own code.
     """
     # One listing for the run: the validation, the entry's selection and the load read each tree once.
     tree_listing = MethodTreeListing()
+    if method.method_dir is not None:
+        # In the method-load pool: the check lists and hashes the tree, which the listing keeps for the load.
+        with translate_to_validate_bundle_error():
+            await run_method_load(ensure_served_method_requirements_met, library_dirs=[method.method_dir], tree_listing=tree_listing)
     if not order.is_validated_for(runtime_version=running_runtime_version()):
         await validate_ordered_method(order=order, method=method, tree_listing=tree_listing)
 
     pipe_code = order.pipe_code
     if pipe_code is None and method.method_dir is not None:
-        pipe_code = await run_method_load(_select_tree_entry_pipe, method_dir=method.method_dir, tree_listing=tree_listing)
+        pipe_code = await run_method_load(
+            _select_tree_entry_pipe, method_dir=method.method_dir, tree_listing=tree_listing, method_label=ordered_method_label(order=order)
+        )
 
     prev_library_id = get_current_library_id_or_none()
     pipe_job, _pipeline_run_id, library_id = await pipeline_run_setup(

@@ -16,13 +16,13 @@ fallback scope is the caller's own id, a prefix no host lists or erases, where a
 from typing import NamedTuple
 
 from fastapi import Request
+from pipelex.pipeline.method_entry import REQUEST_METHOD_LABEL
 
 from pipelex_api.blob_store import RunnerBlobStore
 from pipelex_api.bundle_resources import decode_bundle_resources
 from pipelex_api.exceptions import CustomCodeOrigin, RunnerRequestError
 from pipelex_api.method_source import fetched_method_async
 from pipelex_api.method_tree_request import (
-    REQUEST_METHOD_LABEL,
     RequestMethod,
     ensure_method_holds_a_bundle,
     ensure_python_allowed,

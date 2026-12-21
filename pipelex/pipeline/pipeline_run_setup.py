@@ -28,7 +28,7 @@ from pipelex.pipe_run.pipe_run_params import (
     FORCE_DRY_RUN_MODE_ENV_KEY,
     VariableMultiplicity,
 )
-from pipelex.pipeline.exceptions import PipeExecutionError
+from pipelex.pipeline.exceptions import PipeExecutionError, PipelineManagerAlreadyExistsError
 from pipelex.pipeline.execution_seams import acquire_library_async, prepare_pipe_job
 from pipelex.pipeline.pipe_run_order import PipeRunOrder
 from pipelex.pipeline.pipeline_factory import PipelineFactory
@@ -746,12 +746,14 @@ def make_pipe_run_order(
 
     The checks are the ones a run's setup makes before it registers anything (`validate_run_parameters`), so a start
     refuses a malformed request with the error the setup would have raised, while loading nothing. The worker's setup
-    makes them again.
+    makes them again. A run id the caller chose that this process still holds for one of the same caller's runs in
+    flight is refused as the setup refuses it; a run in flight elsewhere is the orchestrator's to refuse.
 
     Raises:
         RunParameterError: The run id, the request id, the extras, a scope, a method id, a maximum declared item count
             or the template bindings are refused, or the scopes do not pair.
         DeclaredItemCountLimitError: `output_multiplicity` asks for more items than the maximum in force.
+        PipelineManagerAlreadyExistsError: The caller's run id is still registered here for one of its runs in flight.
     """
     validated = validate_run_parameters(
         extras=extras,
@@ -763,6 +765,9 @@ def make_pipe_run_order(
         read_scope=read_scope,
     )
     run_id = validate_pipeline_run_id(value=pipeline_run_id) if pipeline_run_id is not None else PipelineFactory.make_pipeline_run_id()
+    if pipeline_run_id is not None and get_pipeline_manager().get_optional_pipeline(user_id=user_id, pipeline_run_id=run_id) is not None:
+        msg = f"Pipeline {run_id} already exists"
+        raise PipelineManagerAlreadyExistsError(msg).with_params(pipeline_run_id=run_id)
     return PipeRunOrder(
         pipeline_run_id=run_id,
         pipe_code=pipe_code or None,

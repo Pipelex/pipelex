@@ -19,6 +19,7 @@ from pipelex.libraries.method_tree_listing import MethodTreeListing, scoped_tree
 from pipelex.pipe_run.exceptions import AsyncExecutionNotEnabledError
 from pipelex.pipe_run.pipe_run_protocol import PipeRunProtocol
 from pipelex.pipeline.exceptions import ValidateBundleError
+from pipelex.pipeline.method_entry import REQUEST_METHOD_LABEL
 from pipelex.pipeline.pipe_run_order import OrderedMethod
 from pipelex.pipeline.pipeline_response import PipelexRunResultExecute, PipelexRunResultStart, RunState
 from pipelex.pipeline.pipeline_run_setup import make_pipe_run_order
@@ -41,7 +42,6 @@ from pipelex_api.json_body import decode_json_body
 from pipelex_api.method_source import fetched_method_async
 from pipelex_api.method_tree_request import (
     BUNDLE_FIELD,
-    REQUEST_METHOD_LABEL,
     RequestMethod,
     ensure_method_holds_a_bundle,
     ensure_python_allowed,
@@ -390,7 +390,7 @@ def _ordered_method_of(
             msg = "A started run's method is one written tree or content strings: the runner was handed several."
             raise PipelexUnexpectedError(msg)
         return OrderedMethod(method_dir=Path(library_dirs[0]), methods_dirs=methods_dirs)
-    if mthds_contents is None:
+    if not mthds_contents:
         msg = "A started run carries its method: the runner was handed neither a written tree nor content strings."
         raise PipelexUnexpectedError(msg)
     return OrderedMethod(mthds_contents=mthds_contents, submitted_files=submitted_files or None)
@@ -1220,9 +1220,13 @@ async def start(
     async with _run_source(
         run_request=run_request, body=body, blob_scope=blob_scope, caller_id=get_request_user_id(request), selects_entry=False
     ) as source:
-        if source.library_dirs is None and source.mthds_contents is None:
+        if source.library_dirs is None and not source.mthds_contents:
             # A pipe code sent alone names a pipe registered in this process's library, which `/execute` runs; a started
-            # run is loaded by its worker, which holds only the method the request hands it, so it needs that method.
+            # run is loaded by its worker, which holds only the method the request hands it, so it needs that method. An
+            # empty `mthds_contents` carries no method either.
+            if source.mthds_contents is not None:
+                msg = "mthds_contents holds no bundle: /start runs the method the request carries, so send at least one."
+                raise PipelexRequestError(msg, field="mthds_contents")
             msg = (
                 "/start runs the method the request carries: send it in files, bundle_b64, method_ref or mthds_contents. "
                 "A pipe_code sent alone names a pipe registered on this server, which only /execute runs."

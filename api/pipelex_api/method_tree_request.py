@@ -90,8 +90,6 @@ FILES_LABEL = "The `files` map"
 ARCHIVE_LABEL = "The `bundle_b64` archive"
 _METHOD_LABEL = "The method sent in `files`"
 _WITH_RESOURCES_LABEL = "The method's tree with the files sent in `resources`"
-# How a request's method is named in the messages of the entry rule: "The method sent in `files` holds no …".
-REQUEST_METHOD_LABEL = "sent in the request"
 # Where a `bundle_b64` archive ships the method packages it calls, the layout of the local method cache.
 VENDORED_METHODS_PREFIX = ".mthds/methods/"
 # A file the membership rule judges a directory by, which stands in for any file inside a directory being judged.

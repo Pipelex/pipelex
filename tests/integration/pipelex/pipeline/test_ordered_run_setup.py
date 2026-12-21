@@ -5,7 +5,7 @@ from pytest_mock import MockerFixture
 
 from pipelex.interpreter_hub import get_current_library_id_or_none, get_pipeline_manager
 from pipelex.pipeline import ordered_run_setup as ordered_run_setup_module
-from pipelex.pipeline.exceptions import ValidateBundleError
+from pipelex.pipeline.exceptions import MethodEntryError, PipelineManagerAlreadyExistsError, ValidateBundleError
 from pipelex.pipeline.ordered_run_setup import ordered_run_setup, running_runtime_version
 from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
 from pipelex.pipeline.pipeline_run_setup import make_pipe_run_order
@@ -33,6 +33,7 @@ output = "Topic"
 prompt = "Echo the $subject as a topic"
 """
 _BROKEN_MTHDS = 'domain = "broken"\n\n[pipe.oops\ntype = "PipeCompose"\n'
+_NO_ENTRY_MTHDS = _MTHDS.replace('main_pipe = "echo_topic"\n', "")
 
 
 def _order(*, run_id: str, pipe_code: str | None, validated_runtime_version: str | None, max_declared_item_count: int | None = None) -> PipeRunOrder:
@@ -58,10 +59,19 @@ def _order(*, run_id: str, pipe_code: str | None, validated_runtime_version: str
     )
 
 
-def _written_method(*, directory: Path, mthds: str) -> OrderedMethod:
+def _written_method(*, directory: Path, mthds: str, extra_files: dict[str, str] | None = None) -> OrderedMethod:
     directory.mkdir()
     (directory / "method.mthds").write_text(mthds)
+    for name, text in (extra_files or {}).items():
+        (directory / name).write_text(text)
     return OrderedMethod(method_dir=directory)
+
+
+def _refusal_text(error: Exception) -> str:
+    """Everything a refusal tells its caller: its message and its validation items."""
+    if isinstance(error, ValidateBundleError):
+        return f"{error} {error.validation_error_items()}"
+    return str(error)
 
 
 @pytest.mark.asyncio(loop_scope="class")
@@ -169,3 +179,50 @@ class TestOrderedRunSetup:
             )
         with pytest.raises(ValueError, match="exactly one of them"):
             OrderedMethod()
+        with pytest.raises(ValueError, match="at least one bundle"):
+            OrderedMethod(mthds_contents=[])
+
+    async def test_the_order_refuses_a_run_id_in_flight_here(self) -> None:
+        """A run id the same caller's run in flight in this process holds is refused as the setup refuses it."""
+        get_pipeline_manager().add_new_pipeline(pipe_code=None, user_id="ordered-user", pipeline_run_id="ordered-in-flight")
+        try:
+            with pytest.raises(PipelineManagerAlreadyExistsError):
+                _order(run_id="ordered-in-flight", pipe_code=None, validated_runtime_version=None)
+        finally:
+            get_pipeline_manager().remove_pipeline(user_id="ordered-user", pipeline_run_id="ordered-in-flight")
+
+    @pytest.mark.parametrize(
+        ("topic", "mthds", "is_stamped", "error_type"),
+        [
+            ("a method with no entry pipe", _NO_ENTRY_MTHDS, False, MethodEntryError),
+            ("a stamped bundle that does not parse", _BROKEN_MTHDS, True, ValidateBundleError),
+        ],
+    )
+    async def test_the_entry_s_refusal_names_no_path_on_the_worker(
+        self, tmp_path: Path, topic: str, mthds: str, is_stamped: bool, error_type: type[Exception]
+    ) -> None:
+        """The worker selects the entry of a caller's method naming it as the request did, never by its folder on the worker."""
+        order = _order(run_id="ordered-no-entry", pipe_code=None, validated_runtime_version=running_runtime_version() if is_stamped else None)
+
+        with pytest.raises(error_type) as exc_info:
+            async with ordered_run_setup(order=order, method=_written_method(directory=tmp_path / "method", mthds=mthds)):
+                pytest.fail("a method with no entry yields no job")
+
+        assert str(tmp_path) not in _refusal_text(exc_info.value), topic
+        assert get_current_library_id_or_none() is None
+
+    async def test_a_requirements_refusal_names_no_path_on_the_worker(self, tmp_path: Path) -> None:
+        """A written tree whose requirements.txt holds a line the standard refuses is refused before it loads, naming no path on the worker."""
+        order = _order(run_id="ordered-requirements", pipe_code="echo_topic", validated_runtime_version=None)
+        method = _written_method(
+            directory=tmp_path / "method",
+            mthds=_MTHDS,
+            extra_files={"helper.py": "VALUE = 1\n", "requirements.txt": "pipelex-no-such-package-anywhere==9.9.9\n"},
+        )
+
+        with pytest.raises(ValidateBundleError) as exc_info:
+            async with ordered_run_setup(order=order, method=method):
+                pytest.fail("a method whose requirements are not met yields no job")
+
+        assert str(tmp_path) not in _refusal_text(exc_info.value)
+        assert get_pipeline_manager().get_optional_pipeline(user_id="ordered-user", pipeline_run_id="ordered-requirements") is None

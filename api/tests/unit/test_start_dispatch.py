@@ -223,6 +223,7 @@ class TestStartCapabilityGate:
         ("topic", "body", "field"),
         [
             ("a pipe code with no method", {"pipe_code": "echo", "inputs": {"text": "hello"}}, "pipe_code"),
+            ("an empty mthds_contents", {"pipe_code": "echo", "mthds_contents": [], "inputs": {"text": "hello"}}, "mthds_contents"),
             ("inputs as an array", {"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": ["hello"]}, "inputs"),
             ("inputs as a string", {"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": "hello"}, "inputs"),
             ("inputs as a number", {"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": 5}, "inputs"),

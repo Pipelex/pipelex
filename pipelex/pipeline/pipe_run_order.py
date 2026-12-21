@@ -111,6 +111,9 @@ class OrderedMethod(BaseModel):
         if (self.method_dir is None) == (self.mthds_contents is None):
             msg = "An ordered method is either a written tree (method_dir) or content strings (mthds_contents), exactly one of them."
             raise ValueError(msg)
+        if self.mthds_contents is not None and not self.mthds_contents:
+            msg = "An ordered method's mthds_contents holds at least one bundle: an empty list names no method."
+            raise ValueError(msg)
         if self.methods_dirs is not None and self.method_dir is None:
             msg = "methods_dirs accompany method_dir, the method whose packages they hold."
             raise ValueError(msg)
