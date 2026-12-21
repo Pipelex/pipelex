@@ -25,6 +25,7 @@ from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.errors.security_event import SECURITY_EVENT_MESSAGE, SECURITY_EVENT_NAME
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment
 from pipelex.pipe_run.pipe_job import PipeJob
+from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
 from pipelex.plugins.orchestrator_registry import OrchestratorRegistry
 from pipelex.runtime_bridge.payloads import PipelexPipeDispatchAck, PipelexPipeRunOutput
 from pipelex.tools.log.json_log_sink import JsonLogSink
@@ -125,7 +126,7 @@ class _UnreachedOrchestrator:
         msg = "a refused request must not reach the orchestrator"
         raise AssertionError(msg)
 
-    async def start(self, *, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:  # noqa: ARG002
+    async def start(self, *, order: PipeRunOrder, method: OrderedMethod, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:  # noqa: ARG002
         msg = "a refused request must not reach the orchestrator"
         raise AssertionError(msg)
 
@@ -171,11 +172,11 @@ def _security_event_lines() -> Generator[list[dict[str, Any]]]:
 
 
 class TestSecurityEventRoutes:
+    # `/execute` alone: `/start` shapes no input, its worker does, and refuses there, failing the run.
     @pytest.mark.parametrize(
         ("route", "pipeline_run_id"),
         [
             pytest.param("/v1/execute", None, id="execute"),
-            pytest.param("/v1/start", "run-security-event-1", id="start"),
         ],
     )
     def test_a_refused_input_answers_its_security_code_and_logs_one_event(

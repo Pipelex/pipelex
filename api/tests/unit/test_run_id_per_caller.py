@@ -16,6 +16,8 @@ from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.interpreter_hub import get_pipeline_manager
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment
 from pipelex.pipe_run.pipe_job import PipeJob
+from pipelex.pipeline.ordered_run_setup import ordered_run_setup
+from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
 from pipelex.plugins.orchestrator_registry import OrchestratorRegistry
 from pipelex.runtime_bridge.payloads import PipelexPipeDispatchAck, PipelexPipeRunOutput
 from pipelex.runtime_bridge.serialization import serialize_completed_output
@@ -53,10 +55,12 @@ class _EchoOrchestrator:
         pipe_output = PipeOutput(working_memory=working_memory, pipeline_run_id=pipe_job.job_metadata.run_metadata.pipeline_run_id)
         return serialize_completed_output(pipe_output=pipe_output, workflow_id=None)
 
-    async def start(self, *, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:
-        del pipe_job, delivery_assignment
-        msg = "This blocking orchestrator takes no fire-and-forget run."
-        raise AssertionError(msg)
+    async def start(self, *, order: PipeRunOrder, method: OrderedMethod, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:
+        # The worker's setup, run in this process: the job a worker builds from the order is what this test reads.
+        async with ordered_run_setup(order=order, method=method) as pipe_job:
+            del pipe_job, delivery_assignment
+            msg = "This blocking orchestrator takes no fire-and-forget run."
+            raise AssertionError(msg)
 
 
 def _client(mocker: MockerFixture, *, binds_callers: bool) -> tuple[TestClient, _EchoOrchestrator]:

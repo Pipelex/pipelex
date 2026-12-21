@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **`validated_runtime_version` on `POST /v1/start`**: a Pipelex-API extension naming the runtime version whose validation passed the method, as the host's validation stamp records it. A worker running that version loads the method once, for the run; with no value, or another version, it validates the method first as `/validate` does, load and dry run under the run's own maximum declared item count and `/validate`'s budgets and deadline.
+
+### Changed
+
+- **`POST /v1/start` loads nothing (Breaking)**: the server no longer judges the method's `requirements.txt`, loads it, selects its entry pipe or shapes its inputs before it dispatches; the orchestrator's worker does, and a method or inputs it refuses end the run `FAILED` with the typed problem `/start` answered as a `422`; the acknowledgement carries `crate_fingerprint: null`. Malformed run parameters, a run id still in flight on the server, inputs that are not a JSON object and a `pipe_code` sent with no method, or an empty `mthds_contents`, are still refused synchronously. See `docs/api-server/pipe-run.md`.
+- **`OrchestratorProtocol.start` takes an order, plugin API version 19 (Breaking)**: `start(order=PipeRunOrder, method=OrderedMethod, delivery_assignment=…)` replaces `start(pipe_job=…)`, and the worker sets the run up with `pipelex.pipeline.ordered_run_setup.ordered_run_setup`. `PLUGIN_API_VERSION` moves to 19, so a plugin declaring `targets_api = 18` is refused at discovery with `PluginApiVersionMismatchError`. See `docs/under-the-hood/orchestrator-plugins.md`.
+
 ## [v0.143.0] - 2026-12-20
 
 ### Added

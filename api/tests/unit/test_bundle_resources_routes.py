@@ -31,6 +31,8 @@ from pipelex.core.method_trees.method_files import StoredTree, read_method_file,
 from pipelex.pipe_operators.doc_gen.pipe_doc_gen import PipeDocGen
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment
 from pipelex.pipe_run.pipe_job import PipeJob
+from pipelex.pipeline.ordered_run_setup import ordered_run_setup
+from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
 from pipelex.plugins.orchestrator_registry import OrchestratorRegistry
 from pipelex.runtime_bridge.payloads import PipelexPipeDispatchAck, PipelexPipeRunOutput
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
@@ -139,12 +141,16 @@ class _RecordingTemporalStub:
         msg = "/start drives the fire-and-forget `start` arm; `execute` must not be reached."
         raise NotImplementedError(msg)
 
-    async def start(self, *, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:  # noqa: ARG002
-        self.pipe_jobs.append(pipe_job)
-        crate = pipe_job.library_crate
-        assert crate is not None
-        self.copied_trees.extend(await read_stored_trees(tree_digests=crate.tree_digests(), read_scope=pipe_job.job_metadata.run_metadata.read_scope))
-        return PipelexPipeDispatchAck(pipeline_run_id=pipe_job.job_metadata.run_metadata.pipeline_run_id, workflow_id="wf-1")
+    async def start(self, *, order: PipeRunOrder, method: OrderedMethod, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:  # noqa: ARG002
+        # The worker's setup, run in this process: the job a worker builds from the order is what this test reads.
+        async with ordered_run_setup(order=order, method=method) as pipe_job:
+            self.pipe_jobs.append(pipe_job)
+            crate = pipe_job.library_crate
+            assert crate is not None
+            self.copied_trees.extend(
+                await read_stored_trees(tree_digests=crate.tree_digests(), read_scope=pipe_job.job_metadata.run_metadata.read_scope)
+            )
+            return PipelexPipeDispatchAck(pipeline_run_id=pipe_job.job_metadata.run_metadata.pipeline_run_id, workflow_id="wf-1")
 
 
 def _record_dispatches_to_a_temporal_like_orchestrator(mocker: MockerFixture) -> _RecordingTemporalStub:

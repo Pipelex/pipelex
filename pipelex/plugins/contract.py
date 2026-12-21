@@ -191,7 +191,12 @@ if TYPE_CHECKING:
 # v18 removed ``extract_gateway_metadata`` from the Inference SPI, with the Portkey backend whose SDK exceptions it
 # distilled. A plugin written against v17 that imports it lazily would pass discovery and then fail the first call that
 # reached the import; the bump turns that into a discovery-time mismatch naming the plugin.
-PLUGIN_API_VERSION: int = 18
+#
+# v19 changed ``OrchestratorProtocol.start``: it takes ``order``, a ``PipeRunOrder``, and ``method``, an ``OrderedMethod``
+# (``pipelex.pipeline.pipe_run_order``), where it took the ``PipeJob`` a start set up before it dispatched, and the worker
+# sets the run up with ``ordered_run_setup``. An orchestrator written against v18 would pass discovery and fail every
+# ``/start`` with a ``TypeError``; the bump turns that into a discovery-time mismatch naming the plugin.
+PLUGIN_API_VERSION: int = 19
 
 
 @runtime_checkable

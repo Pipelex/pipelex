@@ -24,6 +24,8 @@ from pipelex.config import get_config
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment
 from pipelex.pipe_run.pipe_job import PipeJob
+from pipelex.pipeline.ordered_run_setup import ordered_run_setup
+from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
 from pipelex.plugins.orchestrator_registry import OrchestratorRegistry
 from pipelex.runtime_bridge.payloads import PipelexPipeDispatchAck, PipelexPipeRunOutput
 from pytest_mock import MockerFixture
@@ -84,9 +86,11 @@ class _RecordingOrchestrator:
         msg = "These tests dispatch through /start only."
         raise AssertionError(msg)
 
-    async def start(self, *, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:  # noqa: ARG002
-        self.dispatches.append(pipe_job.pipe.code)
-        return PipelexPipeDispatchAck(pipeline_run_id="run-1", workflow_id="wf-1")
+    async def start(self, *, order: PipeRunOrder, method: OrderedMethod, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:  # noqa: ARG002
+        # The worker's setup, run in this process: the job a worker builds from the order is what this test reads.
+        async with ordered_run_setup(order=order, method=method) as pipe_job:
+            self.dispatches.append(pipe_job.pipe.code)
+            return PipelexPipeDispatchAck(pipeline_run_id="run-1", workflow_id="wf-1")
 
 
 @pytest.fixture(name="sandbox_hosted_mode")

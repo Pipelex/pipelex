@@ -489,7 +489,7 @@ class TestStorageScopeReachesTheRun:
         client, _, start_mock = _build_client(mocker)
         response = client.post(
             "/v1/start",
-            json={"pipe_code": "echo", "storage_scope": "org_a/mt_b/run_c"},
+            json={"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": {"text": "hello"}, "storage_scope": "org_a/mt_b/run_c"},
         )
         assert response.status_code == 202
         start_mock.assert_awaited_once()
@@ -501,7 +501,7 @@ class TestStorageScopeReachesTheRun:
         # caller of an identity-bearing deployment into one namespace — the
         # `anonymous/` collision in a new spelling.
         client, _, _ = _build_client(mocker)
-        response = client.post("/v1/start", json={"pipe_code": "echo"})
+        response = client.post("/v1/start", json={"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": {"text": "hello"}})
         assert response.status_code == 202
         runner_cls = cast("Any", pipeline_module.ApiRunner)
         kwargs = runner_cls.call_args.kwargs

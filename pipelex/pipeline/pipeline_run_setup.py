@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mthds.protocol.pipeline_inputs import PipelineInputs
 from mthds.protocol.problem.registry import CoreCode
@@ -28,8 +28,9 @@ from pipelex.pipe_run.pipe_run_params import (
     FORCE_DRY_RUN_MODE_ENV_KEY,
     VariableMultiplicity,
 )
-from pipelex.pipeline.exceptions import PipeExecutionError
+from pipelex.pipeline.exceptions import PipeExecutionError, PipelineManagerAlreadyExistsError
 from pipelex.pipeline.execution_seams import acquire_library_async, prepare_pipe_job
+from pipelex.pipeline.pipe_run_order import PipeRunOrder
 from pipelex.pipeline.pipeline_factory import PipelineFactory
 from pipelex.runtime_hub import (
     get_event_log_override,
@@ -41,7 +42,7 @@ from pipelex.runtime_hub import (
 from pipelex.system.configuration.configs import PipelineExecutionConfig
 from pipelex.system.environment import get_optional_env
 from pipelex.system.exceptions import RunParameterError
-from pipelex.system.job_metadata import validate_method_id
+from pipelex.system.job_metadata import validate_method_id, validate_pipeline_run_id, validate_request_id
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.run_extras import validate_run_extras
 from pipelex.system.storage_scope import (
@@ -62,6 +63,108 @@ if TYPE_CHECKING:
     from pipelex.system.job_metadata import OtelContext
     from pipelex.system.trace_context import TraceContext
     from pipelex.tracing.event_log_protocol import EventLogProtocol
+
+
+class ValidatedRunParameters(NamedTuple):
+    """The parameters a host states for a run, each validated, as `validate_run_parameters` returns them."""
+
+    extras: dict[str, str]
+    method_id: str | None
+    max_declared_item_count: int | None
+    template_bindings: list[TemplateBinding]
+    storage_scope: str
+    read_scope: str | None
+
+
+def validate_run_parameters(
+    *,
+    extras: dict[str, str] | None,
+    method_id: str | None,
+    max_declared_item_count: int | None,
+    template_bindings: list[TemplateBinding] | None,
+    output_multiplicity: VariableMultiplicity | None,
+    storage_scope: str,
+    read_scope: str | None,
+) -> ValidatedRunParameters:
+    """Validate the parameters a host states for a run, before anything of the run is registered, loaded or opened.
+
+    The one statement of these checks, shared by the run's setup (`pipeline_run_setup`) and by a host that hands a run to
+    an orchestrator without loading its method (`make_pipe_run_order`), so a start refuses a malformed request with the
+    error the setup would have raised, and the setup, run on a worker, refuses the same values again.
+
+    Raises:
+        RunParameterError: The extras, a scope, a method id, a maximum declared item count, the template bindings or a
+            pairing of scopes no run may take.
+        DeclaredItemCountLimitError: The run's `output_multiplicity` asks for more items than the maximum in force.
+    """
+    # Validate the extras HERE, before the setup causes anything observable.
+    #
+    # `RunMetadata` validates them too, and `prepare_pipe_job` validates them at
+    # its own top — but BOTH run below `add_new_pipeline` and the open tracer, so
+    # a malformed mapping used to abort a run that had already registered itself
+    # and opened a library and a tracer. The setup's teardown releases that state.
+    # What it could not take back was a trace-start event, which this seam
+    # emitted from up there too until the emission moved below the job build;
+    # a run's trace root is now sent by the PostHog span exporter, with the
+    # run's root pipe span.
+    #
+    # This is the same lesson `storage_scope` learned one seam lower, and the
+    # same cure: ordering, not absence, was the defect.
+    validated_extras = validate_run_extras(value=extras or {})
+    # And the method id beside them, which rides every span and event of the run as they do.
+    if method_id is not None:
+        method_id = validate_method_id(value=method_id)
+    # And the maximum declared item count, which the setup's load holds the method to: a value no runtime may set, or one
+    # past the deployment's ceiling on a request's maximum, is the host's bug, refused before the run registers or a
+    # library opens.
+    if max_declared_item_count is not None:
+        max_declared_item_count = validate_requested_max_declared_item_count(value=max_declared_item_count)
+    # And the template bindings the host states for the run, which `prepare_pipe_job` checks against the method's steps.
+    validated_bindings = validate_template_bindings(value=template_bindings or [])
+    # And the number of outputs the run asks for itself, held to the same maximum as a count a method declares: a live
+    # run asks a model for that many items, and a dry run builds that many mock items.
+    if isinstance(output_multiplicity, int) and not isinstance(output_multiplicity, bool):
+        with scoped_max_declared_item_count(maximum=max_declared_item_count):
+            ensure_run_item_count_allowed(count=output_multiplicity, slot="the run's output, with `output_multiplicity`")
+
+    # And the scope, for the same reason and with more at stake.
+    #
+    # `prepare_pipe_job` gates it too, and that gate stays — but it runs below
+    # everything listed above, so until now the OPAQUE mapping was refused
+    # earlier than the field that decides where a tenant's bytes land. A scope
+    # carrying `..` registered a pipeline and opened a library and a tracer
+    # before anything looked at it.
+    #
+    # ADDITIVE, never a move: the value validated here is the caller's raw one,
+    # and the setup's sentinel rebinds it to something else that only the lower
+    # gate sees. `LOCAL_STORAGE_SCOPE` passes this gate unharmed — it is itself
+    # a valid one-segment scope — so the sentinel is not disturbed.
+    storage_scope = validate_storage_scope(value=storage_scope)
+
+    # And the read scope beside it, with its relation to the storage scope, still
+    # above everything this function causes. A run with a read scope reads only
+    # under it, and it reads its own outputs back, so its storage scope must lie
+    # under it. The local sentinel is refused outright beside a read scope rather
+    # than checked after the setup's swap: it becomes the run id, which lies under
+    # no host's prefix, and a host that scopes reads scopes writes too.
+    if read_scope is not None:
+        read_scope = validate_read_scope(value=read_scope)
+        if storage_scope == LOCAL_STORAGE_SCOPE:
+            msg = (
+                "A run with a read_scope must pass its own storage_scope: the local storage scope becomes the run id, "
+                "which lies under no read_scope, and the run could not read what it writes."
+            )
+            raise RunParameterError(msg)
+        validate_storage_scope_within_read_scope(storage_scope=storage_scope, read_scope=read_scope)
+
+    return ValidatedRunParameters(
+        extras=validated_extras,
+        method_id=method_id,
+        max_declared_item_count=max_declared_item_count,
+        template_bindings=validated_bindings,
+        storage_scope=storage_scope,
+        read_scope=read_scope,
+    )
 
 
 async def pipeline_run_setup(
@@ -280,65 +383,23 @@ async def pipeline_run_setup(
         # The request carries no method, so it has no pipe to select.
         raise PipeExecutionError(message=msg).with_error_code(CoreCode.REQUEST_PIPE_UNSPECIFIED).with_params(candidates=[])
 
-    # Validate the extras HERE, before this function causes anything observable.
-    #
-    # `RunMetadata` validates them too, and `prepare_pipe_job` validates them at
-    # its own top — but BOTH run below `add_new_pipeline` and the open tracer, so
-    # a malformed mapping used to abort a run that had already registered itself
-    # and opened a library and a tracer. The teardown below releases that state.
-    # What it could not take back was a trace-start event, which this seam
-    # emitted from up there too until the emission moved below the job build;
-    # a run's trace root is now sent by the PostHog span exporter, with the
-    # run's root pipe span.
-    #
-    # This is the same lesson `storage_scope` learned one seam lower, and the
-    # same cure: ordering, not absence, was the defect.
-    extras = validate_run_extras(value=extras or {})
-    # And the method id beside them, which rides every span and event of the run as they do.
-    if method_id is not None:
-        method_id = validate_method_id(value=method_id)
-    # And the maximum declared item count, which the load below holds the method to: a value no runtime may set, or one
-    # past the deployment's ceiling on a request's maximum, is the host's bug, refused before the run registers or a
-    # library opens.
-    if max_declared_item_count is not None:
-        max_declared_item_count = validate_requested_max_declared_item_count(value=max_declared_item_count)
-    # And the template bindings the host states for the run, which `prepare_pipe_job` checks against the method's steps.
-    template_bindings = validate_template_bindings(value=template_bindings or [])
-    # And the number of outputs the run asks for itself, held to the same maximum as a count a method declares: a live
-    # run asks a model for that many items, and a dry run builds that many mock items.
-    if isinstance(output_multiplicity, int) and not isinstance(output_multiplicity, bool):
-        with scoped_max_declared_item_count(maximum=max_declared_item_count):
-            ensure_run_item_count_allowed(count=output_multiplicity, slot="the run's output, with `output_multiplicity`")
-
-    # And the scope, for the same reason and with more at stake.
-    #
-    # `prepare_pipe_job` gates it too, and that gate stays — but it runs below
-    # everything listed above, so until now the OPAQUE mapping was refused
-    # earlier than the field that decides where a tenant's bytes land. A scope
-    # carrying `..` registered a pipeline and opened a library and a tracer
-    # before anything looked at it.
-    #
-    # ADDITIVE, never a move: the value validated here is the caller's raw one,
-    # and the sentinel below rebinds it to something else that only the lower
-    # gate sees. `LOCAL_STORAGE_SCOPE` passes this gate unharmed — it is itself
-    # a valid one-segment scope — so the sentinel is not disturbed.
-    storage_scope = validate_storage_scope(value=storage_scope)
-
-    # And the read scope beside it, with its relation to the storage scope, still
-    # above everything this function causes. A run with a read scope reads only
-    # under it, and it reads its own outputs back, so its storage scope must lie
-    # under it. The local sentinel is refused outright beside a read scope rather
-    # than checked after the swap below: it becomes the run id, which lies under
-    # no host's prefix, and a host that scopes reads scopes writes too.
-    if read_scope is not None:
-        read_scope = validate_read_scope(value=read_scope)
-        if storage_scope == LOCAL_STORAGE_SCOPE:
-            msg = (
-                "A run with a read_scope must pass its own storage_scope: the local storage scope becomes the run id, "
-                "which lies under no read_scope, and the run could not read what it writes."
-            )
-            raise RunParameterError(msg)
-        validate_storage_scope_within_read_scope(storage_scope=storage_scope, read_scope=read_scope)
+    # Every parameter the host states for the run is validated HERE, before this function causes anything observable:
+    # no pipeline registered, no library opened, no tracer, no event (`validate_run_parameters`).
+    validated = validate_run_parameters(
+        extras=extras,
+        method_id=method_id,
+        max_declared_item_count=max_declared_item_count,
+        template_bindings=template_bindings,
+        output_multiplicity=output_multiplicity,
+        storage_scope=storage_scope,
+        read_scope=read_scope,
+    )
+    extras = validated.extras
+    method_id = validated.method_id
+    max_declared_item_count = validated.max_declared_item_count
+    template_bindings = validated.template_bindings
+    storage_scope = validated.storage_scope
+    read_scope = validated.read_scope
 
     # TODO: rethink this, it's not forcing
     if pipe_run_mode is None:
@@ -658,3 +719,72 @@ def release_run_setup(*, pipe_job: PipeJob, library_id: str, prev_library_id: st
         else:
             clear_current_library()
         get_library_manager().teardown(library_id=library_id)
+
+
+def make_pipe_run_order(
+    *,
+    pipeline_run_id: str | None,
+    pipe_code: str | None,
+    inputs: dict[str, Any] | None,
+    output_name: str | None,
+    output_multiplicity: VariableMultiplicity | None,
+    dynamic_output_concept_ref: str | None,
+    pipe_run_mode: PipeRunMode | None,
+    user_id: str,
+    storage_scope: str,
+    read_scope: str | None,
+    extras: dict[str, str] | None,
+    method_id: str | None,
+    method_address: str | None,
+    capture_pipe_codes: bool | None,
+    max_declared_item_count: int | None,
+    template_bindings: list[TemplateBinding] | None,
+    request_id: str | None,
+    validated_runtime_version: str | None,
+) -> PipeRunOrder:
+    """The order a host hands an orchestrator, every parameter it states validated and the run's id minted when it chose none.
+
+    The checks are the ones a run's setup makes before it registers anything (`validate_run_parameters`), so a start
+    refuses a malformed request with the error the setup would have raised, while loading nothing. The worker's setup
+    makes them again. A run id the caller chose that this process still holds for one of the same caller's runs in
+    flight is refused as the setup refuses it; a run in flight elsewhere is the orchestrator's to refuse.
+
+    Raises:
+        RunParameterError: The run id, the request id, the extras, a scope, a method id, a maximum declared item count
+            or the template bindings are refused, or the scopes do not pair.
+        DeclaredItemCountLimitError: `output_multiplicity` asks for more items than the maximum in force.
+        PipelineManagerAlreadyExistsError: The caller's run id is still registered here for one of its runs in flight.
+    """
+    validated = validate_run_parameters(
+        extras=extras,
+        method_id=method_id,
+        max_declared_item_count=max_declared_item_count,
+        template_bindings=template_bindings,
+        output_multiplicity=output_multiplicity,
+        storage_scope=storage_scope,
+        read_scope=read_scope,
+    )
+    run_id = validate_pipeline_run_id(value=pipeline_run_id) if pipeline_run_id is not None else PipelineFactory.make_pipeline_run_id()
+    if pipeline_run_id is not None and get_pipeline_manager().get_optional_pipeline(user_id=user_id, pipeline_run_id=run_id) is not None:
+        msg = f"Pipeline {run_id} already exists"
+        raise PipelineManagerAlreadyExistsError(msg).with_params(pipeline_run_id=run_id)
+    return PipeRunOrder(
+        pipeline_run_id=run_id,
+        pipe_code=pipe_code or None,
+        inputs=inputs,
+        output_name=output_name,
+        output_multiplicity=output_multiplicity,
+        dynamic_output_concept_ref=dynamic_output_concept_ref,
+        pipe_run_mode=pipe_run_mode,
+        user_id=user_id,
+        storage_scope=validated.storage_scope,
+        read_scope=validated.read_scope,
+        extras=validated.extras,
+        method_id=validated.method_id,
+        method_address=method_address,
+        capture_pipe_codes=capture_pipe_codes,
+        max_declared_item_count=validated.max_declared_item_count,
+        template_bindings=validated.template_bindings,
+        request_id=validate_request_id(value=request_id) if request_id is not None else None,
+        validated_runtime_version=validated_runtime_version,
+    )
