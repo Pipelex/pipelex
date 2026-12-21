@@ -35,7 +35,7 @@ prompt = "Echo the $subject as a topic"
 _BROKEN_MTHDS = 'domain = "broken"\n\n[pipe.oops\ntype = "PipeCompose"\n'
 
 
-def _order(*, run_id: str, pipe_code: str | None, validated_runtime_version: str | None) -> PipeRunOrder:
+def _order(*, run_id: str, pipe_code: str | None, validated_runtime_version: str | None, max_declared_item_count: int | None = None) -> PipeRunOrder:
     return make_pipe_run_order(
         pipeline_run_id=run_id,
         pipe_code=pipe_code,
@@ -51,7 +51,7 @@ def _order(*, run_id: str, pipe_code: str | None, validated_runtime_version: str
         method_id=None,
         method_address=None,
         capture_pipe_codes=None,
-        max_declared_item_count=None,
+        max_declared_item_count=max_declared_item_count,
         template_bindings=None,
         request_id="req-ordered-1",
         validated_runtime_version=validated_runtime_version,
@@ -77,7 +77,7 @@ class TestOrderedRunSetup:
         self, mocker: MockerFixture, tmp_path: Path, topic: str, is_stamped: bool, pipe_code: str | None
     ) -> None:
         """The worker loads the method, selects its entry pipe when none is named, and validates it only when no stamp vouches for it."""
-        validate_spy = mocker.spy(ordered_run_setup_module, "validate_bundle")
+        validate_spy = mocker.spy(ordered_run_setup_module, "validate_bundles_in_process")
         run_id = f"ordered-tree-{is_stamped}"
         order = _order(run_id=run_id, pipe_code=pipe_code, validated_runtime_version=running_runtime_version() if is_stamped else None)
 
@@ -101,7 +101,7 @@ class TestOrderedRunSetup:
 
     async def test_content_strings_are_set_up_at_their_main_pipe(self, mocker: MockerFixture) -> None:
         """Bundles sent as content strings load as sent, the run starting at the main_pipe they declare."""
-        validate_spy = mocker.spy(ordered_run_setup_module, "validate_bundle")
+        validate_spy = mocker.spy(ordered_run_setup_module, "validate_bundles_in_process")
         order = _order(run_id="ordered-contents", pipe_code=None, validated_runtime_version="0.0.0-another-runtime")
 
         async with ordered_run_setup(order=order, method=OrderedMethod(mthds_contents=[_MTHDS])) as pipe_job:
@@ -109,6 +109,18 @@ class TestOrderedRunSetup:
 
         # A stamp written by another runtime vouches for nothing here: the method was validated first.
         assert validate_spy.call_count == 1
+
+    async def test_the_validation_is_held_to_the_run_s_own_limits(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        """An unstamped method is validated as `/validate` judges it, under the run's own maximum declared item count and request id."""
+        validate_spy = mocker.spy(ordered_run_setup_module, "validate_bundles_in_process")
+        order = _order(run_id="ordered-limits", pipe_code="echo_topic", validated_runtime_version=None, max_declared_item_count=7)
+
+        async with ordered_run_setup(order=order, method=_written_method(directory=tmp_path / "method", mthds=_MTHDS)) as pipe_job:
+            assert pipe_job.job_metadata.run_metadata.max_declared_item_count == 7
+
+        assert validate_spy.call_count == 1
+        assert validate_spy.call_args.kwargs["max_declared_item_count"] == 7
+        assert validate_spy.call_args.kwargs["request_id"] == "req-ordered-1"
 
     @pytest.mark.parametrize(
         ("topic", "is_stamped"),

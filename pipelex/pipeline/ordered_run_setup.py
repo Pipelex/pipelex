@@ -7,8 +7,9 @@ did in the request until it only dispatched:
 1. **Validates the method when no stamp vouches for it.** An order whose `validated_runtime_version` is the version of
    the runtime running here names a method its host's validation stamp records as valid for this runtime: it is not
    validated again, and its only load is the one the run needs. Any other order, an unstamped method or one stamped by
-   another runtime, is validated first, load and dry run (`validate_bundle`), and an invalid method is refused with the
-   `ValidateBundleError` its validation gives, before anything of the run is registered.
+   another runtime, is validated first, load and dry run, as `/validate` judges it (`validate_bundles_in_process`), under
+   the run's own maximum declared item count and `/validate`'s budgets and deadline, and an invalid method is refused
+   with the `ValidateBundleError` its validation gives, before anything of the run is registered.
 2. **Selects the entry pipe** of a method tree when the caller named none, by the MTHDS protocol's rule.
 3. **Sets the run up** (`pipeline_run_setup`): loads the method, its `requirements.txt` judged as the load judges it,
    resolves the pipe, shapes the raw inputs, opens the tracer and builds the `PipeJob`.
@@ -28,15 +29,15 @@ from importlib import metadata
 from pathlib import Path
 
 from pipelex.config import get_config
-from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager, set_current_library
+from pipelex.interpreter_hub import get_current_library_id_or_none
 from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.libraries.method_tree_listing import MethodTreeListing
 from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.pipeline.method_entry import select_method_entry
 from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
 from pipelex.pipeline.pipeline_run_setup import pipeline_run_setup, release_run_setup
-from pipelex.pipeline.validate_bundle import validate_bundle
 from pipelex.pipeline.validate_bundle_translation import translate_to_validate_bundle_error
+from pipelex.pipeline.validate_in_process import validate_bundles_in_process
 from pipelex.system.caller_identity import CallerIdentity
 from pipelex.system.configuration.configs import PipelineExecutionConfig
 
@@ -64,39 +65,35 @@ def _select_tree_entry_pipe(*, method_dir: Path, tree_listing: MethodTreeListing
 async def validate_ordered_method(*, order: PipeRunOrder, method: OrderedMethod, tree_listing: MethodTreeListing) -> None:
     """Validate an ordered run's method, load and dry run, as `/validate` judges it, attributed to the run's caller.
 
-    A validation that passes leaves its library open and current for a caller reading its result (`validate_bundle`);
-    only the verdict matters here, so that library is torn down and the caller's current library restored, and the run
-    loads the method into a library of its own.
+    The validation is `/validate`'s own (`validate_bundles_in_process`), so it is held to the same limits: the run's own
+    maximum declared item count, the one budget of mock items and mock text for the whole pass, and the deadline on its
+    dry runs. Its library is torn down and the caller's current library restored once the verdict is in: only the
+    verdict matters here, and the run loads the method into a library of its own.
 
     Raises:
         ValidateBundleError: The method is invalid: the verdict, with its located items.
     """
     caller_identity = CallerIdentity.make_from_host(user_id=order.user_id, extras=order.extras)
-    prev_library_id = get_current_library_id_or_none()
-    try:
-        if method.method_dir is not None:
-            await validate_bundle(
-                method_dir=method.method_dir,
-                methods_dirs=method.methods_dirs,
-                caller_identity=caller_identity,
-                tree_listing=tree_listing,
-            )
-        else:
-            await validate_bundle(
-                mthds_contents=method.mthds_contents,
-                submitted_files=method.submitted_files,
-                caller_identity=caller_identity,
-                tree_listing=tree_listing,
-            )
-    finally:
-        # A refused validation restored the caller's library and tore its own down already: nothing is left to release.
-        validation_library_id = get_current_library_id_or_none()
-        if validation_library_id is not None and validation_library_id != prev_library_id:
-            if prev_library_id is not None:
-                set_current_library(library_id=prev_library_id)
-            else:
-                clear_current_library()
-            get_library_manager().teardown(library_id=validation_library_id)
+    if method.method_dir is not None:
+        await validate_bundles_in_process(
+            method_dir=method.method_dir,
+            methods_dirs=method.methods_dirs,
+            caller_identity=caller_identity,
+            tree_listing=tree_listing,
+            request_id=order.request_id,
+            max_declared_item_count=order.max_declared_item_count,
+            log_context="ordered-run",
+        )
+    else:
+        await validate_bundles_in_process(
+            mthds_contents=method.mthds_contents,
+            submitted_files=method.submitted_files,
+            caller_identity=caller_identity,
+            tree_listing=tree_listing,
+            request_id=order.request_id,
+            max_declared_item_count=order.max_declared_item_count,
+            log_context="ordered-run",
+        )
 
 
 @asynccontextmanager
