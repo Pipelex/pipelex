@@ -229,7 +229,7 @@ max = "max"
 | `XHIGH` | `"xhigh"` |
 | `MAX` | `"max"` |
 
-Both modes first check `inference.llm.anthropic.effort_to_level_map` to gate reasoning. If the map returns `"disabled"` (e.g., for `NONE` effort), thinking is disabled entirely — no `thinking` parameter is sent to the SDK.
+Both modes first check `inference.llm.anthropic.effort_to_level_map` to gate reasoning. If the map returns `"disabled"` (e.g., for `NONE` effort), no `thinking` parameter is sent to the SDK. A model that lists `thinking_cannot_be_disabled`, such as Claude Opus 5.6 or Claude Sonnet 5.6, would think anyway, so it refuses the effort with an `LLMCapabilityError`.
 
 **ADAPTIVE mode** uses `{"type": "adaptive"}` with an `OutputConfigParam(effort=...)` where the effort value comes from the level map.
 
@@ -487,7 +487,7 @@ Reasoning spends the same output budget as the answer, so a structured output on
 The behavior of `ReasoningEffort.NONE` varies by provider:
 
 - **OpenAI**: Sends `reasoning_effort="none"` to the API, which is a valid API value that minimizes reasoning. A model that does not declare `none` among its `reasoning_levels` gets its lowest accepted level instead.
-- **Anthropic**: Disabled via `effort_to_level_map` gate — no `thinking` parameter is sent.
+- **Anthropic**: Disabled via `effort_to_level_map` gate — no `thinking` parameter is sent. A model that lists `thinking_cannot_be_disabled`, such as Claude Opus 5.6 or Claude Sonnet 5.6, refuses it with an `LLMCapabilityError`.
 - **Google**: Disabled via `effort_to_level_map` gate, sets `thinking_budget=0`.
 - **Mistral**: Omits `reasoning_effort` (no reasoning). A model that lists `thinking_cannot_be_disabled`, such as Mistral 5 Flash, Mistral Large 4 or GLM 5.3, refuses it with an `LLMCapabilityError`.
 
@@ -508,7 +508,7 @@ All reasoning-related errors use `LLMCapabilityError` (`pipelex/cogt/exceptions.
 | `thinking_mode = "adaptive"` on OpenAI or Mistral | "adaptive ... not supported" |
 | Any reasoning param on Bedrock (aiobotocore) models | "does not support reasoning parameters" |
 | A manual budget that `max_tokens` cannot hold beside the answer reserve, under the model's `min_thinking_budget` | "cannot think within max_tokens" |
-| `NONE` effort on a Gemini or Mistral model that lists `thinking_cannot_be_disabled` | "cannot turn thinking off" |
+| `NONE` effort on a Claude, Gemini or Mistral model that lists `thinking_cannot_be_disabled` | "cannot turn thinking off" |
 | A `reasoning_levels` declaration its worker would ignore or could not send | The boot fails with the inference backend library's refusal, naming the model, its backend and its SDK |
 | A reasoning setting on a Mistral structured output whose structure method is not `instructor/mistral_tools` | "cannot reason on a structured output" |
 | Both `reasoning_effort` and `reasoning_budget` set | `ValueError` / `LLMSettingValueError` (mutual exclusivity) |

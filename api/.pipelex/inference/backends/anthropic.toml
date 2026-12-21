@@ -237,7 +237,7 @@ costs = { input = 2.0, output = 10.0 }
 thinking_mode = "adaptive"
 # Sonnet 5.6 refuses tool_choice "tool" and "any", like Sonnet 5.5 above.
 structure_method = "instructor/anthropic_reasoning_tools"
-listed_constraints = ["temperature_unsupported"]
+listed_constraints = ["temperature_unsupported", "thinking_cannot_be_disabled"]
 
 ["claude-5.6-opus"]
 model_id = "claude-opus-5-6"
@@ -249,4 +249,4 @@ costs = { input = 4.0, output = 20.0 }
 thinking_mode = "adaptive"
 # Opus 5.6 refuses tool_choice "tool" and "any", like Sonnet 5.5 above.
 structure_method = "instructor/anthropic_reasoning_tools"
-listed_constraints = ["temperature_unsupported"]
+listed_constraints = ["temperature_unsupported", "thinking_cannot_be_disabled"]
