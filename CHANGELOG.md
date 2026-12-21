@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Claude Opus 5.6 and Claude Sonnet 5.6 on the `anthropic` backend**: `claude-5.6-opus` at $4 / $20 and `claude-5.6-sonnet` at $2 / $10 per million input and output tokens. Both read text, images and PDFs, produce text and structured output up to 128,000 tokens, always think, and take no temperature. Anthropic requires 30-day data retention for Opus 5.6, so an organization under zero data retention may be refused it.
+
 ## [v0.144.0] - 2026-12-21
 
 ### Added
