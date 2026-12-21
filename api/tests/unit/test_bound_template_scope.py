@@ -27,6 +27,8 @@ from pipelex.pipe_operators.doc_gen.pipe_doc_gen import PipeDocGen
 from pipelex.pipe_operators.doc_gen.template_role_choice import choose_template_for_role
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment
 from pipelex.pipe_run.pipe_job import PipeJob
+from pipelex.pipeline.ordered_run_setup import ordered_run_setup
+from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
 from pipelex.plugins.orchestrator_registry import OrchestratorRegistry
 from pipelex.runtime_bridge.payloads import PipelexPipeDispatchAck, PipelexPipeRunOutput
 from pipelex.runtime_bridge.serialization import serialize_completed_output
@@ -117,9 +119,11 @@ class _PrintingOrchestrator:
             workflow_id=None,
         )
 
-    async def start(self, *, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:  # noqa: ARG002
-        await self._print(pipe_job=pipe_job)
-        return PipelexPipeDispatchAck(pipeline_run_id=pipe_job.job_metadata.run_metadata.pipeline_run_id, workflow_id="wf-bound-template")
+    async def start(self, *, order: PipeRunOrder, method: OrderedMethod, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:  # noqa: ARG002
+        # The worker's setup, run in this process: the job a worker builds from the order is what this test reads.
+        async with ordered_run_setup(order=order, method=method) as pipe_job:
+            await self._print(pipe_job=pipe_job)
+            return PipelexPipeDispatchAck(pipeline_run_id=pipe_job.job_metadata.run_metadata.pipeline_run_id, workflow_id="wf-bound-template")
 
 
 class _EngineChecker:

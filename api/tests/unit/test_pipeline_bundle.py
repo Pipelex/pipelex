@@ -237,8 +237,9 @@ class TestPipelineBundle:
         assert snapshot["files"] == ["main.mthds", "notes/readme.txt"]
         assert snapshot["library_dirs_are_callers"] is True
         assert snapshot["dir_exists"] is True
-        # The entry pipe is the one `main_pipe` the bundles declare, qualified by its bundle's domain.
-        assert snapshot["pipe_code"] == "smoke.echo"
+        # `/execute` runs the one `main_pipe` the bundles declare, qualified by its bundle's domain. `/start` parses no
+        # bundle: the worker that loads the method selects its entry pipe.
+        assert snapshot["pipe_code"] == ("smoke.echo" if path == "/v1/execute" else None)
         assert snapshot["methods_dirs"] is None
         # The tree is removed once the request returns.
         assert not Path(snapshot["library_dirs"][0]).exists()

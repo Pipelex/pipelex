@@ -133,8 +133,14 @@ def _declared_candidate(*, tree_path: str, bundle_dict: dict[str, Any]) -> Entry
     )
 
 
-def read_entry_candidate(*, tree_path: str, bundle_file: Path) -> EntryCandidate:
+def read_entry_candidate(*, tree_path: str, bundle_file: Path, names_host_paths: bool = True) -> EntryCandidate:
     """What a bundle file declares of where its method starts, read without validating its pipes.
+
+    Args:
+        tree_path: The bundle's path in its method tree.
+        bundle_file: The bundle's file on this host.
+        names_host_paths: False for a caller's method this host wrote out: a refusal names the bundle by its tree path,
+            never by its file on this host.
 
     Raises:
         MthdsParserError: The bundle is not TOML or not UTF-8 text, its domain or pipe table cannot be read, or its
@@ -149,8 +155,12 @@ def read_entry_candidate(*, tree_path: str, bundle_file: Path) -> EntryCandidate
     if candidate is not None:
         return candidate
     # What the bundle declares cannot be read as it stands: its full parse says why, as the load would.
-    blueprint = MthdsParser.make_pipelex_bundle_blueprint(bundle_path=bundle_file)
+    blueprint = MthdsParser.make_pipelex_bundle_blueprint(bundle_path=bundle_file, mthds_source=None if names_host_paths else tree_path)
     return EntryCandidate.of_blueprint(tree_path=tree_path, blueprint=blueprint)
+
+
+# How the entry rule's messages name a method a caller sent in a request: "The method sent in the request holds no …".
+REQUEST_METHOD_LABEL = "sent in the request"
 
 
 def tree_method_label(*, tree: MethodTree) -> str:
@@ -158,8 +168,10 @@ def tree_method_label(*, tree: MethodTree) -> str:
     return f"at '{tree.directory}'"
 
 
-def read_method_candidates(*, tree: MethodTree) -> list[EntryCandidate]:
+def read_method_candidates(*, tree: MethodTree, names_host_paths: bool = True) -> list[EntryCandidate]:
     """The bundles of a method tree listed from this host's disk, in tree path order, by what each declares.
+
+    `names_host_paths` is False for a caller's method this host wrote out (`read_entry_candidate`).
 
     Raises:
         PipelexUnexpectedError: The tree has no directory on this host to read its bundles from, which is a host's
@@ -171,7 +183,7 @@ def read_method_candidates(*, tree: MethodTree) -> list[EntryCandidate]:
         msg = "A method tree read from a map of file entries has no folder on this host to read its bundles from."
         raise PipelexUnexpectedError(msg)
     return [
-        read_entry_candidate(tree_path=tree_path, bundle_file=tree.file_location(tree_path))
+        read_entry_candidate(tree_path=tree_path, bundle_file=tree.file_location(tree_path), names_host_paths=names_host_paths)
         for tree_path in tree.tree_paths
         if tree_path.endswith(BUNDLE_SUFFIX)
     ]
@@ -203,8 +215,10 @@ def manifest_refusal_reason(*, error: ManifestError) -> ManifestPackageReason | 
     return MethodPackageReason.MANIFEST_INVALID
 
 
-def read_method_manifest(*, tree: MethodTree) -> MethodsManifest | None:
+def read_method_manifest(*, tree: MethodTree, method_label: str | None = None) -> MethodsManifest | None:
     """The `METHODS.toml` at the root of a method tree listed from this host's disk, or None when it holds none there.
+
+    `method_label` names the method in the refusals, its folder on this host when None (`tree_method_label`).
 
     Raises:
         MethodEntryError: Its manifest cannot be read.
@@ -216,7 +230,7 @@ def read_method_manifest(*, tree: MethodTree) -> MethodsManifest | None:
         # A host handing an in-memory tree to the reader of trees on disk: a wiring bug of ours, never the caller's method.
         msg = "A method tree read from a map of file entries has no folder on this host to read its manifest from."
         raise PipelexUnexpectedError(msg)
-    method_label = tree_method_label(tree=tree)
+    method_label = method_label if method_label is not None else tree_method_label(tree=tree)
     try:
         manifest = read_package_manifest_at(tree.directory)
     except ManifestError as exc:
@@ -329,20 +343,28 @@ def _manifest_entry(*, candidates: list[EntryCandidate], manifest: MethodsManife
     return _entry_of_one_domain(defining=defining, pipe_code=main_pipe)
 
 
-def select_method_entry(*, tree: MethodTree) -> MethodEntry:
+def select_method_entry(*, tree: MethodTree, method_label: str | None = None) -> MethodEntry:
     """The pipe a method tree listed from this host's disk starts at when the caller names none.
 
     Each bundle of the tree is read for what it declares, and the manifest at the tree's root, when the tree holds one,
     is read.
+
+    Args:
+        tree: The method tree, listed from this host's disk.
+        method_label: How the messages name a caller's method this host wrote out, such as `REQUEST_METHOD_LABEL` or a
+            package's quoted address: given, no refusal names a path on this host, the bundles being named by their
+            tree paths. None names the method by its folder on this host (`tree_method_label`), for a host's own tree.
 
     Raises:
         MethodEntryError: Its manifest cannot be read, or `select_entry` refuses it.
         PipelexUnexpectedError: The tree has no directory on this host, which is a host's wiring bug.
         MthdsParserError: A bundle's declarations cannot be read (see `read_entry_candidate`).
     """
-    candidates = read_method_candidates(tree=tree)
-    manifest = read_method_manifest(tree=tree)
-    return select_entry(candidates=candidates, manifest=manifest, method_label=tree_method_label(tree=tree))
+    candidates = read_method_candidates(tree=tree, names_host_paths=method_label is None)
+    manifest = read_method_manifest(tree=tree, method_label=method_label)
+    return select_entry(
+        candidates=candidates, manifest=manifest, method_label=method_label if method_label is not None else tree_method_label(tree=tree)
+    )
 
 
 def select_named_pipe(*, candidates: list[EntryCandidate], pipe_ref: str, method_label: str) -> MethodEntry:

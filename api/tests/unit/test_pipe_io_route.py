@@ -22,11 +22,12 @@ from mthds.protocol.problem.registry import CoreCode
 from pipelex.errors.problem import ProblemView, make_problem
 from pipelex.interpreter_hub import get_library_manager
 from pipelex.pipeline.exceptions import SCHEMA_UNRENDERABLE_FINDING, MethodEntryError, PipeIOContractError
+from pipelex.pipeline.method_entry import REQUEST_METHOD_LABEL
 from pytest_mock import MockerFixture
 
 from pipelex_api.exception_handlers import register_exception_handlers
 from pipelex_api.limits import MAX_PIPE_CODE_LEN
-from pipelex_api.method_tree_request import REQUEST_METHOD_LABEL, RequestTree, select_tree_entry
+from pipelex_api.method_tree_request import RequestTree, select_tree_entry
 from pipelex_api.problem_view import mark_operator_request
 from pipelex_api.routes import router as api_router
 from tests.unit._constants import (

@@ -24,6 +24,8 @@ from mthds.protocol.problem.registry import CoreCode
 from pipelex.errors.problem import ProblemView
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment
 from pipelex.pipe_run.pipe_job import PipeJob
+from pipelex.pipeline.ordered_run_setup import ordered_run_setup
+from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
 from pipelex.plugins.orchestrator_registry import OrchestratorRegistry
 from pipelex.runtime_bridge.payloads import PipelexPipeDispatchAck, PipelexPipeRunOutput
 from pytest_mock import MockerFixture
@@ -50,10 +52,12 @@ class _RecordingOrchestrator:
         msg = "An invalid bundle must be refused before the run is dispatched."
         raise AssertionError(msg)
 
-    async def start(self, *, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:
-        self.dispatches.append((pipe_job.pipe.code, delivery_assignment))
-        msg = "An invalid bundle must be refused before the run is dispatched."
-        raise AssertionError(msg)
+    async def start(self, *, order: PipeRunOrder, method: OrderedMethod, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:
+        # The worker's setup, run in this process: the job a worker builds from the order is what this test reads.
+        async with ordered_run_setup(order=order, method=method) as pipe_job:
+            self.dispatches.append((pipe_job.pipe.code, delivery_assignment))
+            msg = "An invalid bundle must be refused before the run is dispatched."
+            raise AssertionError(msg)
 
 
 def _build_client(mocker: MockerFixture, *, view: ProblemView, orchestrator: _RecordingOrchestrator | None = None) -> TestClient:

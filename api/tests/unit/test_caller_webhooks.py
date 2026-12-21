@@ -21,13 +21,14 @@ from pipelex.core.memory.working_memory import MAIN_STUFF_NAME
 from pipelex.core.pipes.pipe_output import PipeOutput
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.graph.graph_tracer_manager import GraphTracerManager
-from pipelex.interpreter_hub import get_current_library_id_or_none, get_library_manager, get_pipeline_manager
-from pipelex.libraries.exceptions import LibraryError
+from pipelex.interpreter_hub import get_current_library_id_or_none, get_pipeline_manager
 from pipelex.pipe_run import caller_webhook_delivery as caller_webhook_delivery_module
 from pipelex.pipe_run.caller_webhook_delivery import CALLER_WEBHOOK_SECRET_ENV
 from pipelex.pipe_run.delivery_assignment import DeliveryAssignment, DeliveryStatus
 from pipelex.pipe_run.delivery_executor import DeliveryExecutor
 from pipelex.pipe_run.pipe_job import PipeJob
+from pipelex.pipeline.ordered_run_setup import ordered_run_setup
+from pipelex.pipeline.pipe_run_order import OrderedMethod, PipeRunOrder
 from pipelex.plugins.orchestrator_registry import OrchestratorRegistry
 from pipelex.runtime_bridge.payloads import PipelexPipeDispatchAck, PipelexPipeRunOutput
 from pipelex.runtime_bridge.serialization import serialize_completed_output
@@ -38,7 +39,6 @@ from pipelex_api.api_config import ApiConfig
 from pipelex_api.exception_handlers import register_exception_handlers
 from pipelex_api.exceptions import RunnerMisconfiguredError
 from pipelex_api.routes import router as api_router
-from pipelex_api.routes.pipelex import pipeline as pipeline_module
 from pipelex_api.routes.pipelex.pipeline import ApiRunner
 from pipelex_api.run_webhooks import (
     COMPLETION_CALLBACK_SECRET_ENV,
@@ -86,10 +86,12 @@ class _DeliveringOrchestrator:
             )
         return serialize_completed_output(pipe_output=pipe_output, workflow_id=None)
 
-    async def start(self, *, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:
-        self.jobs.append(pipe_job)
-        self.delivery_assignments.append(delivery_assignment)
-        return PipelexPipeDispatchAck(pipeline_run_id=pipe_job.job_metadata.run_metadata.pipeline_run_id, workflow_id="wf-caller-webhooks")
+    async def start(self, *, order: PipeRunOrder, method: OrderedMethod, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:
+        # The worker's setup, run in this process: the job a worker builds from the order is what this test reads.
+        async with ordered_run_setup(order=order, method=method) as pipe_job:
+            self.jobs.append(pipe_job)
+            self.delivery_assignments.append(delivery_assignment)
+            return PipelexPipeDispatchAck(pipeline_run_id=pipe_job.job_metadata.run_metadata.pipeline_run_id, workflow_id="wf-caller-webhooks")
 
 
 def _client() -> TestClient:
@@ -376,42 +378,44 @@ class TestCallerWebhooks:
         run_source_spy.assert_not_called()
 
     def test_the_runner_checks_the_completion_target_before_it_sets_a_run_up(self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch) -> None:
-        """An in-process caller of the runner meets the same check, before `pipeline_run_setup` registers anything."""
+        """An in-process caller of the runner meets the same check, before the run's order is made or dispatched."""
         monkeypatch.setenv(COMPLETION_CALLBACK_URL_ENV, ProblemCases.COMPLETION_TARGET_TEMPLATE)
         monkeypatch.setenv(COMPLETION_CALLBACK_SECRET_ENV, "")
-        _register(mocker, mode="temporal")
-        setup_spy = mocker.patch(f"{_PIPELINE_NS}.pipeline_run_setup")
+        orchestrator = _register(mocker, mode="temporal")
+        order_spy = mocker.patch(f"{_PIPELINE_NS}.make_pipe_run_order")
 
         with pytest.raises(RunnerMisconfiguredError) as exc_info:
             asyncio.run(ApiRunner().start(pipe_code="echo", mthds_contents=[VALID_MTHDS], inputs={"text": "hello"}))
 
         assert exc_info.value.component == COMPLETION_CALLBACK_SECRET_ENV
-        setup_spy.assert_not_called()
+        order_spy.assert_not_called()
+        assert orchestrator.jobs == []
 
     def test_a_run_whose_dispatch_fails_gives_its_id_back(self, mocker: MockerFixture) -> None:
-        """A run set up but never handed over is released, so the caller can start it again under the same id."""
+        """A run never handed over left nothing in the runner, which sets nothing up, so the caller can start it again under the same id."""
         orchestrator = _register(mocker, mode="temporal")
         dispatch_error = PipelexUnexpectedError("The orchestrator could not enqueue the run.")
         mocker.patch.object(orchestrator, "start", new=mocker.AsyncMock(side_effect=dispatch_error))
-        release_spy = mocker.spy(pipeline_module, "release_run_setup")
 
         response = _client().post("/v1/start", json=_run_body(pipeline_run_id=_RUN_ID))
 
         assert_problem(response, status=500, code=CoreCode.RUNTIME_UNEXPECTED)
-        release_spy.assert_called_once()
-        # The id is free again: registering it does not collide with a run left behind.
+        assert get_current_library_id_or_none() is None
+        # The id is free: registering it does not collide with a run left behind.
         get_pipeline_manager().add_new_pipeline(pipe_code=None, user_id=SINGLE_TENANT_USER_ID, pipeline_run_id=_RUN_ID)
         get_pipeline_manager().remove_pipeline(user_id=SINGLE_TENANT_USER_ID, pipeline_run_id=_RUN_ID)
 
     def test_a_started_run_leaves_nothing_behind_in_the_runner(self, mocker: MockerFixture) -> None:
-        """Once the orchestrator took the run, the runner keeps neither its id, its library nor its tracer, and the id can be started again."""
+        """The runner loads nothing for a started run, and the worker's setup releases its id, library and tracer: the id starts again."""
         orchestrator = _register(mocker, mode="temporal")
         libraries_at_dispatch: list[str | None] = []
         recording_start = orchestrator.start
 
-        async def start_recording_the_library(*, pipe_job: PipeJob, delivery_assignment: DeliveryAssignment | None) -> PipelexPipeDispatchAck:
+        async def start_recording_the_library(
+            *, order: PipeRunOrder, method: OrderedMethod, delivery_assignment: DeliveryAssignment | None
+        ) -> PipelexPipeDispatchAck:
             libraries_at_dispatch.append(get_current_library_id_or_none())
-            return await recording_start(pipe_job=pipe_job, delivery_assignment=delivery_assignment)
+            return await recording_start(order=order, method=method, delivery_assignment=delivery_assignment)
 
         mocker.patch.object(orchestrator, "start", new=start_recording_the_library)
         client = _client()
@@ -421,10 +425,8 @@ class TestCallerWebhooks:
         assert first.status_code == 202, first.text
         assert first.json()["pipeline_run_id"] == _RUN_ID
         assert get_pipeline_manager().get_optional_pipeline(user_id=SINGLE_TENANT_USER_ID, pipeline_run_id=_RUN_ID) is None
-        run_library_id = libraries_at_dispatch[0]
-        assert run_library_id is not None
-        with pytest.raises(LibraryError):
-            get_library_manager().get_library(library_id=run_library_id)
+        # The runner dispatched with no library open: it loaded nothing.
+        assert libraries_at_dispatch == [None]
         trace_context = orchestrator.jobs[0].job_metadata.trace_context
         assert trace_context is not None, "the server's config traces runs, so the started run had a tracer to release"
         assert GraphTracerManager.get_instance_tracer(lookup_key=trace_context.lookup_key) is None
