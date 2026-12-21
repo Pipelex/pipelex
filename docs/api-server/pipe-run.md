@@ -2,7 +2,7 @@
 
 Execute pipelines with flexible input formats. Choose between synchronous execution (wait for completion) or asynchronous execution (non-blocking). Both routes are part of the [MTHDS Protocol](https://mthds.ai) — this server is the protocol's reference implementation.
 
-> **About `files` and MTHDS.** An "MTHDS file" is a Pipelex pipeline definition written in TOML (with the `.mthds` extension), and a method is the folder holding its `.mthds` files with the other files its steps read. Both endpoints below take the method in `files`, a map from each file's path in the method's folder to that file's content, such as `{"summarize.mthds": "domain = \"hello\"\n…"}` — see [Sending a method as a tree](#sending-a-method-as-a-tree). With no `pipe_code`, the run starts at the method's entry pipe, its `main_pipe`; `pipe_code` names another pipe of the method to start at, or, sent alone, a pipe already registered on the server. A published method is run by its address instead, in `method_ref`.
+> **About `files` and MTHDS.** An "MTHDS file" is a Pipelex pipeline definition written in TOML (with the `.mthds` extension), and a method is the folder holding its `.mthds` files with the other files its steps read. Both endpoints below take the method in `files`, a map from each file's path in the method's folder to that file's content, such as `{"summarize.mthds": "domain = \"hello\"\n…"}` — see [Sending a method as a tree](#sending-a-method-as-a-tree). With no `pipe_code`, the run starts at the method's entry pipe, its `main_pipe`; `pipe_code` names another pipe of the method to start at, or, sent alone to `/execute`, a pipe already registered on the server. A published method is run by its address instead, in `method_ref`.
 >
 > **`mthds_contents` is being retired.** The older field, a JSON array of `.mthds` texts that must include a file declaring `main_pipe` when no `pipe_code` is sent, is still accepted, together with `bundle_b64` and `resources`, but a later release refuses all three. Send the method in `files`.
 
@@ -159,8 +159,8 @@ Start a pipeline execution and get its `pipeline_run_id` back with a `202` ack.
 **Request Fields:**
 
 - `files` (object, optional): The method as a map of file entries, the MTHDS standard's method tree: each key a tree path, each value the file's text, `{"base64": "…"}`, or `{"sha256": "…", "size": n}` naming bytes this runner holds — see [Sending a method as a tree](#sending-a-method-as-a-tree). Mutually exclusive with `mthds_contents`, `bundle_b64` and `method_ref`.
-- `pipe_code` (string, optional): The code identifying the pipe to execute. Beside a method sent in `files`, it names the pipe to start at in place of the method's entry pipe; beside `method_ref`, it overrides the package's `main_pipe`; sent alone, it must name a pipe already registered on the server.
-- `inputs` (PipelineInputs, optional): Flexible input format - see [Input Format: PipelineInputs](#input-format-pipelineinputs) below
+- `pipe_code` (string, optional): The code identifying the pipe to execute. Beside a method sent in `files`, it names the pipe to start at in place of the method's entry pipe; beside `method_ref`, it overrides the package's `main_pipe`. Unlike `/execute`, `/start` does not take it alone: the worker that runs a started run loads only the method the request carries, so a `pipe_code` with no method is a `422` `request.invalid` naming `pipe_code`.
+- `inputs` (PipelineInputs, optional): Flexible input format - see [Input Format: PipelineInputs](#input-format-pipelineinputs) below. It must be a JSON object: any other JSON value is a `422` `request.invalid` naming `inputs`, before the method is fetched.
 - `output_name` (string, optional): Name for the output slot
 - `output_multiplicity` (string, optional): Output multiplicity setting (`"single"`, `"variable"`, or a specific number). A main pipe that is a condition or a sequence and gives a list where a single output is asked for, or one value where several are, fails the run with `pipe.output_multiplicity`. One that declares an open list, such as `Text[]`, gives the same list with `"variable"` as without it, and fails the run when a pipe that promised it a list returned one value. A specific number is held to the maximum declared item count in force, and one above it is a `422` `pipelex.deployment.declared_count_over_limit` — see [Declared item count](#declared-item-count-max_declared_item_count).
 - `dynamic_output_concept_ref` (string, optional): Override output concept ref
@@ -181,8 +181,7 @@ Start a pipeline execution and get its `pipeline_run_id` back with a `202` ack.
 
 **Validation Rules:**
 
-- At least one of `files`, `method_ref`, `pipe_code` or a method sent the older way (`mthds_contents` or `bundle_b64`) must be provided
-- If only `pipe_code`: Must reference a pipe already registered in the library
+- One of `files`, `method_ref` or a method sent the older way (`mthds_contents` or `bundle_b64`) must be provided: a `pipe_code` sent alone is a `422` `request.invalid` on `/start`, since the worker holds no library of registered pipes
 - With `files` and no `pipe_code`: the run starts at the method's entry pipe: the `main_pipe` of its root `METHODS.toml`, in a domain exporting it, or, in a method with no manifest, the one `main_pipe` its bundles declare (see [Sending a method as a tree](#sending-a-method-as-a-tree)), which the worker selects as it loads the method
 - With `mthds_contents` and no `pipe_code`: a file must declare `main_pipe`
 - With `pipe_code` beside a method: `pipe_code` specifies which pipe of that method to execute

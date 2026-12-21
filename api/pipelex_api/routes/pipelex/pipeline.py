@@ -22,6 +22,7 @@ from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.pipe_run_order import OrderedMethod
 from pipelex.pipeline.pipeline_response import PipelexRunResultExecute, PipelexRunResultStart, RunState
 from pipelex.pipeline.pipeline_run_setup import make_pipe_run_order
+from pipelex.pipeline.request_exceptions import PipelexRequestError
 from pipelex.pipeline.runner import PipelexMTHDSProtocol, refuse_method_files
 from pipelex.pipeline.validate_bundle_translation import translate_to_validate_bundle_error
 from pipelex.reporting.usage_records import apply_tokens_usage_wire_shape
@@ -354,6 +355,21 @@ def _missing_bundle_validator_error(*, mode: str, api_config: ApiConfig) -> Miss
     if is_callers_override(orchestration_mode=mode, config=api_config):
         return MissingBundleValidatorError(mode=mode).with_error_code(CoreCode.RUNTIME_UNSUPPORTED)
     return MissingBundleValidatorError(mode=mode).with_error_code(PipelexErrorCode.PLUGIN_NOT_FOUND)
+
+
+def _json_kind(value: object) -> str:
+    """The JSON type a parsed value was sent as, for a refusal that names what the caller sent."""
+    match value:
+        case bool():
+            return "boolean"
+        case int() | float():
+            return "number"
+        case str():
+            return "string"
+        case list():
+            return "array"
+        case _:
+            return "value"
 
 
 def _ordered_method_of(
@@ -1180,6 +1196,13 @@ async def start(
     async path when the run ends.
     """
     run_request, extras, body = parsed
+    # The worker shapes the inputs once it has loaded the method, so they travel as the caller sent them: a value that is
+    # not a JSON object cannot be a run's inputs, and is the caller's mistake, refused before anything else.
+    # The field is declared as `PipelineInputs` and never validated (`SkipValidation`), so it holds whatever JSON was sent.
+    raw_inputs = cast("object", run_request.inputs)
+    if raw_inputs is not None and not isinstance(raw_inputs, dict):
+        msg = f"inputs must be a JSON object mapping each input's name to its value, not a JSON {_json_kind(raw_inputs)}."
+        raise PipelexRequestError(msg, field="inputs")
     # Webhooks this runner cannot sign, the caller's or the completion target's, are refused before the method is
     # fetched or written.
     ensure_caller_webhooks_signable(
@@ -1197,6 +1220,14 @@ async def start(
     async with _run_source(
         run_request=run_request, body=body, blob_scope=blob_scope, caller_id=get_request_user_id(request), selects_entry=False
     ) as source:
+        if source.library_dirs is None and source.mthds_contents is None:
+            # A pipe code sent alone names a pipe registered in this process's library, which `/execute` runs; a started
+            # run is loaded by its worker, which holds only the method the request hands it, so it needs that method.
+            msg = (
+                "/start runs the method the request carries: send it in files, bundle_b64, method_ref or mthds_contents. "
+                "A pipe_code sent alone names a pipe registered on this server, which only /execute runs."
+            )
+            raise PipelexRequestError(msg, field="pipe_code")
         runner = ApiRunner(
             user_id=get_request_user_id(request),
             storage_scope=scopes.storage_scope,

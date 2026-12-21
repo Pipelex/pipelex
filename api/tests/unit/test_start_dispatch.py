@@ -10,6 +10,7 @@ running blocking and acking. This pins both arms end-to-end on `POST /start`, wi
 registered under the resolved mode (the boot slot is never used).
 """
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pipelex.interpreter_hub import get_current_library_id_or_none
@@ -217,3 +218,25 @@ class TestStartCapabilityGate:
         (method,) = stub.methods
         assert method.mthds_contents == [VALID_MTHDS]
         assert method.method_dir is None
+
+    @pytest.mark.parametrize(
+        ("topic", "body", "field"),
+        [
+            ("a pipe code with no method", {"pipe_code": "echo", "inputs": {"text": "hello"}}, "pipe_code"),
+            ("inputs as an array", {"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": ["hello"]}, "inputs"),
+            ("inputs as a string", {"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": "hello"}, "inputs"),
+            ("inputs as a number", {"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": 5}, "inputs"),
+        ],
+    )
+    def test_a_start_the_worker_could_not_run_is_the_caller_s_422(
+        self, mocker: MockerFixture, topic: str, body: dict[str, object], field: str
+    ) -> None:
+        """A request no worker could run, with no method to load or inputs that are no JSON object, is refused before dispatch."""
+        _force_config(mocker, mode="temporal")
+        stub = _OrderRecordingStub()
+        _register_stub(mocker, mode="temporal", stub=stub)
+
+        response = _build_client().post("/v1/start", json=body)
+
+        assert_problem(response, status=422, code="request.invalid", field=field)
+        assert stub.orders == [], topic
