@@ -80,11 +80,13 @@ class TestMistralReasoning:
         with pytest.raises(LLMCapabilityError, match=re.escape(expected_message)):
             worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-    def test_none_effort_omits_the_parameter(self, mocker: MockerFixture):
-        """NONE maps to disabled, so the parameter is left out and the model does not reason."""
+    @pytest.mark.parametrize("reasoning_levels", [None, ("low", "high")], ids=["no_declared_levels", "declared_levels"])
+    def test_none_effort_omits_the_parameter(self, mocker: MockerFixture, reasoning_levels: tuple[str, ...] | None):
+        """NONE maps to disabled, so the parameter is left out and never clamped to a level the model declares."""
         from mistralai.client.types import UNSET  # ruff: ignore[import-outside-top-level]
 
         worker = _make_worker(mocker, thinking_mode=ThinkingMode.MANUAL)
+        worker.inference_model.reasoning_levels = reasoning_levels  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue]
         _mock_config(mocker)
         job_params = LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.NONE)
         result = worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]

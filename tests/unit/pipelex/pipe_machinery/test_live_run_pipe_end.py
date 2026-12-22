@@ -258,6 +258,11 @@ class TestLiveRunPipeEnd:
             ("describe_company", 1, outcome),
             ("build_profile", 0, outcome),
         ]
+        ending = "failed after 1.25 s error.type=PipeRunError" if child_fails else "done in 1.25 s"
+        assert [rendered_text(record=record).plain for record in run_ends] == [
+            f"   ↳ EndingPipe: describe_company {ending}",
+            f"EndingPipe: build_profile {ending}",
+        ]
 
     async def test_a_dry_run_ends_with_no_event_as_it_starts_with_no_announcement(self, caplog: pytest.LogCaptureFixture) -> None:
         with caplog.at_level(logging.INFO, logger=PIPE_LOGGER):
