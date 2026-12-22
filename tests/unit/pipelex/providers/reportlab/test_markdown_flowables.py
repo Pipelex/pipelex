@@ -64,13 +64,6 @@ class TestMarkdownFlowables:
         rows = built_table.call_args.kwargs["rows"]
         assert [[cell.style.alignment for cell in row] for row in rows] == [[TA_LEFT, TA_CENTER, TA_RIGHT, TA_LEFT]] * 2
 
-    def test_a_long_table_repeats_its_header_on_the_next_page(self) -> None:
-        rows = "".join(f"| Row {index} | {index * 10} |\n" for index in range(1, 91))
-        pages = page_texts(pdf_data=render_markdown(markdown_text=f"| Label | Value |\n| --- | --- |\n{rows}"))
-        assert len(pages) >= 2
-        for page_text in pages:
-            assert "Label Value" in page_text
-
     @pytest.mark.parametrize("lead_line_count", range(12))
     @pytest.mark.parametrize("prefix", ["", "> "])
     def test_a_row_moves_whole_to_the_next_page_and_the_header_prints_once_a_page(self, lead_line_count: int, prefix: str) -> None:

@@ -15,8 +15,6 @@ from typing import TYPE_CHECKING
 import pytest
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import INVALID_SPAN_ID, StatusCode
 from pydantic import BaseModel
 from typing_extensions import override
@@ -36,6 +34,7 @@ from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManager
 
 if TYPE_CHECKING:
     from opentelemetry.sdk.trace import ReadableSpan
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
     from pytest_mock import MockerFixture
 
     from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
@@ -119,16 +118,6 @@ def _span_id(span: ReadableSpan) -> int:
     span_context = span.get_span_context()
     assert span_context is not None
     return int(span_context.span_id)
-
-
-@pytest.fixture
-def span_exporter(mocker: MockerFixture) -> InMemorySpanExporter:
-    """The runtime's tracer, replaced by one exporting to memory, so the test reads back the span the worker started."""
-    exporter = InMemorySpanExporter()
-    provider = TracerProvider()
-    provider.add_span_processor(SimpleSpanProcessor(exporter))
-    mocker.patch.object(TelemetryManagerAbstract, "get_instance_tracer", return_value=provider.get_tracer(__name__))
-    return exporter
 
 
 @pytest.mark.asyncio
