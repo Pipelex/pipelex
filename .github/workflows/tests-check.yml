@@ -197,11 +197,8 @@ jobs:
   packages:
     name: Tests (packages)
     runs-on: ubuntu-latest
-    timeout-minutes: 1
+    timeout-minutes: 10
     steps:
-      - name: Timeout probe (temporary)
-        run: sleep 120
-
       - uses: actions/checkout@v4
 
       - name: Install uv (with cache)
