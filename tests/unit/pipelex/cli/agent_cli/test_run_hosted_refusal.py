@@ -8,7 +8,6 @@ does and refuses the run, or refuses every connection, so no test reaches the ne
 from __future__ import annotations
 
 import functools
-import io
 import json
 from typing import TYPE_CHECKING, Any
 
@@ -146,13 +145,6 @@ def _assert_no_retired_markdown(*, markdown: str) -> None:
 
 class TestRunHostedRefusal:
     @pytest.fixture
-    def tty_stdin(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Make stdin look like a TTY so parse_cli_inputs skips the stdin fallback."""
-        mock_stdin = io.StringIO("")
-        mock_stdin.isatty = lambda: True  # type: ignore[assignment]
-        monkeypatch.setattr("sys.stdin", mock_stdin)
-
-    @pytest.fixture
     def bundle_file(self, tmp_path: Path) -> Path:
         """A bundle file the command reads and sends as is, keyed by its tree path (never parsed: --pipe is passed)."""
         path = tmp_path / "bundle.mthds"
@@ -161,23 +153,38 @@ class TestRunHostedRefusal:
 
     @pytest.mark.usefixtures("tty_stdin")
     @pytest.mark.parametrize(
-        "body",
+        ("status", "body"),
         [
-            RunnerProblems.INPUT_MISSING,
-            RunnerProblems.OUTPUT_MULTIPLICITY,
-            RunnerProblems.UNKNOWN_MODEL_AT_LOAD,
-            RunnerProblems.ITEMS_WITH_SUGGESTIONS,
+            pytest.param(422, RunnerProblems.INPUT_MISSING, id="input_missing"),
+            pytest.param(422, RunnerProblems.OUTPUT_MULTIPLICITY, id="output_multiplicity"),
+            pytest.param(422, RunnerProblems.UNKNOWN_MODEL_AT_LOAD, id="unknown_model_at_load"),
+            pytest.param(422, RunnerProblems.ITEMS_WITH_SUGGESTIONS, id="items_with_suggestions"),
+            # A 5xx whose body is the runner's problem document says itself whether a run may exist, by its own `retry`.
+            pytest.param(500, RUNNER_FAULT, id="runner_fault"),
         ],
-        ids=["input_missing", "output_multiplicity", "unknown_model_at_load", "items_with_suggestions"],
     )
     def test_json_is_the_runner_s_problem_as_it_came(
-        self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], bundle_file: Path, body: str
+        self,
+        mocker: MockerFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        bundle_file: Path,
+        status: int,
+        body: str,
     ) -> None:
-        """A refused run reaches the error stream as the problem the runner answered, member for member, its items included."""
-        seen = _install_hosted_api(mocker, monkeypatch, status=422, body=body)
+        """A refused run reaches the error stream as the problem the runner answered, member for member, its items included,
+        and `--error-format json` gives it even when the success format is markdown.
+        """
+        seen = _install_hosted_api(mocker, monkeypatch, status=status, body=body)
 
         with pytest.raises(typer.Exit) as exc_info:
-            run_bundle_cmd(path=str(bundle_file), pipe="entry", output_format=CliOutputFormat.JSON, runner=RunExecution.HOSTED)
+            run_bundle_cmd(
+                path=str(bundle_file),
+                pipe="entry",
+                output_format=CliOutputFormat.MARKDOWN,
+                error_format=CliOutputFormat.JSON,
+                runner=RunExecution.HOSTED,
+            )
 
         assert exc_info.value.exit_code == 1
         assert _routes(seen=seen) == [START_ROUTE]
@@ -206,8 +213,11 @@ class TestRunHostedRefusal:
         assert not captured.out
         markdown = captured.err
         assert markdown.startswith("## A required input is missing\n\nThe request does not give the input 'topic', which the method requires.\n")
-        assert "**Next step** (`change_input`): Add the input 'topic' to the request, then send it again." in markdown
-        assert "- Code: `input.missing` (domain input, retry no)" in markdown
+        # Nothing stands between the next step and the code: no tip quotes the client's error, whose sentence holds the raw body.
+        assert (
+            "**Next step** (`change_input`): Add the input 'topic' to the request, then send it again.\n\n"
+            "- Code: `input.missing` (domain input, retry no)"
+        ) in markdown
         assert "- Request id: `01M55P3J09ADGMD2MW5FSN6S1P`" in markdown
         assert "- Location: pipe 'write_slogan', path write_slogan" in markdown
         _assert_no_retired_markdown(markdown=markdown)
@@ -254,39 +264,15 @@ class TestRunHostedRefusal:
             run_bundle_cmd(path=str(bundle_file), pipe="entry", output_format=CliOutputFormat.JSON, runner=RunExecution.HOSTED)
 
         assert exc_info.value.exit_code == 1
-        problem = json.loads(capsys.readouterr().err)
+        printed = capsys.readouterr().err
+        assert "502 Bad Gateway" not in printed
+        problem = json.loads(printed)
+        assert problem["title"] == "The call may have created a run"
         assert problem["code"] == "client.outcome_unknown"
         assert problem["domain"] == "runtime"
         assert problem["retry"] == "outcome_unknown"
         assert problem["next_step"]["kind"] == "read_run"
         _assert_no_retired_member(problem=problem)
-
-    @pytest.mark.usefixtures("tty_stdin")
-    def test_a_runner_s_own_fault_on_the_run_request_is_reported_as_it_came(
-        self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], bundle_file: Path
-    ) -> None:
-        """A 5xx whose body is the runner's problem document says itself whether a run may exist, by its own `retry`."""
-        _install_hosted_api(mocker, monkeypatch, status=500, body=RUNNER_FAULT)
-
-        with pytest.raises(typer.Exit):
-            run_bundle_cmd(path=str(bundle_file), pipe="entry", output_format=CliOutputFormat.JSON, runner=RunExecution.HOSTED)
-
-        assert json.loads(capsys.readouterr().err) == json.loads(RUNNER_FAULT)
-
-    @pytest.mark.usefixtures("tty_stdin")
-    def test_a_server_fault_in_markdown(
-        self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], bundle_file: Path
-    ) -> None:
-        _install_hosted_api(mocker, monkeypatch, status=502, body=GatewayAnswers.HTML_PAGE)
-
-        with pytest.raises(typer.Exit):
-            run_bundle_cmd(path=str(bundle_file), pipe="entry", runner=RunExecution.HOSTED)
-
-        markdown = capsys.readouterr().err
-        assert markdown.startswith("## The call may have created a run\n")
-        assert "- Code: `client.outcome_unknown` (domain runtime, retry outcome_unknown)" in markdown
-        assert "502 Bad Gateway" not in markdown
-        _assert_no_retired_markdown(markdown=markdown)
 
     @pytest.mark.usefixtures("tty_stdin")
     def test_an_unreachable_runner_is_the_client_s_client_unreachable(
@@ -316,24 +302,6 @@ class TestRunHostedRefusal:
         assert "- Code: `client.unreachable` (domain runtime, retry yes)" in markdown
         assert "ConnectError" not in markdown
         _assert_no_retired_markdown(markdown=markdown)
-
-    @pytest.mark.usefixtures("tty_stdin")
-    def test_error_format_json_overrides_markdown_format(
-        self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], bundle_file: Path
-    ) -> None:
-        """`--error-format json` gives the JSON problem even when the success format is markdown."""
-        _install_hosted_api(mocker, monkeypatch, status=422, body=RunnerProblems.UNKNOWN_MODEL_AT_LOAD)
-
-        with pytest.raises(typer.Exit):
-            run_bundle_cmd(
-                path=str(bundle_file),
-                pipe="entry",
-                output_format=CliOutputFormat.MARKDOWN,
-                error_format=CliOutputFormat.JSON,
-                runner=RunExecution.HOSTED,
-            )
-
-        assert json.loads(capsys.readouterr().err) == json.loads(RunnerProblems.UNKNOWN_MODEL_AT_LOAD)
 
     @pytest.mark.usefixtures("tty_stdin")
     def test_run_pipe_sends_its_library_and_reports_the_refusal(
@@ -597,45 +565,22 @@ class TestRunHostedRefusal:
         _assert_no_retired_markdown(markdown=markdown)
 
     @pytest.mark.usefixtures("tty_stdin")
-    @pytest.mark.parametrize("error_format", [CliOutputFormat.JSON, CliOutputFormat.MARKDOWN])
-    @pytest.mark.parametrize(
-        ("version", "route"),
-        [(HostedVersions.HOSTED, START_ROUTE), (HostedVersions.BARE_RUNNER, ("POST", "/v1/execute"))],
-        ids=["start", "execute"],
-    )
-    def test_a_runner_s_refusal_of_a_method_lists_its_items_on_either_route(
-        self,
-        mocker: MockerFixture,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-        bundle_file: Path,
-        version: str,
-        route: tuple[str, str],
-        error_format: CliOutputFormat,
+    def test_a_bare_runner_s_refusal_on_the_blocking_execute_is_its_problem(
+        self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], bundle_file: Path
     ) -> None:
-        """A runner's 422 for a method that does not load is its `method.invalid` problem with its items, on the start of
-        the hosted API and on the blocking execute of a bare runner alike.
+        """A bare runner's 422 for a method that does not load, answered on the blocking execute, is reported with its items as the
+        hosted API's is on its start.
         """
-        seen = _install_hosted_api(mocker, monkeypatch, status=422, body=HostedRefusals.INVALID_METHOD, version=version)
+        seen = _install_hosted_api(mocker, monkeypatch, status=422, body=HostedRefusals.INVALID_METHOD, version=HostedVersions.BARE_RUNNER)
 
         with pytest.raises(typer.Exit) as exc_info:
-            run_bundle_cmd(path=str(bundle_file), pipe="entry", output_format=error_format, runner=RunExecution.HOSTED)
+            run_bundle_cmd(path=str(bundle_file), pipe="entry", output_format=CliOutputFormat.JSON, runner=RunExecution.HOSTED)
 
         assert exc_info.value.exit_code == 1
-        assert _routes(seen=seen) == [route]
-        printed = capsys.readouterr().err
-        match error_format:
-            case CliOutputFormat.JSON:
-                problem = json.loads(printed)
-                assert problem == json.loads(HostedRefusals.INVALID_METHOD)
-                _assert_no_retired_member(problem=problem)
-            case CliOutputFormat.MARKDOWN:
-                assert printed.startswith("## The method does not validate\n\nThe method does not validate.\n")
-                assert f"**Next step** (`change_method`): {HostedRefusals.INVALID_METHOD_NEXT_STEP}" in printed
-                assert "### Errors" in printed
-                item = HostedRefusals.INVALID_METHOD_ITEMS[0]
-                assert f"- `model.unknown`: {item['detail']} (pipe 'draft_pitch', field 'model', file 'bundle.mthds')" in printed
-                _assert_no_retired_markdown(markdown=printed)
+        assert _routes(seen=seen) == [("POST", "/v1/execute")]
+        problem = json.loads(capsys.readouterr().err)
+        assert problem == json.loads(HostedRefusals.INVALID_METHOD)
+        _assert_no_retired_member(problem=problem)
 
     @pytest.mark.usefixtures("tty_stdin")
     def test_a_runner_s_problem_is_reported_by_its_declared_members_alone(

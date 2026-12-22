@@ -210,16 +210,15 @@ class TestGenerateMethodContracts:
 
         assert generate_method_contracts(library_dirs=[method_dir]).default_pipe_ref is None
 
-    def test_the_manifest_main_pipe_wins_over_the_bundle_s(self, tmp_path: Path) -> None:
-        method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="extract_doc")
+    def test_a_closure_of_two_folders_starts_at_the_one_main_pipe_they_declare(self, tmp_path: Path) -> None:
+        """A closure naming several folders is no single method, so every bundle loaded has its say, whichever folder holds it."""
+        no_main_pipe_dir = tmp_path / "order_probe"
+        main_pipe_dir = tmp_path / "contracts_other"
+        for folder, content in ((no_main_pipe_dir, REVERSED_MTHDS), (main_pipe_dir, OTHER_DOMAIN_MTHDS)):
+            folder.mkdir()
+            (folder / "main.mthds").write_text(content, encoding="utf-8")
 
-        assert generate_method_contracts(library_dirs=[method_dir]).default_pipe_ref == "contracts_probe.extract_doc"
-
-    def test_the_manifest_settles_a_closure_declaring_several_main_pipes(self, tmp_path: Path) -> None:
-        method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="process_doc")
-        (method_dir / "other.mthds").write_text(OTHER_DOMAIN_MTHDS, encoding="utf-8")
-
-        assert generate_method_contracts(library_dirs=[method_dir]).default_pipe_ref == "contracts_probe.process_doc"
+        assert generate_method_contracts(library_dirs=[no_main_pipe_dir, main_pipe_dir]).default_pipe_ref == "contracts_other.shorten"
 
     def test_the_manifest_of_a_folder_above_the_one_given_is_read(self, tmp_path: Path) -> None:
         """A folder is rooted at the nearest `METHODS.toml` at or above it, as `pipelex run` roots it."""
@@ -261,14 +260,10 @@ class TestGenerateMethodContracts:
 
         assert generate_method_contracts(library_dirs=[method_dir / "probe.mthds"]).default_pipe_ref == "contracts_probe.process_doc"
 
-    def test_a_lone_bundle_file_reads_no_manifest(self, tmp_path: Path) -> None:
-        """A run of a lone file starts at its own `main_pipe`, so the manifest beside it does not decide."""
-        method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="extract_doc")
-
-        assert generate_method_contracts(library_dirs=[method_dir / "probe.mthds"]).default_pipe_ref == "contracts_probe.process_doc"
-
     def test_a_lone_bundle_file_starts_at_its_own_main_pipe_beside_a_sibling_s(self, tmp_path: Path) -> None:
-        """A file inside a package loads with its sibling bundles, whose `main_pipe` never decides the file's default."""
+        """A file inside a package loads with its sibling bundles, whose `main_pipe` never decides the file's default, and neither
+        does the manifest beside it.
+        """
         method_dir = _method_folder(tmp_path=tmp_path, manifest_main_pipe="extract_doc")
         (method_dir / "other.mthds").write_text(OTHER_DOMAIN_MTHDS, encoding="utf-8")
 

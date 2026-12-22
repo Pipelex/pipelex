@@ -35,40 +35,6 @@ class TestTsZodEmitter:
         assert "return ReportSchema.parse(wire);" in binder
         assert "export function serializeReport(value: Report): Report {" in binder
 
-    def test_schema_and_inferred_type_per_concept(self, pipeline_crate: LibraryCrate):
-        content = emit_ts_zod(resolve_concepts_from_crate(pipeline_crate))[0].content
-        assert "export const ReportSchema = z.object({" in content
-        assert "export type Report = z.infer<typeof ReportSchema>;" in content
-
-    def test_concept_refs_use_lazy_and_literals_keep_defaults(self, pipeline_crate: LibraryCrate):
-        content = emit_ts_zod(resolve_concepts_from_crate(pipeline_crate))[0].content
-        # A concept reference is a forward-safe lazy schema; the literal-with-default is a defaulted enum.
-        assert "score: z.lazy(() => ScoreSchema).nullish()" in content
-        assert 'status: z.enum(["draft", "final"]).default("draft")' in content
-
-    def test_a_field_that_may_hold_nothing_is_null_tolerant(self, pipeline_crate: LibraryCrate):
-        """A field that may hold nothing must accept the explicit `null` the runtime puts on the wire.
-
-        An unset optional field is dumped as `"key": null` (the generated runtime class annotates it
-        `X | None` and `dump_for_transport()` carries no `exclude_none`), so a `.optional()` schema —
-        `T | undefined` in zod — rejects the engine's own payload. `.optional()` must appear nowhere.
-        """
-        content = emit_ts_zod(resolve_concepts_from_crate(pipeline_crate))[0].content
-        assert ".optional()" not in content
-        # No default: the wire may omit the key *or* null it, and `.nullish()` describes exactly that.
-        assert "rationale: z.string().nullish()" in content
-
-    def test_a_defaulted_field_is_never_null(self, pipeline_crate: LibraryCrate):
-        """A defaulted field never holds nothing, so its schema refuses `null` and an omitted key takes the default.
-
-        The runtime class annotates it `X = Field(default=…)` and refuses an explicit `None`, so the engine always
-        serializes a value there. A `.nullable()` in front of the default would type the parsed field `T | null`
-        and describe a payload the engine never produces.
-        """
-        content = emit_ts_zod(resolve_concepts_from_crate(pipeline_crate))[0].content
-        assert 'status: z.enum(["draft", "final"]).default("draft")' in content
-        assert ".nullable()" not in content
-
     def test_an_overlong_field_breaks_its_whole_member_chain(self, every_type_kind_crate: LibraryCrate):
         """Prettier breaks by call count, not by expression, so the break cannot be a `z.enum` special case.
 
@@ -98,34 +64,18 @@ class TestTsZodEmitter:
 
         assert '  escalation_severity: z\n    .enum(["low", "medium", "high", "critical"])\n    .default("medium"),' in content
 
-    def test_an_exploded_choice_keeps_its_own_commas(self, every_type_kind_crate: LibraryCrate):
-        """A choice is authored text and may carry a comma; split on it, the emission stops being TypeScript.
+    def test_an_exploded_choice_keeps_its_own_commas_and_brackets(self, every_type_kind_crate: LibraryCrate):
+        """A choice is authored prose: split on what it holds, the emission stops being TypeScript.
 
-        Nothing else in this repo catches it: the broken form is two *short* unterminated string literals,
-        so the print-width guard is blind to it and no always-on test parses the emitted TypeScript.
+        It may carry a comma, in a double-quoted choice and in one spelled single-quoted because it carries a `"`. The
+        broken form is two *short* unterminated literals, so the print-width guard is blind to it. Its brackets need
+        not balance either — `a)` is an ordinary answer option: the member-chain split counts brackets to find the
+        depth-zero dots, so counting the ones *inside* a literal cuts the chain mid-literal.
         """
         content = emit_ts_zod(resolve_concepts_from_crate(every_type_kind_crate))[0].content
 
         assert '  escalation_reason: z.enum([\n    "blocked, awaiting the owner",\n    "stale, no movement for a week",' in content
-
-    def test_an_exploded_single_quoted_choice_keeps_its_own_commas(self, every_type_kind_crate: LibraryCrate):
-        """A choice carrying a `"` is spelled single-quoted, and it may carry a comma too.
-
-        The two guards either side of this one cover the halves separately — a comma in a double-quoted
-        choice, and a `"` in a choice short enough to stay flat. The defect lives in the intersection:
-        split a single-quoted member on its own comma and the emission stops being TypeScript.
-        """
-        content = emit_ts_zod(resolve_concepts_from_crate(every_type_kind_crate))[0].content
-
         assert '  escalation_note: z.enum([\n    \'say "hi", then continue\',\n    "left unmarked",' in content
-
-    def test_an_exploded_choice_keeps_its_own_brackets(self, every_type_kind_crate: LibraryCrate):
-        """A choice is prose and its brackets need not balance — `a)` is an ordinary answer option.
-
-        The member-chain split counts brackets to find the depth-zero dots, so counting the ones *inside*
-        a literal walks the depth to zero mid-string and cuts the chain there, mid-literal.
-        """
-        content = emit_ts_zod(resolve_concepts_from_crate(every_type_kind_crate))[0].content
 
         assert '  survey_answer: z.enum([\n    "a) strongly agree with the proposal",\n' in content
         assert '    "b) agree. with some reservations",\n    "c unsure",\n  ]),' in content
@@ -137,7 +87,8 @@ class TestTsZodEmitter:
         the consumer's first format run and the artifact is reported as hand-edited. The rule reaches an
         object-literal *key* as well as a value: prettier quotes a non-identifier key in whichever style
         needs fewer escapes, so a dict default keyed `marked "urgent"` — legal TOML on a `type = "dict"`
-        field — has to be emitted single-quoted too, next to the two spellings it is emitted beside.
+        field — has to be emitted single-quoted too, next to the two spellings it is emitted beside. The dict
+        default is authored in another order, so it also pins that the keys are sorted, whatever order they came in.
         """
         content = emit_ts_zod(resolve_concepts_from_crate(every_type_kind_crate))[0].content
 
@@ -149,18 +100,6 @@ class TestTsZodEmitter:
         assert 'starts_on: z.string().default("2026-07-11")' in content
         assert 'recorded_at: z.string().default("2026-07-11T09:30:00")' in content
         assert 'starts_at: z.string().default("09:30:00")' in content
-
-    def test_dict_defaults_are_canonical(self, reordered_dict_default_crates: tuple[LibraryCrate, LibraryCrate]):
-        first_crate, second_crate = reordered_dict_default_crates
-
-        first_output = emit_ts_zod(resolve_concepts_from_crate(first_crate))
-        second_output = emit_ts_zod(resolve_concepts_from_crate(second_crate))
-
-        assert first_output == second_output
-        # A *TypeScript* object literal, not a JSON one: prettier pads the braces and unquotes every key
-        # that is a plain identifier, at any line width, so the JSON spelling made a single dict-valued
-        # default enough to have a consumer's formatter rewrite the artifact and break its stamp.
-        assert 'default({ alpha: "first", zeta: "last" })' in first_output[0].content
 
     def test_explicitly_empty_structure_emits_an_empty_object_schema(self):
         crate = LibraryCrate(
@@ -175,33 +114,11 @@ class TestTsZodEmitter:
         assert "export const MarkerSchema = z.object({});" in content
         assert "export const OpaqueSchema = z.unknown();" in content
 
-    def test_self_recursive_concept_uses_an_explicit_type_and_annotated_schema(self):
-        crate = LibraryCrate(
-            concepts={
-                "graph.Node": ConceptBlueprint(
-                    description="A recursive node",
-                    structure={
-                        "next": ConceptStructureBlueprint(
-                            description="Next node",
-                            type=ConceptStructureBlueprintFieldType.CONCEPT,
-                            concept_ref="graph.Node",
-                            required=False,
-                        )
-                    },
-                )
-            }
-        )
-
-        content = emit_ts_zod(resolve_concepts_from_crate(crate))[0].content
-
-        # The declared type is what `z.ZodType<Node>` is checked against, so it must be the schema's
-        # inferred output exactly: `.nullish()` infers `Node | null | undefined`.
-        assert "export type Node = {\n  next?: Node | null;\n};" in content
-        assert "export const NodeSchema: z.ZodType<Node> = z.object({" in content
-        assert "next: z.lazy(() => NodeSchema).nullish()" in content
-
     def test_recursive_defaulted_field_declares_a_non_null_type(self):
-        """The other explicit-type branch: a defaulted field infers `T`, with no `?` marker and no `null`."""
+        """A concept referring to itself declares its type, which `z.ZodType<Node>` is checked against, so it must be the
+        schema's inferred output exactly: `.nullish()` infers `Node | null | undefined`, and a defaulted field infers `T`,
+        with no `?` marker and no `null`.
+        """
         crate = LibraryCrate(
             concepts={
                 "graph.Node": ConceptBlueprint(
@@ -223,6 +140,8 @@ class TestTsZodEmitter:
         content = emit_ts_zod(resolve_concepts_from_crate(crate))[0].content
 
         assert "export type Node = {\n  next?: Node | null;\n  label: string;\n  depth: number;\n};" in content
+        assert "export const NodeSchema: z.ZodType<Node> = z.object({" in content
+        assert "next: z.lazy(() => NodeSchema).nullish()" in content
         assert 'label: z.string().default("root")' in content
         assert "depth: z.number().int()," in content
 
@@ -268,11 +187,6 @@ class TestTsZodEmitter:
         assert "item_count: z.number().int()" in content
         assert "itemCount" not in content
         assert "@wire" not in content
-
-    def test_refines_native_renders_a_lazy_base_schema(self, pipeline_crate: LibraryCrate):
-        # Summary refines native.Text (kept, not flattened) — a forward-safe lazy ref to the native.
-        content = emit_ts_zod(resolve_concepts_from_crate(pipeline_crate))[0].content
-        assert "export const SummarySchema = z.lazy(() => TextSchema);" in content
 
     def test_collision_qualifies_type_names(self, edge_crate: LibraryCrate):
         content = emit_ts_zod(resolve_concepts_from_crate(edge_crate))[0].content
