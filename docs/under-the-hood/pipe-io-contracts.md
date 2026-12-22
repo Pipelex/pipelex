@@ -20,7 +20,11 @@ An **input entry** carries the `concept_ref`, the JSON Schema of its content (`j
 - `presence` — the authored marker, verbatim: `plain`, `optional` (`?`, the caller may omit it and the pipe handles absence itself), or `force` (`!`, must be provided, and the author asserted so). `plain` and `force` are both required; the distinction is the assertion, which lint and graph surfaces read.
 - `multiplicity` — `single`, `variable` (`Concept[]`, unbounded), or `fixed` (`Concept[N]`), with `item_count` carrying the exact N on the `fixed` arm and `null` otherwise. `Concept[1]` is `single`: no list framing.
 
-An **output entry** carries `concept_ref`, the same `multiplicity` / `item_count` pair, and a two-valued `optional` — `!` is rejected on outputs, so there is nothing three-valued to report. Its `json_schema` is the schema of the payload the pipe resolves to, the concept's content model, which departs from an input's on the plural arm: a `Concept[]` output resolves to a list content, an object holding its elements under `items`, never a bare array. On the single arm an output's schema and an input's are the same bytes.
+An **output entry** carries `concept_ref`, the same `multiplicity` / `item_count` pair, and a two-valued `optional` — `!` is rejected on outputs, so there is nothing three-valued to report. Its `json_schema` is the schema of the payload the pipe resolves to, the concept's content model, which departs from an input's on the plural arm: a `Concept[]` output resolves to a list content, an object holding its elements under `items`, never a bare array. On the single arm an output's schema and an input's are the same bytes, but for a `YesNo`, which the standard reads by position.
+
+## A yes/no answer: the verdict alone on the input side
+
+A caller supplies a `YesNo` as its verdict, and only a producer may report a probability beside it. An input's schema states a `YesNo` as an object with `yes_no` alone, required: the single slot, each item of a plural one, a concept that refines `YesNo`, and a structure's `YesNo` member at any depth. A form therefore finds one property to put its checkbox's value in, and a ticked box goes out as `{"yes_no": true}` in its envelope. An output's schema keeps `probability`, optional, beside the verdict, since that is what a run can produce. The runtime still accepts a probability sent inside the explicit `{concept, content}` envelope; the contract simply does not ask a caller for one.
 
 ## A value the runtime may store
 

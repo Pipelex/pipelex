@@ -20,7 +20,7 @@ success), mirroring how the protocol wrapper consumes it.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from pydantic import PydanticUserError
@@ -162,6 +162,46 @@ template = "$anything_in $batch_in $pair_in"
 """
 
 
+_YES_NO_MTHDS = """
+domain = "yes_no_contracts_test"
+description = "Bundle exercising YesNo at both positions and at every depth of an input"
+
+[concept.Approval]
+description = "An approval, a yes/no answer of its own"
+refines = "YesNo"
+
+[concept.Review]
+description = "A review holding verdicts as members"
+
+[concept.Review.structure]
+accepted = { type = "concept", concept_ref = "YesNo", description = "Whether it was accepted", required = true }
+approval = { type = "concept", concept_ref = "yes_no_contracts_test.Approval", description = "The approval", required = false }
+
+[pipe.decide]
+type = "PipeLLM"
+description = "Decide from verdicts a caller supplies"
+inputs = { one = "YesNo", many = "YesNo[]", pair = "YesNo[2]", approval = "Approval", review = "Review" }
+output = "YesNo"
+prompt = "Decide from $one, $many, $pair, $approval and $review"
+"""
+
+
+def _yes_no_object_schemas(*, json_schema: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every object schema in a rendered contract that holds a `yes_no` member, `$defs` included."""
+    found: list[dict[str, Any]] = []
+    properties = json_schema.get("properties")
+    if isinstance(properties, dict) and "yes_no" in properties:
+        found.append(json_schema)
+    for value in json_schema.values():
+        if isinstance(value, dict):
+            found.extend(_yes_no_object_schemas(json_schema=cast("dict[str, Any]", value)))
+        elif isinstance(value, list):
+            for item in cast("list[Any]", value):
+                if isinstance(item, dict):
+                    found.extend(_yes_no_object_schemas(json_schema=cast("dict[str, Any]", item)))
+    return found
+
+
 @pytest.mark.asyncio(loop_scope="class")
 class TestBuildPipeIOContracts:
     async def test_optional_markers_reported_on_contracts(self, load_empty_library: Callable[[], str]) -> None:
@@ -275,6 +315,48 @@ class TestBuildPipeIOContracts:
         assert make_from_one.inputs["docs"].item_count is None
         one_schema = make_from_one.inputs["docs"].json_schema
         assert one_schema.get("type") != "array"
+
+    async def test_a_yes_no_input_states_the_verdict_alone(self, load_empty_library: Callable[[], str]) -> None:
+        """A caller supplies a `YesNo` as its verdict, so every input states `yes_no` alone, at every depth.
+
+        The output still states the `probability` a producer may report: the standard reads this
+        native by position, and only the input side drops the producer's measure.
+        """
+        outer_library_id = load_empty_library()
+        try:
+            result = await validate_bundle(mthds_contents=[_YES_NO_MTHDS])
+            io_contracts = build_pipe_io_contracts(result.pipes)
+        finally:
+            _teardown_validation_library(outer_library_id)
+
+        decide = io_contracts["yes_no_contracts_test.decide"]
+        verdict_schema = {"type": "boolean", "description": "Whether the answer is yes (true) or no (false).", "title": "Yes No"}
+
+        one = decide.inputs["one"].json_schema
+        assert one["type"] == "object"
+        assert one["title"] == "native.YesNo"
+        assert one["properties"] == {"yes_no": verdict_schema}
+        assert one["required"] == ["yes_no"]
+
+        for plural_name in ("many", "pair"):
+            plural = decide.inputs[plural_name].json_schema
+            assert plural["type"] == "array"
+            assert plural["items"]["properties"] == {"yes_no": verdict_schema}
+
+        approval = decide.inputs["approval"].json_schema
+        assert approval["title"] == "yes_no_contracts_test.Approval"
+        assert approval["properties"] == {"yes_no": verdict_schema}
+
+        # A structure's `YesNo` members are rendered as `$defs` entries, through the same hook.
+        review = decide.inputs["review"].json_schema
+        nested = _yes_no_object_schemas(json_schema=review)
+        assert len(nested) == len(review["$defs"])
+        for nested_schema in nested:
+            assert nested_schema["properties"] == {"yes_no": verdict_schema}
+
+        output = decide.output.json_schema
+        assert set(output["properties"]) == {"yes_no", "probability"}
+        assert output["required"] == ["yes_no"]
 
     async def test_anything_input_publishes_its_schema(self, load_empty_library: Callable[[], str]) -> None:
         """A `native.Anything` input renders instead of crashing: the contract publishes the

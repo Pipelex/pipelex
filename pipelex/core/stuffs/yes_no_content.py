@@ -6,6 +6,10 @@ from typing_extensions import override
 
 from pipelex.core.stuffs.stuff_content import StuffContent
 
+# The member a producer may report beside the verdict and a caller never supplies: the caller's
+# JSON Schema (`pipelex/core/concepts/caller_input_json_schema.py`) leaves it out of every input.
+YES_NO_PRODUCER_ONLY_FIELD = "probability"
+
 
 class YesNoContent(StuffContent):
     """The answer to a yes/no question"""
