@@ -407,7 +407,7 @@ One exception escapes the loop unwrapped. `instructor` reads the stop value of e
 
 Any other abnormal stop reads to `instructor` as an answer that fails the schema, which it would re-ask. On the Anthropic worker, `InstructorAttempts` keeps the stop value of each structured answer, and `make_instructor_schema_retrying` re-asks only after a normal one. An answer the model refused (`refusal`), or one that filled its context window (`model_context_window_exceeded`), therefore ends the generation at that request, and the worker raises the error a text stopped the same way raises, `LLMCompletionRefusedError` or `LLMCompletionTruncatedError`, whose `output_kind` says it was a structured output. It does so even when what the model had written satisfies the schema, since the answer is unfinished. The other workers re-ask after such an answer.
 
-A truncation raised after a re-ask names the output tokens of the answer that was cut, `InstructorAttempts.last_output_tokens`, while the job's usage sums every attempt. `instructor` writes that sum over the last answer's own usage, so the answer is not where the count is read.
+A truncation raised after a re-ask names the output tokens of the answer that was cut, `InstructorAttempts.last_output_tokens`, while the job's usage sums every attempt. `instructor` writes that sum over the own usage of the last OpenAI or Anthropic answer, so the answer is not where the count is read there.
 
 ### Model and Provider Attribution
 

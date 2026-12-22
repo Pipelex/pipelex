@@ -27,7 +27,6 @@ from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.cogt.exceptions import CompletionOutputKind, CompletionTruncationLimit, LLMCompletionTruncatedError, MaxTokensCeiling
 from pipelex.providers.anthropic.anthropic_llm_worker import AnthropicLLMWorker
-from pipelex.providers.mistral.mistral_factory import MistralFactory
 from pipelex.providers.mistral.mistral_llm_worker import MistralLLMWorker
 from pipelex.providers.openai.openai_completions_factory import OpenAICompletionsFactory
 from pipelex.providers.openai.openai_completions_llm_worker import OpenAICompletionsLLMWorker
@@ -222,7 +221,6 @@ def _mistral_worker(mocker: MockerFixture, *, http_client: httpx2.AsyncClient) -
     worker.default_max_tokens = 4096
     mistral_factory = mocker.MagicMock()
     mistral_factory.make_simple_messages_for_instructor = mocker.AsyncMock(return_value=[{"role": "user", "content": "Summarize the contract."}])
-    mistral_factory.make_nb_tokens_by_category = MistralFactory().make_nb_tokens_by_category
     worker.mistral_factory = mistral_factory
     client = Mistral(api_key="unused-in-this-test", server_url=_ORIGIN, async_client=http_client)
     worker.instructor_for_objects = from_mistral(client=client, mode=Mode.TOOLS, use_async=True)

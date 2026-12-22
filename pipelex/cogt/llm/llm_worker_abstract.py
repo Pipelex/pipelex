@@ -531,9 +531,9 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
         *,
         llm_job: LLMJob,
         last_completion: Any,
-        last_output_tokens: int | None,
         max_tokens: int | None,
         max_tokens_ceiling: MaxTokensCeiling | None = None,
+        last_output_tokens: int | None = None,
     ) -> LLMCompletionTruncatedError:
         """The error for a structured output instructor found cut at its output limit, for the worker to raise.
 
@@ -546,11 +546,12 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
         Args:
             llm_job: The job whose output it was: its pipe is named by the error.
             last_completion: The cut answer instructor's exception carries, whose stop value is named.
-            last_output_tokens: The output tokens the cut answer reported, as the generation's attempts read them. The answer's
-                own usage is read only when they saw none: instructor overwrites it with the sum of every attempt's.
             max_tokens: The output limit the request sent, None when it sent none.
             max_tokens_ceiling: Set by a worker that sent a lower max_tokens than it was given, to fit its call's
                 timeout, so the error's next step does not ask for a higher one.
+            last_output_tokens: The output tokens the cut answer reported, as the generation's attempts read them, for a
+                provider whose answers instructor overwrites the usage of with the sum of every attempt's: OpenAI's and
+                Anthropic's. None reads the answer's own usage.
 
         Returns:
             The truncation at the output limit, naming the provider's stop value as the answer carries it.
