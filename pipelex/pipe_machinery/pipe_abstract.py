@@ -933,8 +933,8 @@ class PipeAbstract(ABC, BaseModel):
         # A dry run follows a loop once: a pipe already on the current path, which a condition's outcome or a step runs
         # again below itself, is not dry-run a second time. Its call is a loop back to the pipe already being dry-run, which
         # proves the rest of the loop; the call's inputs are still checked and it stands for the pipe's declared output.
-        is_dry_loop_back = pipe_run_params.run_mode.is_dry and pipe_run_params.loop_turn_of(pipe_code=self.code) > 0
-        pipe_run_params.push_pipe_to_stack(pipe_code=self.code)
+        is_dry_loop_back = pipe_run_params.run_mode.is_dry and pipe_run_params.loop_turn_of(pipe_ref=self.pipe_ref) > 0
+        pipe_run_params.push_pipe_to_stack(pipe_code=self.code, pipe_ref=self.pipe_ref)
         try:
             with (
                 scoped_caller_identity(caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=job_metadata.run_metadata)),

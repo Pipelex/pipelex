@@ -224,6 +224,10 @@ class PipeRunParams(BaseModel):
     # its own, such as a hosted plane from the caller's plan, and a worker applies the limit the run was started with.
     max_loop_turns: int = Field(ge=1)
     pipe_stack: list[str] = Field(default_factory=list)
+    # The domain-qualified reference (`PipeAbstract.pipe_ref`) of each pipe on `pipe_stack`, pushed and popped with it. A loop
+    # is a pipe started while the same pipe is already running below itself, which only the reference tells: two pipes of
+    # different domains may share a code, and one calling the other closes no loop.
+    pipe_ref_stack: list[str] = Field(default_factory=list)
     pipe_layers: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -289,31 +293,32 @@ class PipeRunParams(BaseModel):
     def is_multiple_output_required(self) -> bool:
         return isinstance(self.output_multiplicity, int) and self.output_multiplicity > 1
 
-    def loop_turn_of(self, *, pipe_code: str) -> int:
-        """The turn of a loop that starting `pipe_code` now would be: how many times it is already on the stack, 0 for none.
+    def loop_turn_of(self, *, pipe_ref: str) -> int:
+        """The turn of a loop that starting the pipe `pipe_ref` now would be: how many times it is already on the stack, 0 for none.
 
         A pipe started while it is already running below itself closes a loop, from its last frame on the stack back to it.
+        The pipe is told by its domain-qualified reference, never by its code alone, which another domain's pipe may share.
         """
-        return self.pipe_stack.count(pipe_code)
+        return self.pipe_ref_stack.count(pipe_ref)
 
-    def loop_closed_by(self, *, pipe_code: str) -> list[str]:
-        """The pipes around the loop that starting `pipe_code` now would close, from its last frame back to itself.
+    def loop_closed_by(self, *, pipe_ref: str) -> list[str]:
+        """The codes of the pipes around the loop that starting the pipe `pipe_ref` now would close, from its last frame back to itself.
 
-        Empty when `pipe_code` is not on the stack, so starting it closes no loop.
+        Empty when the pipe is not on the stack, so starting it closes no loop.
         """
-        if pipe_code not in self.pipe_stack:
+        if pipe_ref not in self.pipe_ref_stack:
             return []
-        last_index = len(self.pipe_stack) - 1 - self.pipe_stack[::-1].index(pipe_code)
-        return [*self.pipe_stack[last_index:], pipe_code]
+        last_index = len(self.pipe_ref_stack) - 1 - self.pipe_ref_stack[::-1].index(pipe_ref)
+        return [_code_of_pipe_ref(pipe_ref=stacked_ref) for stacked_ref in [*self.pipe_ref_stack[last_index:], pipe_ref]]
 
-    def push_pipe_to_stack(self, pipe_code: str) -> None:
+    def push_pipe_to_stack(self, pipe_code: str, *, pipe_ref: str) -> None:
         # Both checks come *before* the append: run_pipe() calls push_pipe_to_stack() outside its push/pop try/finally,
         # so a frame appended here on a refusal would never be popped and would corrupt the stack of any later reuse.
         # The loop's turn is checked first, so a loop that never leaves is refused naming the loop rather than as a
         # generic overflow.
-        loop_turn = self.loop_turn_of(pipe_code=pipe_code)
+        loop_turn = self.loop_turn_of(pipe_ref=pipe_ref)
         if loop_turn > self.max_loop_turns:
-            loop = self.loop_closed_by(pipe_code=pipe_code)
+            loop = self.loop_closed_by(pipe_ref=pipe_ref)
             msg = (
                 f"The run went round the loop {' -> '.join(loop)} more than {self.max_loop_turns} times, the most this runtime "
                 f"allows for one loop: starting '{pipe_code}' again would be turn {loop_turn}. Make the condition of the loop "
@@ -325,9 +330,12 @@ class PipeRunParams(BaseModel):
             msg = f"Exceeded pipe stack limit of {limit}. You can raise that limit in the config. Stack:\n{self.pipe_stack}"
             raise PipeStackOverflowError(message=msg, limit=limit, pipe_stack=self.pipe_stack)
         self.pipe_stack.append(pipe_code)
+        self.pipe_ref_stack.append(pipe_ref)
 
     def pop_pipe_from_stack(self, pipe_code: str) -> None:
         popped_pipe_code = self.pipe_stack.pop()
+        if self.pipe_ref_stack:
+            self.pipe_ref_stack.pop()
         if popped_pipe_code != pipe_code:
             # A mismatch means the push/pop discipline was broken upstream. run_pipe() pushes
             # and pops each frame in a `try`/`finally`, so a frame stays balanced even when its
@@ -346,3 +354,8 @@ class PipeRunParams(BaseModel):
 
     def pop_pipe_code(self) -> str:
         return self.pipe_layers.pop()
+
+
+def _code_of_pipe_ref(*, pipe_ref: str) -> str:
+    """The pipe code a domain-qualified pipe reference ends with: a domain may hold dots, a pipe code never does."""
+    return pipe_ref.rsplit(".", maxsplit=1)[-1]

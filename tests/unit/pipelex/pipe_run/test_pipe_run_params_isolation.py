@@ -16,6 +16,6 @@ class TestPipeRunParamsIsolation:
         branch = original.make_deep_copy()
         assert branch.pipe_stack is not original.pipe_stack, "a deep copy must not share the pipe_stack list object"
 
-        branch.push_pipe_to_stack("branch_pipe")
+        branch.push_pipe_to_stack("branch_pipe", pipe_ref="isolation.branch_pipe")
         assert branch.pipe_stack == ["root", "branch_pipe"]
         assert original.pipe_stack == ["root"], "the branch's push must not leak into the original's stack"

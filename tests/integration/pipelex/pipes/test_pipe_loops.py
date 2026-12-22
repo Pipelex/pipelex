@@ -150,6 +150,63 @@ template = "A draft about $topic"
 """
 
 
+# Two conditions send the run to each other, and either can leave by continuing: a loop made only of conditions.
+_CONDITION_LOOP = """
+[pipe.first_choice]
+type = "PipeCondition"
+description = "Asks the second choice, or continues"
+inputs = { topic = "Text" }
+output = "Text?"
+expression_template = "{% if topic %}again{% else %}stop{% endif %}"
+default_outcome = "continue"
+
+[pipe.first_choice.outcomes]
+again = "second_choice"
+
+[pipe.second_choice]
+type = "PipeCondition"
+description = "Asks the first choice, or continues"
+inputs = { topic = "Text" }
+output = "Text?"
+expression_template = "{% if topic %}again{% else %}stop{% endif %}"
+default_outcome = "continue"
+
+[pipe.second_choice.outcomes]
+again = "first_choice"
+"""
+
+# A sequence named `review` runs another domain's pipe that shares its code: two pipes, and no loop.
+_REVIEW_HEADER = 'domain = "legal"\ndescription = "Legal review"\n'
+_REVIEW_CALLER = """
+[pipe.review]
+type = "PipeSequence"
+description = "Runs the finance review"
+inputs = { topic = "Text" }
+output = "Text"
+steps = [
+  { pipe = "finance.review", result = "reviewed" },
+]
+"""
+_FINANCE_HEADER = 'domain = "finance"\ndescription = "Finance review"\n'
+_FINANCE_REVIEW = """
+[pipe.review]
+type = "PipeSequence"
+description = "Writes the finance review"
+inputs = { topic = "Text" }
+output = "Text"
+steps = [
+  { pipe = "write_review", result = "written" },
+]
+
+[pipe.write_review]
+type = "PipeCompose"
+description = "Writes a review about the topic"
+inputs = { topic = "Text" }
+output = "Text"
+template = "A review of $topic"
+"""
+
+
 def _load(*, library_id: str, bundle: str, pipe_code: str) -> PipeAbstract:
     blueprint = MthdsParser.make_pipelex_bundle_blueprint(mthds_content=_HEADER + bundle, mthds_source="loops.mthds")
     pipes = get_library_manager().load_from_blueprints(library_id=library_id, blueprints=[blueprint])
@@ -245,3 +302,48 @@ class TestPipeLoops:
             "limit": 3,
         }
         assert "draft_loop -> review_draft -> draft_loop" in str(root_fault)
+
+    async def test_a_loop_made_only_of_conditions_loads_and_reads_its_variables(self, load_empty_library: Callable[[], str]) -> None:
+        """Two conditions sending the run to each other, each able to continue, load, and reading their variables ends."""
+        first_choice = _load(library_id=load_empty_library(), bundle=_CONDITION_LOOP, pipe_code="first_choice")
+        assert first_choice.required_variables() == {"topic"}
+
+    async def test_another_domains_pipe_sharing_a_code_is_dry_run_and_closes_no_loop(
+        self, load_empty_library: Callable[[], str], job_metadata: JobMetadata, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A pipe running another domain's pipe of the same code is not a loop: the other pipe is dry-run, steps included."""
+        library_id = load_empty_library()
+        blueprints = [
+            MthdsParser.make_pipelex_bundle_blueprint(mthds_content=_FINANCE_HEADER + _FINANCE_REVIEW, mthds_source="finance.mthds"),
+            MthdsParser.make_pipelex_bundle_blueprint(mthds_content=_REVIEW_HEADER + _REVIEW_CALLER, mthds_source="legal.mthds"),
+        ]
+        pipes = get_library_manager().load_from_blueprints(library_id=library_id, blueprints=blueprints)
+        legal_review = next(pipe for pipe in pipes if pipe.pipe_ref == "legal.review")
+        dry_runs: Counter[str] = Counter()
+        loop_backs: Counter[str] = Counter()
+        original_dry_run = PipeAbstract.dry_run_pipe
+        original_loop_back = PipeController.dry_run_loop_back
+
+        async def counting_dry_run(pipe: PipeAbstract, **kwargs: Any) -> Any:
+            dry_runs[pipe.pipe_ref] += 1
+            return await original_dry_run(pipe, **kwargs)
+
+        async def counting_loop_back(pipe: PipeController, **kwargs: Any) -> Any:
+            loop_backs[pipe.pipe_ref] += 1
+            return await original_loop_back(pipe, **kwargs)
+
+        monkeypatch.setattr(PipeAbstract, "dry_run_pipe", counting_dry_run)
+        monkeypatch.setattr(PipeController, "dry_run_loop_back", counting_loop_back)
+
+        await get_pipe_router().run(
+            pipe_job=PipeJobFactory.make_pipe_job(
+                pipe=legal_review,
+                pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=PipeRunMode.DRY),
+                job_metadata=job_metadata,
+                working_memory=_topic_memory(with_topics=False),
+            ),
+        )
+
+        assert not loop_backs
+        assert dry_runs["finance.review"] == 1
+        assert dry_runs["finance.write_review"] == 1
