@@ -103,7 +103,6 @@ class TestPipeRunningVariants:
     async def test_pipe_infinite_loop(
         self,
         job_metadata: JobMetadata,
-        pipe_run_mode: PipeRunMode,
         pipe_code: str,
         exception: type[Exception],
         expected_error_message: str,
@@ -118,7 +117,8 @@ class TestPipeRunningVariants:
                     pipe=get_required_entry_pipe(pipe_code=pipe_code),
                     pipe_run_params=PipeRunParamsFactory.make_run_params(
                         pipe_stack_limit=6,
-                        pipe_run_mode=pipe_run_mode,
+                        # Live: a dry run follows a loop once, so it never goes round it until the stack is full.
+                        pipe_run_mode=PipeRunMode.LIVE,
                     ),
                     job_metadata=job_metadata,
                 ),

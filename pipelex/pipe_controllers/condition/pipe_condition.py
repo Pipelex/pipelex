@@ -135,6 +135,14 @@ class PipeCondition(PipeController):
         )
 
     @override
+    def chosen_outcomes(self) -> set[str] | None:
+        """Every outcome, the default included and a special outcome such as `continue` kept: the run chooses one of them."""
+        outcomes = set(self.outcome_map.values())
+        if self.default_outcome:
+            outcomes.add(self.default_outcome)
+        return outcomes
+
+    @override
     def pipe_dependencies(self) -> set[str]:
         codes = set(self.outcome_map.values())
         if self.default_outcome:

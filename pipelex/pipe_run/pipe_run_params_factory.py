@@ -30,6 +30,7 @@ class PipeRunParamsFactory:
         is_mock_usage: bool = False,
         pipe_stack_limit: int | None = None,
         max_pipe_runs: int | None = None,
+        max_loop_turns: int | None = None,
         output_multiplicity: VariableMultiplicity | None = None,
         dynamic_output_concept_ref: str | None = None,
         batch_params: BatchParams | None = None,
@@ -58,11 +59,15 @@ class PipeRunParamsFactory:
             pipe_stack_limit = config.pipe_run.pipe_stack_limit
         if max_pipe_runs is None:
             max_pipe_runs = config.pipe_run.max_pipe_runs
+        # The run's host may state its own limit on a loop's turns, such as a hosted plane from the caller's plan.
+        if max_loop_turns is None:
+            max_loop_turns = config.pipe_run.max_loop_turns
         return PipeRunParams(
             run_mode=pipe_run_mode,
             is_mock_usage=is_mock_usage,
             pipe_stack_limit=pipe_stack_limit,
             max_pipe_runs=max_pipe_runs,
+            max_loop_turns=max_loop_turns,
             batch_max_concurrency=resolve_batch_max_concurrency(config.pipeline_execution.max_concurrency),
             output_multiplicity=output_multiplicity,
             dynamic_output_concept_ref=dynamic_output_concept_ref,

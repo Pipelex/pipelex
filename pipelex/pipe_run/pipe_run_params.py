@@ -12,11 +12,27 @@ from pipelex.core.pipes.variable_multiplicity import (
     VariableMultiplicityResolution,
     normalize_variable_multiplicity,
 )
-from pipelex.pipeline.exceptions import PipeStackOverflowError
+from pipelex.pipeline.exceptions import PipeLoopTurnLimitError, PipeStackOverflowError
+from pipelex.system.exceptions import RunParameterError
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.pipe_run_param_key import PipeRunParamKey
 
 FORCE_DRY_RUN_MODE_ENV_KEY = "PIPELEX_FORCE_DRY_RUN_MODE"
+
+
+def validate_max_loop_turns(*, value: int) -> int:
+    """Refuse a limit on a loop's turns that no run may take: one that is not a whole number of at least one.
+
+    A host states the limit for a run, so a value refused here is the host's bug, refused before any work. No ceiling is
+    needed: a loop's turns are pipe runs nested in one another, which `pipe_stack_limit` bounds whatever this limit says.
+
+    Raises:
+        RunParameterError: The value is not a whole number of at least one.
+    """
+    if isinstance(value, bool) or value < 1:
+        msg = f"A limit on a loop's turns must be a whole number of at least 1, got {value!r}."
+        raise RunParameterError(msg)
+    return value
 
 
 def output_multiplicity_to_apply(
@@ -202,6 +218,11 @@ class PipeRunParams(BaseModel):
     # the budget the run was started with. No default, as for `pipe_stack_limit`: a silent default would point at the
     # dangerous direction, an unbounded run, so `PipeRunParamsFactory` writes it from the configuration.
     max_pipe_runs: int = Field(ge=1)
+    # The most turns the run takes round one loop: a pipe started while it is already on `pipe_stack` closes a loop and
+    # starts one more turn of it (`push_pipe_to_stack`). Payload-borne and required for the same reasons as `max_pipe_runs`:
+    # `PipeRunParamsFactory` writes the deployment's `[interpreter.pipe_run] max_loop_turns`, unless the run's host states
+    # its own, such as a hosted plane from the caller's plan, and a worker applies the limit the run was started with.
+    max_loop_turns: int = Field(ge=1)
     pipe_stack: list[str] = Field(default_factory=list)
     pipe_layers: list[str] = Field(default_factory=list)
 
@@ -268,12 +289,39 @@ class PipeRunParams(BaseModel):
     def is_multiple_output_required(self) -> bool:
         return isinstance(self.output_multiplicity, int) and self.output_multiplicity > 1
 
+    def loop_turn_of(self, *, pipe_code: str) -> int:
+        """The turn of a loop that starting `pipe_code` now would be: how many times it is already on the stack, 0 for none.
+
+        A pipe started while it is already running below itself closes a loop, from its last frame on the stack back to it.
+        """
+        return self.pipe_stack.count(pipe_code)
+
+    def loop_closed_by(self, *, pipe_code: str) -> list[str]:
+        """The pipes around the loop that starting `pipe_code` now would close, from its last frame back to itself.
+
+        Empty when `pipe_code` is not on the stack, so starting it closes no loop.
+        """
+        if pipe_code not in self.pipe_stack:
+            return []
+        last_index = len(self.pipe_stack) - 1 - self.pipe_stack[::-1].index(pipe_code)
+        return [*self.pipe_stack[last_index:], pipe_code]
+
     def push_pipe_to_stack(self, pipe_code: str) -> None:
+        # Both checks come *before* the append: run_pipe() calls push_pipe_to_stack() outside its push/pop try/finally,
+        # so a frame appended here on a refusal would never be popped and would corrupt the stack of any later reuse.
+        # The loop's turn is checked first, so a loop that never leaves is refused naming the loop rather than as a
+        # generic overflow.
+        loop_turn = self.loop_turn_of(pipe_code=pipe_code)
+        if loop_turn > self.max_loop_turns:
+            loop = self.loop_closed_by(pipe_code=pipe_code)
+            msg = (
+                f"The run went round the loop {' -> '.join(loop)} more than {self.max_loop_turns} times, the most this runtime "
+                f"allows for one loop: starting '{pipe_code}' again would be turn {loop_turn}. Make the condition of the loop "
+                "leave it sooner, or raise `max_loop_turns` under `[interpreter.pipe_run]` in `.pipelex/pipelex.toml`."
+            )
+            raise PipeLoopTurnLimitError(msg, pipe_code=pipe_code, loop=loop, turns=loop_turn, limit=self.max_loop_turns)
         limit = self.pipe_stack_limit
         if len(self.pipe_stack) >= limit:
-            # Check the limit *before* appending: run_pipe() calls push_pipe_to_stack()
-            # outside its push/pop try/finally, so a frame appended here on overflow
-            # would never be popped and would corrupt the stack of any later reuse.
             msg = f"Exceeded pipe stack limit of {limit}. You can raise that limit in the config. Stack:\n{self.pipe_stack}"
             raise PipeStackOverflowError(message=msg, limit=limit, pipe_stack=self.pipe_stack)
         self.pipe_stack.append(pipe_code)

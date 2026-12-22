@@ -49,6 +49,8 @@ class PipeRunOrder(BaseModel):
         method_address: The address of the published method package the run addressed.
         capture_pipe_codes: Whether the run's telemetry may carry its pipe codes, None for the deployment's setting.
         max_declared_item_count: The run's own maximum declared item count, None for the deployment's.
+        max_loop_turns: The run's own limit on the turns it takes round one loop, None for the deployment's
+            `[interpreter.pipe_run] max_loop_turns`.
         template_bindings: The office templates the host binds for the run.
         request_id: The id of the request that started the run.
         validated_runtime_version: The Pipelex runtime version whose validation passed this method, as the host's
@@ -74,6 +76,7 @@ class PipeRunOrder(BaseModel):
     method_address: str | None = None
     capture_pipe_codes: bool | None = None
     max_declared_item_count: int | None = None
+    max_loop_turns: int | None = None
     template_bindings: list[TemplateBinding] = Field(default_factory=empty_list_factory_of(TemplateBinding))
     request_id: str | None = None
     validated_runtime_version: str | None = None

@@ -3,10 +3,14 @@ from typing import TYPE_CHECKING, Literal, final
 
 from typing_extensions import override
 
+from pipelex import log
 from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
+from pipelex.core.pipes.dry_run_mock_threads import run_dry_run_mock_build
 from pipelex.core.pipes.pipe_output import PipeOutput
+from pipelex.core.pipes.stuff_spec.stuff_spec import StuffSpec
 from pipelex.pipe_machinery.pipe_reading_stored_inputs import PipeReadingStoredInputs
-from pipelex.pipe_run.pipe_run_params import PipeRunParams
+from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_to_apply
 from pipelex.system.job_metadata import JobMetadata
 
 if TYPE_CHECKING:
@@ -28,6 +32,47 @@ class PipeController(PipeReadingStoredInputs):
         - PipeCondition: The pipes in the outcome_map
         - PipeSequence: The pipes in the steps
         """
+
+    @override
+    async def dry_run_loop_back(
+        self,
+        *,
+        job_metadata: JobMetadata,
+        working_memory: WorkingMemory,
+        pipe_run_params: PipeRunParams,
+        output_name: str | None = None,
+        library_crate: "LibraryCrate | None" = None,
+    ) -> PipeOutput:
+        """Close a loop in a dry run: the pipe, already being dry-run further up the path, stands for its declared output.
+
+        The pipe is not dry-run again, which would follow the loop until the stack limit: the dry run already on the path
+        proves the pipe, and the loop is proven from it to this call. The call's result is a mock of the pipe's declared
+        output, as many items as it is asked for, and so is each value the pipe always stores in the memory it runs on
+        besides its result (`memory_writes`), so the steps after the call read what a turn of the loop would leave them.
+        """
+        log.verbose(f"Dry run of {self.type} '{self.code}' closes a loop: {' -> '.join(pipe_run_params.loop_closed_by(pipe_code=self.code))}")
+        log.debug(
+            "A dry run reached a pipe already on its path and recorded the call as a loop back to it",
+            fields={"pipe_code": self.code, "pipe_stack": pipe_run_params.pipe_stack_str},
+        )
+        for slot_name, memory_write in self.memory_writes().items():
+            if memory_write.stuff_spec is None or not memory_write.is_always_written:
+                continue
+            written_spec = WorkingMemoryFactory.convert_stuff_spec_to_typed_named(stuff_spec=memory_write.stuff_spec, name=slot_name)
+            written_stuff = await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_stuff, written_spec)
+            working_memory.set_stuff(name=slot_name, stuff=written_stuff)
+        output_slot_name = output_name or self.code
+        resolution = output_multiplicity_to_apply(
+            base_multiplicity=self.output.multiplicity, override_multiplicity=pipe_run_params.output_multiplicity
+        )
+        output_spec = StuffSpec(
+            concept=self.output.concept,
+            multiplicity=(resolution.specific_output_count or True) if resolution.is_multiple_outputs_enabled else None,
+        )
+        typed_output_spec = WorkingMemoryFactory.convert_stuff_spec_to_typed_named(stuff_spec=output_spec, name=output_slot_name)
+        output_stuff = await run_dry_run_mock_build(WorkingMemoryFactory.make_mock_stuff, typed_output_spec)
+        working_memory.set_new_main_stuff(stuff=output_stuff, name=output_name)
+        return PipeOutput(working_memory=working_memory, pipeline_run_id=job_metadata.run_metadata.pipeline_run_id)
 
     @final
     @override
