@@ -275,6 +275,21 @@ class TestRunHostedRefusal:
         _assert_no_retired_member(problem=problem)
 
     @pytest.mark.usefixtures("tty_stdin")
+    def test_a_server_fault_in_markdown(
+        self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], bundle_file: Path
+    ) -> None:
+        """An agent reading the Markdown is told a run may exist, so it does not start a second one."""
+        _install_hosted_api(mocker, monkeypatch, status=502, body=GatewayAnswers.HTML_PAGE)
+
+        with pytest.raises(typer.Exit):
+            run_bundle_cmd(path=str(bundle_file), pipe="entry", runner=RunExecution.HOSTED)
+
+        markdown = capsys.readouterr().err
+        assert markdown.startswith("## The call may have created a run\n")
+        assert "- Code: `client.outcome_unknown` (domain runtime, retry outcome_unknown)" in markdown
+        assert "502 Bad Gateway" not in markdown
+
+    @pytest.mark.usefixtures("tty_stdin")
     def test_an_unreachable_runner_is_the_client_s_client_unreachable(
         self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], bundle_file: Path
     ) -> None:

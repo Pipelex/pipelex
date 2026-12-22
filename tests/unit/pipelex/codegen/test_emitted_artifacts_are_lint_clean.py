@@ -472,13 +472,16 @@ class TestEmittedArtifactsAreLintClean:
         )
         assert checked.returncode == 0, f"emitted ts-zod artifact is not prettier-clean:\n{checked.stdout}{checked.stderr}"
 
-    def test_wire_shapes_are_lint_clean(self, stored_values_crate: LibraryCrate, tmp_path: Path):
+    @pytest.mark.parametrize(("target", "emit"), _EMITTERS)
+    def test_wire_shapes_are_lint_clean(
+        self, stored_values_crate: LibraryCrate, tmp_path: Path, target: str, emit: Callable[[ResolvedLibrary], list[EmittedFile]]
+    ):
         """A crate reaching every storable native emits wire shapes beside the loaded types: their bases, their
         references to other wire shapes and their multi-line documentation must leave ruff nothing to rewrite too.
-        `python-pydantic` alone emits them: `python-structures` keeps the runtime classes, which hold both forms.
+        `python-structures` emits no wire shape, but this crate has concept fields and no field typed `Any`, which the crate of
+        every type kind always has, so an import of `Any` that nothing reads shows here alone.
         """
-        emitted = emit_python_pydantic(resolve_concepts_from_crate(stored_values_crate))
-        _assert_ruff_clean(emitted=emitted, tmp_path=tmp_path, target="python-pydantic")
+        _assert_ruff_clean(emitted=emit(resolve_concepts_from_crate(stored_values_crate)), tmp_path=tmp_path, target=target)
 
     def test_emitted_wire_shapes_are_prettier_clean(self, stored_values_crate: LibraryCrate, tmp_path: Path):
         """The wire shapes and their binder pairs leave prettier nothing to change, as the loaded types do."""

@@ -210,15 +210,29 @@ class TestGenerateMethodContracts:
 
         assert generate_method_contracts(library_dirs=[method_dir]).default_pipe_ref is None
 
-    def test_a_closure_of_two_folders_starts_at_the_one_main_pipe_they_declare(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("first_folder_mthds", "expected"),
+        [
+            pytest.param(REVERSED_MTHDS, "contracts_other.shorten", id="one-folder-declares-one"),
+            pytest.param(f'main_pipe = "zeta"\n{REVERSED_MTHDS}', None, id="each-folder-declares-one"),
+        ],
+    )
+    def test_a_closure_of_two_folders_starts_at_the_one_main_pipe_they_declare(
+        self, tmp_path: Path, first_folder_mthds: str, expected: str | None
+    ) -> None:
         """A closure naming several folders is no single method, so every bundle loaded has its say, whichever folder holds it."""
-        no_main_pipe_dir = tmp_path / "order_probe"
-        main_pipe_dir = tmp_path / "contracts_other"
-        for folder, content in ((no_main_pipe_dir, REVERSED_MTHDS), (main_pipe_dir, OTHER_DOMAIN_MTHDS)):
+        first_dir = tmp_path / "order_probe"
+        second_dir = tmp_path / "contracts_other"
+        for folder, content in ((first_dir, first_folder_mthds), (second_dir, OTHER_DOMAIN_MTHDS)):
             folder.mkdir()
             (folder / "main.mthds").write_text(content, encoding="utf-8")
 
-        assert generate_method_contracts(library_dirs=[no_main_pipe_dir, main_pipe_dir]).default_pipe_ref == "contracts_other.shorten"
+        assert generate_method_contracts(library_dirs=[first_dir, second_dir]).default_pipe_ref == expected
+
+    def test_a_closure_naming_no_path_is_refused_as_empty(self) -> None:
+        """No path given and no default library directory: the closure names no folder, so no manifest is looked for."""
+        with pytest.raises(BundleClosureEmptyError):
+            generate_method_contracts(library_dirs=[])
 
     def test_the_manifest_of_a_folder_above_the_one_given_is_read(self, tmp_path: Path) -> None:
         """A folder is rooted at the nearest `METHODS.toml` at or above it, as `pipelex run` roots it."""
