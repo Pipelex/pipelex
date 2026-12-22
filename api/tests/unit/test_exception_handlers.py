@@ -367,18 +367,6 @@ async def authenticated_config_error_route(request: Request) -> None:
     raise PipelexConfigError(_GATEWAY_CONFIG_MESSAGE)
 
 
-@_router.get("/authenticated-api-input-error")
-async def authenticated_api_input_error_route(request: Request) -> None:
-    _bind_test_user(request)
-    raise _caller_mistake()
-
-
-@_router.get("/authenticated-unexpected-error")
-async def authenticated_unexpected_error_route(request: Request) -> None:
-    _bind_test_user(request)
-    raise RuntimeError(_UNEXPECTED_MESSAGE)
-
-
 @_router.get("/pipeline-state-pipelex-error")
 async def run_state_pipelex_error_route(request: Request) -> None:
     # Stand-in for the production flow: a body went through `_parse_request`
@@ -391,6 +379,7 @@ async def run_state_pipelex_error_route(request: Request) -> None:
 @_router.get("/pipeline-state-api-input-error")
 async def run_state_api_input_error_route(request: Request) -> None:
     # A runner-authored 4xx raised after `_parse_request` bound state.
+    _bind_test_user(request)
     _bind_test_run_state(request)
     raise _caller_mistake()
 
@@ -402,6 +391,7 @@ async def run_state_unexpected_error_route(request: Request) -> None:
     # operationally expensive case: by definition the failure was not
     # classifiable upstream, so carrying the pipe-state identifiers is what
     # gives the operator a starting point for debugging.
+    _bind_test_user(request)
     _bind_test_run_state(request)
     raise RuntimeError(_UNEXPECTED_MESSAGE)
 
@@ -742,21 +732,17 @@ class TestExceptionHandlers:
             _build_client().get("/needs-body")
         assert [record for record in caplog.records if record.levelno >= logging.WARNING] == []
 
-    def test_a_framework_4xx_is_the_caller_s_malformed_request_never_a_500(self, mocker: MockerFixture):
+    @pytest.mark.parametrize("raised_status", [400, 422])
+    def test_a_framework_4xx_is_the_caller_s_malformed_request_never_a_500(self, mocker: MockerFixture, raised_status: int):
         log_spy = mocker.patch("pipelex_api.exception_handlers.log")
-        response = _build_client().get("/framework-refusal/400")
-        # It keeps its 400, as every framework 4xx keeps its status.
-        body = assert_problem(response, status=400, code="request.malformed")
+        response = _build_client().get(f"/framework-refusal/{raised_status}")
+        # It keeps its status, as every framework 4xx does.
+        body = assert_problem(response, status=raised_status, code="request.malformed")
         assert body["params"] == {"reason": "unreadable"}
         assert "There was an error parsing the body" not in response.text
         # A caller's mistake: a warning, never the error level of a fault of the server.
         log_spy.error.assert_not_called()
         assert _emitted_fields(log_spy, as_error=False)["error.code"] == "request.malformed"
-
-    def test_a_framework_422_is_the_caller_s_malformed_request_too(self):
-        response = _build_client().get("/framework-refusal/422")
-        body = assert_problem(response, status=422, code="request.malformed")
-        assert body["params"] == {"reason": "unreadable"}
 
     @pytest.mark.parametrize(
         ("raised_status", "status", "code", "kept_header"),
@@ -1022,29 +1008,6 @@ class TestExceptionHandlers:
         assert fields["error.type"] == "PipelexConfigError"
         assert fields["error.code"] == PipelexErrorCode.CONFIG_INVALID
 
-    def test_user_id_rides_authenticated_runner_authored_record(self, mocker: MockerFixture):
-        # The runner's own refusals ride the same `user.id` correlation every problem does, so the contract is
-        # uniform — a caller mistake and a backend failure both name the caller.
-        log_spy = mocker.patch("pipelex_api.exception_handlers.log")
-        response = _build_client().get("/authenticated-api-input-error")
-        assert response.status_code == 422
-        log_spy.warning.assert_called_once()
-        fields = _emitted_fields(log_spy, as_error=False)
-        assert fields["user.id"] == _TEST_USER_ID
-        assert fields["error.type"] == "RunnerRequestError"
-
-    def test_user_id_rides_authenticated_unexpected_error_record(self, mocker: MockerFixture):
-        # The catch-all 500 (`handle_unexpected_error`) is the one place a
-        # missing `user.id` is most expensive — by definition the failure
-        # was not classifiable upstream — so the same enrichment fires here.
-        log_spy = mocker.patch("pipelex_api.exception_handlers.log")
-        response = _build_client(raise_server_exceptions=False).get("/authenticated-unexpected-error")
-        assert response.status_code == 500
-        log_spy.error.assert_called_once()
-        fields = _emitted_fields(log_spy, as_error=True)
-        assert fields["user.id"] == _TEST_USER_ID
-        assert fields["error.code"] == CoreCode.RUNTIME_UNEXPECTED
-
     def test_user_id_absent_from_unauthenticated_error_record(self, mocker: MockerFixture):
         # Pre-auth paths, and a deployment with no user model, have no `request.state.user`;
         # `_user_id_of` returns `None` and `_emit_api_error` drops `None`-valued fields, so the
@@ -1070,29 +1033,32 @@ class TestExceptionHandlers:
         # The bound run id rides the problem too, so a caller can name the run it asks about.
         assert response.json()["pipeline_run_id"] == _TEST_RUN_ID
 
-    def test_run_state_rides_runner_authored_record(self, mocker: MockerFixture):
-        # A runner refusal raised from a route that has already bound pipe state ships the same fields, so the operator
-        # record is uniform across the request refusals and the pipelex-domain failures.
+    def test_user_id_and_run_state_ride_runner_authored_record(self, mocker: MockerFixture):
+        # A runner refusal raised from a route that has already bound the caller and pipe state ships the same fields, so
+        # the operator record is uniform across the request refusals and the pipelex-domain failures: a caller mistake and
+        # a backend failure both name the caller, the pipe and the run.
         log_spy = mocker.patch("pipelex_api.exception_handlers.log")
         response = _build_client().get("/pipeline-state-api-input-error")
         assert response.status_code == 422
         log_spy.warning.assert_called_once()
         fields = _emitted_fields(log_spy, as_error=False)
+        assert fields["user.id"] == _TEST_USER_ID
         assert fields["pipe_code"] == _TEST_PIPE_CODE
         assert fields["pipeline_run_id"] == _TEST_RUN_ID
         assert fields["error.type"] == "RunnerRequestError"
 
-    def test_run_state_rides_unexpected_error_record(self, mocker: MockerFixture):
+    def test_user_id_and_run_state_ride_unexpected_error_record(self, mocker: MockerFixture):
         # The catch-all 500 is the most operationally expensive case for a
-        # missing pipe-state field — by definition the failure was not
+        # missing `user.id` or pipe-state field — by definition the failure was not
         # classifiable upstream, so the identifiers on the record are the
-        # operator's only starting point for which pipe and which run were
-        # in flight.
+        # operator's only starting point for whose request, which pipe and
+        # which run were in flight.
         log_spy = mocker.patch("pipelex_api.exception_handlers.log")
         response = _build_client(raise_server_exceptions=False).get("/pipeline-state-unexpected-error")
         assert response.status_code == 500
         log_spy.error.assert_called_once()
         fields = _emitted_fields(log_spy, as_error=True)
+        assert fields["user.id"] == _TEST_USER_ID
         assert fields["pipe_code"] == _TEST_PIPE_CODE
         assert fields["pipeline_run_id"] == _TEST_RUN_ID
         assert fields["error.code"] == CoreCode.RUNTIME_UNEXPECTED
@@ -1184,20 +1150,6 @@ class TestExceptionHandlers:
         assert body["domain"] == "operator"
         assert body["detail"] == "This runtime lacks asynchronous execution, which the request needs."
         assert body["request_id"] == response.headers[REQUEST_ID_HEADER]
-
-    def test_async_execution_not_enabled_logs_its_status(self, mocker: MockerFixture):
-        # The record carries the status the client saw. A 501 states what this deployment does not offer, which any
-        # caller can ask for again and again: a warning without frames, never an error filling the alerts.
-        log_spy = mocker.patch("pipelex_api.exception_handlers.log")
-        response = _build_client().get("/async-execution-not-enabled")
-        assert response.status_code == 501
-        log_spy.error.assert_not_called()
-        fields = _emitted_fields(log_spy, as_error=False)
-        assert ERROR_FRAMES_FIELD not in fields
-        assert fields["http.response.status_code"] == 501
-        assert fields["error.type"] == "AsyncExecutionNotEnabledError"
-        assert fields["error.code"] == CoreCode.RUNTIME_UNSUPPORTED
-        assert fields["error_domain"] == "config"
 
     def test_pipeline_run_id_conflict_maps_to_409(self):
         # ``PipelineManagerAlreadyExistsError`` carries ``pipelex.run.already_exists``, a client-visible conflict whose

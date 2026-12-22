@@ -59,7 +59,7 @@ _CAPTURE_CLASS_NAME = "prompt_transport_tests__TransportedCapture"
 _CAPTURE_URL = "https://example.com/captures/capture.png"
 _INVOICE_INPUTS: dict[str, Any] = {
     "invoice": {"concept": "prompt_transport_tests.TransportedInvoice", "content": {"number": "INV-2026-0207", "total": 12.5}},
-    "capture": {"concept": "prompt_transport_tests.TransportedCapture", "content": {"url": _CAPTURE_URL}},
+    "capture": {"concept": "prompt_transport_tests.TransportedCapture", "content": {"url": _CAPTURE_URL, "mime_type": "image/png"}},
 }
 
 _READ_SCOPE = "org_abc"
@@ -163,12 +163,13 @@ class TestLLMPromptTransport:
         assert _CAPTURE_CLASS_NAME not in run_side.encoded
         decoded = kajson.loads(run_side.encoded)
         assert isinstance(decoded, UnrenderedLLMPrompt)
+        assert decoded.files.images == [ImageContent(url=_CAPTURE_URL, mime_type="image/png")]
 
         rendered_prompt = await render_llm_prompt(unrendered_prompt=decoded, read_scope=None, storage_provider=None)
 
         assert rendered_prompt.user_text == "Describe this image in one sentence: [Image 1]"
         assert rendered_prompt.user_images is not None
-        assert rendered_prompt.user_images == [PromptImageUri(uri=_CAPTURE_URL, input_name="capture")]
+        assert rendered_prompt.user_images == [PromptImageUri(uri=_CAPTURE_URL, mime_type="image/png", input_name="capture")]
 
     async def test_a_prompt_reading_a_native_stored_text_renders_with_no_library_and_crosses_as_its_reference(self) -> None:
         text_concept = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.TEXT)

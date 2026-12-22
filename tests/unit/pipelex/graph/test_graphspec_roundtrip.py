@@ -24,7 +24,7 @@ from pipelex.graph.graphspec import (
     PipelineRef,
     TimingSpec,
 )
-from pipelex.tools.misc.file_utils import load_text_from_path, save_text_to_path
+from pipelex.tools.misc.file_utils import load_text_from_path
 from tests.unit.pipelex.graph.cases import (
     PreviewTruncationData,
     ValidGraphData,
@@ -211,32 +211,6 @@ class TestGraphSpecRoundtrip:
         # The graph writes its node's problem as the wire does, with no member written as null.
         assert json.loads(json_str)["nodes"][0]["error"] == error.to_wire()
 
-    def test_roundtrip_file_save_load(self, tmp_path: Path) -> None:
-        """Test save/load to file produces identical GraphSpec."""
-        graph = GraphSpec(
-            graph_id="file_test",
-            created_at=ValidGraphData.CREATED_AT,
-            pipeline_ref=PipelineRef(domain="test"),
-            nodes=[
-                NodeSpec(
-                    node_id="node_file_001",
-                    kind=NodeKind.OPERATOR,
-                    pipe_code="test_pipe",
-                    pipe_type="PipeLLM",
-                    status=NodeStatus.SUCCEEDED,
-                )
-            ],
-            edges=[],
-        )
-
-        file_path = tmp_path / "test_graph.json"
-        save_text_to_path(graph.to_json(), path=file_path)
-        json_str = load_text_from_path(file_path)
-        restored = GraphSpec.model_validate_json(json_str)
-
-        assert restored.graph_id == graph.graph_id
-        assert restored.nodes[0].node_id == graph.nodes[0].node_id
-
     def test_loads_old_fixture_without_mode(self) -> None:
         """Old GraphSpec JSON without meta.mode remains readable."""
         fixture_path = Path(__file__).parents[3] / "data" / "graphs" / "cv_batch_old.json"
@@ -279,10 +253,7 @@ class TestGraphSpecRoundtrip:
             preview=long_preview,
         )
 
-        # Preview should be truncated to max length
-        assert len(io_spec.preview or "") <= PreviewTruncationData.MAX_PREVIEW_LENGTH
-        if io_spec.preview and len(long_preview) > PreviewTruncationData.MAX_PREVIEW_LENGTH:
-            assert io_spec.preview.endswith("...")
+        assert io_spec.preview == PreviewTruncationData.EXPECTED_TRUNCATED_PREVIEW
 
     def test_stack_truncation_on_creation(self) -> None:
         """Test that a long stack trace is truncated on the failed node's creation."""

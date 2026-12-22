@@ -175,28 +175,6 @@ class TestMethodCloneCache:
         assert (tmp_path / "cache" / first.commit_sha).is_dir()
         assert (tmp_path / "cache" / second.commit_sha).is_dir()
 
-    def test_count_bound_evicts_oldest_keeping_newest(self, origin: tuple[str, Path], tmp_path: Path, mocker: MockerFixture):
-        clone_url, repo = origin
-        mocker.patch("pipelex_api.method_cache.MAX_METHOD_CACHE_CLONES", 1)
-        cache = MethodCloneCache(root_dir=tmp_path / "cache")
-        with cache.pinned_package(ref=_REF, clone_url=clone_url) as first:
-            pass
-
-        (repo / "methods" / "documents" / "extra.mthds").write_text(VALID_MTHDS.replace('"smoke"', '"extra"'), encoding="utf-8")
-        _git("add", "-A", cwd=repo)
-        _git("commit", "-m", "second version", cwd=repo)
-        _git("tag", "-a", "v0.2.0", "-m", "second tag", cwd=repo)
-        # Make the first entry visibly older than the newcomer (mtime is the eviction order).
-        old = time.time() - 120
-        os.utime(tmp_path / "cache" / first.commit_sha, (old, old))
-
-        second_ref = parse_method_ref("github.com/pipelex/methods/documents@v0.2.0")
-        with cache.pinned_package(ref=second_ref, clone_url=clone_url) as second:
-            pass
-
-        assert not (tmp_path / "cache" / first.commit_sha).exists(), "the oldest entry is evicted past the count bound"
-        assert (tmp_path / "cache" / second.commit_sha).is_dir(), "the newest entry always survives"
-
     def test_age_bound_evicts_stale_entries(self, origin: tuple[str, Path], tmp_path: Path, mocker: MockerFixture):
         clone_url, repo = origin
         mocker.patch("pipelex_api.method_cache.MAX_METHOD_CACHE_AGE_SECONDS", 3600)

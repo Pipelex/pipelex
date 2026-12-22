@@ -5,7 +5,8 @@ so a later run can resubmit the same explicit ``pipeline_run_id`` (the hosted ru
 client-supplied id into ``pipeline_run_setup``; before this fix the entry was process-permanent
 and every resubmission raised ``PipelineManagerAlreadyExistsError``):
 
-- ``execute`` success: the runner's ``finally`` removes the entry.
+- ``execute`` success: the runner's ``finally`` removes the entry, which
+  ``test_resubmitted_run_reads_its_own_trace.py`` pins by running one id twice.
 - ``execute`` failure (pipe-run raises after setup succeeded): same ``finally`` removes it.
 - ``pipeline_run_setup`` failure after registration (pipe missing from the bundle): setup removes
   its OWN registration — the runner never learns the id on this path, so setup must self-clean —
@@ -91,17 +92,6 @@ class _FailingPipeRun(PipeRunProtocol):
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipelineRunIdResubmission:
-    async def test_success_clears_registry_entry(self) -> None:
-        runner = PipelexMTHDSProtocol(
-            pipe_run_mode=PipeRunMode.DRY,
-            execution_config=_dry_mock_config(),
-        )
-        response = await runner.execute(
-            pipe_code="echo_topic",
-            mthds_contents=[_RESUBMISSION_MTHDS],
-        )
-        assert get_pipeline_manager().get_optional_pipeline(user_id=LOCAL_USER_ID, pipeline_run_id=response.pipeline_run_id) is None
-
     async def test_failure_clears_registry_entry(self, mocker: MockerFixture) -> None:
         # Spy on the factory to capture the run id minted during the failing run — the
         # PipelineExecutionError doesn't carry it (the manager is a pydantic RootModel, which

@@ -66,6 +66,8 @@ ROUTE_EXTRA_STATUSES = {
     ("/v1/resolve", "post"): (403, 404, 501),
     ("/v1/pipe-io", "post"): (403, 404, 501),
     ("/v1/codegen", "post"): (403, 404, 501),
+    ("/v1/lint", "post"): (503,),
+    ("/v1/format", "post"): (503,),
     ("/v1/storage/{key}", "get"): (403, 404, 422, 500, 503),
 }
 
@@ -141,13 +143,13 @@ class TestOpenApiErrorContract:
         tagged = {(path, method) for path, method, operation in self._operations(openapi_schema) if operation.get("x-mthds-protocol")}
         assert tagged == MTHDS_PROTOCOL_OPERATIONS
 
-    def test_resolve_codegen_and_pipe_io_are_pipelex_extensions(self, openapi_schema: dict[str, Any]):
+    def test_the_method_tooling_routes_are_pipelex_extensions(self, openapi_schema: dict[str, Any]):
         """Spelled out separately from the set assertion above, because this is the easy mistake:
         `/resolve`, `/codegen` and `/pipe-io` look protocol-shaped (they speak the `/validate` verdict
         discipline and emit the standard's crate or I/O artifacts) but they are Pipelex API extensions
-        and must not be tagged.
+        and must not be tagged. Nor are the editor tools, `/lint` and `/format`.
         """
-        for path in ("/v1/resolve", "/v1/codegen", "/v1/pipe-io"):
+        for path in ("/v1/resolve", "/v1/codegen", "/v1/pipe-io", "/v1/lint", "/v1/format"):
             assert "x-mthds-protocol" not in openapi_schema["paths"][path]["post"]
 
     def test_the_document_never_names_the_hosted_selector(self, openapi_schema: dict[str, Any]):

@@ -17,13 +17,6 @@ What is pinned here:
   ``prepare_pipe_job`` is derived from the resolved entry pipe (its domain), not
   supplied by the caller — the old caller-supplied ``search_domain_codes`` list
   is gone.
-- **Empty inputs behave like no inputs:** an empty ``PipelineInputs`` with
-  ``mock_inputs=False`` yields an empty working memory, identical to
-  ``inputs=None``. This characterizes the end-to-end behavior but does *not*
-  discriminate ``if inputs:`` from ``inputs is not None`` (root is ``{}`` under
-  either); that invariant is pinned at the normalize gate by
-  ``test_prepare_pipe_job_skips_normalize_for_empty_inputs`` in
-  ``test_execution_seams.py``.
 - **Load-failure path (tears down — no leak):** a failure while resolving the
   pipe (here a ``pipe_code`` absent from the bundle, failing at
   ``get_required_pipe``) tears the opened library down and restores the outer
@@ -48,7 +41,6 @@ What is pinned here:
 from collections.abc import Callable
 
 import pytest
-from mthds.protocol.pipeline_inputs import PipelineInputs
 from pytest_mock import MockerFixture
 
 from pipelex.config import get_config
@@ -93,13 +85,6 @@ def _dry_mock_config() -> PipelineExecutionConfig:
     return get_config().interpreter.pipeline_execution.with_execution_overrides(
         generate_graph=False,
         mock_inputs=True,
-    )
-
-
-def _no_mock_config() -> PipelineExecutionConfig:
-    return get_config().interpreter.pipeline_execution.with_execution_overrides(
-        generate_graph=False,
-        mock_inputs=False,
     )
 
 
@@ -169,28 +154,6 @@ class TestPipelineRunSetupCharacterization:
             get_library_manager().teardown(library_id=library_id)
             clear_current_library()
 
-    async def test_empty_inputs_behave_like_no_inputs(self) -> None:
-        pipe_job, _, library_id = await pipeline_run_setup(
-            storage_scope="test/scope",
-            read_scope=None,
-            user_id="test-user",
-            execution_config=_no_mock_config(),
-            mthds_contents=[_CHAR_MTHDS],
-            pipe_code="echo_topic",
-            pipe_run_mode=PipeRunMode.DRY,
-            inputs=PipelineInputs(),
-        )
-        try:
-            # Empty PipelineInputs yields empty working memory and does not crash, end-to-end through
-            # pipeline_run_setup. NOTE: this does NOT discriminate `if inputs:` from `inputs is not None`
-            # — an empty PipelineInputs maps to root == {} under either semantic, so the assertion holds
-            # either way. The falsy-`inputs` invariant is pinned at the normalize gate by
-            # test_prepare_pipe_job_skips_normalize_for_empty_inputs in test_execution_seams.py.
-            assert pipe_job.get_working_memory().root == {}
-        finally:
-            get_library_manager().teardown(library_id=library_id)
-            clear_current_library()
-
     async def test_load_failure_tears_down_library(self, mocker: MockerFixture) -> None:
         # A failure while resolving the pipe (pipe_code absent from the bundle ->
         # PipeNotFoundError at get_required_pipe) tears the opened library down and
@@ -240,6 +203,8 @@ class TestPipelineRunSetupCharacterization:
         mocker.patch.object(tracing_config, "ndjson", NdjsonTracingConfig(traces_dir=traces_dir))
 
         delegate = get_report_delegate()
+        assert isinstance(delegate, ReportingManager)
+        set_event_log_spy = mocker.spy(delegate, "set_event_log")
         # The registry attribute is gone for good — the leak cannot recur.
         assert not hasattr(delegate, "_usage_registries")
 
@@ -249,14 +214,15 @@ class TestPipelineRunSetupCharacterization:
             mock_inputs=True,
         )
         runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.DRY, execution_config=execution_config)
-        response = await runner.execute(pipe_code="echo_topic", mthds_contents=[_CHAR_MTHDS])
+        await runner.execute(pipe_code="echo_topic", mthds_contents=[_CHAR_MTHDS])
 
         assert not hasattr(delegate, "_usage_registries")
         # This run registered a usage event-log context (tracing + costs on); the success path must have
-        # cleared it. Assert against THIS run's key rather than global emptiness — _event_log_contexts is a
-        # process-global singleton that sibling tests on the same xdist worker can populate.
-        if isinstance(delegate, ReportingManager):
-            assert response.pipeline_run_id not in delegate._event_log_contexts  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        # cleared it. Assert against THIS run's key, its execution key, rather than global emptiness —
+        # _event_log_contexts is a process-global singleton that sibling tests on the same xdist worker can populate.
+        set_event_log_spy.assert_called_once()
+        context_key = set_event_log_spy.call_args.kwargs["context_key"]
+        assert context_key not in delegate._event_log_contexts  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
     async def test_failure_after_acquire_restores_outer_current_library(self, load_empty_library: Callable[[], str]) -> None:
         # acquire_library restores the outer current-library on its own load failure; the wrapper's
