@@ -5,6 +5,7 @@
 ### Added
 
 - **Claude Opus 5.6 and Claude Sonnet 5.6 on the `anthropic` backend**: `claude-5.6-opus` at $4 / $20 and `claude-5.6-sonnet` at $2 / $10 per million input and output tokens. Both read text, images and PDFs, produce text up to 128,000 tokens and structured output up to what `structured_output_timeout_seconds` allows (42,666 tokens at the default 1200 seconds), always think, so a reasoning effort of `none` on them is refused when the method loads, and take no temperature. Anthropic requires 30-day data retention for Opus 5.6, so an organization under zero data retention may be refused it.
+- **The `best-claude` alias is back in the shipped deck**, on `claude-5.6-opus`: a pipe with `model = "@best-claude"` runs Claude Opus 5.6 with an Anthropic key. No preset or default uses it, so nothing else changes model. The parked multi-provider deck moves its `best-claude`, its premium aliases and `retrieval-premium` from Claude Opus 4.8 to Claude Opus 5.6.
 
 ## [v0.144.0] - 2026-12-21
 

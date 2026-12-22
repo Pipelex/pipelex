@@ -46,11 +46,13 @@ for_object = "@default-general"
 # The GPT-6.2 models refuse the reasoning efforts `none` and `minimal`, and the backend file declares
 # which efforts each model accepts, so a preset naming an effort is clamped to one the model takes.
 #
-# `best-gemini` names Google's most expensive model and no preset uses it: it is there for a pipe that
-# asks for Gemini by name, and it needs a Google key.
+# `best-claude` and `best-gemini` are there for a pipe that asks for Claude or Gemini by name, and no
+# preset uses them. `best-claude` names Claude Opus 5.6, rather than the dearer Claude Fable, and needs
+# an Anthropic key; `best-gemini` names Google's most expensive model and needs a Google key.
 
 [llm.aliases]
 best-gpt = "gpt-6.2-astra"
+best-claude = "claude-5.6-opus"
 best-gemini = "gemini-4-carbon"
 
 # Default aliases (first choice from waterfalls)
