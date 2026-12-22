@@ -150,10 +150,22 @@ class PipeCondition(PipeController):
         return codes - set(SpecialOutcome.value_list())
 
     @override
-    def required_variables(self) -> set[str]:
+    def required_variables(self, *, visited_pipes: set[str] | None = None) -> set[str]:
+        """The variables the condition's expression and its outcomes read.
+
+        An outcome that is itself a condition is walked with the conditions already entered (`visited_pipes`), so a loop made
+        only of conditions, which the library accepts when one of them has a way out, stops where it comes back to a
+        condition it is inside of rather than recursing without end; that condition's variables are already counted.
+        """
+        if visited_pipes is None:
+            visited_pipes = set()
+        if self.visit_key in visited_pipes:
+            return set()
         memo = self._current_walk_memo()
-        if memo.required_variables is not None:
+        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
+        if is_kept and memo.required_variables is not None:
             return set(memo.required_variables)
+        visited_pipes_with_current = visited_pipes | {self.visit_key}
         required_variables: set[str] = set()
 
         # Variables from the expression/expression_template
@@ -161,11 +173,16 @@ class PipeCondition(PipeController):
 
         # Variables from the outcomes map and default_outcome
         for pipe_code in self.pipe_dependencies():
-            required_variables.update(get_required_pipe(pipe_code=pipe_code, referring_pipe_code=self.code).required_variables())
+            outcome_pipe = get_required_pipe(pipe_code=pipe_code, referring_pipe_code=self.code)
+            if isinstance(outcome_pipe, PipeCondition):
+                required_variables.update(outcome_pipe.required_variables(visited_pipes=visited_pipes_with_current))
+            else:
+                required_variables.update(outcome_pipe.required_variables())
 
         # Exclude internal variables starting with `_`
         public_variables = {var for var in required_variables if not var.startswith("_")}
-        memo.required_variables = frozenset(public_variables)
+        if is_kept:
+            memo.required_variables = frozenset(public_variables)
         return public_variables
 
     @override
