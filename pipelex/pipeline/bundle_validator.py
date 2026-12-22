@@ -442,8 +442,10 @@ class BundleValidator:
         its own dry run meets it.
 
         With ``traces_main_pipe_graph``, the main pipe's dry run traces its graph in memory, which the
-        sweep returns as its ``graph_spec`` (``None`` when that dry run failed): the validate surfaces draw
-        the method's graph from it rather than dry-running the main pipe once more.
+        sweep returns as its ``graph_spec``: the validate surfaces draw the method's graph from it rather
+        than dry-running the main pipe once more. A traced dry run that fails is run again untraced, which
+        decides the main pipe's verdict and located failure, so tracing the graph never changes either; the
+        sweep then has no graph.
 
         Signatures are **never an error** (D-B): ``allow_signatures`` is a sweep-mechanics flag, not a
         verdict. In strict mode (``allow_signatures=False``) signature pipes are excluded from the
@@ -616,6 +618,12 @@ class BundleValidator:
         reached_pipe_refs: set[str] | None = None
         if main_pipe is not None:
             main_dry_run = await self._classify_pipe(pipe=main_pipe, roots=roots, traces_graph=traces_main_pipe_graph)
+            if traces_main_pipe_graph and not main_dry_run.output.status.is_success:
+                # Tracing the graph adds failures of its own, such as the values its graph records repeating past the
+                # run's limits, and moves where a failure is located. The graph was always best effort: a traced run
+                # that failed is run again untraced, which gives the main pipe the verdict and the located failure an
+                # untraced dry run gives it, and the method no graph. It costs a second run only when the first failed.
+                main_dry_run = await self._classify_pipe(pipe=main_pipe, roots=roots, traces_graph=False)
             outputs[id(main_pipe)] = main_dry_run.output
             graph_spec = main_dry_run.graph_spec
             if traces_main_pipe_graph and main_dry_run.output.status.is_success and graph_spec is None:

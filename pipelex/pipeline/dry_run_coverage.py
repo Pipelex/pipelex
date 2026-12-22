@@ -10,7 +10,8 @@ failed is never taken: the pipe is dry-run again, so its failure is located and 
 
 The signature holds, for each input the pipe needs (`needed_inputs()`), whether the memory holds it, holds a recorded
 absence for it or holds nothing, and for a value its concept and the shape of its content: the content's class, and for
-a list whether it is empty and the classes of its items, not its length, since a pipe runs a list's items alike.
+a list its length and the classes of its items. The length is kept because a template may index a list
+(`{{ docs[2].name }}`), so a run on three items can succeed where its own dry run on two would fail.
 It holds every run setting a controller passes that changes what the run
 does: the output multiplicity asked for and whether the result is compared with it, the dynamic output concept, the batch
 parameters and the extra parameters such as an injected `nb_output`. The run mode is the same for every run of a sweep.
@@ -46,18 +47,18 @@ class PipeRunSignature(NamedTuple):
 
 
 def _content_shape(*, content: StuffContent) -> str:
-    """The class of a content, and for a list whether it is empty and the classes its items have.
+    """The class of a content, and for a list its length and the classes its items have.
 
-    A list's length is left out: a pipe runs its items alike however many there are, so two dry runs on lists of
-    different lengths whose items have the same classes reach the same verdict. A list is named as such rather than by
-    its class, whose name carries the item type it was parametrized with, if any.
+    A list's length is kept: a pipe whose template indexes the list (`{{ docs[2].name }}`) succeeds on three items and
+    fails on two, so two runs on lists of different lengths may reach different verdicts. A list is named as such rather
+    than by its class, whose name carries the item type it was parametrized with, if any.
     """
     if isinstance(content, ListContent):
         list_content = cast("ListContent[StuffContent]", content)
         if not list_content.items:
             return "list(empty)"
         item_classes = ",".join(sorted({type(item).__name__ for item in list_content.items}))
-        return f"list({item_classes})"
+        return f"list({len(list_content.items)}:{item_classes})"
     return type(content).__name__
 
 

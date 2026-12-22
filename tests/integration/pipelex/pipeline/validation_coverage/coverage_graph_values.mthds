@@ -1,0 +1,56 @@
+domain      = "coverage_graph_values"
+description = "A batch whose branch copies its item into a pair, then the pair into a quad, so its graph records many repeated values"
+main_pipe   = "quad_each_note"
+
+[concept.NotePair]
+description = "A note copied twice"
+
+[concept.NotePair.structure]
+left  = { type = "concept", concept_ref = "Text", description = "The note", required = true }
+right = { type = "concept", concept_ref = "Text", description = "The note again", required = true }
+
+[concept.NoteQuad]
+description = "A note pair copied twice"
+
+[concept.NoteQuad.structure]
+left  = { type = "concept", concept_ref = "coverage_graph_values.NotePair", description = "The pair", required = true }
+right = { type = "concept", concept_ref = "coverage_graph_values.NotePair", description = "The pair again", required = true }
+
+[pipe.quad_each_note]
+type             = "PipeBatch"
+description      = "Quadruple each note"
+inputs           = { notes = "Text[]" }
+output           = "NoteQuad[]"
+input_list_name  = "notes"
+input_item_name  = "note"
+branch_pipe_code = "quad_note"
+
+[pipe.quad_note]
+type = "PipeSequence"
+description = "Copy a note into a pair, then the pair into a quad"
+inputs = { note = "Text" }
+output = "NoteQuad"
+steps = [
+  { pipe = "pair_note", result = "pair" },
+  { pipe = "quad_pair", result = "quad" },
+]
+
+[pipe.pair_note]
+type        = "PipeCompose"
+description = "Copy the note twice"
+inputs      = { note = "Text" }
+output      = "NotePair"
+
+[pipe.pair_note.construct]
+left  = { from = "note" }
+right = { from = "note" }
+
+[pipe.quad_pair]
+type        = "PipeCompose"
+description = "Copy the pair twice"
+inputs      = { pair = "NotePair" }
+output      = "NoteQuad"
+
+[pipe.quad_pair.construct]
+left  = { from = "pair" }
+right = { from = "pair" }

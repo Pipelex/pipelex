@@ -139,7 +139,8 @@ def validate_bundle_cmd(
 ) -> None:
     """Validate a bundle file (.mthds) or a method's folder and output the results.
 
-    A folder is judged whole: every bundle of its method tree, with no pipe to start at needed. --pipe narrows the dry
+    A folder is judged whole: every bundle of its method tree, every pipe its entry pipe reaches dry-run and the others
+    reported unused, or every pipe when it decides no entry. --pipe narrows the dry
     run to one pipe. --graph and --view draw the pipe named, else the method's main pipe, and say so when it has none.
 
     Default output is markdown; use --format json for structured JSON.
@@ -160,7 +161,7 @@ def validate_bundle_cmd(
     """
     use_agent_cli_error_format(error_format=error_format, output_format=output_format)
 
-    # A folder is judged whole, as the MTHDS protocol's validation judges a method: every bundle of its tree.
+    # A folder is judged whole, as the MTHDS protocol's validation judges a method: every bundle of its tree, from its entry pipe.
     try:
         target = resolve_bundle_target(path, library_dir=library_dir)
     except ValidateBundleError as exc:

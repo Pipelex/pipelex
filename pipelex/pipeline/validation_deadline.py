@@ -1,6 +1,6 @@
 """The time one in-process validation's dry runs may take.
 
-A validation dry-runs every pipe of the method on mock inputs, and once more to draw its graph. A dry run calls no
+A validation dry-runs the pipes of the method on mock inputs, drawing its graph from the main pipe's own dry run. A dry run calls no
 model, so an ordinary method validates in seconds, but a method whose every level runs the level below several times
 makes its dry runs start many pipe runs, on the event loop of the process that validates it. The in-process validation
 (`validate_bundles_in_process`) opens a budget of `[interpreter.method_limits] max_validation_dry_run_seconds` when it

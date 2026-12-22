@@ -47,8 +47,9 @@ def validate_bundle_cmd(
 ) -> None:
     """Validate a bundle file (.mthds) or a method's folder.
 
-    A folder is judged whole, every bundle of its method tree, as the MTHDS protocol's validation judges a method: it
-    needs no pipe to start at.
+    A folder is judged whole, every bundle of its method tree, as the MTHDS protocol's validation judges a method: every
+    pipe its entry pipe reaches is dry-run and the others are reported unused, and a folder that decides no entry has
+    every pipe dry-run.
 
     Examples:
         pipelex validate bundle my_bundle.mthds

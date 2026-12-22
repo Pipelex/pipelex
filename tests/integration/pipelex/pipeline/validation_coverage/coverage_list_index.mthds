@@ -1,0 +1,33 @@
+domain      = "coverage_list_index"
+description = "A step whose prompt indexes a list, run in the main pipe on a longer list than its own dry run mints"
+main_pipe   = "list_then_read_third"
+
+[concept.Finding]
+description = "One finding of a review"
+
+[concept.Finding.structure]
+name = { type = "text", description = "The finding's name", required = true }
+
+[pipe.list_then_read_third]
+type = "PipeSequence"
+description = "List the findings, then read the third one"
+inputs = { topic = "Text" }
+output = "Text"
+steps = [
+  { pipe = "list_findings", result = "findings" },
+  { pipe = "read_third_finding", result = "third" },
+]
+
+[pipe.list_findings]
+type        = "PipeLLM"
+description = "List the findings about a topic"
+inputs      = { topic = "Text" }
+output      = "Finding[]"
+prompt      = "List the findings about $topic"
+
+[pipe.read_third_finding]
+type        = "PipeLLM"
+description = "Read the third finding"
+inputs      = { findings = "Finding[]" }
+output      = "Text"
+prompt      = "Third finding: {{ findings[2].name }}"

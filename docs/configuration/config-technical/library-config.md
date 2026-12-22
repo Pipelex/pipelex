@@ -357,7 +357,7 @@ max_repeated_characters = 100000000
 
 ## How Long a Validation's Dry Runs May Take
 
-A validation dry-runs every pipe of the method on mock inputs, and once more to draw the method's graph. A dry run calls no model, so a method of ordinary size validates in seconds, but a method whose every level runs the level below several times makes its dry runs start many pipe runs, up to `max_pipe_runs` for each pipe it dry-runs (see [Pipe Run Configuration](../config-practical/pipe-run-config.md#pipe-run-budget)), on the event loop of the process that validates it. So the dry runs of one in-process validation, the protocol's `validate` that a host calls on `PipelexRunner`, the API server's `POST /v1/validate`, or a worker validating for it, end within a deadline set under `[interpreter.method_limits]`:
+A validation dry-runs the pipes of the method on mock inputs, each pipe its main pipe reaches once per input signature, and draws the method's graph from the main pipe's own dry run. A dry run calls no model, so a method of ordinary size validates in seconds, but a method whose every level runs the level below several times makes its dry runs start many pipe runs, up to `max_pipe_runs` for each pipe it dry-runs (see [Pipe Run Configuration](../config-practical/pipe-run-config.md#pipe-run-budget)), on the event loop of the process that validates it. So the dry runs of one in-process validation, the protocol's `validate` that a host calls on `PipelexRunner`, the API server's `POST /v1/validate`, or a worker validating for it, end within a deadline set under `[interpreter.method_limits]`:
 
 ```toml
 [interpreter.method_limits]

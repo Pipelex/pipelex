@@ -12,11 +12,14 @@ from typing import Any
 import pytest
 from pytest_mock import MockerFixture
 
+from pipelex.core.stuffs.repeated_values import RepeatedValuesLimits, repeated_values_limits_slot
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipeline.bundle_validator import DryRunStatus
+from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.validate_in_process import validate_bundles_in_process
 from pipelex.pipeline.validation_report import PipelexValidationReport
 from pipelex.validation_error_types import ValidationCoverageErrorType
+from tests.integration.pipelex.cases import ValidationDetailBundles
 
 _FIXTURES_DIR = Path(__file__).parent
 _TESTS_DIR = Path(__file__).parents[4]
@@ -120,6 +123,36 @@ class TestValidationCoverageCounts:
                 "coverage_library.title_translation": 1,
             }
         )
+
+    async def test_a_list_indexed_past_its_own_dry_run_s_length_is_not_taken_from_a_longer_run(self) -> None:
+        """The main pipe feeds the step three findings, its own dry run two: the step's third index fails on its own.
+
+        A list's length is part of a run's signature, so the step's own dry run takes nothing from the main pipe's run.
+        """
+        with pytest.raises(ValidateBundleError) as exc_info:
+            await validate_bundles_in_process(mthds_contents=[_fixture("coverage_list_index.mthds")])
+
+        assert [failure.pipe_code for failure in exc_info.value.dry_run_failures] == ["read_third_finding"]
+
+    async def test_several_main_pipes_are_validated_as_a_library(self) -> None:
+        """A second bundle's main pipe is a method of its own: its broken step fails the validation, in either order."""
+        broken_method = ValidationDetailBundles.NESTED_PARALLEL_MISMATCH
+        for mthds_contents in ([_fixture("coverage_reuse.mthds"), broken_method], [broken_method, _fixture("coverage_reuse.mthds")]):
+            with pytest.raises(ValidateBundleError) as exc_info:
+                await validate_bundles_in_process(mthds_contents=mthds_contents)
+            assert [failure.pipe_code for failure in exc_info.value.dry_run_failures] == ["analyze_topic"]
+
+    async def test_a_failure_only_the_graph_meets_leaves_the_method_valid_without_a_graph(self, mocker: MockerFixture) -> None:
+        """Values the graph records past the run's limits fail the traced run, not the method: it is run again untraced."""
+        run_pipe_spy = _count_pipe_runs(mocker)
+        # The graph of the batch's two branches records more repeated values than this, the run's own values fewer.
+        mocker.patch.object(repeated_values_limits_slot, "resolve", return_value=RepeatedValuesLimits(max_values=50, max_characters=100_000_000))
+
+        report = await validate_bundles_in_process(mthds_contents=[_fixture("coverage_graph_values.mthds")])
+
+        assert report.graph_spec is None
+        assert set(_statuses(report).values()) == {DryRunStatus.SUCCESS}
+        assert _runs_by_pipe_ref(run_pipe_spy)["coverage_graph_values.quad_each_note"] == 2
 
     @pytest.mark.xfail(
         reason="A dry run follows every outcome of a condition, so a loop through one nests until the stack limit "

@@ -61,14 +61,23 @@ class TestDryRunCoverage:
         load_empty_library()
 
     def test_runs_on_inputs_of_the_same_concept_and_shape_share_a_signature(self, mocker: MockerFixture) -> None:
-        """The text itself and a list's length change nothing a dry run finds."""
+        """The text itself changes nothing a dry run finds, and neither do a list's item values."""
         coverage = DryRunCoverage()
         pipe = _pipe(mocker, pipe_ref="desk.polish")
 
         assert coverage.signature_of(pipe=pipe, working_memory=_text_memory(text="one"), pipe_run_params=_dry_params()) == coverage.signature_of(
             pipe=pipe, working_memory=_text_memory(text="another"), pipe_run_params=_dry_params()
         )
-        assert coverage.signature_of(pipe=pipe, working_memory=_texts_memory("one"), pipe_run_params=_dry_params()) == coverage.signature_of(
+        assert coverage.signature_of(pipe=pipe, working_memory=_texts_memory("one", "two"), pipe_run_params=_dry_params()) == coverage.signature_of(
+            pipe=pipe, working_memory=_texts_memory("three", "four"), pipe_run_params=_dry_params()
+        )
+
+    def test_a_list_of_another_length_is_another_signature(self, mocker: MockerFixture) -> None:
+        """A template may index a list, so a run on three items proves nothing about a run on two."""
+        coverage = DryRunCoverage()
+        pipe = _pipe(mocker, pipe_ref="desk.polish")
+
+        assert coverage.signature_of(pipe=pipe, working_memory=_texts_memory("one", "two"), pipe_run_params=_dry_params()) != coverage.signature_of(
             pipe=pipe, working_memory=_texts_memory("one", "two", "three"), pipe_run_params=_dry_params()
         )
 

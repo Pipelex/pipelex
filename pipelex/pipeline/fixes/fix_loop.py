@@ -503,7 +503,7 @@ async def fix_method_folder(
 ) -> FixBundleResult:
     """Fix a method's folder in place, judged whole, until valid, out of fixes, no progress, or max_iterations.
 
-    The loop of ``fix_bundle_file``, validating every bundle of the folder's method tree as ``validate_bundle``
+    The loop of ``fix_bundle_file``, validating the folder's method tree, from its entry pipe, as ``validate_bundle``
     judges a method's folder (``method_dir``), with the caller's own ``library_dirs`` loaded beside it. There is no
     entry file: every fix names the file it targets, a source-less one being dropped, since the load is never a single
     file.

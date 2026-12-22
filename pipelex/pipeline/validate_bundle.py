@@ -37,7 +37,7 @@ from pipelex.methods.fetch_on_miss import fetching_off_the_load
 from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipelexBundleBlueprint
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
-from pipelex.pipeline.blueprint_selection import select_primary_blueprint
+from pipelex.pipeline.blueprint_selection import collect_entry_pipe_refs, select_primary_blueprint
 from pipelex.pipeline.bundle_validator import BundleValidator, DryRunOutput, DryRunStatus
 from pipelex.pipeline.exceptions import ManifestPresentationError, MethodEntryError, TreePythonSyntaxError, ValidateBundleError
 from pipelex.pipeline.manifest_presentation import manifest_presentation_faults
@@ -69,7 +69,8 @@ class ValidateBundleResult(BaseModel):
     """The pipe a run of what was validated starts at when it names none, None when there is none.
 
     The primary bundle's ``main_pipe``, or a method tree's entry pipe. The sweep validates what it reaches, unless the
-    validation dry-ran a selection of pipes it was given (``dry_run_pipe_codes``).
+    validation dry-ran a selection of pipes it was given (``dry_run_pipe_codes``), or the bundles declare several
+    distinct ``main_pipe``, which are validated as a library, every pipe a root.
     """
     graph_spec: GraphSpec | None = None
     """The main pipe's graph, which its dry run in the sweep traced when the caller asked for it (``traces_graph``)."""
@@ -177,7 +178,8 @@ async def validate_bundle(
 
     Exactly one of ``mthds_file_path``, ``mthds_contents`` and ``method_dir`` names what is validated.
     ``method_dir`` is the directory of a method's tree, the caller's own, such as the tree a host wrote out for a
-    request: every bundle of the tree is loaded as a member of it and dry-run, every refusal is the caller's verdict and
+    request: every bundle of the tree is loaded as a member of it, and the pipes the tree's entry pipe reaches are dry-run
+    (every pipe of it when the tree decides no entry), every refusal is the caller's verdict and
     names the tree's files as the tree does, and ``methods_dirs``, laid out like ``.mthds/methods/``, hold the packages
     the caller ships with it, searched first for an address-based reference. No host's library directory loads beside
     it: only ``library_dirs`` that ``library_dirs_are_callers`` says are the caller's own, as on a command run over the
@@ -382,7 +384,7 @@ async def _validate_in_a_fresh_library(
                     # caller's verdict. Beside the caller's own directories, every failure names its file.
                     source_pipe_refs=None if library_dirs_are_callers else frozenset(pipe.pipe_ref for pipe in loaded_pipes),
                     collect_dry_run_warnings=collect_dry_run_warnings,
-                    main_pipe_ref=main_pipe_ref if dry_run_pipe_codes is None else None,
+                    main_pipe_ref=_sweep_main_pipe_ref(blueprints=loaded_blueprints) if dry_run_pipe_codes is None else None,
                     traces_main_pipe_graph=traces_graph,
                 )
                 result = ValidateBundleResult(
@@ -412,7 +414,7 @@ async def _validate_in_a_fresh_library(
                     # same method included, since the library directories are the caller's own too.
                     source_pipe_refs=None,
                     collect_dry_run_warnings=collect_dry_run_warnings,
-                    main_pipe_ref=main_pipe_ref if dry_run_pipe_codes is None else None,
+                    main_pipe_ref=_sweep_main_pipe_ref(blueprints=loaded_blueprints) if dry_run_pipe_codes is None else None,
                     traces_main_pipe_graph=traces_graph,
                 )
                 result = ValidateBundleResult(
@@ -683,6 +685,20 @@ async def _validate_method_dir(
         graph_spec=sweep.graph_spec,
         is_graph_traced=sweep.is_graph_traced,
     )
+
+
+def _sweep_main_pipe_ref(*, blueprints: list[PipelexBundleBlueprint]) -> str | None:
+    """The main pipe the sweep validates the bundles from, None when they declare no single one.
+
+    Bundles declaring several distinct ``main_pipe`` are several methods: validating from the first one alone would
+    leave the others undry-run as unused, and make the verdict depend on the order the bundles were given in. Like a
+    method tree with no decidable entry, they are validated as a library, every pipe a root. The primary bundle's
+    ``main_pipe`` stays the graph's target (``ValidateBundleResult.main_pipe_ref``).
+    """
+    entry_pipe_refs = set(collect_entry_pipe_refs(blueprints))
+    if len(entry_pipe_refs) != 1:
+        return None
+    return next(iter(entry_pipe_refs))
 
 
 def _method_entry_ref(*, tree: MethodTree) -> str | None:
