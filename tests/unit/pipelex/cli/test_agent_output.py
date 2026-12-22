@@ -459,15 +459,6 @@ class TestAgentOutput:
     # Success output
     # -------------------------------------------------------------------------
 
-    def test_agent_success_outputs_json_to_stdout(self, capsys: pytest.CaptureFixture[str]) -> None:
-        agent_success({"success": True, "value": 42})
-
-        captured = capsys.readouterr()
-        assert captured.err == ""
-        parsed = json.loads(captured.out)
-        assert parsed["success"] is True
-        assert parsed["value"] == 42
-
     @pytest.mark.parametrize(
         ("label", "value", "expected_iso"),
         [
@@ -483,27 +474,13 @@ class TestAgentOutput:
         value: datetime.date | datetime.datetime | datetime.time,
         expected_iso: str,
     ) -> None:
-        """agent_success must serialize datetime/date/time values without raising."""
-        agent_success({"success": True, "field": value})
+        """agent_success prints JSON on stdout alone, with datetime/date/time values as ISO strings at any depth."""
+        agent_success({"success": True, "count": 42, "field": value, "report": {"items": [{"field": value}]}})
 
-        parsed = json.loads(capsys.readouterr().out)
+        captured = capsys.readouterr()
+        assert captured.err == ""
+        parsed = json.loads(captured.out)
         assert parsed["success"] is True
+        assert parsed["count"] == 42
         assert parsed["field"] == expected_iso, f"Expected ISO format for {label}"
-
-    def test_agent_success_handles_nested_datetime(self, capsys: pytest.CaptureFixture[str]) -> None:
-        result = {
-            "success": True,
-            "working_memory": {
-                "report_data": {
-                    "report_date": datetime.date(2026, 3, 1),
-                    "items": [
-                        {"timestamp": datetime.datetime(2026, 3, 1, 9, 0, 0)},
-                    ],
-                },
-            },
-        }
-        agent_success(result)
-
-        parsed = json.loads(capsys.readouterr().out)
-        assert parsed["working_memory"]["report_data"]["report_date"] == "2026-03-01"
-        assert parsed["working_memory"]["report_data"]["items"][0]["timestamp"] == "2026-03-01T09:00:00"
+        assert parsed["report"]["items"][0]["field"] == expected_iso, f"Expected ISO format for a nested {label}"

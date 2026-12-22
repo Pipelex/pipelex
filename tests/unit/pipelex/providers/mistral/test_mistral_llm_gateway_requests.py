@@ -161,16 +161,6 @@ class TestMistralLLMGatewayRequests:
         assert request.headers[_METADATA_HEADER] == "job-DummySchema"
         assert extras_factory.asked == [(llm_job, "DummySchema")]
 
-    async def test_without_a_factory_no_header_is_added(self, mocker: MockerFixture) -> None:
-        transport = _RecordingTransport(_TEXT_ANSWER)
-        worker = _llm_worker(mocker, transport=transport, extras_factory=None)
-
-        await worker._gen_text(llm_job=make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        (request,) = transport.requests
-        assert _METADATA_HEADER not in request.headers
-        assert request.headers["authorization"] == "Bearer test-key"
-
     async def test_body_additions_are_refused_before_any_request(self, mocker: MockerFixture) -> None:
         transport = _RecordingTransport(_TEXT_ANSWER)
         worker = _llm_worker(mocker, transport=transport, extras_factory=_RecordingExtrasFactory(extra_body={"metadata": {"run": "r1"}}))

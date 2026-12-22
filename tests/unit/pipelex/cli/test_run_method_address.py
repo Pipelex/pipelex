@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import io
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -34,13 +33,6 @@ def _method_mock(*, mocker: MockerFixture, method_dir: Path, is_published: bool)
 
 
 class TestRunMethodAddress:
-    @pytest.fixture
-    def tty_stdin(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Make stdin look like a TTY so the agent CLI's input parsing skips its stdin fallback."""
-        mock_stdin = io.StringIO("")
-        mock_stdin.isatty = lambda: True  # type: ignore[assignment]
-        monkeypatch.setattr("sys.stdin", mock_stdin)
-
     @pytest.mark.parametrize(("is_published", "expected_address"), [(True, PACKAGE_ADDRESS), (False, None)])
     def test_the_human_cli_hands_the_package_address_to_the_run(
         self, mocker: MockerFixture, tmp_path: Path, is_published: bool, expected_address: str | None
