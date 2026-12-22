@@ -16,7 +16,9 @@ facts into the `json_schema` emitted on `pipe_io_contracts`:
 - ``hop3_raw_pydantic_schemas/`` — raw `model_json_schema()` per concept's structure class,
   before any Pipelex render wrapping.
 - ``hop4_schema_renders/`` — the `ConceptRepresentationFormat.SCHEMA` render per pipe input
-  (the `{"concept": ..., "content": ...}` envelope, with array wrapping when multiple).
+  (the `{"concept": ..., "content": ...}` envelope, with array wrapping when multiple), rendered
+  at the input position as the contract builder renders it, so a `YesNo` is its verdict alone and
+  the `probability` hop 3 shows is left out on purpose, at every depth.
 - ``hop5_pipe_io_contracts.json`` — the final wire contracts from `build_pipe_io_contracts`.
 - ``hop5_input_form.json`` — the input-form descriptors from `build_input_form`, the projection
   that reads the authored facts directly (a fact lost on the schema side should survive here).
