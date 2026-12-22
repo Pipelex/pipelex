@@ -20,8 +20,9 @@ from pipelex.pipeline.bundle_validator import DryRunOutput
 def build_dry_run_warnings(dry_run_result: Mapping[str, DryRunOutput]) -> list[ValidationErrorItem]:
     """Project the sweep's per-pipe dry-run findings into advisory `warnings` items.
 
-    One step is dry-run once for itself and once more inside every controller that runs it, and it finds the
-    same thing each time, so a finding is kept once, at its first appearance in sweep order.
+    A step is dry-run inside every controller that runs it, and as its own root unless a run of it on the same
+    inputs already succeeded, in which case its root reports that run's findings again; it finds the same thing each
+    time, so a finding is kept once, at its first appearance in sweep order.
 
     Args:
         dry_run_result: The sweep's per-pipe status map (`ValidateBundleResult.dry_run_result`, or what

@@ -1,0 +1,135 @@
+"""The coverage sweep end to end: how many dry runs a validation makes, and that it reaches the old sweep's verdict.
+
+The fixtures beside this file are invented methods, each built to exercise one shape of the sweep: nested controllers,
+a pipe run on the same inputs and on different ones beside a pipe nothing runs, a library with no main pipe, and a loop
+through a condition. Each test counts the pipe runs of one fixture's validation.
+"""
+
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pytest_mock import MockerFixture
+
+from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
+from pipelex.pipeline.bundle_validator import DryRunStatus
+from pipelex.pipeline.validate_in_process import validate_bundles_in_process
+from pipelex.pipeline.validation_report import PipelexValidationReport
+from pipelex.validation_error_types import ValidationCoverageErrorType
+
+_FIXTURES_DIR = Path(__file__).parent
+_TESTS_DIR = Path(__file__).parents[4]
+
+
+def _fixture(name: str) -> str:
+    return (_FIXTURES_DIR / name).read_text(encoding="utf-8")
+
+
+def _count_pipe_runs(mocker: MockerFixture) -> Any:
+    """Spy on every pipe run, routed or not: each one goes through ``PipeAbstract.run_pipe``."""
+    return mocker.spy(PipeAbstract, "run_pipe")
+
+
+def _runs_by_pipe_ref(run_pipe_spy: Any) -> Counter[str]:
+    return Counter(call.args[0].pipe_ref for call in run_pipe_spy.call_args_list)
+
+
+def _unused_pipe_codes(report: PipelexValidationReport) -> list[str | None]:
+    return [warning.pipe_code for warning in report.warnings if warning.error_type == ValidationCoverageErrorType.UNUSED_PIPE]
+
+
+def _statuses(report: PipelexValidationReport) -> dict[str, DryRunStatus]:
+    return {entry["pipe_ref"]: entry["status"] for entry in report.validated_pipes}
+
+
+@pytest.mark.asyncio(loop_scope="class")
+class TestValidationCoverageCounts:
+    async def test_nested_controllers_run_once_in_the_main_pipe_s_pass(self, mocker: MockerFixture) -> None:
+        """Every pipe of the method is reached by the main pipe, so its one traced pass is the whole sweep.
+
+        The batch runs its branch on each of the two mocked tickets, and the condition runs every outcome on each: those
+        pipes run twice, once per node of the graph. No pipe runs again as its own root.
+        """
+        run_pipe_spy = _count_pipe_runs(mocker)
+
+        report = await validate_bundles_in_process(mthds_contents=[_fixture("coverage_controllers.mthds")])
+
+        assert report.graph_spec is not None
+        assert _unused_pipe_codes(report) == []
+        assert set(_statuses(report).values()) == {DryRunStatus.SUCCESS}
+        per_branch_pipes = {
+            "route_ticket",
+            "answer_billing_ticket",
+            "answer_bug_ticket",
+            "reproduce_bug",
+            "answer_with_reproduction",
+            "answer_other_ticket",
+        }
+        expected_runs = Counter({pipe_ref: 2 if pipe_ref.split(".")[1] in per_branch_pipes else 1 for pipe_ref in _statuses(report)})
+        assert _runs_by_pipe_ref(run_pipe_spy) == expected_runs
+        assert run_pipe_spy.call_count == 23
+
+    async def test_a_pipe_reused_on_the_same_inputs_is_not_run_again_and_an_unused_pipe_not_at_all(self, mocker: MockerFixture) -> None:
+        """The main pipe runs ``polish_text`` twice on a text and once on a summary; its own root takes the text's verdict."""
+        run_pipe_spy = _count_pipe_runs(mocker)
+
+        report = await validate_bundles_in_process(mthds_contents=[_fixture("coverage_reuse.mthds")])
+
+        assert _runs_by_pipe_ref(run_pipe_spy) == Counter(
+            {
+                "coverage_reuse.write_newsletter": 1,
+                "coverage_reuse.polish_text": 3,
+                "coverage_reuse.polish_summary": 1,
+                "coverage_reuse.summarize_news": 1,
+            }
+        )
+        assert _unused_pipe_codes(report) == ["archive_newsletter"]
+        assert _statuses(report) == {
+            "coverage_reuse.write_newsletter": DryRunStatus.SUCCESS,
+            "coverage_reuse.polish_text": DryRunStatus.SUCCESS,
+            "coverage_reuse.summarize_news": DryRunStatus.SUCCESS,
+            "coverage_reuse.polish_summary": DryRunStatus.SUCCESS,
+            "coverage_reuse.archive_newsletter": DryRunStatus.SKIPPED,
+        }
+
+    async def test_a_graph_target_naming_the_main_pipe_takes_the_sweep_s_graph(self, mocker: MockerFixture) -> None:
+        """A host naming the entry pipe it settled, by its bare code here, gets the graph without a second dry run."""
+        run_pipe_spy = _count_pipe_runs(mocker)
+
+        report = await validate_bundles_in_process(mthds_contents=[_fixture("coverage_reuse.mthds")], graph_pipe_code="write_newsletter")
+
+        assert report.graph_spec is not None
+        assert run_pipe_spy.call_count == 6
+
+    async def test_a_library_with_no_main_pipe_keeps_every_pipe_a_root_with_reuse(self, mocker: MockerFixture) -> None:
+        """Without a main pipe every pipe is validated, callers first, and a pipe a caller ran is not run again."""
+        run_pipe_spy = _count_pipe_runs(mocker)
+
+        report = await validate_bundles_in_process(mthds_contents=[_fixture("coverage_library.mthds")])
+
+        assert report.graph_spec is None
+        assert _unused_pipe_codes(report) == []
+        assert set(_statuses(report).values()) == {DryRunStatus.SUCCESS}
+        assert _runs_by_pipe_ref(run_pipe_spy) == Counter(
+            {
+                "coverage_library.translate_then_shorten": 1,
+                "coverage_library.translate_then_title": 1,
+                "coverage_library.translate_text": 2,
+                "coverage_library.shorten_translation": 1,
+                "coverage_library.title_translation": 1,
+            }
+        )
+
+    @pytest.mark.xfail(
+        reason="A dry run follows every outcome of a condition, so a loop through one nests until the stack limit "
+        "until loops with an exit are dry-run once per turn (L-261222-34d186)",
+        strict=False,
+    )
+    async def test_a_loop_through_a_condition_with_an_exit_runs_each_pipe_once(self, mocker: MockerFixture) -> None:
+        run_pipe_spy = _count_pipe_runs(mocker)
+
+        report = await validate_bundles_in_process(mthds_contents=[_fixture("coverage_loop.mthds")])
+
+        assert _unused_pipe_codes(report) == []
+        assert set(_runs_by_pipe_ref(run_pipe_spy).values()) == {1}

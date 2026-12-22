@@ -1,0 +1,169 @@
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from pytest_mock import MockerFixture
+
+from pipelex.base_exceptions import ValidationErrorCategory, ValidationErrorItem
+from pipelex.core.concepts.native.concept_native import NativeConceptCode
+from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
+from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
+from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.stuff_factory import StuffFactory
+from pipelex.core.stuffs.text_content import TextContent
+from pipelex.interpreter_hub import get_native_concept
+from pipelex.pipe_run.dry_run_warning_collector import collecting_dry_run_warnings, report_dry_run_warning
+from pipelex.pipe_run.pipe_run_params import PipeRunParams
+from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
+from pipelex.pipeline.dry_run_coverage import DryRunCoverage, ordered_callers_first, pipes_reached_from
+from pipelex.system.pipe_run_mode import PipeRunMode
+from pipelex.validation_error_types import TemplateCheckErrorType
+
+
+def _pipe(mocker: MockerFixture, *, pipe_ref: str, needs: tuple[str, ...] = ("draft",), runs: tuple[str, ...] = ()) -> Any:
+    pipe = mocker.MagicMock(name=pipe_ref)
+    pipe.pipe_ref = pipe_ref
+    pipe.needed_inputs.return_value.declared_names = list(needs)
+    pipe.pipe_dependencies.return_value = set(runs)
+    return pipe
+
+
+def _text_memory(*, name: str = "draft", text: str = "a draft") -> WorkingMemory:
+    return WorkingMemoryFactory.make_from_single_stuff(StuffFactory.make_from_str(text, name=name))
+
+
+def _texts_memory(*texts: str) -> WorkingMemory:
+    content = ListContent[TextContent](items=[TextContent(text=text) for text in texts])
+    stuff = StuffFactory.make_stuff(get_native_concept(NativeConceptCode.TEXT), content=content, name="draft")
+    return WorkingMemoryFactory.make_from_single_stuff(stuff)
+
+
+def _dry_params(**kwargs: Any) -> PipeRunParams:
+    return PipeRunParamsFactory.make_run_params(pipe_run_mode=PipeRunMode.DRY, **kwargs)
+
+
+def _warning(*, message: str) -> ValidationErrorItem:
+    return ValidationErrorItem(
+        category=ValidationErrorCategory.DRY_RUN,
+        error_type=TemplateCheckErrorType.TEMPLATE_CHECK_WARNING,
+        pipe_code="print_invoice",
+        domain_code="invoicing",
+        template_file="invoice.xlsx",
+        message=message,
+    )
+
+
+class TestDryRunCoverage:
+    @pytest.fixture(autouse=True)
+    def _native_concepts(self, load_empty_library: Callable[[], str]) -> None:
+        """A list of texts is made of the native `Text` concept, which a loaded library holds."""
+        load_empty_library()
+
+    def test_runs_on_inputs_of_the_same_concept_and_shape_share_a_signature(self, mocker: MockerFixture) -> None:
+        """The text itself and a list's length change nothing a dry run finds."""
+        coverage = DryRunCoverage()
+        pipe = _pipe(mocker, pipe_ref="desk.polish")
+
+        assert coverage.signature_of(pipe=pipe, working_memory=_text_memory(text="one"), pipe_run_params=_dry_params()) == coverage.signature_of(
+            pipe=pipe, working_memory=_text_memory(text="another"), pipe_run_params=_dry_params()
+        )
+        assert coverage.signature_of(pipe=pipe, working_memory=_texts_memory("one"), pipe_run_params=_dry_params()) == coverage.signature_of(
+            pipe=pipe, working_memory=_texts_memory("one", "two", "three"), pipe_run_params=_dry_params()
+        )
+
+    @pytest.mark.parametrize(
+        ("other_memory_kind", "other_params"),
+        [
+            ("a_list", {}),
+            ("an_empty_list", {}),
+            ("nothing", {}),
+            ("a_text", {"params": {"_nb_output": 3}}),
+            ("a_text", {"dynamic_output_concept_ref": "desk.Summary"}),
+        ],
+        ids=["a_list", "an_empty_list", "nothing", "extra_params", "dynamic_output"],
+    )
+    def test_another_input_shape_or_run_setting_is_another_signature(
+        self, mocker: MockerFixture, other_memory_kind: str, other_params: dict[str, Any]
+    ) -> None:
+        memory_makers: dict[str, Callable[[], WorkingMemory]] = {
+            "a_list": lambda: _texts_memory("one"),
+            "an_empty_list": _texts_memory,
+            "nothing": WorkingMemoryFactory.make_empty,
+            "a_text": _text_memory,
+        }
+        other_memory = memory_makers[other_memory_kind]()
+        coverage = DryRunCoverage()
+        pipe = _pipe(mocker, pipe_ref="desk.polish")
+
+        signature = coverage.signature_of(pipe=pipe, working_memory=_text_memory(), pipe_run_params=_dry_params())
+        other_signature = coverage.signature_of(pipe=pipe, working_memory=other_memory, pipe_run_params=_dry_params(**other_params))
+
+        assert other_signature != signature
+
+    def test_a_recorded_absence_is_told_from_a_missing_input(self, mocker: MockerFixture) -> None:
+        coverage = DryRunCoverage()
+        pipe = _pipe(mocker, pipe_ref="desk.polish")
+        absent_memory = WorkingMemoryFactory.make_empty()
+        absent_memory.record_absence(AbsenceRecord(variable_name="draft", kind=AbsenceKind.DECLARED_ABSENT, reason="no draft"))
+
+        absent = coverage.signature_of(pipe=pipe, working_memory=absent_memory, pipe_run_params=_dry_params())
+        missing = coverage.signature_of(pipe=pipe, working_memory=WorkingMemoryFactory.make_empty(), pipe_run_params=_dry_params())
+
+        assert absent.inputs == ("draft=absent",)
+        assert missing.inputs == ("draft=missing",)
+
+    def test_a_run_that_returns_is_recorded_with_its_subtree_s_warnings(self, mocker: MockerFixture) -> None:
+        coverage = DryRunCoverage()
+        pipe = _pipe(mocker, pipe_ref="desk.polish")
+        signature = coverage.signature_of(pipe=pipe, working_memory=_text_memory(), pipe_run_params=_dry_params())
+        found_before = _warning(message="Found before the run")
+        found_inside = _warning(message="Found inside the run")
+
+        with collecting_dry_run_warnings():
+            report_dry_run_warning(warning=found_before)
+            with coverage.watch(pipe=pipe, working_memory=_text_memory(), pipe_run_params=_dry_params()):
+                report_dry_run_warning(warning=found_inside)
+
+        assert coverage.succeeded_warnings(signature=signature) == [found_inside]
+        assert coverage.has_succeeded_runs_of(pipe_ref="desk.polish") is True
+        assert coverage.executions[signature] == 1
+
+    def test_a_run_that_raises_is_counted_but_never_recorded(self, mocker: MockerFixture) -> None:
+        coverage = DryRunCoverage()
+        pipe = _pipe(mocker, pipe_ref="desk.polish")
+        signature = coverage.signature_of(pipe=pipe, working_memory=_text_memory(), pipe_run_params=_dry_params())
+
+        def run_that_fails() -> None:
+            with coverage.watch(pipe=pipe, working_memory=_text_memory(), pipe_run_params=_dry_params()):
+                msg = "the run failed"
+                raise RuntimeError(msg)
+
+        with pytest.raises(RuntimeError, match="the run failed"):
+            run_that_fails()
+
+        assert coverage.succeeded_warnings(signature=signature) is None
+        assert coverage.has_succeeded_runs_of(pipe_ref="desk.polish") is False
+        assert coverage.executions[signature] == 1
+
+    def test_reach_follows_the_pipes_a_controller_names_once_each(self, mocker: MockerFixture) -> None:
+        main = _pipe(mocker, pipe_ref="desk.main", runs=("desk.step_b", "desk.step_a", "other->pkg.step"))
+        step_a = _pipe(mocker, pipe_ref="desk.step_a", runs=("desk.leaf",))
+        step_b = _pipe(mocker, pipe_ref="desk.step_b", runs=("desk.leaf",))
+        leaf = _pipe(mocker, pipe_ref="desk.leaf")
+        unused = _pipe(mocker, pipe_ref="desk.unused", runs=("desk.leaf",))
+        pipes = [leaf, unused, step_b, step_a, main]
+
+        reached = pipes_reached_from(main_pipe=main, pipes=pipes)
+
+        assert [pipe.pipe_ref for pipe in reached] == ["desk.main", "desk.step_a", "desk.leaf", "desk.step_b"]
+        assert [pipe.pipe_ref for pipe in ordered_callers_first(pipes)] == ["desk.unused", "desk.leaf", "desk.main", "desk.step_a", "desk.step_b"]
+
+    def test_callers_come_before_the_pipes_they_run(self, mocker: MockerFixture) -> None:
+        shorten = _pipe(mocker, pipe_ref="lib.shorten")
+        translate = _pipe(mocker, pipe_ref="lib.translate")
+        translate_then_shorten = _pipe(mocker, pipe_ref="lib.translate_then_shorten", runs=("lib.translate", "lib.shorten"))
+
+        ordered = ordered_callers_first([shorten, translate, translate_then_shorten])
+
+        assert [pipe.pipe_ref for pipe in ordered] == ["lib.translate_then_shorten", "lib.shorten", "lib.translate"]

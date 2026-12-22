@@ -1,0 +1,229 @@
+"""What a validation sweep's dry runs covered: which pipes they ran, with which inputs, and which runs succeeded.
+
+A validation proves each pipe of a method by dry-running it. A controller's dry run runs its whole subtree, so the pipes
+it reaches are proven in that same pass; dry-running each of them again as its own root, as the sweep once did, ran a
+pipe at depth d d+1 times. The sweep now watches every pipe run its dry runs make (`pipelex.pipe_machinery.pipe_run_watch`)
+and records each one under its signature, :class:`PipeRunSignature`: the pipe, and everything about its run that can
+change what its dry run finds. A pipe whose own dry run would have the signature of a run that already succeeded takes
+that run's verdict, a success with the warnings its subtree found, and runs nothing (`BundleValidator`). A run that
+failed is never taken: the pipe is dry-run again, so its failure is located and worded as its own dry run meets it.
+
+The signature holds, for each input the pipe needs (`needed_inputs()`), whether the memory holds it, holds a recorded
+absence for it or holds nothing, and for a value its concept and the shape of its content: the content's class, and for
+a list whether it is empty and the classes of its items, not its length, since a pipe runs a list's items alike.
+It holds every run setting a controller passes that changes what the run
+does: the output multiplicity asked for and whether the result is compared with it, the dynamic output concept, the batch
+parameters and the extra parameters such as an injected `nb_output`. The run mode is the same for every run of a sweep.
+It leaves out what only names or bounds the run: the name the result is stored under and its stuff code, which a batch
+makes distinct for each branch, the pipe stack, which only makes a deeper run more likely to fail, and the run budgets,
+which a sweep shares between its runs, so a run that succeeded under them would succeed alone.
+
+The coverage is a context variable, scoped to one sweep, for the same reasons the sweep's failure recorder is one.
+"""
+
+from collections import Counter
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import NamedTuple, cast
+
+from pipelex.base_exceptions import ValidationErrorItem
+from pipelex.core.memory.working_memory import WorkingMemory
+from pipelex.core.stuffs.list_content import ListContent
+from pipelex.core.stuffs.stuff_content import StuffContent
+from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
+from pipelex.pipe_machinery.pipe_run_watch import WatchedPipe, watching_pipe_runs
+from pipelex.pipe_run.dry_run_warning_collector import collecting_subtree_dry_run_warnings
+from pipelex.pipe_run.pipe_run_params import PipeRunParams
+
+
+class PipeRunSignature(NamedTuple):
+    """A pipe run as far as its dry run's verdict goes: the pipe, what each of its inputs is, and the run settings."""
+
+    pipe_ref: str
+    inputs: tuple[str, ...]
+    run_settings: tuple[str, ...]
+
+
+def _content_shape(*, content: StuffContent) -> str:
+    """The class of a content, and for a list whether it is empty and the classes its items have.
+
+    A list's length is left out: a pipe runs its items alike however many there are, so two dry runs on lists of
+    different lengths whose items have the same classes reach the same verdict. A list is named as such rather than by
+    its class, whose name carries the item type it was parametrized with, if any.
+    """
+    if isinstance(content, ListContent):
+        list_content = cast("ListContent[StuffContent]", content)
+        if not list_content.items:
+            return "list(empty)"
+        item_classes = ",".join(sorted({type(item).__name__ for item in list_content.items}))
+        return f"list({item_classes})"
+    return type(content).__name__
+
+
+def _input_signature(*, name: str, working_memory: WorkingMemory) -> str:
+    """What the memory holds for one input: a value with its concept and shape, a recorded absence, or nothing."""
+    stuff = working_memory.get_optional_stuff(name)
+    if stuff is not None:
+        return f"{name}=value:{stuff.concept.concept_ref}:{_content_shape(content=stuff.content)}"
+    if working_memory.get_optional_absence(name) is not None:
+        return f"{name}=absent"
+    return f"{name}=missing"
+
+
+def _run_settings_signature(*, pipe_run_params: PipeRunParams) -> tuple[str, ...]:
+    """The run settings that change what a run does (see the module docstring for those it leaves out)."""
+    batch_params = pipe_run_params.batch_params.model_dump_json() if pipe_run_params.batch_params is not None else "none"
+    params = ",".join(f"{key}={value!r}" for key, value in sorted(pipe_run_params.params.items()))
+    return (
+        f"run_mode={pipe_run_params.run_mode}",
+        f"is_mock_usage={pipe_run_params.is_mock_usage}",
+        f"output_multiplicity={pipe_run_params.output_multiplicity!r}",
+        f"is_output_multiplicity_compared={pipe_run_params.is_output_multiplicity_compared}",
+        f"dynamic_output_concept_ref={pipe_run_params.dynamic_output_concept_ref}",
+        f"batch_params={batch_params}",
+        f"params={params}",
+    )
+
+
+class DryRunCoverage:
+    """The pipe runs one sweep's dry runs made, each under its signature, and the warnings of each that succeeded.
+
+    Installed as the watcher of every pipe run of the sweep (:meth:`watch`), it counts each run and, when the run returns,
+    records its signature as succeeded with the warnings its subtree found.
+    """
+
+    def __init__(self) -> None:
+        # The names of the inputs each pipe needs, read once per pipe: a controller's walks its subtree.
+        self._needed_input_names: dict[int, tuple[str, ...]] = {}
+        self._succeeded: dict[PipeRunSignature, list[ValidationErrorItem]] = {}
+        self._succeeded_pipe_refs: set[str] = set()
+        self._executions: Counter[PipeRunSignature] = Counter()
+        self._reused: Counter[PipeRunSignature] = Counter()
+
+    def signature_of(self, *, pipe: WatchedPipe, working_memory: WorkingMemory, pipe_run_params: PipeRunParams) -> PipeRunSignature:
+        """The signature of a run of ``pipe`` on ``working_memory`` with ``pipe_run_params``, read before it runs."""
+        needed_input_names = self._needed_input_names.get(id(pipe))
+        if needed_input_names is None:
+            needed_input_names = tuple(sorted(pipe.needed_inputs().declared_names))
+            self._needed_input_names[id(pipe)] = needed_input_names
+        return PipeRunSignature(
+            pipe_ref=pipe.pipe_ref,
+            inputs=tuple(_input_signature(name=name, working_memory=working_memory) for name in needed_input_names),
+            run_settings=_run_settings_signature(pipe_run_params=pipe_run_params),
+        )
+
+    @contextmanager
+    def watch(self, *, pipe: WatchedPipe, working_memory: WorkingMemory, pipe_run_params: PipeRunParams) -> Generator[None, None, None]:
+        """Count one run of ``pipe``, and record its signature as succeeded, with its subtree's warnings, if it returns.
+
+        A run that raises leaves through here untouched and records nothing.
+        """
+        signature = self.signature_of(pipe=pipe, working_memory=working_memory, pipe_run_params=pipe_run_params)
+        self._executions[signature] += 1
+        with collecting_subtree_dry_run_warnings() as subtree_warnings:
+            yield
+        if signature not in self._succeeded:
+            self._succeeded[signature] = subtree_warnings.warnings if subtree_warnings is not None else []
+            self._succeeded_pipe_refs.add(signature.pipe_ref)
+
+    def has_succeeded_runs_of(self, *, pipe_ref: str) -> bool:
+        """Whether a run of the pipe of this ref succeeded in the sweep, whatever its signature."""
+        return pipe_ref in self._succeeded_pipe_refs
+
+    def succeeded_warnings(self, *, signature: PipeRunSignature) -> list[ValidationErrorItem] | None:
+        """The warnings of a run with this signature that succeeded, None when no such run succeeded."""
+        warnings = self._succeeded.get(signature)
+        if warnings is None:
+            return None
+        return list(warnings)
+
+    def note_reused(self, *, signature: PipeRunSignature) -> None:
+        """Note that a dry run took the verdict of an earlier run with this signature instead of running."""
+        self._reused[signature] += 1
+
+    @property
+    def executions(self) -> Counter[PipeRunSignature]:
+        """How many times each signature ran, every pipe run of the sweep counted."""
+        return Counter(self._executions)
+
+    @property
+    def reused(self) -> Counter[PipeRunSignature]:
+        """How many times a dry run took the verdict of each signature instead of running."""
+        return Counter(self._reused)
+
+    @property
+    def run_pipe_refs(self) -> set[str]:
+        """The refs of the pipes the sweep's dry runs ran."""
+        return {signature.pipe_ref for signature in self._executions}
+
+
+_dry_run_coverage: ContextVar[DryRunCoverage | None] = ContextVar("dry_run_coverage", default=None)
+
+
+def get_dry_run_coverage() -> DryRunCoverage | None:
+    """The coverage of the sweep in scope, None outside a sweep."""
+    return _dry_run_coverage.get()
+
+
+@contextmanager
+def scoped_dry_run_coverage() -> Generator[DryRunCoverage, None, None]:
+    """Open the coverage of one sweep, and have it watch every pipe run made inside this scope."""
+    coverage = DryRunCoverage()
+    token = _dry_run_coverage.set(coverage)
+    try:
+        with watching_pipe_runs(watcher=coverage):
+            yield coverage
+    finally:
+        _dry_run_coverage.reset(token)
+
+
+def pipes_reached_from(*, main_pipe: PipeAbstract, pipes: Sequence[PipeAbstract]) -> list[PipeAbstract]:
+    """The pipes among ``pipes`` that ``main_pipe`` can run, itself first, each once, in the order a depth-first walk meets them.
+
+    A controller reaches the pipes it names (`pipe_dependencies()`: a sequence's steps, a parallel's branches, a batch's
+    branch pipe, a condition's outcomes). Its references are qualified when its bundle loads, so each is matched with the
+    pipe of that ref among ``pipes``. A reference to none of them, such as one to another package's pipe, is not followed:
+    what such a pipe runs is not the method's to validate, and a dry run reaching it notes what it ran.
+    """
+    pipes_by_ref: dict[str, PipeAbstract] = {}
+    for pipe in pipes:
+        pipes_by_ref.setdefault(pipe.pipe_ref, pipe)
+    reached: list[PipeAbstract] = []
+    seen: set[str] = set()
+    stack: list[PipeAbstract] = [main_pipe]
+    while stack:
+        pipe = stack.pop()
+        if pipe.pipe_ref in seen:
+            continue
+        seen.add(pipe.pipe_ref)
+        reached.append(pipe)
+        dependencies = [pipes_by_ref.get(pipe_code) for pipe_code in sorted(pipe.pipe_dependencies())]
+        stack.extend(dependency for dependency in reversed(dependencies) if dependency is not None)
+    return reached
+
+
+def ordered_callers_first(pipes: Sequence[PipeAbstract]) -> list[PipeAbstract]:
+    """``pipes`` in an order where a pipe comes after the pipes among them that run it, when they run it.
+
+    The pipes no other one among them runs come first, each followed by what it reaches, depth first, then any left over by
+    a cycle in their original order. Dry-running them in this order lets each pipe find the run its callers made of it.
+    """
+    called_refs: set[str] = set()
+    for pipe in pipes:
+        called_refs.update(pipe_code for pipe_code in pipe.pipe_dependencies() if pipe_code != pipe.pipe_ref)
+    pipes_by_ref: dict[str, list[PipeAbstract]] = {}
+    for pipe in pipes:
+        pipes_by_ref.setdefault(pipe.pipe_ref, []).append(pipe)
+    ordered: list[PipeAbstract] = []
+    placed: set[int] = set()
+    for pipe in pipes:
+        if pipe.pipe_ref in called_refs:
+            continue
+        for reached in pipes_reached_from(main_pipe=pipe, pipes=pipes):
+            for listed in pipes_by_ref.get(reached.pipe_ref, []):
+                if id(listed) not in placed:
+                    placed.add(id(listed))
+                    ordered.append(listed)
+    ordered.extend(pipe for pipe in pipes if id(pipe) not in placed)
+    return ordered

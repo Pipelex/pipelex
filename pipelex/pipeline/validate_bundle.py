@@ -19,6 +19,7 @@ from pipelex.base_exceptions import PipelexUnexpectedError
 from pipelex.core.exceptions import PipelexBundleBlueprintValidationErrorData
 from pipelex.core.method_trees.file_references import BundleFileOrigin
 from pipelex.core.qualified_ref import QualifiedRef
+from pipelex.graph.graphspec import GraphSpec
 from pipelex.interpreter_hub import (
     clear_current_library,
     get_current_library_id_or_none,
@@ -36,10 +37,11 @@ from pipelex.methods.fetch_on_miss import fetching_off_the_load
 from pipelex.mthds_parsing.parser import MthdsParser
 from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipelexBundleBlueprint
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
+from pipelex.pipeline.blueprint_selection import select_primary_blueprint
 from pipelex.pipeline.bundle_validator import BundleValidator, DryRunOutput, DryRunStatus
 from pipelex.pipeline.exceptions import ManifestPresentationError, MethodEntryError, TreePythonSyntaxError, ValidateBundleError
 from pipelex.pipeline.manifest_presentation import manifest_presentation_faults
-from pipelex.pipeline.method_entry import loaded_entry_candidates, read_method_manifest, select_entry, tree_method_label
+from pipelex.pipeline.method_entry import loaded_entry_candidates, read_method_manifest, select_entry, select_method_entry, tree_method_label
 from pipelex.pipeline.validate_bundle_translation import (
     reporting_host_library_faults,
     translate_to_validate_bundle_error,
@@ -62,6 +64,20 @@ class ValidateBundleResult(BaseModel):
     concrete definition has satisfied yet. Computed library-wide (not just from the triggering
     file's pipes), so a lenient ``--allow-signatures`` success can report exactly what remains to
     be implemented even when validating one file of a multi-file library at a time.
+    """
+    main_pipe_ref: str | None = None
+    """The pipe a run of what was validated starts at when it names none, None when there is none.
+
+    The primary bundle's ``main_pipe``, or a method tree's entry pipe. The sweep validates what it reaches, unless the
+    validation dry-ran a selection of pipes it was given (``dry_run_pipe_codes``).
+    """
+    graph_spec: GraphSpec | None = None
+    """The main pipe's graph, which its dry run in the sweep traced when the caller asked for it (``traces_graph``)."""
+    is_graph_traced: bool = False
+    """Whether the sweep traced the main pipe's graph, so ``graph_spec`` is its answer about the graph, even None.
+
+    False when the caller did not ask, or when the sweep had no main pipe to start from, such as one excluded as a
+    signature or one the validation's selection left out.
     """
 
 
@@ -149,8 +165,15 @@ async def validate_bundle(
     method_dir: Path | None = None,
     methods_dirs: Sequence[Path] | None = None,
     tree_listing: MethodTreeListing | None = None,
+    traces_graph: bool = False,
 ) -> ValidateBundleResult:
     """Load one bundle, or one method's tree, into a fresh library and dry-run its pipes.
+
+    The dry runs validate what the main pipe reaches (``BundleValidator.sweep_pipes``): the primary bundle's
+    ``main_pipe``, or the method tree's entry pipe, which the result names as its ``main_pipe_ref``. A pipe it never runs
+    is not dry-run, and is reported unused. With no main pipe, or with ``dry_run_pipe_codes``, every selected pipe is
+    dry-run. With ``traces_graph``, the main pipe's dry run traces its graph, which the result carries as its
+    ``graph_spec`` (see ``ValidateBundleResult.is_graph_traced``).
 
     Exactly one of ``mthds_file_path``, ``mthds_contents`` and ``method_dir`` names what is validated.
     ``method_dir`` is the directory of a method's tree, the caller's own, such as the tree a host wrote out for a
@@ -256,6 +279,7 @@ async def validate_bundle(
             method_dir=method_dir,
             methods_dirs=methods_dirs,
             listing=listing,
+            traces_graph=traces_graph,
         )
     )
 
@@ -275,6 +299,7 @@ async def _validate_in_a_fresh_library(
     method_dir: Path | None,
     methods_dirs: Sequence[Path] | None,
     listing: MethodTreeListing,
+    traces_graph: bool,
 ) -> ValidateBundleResult:
     """One attempt of :func:`validate_bundle`, its arguments checked: open a fresh library, load into it and dry-run.
 
@@ -301,6 +326,7 @@ async def _validate_in_a_fresh_library(
                     caller_identity=caller_identity,
                     collect_dry_run_warnings=collect_dry_run_warnings,
                     tree_listing=listing,
+                    traces_graph=traces_graph,
                 )
             success = True
             return result
@@ -345,8 +371,9 @@ async def _validate_in_a_fresh_library(
                     library_dirs_are_callers=library_dirs_are_callers,
                     tree_listing=listing,
                 )
-                dry_run_results = await BundleValidator().validate_pipes(
-                    pipes=_pipes_to_dry_run(loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes),
+                main_pipe_ref = select_primary_blueprint(loaded_blueprints).main_pipe_ref
+                sweep = await BundleValidator().sweep_pipes(
+                    _pipes_to_dry_run(loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes),
                     library_id=library_id,
                     allow_signatures=allow_signatures,
                     caller_identity=caller_identity,
@@ -355,12 +382,17 @@ async def _validate_in_a_fresh_library(
                     # caller's verdict. Beside the caller's own directories, every failure names its file.
                     source_pipe_refs=None if library_dirs_are_callers else frozenset(pipe.pipe_ref for pipe in loaded_pipes),
                     collect_dry_run_warnings=collect_dry_run_warnings,
+                    main_pipe_ref=main_pipe_ref if dry_run_pipe_codes is None else None,
+                    traces_main_pipe_graph=traces_graph,
                 )
                 result = ValidateBundleResult(
                     blueprints=loaded_blueprints,
                     pipes=loaded_pipes,
-                    dry_run_result=dry_run_results,
+                    dry_run_result=sweep.results,
                     pending_signatures=build_pending_signatures(library.pipe_library.get_pipes_dict()),
+                    main_pipe_ref=main_pipe_ref,
+                    graph_spec=sweep.graph_spec,
+                    is_graph_traced=sweep.is_graph_traced,
                 )
 
             else:
@@ -370,8 +402,9 @@ async def _validate_in_a_fresh_library(
                 )
                 loaded_blueprints = [blueprint]
 
-                dry_run_results = await BundleValidator().validate_pipes(
-                    pipes=_pipes_to_dry_run(loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes),
+                main_pipe_ref = select_primary_blueprint(loaded_blueprints).main_pipe_ref
+                sweep = await BundleValidator().sweep_pipes(
+                    _pipes_to_dry_run(loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes),
                     library_id=library_id,
                     allow_signatures=allow_signatures,
                     caller_identity=caller_identity,
@@ -379,12 +412,17 @@ async def _validate_in_a_fresh_library(
                     # same method included, since the library directories are the caller's own too.
                     source_pipe_refs=None,
                     collect_dry_run_warnings=collect_dry_run_warnings,
+                    main_pipe_ref=main_pipe_ref if dry_run_pipe_codes is None else None,
+                    traces_main_pipe_graph=traces_graph,
                 )
                 result = ValidateBundleResult(
                     blueprints=loaded_blueprints,
                     pipes=loaded_pipes,
-                    dry_run_result=dry_run_results,
+                    dry_run_result=sweep.results,
                     pending_signatures=build_pending_signatures(library.pipe_library.get_pipes_dict()),
+                    main_pipe_ref=main_pipe_ref,
+                    graph_spec=sweep.graph_spec,
+                    is_graph_traced=sweep.is_graph_traced,
                 )
         success = True
         return result
@@ -591,6 +629,7 @@ async def _validate_method_dir(
     caller_identity: CallerIdentity | None,
     collect_dry_run_warnings: bool,
     tree_listing: MethodTreeListing,
+    traces_graph: bool,
 ) -> ValidateBundleResult:
     """Load the tree of a caller's method into the open library and dry-run its pipes (see ``validate_bundle``).
 
@@ -622,21 +661,39 @@ async def _validate_method_dir(
             msg = "The method holds no .mthds bundle, so it has nothing to validate."
             raise ValidateBundleError(message=msg)
         _check_manifest_presentation(tree=tree, member_blueprints=blueprints, member_pipes=loaded_pipes)
-        dry_run_results = await BundleValidator().validate_pipes(
-            pipes=_pipes_to_dry_run(loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes),
+        # The tree's entry pipe is read from its files on this host's disk: blocking work, done in a worker thread.
+        main_pipe_ref = await run_method_load(_method_entry_ref, tree=tree)
+        sweep = await BundleValidator().sweep_pipes(
+            _pipes_to_dry_run(loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes),
             library_id=library_id,
             allow_signatures=allow_signatures,
             caller_identity=caller_identity,
             # The caller's own method: every failure names its file, by its path in the tree.
             source_pipe_refs=None,
             collect_dry_run_warnings=collect_dry_run_warnings,
+            main_pipe_ref=main_pipe_ref if dry_run_pipe_codes is None else None,
+            traces_main_pipe_graph=traces_graph,
         )
     return ValidateBundleResult(
         blueprints=blueprints,
         pipes=loaded_pipes,
-        dry_run_result=dry_run_results,
+        dry_run_result=sweep.results,
         pending_signatures=build_pending_signatures(library.pipe_library.get_pipes_dict()),
+        main_pipe_ref=main_pipe_ref,
+        graph_spec=sweep.graph_spec,
+        is_graph_traced=sweep.is_graph_traced,
     )
+
+
+def _method_entry_ref(*, tree: MethodTree) -> str | None:
+    """The pipe a run of the method tree starts at when it names none, by the MTHDS protocol's rule, None when it has none.
+
+    A tree with no entry pipe, which a run naming no pipe refuses, is validated as a library: every pipe of it is dry-run.
+    """
+    try:
+        return select_method_entry(tree=tree).pipe_ref
+    except MethodEntryError:
+        return None
 
 
 def _check_manifest_presentation(*, tree: MethodTree, member_blueprints: list[PipelexBundleBlueprint], member_pipes: list[PipeAbstract]) -> None:

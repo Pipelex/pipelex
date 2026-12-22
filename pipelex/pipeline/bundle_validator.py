@@ -18,6 +18,19 @@ Two lifecycles (D6):
   caller-supplied list of pipes against the caller's **already-open** library and
   **never tears it down**, preserving the loaded-on-success contract that callers
   like ``validate_bundle`` and the build CLIs depend on.
+- :meth:`BundleValidator.sweep_pipes` — the same inner sweep, which also returns the main
+  pipe's graph when asked to trace it.
+
+The sweep is a **coverage sweep**. When the method has a main pipe, that pipe is dry-run
+first, traced when the caller wants its graph, so one pass gives both its verdict and the
+graph. Only the pipes the main pipe reaches are validated: a pipe it never runs is not
+dry-run, reads ``SKIPPED`` and gets the ``pipelex.validation.unused_pipe`` warning. Every
+other pipe is then dry-run as its own root, callers first, unless a run of that pipe with
+the same input signature (``pipelex.pipeline.dry_run_coverage``: the concept, multiplicity
+and presence of each input it needs, plus the run settings that change what it does)
+already succeeded in the sweep, in which case it takes that run's verdict and warnings. A
+bundle with no main pipe keeps every pipe a root, still with that reuse. The main pipe's
+own pass runs everything it reaches, since its graph needs every node.
 
 The per-pipe execution primitive is a **locally-constructed** ``PipeRun`` —
 explicitly **not** the hub's ``get_pipe_run()``, which under a Temporal hub would
@@ -38,7 +51,7 @@ from pydantic import BaseModel, Field, ValidationError
 from typing_extensions import override
 
 from pipelex import log
-from pipelex.base_exceptions import PipelexError, ValidationErrorItem
+from pipelex.base_exceptions import PipelexError, ValidationErrorCategory, ValidationErrorItem
 from pipelex.cogt.content_generation.content_generator import ContentGenerator
 from pipelex.config import get_config
 from pipelex.core.exceptions import DryRunFailureErrorData
@@ -58,12 +71,14 @@ from pipelex.interpreter_hub import (
 from pipelex.libraries.pipe.exceptions import PipeNotFoundError
 from pipelex.observer.observer_protocol import ObserverNoOp
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
-from pipelex.pipe_run.dry_run_warning_collector import DryRunWarningCollector, collecting_dry_run_warnings
+from pipelex.pipe_run.dry_run_in_process import graph_dry_run_execution_config, tracing_graph_in_memory
+from pipelex.pipe_run.dry_run_warning_collector import DryRunWarningCollector, collecting_dry_run_warnings, report_dry_run_warning
 from pipelex.pipe_run.exceptions import DryRunError
 from pipelex.pipe_run.located_failure import find_foreign_fault, find_root_fault
 from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.pipe_run.pipe_router import PipeRouter
 from pipelex.pipe_run.pipe_run import PipeRun
+from pipelex.pipeline.dry_run_coverage import get_dry_run_coverage, ordered_callers_first, pipes_reached_from, scoped_dry_run_coverage
 from pipelex.pipeline.exceptions import withhold_names_in_text
 from pipelex.pipeline.execution_seams import acquire_library_async, prepare_pipe_job
 from pipelex.pipeline.pipeline_factory import PipelineFactory
@@ -77,9 +92,12 @@ from pipelex.system.storage_scope import DRY_RUN_STORAGE_SCOPE, DRY_RUN_USER_ID
 from pipelex.system.telemetry.events import EventName, EventProperty
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.typing.pydantic_utils import empty_list_factory_of, format_pydantic_validation_error
+from pipelex.validation_error_types import ValidationCoverageErrorType
 
 if TYPE_CHECKING:
+    from pipelex.graph.graphspec import GraphSpec
     from pipelex.pipe_run.pipe_run_protocol import PipeRunProtocol
+    from pipelex.system.trace_context import TraceContext
 
 
 class DryRunStatus(StrEnum):
@@ -253,6 +271,34 @@ def _disclosed_warnings(*, warnings: list[ValidationErrorItem], source_pipe_refs
     return disclosed
 
 
+class DryRunSweep(NamedTuple):
+    """What a sweep returns: each swept pipe's outcome, and the graph its main pipe's dry run traced, when it traced one."""
+
+    results: dict[str, DryRunOutput]
+    # The main pipe's graph, when the sweep was asked to trace it and its dry run succeeded; None otherwise.
+    graph_spec: "GraphSpec | None"
+    # Whether the main pipe's dry run traced its graph, so `graph_spec` is the sweep's answer about the graph, even None.
+    is_graph_traced: bool
+
+
+class _SweepRoots(NamedTuple):
+    """What every root dry run of one sweep shares."""
+
+    library_id: str
+    execution_config: PipelineExecutionConfig
+    dry_run_pipeline_id: str
+    caller_identity: CallerIdentity | None
+    source_pipe_refs: frozenset[str] | None
+    collect_dry_run_warnings: bool
+
+
+class _RootDryRun(NamedTuple):
+    """One root dry run's classified outcome, and the graph it traced, when it traced one and succeeded."""
+
+    output: DryRunOutput
+    graph_spec: "GraphSpec | None"
+
+
 class BundleValidator:
     """Owns the validation sweep; composes the shared seams + a direct in-process ``PipeRun``."""
 
@@ -340,8 +386,36 @@ class BundleValidator:
         caller_identity: CallerIdentity | None = None,
         source_pipe_refs: frozenset[str] | None = None,
         collect_dry_run_warnings: bool = False,
+        main_pipe_ref: str | None = None,
     ) -> dict[str, DryRunOutput]:
         """Classify each pipe ``SUCCESS / FAILURE / SKIPPED`` against an already-open library.
+
+        The per-pipe status map of :meth:`sweep_pipes`, which documents the sweep; see it for every argument.
+        """
+        sweep = await self.sweep_pipes(
+            pipes,
+            library_id=library_id,
+            allow_signatures=allow_signatures,
+            caller_identity=caller_identity,
+            source_pipe_refs=source_pipe_refs,
+            collect_dry_run_warnings=collect_dry_run_warnings,
+            main_pipe_ref=main_pipe_ref,
+        )
+        return sweep.results
+
+    async def sweep_pipes(
+        self,
+        pipes: list[PipeAbstract],
+        *,
+        library_id: str,
+        allow_signatures: bool = False,
+        caller_identity: CallerIdentity | None = None,
+        source_pipe_refs: frozenset[str] | None = None,
+        collect_dry_run_warnings: bool = False,
+        main_pipe_ref: str | None = None,
+        traces_main_pipe_graph: bool = False,
+    ) -> DryRunSweep:
+        """Classify each pipe ``SUCCESS / FAILURE / SKIPPED`` against an already-open library, and draw the main pipe's graph.
 
         Borrows the caller's open library and **never tears it down** (D6). Order:
 
@@ -349,9 +423,27 @@ class BundleValidator:
            cross-package sub-pipe is recorded SKIPPED and dropped from the remaining steps rather
            than aborting the sweep.
         2. One ``PIPE_DRY_RUN`` telemetry event for the whole sweep.
-        3. The per-pipe dry-run sweep, classifying each outcome.
+        3. The coverage-based dry-run sweep, classifying each outcome (below).
         4. Aggregation: a single ``allowed_to_fail`` match on the namespaced ``pipe_ref`` collecting
            **all** unexpected failures into one ``DryRunError`` (never a per-pipe early abort).
+
+        **Each pipe is proven once per input signature** (`pipelex.pipeline.dry_run_coverage`). With a
+        ``main_pipe_ref`` naming one of the swept pipes, the sweep validates the method that pipe starts:
+        the main pipe is dry-run first, its whole tree with it, a condition's every outcome, a parallel's
+        every branch and a batch's every mock item, as a run would. The pipes it reaches, through what its
+        controllers name or by running them, are then classified each as its own dry run would classify it,
+        but a pipe whose own dry run would have the inputs and settings of a run that already succeeded in
+        the sweep takes that run's verdict, a success with the warnings its subtree found, and runs nothing.
+        A pipe the main pipe never reaches is not dry-run: it is SKIPPED, with an advisory warning naming it
+        as unused (``unused_pipe``), since a pipe that never runs proves nothing about the method. With no
+        main pipe, a library of pipes, every pipe is a root, still each taking the verdict of a run that
+        already succeeded with its signature, and callers are dry-run before the pipes they run so that they do.
+        A failure is never taken from another run: the pipe is dry-run again, so its failure is located as
+        its own dry run meets it.
+
+        With ``traces_main_pipe_graph``, the main pipe's dry run traces its graph in memory, which the
+        sweep returns as its ``graph_spec`` (``None`` when that dry run failed): the validate surfaces draw
+        the method's graph from it rather than dry-running the main pipe once more.
 
         Signatures are **never an error** (D-B): ``allow_signatures`` is a sweep-mechanics flag, not a
         verdict. In strict mode (``allow_signatures=False``) signature pipes are excluded from the
@@ -361,6 +453,7 @@ class BundleValidator:
         by the caller, and the "is this a failure?" decision is the consumer's (the CLI exit-code gate;
         the HTTP caller reading ``is_runnable``). A non-signature pipe that *reaches* a signature
         dry-runs trivially in both modes (the signature mints a mock), so it is never a failure here.
+        A main pipe that is excluded or SKIPPED leaves the sweep with no main pipe.
 
         ``caller_identity`` is who asked for the sweep, when a host knows it (the hosted
         ``/validate`` route does). It is made the ambient caller for the sweep, so the
@@ -383,20 +476,25 @@ class BundleValidator:
         is dropped unseen. A sweep that raises keeps none: an invalid verdict carries its errors alone, as it
         carries none of the static lints.
 
-        Returns the per-pipe status map (carrying allowed failures + skips). Raises ``DryRunError``
-        on ≥1 unexpected failure.
+        Returns the per-pipe status map (carrying allowed failures + skips) and the main pipe's graph. Raises
+        ``DryRunError`` on ≥1 unexpected failure.
         """
         with scoped_caller_identity(caller_identity=caller_identity) as effective_caller_identity:
-            return await self._validate_pipes_for_caller(
+            start_time = time.time()
+            sweep = await self._sweep(
                 pipes=pipes,
                 library_id=library_id,
                 allow_signatures=allow_signatures,
                 caller_identity=effective_caller_identity,
                 source_pipe_refs=source_pipe_refs,
                 collect_dry_run_warnings=collect_dry_run_warnings,
+                main_pipe_ref=main_pipe_ref,
+                traces_main_pipe_graph=traces_main_pipe_graph,
             )
+            self._aggregate(results=sweep.results, start_time=start_time)
+            return sweep
 
-    async def _validate_pipes_for_caller(
+    async def _sweep(
         self,
         *,
         pipes: list[PipeAbstract],
@@ -405,10 +503,10 @@ class BundleValidator:
         caller_identity: CallerIdentity | None,
         source_pipe_refs: frozenset[str] | None,
         collect_dry_run_warnings: bool,
-    ) -> dict[str, DryRunOutput]:
-        """The body of :meth:`validate_pipes`, run inside the caller's scope."""
-        start_time = time.time()
-
+        main_pipe_ref: str | None,
+        traces_main_pipe_graph: bool,
+    ) -> DryRunSweep:
+        """Steps 1 to 3 of :meth:`sweep_pipes`, run inside the caller's scope: every pipe classified, nothing judged yet."""
         # allow_signatures is the sweep-mechanics flag (D-B): in strict mode signature pipes are
         # excluded from the sweep entirely (not mock-run, absent from validated_pipes); in lenient
         # mode they stay and dry-run trivially. Filter up front so a signature pipe is dropped from
@@ -456,6 +554,7 @@ class BundleValidator:
             mock_inputs=True,
         )
         dry_run_pipeline_id = f"dry_run_{PipelineFactory.make_pipeline_run_id()}"
+        main_pipe = next((pipe for pipe in sweepable_pipes if pipe.pipe_ref == main_pipe_ref), None) if main_pipe_ref else None
         # Install the in-process router as the active router for the WHOLE sweep so nested controller
         # sub-pipes — which dispatch through get_pipe_router() — resolve THIS router instead of falling
         # back to the hub default. Under a Temporal-enabled hub the default is the Temporal router, so
@@ -470,35 +569,99 @@ class BundleValidator:
         # (where get_content_generator() is ContentGeneratorInWorkflow) — same rationale as the
         # router scope above. The DRY mock lives at the cogt leaf (Part B), so the inline
         # generator's leaves mock without dispatching and without touching storage.
+        # scoped_dry_run_coverage: the sweep watches every pipe run its dry runs make, so a pipe already run with the
+        # inputs and settings of its own dry run takes that run's verdict (`pipelex.pipeline.dry_run_coverage`).
         # The sweep runs under the deadline of the in-process validation in scope, when one is: past it, the validation
         # is refused rather than any pipe classified (`pipelex.pipeline.validation_deadline`).
-        with scoped_pipe_router(self._pipe_router), scoped_content_generator(ContentGenerator.make_inline()):
+        roots = _SweepRoots(
+            library_id=library_id,
+            execution_config=execution_config,
+            dry_run_pipeline_id=dry_run_pipeline_id,
+            caller_identity=caller_identity,
+            source_pipe_refs=source_pipe_refs,
+            collect_dry_run_warnings=collect_dry_run_warnings,
+        )
+        with scoped_pipe_router(self._pipe_router), scoped_content_generator(ContentGenerator.make_inline()), scoped_dry_run_coverage() as coverage:
             async with within_validation_deadline():
-                for pipe in sweepable_pipes:
-                    results[pipe.pipe_ref] = await self._classify_pipe(
-                        pipe=pipe,
-                        library_id=library_id,
-                        execution_config=execution_config,
-                        dry_run_pipeline_id=dry_run_pipeline_id,
-                        caller_identity=caller_identity,
-                        source_pipe_refs=source_pipe_refs,
-                        collect_dry_run_warnings=collect_dry_run_warnings,
-                    )
+                outputs, graph_spec = await self._dry_run_roots(
+                    sweepable_pipes=sweepable_pipes,
+                    candidate_pipes=sweep_candidates,
+                    main_pipe=main_pipe,
+                    traces_main_pipe_graph=traces_main_pipe_graph,
+                    roots=roots,
+                )
+            log.verbose(
+                f"Dry run sweep made {sum(coverage.executions.values())} pipe runs and reused {sum(coverage.reused.values())} verdicts",
+            )
+        for pipe in sweepable_pipes:
+            results[pipe.pipe_ref] = outputs[id(pipe)]
+        return DryRunSweep(results=results, graph_spec=graph_spec, is_graph_traced=main_pipe is not None and traces_main_pipe_graph)
 
-        # 4. Aggregate + report.
-        return self._aggregate(results=results, start_time=start_time)
-
-    async def _classify_pipe(
+    async def _dry_run_roots(
         self,
         *,
-        pipe: PipeAbstract,
-        library_id: str,
-        execution_config: PipelineExecutionConfig,
-        dry_run_pipeline_id: str,
-        caller_identity: CallerIdentity | None,
-        source_pipe_refs: frozenset[str] | None,
-        collect_dry_run_warnings: bool,
-    ) -> DryRunOutput:
+        sweepable_pipes: list[PipeAbstract],
+        candidate_pipes: list[PipeAbstract],
+        main_pipe: PipeAbstract | None,
+        traces_main_pipe_graph: bool,
+        roots: "_SweepRoots",
+    ) -> tuple[dict[int, DryRunOutput], "GraphSpec | None"]:
+        """Classify every swept pipe, keyed by the pipe's identity, the main pipe first; return them with its graph.
+
+        What the main pipe reaches is walked through every candidate pipe, the ones the wiring check skipped included, so
+        a pipe reached only through a skipped controller is still the method's.
+        """
+        outputs: dict[int, DryRunOutput] = {}
+        graph_spec: GraphSpec | None = None
+        reached_pipe_refs: set[str] | None = None
+        if main_pipe is not None:
+            main_dry_run = await self._classify_pipe(pipe=main_pipe, roots=roots, traces_graph=traces_main_pipe_graph)
+            outputs[id(main_pipe)] = main_dry_run.output
+            graph_spec = main_dry_run.graph_spec
+            if traces_main_pipe_graph and main_dry_run.output.status.is_success and graph_spec is None:
+                log.warning("The main pipe's dry run produced no graph", fields={"pipe_ref": main_pipe.pipe_ref})
+            # What the main pipe reaches: what its controllers name, and whatever its dry run ran.
+            coverage = get_dry_run_coverage()
+            run_pipe_refs: set[str] = coverage.run_pipe_refs if coverage is not None else set()
+            reached_pipe_refs = {pipe.pipe_ref for pipe in pipes_reached_from(main_pipe=main_pipe, pipes=candidate_pipes)} | run_pipe_refs
+        for pipe in ordered_callers_first(sweepable_pipes):
+            if id(pipe) in outputs:
+                continue
+            if main_pipe is not None and reached_pipe_refs is not None and pipe.pipe_ref not in reached_pipe_refs:
+                outputs[id(pipe)] = self._unused_pipe_output(pipe=pipe, main_pipe=main_pipe, roots=roots)
+                continue
+            outputs[id(pipe)] = (await self._classify_pipe(pipe=pipe, roots=roots, traces_graph=False)).output
+        return outputs, graph_spec
+
+    @classmethod
+    def _unused_pipe_output(cls, *, pipe: PipeAbstract, main_pipe: PipeAbstract, roots: "_SweepRoots") -> DryRunOutput:
+        """The output of a pipe the main pipe never reaches: SKIPPED, not dry-run, with the warning naming it unused."""
+        source: str | None = None
+        if roots.source_pipe_refs is None or pipe.pipe_ref in roots.source_pipe_refs:
+            pipe_source = get_library_manager().get_pipe_source(pipe.pipe_ref)
+            source = str(pipe_source) if pipe_source is not None else None
+        warning = ValidationErrorItem(
+            category=ValidationErrorCategory.DRY_RUN,
+            error_type=ValidationCoverageErrorType.UNUSED_PIPE,
+            message=f"Pipe '{pipe.code}' is never run by the main pipe '{main_pipe.code}', so it was not validated.",
+            pipe_code=pipe.code,
+            domain_code=pipe.domain_code,
+            source=source,
+        )
+        warnings: list[ValidationErrorItem] = []
+        if roots.collect_dry_run_warnings:
+            warnings = _disclosed_warnings(warnings=[warning], source_pipe_refs=roots.source_pipe_refs)
+        else:
+            log.warning("A pipe the main pipe never runs was not validated", fields={"pipe_ref": pipe.pipe_ref, "main_pipe_ref": main_pipe.pipe_ref})
+        return DryRunOutput(
+            pipe_code=pipe.code,
+            pipe_ref=pipe.pipe_ref,
+            status=DryRunStatus.SKIPPED,
+            error_message=f"Skipped dry run for pipe '{pipe.pipe_ref}': the main pipe '{main_pipe.pipe_ref}' never runs it",
+            warnings=warnings,
+        )
+
+    async def _classify_pipe(self, *, pipe: PipeAbstract, roots: "_SweepRoots", traces_graph: bool) -> "_RootDryRun":
         """Build the mock job and run the pipe DRY through the direct primitive; classify the outcome.
 
         Wraps **both** the mock-input build (``prepare_pipe_job``) and the run in one try, catching the
@@ -520,63 +683,89 @@ class BundleValidator:
         With ``collect_dry_run_warnings``, whatever the outcome, the output carries the ``warnings`` the dry run
         found without failing, which the dry run's pipes report to a collector scoped to this pipe (see
         ``pipelex.pipe_run.dry_run_warning_collector``); without it no collector is installed, and they log them.
+
+        With ``traces_graph`` the dry run traces its graph in memory, returned beside its output.
         """
         recorder = _FailingPipeRecorder(tolerated_pipe_refs=frozenset(get_config().inference.dry_run.allowed_to_fail_pipes))
         recorder_token = _failing_pipe_recorder.set(recorder)
         warning_collection: AbstractContextManager[DryRunWarningCollector | None] = (
-            collecting_dry_run_warnings() if collect_dry_run_warnings else nullcontext()
+            collecting_dry_run_warnings() if roots.collect_dry_run_warnings else nullcontext()
         )
         try:
             with warning_collection as warning_collector:
-                dry_run_output = await self._run_and_classify(
-                    pipe=pipe,
-                    library_id=library_id,
-                    execution_config=execution_config,
-                    dry_run_pipeline_id=dry_run_pipeline_id,
-                    caller_identity=caller_identity,
-                    recorder=recorder,
-                    source_pipe_refs=source_pipe_refs,
-                )
+                root_dry_run = await self._run_and_classify(pipe=pipe, roots=roots, recorder=recorder, traces_graph=traces_graph)
             if warning_collector is None:
-                return dry_run_output
-            warnings = _disclosed_warnings(warnings=warning_collector.warnings, source_pipe_refs=source_pipe_refs)
-            return dry_run_output.model_copy(update={"warnings": warnings})
+                return root_dry_run
+            warnings = _disclosed_warnings(warnings=warning_collector.warnings, source_pipe_refs=roots.source_pipe_refs)
+            return root_dry_run._replace(output=root_dry_run.output.model_copy(update={"warnings": warnings}))
         finally:
             _failing_pipe_recorder.reset(recorder_token)
+
+    @classmethod
+    def _takes_recorded_verdict(cls, *, pipe_job: PipeJob) -> bool:
+        """Whether a run with this job's signature already succeeded in the sweep, its warnings then reported again.
+
+        The pipe takes that run's verdict and is not run: the warnings that run's subtree found are reported to this
+        dry run's collector, as its own run would have found them (`pipelex.pipeline.dry_run_coverage`).
+        """
+        coverage = get_dry_run_coverage()
+        # Reading a signature reads the job's memory: done only for a pipe a run of which succeeded.
+        if coverage is None or not coverage.has_succeeded_runs_of(pipe_ref=pipe_job.pipe.pipe_ref):
+            return False
+        signature = coverage.signature_of(pipe=pipe_job.pipe, working_memory=pipe_job.get_working_memory(), pipe_run_params=pipe_job.pipe_run_params)
+        recorded_warnings = coverage.succeeded_warnings(signature=signature)
+        if recorded_warnings is None:
+            return False
+        for warning in recorded_warnings:
+            report_dry_run_warning(warning=warning)
+        coverage.note_reused(signature=signature)
+        return True
 
     async def _run_and_classify(
         self,
         *,
         pipe: PipeAbstract,
-        library_id: str,
-        execution_config: PipelineExecutionConfig,
-        dry_run_pipeline_id: str,
-        caller_identity: CallerIdentity | None,
+        roots: "_SweepRoots",
         recorder: _FailingPipeRecorder,
-        source_pipe_refs: frozenset[str] | None,
-    ) -> DryRunOutput:
+        traces_graph: bool,
+    ) -> "_RootDryRun":
         """The body of :meth:`_classify_pipe`, run while ``recorder`` notes where failures happen."""
+        caller_identity = roots.caller_identity
+        source_pipe_refs = roots.source_pipe_refs
+        execution_config = roots.execution_config
+        pipeline_run_id = roots.dry_run_pipeline_id
+        graph_trace: AbstractContextManager[TraceContext | None] = nullcontext()
+        if traces_graph:
+            # The graph's own run id keys its tracer, and the graph is generated as a graph dry run generates it.
+            execution_config = graph_dry_run_execution_config()
+            pipeline_run_id = f"dry_run_graph_{PipelineFactory.make_pipeline_run_id()}"
+            graph_trace = tracing_graph_in_memory(pipe=pipe, pipeline_run_id=pipeline_run_id, execution_config=execution_config)
         try:
-            pipe_job = await prepare_pipe_job(
-                pipe=pipe,
-                library_id=library_id,
-                execution_config=execution_config,
-                pipe_run_mode=PipeRunMode.DRY,
-                pipeline_run_id=dry_run_pipeline_id,
-                user_id=caller_identity.user_id if caller_identity is not None else DRY_RUN_USER_ID,
-                extras=caller_identity.extras if caller_identity is not None else None,
-                # A dry run provably stores nothing, but `storage_scope` is
-                # required — so it says so, loudly and greppably, instead of
-                # inheriting a default. A silent default on this field is
-                # exactly how the shared `anonymous/` namespace grew: a
-                # placeholder never meant to reach storage became the key
-                # prefix for every run. If `dry-run-no-storage` ever appears as
-                # an S3 prefix, a dry run stored something and that is the bug.
-                storage_scope=DRY_RUN_STORAGE_SCOPE,
-                # A validation sweep runs on mock inputs and reads nothing a caller named, so it is unscoped.
-                read_scope=None,
-            )
-            await self._pipe_run.run(pipe_job)
+            with graph_trace as trace_context:
+                pipe_job = await prepare_pipe_job(
+                    pipe=pipe,
+                    library_id=roots.library_id,
+                    execution_config=execution_config,
+                    pipe_run_mode=PipeRunMode.DRY,
+                    pipeline_run_id=pipeline_run_id,
+                    user_id=caller_identity.user_id if caller_identity is not None else DRY_RUN_USER_ID,
+                    extras=caller_identity.extras if caller_identity is not None else None,
+                    # A dry run provably stores nothing, but `storage_scope` is
+                    # required — so it says so, loudly and greppably, instead of
+                    # inheriting a default. A silent default on this field is
+                    # exactly how the shared `anonymous/` namespace grew: a
+                    # placeholder never meant to reach storage became the key
+                    # prefix for every run. If `dry-run-no-storage` ever appears as
+                    # an S3 prefix, a dry run stored something and that is the bug.
+                    storage_scope=DRY_RUN_STORAGE_SCOPE,
+                    # A validation sweep runs on mock inputs and reads nothing a caller named, so it is unscoped.
+                    read_scope=None,
+                    trace_context=trace_context,
+                )
+                # A dry run tracing the graph always runs: the graph is drawn from its own pipe runs.
+                if not traces_graph and self._takes_recorded_verdict(pipe_job=pipe_job):
+                    return _RootDryRun(output=DryRunOutput(pipe_code=pipe.code, pipe_ref=pipe.pipe_ref, status=DryRunStatus.SUCCESS), graph_spec=None)
+                pipe_output = await self._pipe_run.run(pipe_job)
         except (PipelexError, ValidationError, FactoryException) as exc:
             # A foreign exception a pipe raised arrives located as a PipelexError by the router: it
             # is a programming bug, never the bundle's failure, and its text is never the caller's.
@@ -590,13 +779,16 @@ class BundleValidator:
             if self._root_cause_is(exc=exc, exc_type=PipeNotFoundError):
                 error_message = f"Skipped dry run for pipe '{pipe.pipe_ref}': unresolved dependency: {exc}"
                 log.verbose("A pipe's dry run was skipped for an unresolved dependency", fields={"pipe_ref": pipe.pipe_ref, **error_fields(exc=exc)})
-                return DryRunOutput(pipe_code=pipe.code, pipe_ref=pipe.pipe_ref, status=DryRunStatus.SKIPPED, error_message=error_message)
+                return _RootDryRun(
+                    output=DryRunOutput(pipe_code=pipe.code, pipe_ref=pipe.pipe_ref, status=DryRunStatus.SKIPPED, error_message=error_message),
+                    graph_spec=None,
+                )
             # A refusal of a security rule is logged once, where it is met: the pipe run logs the one it meets while it
             # executes (`PipeRun.run`), which this finds marked, and this logs one met before any pipe run, such as while
             # the mock inputs are built, which nobody else would, so the sweep's error can be marked as logged.
             emit_security_event(
                 error=exc,
-                pipeline_run_id=dry_run_pipeline_id,
+                pipeline_run_id=pipeline_run_id,
                 extras=caller_identity.extras if caller_identity is not None else None,
             )
             formatted_error = format_pydantic_validation_error(exc) if isinstance(exc, ValidationError) else str(exc)
@@ -619,10 +811,15 @@ class BundleValidator:
                 message=f"Pipe '{failing_pipe.code}' failed its dry run: {failure_facts.text}",
                 params=failure_facts.params,
             )
-            return DryRunOutput(
-                pipe_code=pipe.code, pipe_ref=pipe.pipe_ref, status=DryRunStatus.FAILURE, error_message=error_message, failure=failure
+            return _RootDryRun(
+                output=DryRunOutput(
+                    pipe_code=pipe.code, pipe_ref=pipe.pipe_ref, status=DryRunStatus.FAILURE, error_message=error_message, failure=failure
+                ),
+                graph_spec=None,
             )
-        return DryRunOutput(pipe_code=pipe.code, pipe_ref=pipe.pipe_ref, status=DryRunStatus.SUCCESS)
+        return _RootDryRun(
+            output=DryRunOutput(pipe_code=pipe.code, pipe_ref=pipe.pipe_ref, status=DryRunStatus.SUCCESS), graph_spec=pipe_output.graph_spec
+        )
 
     @classmethod
     def _aggregate(cls, *, results: dict[str, DryRunOutput], start_time: float) -> dict[str, DryRunOutput]:

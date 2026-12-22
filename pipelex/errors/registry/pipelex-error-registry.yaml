@@ -37,6 +37,7 @@ families:
   - {family: pipelex.plugin, description: "The plugins installed in the runtime."}
   - {family: pipelex.deployment, description: "The policies of a runner deployment."}
   - {family: pipelex.docgen, description: "The document engines that print a PipeDocGen step's documents."}
+  - {family: pipelex.validation, description: "What a validation of a method covered, beyond its verdict."}
   - {family: pipelex.sandbox, description: "The Daytona sandbox that runs a method's own code."}
   - {family: pipelex.codegen, description: "Code generated from a method."}
   - {family: pipelex.connector, description: "The toolsets a method's connectors offer a model."}
@@ -1029,6 +1030,22 @@ codes:
     what_to_do: "If you run the runtime, correct the claims its token issuer writes. Otherwise, report the problem to whoever runs it."
     see:
       - {title: "API Server Configuration", href: "api-server/configuration.md"}
+
+  # --- pipelex.validation. ----------------------------------------------------------------
+
+  - code: pipelex.validation.unused_pipe
+    title: "A pipe of the method is never run"
+    domain: method
+    retry: "no"
+    raised_as: warning
+    detail: "The pipe '{pipe}' is never run by the method's main pipe, so it was not validated."
+    steps:
+      actor: {kind: change_method, detail: "Call the pipe '{pipe}' from a step the main pipe runs, or remove it from the method."}
+      other: {kind: contact_owner, detail: "Ask the method's owner whether the pipe '{pipe}' is still needed."}
+    params:
+      pipe: {type: identifier, description: "The pipe the main pipe never runs."}
+    meaning: "An advisory: a validation dry-runs the method from its main pipe, every pipe that pipe can run included, and only those. A pipe that no step, branch or outcome of the main pipe's tree runs proves nothing about the method, so it is not dry-run, and the method still validates."
+    what_to_do: "Call the pipe from a step of the method if it is meant to run, or remove it. Validate it on its own, as the main pipe of a bundle or with `pipelex validate pipe`, to check it anyway."
 
   # --- pipelex.docgen. --------------------------------------------------------------------
 

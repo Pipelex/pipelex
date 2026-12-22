@@ -11,7 +11,8 @@ The registry is a **union of the enums the runtime already raises**, never a sec
 them. ``PipeValidationErrorType`` and ``PipeFactoryErrorType`` are the two vocabularies the
 validation stages produce, :class:`ValidationResidualErrorType` names the one residual channel
 that has no stage enum of its own, :class:`HintLintErrorType` carries the intent-hint lints, and
-:class:`TemplateCheckErrorType` the warnings a template check finds during a dry run.
+:class:`TemplateCheckErrorType` the warnings a template check finds during a dry run, and
+:class:`ValidationCoverageErrorType` the warnings about what a validation's dry runs covered.
 Deriving the registry from them is what stops it from drifting: a member added to any of them is
 in the registry the moment it is declared, with nothing here to remember to update.
 
@@ -564,8 +565,25 @@ class TemplateCheckErrorType(StrEnum):
     TEMPLATE_CHECK_WARNING = "template_check_warning"
 
 
+class ValidationCoverageErrorType(StrEnum):
+    """Advisory findings about what a validation's dry runs covered.
+
+    A validation dry-runs the pipes its main pipe reaches, and only those: a pipe the main pipe never runs proves
+    nothing about the method, so it is not dry-run, and the report's ``warnings`` name it instead. Advisory-only, like
+    the template check's findings: the verdict stays valid.
+    """
+
+    # A pipe of the method that its main pipe never runs, through any controller: it is not dry-run, so not validated.
+    UNUSED_PIPE = "unused_pipe"
+
+
 ValidationErrorType: TypeAlias = (
-    PipeValidationErrorType | PipeFactoryErrorType | ValidationResidualErrorType | HintLintErrorType | TemplateCheckErrorType
+    PipeValidationErrorType
+    | PipeFactoryErrorType
+    | ValidationResidualErrorType
+    | HintLintErrorType
+    | TemplateCheckErrorType
+    | ValidationCoverageErrorType
 )
 """The type of a bundle-validation diagnostic's ``error_type``.
 
@@ -581,6 +599,7 @@ VALIDATION_ERROR_TYPES: tuple[ValidationErrorType, ...] = (
     *ValidationResidualErrorType,
     *HintLintErrorType,
     *TemplateCheckErrorType,
+    *ValidationCoverageErrorType,
 )
 """Every ``error_type`` a bundle-validation diagnostic can carry, in a deterministic order.
 

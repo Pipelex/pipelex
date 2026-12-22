@@ -167,6 +167,14 @@ The document engines that print a PipeDocGen step's documents.
 | [`pipelex.docgen.template_warning`](pipelex/docgen/template_warning.md) | The document template may be faulty | `method` | `no` | none (warning) |
 | [`pipelex.docgen.template_input_unfit`](pipelex/docgen/template_input_unfit.md) | The template a run supplied does not fit the step | `input` | `no` | `422` |
 
+## pipelex.validation { #pipelex-validation }
+
+What a validation of a method covered, beyond its verdict.
+
+| Code | Title | Domain | Retry | Status |
+|---|---|---|---|---|
+| [`pipelex.validation.unused_pipe`](pipelex/validation/unused_pipe.md) | A pipe of the method is never run | `method` | `no` | none (warning) |
+
 ## pipelex.sandbox { #pipelex-sandbox }
 
 The Daytona sandbox that runs a method's own code.

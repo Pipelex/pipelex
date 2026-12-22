@@ -335,6 +335,10 @@ excluded = "Advisory-only: the intent-hints lint rides the validation report's `
 code = "template_check_warning"
 excluded = "Advisory-only, for the same reason as `optional_force_redundant`: a warning of a PipeDocGen step's template check rides the validation report's `warnings` array and never makes a verdict invalid. It also needs what a focused entry cannot carry: a template file beside the bundle, an office format, and an engine that reads that format, which no consumer but a runtime holding the document generation plugin has. Revisit if the manifest ever grows a warnings axis and an entry can carry its template files."
 
+[error.unused_pipe]
+code = "unused_pipe"
+excluded = "Advisory-only, for the same reason as `optional_force_redundant`: a pipe the main pipe never runs is reported in the validation report's `warnings` array and never makes a verdict invalid. Revisit if the manifest ever grows a warnings axis."
+
 [feature.action]
 description = "A pipe's `action`, its task in the imperative for a person reading the method, `action = \"Read the NDA\"`, one line, never derived from `activity`, and never on a signature."
 

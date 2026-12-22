@@ -4448,6 +4448,10 @@ rationale = "Verb-object: generates the graph for the bundle at the path; option
 param = "bundle_path"
 rationale = "Verb-object: generates the view for the bundle at the path; options stay keyword."
 
+["pipelex/pipeline/bundle_validator.py::BundleValidator.sweep_pipes"]
+param = "pipes"
+rationale = "Verb-object: sweeps the pipes; single operand."
+
 ["pipelex/pipeline/bundle_validator.py::BundleValidator.validate_pipes"]
 param = "pipes"
 rationale = "Verb-object: validates the pipes; single operand."
@@ -4455,6 +4459,10 @@ rationale = "Verb-object: validates the pipes; single operand."
 ["pipelex/pipeline/controller_taint.py::collect_controller_taint_analyses"]
 param = "pipes"
 rationale = "Single-operand analysis over the pipes collection."
+
+["pipelex/pipeline/dry_run_coverage.py::ordered_callers_first"]
+param = "pipes"
+rationale = "Orders the pipes it is given; single operand."
 
 ["pipelex/pipeline/dry_run_pipeline.py::dry_run_pipeline"]
 param = "mthds_contents"
