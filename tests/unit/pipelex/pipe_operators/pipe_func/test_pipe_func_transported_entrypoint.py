@@ -1,5 +1,3 @@
-import asyncio
-import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -11,26 +9,18 @@ from pydantic import ValidationError
 from pytest_mock import MockerFixture
 
 from pipelex.base_exceptions import PipelexError
-from pipelex.config import get_config
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
-from pipelex.core.method_trees.tree_files import write_call_files
 from pipelex.errors.problem import MAX_PROBLEM_TEXT_LENGTH, ProblemDiagnostics, ProblemView, make_problem, problem_metadata
-from pipelex.interpreter_hub import get_library_manager, scoped_current_library
-from pipelex.libraries.pipe_func_call_files import read_pipe_func_call_files
-from pipelex.pipe_operators.func import pipe_func_transported_entrypoint
-from pipelex.pipe_operators.func.direct_pipe_func_executor import TRANSPORTED_LIBRARY_ID, DirectPipeFuncExecutor
+from pipelex.pipe_operators.func.direct_pipe_func_executor import DirectPipeFuncExecutor
 from pipelex.pipe_operators.func.exceptions import PipeFuncRaisedError
 from pipelex.pipe_operators.func.pipe_func_execution_dtos import PipeFuncExecutionRequest, PipeFuncExecutionResponse, PipeFuncRaisedReport
 from pipelex.pipe_operators.func.pipe_func_execution_transport import (
     MAX_REPORTED_CAUSES,
-    build_pipe_func_execution_request,
     pipe_func_raised_report,
     read_pipe_func_raised_report,
 )
-from pipelex.pipe_run.pipe_run_params import PipeRunParams
-from pipelex.pipelex import Pipelex
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
-from pipelex.system.pipe_run_mode import PipeRunMode
+from tests.unit.pipelex.pipe_operators.pipe_func.sandbox_helpers import run_entrypoint, sandbox_hosted_request
 
 #: What the function's own text quotes: the run's input, which no report may carry.
 _FUNCTION_TEXT = "cannot file the note 'confidential-patient-diagnosis'"
@@ -63,58 +53,16 @@ async def file_note(working_memory: WorkingMemory) -> TextContent:
 @contextmanager
 def _note_request(*, tmp_path: Path) -> Generator[PipeFuncExecutionRequest, None, None]:
     """The request a sandbox-hosted deployment builds for the step whose function raises, its library open while the call runs."""
-    method_dir = tmp_path / "note_method"
-    (method_dir / "note_funcs").mkdir(parents=True)
-    (method_dir / "note.mthds").write_text(_NOTE_MTHDS, encoding="utf-8")
-    (method_dir / "note_funcs" / "filing.py").write_text(_NOTE_FUNC, encoding="utf-8")
-
-    pipe_func_config = get_config().interpreter.pipe_func
-    previous_mode = pipe_func_config.execution_mode
-    pipe_func_config.execution_mode = "local_sandbox"
-    library_manager = get_library_manager()
-    try:
-        build_library_id, _ = library_manager.open_library()
-        try:
-            # Scoped, so a later test in the same worker never inherits the id of a library this helper tore down.
-            with scoped_current_library(library_id=build_library_id):
-                library_manager.load_libraries(library_id=build_library_id, library_dirs=[method_dir])
-                yield build_pipe_func_execution_request(
-                    job_metadata=JobMetadata(
-                        run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="user", pipeline_run_id="run")
-                    ),
-                    pipe_code="note_demo.file_note",
-                    function_name=_FUNCTION_NAME,
-                    working_memory=WorkingMemoryFactory.make_empty(),
-                    pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
-                )
-        finally:
-            library_manager.teardown(library_id=build_library_id)
-    finally:
-        pipe_func_config.execution_mode = previous_mode
-
-
-def _run_entrypoint(*, mocker: MockerFixture, request: PipeFuncExecutionRequest, work_dir: Path) -> Path:
-    """Run the entrypoint as a sandbox runs it, its arguments the request, the result file and the unpacked call files.
-
-    The test session's Pipelex stands in for the one the entrypoint boots in a sandbox. Returns the result file's path.
-    """
-    request_path = work_dir / "request.json"
-    result_path = work_dir / "result.json"
-    tree_root = work_dir / "tree"
-    tree_root.mkdir()
-    request_path.write_text(request.model_dump_json(), encoding="utf-8")
-    assert request.tree_digest is not None
-    call_files = asyncio.run(read_pipe_func_call_files(tree_digest=request.tree_digest, read_scope=None))
-    write_call_files(files=call_files, destination=tree_root)
-    mocker.patch.object(sys, "argv", ["pipe_func_transported_entrypoint", str(request_path), str(result_path), str(tree_root)])
-    mocker.patch.object(Pipelex, "make")
-    mocker.patch.object(Pipelex, "teardown_if_needed")
-    with scoped_current_library(library_id=TRANSPORTED_LIBRARY_ID):
-        try:
-            pipe_func_transported_entrypoint.main()
-        finally:
-            get_library_manager().teardown(library_id=TRANSPORTED_LIBRARY_ID)
-    return result_path
+    with sandbox_hosted_request(
+        method_dir=tmp_path / "note_method",
+        mthds=_NOTE_MTHDS,
+        function_source=_NOTE_FUNC,
+        pipe_code="note_demo.file_note",
+        function_name=_FUNCTION_NAME,
+        working_memory=WorkingMemoryFactory.make_empty(),
+        job_metadata=JobMetadata(run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id="user", pipeline_run_id="run")),
+    ) as request:
+        yield request
 
 
 def _genuine_report_problem() -> dict[str, Any]:
@@ -128,7 +76,7 @@ class TestPipeFuncTransportedEntrypoint:
     def test_a_function_that_raises_writes_its_coded_report(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """The function's own failure leaves `pipe.function_raised` in the result file, naming the function, the step and the class it raised."""
         with _note_request(tmp_path=tmp_path) as request, pytest.raises(PipeFuncRaisedError):
-            _run_entrypoint(mocker=mocker, request=request, work_dir=tmp_path)
+            run_entrypoint(mocker=mocker, request=request, work_dir=tmp_path)
 
         result_json = (tmp_path / "result.json").read_text(encoding="utf-8")
         problem = read_pipe_func_raised_report(result_json=result_json)
@@ -169,7 +117,7 @@ class TestPipeFuncTransportedEntrypoint:
             mocker.patch.object(DirectPipeFuncExecutor, "_run_pipe_func", side_effect=TimeoutError)
 
         with _note_request(tmp_path=tmp_path) as request, pytest.raises(PipelexError) as raised:
-            _run_entrypoint(mocker=mocker, request=request.model_copy(update=request_update), work_dir=tmp_path)
+            run_entrypoint(mocker=mocker, request=request.model_copy(update=request_update), work_dir=tmp_path)
 
         assert not isinstance(raised.value, PipeFuncRaisedError)
         assert not (tmp_path / "result.json").exists()

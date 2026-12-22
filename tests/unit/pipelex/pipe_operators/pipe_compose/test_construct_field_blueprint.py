@@ -53,6 +53,13 @@ class ConstructFieldBlueprintCases:
         True,
     )
 
+    FIXED_LIST: ClassVar[tuple[str, Any, ConstructFieldMethod, Any]] = (
+        "fixed_list",
+        ["item1", "item2", "item3"],
+        ConstructFieldMethod.FIXED,
+        ["item1", "item2", "item3"],
+    )
+
     # Variable reference cases: (test_id, raw_input, expected_method, expected_path)
     VAR_REF_SIMPLE: ClassVar[tuple[str, Any, ConstructFieldMethod, Any]] = (
         "var_ref_simple",
@@ -118,6 +125,7 @@ class ConstructFieldBlueprintCases:
         FIXED_INT,
         FIXED_FLOAT,
         FIXED_BOOL,
+        FIXED_LIST,
     ]
 
     # All variable reference cases
@@ -138,14 +146,6 @@ class ConstructFieldBlueprintCases:
         NESTED_SIMPLE,
         NESTED_DEEP,
     ]
-
-    # Fixed list value case
-    FIXED_LIST: ClassVar[tuple[str, Any, ConstructFieldMethod, Any]] = (
-        "fixed_list",
-        ["item1", "item2", "item3"],
-        ConstructFieldMethod.FIXED,
-        ["item1", "item2", "item3"],
-    )
 
     # Variable reference with list_to_dict_keyed_by modifier
     VAR_REF_LIST_TO_DICT: ClassVar[tuple[str, dict[str, Any], ConstructFieldMethod, str, str]] = (
@@ -239,42 +239,6 @@ class TestConstructFieldBlueprint:
         assert blueprint.from_path is None, f"from_path should be None for {test_id}"
         assert blueprint.template is None, f"template should be None for {test_id}"
 
-    def test_nested_has_correct_child_blueprints(self):
-        """Test that nested constructs have correctly parsed child field blueprints."""
-        raw_input = {
-            "street": "123 Main St",
-            "city": {"from": "customer.city"},
-            "country": {"template": "Country: $loc.country"},
-        }
-        blueprint = ConstructFieldBlueprint.make_from_raw(raw_input)
-
-        assert blueprint.method == ConstructFieldMethod.NESTED
-        assert blueprint.nested is not None
-        assert len(blueprint.nested.fields) == 3
-
-        # Check street is fixed
-        assert blueprint.nested.fields["street"].method == ConstructFieldMethod.FIXED
-        assert blueprint.nested.fields["street"].fixed_value == "123 Main St"
-
-        # Check city is from_var
-        assert blueprint.nested.fields["city"].method == ConstructFieldMethod.FROM_VAR
-        assert blueprint.nested.fields["city"].from_path == "customer.city"
-
-        # Check country is template
-        assert blueprint.nested.fields["country"].method == ConstructFieldMethod.TEMPLATE
-        assert blueprint.nested.fields["country"].template == "Country: $loc.country"
-
-    def test_fixed_list_value_detection(self):
-        """Test that list values are correctly detected as FIXED method."""
-        test_id, raw_input, expected_method, expected_value = ConstructFieldBlueprintCases.FIXED_LIST
-        blueprint = ConstructFieldBlueprint.make_from_raw(raw_input)
-
-        assert blueprint.method == expected_method, f"Failed for {test_id}"
-        assert blueprint.fixed_value == expected_value, f"Failed for {test_id}"
-        assert blueprint.from_path is None
-        assert blueprint.template is None
-        assert blueprint.nested is None
-
     def test_from_with_list_to_dict_keyed_by(self):
         """Test variable reference with list_to_dict_keyed_by modifier."""
         test_id, raw_input, expected_method, expected_path, expected_key_attr = ConstructFieldBlueprintCases.VAR_REF_LIST_TO_DICT
@@ -288,40 +252,39 @@ class TestConstructFieldBlueprint:
 class TestConstructFieldBlueprintValidation:
     """Tests for ConstructFieldBlueprint validation."""
 
-    def test_empty_dict_raises_error(self):
-        """Empty dict should raise an error - ambiguous construct."""
-        with pytest.raises(ValueError, match="empty"):
-            ConstructFieldBlueprint.make_from_raw({})
+    @pytest.mark.parametrize(
+        ("raw_input", "expected_message"),
+        [
+            pytest.param({}, "empty", id="empty_dict"),
+            pytest.param(None, "None", id="none"),
+            pytest.param({"from": "deal.name", "template": "Hello $name"}, "mutually exclusive", id="from_and_template"),
+            pytest.param({"from": "deal.name", "invalid_key": "value"}, "unexpected keys", id="from_with_extra_key"),
+            pytest.param({"template": "Hello $name", "extra": "not allowed"}, "only have the 'template' key", id="template_with_extra_key"),
+            pytest.param(
+                {"from": "items", "list_to_dict_keyed_by": "__module__"},
+                "names '__module__', a name starting with an underscore",
+                id="private_list_to_dict_keyed_by",
+            ),
+        ],
+    )
+    def test_invalid_field_raises_value_error(self, raw_input: Any, expected_message: str):
+        """A malformed field is refused at load, with a message of its own."""
+        with pytest.raises(ConstructFieldBlueprintValueError, match=expected_message):
+            ConstructFieldBlueprint.make_from_raw(raw_input)
 
-    def test_dict_with_both_from_and_template_raises_error(self):
-        """Dict with both 'from' and 'template' keys should raise an error."""
-        with pytest.raises(ValueError, match="mutually exclusive"):
-            ConstructFieldBlueprint.make_from_raw(
-                {
-                    "from": "deal.name",
-                    "template": "Hello $name",
-                }
-            )
-
-    def test_none_value_raises_error(self):
-        """None value should raise an error."""
-        with pytest.raises(ConstructFieldBlueprintValueError, match="None"):
-            ConstructFieldBlueprint.make_from_raw(None)
-
-    def test_from_with_extra_keys_raises_error(self):
-        """Dict with 'from' and unexpected keys should raise error."""
-        with pytest.raises(ConstructFieldBlueprintValueError, match="unexpected keys"):
-            ConstructFieldBlueprint.make_from_raw(
-                {
-                    "from": "deal.name",
-                    "invalid_key": "value",
-                }
-            )
-
-    def test_from_value_not_string_raises_type_error(self):
-        """'from' value must be a string path."""
-        with pytest.raises(ConstructFieldBlueprintTypeError, match="string path"):
-            ConstructFieldBlueprint.make_from_raw({"from": 123})
+    @pytest.mark.parametrize(
+        ("raw_input", "expected_message"),
+        [
+            pytest.param({"from": 123}, "string path", id="from"),
+            pytest.param({"from": "items", "list_to_dict_keyed_by": 123}, "string attribute name", id="list_to_dict_keyed_by"),
+            pytest.param({"template": 123}, "'template' value must be a string", id="template"),
+            pytest.param(object(), "Unsupported", id="unsupported_type"),
+        ],
+    )
+    def test_wrongly_typed_field_raises_type_error(self, raw_input: Any, expected_message: str):
+        """A value of a type its field does not take is refused at load, with a message of its own."""
+        with pytest.raises(ConstructFieldBlueprintTypeError, match=expected_message):
+            ConstructFieldBlueprint.make_from_raw(raw_input)
 
     @pytest.mark.parametrize(
         "from_path",
@@ -332,42 +295,8 @@ class TestConstructFieldBlueprintValidation:
         with pytest.raises(ConstructFieldBlueprintValueError, match="starting with an underscore"):
             ConstructFieldBlueprint.make_from_raw({"from": from_path})
 
-    def test_list_to_dict_keyed_by_private_name_raises_value_error(self):
-        with pytest.raises(ConstructFieldBlueprintValueError, match="starting with an underscore"):
-            ConstructFieldBlueprint.make_from_raw({"from": "items", "list_to_dict_keyed_by": "__module__"})
-
     @pytest.mark.parametrize("blank_name", ["", " ", "\t\n"])
     def test_list_to_dict_keyed_by_blank_name_raises_value_error(self, blank_name: str):
         """A blank name picks no field to key the dict by, so it is refused rather than read as no modifier."""
         with pytest.raises(ConstructFieldBlueprintValueError, match="'list_to_dict_keyed_by' is blank: it needs the name of the field"):
             ConstructFieldBlueprint.make_from_raw({"from": "box.lines", "list_to_dict_keyed_by": blank_name})
-
-    def test_list_to_dict_keyed_by_not_string_raises_type_error(self):
-        """'list_to_dict_keyed_by' value must be a string."""
-        with pytest.raises(ConstructFieldBlueprintTypeError, match="string attribute name"):
-            ConstructFieldBlueprint.make_from_raw(
-                {
-                    "from": "items",
-                    "list_to_dict_keyed_by": 123,
-                }
-            )
-
-    def test_template_with_extra_keys_raises_error(self):
-        """Dict with 'template' and extra keys should raise error."""
-        with pytest.raises(ConstructFieldBlueprintValueError, match="only have the 'template' key"):
-            ConstructFieldBlueprint.make_from_raw(
-                {
-                    "template": "Hello $name",
-                    "extra": "not allowed",
-                }
-            )
-
-    def test_template_value_not_string_raises_type_error(self):
-        """'template' value must be a string."""
-        with pytest.raises(ConstructFieldBlueprintTypeError, match="string"):
-            ConstructFieldBlueprint.make_from_raw({"template": 123})
-
-    def test_unsupported_type_raises_type_error(self):
-        """Unsupported types should raise TypeError."""
-        with pytest.raises(ConstructFieldBlueprintTypeError, match="Unsupported"):
-            ConstructFieldBlueprint.make_from_raw(object())

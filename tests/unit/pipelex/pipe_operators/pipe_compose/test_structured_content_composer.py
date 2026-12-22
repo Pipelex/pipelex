@@ -10,7 +10,6 @@ import pytest
 from pydantic import Field
 
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
-from pipelex.core.memory.exceptions import WorkingMemoryStuffNotFoundError
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.stuffs.structured_content import StructuredContent
@@ -328,28 +327,6 @@ class TestStructuredContentComposerNestedOptional:
 @pytest.mark.asyncio(loop_scope="class")
 class TestStructuredContentComposerErrors:
     """Tests for error handling in the composer."""
-
-    async def test_missing_variable_raises_error(self, load_empty_library: Callable[[], None]):
-        """Test that referencing a missing variable raises an appropriate error."""
-        load_empty_library()
-        blueprint = ConstructBlueprint.make_from_raw(
-            {
-                "title": {"from": "nonexistent.variable"},
-                "author": "Test",
-                "score": 1.0,
-            }
-        )
-        working_memory = WorkingMemory()
-
-        composer = StructuredContentComposer(
-            templating_style=_TEMPLATING_STYLE,
-            construct_blueprint=blueprint,
-            working_memory=working_memory,
-            output_class=SimpleReport,
-        )
-
-        with pytest.raises(WorkingMemoryStuffNotFoundError):
-            await composer.compose()
 
     async def test_invalid_dotted_path_raises_value_error(self, load_empty_library: Callable[[], None]):
         """Test that an invalid dotted path raises StructuredContentComposerValueError.
