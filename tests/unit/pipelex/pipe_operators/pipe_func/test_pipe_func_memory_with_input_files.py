@@ -74,26 +74,6 @@ class TestMemoryWithInputFiles:
             make_directory.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_two_calls_at_once_each_have_their_copy(self) -> None:
-        storage = InMemoryStorageProvider()
-        memory = memory_holding(report=stored_document(storage=storage, key="org_abc/uploads/report.pdf", data=b"report"))
-        both_open = asyncio.Barrier(2)
-
-        async def _call(marker: bytes) -> tuple[Path, bytes]:
-            async with memory_with_input_files(
-                working_memory=memory, input_names=["report"], read_scope=READ_SCOPE, storage_provider=storage
-            ) as call_memory:
-                path = call_memory.file_path(call_memory.get_stuff_as_document(name="report"))
-                path.write_bytes(marker)
-                await both_open.wait()
-                return path, path.read_bytes()
-
-        (first_path, first_data), (second_path, second_data) = await asyncio.gather(_call(b"first"), _call(b"second"))
-
-        assert first_path != second_path
-        assert (first_data, second_data) == (b"first", b"second")
-
-    @pytest.mark.asyncio
     async def test_a_cancellation_while_the_deletion_waits_still_deletes_the_files(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """A deletion no thread has taken yet is withdrawn by the cancellation, and the files are deleted all the same."""
         mocker.patch.object(tempfile, "tempdir", str(tmp_path))

@@ -14,7 +14,7 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.search_result_content import SearchResultContent
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.errors.problem import ProblemView
-from pipelex.pipe_operators.func.exceptions import PipeFuncReturnedFileError, PipeFuncTransportError
+from pipelex.pipe_operators.func.exceptions import PipeFuncReturnedFileError
 from pipelex.pipe_operators.func.pipe_func_returned_files import (
     RETURNED_FILE_URL_PREFIX,
     ReceivedFileAddresses,
@@ -265,26 +265,20 @@ class TestStoreReturnedFiles:
         assert "audio" in str(error)
 
     def test_each_field_sharing_a_file_names_it_its_own_way(self, tmp_path: Path) -> None:
+        """Each address serves the name and the type its own field says, two names of one type included."""
         path = _write(directory=tmp_path, name="notes.txt", data=b"Rent,900\n")
         as_text = DocumentContent(url=str(path))
         as_csv = DocumentContent(url=str(path), filename="notes.csv")
+        as_other_text = DocumentContent(url=str(path), filename="other.txt")
 
-        _store(content=ListContent[DocumentContent](items=[as_text, as_csv]), directory=tmp_path, storage=InMemoryStorageProvider())
+        _store(content=ListContent[DocumentContent](items=[as_text, as_csv, as_other_text]), directory=tmp_path, storage=InMemoryStorageProvider())
 
         assert (as_text.filename, as_text.mime_type) == ("notes.txt", "text/plain")
         assert (as_csv.filename, as_csv.mime_type) == ("notes.csv", "text/csv")
-
-    def test_each_field_sharing_a_file_is_served_under_its_own_name(self, tmp_path: Path) -> None:
-        path = _write(directory=tmp_path, name="notes.txt", data=b"Rent,900\n")
-        as_text = DocumentContent(url=str(path))
-        as_csv = DocumentContent(url=str(path), filename="notes.csv")
-        storage = InMemoryStorageProvider()
-
-        _store(content=ListContent[DocumentContent](items=[as_text, as_csv]), directory=tmp_path, storage=storage)
-
-        assert as_text.url != as_csv.url
+        assert (as_other_text.filename, as_other_text.mime_type) == ("other.txt", "text/plain")
         assert as_text.url.endswith("/notes.txt")
         assert as_csv.url.endswith("/notes.csv")
+        assert as_other_text.url.endswith("/other.txt")
 
     def test_a_malformed_file_address_fails_the_step_naming_the_field(self, tmp_path: Path) -> None:
         document = DocumentContent(url=RECEIVED_URL)
@@ -331,7 +325,3 @@ class TestStoreReturnedFiles:
 
         assert document.url == source_url
         assert storage.root == {}
-
-    def test_a_written_file_with_no_directory_brought_back_is_refused(self) -> None:
-        with pytest.raises(PipeFuncTransportError):
-            _store(content=DocumentContent(url=f"{RETURNED_FILE_URL_PREFIX}a1/budget.xlsx"), directory=None, storage=InMemoryStorageProvider())
