@@ -9,6 +9,9 @@
 
 ### Fixed
 
+- **A structured output a Claude model refuses is reported as a refusal**: the pipe fails with `model.content_refused` at the first refused answer, and with `model.context_exceeded` when the answer filled the context window, where it asked the model again until its attempts were spent and then reported an answer that did not match the schema.
+- **The error for a Claude answer with no text no longer advises to disable thinking on a model that always thinks**: it advises a lower reasoning effort instead.
+- **The error for a structured output cut after a re-ask names the tokens of the answer that was cut**: it gave the sum of every attempt's output tokens, which could exceed the limit it named beside them. The run's usage still counts every attempt.
 - **A `YesNo` input's contract schema states the verdict alone**: the JSON Schema of a `YesNo` input in `pipe_io_contracts`, for a single slot, a list's items, a concept refining `YesNo` and a structure's `YesNo` member, now declares `yes_no` alone, without the `probability` only a producer reports, which the output schema still carries. A form built from the contract, such as one made with `@pipelex/mthds-form`, could not submit a yes/no input, since its gate refused the ticked box against the two-property object.
 
 ## [v0.144.0] - 2026-12-21

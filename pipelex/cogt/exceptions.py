@@ -769,10 +769,11 @@ class LLMCompletionTruncatedError(LLMCompletionError):
 
 
 class LLMCompletionRefusedError(LLMCompletionError):
-    """A text completion the model declined to write, or that a provider's safety filter stopped.
+    """A completion the model declined to write, or that a provider's safety filter stopped.
 
-    A worker raises it when its provider's stop signal says the model refused or a filter cut the text (see
-    `pipelex.cogt.llm.completion_stop`), instead of handing back the partial or empty text as a result. It
+    A worker raises it when its provider's stop signal says the model refused or a filter cut the output (see
+    `pipelex.cogt.llm.completion_stop`), instead of handing back the partial or empty text as a result, or re-asking
+    for a structured output; its `output_kind` says which of the two was refused. It
     is ``model.content_refused``, and not retryable: what a model declines or a filter blocks is
     the prompt and the input it was given, so the remedy is to revise them. The message names only the pipe,
     the model's deck handle and the provider's stop value, never the partial text or the provider's body, so
@@ -782,16 +783,25 @@ class LLMCompletionRefusedError(LLMCompletionError):
     error_code = CoreCode.MODEL_CONTENT_REFUSED
     error_category = InferenceErrorCategory.CONTENT
 
-    def __init__(self, *, model_handle: str, stop_reason: str, pipe_code: str | None = None):
-        subject = f"the text of pipe '{pipe_code}'" if pipe_code else "its text"
+    def __init__(
+        self,
+        *,
+        model_handle: str,
+        stop_reason: str,
+        output_kind: CompletionOutputKind = CompletionOutputKind.TEXT,
+        pipe_code: str | None = None,
+    ):
+        output_desc = output_kind.desc
+        subject = f"the {output_desc} of pipe '{pipe_code}'" if pipe_code else f"its {output_desc}"
         next_step = "Revise the pipe's prompt or its input." if pipe_code else "Revise the prompt or the input."
         message = (
             f"The model '{model_handle}' declined to finish {subject}, or a content filter stopped it (stop reason '{stop_reason}'), "
-            f"so the text cannot be used. {next_step}"
+            f"so the {output_desc} cannot be used. {next_step}"
         )
         super().__init__(message, user_action=UserAction(kind=UserActionKind.CHANGE_INPUT, detail=next_step))
         self.model_handle = model_handle
         self.stop_reason = stop_reason
+        self.output_kind = output_kind
         self.pipe_code = pipe_code
 
 

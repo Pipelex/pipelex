@@ -21,11 +21,12 @@ vocabulary alone, the image values included, so a safety filter that refused the
 that cut the answer before its image, is told from an empty answer, and the prompt's block reason as the text workers
 read it.
 
-The classifier only turns a stop that was silently a success into an error. Structured generation's stops are read
-by the structuring library, instructor, whose configured re-asks are left as they are: it raises its
+Structured generation goes through the structuring library, instructor, which reads one stop itself: it raises its
 `IncompleteOutputException` for a structured answer cut at its output limit, carrying that answer, and
 `read_incomplete_output` reads the answer's stop value and output tokens, so that the worker raises the same
-truncation a text cut at its limit raises.
+truncation a text cut at its limit raises. It takes any other stop for an answer that fails the schema, and re-asks. The
+Anthropic worker therefore keeps each structured answer's stop value (see `InstructorAttempts`), re-asks only after a
+normal one, and raises a refusal, or an answer that filled the context window, as it does for a text.
 """
 
 from collections.abc import Mapping
@@ -426,6 +427,7 @@ def raise_for_completion_stop(
     pipe_code: str | None,
     max_tokens: int | None,
     output_tokens: int | None,
+    output_kind: CompletionOutputKind = CompletionOutputKind.TEXT,
 ) -> None:
     """Raise the error a stop that is not normal stands for, and return on a normal one.
 
@@ -433,14 +435,15 @@ def raise_for_completion_stop(
         outcome: The outcome the stop value was classified as.
         stop_reason: The provider's stop value, as the error names it.
         model_handle: The model's deck handle.
-        pipe_code: The code of the pipe whose text it was, when the job knows it.
+        pipe_code: The code of the pipe whose output it was, when the job knows it.
         max_tokens: The output limit the request sent, when it sent one.
         output_tokens: The output tokens the provider counted, when it counted them.
+        output_kind: Whether the output is a text or a structured output, as the error names it.
 
     Raises:
-        LLMCompletionTruncatedError: When the text was cut before the model finished it, at its output limit or at
+        LLMCompletionTruncatedError: When the output was cut before the model finished it, at its output limit or at
             its context window, which the error carries as its `truncation_limit`.
-        LLMCompletionRefusedError: When the model refused, or a content filter stopped the text.
+        LLMCompletionRefusedError: When the model refused, or a content filter stopped the output.
         LLMCompletionError: With `provider.credential_refused`, when the provider has limited or disabled the account.
     """
     truncation_limit: CompletionTruncationLimit
@@ -448,7 +451,7 @@ def raise_for_completion_stop(
         case CompletionStopOutcome.NORMAL:
             return
         case CompletionStopOutcome.REFUSED:
-            raise LLMCompletionRefusedError(model_handle=model_handle, stop_reason=stop_reason, pipe_code=pipe_code)
+            raise LLMCompletionRefusedError(model_handle=model_handle, stop_reason=stop_reason, output_kind=output_kind, pipe_code=pipe_code)
         case CompletionStopOutcome.ACCOUNT_BLOCKED:
             raise account_blocked_error(error_type=LLMCompletionError, model_handle=model_handle, stop_reason=stop_reason)
         case CompletionStopOutcome.TRUNCATED:
@@ -459,7 +462,7 @@ def raise_for_completion_stop(
         model_handle=model_handle,
         stop_reason=stop_reason,
         truncation_limit=truncation_limit,
-        output_kind=CompletionOutputKind.TEXT,
+        output_kind=output_kind,
         pipe_code=pipe_code,
         max_tokens=max_tokens,
         output_tokens=output_tokens,

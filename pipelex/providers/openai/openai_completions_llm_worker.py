@@ -274,7 +274,10 @@ class OpenAICompletionsLLMWorker(LLMWorkerAbstract):
         except IncompleteOutputException as incomplete_exc:
             # instructor found the answer's first choice finished on `length`
             raise self._incomplete_output_error(
-                llm_job=llm_job, last_completion=incomplete_exc.last_completion, max_tokens=job_params.max_tokens
+                llm_job=llm_job,
+                last_completion=incomplete_exc.last_completion,
+                last_output_tokens=attempts.last_output_tokens,
+                max_tokens=job_params.max_tokens,
             ) from incomplete_exc
         except _SDK_ERRORS as sdk_exc:
             metadata = extract_openai_metadata(sdk_exc)
