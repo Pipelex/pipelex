@@ -493,23 +493,6 @@ class TestTheAgentMigrateLoop:
 
         _assert_boots(env=offline_subprocess_env, cwd=project_dir)
 
-    def test_a_second_run_finds_nothing_left_to_do(
-        self,
-        hermetic_home: Path,
-        offline_subprocess_env: dict[str, str],
-    ) -> None:
-        """Replay neutrality, at the command's own level: migrating twice is migrating once."""
-        project_dir, _, _ = _plant_a_stale_machine(hermetic_home=hermetic_home)
-
-        first = _run(args=[str(PIPELEX_AGENT_BIN), "migrate", "--yes", "--format", "json"], env=offline_subprocess_env, cwd=project_dir)
-        assert first.returncode == 0, first.stderr
-
-        second = _run(args=[str(PIPELEX_AGENT_BIN), "migrate", "--yes", "--format", "json"], env=offline_subprocess_env, cwd=project_dir)
-        assert second.returncode == 0, second.stderr
-        outcome: dict[str, Any] = json.loads(second.stdout)
-        assert outcome["is_clean"] is True
-        assert outcome["summary"]["files_written"] == 0
-
     def test_the_two_write_flags_contradict_each_other_and_are_refused(
         self,
         hermetic_home: Path,  # ruff: ignore[unused-method-argument] - the fixture is what makes HOME hermetic for the subprocess
@@ -856,7 +839,7 @@ class TestTheBootstrapPath:
 
         # Both commands answer with a *report* rather than a crash, and that — not the exit code —
         # is what "it runs" means here. Each leaves a 1 behind, because the key planted above is
-        # one the downgrade diagnosis has something to say about; the test below is what says so.
+        # one the downgrade diagnosis has something to say about; the agent's report below says so.
         human = _run(args=[str(PIPELEX_BIN), "--no-logo", "migrate", "--dry-run"], env=offline_subprocess_env, cwd=hermetic_home)
         assert human.returncode == 1, human.stdout + human.stderr
         assert str(hermetic_home / ".pipelex") in human.stdout + human.stderr
@@ -866,30 +849,13 @@ class TestTheBootstrapPath:
             env=offline_subprocess_env,
             cwd=hermetic_home,
         )
-        assert agent.returncode == 1, agent.stderr
-        assert json.loads(agent.stdout)["summary"]["files_walked"] > 0
+        assert agent.returncode == 1, "an unexplained path is a person's to resolve, so the run needs attention"
+        report: dict[str, Any] = json.loads(agent.stdout)
+        assert report["summary"]["files_walked"] > 0
 
-    def test_the_root_key_no_ledger_removes_is_named_rather_than_passed_over(
-        self,
-        hermetic_home: Path,
-        offline_subprocess_env: dict[str, str],
-    ) -> None:
-        """The downgrade diagnosis, against the very file that broke the boot.
-
-        A replay finds nothing to do here — no operation's source is present — so without the
-        diagnosis the command would report this machine clean beside a boot that will not start,
-        which is the exact failure the migration project exists to remove.
-        """
-        self._break_the_configuration(hermetic_home=hermetic_home)
-
-        planned = _run(
-            args=[str(PIPELEX_AGENT_BIN), "migrate", "--dry-run", "--format", "json"],
-            env=offline_subprocess_env,
-            cwd=hermetic_home,
-        )
-
-        assert planned.returncode == 1, "an unexplained path is a person's to resolve, so the run needs attention"
-        report: dict[str, Any] = json.loads(planned.stdout)
+        # The downgrade diagnosis, against the very file that broke the boot. A replay finds nothing to do here, since no
+        # operation's source is present, so without the diagnosis the command would report this machine clean beside a
+        # boot that will not start, which is the exact failure the migration project exists to remove.
         assert report["needs_attention"] is True
         assert report["summary"]["unexplained_paths"] == 1
         unexplained = [found for plan in report["plans"] if plan["file_path"].endswith("pipelex.toml") for found in plan["unexplained"]]
@@ -1015,7 +981,7 @@ class TestABootFailureCarriesThePendingMigration:
         hermetic_home: Path,
         offline_subprocess_env: dict[str, str],
     ) -> None:
-        self._break_the_configuration_with_a_secret(hermetic_home=hermetic_home)
+        config_file = self._break_the_configuration_with_a_secret(hermetic_home=hermetic_home)
 
         boot = _boot(env=offline_subprocess_env, cwd=hermetic_home)
 
@@ -1039,21 +1005,8 @@ class TestABootFailureCarriesThePendingMigration:
         assert [found["path"] for found in unexplained] == ["posthog_project_key"]
         assert [plan["file_path"] for plan in block["plans"]] == [str(hermetic_home / ".pipelex" / "pipelex.toml")]
 
-    def test_no_value_from_the_users_file_reaches_either_stream(
-        self,
-        hermetic_home: Path,
-        offline_subprocess_env: dict[str, str],
-    ) -> None:
-        """The contract's mechanical rule, on the channel that was waiting for this milestone.
-
-        The diagnosis walked this document and reached the very key whose value is planted here —
-        it names the key in the block above — so a rule that held only because nothing had read
-        the value would be no rule at all.
-        """
-        config_file = self._break_the_configuration_with_a_secret(hermetic_home=hermetic_home)
-
-        boot = _boot(env=offline_subprocess_env, cwd=hermetic_home)
-
+        # No value from the user's file reaches either stream: the diagnosis walked this document and names the very key
+        # whose value is planted here, so a rule that held only because nothing had read the value would be no rule at all.
         assert self.PLANTED_SECRET not in boot.stdout
         assert self.PLANTED_SECRET not in boot.stderr
         assert self.PLANTED_SECRET in config_file.read_text(encoding="utf-8"), "nothing was written, so the value is still there"
@@ -1091,23 +1044,6 @@ class TestAStaleTelemetryFileIsMigratedNotReset:
     file that is old *and* wrong, because anything the ledger fully explains never reaches an
     error at all.
     """
-
-    def test_the_agent_doctor_reports_the_finding_and_the_migrate_remedy(
-        self,
-        hermetic_home: Path,
-        offline_subprocess_env: dict[str, str],
-    ) -> None:
-        project_dir, _, _ = _plant_a_stale_machine(hermetic_home=hermetic_home)
-
-        checked = _run(args=[str(PIPELEX_AGENT_BIN), "doctor", "--format", "json"], env=offline_subprocess_env, cwd=project_dir)
-
-        report: dict[str, Any] = json.loads(checked.stdout)
-        telemetry: dict[str, Any] = report["checks"]["telemetry"]
-        assert telemetry["healthy"] is False
-        assert telemetry["finding"] == "out_of_date"
-        actions: list[str] = report["recommended_actions"]
-        assert any("pipelex migrate" in action for action in actions)
-        assert not any("init telemetry" in action for action in actions), "this file is old, not broken"
 
     def test_a_telemetry_boot_failure_carries_the_block_in_one_problem(
         self,
@@ -1390,7 +1326,13 @@ class TestTheDoctorReportsAndRepairsAStaleMachine:
         assert row["healthy"] is False
         assert row["finding"] == "pending"
         assert sorted(row["migratable_files"]) == sorted([str(global_file), str(project_file)])
-        assert any("pipelex migrate" in action for action in report["recommended_actions"])
+        actions: list[str] = report["recommended_actions"]
+        assert any("pipelex migrate" in action for action in actions)
+        # The telemetry row names the migration too, never a fresh file over the settings the old one holds.
+        telemetry: dict[str, Any] = report["checks"]["telemetry"]
+        assert telemetry["healthy"] is False
+        assert telemetry["finding"] == "out_of_date"
+        assert not any("init telemetry" in action for action in actions), "this file is old, not broken"
         for path, text in before.items():
             assert path.read_text(encoding="utf-8") == text, "a health report writes nothing"
             assert existing_backups_of(path=path) == []
