@@ -70,23 +70,28 @@ class TestCodegenContractsCli:
         # Contracts need no inference, like every codegen command.
         assert boot.call_args.kwargs["needs_inference"] is False
 
-    def test_paths_and_library_dirs_form_the_closure(self, mocker: MockerFixture, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("paths", "library_dir", "expected_library_dirs"),
+        [
+            pytest.param([Path("method.mthds")], [Path("lib")], [Path("method.mthds"), Path("lib")], id="paths-and-library-dirs-form-the-closure"),
+            pytest.param(None, None, None, id="no-paths-falls-back-to-the-default-library-dirs"),
+        ],
+    )
+    def test_the_roots_the_closure_loads_from(
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        paths: list[Path] | None,
+        library_dir: list[Path] | None,
+        expected_library_dirs: list[Path] | None,
+    ) -> None:
         self._neutralize_boot(mocker)
         load = mocker.patch(f"{CONTRACTS}.load_normalized_crate_or_exit", return_value=LibraryCrate())
         mocker.patch(f"{CONTRACTS}.build_method_contracts", return_value=_contracts())
 
-        codegen_contracts_cmd(paths=[Path("method.mthds")], output=str(tmp_path / "c.json"), library_dir=[Path("lib")])
+        codegen_contracts_cmd(paths=paths, output=str(tmp_path / "c.json"), library_dir=library_dir)
 
-        assert load.call_args.kwargs["library_dirs"] == [Path("method.mthds"), Path("lib")]
-
-    def test_no_paths_falls_back_to_the_default_library_dirs(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        self._neutralize_boot(mocker)
-        load = mocker.patch(f"{CONTRACTS}.load_normalized_crate_or_exit", return_value=LibraryCrate())
-        mocker.patch(f"{CONTRACTS}.build_method_contracts", return_value=_contracts())
-
-        codegen_contracts_cmd(paths=None, output=str(tmp_path / "c.json"), library_dir=None)
-
-        assert load.call_args.kwargs["library_dirs"] is None
+        assert load.call_args.kwargs["library_dirs"] == expected_library_dirs
 
     def test_the_method_folder_s_manifest_reaches_the_derivation(self, mocker: MockerFixture, tmp_path: Path) -> None:
         self._neutralize_boot(mocker)

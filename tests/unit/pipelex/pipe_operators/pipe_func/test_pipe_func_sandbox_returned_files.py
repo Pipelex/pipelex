@@ -1,5 +1,4 @@
 import asyncio
-import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from io import BytesIO
@@ -11,35 +10,26 @@ import pytest
 from mthds.protocol.problem.registry import CoreCode
 from pytest_mock import MockerFixture
 
-from pipelex.config import get_config
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
-from pipelex.core.method_trees.tree_files import write_call_files
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.errors.problem import ProblemView
-from pipelex.interpreter_hub import get_library_manager, scoped_current_library
 from pipelex.libraries.concepts_libraries import typed_by_crate_concepts
-from pipelex.libraries.pipe_func_call_files import read_pipe_func_call_files
-from pipelex.pipe_operators.func import pipe_func_transported_entrypoint
-from pipelex.pipe_operators.func.direct_pipe_func_executor import TRANSPORTED_LIBRARY_ID
 from pipelex.pipe_operators.func.exceptions import PipeFuncReturnedFileError, PipeFuncTransportError
 from pipelex.pipe_operators.func.pipe_func_execution_dtos import PipeFuncExecutionRequest, PipeFuncExecutionResponse
 from pipelex.pipe_operators.func.pipe_func_execution_transport import (
-    build_pipe_func_execution_request,
     pipe_func_execution_result_from_response,
     returned_file_paths_of_sandbox_response,
     store_large_values_of_sandbox_response,
     write_input_files_for_sandbox,
 )
 from pipelex.pipe_operators.func.pipe_func_returned_files import RETURNED_FILE_URL_PREFIX
-from pipelex.pipe_run.pipe_run_params import PipeRunParams
-from pipelex.pipelex import Pipelex
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
-from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from tests.unit.pipelex.pipe_operators.pipe_func.returned_files_helpers import XLSX_MIME_TYPE, workbook_bytes
+from tests.unit.pipelex.pipe_operators.pipe_func.sandbox_helpers import run_in_sandbox, sandbox_hosted_request
 
 READ_SCOPE = "org_abc"
 STORAGE_SCOPE = "org_abc/mt_1/run_1"
@@ -107,67 +97,33 @@ def choose_address(working_memory: WorkingMemory) -> DocumentContent:
 @contextmanager
 def _budget_request(*, tmp_path: Path, budget_url: str, pipe_code: str, function_name: str) -> Generator[PipeFuncExecutionRequest, None, None]:
     """The request a sandbox-hosted deployment builds for the step, its library open while the call runs."""
-    method_dir = tmp_path / "budget_method"
-    (method_dir / "budget_funcs").mkdir(parents=True)
-    (method_dir / "budget.mthds").write_text(_BUDGET_MTHDS, encoding="utf-8")
-    (method_dir / "budget_funcs" / "fill.py").write_text(_BUDGET_FUNC, encoding="utf-8")
-
-    pipe_func_config = get_config().interpreter.pipe_func
-    previous_mode = pipe_func_config.execution_mode
-    pipe_func_config.execution_mode = "local_sandbox"
-    library_manager = get_library_manager()
-    try:
-        build_library_id, _ = library_manager.open_library()
-        try:
-            with scoped_current_library(library_id=build_library_id):
-                library_manager.load_libraries(library_id=build_library_id, library_dirs=[method_dir])
-                budget_stuff = StuffFactory.make_stuff(
-                    concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.DOCUMENT),
-                    content=DocumentContent(url=budget_url),
-                    name="budget",
-                )
-                yield build_pipe_func_execution_request(
-                    job_metadata=JobMetadata(
-                        run_metadata=RunMetadata(storage_scope=STORAGE_SCOPE, read_scope=READ_SCOPE, user_id="user", pipeline_run_id="run"),
-                    ),
-                    pipe_code=pipe_code,
-                    function_name=function_name,
-                    working_memory=WorkingMemoryFactory.make_from_single_stuff(budget_stuff),
-                    pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
-                )
-        finally:
-            library_manager.teardown(library_id=build_library_id)
-    finally:
-        pipe_func_config.execution_mode = previous_mode
+    budget_stuff = StuffFactory.make_stuff(
+        concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.DOCUMENT),
+        content=DocumentContent(url=budget_url),
+        name="budget",
+    )
+    with sandbox_hosted_request(
+        method_dir=tmp_path / "budget_method",
+        mthds=_BUDGET_MTHDS,
+        function_source=_BUDGET_FUNC,
+        pipe_code=pipe_code,
+        function_name=function_name,
+        working_memory=WorkingMemoryFactory.make_from_single_stuff(budget_stuff),
+        job_metadata=JobMetadata(
+            run_metadata=RunMetadata(storage_scope=STORAGE_SCOPE, read_scope=READ_SCOPE, user_id="user", pipeline_run_id="run"),
+        ),
+    ) as request:
+        yield request
 
 
 def _run_in_sandbox(
     *, mocker: MockerFixture, request: PipeFuncExecutionRequest, work_dir: Path, returned_files_dir: Path | None
 ) -> PipeFuncExecutionResponse:
     """Run the entrypoint as a sandbox runs it, with the input files the host wrote, and read its response back."""
-    request_path = work_dir / "request.json"
-    result_path = work_dir / "result.json"
-    tree_root = work_dir / "tree"
-    tree_root.mkdir()
     input_files_dir = work_dir / "input_files"
     input_files_dir.mkdir()
-    request_path.write_text(request.model_dump_json(), encoding="utf-8")
-    assert request.tree_digest is not None
-    call_files = asyncio.run(read_pipe_func_call_files(tree_digest=request.tree_digest, read_scope=None))
-    write_call_files(files=call_files, destination=tree_root)
     asyncio.run(write_input_files_for_sandbox(request=request, directory=input_files_dir, max_file_bytes=1_000_000, max_total_bytes=2_000_000))
-    argv = ["pipe_func_transported_entrypoint", str(request_path), str(result_path), str(tree_root), str(input_files_dir)]
-    if returned_files_dir is not None:
-        argv.append(str(returned_files_dir))
-    mocker.patch.object(sys, "argv", argv)
-    mocker.patch.object(Pipelex, "make")
-    mocker.patch.object(Pipelex, "teardown_if_needed")
-    with scoped_current_library(library_id=TRANSPORTED_LIBRARY_ID):
-        try:
-            pipe_func_transported_entrypoint.main()
-        finally:
-            get_library_manager().teardown(library_id=TRANSPORTED_LIBRARY_ID)
-    return PipeFuncExecutionResponse.model_validate_json(result_path.read_text(encoding="utf-8"))
+    return run_in_sandbox(mocker=mocker, request=request, work_dir=work_dir, input_files_dir=input_files_dir, returned_files_dir=returned_files_dir)
 
 
 def _stored_budget(*, storage: InMemoryStorageProvider) -> str:

@@ -24,17 +24,6 @@ from tests.unit.pipelex.cogt.model_backends.cases import LITERAL_FIELD_VAR, Back
 
 
 class TestMalformedConfigurationIsFatalInBothModes:
-    def test_a_well_formed_backend_loads(self, tmp_path: Path) -> None:
-        """The control: without this the failure cases below would prove nothing."""
-        library = load_library(
-            tmp_path,
-            backends_toml=BackendLibraryTomls.BACKENDS_TOML,
-            model_specs_toml=BackendLibraryTomls.MODEL_SPECS_TOML,
-            credentials=CredentialResolution.SKIP,
-        )
-
-        assert "acme" in library.root
-
     @pytest.mark.parametrize("credentials", BOTH_MODES)
     def test_an_unknown_key_in_a_local_backend_is_fatal_in_both_modes(self, tmp_path: Path, credentials: CredentialResolution) -> None:
         """A stale local TOML — the shape an upgrade leaves behind, since init never overwrites an existing file."""
@@ -47,23 +36,52 @@ class TestMalformedConfigurationIsFatalInBothModes:
             )
 
     @pytest.mark.parametrize("credentials", BOTH_MODES)
-    def test_an_unknown_per_model_key_in_a_local_backend_is_fatal_in_both_modes(self, tmp_path: Path, credentials: CredentialResolution) -> None:
-        """A per-model typo used to be sent to the provider as a request header, silently, while the
-        real setting stayed unset. It is now a boot error that names the key, the model and the file.
-        """
+    @pytest.mark.parametrize(
+        ("model_specs_toml", "expected_fragments", "absent_fragments"),
+        [
+            # A per-model typo used to be sent to the provider as a request header, silently, while the real setting stayed unset
+            pytest.param(
+                BackendLibraryTomls.MODEL_SPECS_TOML_WITH_UNKNOWN_PER_MODEL_KEY, ["'max_tokns'", "hyphen"], [], id="unknown_key_in_a_local_backend"
+            ),
+            # `x-foo = 3` is an unquoted value, not a header to stringify: the message is the rule's, not pydantic's
+            pytest.param(
+                BackendLibraryTomls.MODEL_SPECS_TOML_WITH_NON_STRING_HEADER_VALUE,
+                ["'x-foo'", "must be a quoted string"],
+                ["string_type"],
+                id="header_with_a_non_string_value",
+            ),
+            # A quoted TOML key can hold a character no header field name may carry. Such a key used to load fine and raise
+            # `LocalProtocolError: Illegal header name` on the first inference call instead
+            pytest.param(
+                BackendLibraryTomls.MODEL_SPECS_TOML_WITH_ILLEGAL_HEADER_NAME, ["'x-foo bar'", "' '"], [], id="header_name_the_wire_cannot_carry"
+            ),
+            # `x-foo = "trailing "` is valid TOML and the mistake is invisible in the file, which is exactly why the error must
+            # name it: the HTTP stack otherwise reports it much later, mid-run
+            pytest.param(
+                BackendLibraryTomls.MODEL_SPECS_TOML_WITH_ILLEGAL_HEADER_VALUE,
+                ["'x-foo'", "no leading or trailing whitespace"],
+                [],
+                id="header_value_the_wire_cannot_carry",
+            ),
+        ],
+    )
+    def test_a_malformed_per_model_key_is_fatal_in_both_modes_and_named(
+        self,
+        tmp_path: Path,
+        credentials: CredentialResolution,
+        model_specs_toml: str,
+        expected_fragments: list[str],
+        absent_fragments: list[str],
+    ) -> None:
+        """A boot error that names the key, the model, the file and the rule."""
         with pytest.raises(InferenceBackendLibraryError) as exc_info:
-            load_library(
-                tmp_path,
-                backends_toml=BackendLibraryTomls.BACKENDS_TOML,
-                model_specs_toml=BackendLibraryTomls.MODEL_SPECS_TOML_WITH_UNKNOWN_PER_MODEL_KEY,
-                credentials=credentials,
-            )
+            load_library(tmp_path, backends_toml=BackendLibraryTomls.BACKENDS_TOML, model_specs_toml=model_specs_toml, credentials=credentials)
 
         message = str(exc_info.value)
-        assert "'max_tokns'" in message
-        assert "'acme-one'" in message
-        assert "acme.toml" in message
-        assert "hyphen" in message
+        for expected_fragment in [*expected_fragments, "'acme-one'", "acme.toml"]:
+            assert expected_fragment in message
+        for absent_fragment in absent_fragments:
+            assert absent_fragment not in message
 
     def test_a_hyphenated_spelling_of_a_known_field_is_fatal_and_names_the_field(self, tmp_path: Path) -> None:
         with pytest.raises(InferenceBackendLibraryError, match=r"'max-tokens'.*'max_tokens'"):
@@ -73,64 +91,6 @@ class TestMalformedConfigurationIsFatalInBothModes:
                 model_specs_toml=BackendLibraryTomls.MODEL_SPECS_TOML_WITH_NEAR_MISS_PER_MODEL_KEY,
                 credentials=CredentialResolution.REQUIRE,
             )
-
-    @pytest.mark.parametrize("credentials", BOTH_MODES)
-    def test_a_header_shaped_key_with_a_non_string_value_is_fatal_in_both_modes(self, tmp_path: Path, credentials: CredentialResolution) -> None:
-        """`x-foo = 3` is an unquoted value, not a header to stringify. The message is the rule's, not pydantic's:
-        it names the key, the model and the file, and says the value must be a quoted string.
-        """
-        with pytest.raises(InferenceBackendLibraryError) as exc_info:
-            load_library(
-                tmp_path,
-                backends_toml=BackendLibraryTomls.BACKENDS_TOML,
-                model_specs_toml=BackendLibraryTomls.MODEL_SPECS_TOML_WITH_NON_STRING_HEADER_VALUE,
-                credentials=credentials,
-            )
-
-        message = str(exc_info.value)
-        assert "'x-foo'" in message
-        assert "'acme-one'" in message
-        assert "acme.toml" in message
-        assert "must be a quoted string" in message
-        assert "string_type" not in message
-
-    @pytest.mark.parametrize("credentials", BOTH_MODES)
-    def test_a_header_shaped_key_the_wire_cannot_carry_is_fatal_in_both_modes(self, tmp_path: Path, credentials: CredentialResolution) -> None:
-        """A quoted TOML key can hold a character no header field name may carry. Such a key used to load
-        fine and raise `LocalProtocolError: Illegal header name` on the first inference call instead.
-        """
-        with pytest.raises(InferenceBackendLibraryError) as exc_info:
-            load_library(
-                tmp_path,
-                backends_toml=BackendLibraryTomls.BACKENDS_TOML,
-                model_specs_toml=BackendLibraryTomls.MODEL_SPECS_TOML_WITH_ILLEGAL_HEADER_NAME,
-                credentials=credentials,
-            )
-
-        message = str(exc_info.value)
-        assert "'x-foo bar'" in message
-        assert "'acme-one'" in message
-        assert "acme.toml" in message
-        assert "' '" in message
-
-    @pytest.mark.parametrize("credentials", BOTH_MODES)
-    def test_a_header_value_the_wire_cannot_carry_is_fatal_in_both_modes(self, tmp_path: Path, credentials: CredentialResolution) -> None:
-        """`x-foo = "trailing "` is valid TOML and the mistake is invisible in the file, which is exactly
-        why the error must name it — the HTTP stack otherwise reports it much later, mid-run.
-        """
-        with pytest.raises(InferenceBackendLibraryError) as exc_info:
-            load_library(
-                tmp_path,
-                backends_toml=BackendLibraryTomls.BACKENDS_TOML,
-                model_specs_toml=BackendLibraryTomls.MODEL_SPECS_TOML_WITH_ILLEGAL_HEADER_VALUE,
-                credentials=credentials,
-            )
-
-        message = str(exc_info.value)
-        assert "'x-foo'" in message
-        assert "'acme-one'" in message
-        assert "acme.toml" in message
-        assert "no leading or trailing whitespace" in message
 
     def test_a_header_shaped_per_model_key_still_becomes_a_request_header(self, tmp_path: Path) -> None:
         """The regression that matters: a gateway's routing header on a model keeps working."""

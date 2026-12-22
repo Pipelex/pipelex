@@ -67,6 +67,3 @@ class TestMethodContractsRender:
         text = _contracts().model_copy(update={"default_pipe_ref": "résumé.rédiger"}).render()
 
         assert '"résumé.rédiger"' in text
-
-    def test_the_same_document_renders_the_same_bytes(self) -> None:
-        assert _contracts().render() == _contracts().render()

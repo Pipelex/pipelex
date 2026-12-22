@@ -31,13 +31,6 @@ class TestAgentRunBundleAutoInputs:
         (tmp_path / "bundle.mthds").write_text("# bundle\n", encoding="utf-8")
         return tmp_path
 
-    @pytest.fixture
-    def tty_stdin(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Make stdin look like a TTY so parse_cli_inputs skips the stdin fallback."""
-        mock_stdin = io.StringIO("")
-        mock_stdin.isatty = lambda: True  # type: ignore[assignment]
-        monkeypatch.setattr("sys.stdin", mock_stdin)
-
     def _patch_run(self, mocker: MockerFixture, result: dict[str, Any]) -> Any:
         """Patch the run bundle command's runner dependencies; return the run_pipeline_core mock."""
         mocker.patch(f"{RUN_BUNDLE_MODULE}.make_pipelex_for_agent_cli")

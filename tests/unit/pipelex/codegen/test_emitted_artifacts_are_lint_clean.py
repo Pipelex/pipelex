@@ -215,17 +215,6 @@ class TestEmittedArtifactsAreLintClean:
         assert not missing, f"every_type_kind_crate no longer covers: {sorted(missing)} — wire them into the fixture"
 
     @pytest.mark.parametrize(("target", "emit"), _EMITTERS)
-    def test_emitted_artifact_passes_ruff(
-        self,
-        every_type_kind_crate: LibraryCrate,
-        tmp_path: Path,
-        target: str,
-        emit: Callable[[ResolvedLibrary], list[EmittedFile]],
-    ):
-        """`ruff check` and `ruff format --check` must both find nothing to change."""
-        _assert_ruff_clean(emitted=emit(resolve_concepts_from_crate(every_type_kind_crate)), tmp_path=tmp_path, target=target)
-
-    @pytest.mark.parametrize(("target", "emit"), _EMITTERS)
     def test_empty_projection_is_lint_clean(
         self,
         tmp_path: Path,
@@ -489,6 +478,8 @@ class TestEmittedArtifactsAreLintClean:
     ):
         """A crate reaching every storable native emits wire shapes beside the loaded types: their bases, their
         references to other wire shapes and their multi-line documentation must leave ruff nothing to rewrite too.
+        `python-structures` emits no wire shape, but this crate has concept fields and no field typed `Any`, which the crate of
+        every type kind always has, so an import of `Any` that nothing reads shows here alone.
         """
         _assert_ruff_clean(emitted=emit(resolve_concepts_from_crate(stored_values_crate)), tmp_path=tmp_path, target=target)
 

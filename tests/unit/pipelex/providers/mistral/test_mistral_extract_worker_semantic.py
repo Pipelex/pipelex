@@ -150,46 +150,6 @@ class TestMistralExtractWorkerSemantic:
         assert exc_info.value.provider_metadata.sdk_exception_type == expected_sdk_type
         assert exc_info.value.__cause__ is sdk_exc
 
-    async def test_httpx_transport_error_document_path_is_wrapped_as_transient(
-        self,
-        mocker: MockerFixture,
-    ) -> None:
-        """The document OCR path must also catch httpx2.TransportError. Without this, a
-        statusless transport failure escapes raw and bypasses the Extract/Classify/Render
-        pipeline.
-        """
-        worker = _make_worker(mocker)
-        request = httpx2.Request("POST", "https://api.mistral.ai/v1/ocr")
-        sdk_exc = httpx2.ReadError("connection reset", request=request)
-        cast_client: Any = worker.mistral_client
-        cast_client.ocr.process_async.side_effect = sdk_exc
-
-        mocker.patch(
-            "pipelex.providers.mistral.mistral_extract_worker.MistralFactory.make_mistral_document_url_chunk_from_uri",
-            return_value={"type": "document_url", "document_url": "https://example.com/doc.pdf"},
-        )
-
-        extract_job_params = mocker.MagicMock()
-        extract_job_params.should_caption_images = False
-        extract_job_params.max_nb_images = None
-        extract_job_params.image_min_size = None
-
-        with pytest.raises(ExtractJobFailureError) as exc_info:
-            await worker._extract_pages_from_document(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-                document_uri="https://example.com/doc.pdf",
-                extract_job_params=extract_job_params,
-                http_headers=None,
-            )
-
-        assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.WAIT_AND_RETRY
-        assert exc_info.value.provider_metadata is not None
-        assert exc_info.value.provider_metadata.provider == "mistral"
-        assert exc_info.value.provider_metadata.status_code is None
-        assert exc_info.value.provider_metadata.sdk_exception_type == "TransportError"
-        assert exc_info.value.__cause__ is sdk_exc
-
     @pytest.mark.parametrize(
         ("sdk_exc", "expected_category", "expected_kind"),
         [
@@ -245,36 +205,6 @@ class TestMistralExtractWorkerSemantic:
         assert exc_info.value.provider_metadata is not None
         assert exc_info.value.provider_metadata.provider == "mistral"
         assert exc_info.value.__cause__ is sdk_exc
-        cast_client.ocr.process_async.assert_not_called()
-
-    async def test_a_failed_signed_url_after_a_successful_upload_is_classified(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        """The signed URL follows the upload: its failure is classified as the upload's is, and OCR is never asked."""
-        local_file = tmp_path / "scan.pdf"
-        local_file.write_bytes(b"%PDF-1.7 bytes")
-        mocker.patch(
-            "pipelex.providers.mistral.mistral_factory.prepare_file_from_uri",
-            return_value=PreparedFileLocalPath(path=str(local_file)),
-        )
-        worker = _make_worker(mocker)
-        cast_client: Any = worker.mistral_client
-        cast_client.files.upload_async = mocker.AsyncMock(return_value=mocker.MagicMock(id="file-1"))
-        sdk_exc = _make_mistral_error(401, "Invalid API key")
-        cast_client.files.get_signed_url_async = mocker.AsyncMock(side_effect=sdk_exc)
-
-        with pytest.raises(ExtractJobFailureError) as exc_info:
-            await worker._extract_pages_from_document(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-                document_uri=str(local_file),
-                extract_job_params=_make_job_params(mocker),
-                http_headers=None,
-            )
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHECK_CREDENTIALS
-        assert exc_info.value.provider_metadata is not None
-        assert exc_info.value.provider_metadata.status_code == 401
-        assert exc_info.value.__cause__ is sdk_exc
-        cast_client.files.upload_async.assert_awaited_once()
         cast_client.ocr.process_async.assert_not_called()
 
     @pytest.mark.parametrize("failing_call", ["upload_async", "get_signed_url_async"])

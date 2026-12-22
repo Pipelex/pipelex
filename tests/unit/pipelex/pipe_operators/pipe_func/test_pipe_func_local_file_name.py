@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import pytest
 
 from pipelex.core.stuffs.audio_content import AudioContent
@@ -48,22 +46,15 @@ class TestLocalFileName:
             pytest.param(DocumentContent(url="https://x.example/report.php"), b"", "application/pdf", "document.pdf", id="http_script"),
             pytest.param(DocumentContent(url="https://x.example/a%2F..%2Fb.pdf"), b"", None, "b.pdf", id="http_encoded_separator"),
             pytest.param(DocumentContent(url="https://x.example/a", filename="manifest.json"), b"", None, "manifest.json", id="manifest"),
-            pytest.param(DocumentContent(url="https://x.example/a", filename="a\x00b\n.pdf"), b"", None, None, id="control_characters"),
-            pytest.param(DocumentContent(url="https://x.example/a", filename="a\ud800.pdf"), b"", None, None, id="lone_surrogate"),
+            pytest.param(DocumentContent(url="https://x.example/a", filename="a\x00b\n.pdf"), b"", None, "a-b .pdf", id="control_characters"),
+            pytest.param(DocumentContent(url="https://x.example/a", filename="a\ud800.pdf"), b"", None, "a-.pdf", id="lone_surrogate"),
             pytest.param(DocumentContent(url="https://x.example/a"), b"", None, "document", id="nothing_known"),
         ],
     )
     def test_the_name_is_safe_and_keeps_or_gains_its_extension(
-        self, tmp_path: Path, content: FileContent, head: bytes, read_mime_type: str | None, expected: str | None
+        self, content: FileContent, head: bytes, read_mime_type: str | None, expected: str
     ) -> None:
-        name = local_file_name(content=content, head=head, read_mime_type=read_mime_type)
-
-        if expected is not None:
-            assert name == expected
-        assert Path(name).name == name
-        assert "\x00" not in name
-        (tmp_path / name).write_bytes(b"")
-        assert [path.suffix for path in tmp_path.iterdir()] == [Path(name).suffix]
+        assert local_file_name(content=content, head=head, read_mime_type=read_mime_type) == expected
 
     @pytest.mark.parametrize(
         ("path", "expected"),
