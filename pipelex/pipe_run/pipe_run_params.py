@@ -224,9 +224,10 @@ class PipeRunParams(BaseModel):
     # its own, such as a hosted plane from the caller's plan, and a worker applies the limit the run was started with.
     max_loop_turns: int = Field(ge=1)
     pipe_stack: list[str] = Field(default_factory=list)
-    # The domain-qualified reference (`PipeAbstract.pipe_ref`) of each pipe on `pipe_stack`, pushed and popped with it. A loop
-    # is a pipe started while the same pipe is already running below itself, which only the reference tells: two pipes of
-    # different domains may share a code, and one calling the other closes no loop.
+    # The library key (`PipeAbstract.library_key`) of each pipe on `pipe_stack`, pushed and popped with it. A loop is a pipe
+    # started while the same pipe is already running below itself, which only the key tells: two pipes of different domains
+    # may share a code, and a consumer's pipe and a dependency package's pipe may share a `domain.code`, and one calling the
+    # other closes no loop.
     pipe_ref_stack: list[str] = Field(default_factory=list)
     pipe_layers: list[str] = Field(default_factory=list)
 
@@ -297,7 +298,8 @@ class PipeRunParams(BaseModel):
         """The turn of a loop that starting the pipe `pipe_ref` now would be: how many times it is already on the stack, 0 for none.
 
         A pipe started while it is already running below itself closes a loop, from its last frame on the stack back to it.
-        The pipe is told by its domain-qualified reference, never by its code alone, which another domain's pipe may share.
+        The pipe is told by its library key (`PipeAbstract.library_key`), never by its code alone, which another domain's
+        pipe may share, nor by its `domain.code` alone, which a dependency package's pipe may share.
         """
         return self.pipe_ref_stack.count(pipe_ref)
 

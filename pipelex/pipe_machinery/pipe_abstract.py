@@ -187,11 +187,25 @@ class PipeAbstract(ABC, BaseModel):
     result_line: str | None = None
     inputs: InputStuffSpecs = Field(default_factory=InputStuffSpecs)
     output: StuffSpec
+    # The alias of the dependency package the pipe was loaded from, set by the dependency load; None for the consumer's own
+    # pipe. Runtime identity only: no member of the pipe as the graph or any payload writes it.
+    package_alias: str | None = Field(default=None, exclude=True)
 
     @property
     def pipe_ref(self) -> str:
         """Domain-qualified pipe reference, e.g. 'scoring.compute_score'."""
         return f"{self.domain_code}.{self.code}"
+
+    @property
+    def library_key(self) -> str:
+        """The key the consumer's library holds this pipe under: `alias->domain.code` for a dependency's pipe, `pipe_ref` otherwise.
+
+        Unlike `pipe_ref`, it tells a consumer's pipe from a dependency package's pipe of the same `domain.code`, and unlike
+        `visit_key` it is the same in every process, so a run's stack can carry it from a worker to another.
+        """
+        if self.package_alias is None:
+            return self.pipe_ref
+        return f"{self.package_alias}->{self.pipe_ref}"
 
     @property
     def visit_key(self) -> str:
@@ -933,8 +947,9 @@ class PipeAbstract(ABC, BaseModel):
         # A dry run follows a loop once: a pipe already on the current path, which a condition's outcome or a step runs
         # again below itself, is not dry-run a second time. Its call is a loop back to the pipe already being dry-run, which
         # proves the rest of the loop; the call's inputs are still checked and it stands for the pipe's declared output.
-        is_dry_loop_back = pipe_run_params.run_mode.is_dry and pipe_run_params.loop_turn_of(pipe_ref=self.pipe_ref) > 0
-        pipe_run_params.push_pipe_to_stack(pipe_code=self.code, pipe_ref=self.pipe_ref)
+        # The pipe is told by its library key, so a dependency's pipe of the consumer's own `domain.code` is another pipe.
+        is_dry_loop_back = pipe_run_params.run_mode.is_dry and pipe_run_params.loop_turn_of(pipe_ref=self.library_key) > 0
+        pipe_run_params.push_pipe_to_stack(pipe_code=self.code, pipe_ref=self.library_key)
         try:
             with (
                 scoped_caller_identity(caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=job_metadata.run_metadata)),

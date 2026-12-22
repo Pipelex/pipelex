@@ -50,7 +50,7 @@ class PipeController(PipeReadingStoredInputs):
         output, as many items as it is asked for, and so is each value the pipe always stores in the memory it runs on
         besides its result (`memory_writes`), so the steps after the call read what a turn of the loop would leave them.
         """
-        log.verbose(f"Dry run of {self.type} '{self.code}' closes a loop: {' -> '.join(pipe_run_params.loop_closed_by(pipe_ref=self.pipe_ref))}")
+        log.verbose(f"Dry run of {self.type} '{self.code}' closes a loop: {' -> '.join(pipe_run_params.loop_closed_by(pipe_ref=self.library_key))}")
         log.debug(
             "A dry run reached a pipe already on its path and recorded the call as a loop back to it",
             fields={"pipe_code": self.code, "pipe_stack": pipe_run_params.pipe_stack_str},
