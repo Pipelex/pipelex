@@ -2087,11 +2087,11 @@
       "domain": "method",
       "retry": "no",
       "raised_as": "warning",
-      "detail": "The pipe '{pipe}' is never run by the method's main pipe, so it was not validated.",
+      "detail": "The pipe '{pipe}' is never run by the method's main pipe or by any pipe the method exports, so it was not validated.",
       "steps": {
         "actor": {
           "kind": "change_method",
-          "detail": "Call the pipe '{pipe}' from a step the main pipe runs, or remove it from the method."
+          "detail": "Call the pipe '{pipe}' from a step the main pipe or an exported pipe runs, export it, or remove it from the method."
         },
         "other": {
           "kind": "contact_owner",
@@ -2101,10 +2101,10 @@
       "params": {
         "pipe": {
           "type": "identifier",
-          "description": "The pipe the main pipe never runs."
+          "description": "The pipe neither the main pipe nor an exported pipe runs."
         }
       },
-      "meaning": "An advisory: a validation dry-runs the method from its main pipe, every pipe that pipe can run included, and only those. A pipe that no step, branch or outcome of the main pipe's tree runs proves nothing about the method, so it is not dry-run, and the method still validates.",
+      "meaning": "An advisory: a validation dry-runs the method from its entry points, its main pipe and, for a method folder, every pipe its METHODS.toml exports, every pipe they can run included, and only those. A pipe that no step, branch or outcome of their trees runs proves nothing about the method, so it is not dry-run, and the method still validates.",
       "what_to_do": "Call the pipe from a step of the method if it is meant to run, or remove it. Validate it on its own, as the main pipe of a bundle or with `pipelex validate pipe`, to check it anyway."
     },
     {

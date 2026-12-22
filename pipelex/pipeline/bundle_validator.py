@@ -23,8 +23,10 @@ Two lifecycles (D6):
 
 The sweep is a **coverage sweep**. When the method has a main pipe, that pipe is dry-run
 first, traced when the caller wants its graph, so one pass gives both its verdict and the
-graph. Only the pipes the main pipe reaches are validated: a pipe it never runs is not
-dry-run, reads ``SKIPPED`` and gets the ``pipelex.validation.unused_pipe`` warning. Every
+graph. The pipes a method folder's ``METHODS.toml`` exports are entry points too: each one the
+main pipe does not reach is then dry-run as its own root. Only the pipes the main pipe or an
+export reaches are validated: a pipe none of them runs is not dry-run, reads ``SKIPPED`` and
+gets the ``pipelex.validation.unused_pipe`` warning. Every
 other pipe is then dry-run as its own root, callers first, unless a run of that pipe with
 the same input signature (``pipelex.pipeline.dry_run_coverage``: the concept, multiplicity
 and presence of each input it needs, plus the run settings that change what it does)
@@ -413,6 +415,7 @@ class BundleValidator:
         source_pipe_refs: frozenset[str] | None = None,
         collect_dry_run_warnings: bool = False,
         main_pipe_ref: str | None = None,
+        exported_pipe_refs: frozenset[str] | None = None,
         traces_main_pipe_graph: bool = False,
     ) -> DryRunSweep:
         """Classify each pipe ``SUCCESS / FAILURE / SKIPPED`` against an already-open library, and draw the main pipe's graph.
@@ -434,8 +437,11 @@ class BundleValidator:
         controllers name or by running them, are then classified each as its own dry run would classify it,
         but a pipe whose own dry run would have the inputs and settings of a run that already succeeded in
         the sweep takes that run's verdict, a success with the warnings its subtree found, and runs nothing.
-        A pipe the main pipe never reaches is not dry-run: it is SKIPPED, with an advisory warning naming it
-        as unused (``unused_pipe``), since a pipe that never runs proves nothing about the method. With no
+        ``exported_pipe_refs`` are the pipes the method's manifest exports, entry points other methods run:
+        each one the main pipe does not reach is then dry-run as its own root, with the same reuse, and what
+        it reaches is the method's too. A pipe neither the main pipe nor an export reaches is not dry-run:
+        it is SKIPPED, with an advisory warning naming it as unused (``unused_pipe``), since a pipe that
+        never runs proves nothing about the method. With no
         main pipe, a library of pipes, every pipe is a root, still each taking the verdict of a run that
         already succeeded with its signature, and callers are dry-run before the pipes they run so that they do.
         A failure is never taken from another run: the pipe is dry-run again, so its failure is located as
@@ -491,6 +497,7 @@ class BundleValidator:
                 source_pipe_refs=source_pipe_refs,
                 collect_dry_run_warnings=collect_dry_run_warnings,
                 main_pipe_ref=main_pipe_ref,
+                exported_pipe_refs=exported_pipe_refs or frozenset(),
                 traces_main_pipe_graph=traces_main_pipe_graph,
             )
             self._aggregate(results=sweep.results, start_time=start_time)
@@ -506,6 +513,7 @@ class BundleValidator:
         source_pipe_refs: frozenset[str] | None,
         collect_dry_run_warnings: bool,
         main_pipe_ref: str | None,
+        exported_pipe_refs: frozenset[str],
         traces_main_pipe_graph: bool,
     ) -> DryRunSweep:
         """Steps 1 to 3 of :meth:`sweep_pipes`, run inside the caller's scope: every pipe classified, nothing judged yet."""
@@ -589,6 +597,7 @@ class BundleValidator:
                     sweepable_pipes=sweepable_pipes,
                     candidate_pipes=sweep_candidates,
                     main_pipe=main_pipe,
+                    exported_pipe_refs=exported_pipe_refs,
                     traces_main_pipe_graph=traces_main_pipe_graph,
                     roots=roots,
                 )
@@ -605,12 +614,17 @@ class BundleValidator:
         sweepable_pipes: list[PipeAbstract],
         candidate_pipes: list[PipeAbstract],
         main_pipe: PipeAbstract | None,
+        exported_pipe_refs: frozenset[str],
         traces_main_pipe_graph: bool,
         roots: "_SweepRoots",
     ) -> tuple[dict[int, DryRunOutput], "GraphSpec | None"]:
         """Classify every swept pipe, keyed by the pipe's identity, the main pipe first; return them with its graph.
 
-        What the main pipe reaches is walked through every candidate pipe, the ones the wiring check skipped included, so
+        The exported pipes the main pipe does not reach come next, each dry-run as its own root, callers first: they are
+        entry points of the method, so what each reaches is the method's as what the main pipe reaches is. They are dry-run
+        before any other pipe is judged, so a pipe reached only through an export is never reported unused.
+
+        What the entry points reach is walked through every candidate pipe, the ones the wiring check skipped included, so
         a pipe reached only through a skipped controller is still the method's.
         """
         outputs: dict[int, DryRunOutput] = {}
@@ -629,21 +643,35 @@ class BundleValidator:
             if traces_main_pipe_graph and main_dry_run.output.status.is_success and graph_spec is None:
                 log.warning("The main pipe's dry run produced no graph", fields={"pipe_ref": main_pipe.pipe_ref})
             # What the main pipe reaches: what its controllers name, and whatever its dry run ran.
-            coverage = get_dry_run_coverage()
-            run_pipe_refs: set[str] = coverage.run_pipe_refs if coverage is not None else set()
-            reached_pipe_refs = {pipe.pipe_ref for pipe in pipes_reached_from(main_pipe=main_pipe, pipes=candidate_pipes)} | run_pipe_refs
+            reached_pipe_refs = self._reached_pipe_refs(entry_pipe=main_pipe, candidate_pipes=candidate_pipes)
+            # The exports the main pipe does not reach are entry points of their own: each is dry-run as its own root, and
+            # what it reaches joins what the method reaches.
+            unreached_exports = [pipe for pipe in sweepable_pipes if pipe.pipe_ref in exported_pipe_refs and pipe.pipe_ref not in reached_pipe_refs]
+            for exported_pipe in ordered_callers_first(unreached_exports):
+                if id(exported_pipe) in outputs:
+                    continue
+                outputs[id(exported_pipe)] = (await self._classify_pipe(pipe=exported_pipe, roots=roots, traces_graph=False)).output
+                reached_pipe_refs |= self._reached_pipe_refs(entry_pipe=exported_pipe, candidate_pipes=candidate_pipes)
         for pipe in ordered_callers_first(sweepable_pipes):
             if id(pipe) in outputs:
                 continue
             if main_pipe is not None and reached_pipe_refs is not None and pipe.pipe_ref not in reached_pipe_refs:
-                outputs[id(pipe)] = self._unused_pipe_output(pipe=pipe, main_pipe=main_pipe, roots=roots)
+                outputs[id(pipe)] = self._unused_pipe_output(pipe=pipe, main_pipe=main_pipe, has_exports=bool(exported_pipe_refs), roots=roots)
                 continue
             outputs[id(pipe)] = (await self._classify_pipe(pipe=pipe, roots=roots, traces_graph=False)).output
         return outputs, graph_spec
 
     @classmethod
-    def _unused_pipe_output(cls, *, pipe: PipeAbstract, main_pipe: PipeAbstract, roots: "_SweepRoots") -> DryRunOutput:
-        """The output of a pipe the main pipe never reaches: SKIPPED, not dry-run, with the warning naming it unused."""
+    def _reached_pipe_refs(cls, *, entry_pipe: PipeAbstract, candidate_pipes: list[PipeAbstract]) -> set[str]:
+        """What an entry point reaches: what its controllers name, and whatever the sweep's dry runs have run so far."""
+        coverage = get_dry_run_coverage()
+        run_pipe_refs: set[str] = coverage.run_pipe_refs if coverage is not None else set()
+        return {pipe.pipe_ref for pipe in pipes_reached_from(main_pipe=entry_pipe, pipes=candidate_pipes)} | run_pipe_refs
+
+    @classmethod
+    def _unused_pipe_output(cls, *, pipe: PipeAbstract, main_pipe: PipeAbstract, has_exports: bool, roots: "_SweepRoots") -> DryRunOutput:
+        """The output of a pipe neither the main pipe nor an export reaches: SKIPPED, not dry-run, with the warning naming it unused."""
+        exports_clause = " or by any pipe the method exports" if has_exports else ""
         source: str | None = None
         if roots.source_pipe_refs is None or pipe.pipe_ref in roots.source_pipe_refs:
             pipe_source = get_library_manager().get_pipe_source(pipe.pipe_ref)
@@ -651,7 +679,7 @@ class BundleValidator:
         warning = ValidationErrorItem(
             category=ValidationErrorCategory.DRY_RUN,
             error_type=ValidationCoverageErrorType.UNUSED_PIPE,
-            message=f"Pipe '{pipe.code}' is never run by the main pipe '{main_pipe.code}', so it was not validated.",
+            message=f"Pipe '{pipe.code}' is never run by the main pipe '{main_pipe.code}'{exports_clause}, so it was not validated.",
             pipe_code=pipe.code,
             domain_code=pipe.domain_code,
             source=source,
@@ -660,12 +688,18 @@ class BundleValidator:
         if roots.collect_dry_run_warnings:
             warnings = _disclosed_warnings(warnings=[warning], source_pipe_refs=roots.source_pipe_refs)
         else:
-            log.warning("A pipe the main pipe never runs was not validated", fields={"pipe_ref": pipe.pipe_ref, "main_pipe_ref": main_pipe.pipe_ref})
+            log.warning(
+                "A pipe no entry point of the method runs was not validated", fields={"pipe_ref": pipe.pipe_ref, "main_pipe_ref": main_pipe.pipe_ref}
+            )
         return DryRunOutput(
             pipe_code=pipe.code,
             pipe_ref=pipe.pipe_ref,
             status=DryRunStatus.SKIPPED,
-            error_message=f"Skipped dry run for pipe '{pipe.pipe_ref}': the main pipe '{main_pipe.pipe_ref}' never runs it",
+            error_message=(
+                f"Skipped dry run for pipe '{pipe.pipe_ref}': neither the main pipe '{main_pipe.pipe_ref}' nor any pipe the method exports runs it"
+                if has_exports
+                else f"Skipped dry run for pipe '{pipe.pipe_ref}': the main pipe '{main_pipe.pipe_ref}' never runs it"
+            ),
             warnings=warnings,
         )
 

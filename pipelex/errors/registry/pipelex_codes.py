@@ -1004,7 +1004,7 @@ class ValidationUnusedPipeParams(PipelexErrorParams):
     A pipe of the method is never run.
 
     Attributes:
-        pipe: The pipe the main pipe never runs.
+        pipe: The pipe neither the main pipe nor an exported pipe runs.
     """
 
     code: ClassVar[PipelexErrorCode] = PipelexErrorCode.VALIDATION_UNUSED_PIPE
@@ -2100,9 +2100,9 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         domain="method",
         retry="no",
         status=None,
-        detail="The pipe '{pipe}' is never run by the method's main pipe, so it was not validated.",
+        detail="The pipe '{pipe}' is never run by the method's main pipe or by any pipe the method exports, so it was not validated.",
         actor_step="change_method",
-        actor_step_detail="Call the pipe '{pipe}' from a step the main pipe runs, or remove it from the method.",
+        actor_step_detail="Call the pipe '{pipe}' from a step the main pipe or an exported pipe runs, export it, or remove it from the method.",
         other_step="contact_owner",
         other_step_detail="Ask the method's owner whether the pipe '{pipe}' is still needed.",
     ),

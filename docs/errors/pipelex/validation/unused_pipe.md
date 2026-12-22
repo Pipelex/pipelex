@@ -18,7 +18,7 @@ description: "A pipe of the method is never run: what the Pipelex error code pip
 
 ## What it means
 
-An advisory: a validation dry-runs the method from its main pipe, every pipe that pipe can run included, and only those. A pipe that no step, branch or outcome of the main pipe's tree runs proves nothing about the method, so it is not dry-run, and the method still validates.
+An advisory: a validation dry-runs the method from its entry points, its main pipe and, for a method folder, every pipe its METHODS.toml exports, every pipe they can run included, and only those. A pipe that no step, branch or outcome of their trees runs proves nothing about the method, so it is not dry-run, and the method still validates.
 
 ## What to do
 
@@ -30,14 +30,14 @@ A warning carries no [step](https://mthds.ai/latest/spec/protocol/#next-steps) o
 
 | Reader | Kind | Detail |
 |---|---|---|
-| The domain's actor | `change_method` | Call the pipe '`{pipe}`' from a step the main pipe runs, or remove it from the method. |
+| The domain's actor | `change_method` | Call the pipe '`{pipe}`' from a step the main pipe or an exported pipe runs, export it, or remove it from the method. |
 | Any other reader | `contact_owner` | Ask the method's owner whether the pipe '`{pipe}`' is still needed. |
 
 ## Detail
 
 The problem's `detail` is written from this template, filled with the occurrence's parameters:
 
-> The pipe '`{pipe}`' is never run by the method's main pipe, so it was not validated.
+> The pipe '`{pipe}`' is never run by the method's main pipe or by any pipe the method exports, so it was not validated.
 
 ## Parameters
 
@@ -45,7 +45,7 @@ Every parameter is present on every occurrence of the code.
 
 | Name | Type | Description |
 |---|---|---|
-| `pipe` | `identifier` | The pipe the main pipe never runs. |
+| `pipe` | `identifier` | The pipe neither the main pipe nor an exported pipe runs. |
 
 ## See also
 
