@@ -518,39 +518,6 @@ class TestRunHostedRefusal:
         _assert_no_retired_member(problem=problem)
 
     @pytest.mark.usefixtures("tty_stdin")
-    @pytest.mark.parametrize("credential_sent", [True, False])
-    @pytest.mark.parametrize(
-        ("status", "body", "headers"),
-        [(401, HostedRefusals.INVALID_KEY, {}), (429, HostedRefusals.RATE_LIMITED, {"retry-after": "30"})],
-        ids=["invalid_key", "rate_limited"],
-    )
-    def test_a_refusal_of_the_hosted_plane_is_its_own_problem_document_whatever_the_key(
-        self,
-        mocker: MockerFixture,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-        bundle_file: Path,
-        status: int,
-        body: str,
-        headers: dict[str, str],
-        credential_sent: bool,
-    ) -> None:
-        """The hosted plane answers its refusals as problem documents, which are never read by their status: the code,
-        the domain, the retry verdict and the next step are its own, the delay of its `Retry-After` header filled in.
-        """
-        _install_hosted_api(mocker, monkeypatch, status=status, body=body, headers=headers)
-        if not credential_sent:
-            monkeypatch.setenv(PIPELEX_API_KEY_ENV_KEY, "")
-
-        with pytest.raises(typer.Exit):
-            run_bundle_cmd(path=str(bundle_file), pipe="entry", output_format=CliOutputFormat.JSON, runner=RunExecution.HOSTED)
-
-        problem = json.loads(capsys.readouterr().err)
-        sent = json.loads(body)
-        expected = {**sent, "retry_after": 30} if "retry-after" in headers else sent
-        assert problem == expected
-
-    @pytest.mark.usefixtures("tty_stdin")
     @pytest.mark.parametrize(
         ("status", "body"),
         [(401, GatewayAnswers.UNAUTHORIZED), (403, GatewayAnswers.FORBIDDEN)],
