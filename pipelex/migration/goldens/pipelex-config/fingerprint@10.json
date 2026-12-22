@@ -887,6 +887,15 @@
       "required": true,
       "open_node": false
     },
+    "interpreter.pipe_run.max_loop_turns": {
+      "value_type": "int",
+      "required": true,
+      "default": 10,
+      "open_node": false,
+      "constraints": {
+        "ge": 1
+      }
+    },
     "interpreter.pipe_run.max_pipe_runs": {
       "value_type": "int",
       "required": true,
@@ -899,7 +908,7 @@
     "interpreter.pipe_run.pipe_stack_limit": {
       "value_type": "int",
       "required": true,
-      "default": 20,
+      "default": 50,
       "open_node": false
     },
     "interpreter.pipeline_execution": {
