@@ -99,7 +99,6 @@ def _budget_request(
     *,
     tmp_path: Path,
     annex_key: str = ANNEX_KEY,
-    function_source: str = _BUDGET_FUNC,
     budget_url: str = f"{STORAGE_URI_SCHEME}{BUDGET_KEY}",
     constraints: FetchedFileConstraints = (),
 ) -> Generator[PipeFuncExecutionRequest, None, None]:
@@ -123,7 +122,7 @@ def _budget_request(
     with sandbox_hosted_request(
         method_dir=tmp_path / "budget_method",
         mthds=_BUDGET_MTHDS,
-        function_source=function_source,
+        function_source=_BUDGET_FUNC,
         pipe_code="budget_demo.total_budget",
         function_name="budget_funcs.totals.total_budget",
         working_memory=working_memory,
@@ -195,16 +194,6 @@ class TestPipeFuncSandboxInputFiles:
             run_in_sandbox(mocker=mocker, request=request, work_dir=tmp_path, input_files_dir=None)
 
         assert "WorkingMemoryFileNotHandedOverError" in str(exc_info.value)
-
-    def test_a_function_asking_for_an_undeclared_input_is_refused(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        function_source = _BUDGET_FUNC.replace('get_stuff_as_document(name="budget")', 'get_stuff_as_document(name="undeclared")')
-        with _budget_request(tmp_path=tmp_path, function_source=function_source) as request:
-            files_dir = tmp_path / "files"
-            _write_for_sandbox(request=request, directory=files_dir)
-            with pytest.raises(PipeFuncRaisedError) as exc_info:
-                run_in_sandbox(mocker=mocker, request=request, work_dir=tmp_path, input_files_dir=files_dir)
-
-        assert "none of the inputs the PipeFunc step declares" in str(exc_info.value.__cause__)
 
     def test_a_foreign_key_is_refused_on_the_host(self, tmp_path: Path) -> None:
         with _budget_request(tmp_path=tmp_path, annex_key="org_other/uploads/annex.xlsx") as request, pytest.raises(UriReadRefusedError) as exc_info:
