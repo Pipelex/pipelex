@@ -3,15 +3,17 @@
 A controller calls the pipes it references: a sequence its steps, a parallel its branches, a batch its branch pipe and a
 condition the outcome it chooses. Pipes that call each other round a loop are a valid method when the loop passes through
 a pipe that chooses (`PipeAbstract.chosen_outcomes`, a `PipeCondition`) and one of whose outcomes leaves it: a `continue`,
-or a pipe from which the loop cannot be reached again. A run goes round such a loop until the condition chooses that way
-out, each turn bounded by the runtime (`PipeRunParams.max_loop_turns`), and a dry run follows it once
-(`PipeAbstract.run_pipe`). A loop with no such pipe on it can never end, so the load refuses it with `method.cycle`, naming
+or a pipe whose run can end, even one going round loops of its own that have a way out. A run goes round such a loop
+until the condition chooses that way out, each turn bounded by the runtime (`PipeRunParams.max_loop_turns`), and a dry run
+follows it once (`PipeAbstract.run_pipe`). A loop with no such pipe on it can never end, so the load refuses it with `method.cycle`, naming
 the loop in order.
 
-The check works on the strongly connected components of the call graph, so it runs in time linear in the pipes and their
-references whatever the shape of the graph. Within a component, every pipe that chooses an outcome leaving the component
-is a way out; a loop that passes through none of them is a loop with no way out, and one exists exactly when the component
-with those pipes taken out still holds a loop.
+The check asks which pipes can end: a pipe that calls nothing, a pipe that runs everything it calls once each of them can
+end, and a condition with an outcome that can end, a `continue` or a pipe that can end. An outcome leading into another
+loop that has its own way out can therefore end too, however the loops are nested. A `fail` ends no loop the way the
+method means it to, so it counts only for a condition on no loop at all. The pipes that cannot end are exactly those that
+go round a loop with no way out, and the check reports one such loop. It runs in time linear in the pipes and their
+references, propagating from each pipe that ends to the pipes that call it.
 """
 
 from collections.abc import Callable, Iterable
@@ -60,12 +62,17 @@ def find_loop_without_exit(*, pipes: Iterable["PipeAbstract"], resolve_pipe: Pip
             pending.append(callee)
         callees_by_key[pipe.visit_key] = list(dict.fromkeys(callee_keys))
 
-    for component in _strongly_connected_components(callees_by_key=callees_by_key):
-        is_loop = len(component) > 1 or any(key in callees_by_key[key] for key in component)
-        if not is_loop:
+    components = _strongly_connected_components(callees_by_key=callees_by_key)
+    cyclic_keys: set[str] = set()
+    for component in components:
+        if len(component) > 1 or any(key in callees_by_key[key] for key in component):
+            cyclic_keys |= component
+    ending_keys = _pipes_that_can_end(pipes_by_key=pipes_by_key, callees_by_key=callees_by_key, cyclic_keys=cyclic_keys, resolve_pipe=resolve_pipe)
+    for component in components:
+        stuck_keys = (component & cyclic_keys) - ending_keys
+        if not stuck_keys:
             continue
-        exit_keys = {key for key in component if _chooses_a_way_out(pipe=pipes_by_key[key], component=component, resolve_pipe=resolve_pipe)}
-        loop_keys = _find_cycle(keys=sorted(component - exit_keys, key=lambda key: pipes_by_key[key].pipe_ref), callees_by_key=callees_by_key)
+        loop_keys = _find_cycle(keys=sorted(stuck_keys, key=lambda key: pipes_by_key[key].pipe_ref), callees_by_key=callees_by_key)
         if loop_keys is not None:
             return [pipes_by_key[key] for key in loop_keys]
     return None
@@ -90,22 +97,67 @@ def check_pipe_loops_have_exits(*, pipes: Iterable["PipeAbstract"], resolve_pipe
     raise LibraryLoadingError(msg).with_error_code(CoreCode.METHOD_CYCLE).with_params(kind="pipe", cycle=loop_codes)
 
 
-def _chooses_a_way_out(*, pipe: "PipeAbstract", component: set[str], resolve_pipe: PipeResolver) -> bool:
-    """Whether the pipe chooses among outcomes one of which leaves the loops of `component`.
+def _pipes_that_can_end(
+    *,
+    pipes_by_key: dict[str, "PipeAbstract"],
+    callees_by_key: dict[str, list[str]],
+    cyclic_keys: set[str],
+    resolve_pipe: PipeResolver,
+) -> set[str]:
+    """The pipes whose run can end, rather than go round a loop for ever.
 
-    A `continue` leaves: the pipe returns without running anything. So does a pipe outside the component, from which none
-    of its loops can be reached again. A `fail` stops the run, which ends no loop the way the method means it to.
+    A pipe that runs every pipe it calls can end once each of them can. A condition (`PipeAbstract.chosen_outcomes`) can end
+    once one of its outcomes can: a `continue`, which runs nothing, a reference to no loaded pipe, which cannot call back
+    into this library, or a pipe that can end. A `fail` stops the run, which ends no loop the way the method means it to,
+    so it counts only for a condition on no loop (`cyclic_keys`).
     """
-    outcomes = pipe.chosen_outcomes()
-    if outcomes is None:
-        return False
+    ending_keys: set[str] = set()
+    pending_keys: list[str] = []
+    # For a pipe that runs all it calls, how many of its callees are not yet known to end.
+    unended_count_by_key: dict[str, int] = {}
+    callers_by_key: dict[str, list[str]] = {key: [] for key in callees_by_key}
+    for key, callee_keys in callees_by_key.items():
+        for callee_key in callee_keys:
+            callers_by_key[callee_key].append(key)
+    for key, callee_keys in callees_by_key.items():
+        outcomes = pipes_by_key[key].chosen_outcomes()
+        if outcomes is None:
+            unended_count_by_key[key] = len(callee_keys)
+            if not callee_keys:
+                ending_keys.add(key)
+                pending_keys.append(key)
+            continue
+        if _has_an_outcome_that_ends(outcomes=outcomes, is_on_a_loop=key in cyclic_keys, resolve_pipe=resolve_pipe):
+            ending_keys.add(key)
+            pending_keys.append(key)
+    while pending_keys:
+        ended_key = pending_keys.pop()
+        for caller_key in callers_by_key[ended_key]:
+            if caller_key in ending_keys:
+                continue
+            if caller_key in unended_count_by_key:
+                unended_count_by_key[caller_key] -= 1
+                if unended_count_by_key[caller_key] > 0:
+                    continue
+            # A condition calls only its outcomes, so one of them ending is a way out of it.
+            ending_keys.add(caller_key)
+            pending_keys.append(caller_key)
+    return ending_keys
+
+
+def _has_an_outcome_that_ends(*, outcomes: set[str], is_on_a_loop: bool, resolve_pipe: PipeResolver) -> bool:
+    """Whether a condition has an outcome that ends whatever the other pipes do.
+
+    That is a `continue`, a reference to no loaded pipe, or a `fail` when the condition is on no loop.
+    """
     for outcome in outcomes:
         if SpecialOutcome.is_fail(outcome):
+            if not is_on_a_loop:
+                return True
             continue
         if SpecialOutcome.is_continue(outcome):
             return True
-        target = resolve_pipe(outcome)
-        if target is None or target.visit_key not in component:
+        if resolve_pipe(outcome) is None:
             return True
     return False
 

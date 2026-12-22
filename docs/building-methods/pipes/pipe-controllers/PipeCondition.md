@@ -168,7 +168,7 @@ Process this document of unknown type, classified as $classification...
 
 ## Loops
 
-A condition may run a pipe that is already running above it, such as the sequence it is a step of, which makes a loop: the run goes round it again each time the condition chooses that outcome. A loop is valid when it passes through a `PipeCondition` with at least one outcome, mapped or the `default_outcome`, that leaves it: `continue`, or a pipe from which the loop cannot be reached again. `fail` does not leave a loop, since it ends the run.
+A condition may run a pipe that is already running above it, such as the sequence it is a step of, which makes a loop: the run goes round it again each time the condition chooses that outcome. A loop is valid when it passes through a `PipeCondition` with at least one outcome, mapped or the `default_outcome`, that leaves it: `continue`, or a pipe whose run can end, even when it goes round a loop of its own, or back into this one, as long as that loop has a way out too. `fail` does not leave a loop, since it ends the run.
 
 ```toml
 [pipe.draft_loop]
@@ -195,7 +195,7 @@ again = "draft_loop"
 
 Any controller can close a loop: a sequence's steps, a parallel's branches, a batch's branch pipe and a condition's outcomes are all followed.
 
-- **A loop with no way out is refused when the method loads**, with `method.cycle`, naming the loop in order, such as `draft_loop -> endless_review -> draft_loop`. A sequence that runs itself again with no condition on the way, or a condition whose every outcome leads back into the loop, is such a loop.
+- **A loop with no way out is refused when the method loads**, with `method.cycle`, naming the loop in order, such as `draft_loop -> endless_review -> draft_loop`. A sequence that runs itself again with no condition on the way, or a condition whose every outcome leads back into the loop with no other way out, is such a loop.
 - **A dry run follows a loop once.** The dry run of `pipelex validate` runs every outcome of a condition; when an outcome runs a pipe already being dry-run on the current path, that pipe is not dry-run again: the call is recorded as a loop back to it, its inputs are still checked, and it stands for the pipe's declared output. The pipes of the loop are each dry-run once on that path, and the way out is dry-run like any other outcome, so it validates as well.
 - **A run counts the loop's turns.** Each time the run starts a pipe again while it is still running below itself is one more turn of the loop, and the turn past the runtime's limit fails the run with `pipelex.deployment.loop_turn_limit_exceeded`, naming the loop and the turn. The limit is the runtime's, never written in a method: see [Loop Turn Limit](../../../configuration/config-practical/pipe-run-config.md#loop-turn-limit). Each turn has its own invocation path, so the run's graph and its progress show every turn.
 
