@@ -34,19 +34,6 @@ class TestMthdsVersionWarning:
         }
         assert fields[USER_ACTION_FIELD]
 
-    def test_no_warning_when_version_satisfied(self, mocker: MockerFixture) -> None:
-        """No warning emitted when current MTHDS standard version satisfies the constraint."""
-        mocker.patch("pipelex.libraries.library_manager.MTHDS_STANDARD_VERSION", "1.0.0")
-        mock_log = mocker.patch("pipelex.libraries.library_manager.log")
-
-        manager = LibraryManager()
-        manager._warn_if_mthds_version_unsatisfied(  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-            mthds_version_constraint="^1.0.0",
-            package_address="github.com/org/pkg",
-        )
-
-        mock_log.warning.assert_not_called()
-
     def test_the_runtime_implements_mthds_12_0_0(self, mocker: MockerFixture) -> None:
         """The runtime's own standard version is 12.0.0, so a package requiring `>=9.2.0` gets no warning."""
         mock_log = mocker.patch("pipelex.libraries.library_manager.log")

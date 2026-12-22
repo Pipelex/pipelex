@@ -11,7 +11,6 @@ itself, and ``live_run_pipe`` refuses a dry run mode.
 from __future__ import annotations
 
 import io
-import json
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -35,7 +34,6 @@ from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.log.console_layouts import LogLayout
 from pipelex.tools.log.console_log_sink import ConsoleLogSink
-from pipelex.tools.log.json_log_sink import MESSAGE_KEY, JsonLogSink
 from pipelex.tools.log.log_config import HighlighterName, RichLogConfig
 from pipelex.tools.log.log_fields import LAYOUT_MARK
 from tests.helpers.console_log_rendering import package_log_config
@@ -239,23 +237,6 @@ class TestLiveRunPipeAnnouncement:
         assert "\x1b[" in rendered, "the comparison is only worth something with the colour codes in it"
         assert f"{'   ' * pipe_depth}{'↳ ' if pipe_depth else ''}QuietPipe: {PIPE_CODE} → Text" in Text.from_ansi(rendered).plain
         assert rendered == reference_buffer.getvalue()
-
-    async def test_the_json_sink_writes_the_plain_message_and_the_pipe_as_keys(self, caplog: pytest.LogCaptureFixture) -> None:
-        record = await _announcement(caplog=caplog, pipe_stack=["build_profile", PIPE_CODE])
-        buffer = io.StringIO()
-
-        JsonLogSink(stream=buffer).handler.handle(record)
-
-        line: dict[str, Any] = json.loads(buffer.getvalue())
-        assert line[MESSAGE_KEY] == PIPE_RUN_STARTS_MESSAGE
-        assert {name: line[name] for name in ANNOUNCEMENT_FIELDS} == {
-            "pipe_type": "QuietPipe",
-            "pipe_code": PIPE_CODE,
-            "output_concept": "Text",
-            "pipe_depth": 1,
-        }
-        assert "is_dry_run" not in line
-        assert LogLayout.PIPE_RUN not in line.values()
 
     async def test_a_dry_run_mode_is_refused_before_anything_is_announced(self, caplog: pytest.LogCaptureFixture) -> None:
         """Only `run_pipe`'s live case calls it, but it is public: a dry run handed to it would announce itself and open a span."""

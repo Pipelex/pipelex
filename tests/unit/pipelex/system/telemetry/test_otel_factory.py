@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.trace import SpanContext, TraceFlags, TraceState
 
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
@@ -170,7 +171,9 @@ class TestOtelFactory:
     # --- make_run_otel_context tests ---
 
     def test_a_run_with_no_host_span_roots_its_own_sampled_trace(self) -> None:
-        otel_context = OtelFactory.make_run_otel_context(pipeline_run_id="run_123", pipe_code="my_pipe", host_span=None)
+        # The host has a current span, as when `join_host_trace` is off: the run joins only a span it is given.
+        with TracerProvider().get_tracer("host").start_as_current_span("host request"):
+            otel_context = OtelFactory.make_run_otel_context(pipeline_run_id="run_123", pipe_code="my_pipe", host_span=None)
 
         assert otel_context.trace_id == OtelFactory.make_trace_id(pipeline_run_id="run_123")
         assert otel_context.span_id == OTelConstants.OTEL_VIRTUAL_ROOT_PARENT_SPAN_ID

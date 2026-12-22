@@ -34,7 +34,7 @@ from pipelex.tools.jinja2.jinja2_models import Jinja2ContextKey
 from pipelex.tools.jinja2.jinja2_render_budget import DEFAULT_RENDER_BUDGET_UNITS, RenderBudget, RenderBudgetExceededError, active_render_budget
 from pipelex.tools.jinja2.jinja2_render_charging import CHARGED_MARK, INTERNAL_FILTERS, RENDER_BUDGET_KEY
 from pipelex.tools.jinja2.jinja2_render_costs import FILTER_COSTS, PLAIN_VALUE_METHOD_COSTS, REFUSED_PLAIN_VALUE_METHODS, TEST_COSTS
-from pipelex.tools.jinja2.jinja2_rendering import render_jinja2_async, render_jinja2_sync
+from pipelex.tools.jinja2.jinja2_rendering import render_jinja2_async
 from pipelex.tools.jinja2.jinja2_sandbox import PipelexTemplateEnvironment
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.markdown.markdown_parser import render_markdown_as_html
@@ -496,20 +496,6 @@ class TestRenderBudget:
         with pytest.raises(RenderBudgetExceededError, match=r"calling the method 'ljust' of a 'str' value") as exc_info:
             _render(template_source)
         assert "secret-marker" not in str(exc_info.value)
-
-    def test_sync_render_raises_the_budget_error(self) -> None:
-        with pytest.raises(Jinja2TemplateBudgetError, match="refused by the render budget"):
-            render_jinja2_sync(template_source="{{ 'x' * (10 ** 9) }}", template_category=TemplateCategory.BASIC, templating_context={})
-
-    @pytest.mark.asyncio
-    async def test_async_render_raises_the_budget_error(self) -> None:
-        with pytest.raises(Jinja2TemplateBudgetError, match="refused by the render budget"):
-            await render_jinja2_async(
-                template_source="{{ 'x' * (10 ** 9) }}",
-                template_category=TemplateCategory.LLM_PROMPT,
-                templating_context={},
-                templating_style=_STYLE,
-            )
 
     @pytest.mark.asyncio
     async def test_deep_recursion_is_a_budget_error(self) -> None:

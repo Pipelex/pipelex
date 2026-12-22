@@ -48,7 +48,7 @@ class TestFetchedInputFormatsInAnotherProcess:
         assert raised_there.value.problem_params() == raised_here.value.problem_params()
 
     async def test_the_enclosing_pipe_s_constraint_is_carried_and_judged_first(self):
-        """The inner step takes a workbook and the pipe enclosing it does not: the refusal names the enclosing pipe."""
+        """Both the inner step and the pipe enclosing it refuse the workbook: the refusal names the enclosing pipe, judged first."""
         outer = table_constraints(pipe_code="main", formats=["csv"])
         inner = table_constraints(pipe_code="read_scores", formats=["pdf"])
         with checking_fetched_files(constraints=outer), checking_fetched_files(constraints=inner):
