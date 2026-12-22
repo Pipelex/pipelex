@@ -2,6 +2,7 @@ from collections.abc import Mapping
 from typing import Any, Final, cast
 
 from pydantic import BaseModel, Field, SerializationInfo, SerializerFunctionWrapHandler, field_serializer, field_validator, model_serializer
+from pydantic.json_schema import GenerateJsonSchema
 
 from pipelex.core.concepts.concept import Concept
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
@@ -185,7 +186,12 @@ class StuffSpec(BaseModel):
         )
 
     def render_stuff_spec(
-        self, *, concept_provider: ConceptProviderAbstract, output_format: ConceptRepresentationFormat, max_fields: int | None
+        self,
+        *,
+        concept_provider: ConceptProviderAbstract,
+        output_format: ConceptRepresentationFormat,
+        max_fields: int | None,
+        schema_generator: type[GenerateJsonSchema] = GenerateJsonSchema,
     ) -> dict[str, Any]:
         """Render a representation of this stuff spec.
 
@@ -203,6 +209,8 @@ class StuffSpec(BaseModel):
             output_format: The format to generate (JSON, PYTHON, or SCHEMA)
             max_fields: For the JSON and PYTHON formats, the most fields the example renders before a nested class is
                 named rather than expanded; `None` expands every nested class, which only a SCHEMA render may pass.
+            schema_generator: For the SCHEMA format, pydantic's JSON Schema generator: the default states the content
+                class as the runtime holds it, `CallerInputJsonSchema` what a caller sends. The other formats ignore it.
 
         Returns:
             Dictionary with concept and content structure,
@@ -221,5 +229,6 @@ class StuffSpec(BaseModel):
             output_format=output_format,
             multiplicity=self.multiplicity,
             max_fields=max_fields,
+            schema_generator=schema_generator,
         )
         return json_value
