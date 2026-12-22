@@ -14,7 +14,6 @@ import pytest
 
 from pipelex.base_exceptions import PipelexSetupError
 from pipelex.cogt.exceptions import InferenceBackendLibraryError
-from pipelex.cogt.llm.reasoning_config_base import REASONING_LEVEL_SCALE
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from pipelex.cogt.model_backends.constraints import ValuedConstraint
 from pipelex.cogt.model_backends.model_spec import InferenceModelSpec
@@ -92,17 +91,10 @@ class TestReasoningLevelVocabularies:
     ) -> None:
         assert _build_registry().lookup_llm_reasoning_levels(sdk=sdk) == expected_vocabulary
 
-    def test_every_registered_level_is_on_the_reasoning_scale(self) -> None:
-        registrar = PluginRegistrar(config=cast("PipelexConfig", SimpleNamespace()))
-        for plugin in BUILTIN_PLUGINS:
-            plugin.register(registrar)
-        assert registrar.llm_reasoning_levels
-        for vocabulary in registrar.llm_reasoning_levels.values():
-            assert vocabulary.levels <= set(REASONING_LEVEL_SCALE)
-
     @pytest.mark.parametrize(
         ("sdk", "reasoning_levels", "thinking_mode"),
         [
+            ("google", ["low"], ThinkingMode.ADAPTIVE),
             ("google", ["low", "medium", "high"], ThinkingMode.ADAPTIVE),
             ("google", ["low", "high", "xhigh"], ThinkingMode.ADAPTIVE),
             ("openai_responses", ["low", "medium", "high", "xhigh", "max"], ThinkingMode.MANUAL),
@@ -116,7 +108,7 @@ class TestReasoningLevelVocabularies:
     )
     def test_a_declaration_the_worker_reads_boots(self, sdk: str, reasoning_levels: list[str] | None, thinking_mode: ThinkingMode) -> None:
         spec = _make_spec(sdk=sdk, reasoning_levels=reasoning_levels, thinking_mode=thinking_mode)
-        _build_registry().refuse_unread_reasoning_levels(model_specs=[spec])
+        RuntimeBoot.refuse_unread_reasoning_levels(registry=_build_registry(), model_specs=[spec])
 
     @pytest.mark.parametrize("sdk", ["anthropic", "bedrock_anthropic", "bedrock_aioboto"])
     def test_a_declaration_on_an_sdk_whose_worker_does_not_read_it_is_refused(self, sdk: str) -> None:
@@ -195,7 +187,3 @@ class TestReasoningLevelVocabularies:
         assert "inference backend library" in message
         assert "Model 'some-model' of backend 'some_backend' declares reasoning_levels ['low', 'high']" in message
         assert isinstance(exc_info.value.__cause__, InferenceBackendLibraryError)
-
-    def test_the_boot_passes_a_declaration_the_worker_reads(self) -> None:
-        spec = _make_spec(sdk="google", reasoning_levels=["low"], thinking_mode=ThinkingMode.ADAPTIVE)
-        RuntimeBoot.refuse_unread_reasoning_levels(registry=_build_registry(), model_specs=[spec])

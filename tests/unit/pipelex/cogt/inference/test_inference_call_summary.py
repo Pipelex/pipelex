@@ -10,9 +10,6 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import StatusCode
 from posthog import Posthog
 from typing_extensions import override
@@ -73,7 +70,6 @@ from pipelex.system.telemetry.otel_constants import GenAISpanAttr, InferenceKind
 from pipelex.system.telemetry.posthog_span_exporter import PostHogSpanExporter
 from pipelex.system.telemetry.telemetry_config import TelemetryRedactionConfig
 from pipelex.system.telemetry.telemetry_identity import RunIdentityPolicy
-from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
 from pipelex.tools.log.console_layouts import LogLayout
 from pipelex.tools.log.json_log_sink import LOGGER_KEY, MESSAGE_KEY, JsonLogSink
 from pipelex.tools.log.log_fields import LAYOUT_MARK, attached_field_names
@@ -87,6 +83,8 @@ from tests.unit.pipelex.providers.reportlab.reportlab_test_helpers import report
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterator
 
+    from opentelemetry.sdk.trace import ReadableSpan
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
     from pytest_mock import MockerFixture
 
     from pipelex.cogt.doc_gen.render_job import RenderJob, RenderResources
@@ -417,16 +415,6 @@ def fixed_clock(mocker: MockerFixture) -> None:
     """Every call starts at the same reading and ends 1.25 s later, so its duration is known."""
     mocker.patch("pipelex.tools.log.summary_event.start_clock", return_value=STARTED_AT)
     mocker.patch("pipelex.tools.log.summary_fields.perf_counter", return_value=ENDED_AT)
-
-
-@pytest.fixture
-def span_exporter(mocker: MockerFixture) -> InMemorySpanExporter:
-    """The runtime's tracer, replaced by one exporting to memory, so the test reads back the span the worker started."""
-    exporter = InMemorySpanExporter()
-    provider = TracerProvider()
-    provider.add_span_processor(SimpleSpanProcessor(exporter))
-    mocker.patch.object(TelemetryManagerAbstract, "get_instance_tracer", return_value=provider.get_tracer(__name__))
-    return exporter
 
 
 @pytest.fixture

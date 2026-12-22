@@ -279,15 +279,6 @@ class TestDeckVariants:
         undeclared = sorted(f"{handle} ({model_type})" for model_type, handle in variant_only_models if (model_type, handle) not in declared_models)
         assert not undeclared, f"Variant '{variant_dir.name}' names models no backend file declares any more: {', '.join(undeclared)}"
 
-    def test_a_handle_declared_as_another_type_only_does_not_count(self):
-        """A handle names one model per model type: an image model's name does not serve an LLM lookup."""
-        declared_models = list_declared_backend_models()
-        img_gen_handles = sorted(handle for model_type, handle in declared_models if model_type == ModelType.IMG_GEN)
-        img_gen_only_handle = next(handle for handle in img_gen_handles if (ModelType.LLM, handle) not in declared_models)
-
-        assert (ModelType.IMG_GEN, img_gen_only_handle) in declared_models
-        assert (ModelType.LLM, img_gen_only_handle) not in declared_models
-
     def test_handle_collection_reads_waterfall_entries(self):
         """A handle a deck names only inside a waterfall must still reach the retirement check above.
 

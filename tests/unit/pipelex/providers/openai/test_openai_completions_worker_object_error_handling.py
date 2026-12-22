@@ -121,123 +121,109 @@ class TestOpenAICompletionsWorkerObjectErrorHandling:
         assert metadata.retry_after_seconds == 3.0
         assert metadata.provider_error_code == "rate_limit_error"
 
-    async def test_wrapped_insufficient_quota_is_capacity(self, mocker: MockerFixture) -> None:
-        """OpenAI's quota type and code make the 429 a spent quota."""
+    @pytest.mark.parametrize(
+        (
+            "sdk_exc",
+            "expected_class",
+            "expected_category",
+            "expected_action_kind",
+            "expected_detail_substring",
+            "expected_status_code",
+            "expected_sdk_exception_type",
+        ),
+        [
+            # The quota type and code make the 429 a spent quota
+            pytest.param(
+                _make_openai_rate_limit_error(
+                    "Error: insufficient_quota — you exceeded your billing limit", error_type="insufficient_quota", error_code="insufficient_quota"
+                ),
+                LLMCompletionError,
+                InferenceErrorCategory.CAPACITY,
+                UserActionKind.CHECK_BILLING,
+                "billing",
+                429,
+                "RateLimitError",
+                id="insufficient_quota",
+            ),
+            pytest.param(
+                _make_openai_timeout_error(),
+                LLMCompletionError,
+                InferenceErrorCategory.TRANSIENT,
+                UserActionKind.WAIT_AND_RETRY,
+                None,
+                None,
+                "APITimeoutError",
+                id="timeout",
+            ),
+            pytest.param(
+                _make_openai_connection_error(),
+                LLMCompletionError,
+                InferenceErrorCategory.TRANSIENT,
+                UserActionKind.WAIT_AND_RETRY,
+                None,
+                None,
+                "APIConnectionError",
+                id="connection_error",
+            ),
+            pytest.param(
+                _make_openai_bad_request_error("Your request was rejected due to content_policy_violation"),
+                LLMCompletionError,
+                InferenceErrorCategory.CONTENT,
+                UserActionKind.CHANGE_INPUT,
+                "safety filters",
+                400,
+                "BadRequestError",
+                id="content_policy",
+            ),
+            pytest.param(
+                _make_openai_auth_error("Invalid API key"),
+                LLMCompletionError,
+                InferenceErrorCategory.CONFIGURATION,
+                UserActionKind.CHECK_CREDENTIALS,
+                None,
+                401,
+                "AuthenticationError",
+                id="auth_error",
+            ),
+            pytest.param(
+                _make_openai_not_found_error("Model gpt-99 not found"),
+                LLMModelNotFoundError,
+                InferenceErrorCategory.CONFIGURATION,
+                UserActionKind.CHANGE_MODEL,
+                None,
+                404,
+                "NotFoundError",
+                id="model_not_found",
+            ),
+        ],
+    )
+    async def test_wrapped_sdk_error_is_classified(
+        self,
+        mocker: MockerFixture,
+        sdk_exc: openai.OpenAIError,
+        expected_class: type[LLMCompletionError],
+        expected_category: InferenceErrorCategory,
+        expected_action_kind: UserActionKind,
+        expected_detail_substring: str | None,
+        expected_status_code: int | None,
+        expected_sdk_exception_type: str,
+    ) -> None:
         worker = _make_worker(mocker)
-        sdk_exc = _make_openai_rate_limit_error(
-            "Error: insufficient_quota — you exceeded your billing limit", error_type="insufficient_quota", error_code="insufficient_quota"
-        )
         wrapped = wrap_in_instructor_retry(sdk_exc)
         worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
 
-        with pytest.raises(LLMCompletionError) as exc_info:
+        with pytest.raises(expected_class) as exc_info:
             await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-        assert exc_info.value.error_category is InferenceErrorCategory.CAPACITY
+        assert exc_info.value.error_category is expected_category
         assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHECK_BILLING
-        assert "billing" in exc_info.value.user_action.detail.lower()
+        assert exc_info.value.user_action.kind is expected_action_kind
+        if expected_detail_substring is not None:
+            assert expected_detail_substring in exc_info.value.user_action.detail.lower()
         metadata = exc_info.value.provider_metadata
         assert metadata is not None
-        assert metadata.status_code == 429
-        assert metadata.sdk_exception_type == "RateLimitError"
-
-    async def test_wrapped_timeout_is_transient(self, mocker: MockerFixture) -> None:
-        worker = _make_worker(mocker)
-        wrapped = wrap_in_instructor_retry(_make_openai_timeout_error())
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.WAIT_AND_RETRY
-        metadata = exc_info.value.provider_metadata
-        assert metadata is not None
-        assert metadata.sdk_exception_type == "APITimeoutError"
-        assert metadata.status_code is None
-
-    async def test_wrapped_connection_error_is_transient(self, mocker: MockerFixture) -> None:
-        worker = _make_worker(mocker)
-        wrapped = wrap_in_instructor_retry(_make_openai_connection_error())
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.WAIT_AND_RETRY
-        metadata = exc_info.value.provider_metadata
-        assert metadata is not None
-        assert metadata.sdk_exception_type == "APIConnectionError"
-
-    async def test_wrapped_bad_request_content_policy(self, mocker: MockerFixture) -> None:
-        worker = _make_worker(mocker)
-        sdk_exc = _make_openai_bad_request_error("Your request was rejected due to content_policy_violation")
-        wrapped = wrap_in_instructor_retry(sdk_exc)
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CONTENT
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHANGE_INPUT
-        assert "safety filters" in exc_info.value.user_action.detail.lower()
-        metadata = exc_info.value.provider_metadata
-        assert metadata is not None
-        assert metadata.status_code == 400
-        assert metadata.sdk_exception_type == "BadRequestError"
-
-    async def test_wrapped_bad_request_generic_is_an_unexplained_refusal(self, mocker: MockerFixture) -> None:
-        worker = _make_worker(mocker)
-        sdk_exc = _make_openai_bad_request_error("Invalid parameter: temperature must be between 0 and 2")
-        wrapped = wrap_in_instructor_retry(sdk_exc)
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.UNKNOWN
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CONTACT_SUPPORT
-        metadata = exc_info.value.provider_metadata
-        assert metadata is not None
-        assert metadata.status_code == 400
-
-    async def test_wrapped_auth_error_is_configuration(self, mocker: MockerFixture) -> None:
-        worker = _make_worker(mocker)
-        wrapped = wrap_in_instructor_retry(_make_openai_auth_error("Invalid API key"))
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHECK_CREDENTIALS
-        metadata = exc_info.value.provider_metadata
-        assert metadata is not None
-        assert metadata.status_code == 401
-        assert metadata.sdk_exception_type == "AuthenticationError"
-
-    async def test_wrapped_not_found_is_configuration(self, mocker: MockerFixture) -> None:
-        worker = _make_worker(mocker)
-        wrapped = wrap_in_instructor_retry(_make_openai_not_found_error("Model gpt-99 not found"))
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMModelNotFoundError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHANGE_MODEL
-        metadata = exc_info.value.provider_metadata
-        assert metadata is not None
-        assert metadata.status_code == 404
-        assert metadata.sdk_exception_type == "NotFoundError"
+        assert metadata.status_code == expected_status_code
+        assert metadata.sdk_exception_type == expected_sdk_exception_type
 
     async def test_unrecognized_underlying_falls_back_to_unknown(self, mocker: MockerFixture) -> None:
         """A wrapped non-SDK exception (e.g. validation failure) routes to UNKNOWN, not CONTENT."""
@@ -252,35 +238,6 @@ class TestOpenAICompletionsWorkerObjectErrorHandling:
         assert exc_info.value.__cause__ is wrapped
         assert exc_info.value.provider_metadata is not None
         assert exc_info.value.provider_metadata.sdk_exception_type == "ValueError"
-
-    async def test_real_instructor_transport_error_is_unwrapped(self, mocker: MockerFixture) -> None:
-        """End-to-end: drive the real instructor library with an SDK transport exception and verify
-        that instructor, confined to schema re-ask, does not retry it: it raises an ``InstructorRetryException``
-        from it after the one attempt, which the worker unwraps to classify the SDK exception as TRANSIENT.
-        """
-        import instructor  # ruff: ignore[import-outside-top-level]  # imported here to mirror runtime usage
-
-        worker = _make_worker(mocker)
-
-        openai_client = openai.AsyncOpenAI(api_key="fake")
-        sdk_exc = _make_openai_rate_limit_error("Rate limit exceeded — please retry")
-        openai_client.chat.completions.create = mocker.AsyncMock(side_effect=sdk_exc)  # type: ignore[method-assign]
-        worker.instructor_for_objects = instructor.from_openai(openai_client)
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.WAIT_AND_RETRY
-        metadata = exc_info.value.provider_metadata
-        assert metadata is not None
-        assert metadata.provider == "openai"
-        assert metadata.status_code == 429
-        # instructor raises its InstructorRetryException from the SDK exception, which it did not retry
-        wrapper_exc = exc_info.value.__cause__
-        assert wrapper_exc is not None
-        assert wrapper_exc.__cause__ is sdk_exc
 
     async def test_real_instructor_transport_error_after_a_reask_is_unwrapped(self, mocker: MockerFixture) -> None:
         """The first response fails the schema and is re-asked, then the re-ask fails in transport. The

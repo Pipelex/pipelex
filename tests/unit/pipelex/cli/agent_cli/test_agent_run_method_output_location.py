@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -19,13 +18,6 @@ RUN_METHOD_MODULE = "pipelex.cli.agent_cli.commands.run.method_cmd"
 
 class TestAgentRunMethodOutputLocation:
     """A fetched method's clone is deleted at process exit — its run outputs must land somewhere durable."""
-
-    @pytest.fixture
-    def tty_stdin(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Make stdin look like a TTY so parse_cli_inputs skips the stdin fallback."""
-        mock_stdin = io.StringIO("")
-        mock_stdin.isatty = lambda: True  # type: ignore[assignment]
-        monkeypatch.setattr("sys.stdin", mock_stdin)
 
     def _patch_method_run(self, mocker: MockerFixture, *, method_dir: Path, fetched: bool) -> Any:
         """Patch method resolution + runner dependencies; return the run_pipeline_core mock."""

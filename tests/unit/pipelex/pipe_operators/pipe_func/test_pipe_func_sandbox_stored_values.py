@@ -1,6 +1,5 @@
 import asyncio
 import json
-import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -11,34 +10,25 @@ import pytest
 from mthds.protocol.problem.registry import CoreCode
 from pytest_mock import MockerFixture
 
-from pipelex.config import get_config
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
-from pipelex.core.method_trees.tree_files import write_call_files
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
-from pipelex.interpreter_hub import get_library_manager, scoped_current_library
 from pipelex.libraries.concepts_libraries import typed_by_crate_concepts
-from pipelex.libraries.pipe_func_call_files import read_pipe_func_call_files
-from pipelex.pipe_operators.func import pipe_func_transported_entrypoint
-from pipelex.pipe_operators.func.direct_pipe_func_executor import TRANSPORTED_LIBRARY_ID
-from pipelex.pipe_operators.func.pipe_func_execution_dtos import PipeFuncExecutionRequest, PipeFuncExecutionResponse
+from pipelex.pipe_operators.func.pipe_func_execution_dtos import PipeFuncExecutionRequest
 from pipelex.pipe_operators.func.pipe_func_execution_transport import (
-    build_pipe_func_execution_request,
     inline_stored_values_for_sandbox,
     pipe_func_execution_result_from_response,
     store_large_values_of_sandbox_response,
 )
-from pipelex.pipe_run.pipe_run_params import PipeRunParams
-from pipelex.pipelex import Pipelex
 from pipelex.pipeline.exceptions import PipelineInputFileFormatError
 from pipelex.system.entry_file_reads import entry_file_url_digest
 from pipelex.system.fetched_file_constraints import FetchedFileConstraint, FetchedFileConstraints
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
-from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.misc.fetched_file_checks import fetched_file_constraints_in_force
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
+from tests.unit.pipelex.pipe_operators.pipe_func.sandbox_helpers import run_in_sandbox, sandbox_hosted_request
 from tests.unit.pipelex.tools.misc.served_response import served_response
 
 READ_SCOPE = "org_abc"
@@ -76,60 +66,24 @@ async def summarize_notes(working_memory: WorkingMemory) -> TextContent:
 @contextmanager
 def _notes_request(*, tmp_path: Path, notes_url: str, constraints: FetchedFileConstraints = ()) -> Generator[PipeFuncExecutionRequest, None, None]:
     """The request a sandbox-hosted deployment builds for the step, its notes a stored text, its library open while the call runs."""
-    method_dir = tmp_path / "notes_method"
-    (method_dir / "notes_funcs").mkdir(parents=True)
-    (method_dir / "notes.mthds").write_text(_NOTES_MTHDS, encoding="utf-8")
-    (method_dir / "notes_funcs" / "summary.py").write_text(_NOTES_FUNC, encoding="utf-8")
-
-    pipe_func_config = get_config().interpreter.pipe_func
-    previous_mode = pipe_func_config.execution_mode
-    pipe_func_config.execution_mode = "local_sandbox"
-    library_manager = get_library_manager()
-    try:
-        build_library_id, _ = library_manager.open_library()
-        try:
-            with scoped_current_library(library_id=build_library_id):
-                library_manager.load_libraries(library_id=build_library_id, library_dirs=[method_dir])
-                notes_stuff = StuffFactory.make_stuff(
-                    concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.TEXT),
-                    content=TextContent(url=notes_url),
-                    name="notes",
-                )
-                yield build_pipe_func_execution_request(
-                    job_metadata=JobMetadata(
-                        run_metadata=RunMetadata(storage_scope=STORAGE_SCOPE, read_scope=READ_SCOPE, user_id="user", pipeline_run_id="run"),
-                        fetched_file_constraints=constraints,
-                    ),
-                    pipe_code="notes_demo.summarize_notes",
-                    function_name="notes_funcs.summary.summarize_notes",
-                    working_memory=WorkingMemoryFactory.make_from_single_stuff(notes_stuff),
-                    pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
-                )
-        finally:
-            library_manager.teardown(library_id=build_library_id)
-    finally:
-        pipe_func_config.execution_mode = previous_mode
-
-
-def _run_in_sandbox(*, mocker: MockerFixture, request: PipeFuncExecutionRequest, work_dir: Path) -> PipeFuncExecutionResponse:
-    """Run the entrypoint as a sandbox runs it, with no storage provider at all, and read its response back."""
-    request_path = work_dir / "request.json"
-    result_path = work_dir / "result.json"
-    tree_root = work_dir / "tree"
-    tree_root.mkdir()
-    request_path.write_text(request.model_dump_json(), encoding="utf-8")
-    assert request.tree_digest is not None
-    call_files = asyncio.run(read_pipe_func_call_files(tree_digest=request.tree_digest, read_scope=None))
-    write_call_files(files=call_files, destination=tree_root)
-    mocker.patch.object(sys, "argv", ["pipe_func_transported_entrypoint", str(request_path), str(result_path), str(tree_root)])
-    mocker.patch.object(Pipelex, "make")
-    mocker.patch.object(Pipelex, "teardown_if_needed")
-    with scoped_current_library(library_id=TRANSPORTED_LIBRARY_ID):
-        try:
-            pipe_func_transported_entrypoint.main()
-        finally:
-            get_library_manager().teardown(library_id=TRANSPORTED_LIBRARY_ID)
-    return PipeFuncExecutionResponse.model_validate_json(result_path.read_text(encoding="utf-8"))
+    notes_stuff = StuffFactory.make_stuff(
+        concept=ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.TEXT),
+        content=TextContent(url=notes_url),
+        name="notes",
+    )
+    with sandbox_hosted_request(
+        method_dir=tmp_path / "notes_method",
+        mthds=_NOTES_MTHDS,
+        function_source=_NOTES_FUNC,
+        pipe_code="notes_demo.summarize_notes",
+        function_name="notes_funcs.summary.summarize_notes",
+        working_memory=WorkingMemoryFactory.make_from_single_stuff(notes_stuff),
+        job_metadata=JobMetadata(
+            run_metadata=RunMetadata(storage_scope=STORAGE_SCOPE, read_scope=READ_SCOPE, user_id="user", pipeline_run_id="run"),
+            fetched_file_constraints=constraints,
+        ),
+    ) as request:
+        yield request
 
 
 class TestPipeFuncSandboxStoredValues:
@@ -151,7 +105,7 @@ class TestPipeFuncSandboxStoredValues:
             inline_request = asyncio.run(inline_stored_values_for_sandbox(request=request))
             assert notes_url not in inline_request.model_dump_json()
             assert inline_request.working_memory_raw["root"]["notes"]["content"] == {"text": NOTES_TEXT}
-            sandbox_response = _run_in_sandbox(mocker=mocker, request=inline_request, work_dir=tmp_path)
+            sandbox_response = run_in_sandbox(mocker=mocker, request=inline_request, work_dir=tmp_path)
 
         # The sandbox reached no storage, so the output came back inline, beside the notes it received.
         sandbox_root = sandbox_response.output_memory_raw["root"]

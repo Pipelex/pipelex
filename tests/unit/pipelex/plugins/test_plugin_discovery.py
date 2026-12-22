@@ -165,96 +165,43 @@ class TestPluginDiscovery:
             _build_registrar_with(mocker=mocker, plugins=[future_plugin])
         assert "from_the_future" in str(exc_info.value)
 
-    def test_a_plugin_written_before_validators_received_the_read_scope_is_refused(self, mocker: MockerFixture) -> None:
-        """Plugin API v7 handed validators no `read_scope`; a v7 validator would fail on its first validation."""
-        v7_plugin = _InferencePlugin(name="written_against_v7", sdk="v7_sdk", targets_api=7)
+    @pytest.mark.parametrize(
+        "targets_api",
+        [
+            # Handed validators no `read_scope`: a validator would fail on its first validation
+            pytest.param(7, id="v7-before-validators-received-the-read-scope"),
+            # Took HTTP error mappers returning a report, which the host no longer reads
+            pytest.param(8, id="v8-before-failures-crossed-as-problems"),
+            # Called a bundle validator without `request_id`: a validator would refuse the keyword on its first validation
+            pytest.param(9, id="v9-before-validators-received-the-request-id"),
+            # Render jobs had no `table_fill`, and content generators no `read_table` leaf: an engine would replace a Table's
+            # rows when asked to append, and a content generator would fail a spreadsheet step with a deployment fault
+            pytest.param(10, id="v10-before-table-fills-and-the-table-read-leaf"),
+            # Content generators took a rendered prompt and returned the value alone, with no `load_stored_texts` leaf:
+            # one would refuse the `unrendered_prompt` keyword on its first LLM step
+            pytest.param(11, id="v11-before-prompts-rendered-in-the-leaf"),
+            # Content generators returned a generated text bare, and took no `output_mime_type`
+            pytest.param(12, id="v12-before-large-texts-were-stored-in-the-leaf"),
+            # Content generators read a table by `table_name`, where `read_table` now takes `table_selector`
+            pytest.param(13, id="v13-before-the-table-selector"),
+            # Content generators could inherit `make_transcript` and `make_speech_audio`, refusing at the first audio step
+            pytest.param(14, id="v14-before-the-audio-leaves-were-reached"),
+            # Content generators lack `check_input_contracts`, which the entry pipe's input gate now calls
+            pytest.param(15, id="v15-before-the-input-contract-check-leaf"),
+            # Content generators lack `read_file_heads`, which a step judging file formats now calls
+            pytest.param(16, id="v16-before-the-file-head-leaf"),
+            # Still published `extract_gateway_metadata`, which the Inference SPI no longer carries
+            pytest.param(17, id="v17-while-the-spi-carried-the-gateway-distiller"),
+        ],
+    )
+    def test_a_plugin_written_against_an_older_api_is_refused(self, mocker: MockerFixture, targets_api: int) -> None:
+        """Each bump of the plugin API adds the version it leaves behind, with what a plugin written against it would break on."""
+        assert targets_api < PLUGIN_API_VERSION
+        plugin_name = f"written_against_v{targets_api}"
+        old_plugin = _InferencePlugin(name=plugin_name, sdk="old_sdk", targets_api=targets_api)
         with pytest.raises(PluginApiVersionMismatchError) as exc_info:
-            _build_registrar_with(mocker=mocker, plugins=[v7_plugin])
-        assert "written_against_v7" in str(exc_info.value)
-
-    def test_a_plugin_written_before_failures_crossed_as_problems_is_refused(self, mocker: MockerFixture) -> None:
-        """Plugin API v8 took HTTP error mappers returning a report; a v8 plugin's mapper would hand the host a report it no longer reads."""
-        v8_plugin = _InferencePlugin(name="written_against_v8", sdk="v8_sdk", targets_api=8)
-        with pytest.raises(PluginApiVersionMismatchError) as exc_info:
-            _build_registrar_with(mocker=mocker, plugins=[v8_plugin])
-        assert "written_against_v8" in str(exc_info.value)
-
-    def test_a_plugin_written_before_validators_received_the_request_id_is_refused(self, mocker: MockerFixture) -> None:
-        """Plugin API v9 called a bundle validator without `request_id`; a v9 validator would refuse the keyword on its first validation."""
-        v9_plugin = _InferencePlugin(name="written_against_v9", sdk="v9_sdk", targets_api=9)
-        with pytest.raises(PluginApiVersionMismatchError) as exc_info:
-            _build_registrar_with(mocker=mocker, plugins=[v9_plugin])
-        assert "written_against_v9" in str(exc_info.value)
-
-    def test_a_plugin_written_before_table_fills_and_the_table_read_leaf_is_refused(self, mocker: MockerFixture) -> None:
-        """Plugin API v10 render jobs had no `table_fill` and content generators no `read_table` leaf.
-
-        A v10 engine would replace a Table's rows when asked to append, and a v10 content generator would fail a
-        spreadsheet step with a deployment fault.
-        """
-        v10_plugin = _InferencePlugin(name="written_against_v10", sdk="v10_sdk", targets_api=10)
-        with pytest.raises(PluginApiVersionMismatchError) as exc_info:
-            _build_registrar_with(mocker=mocker, plugins=[v10_plugin])
-        assert "written_against_v10" in str(exc_info.value)
-
-    def test_a_plugin_written_before_prompts_rendered_in_the_leaf_is_refused(self, mocker: MockerFixture) -> None:
-        """Plugin API v11 content generators took a rendered prompt and returned the value alone, with no `load_stored_texts` leaf.
-
-        A v11 content generator would refuse the `unrendered_prompt` keyword on its first LLM step.
-        """
-        v11_plugin = _InferencePlugin(name="written_against_v11", sdk="v11_sdk", targets_api=11)
-        with pytest.raises(PluginApiVersionMismatchError) as exc_info:
-            _build_registrar_with(mocker=mocker, plugins=[v11_plugin])
-        assert "written_against_v11" in str(exc_info.value)
-        assert PLUGIN_API_VERSION > 11
-
-    def test_a_plugin_written_before_large_texts_were_stored_in_the_leaf_is_refused(self, mocker: MockerFixture) -> None:
-        """Plugin API v12 content generators returned a generated text bare, and took no `output_mime_type`."""
-        v12_plugin = _InferencePlugin(name="written_against_v12", sdk="v12_sdk", targets_api=12)
-        with pytest.raises(PluginApiVersionMismatchError) as exc_info:
-            _build_registrar_with(mocker=mocker, plugins=[v12_plugin])
-        assert "written_against_v12" in str(exc_info.value)
-        assert PLUGIN_API_VERSION > 12
-
-    def test_a_plugin_written_before_the_table_selector_is_refused(self, mocker: MockerFixture) -> None:
-        """Plugin API v13 content generators read a table by `table_name`, where `read_table` now takes `table_selector`."""
-        v13_plugin = _InferencePlugin(name="written_against_v13", sdk="v13_sdk", targets_api=13)
-        with pytest.raises(PluginApiVersionMismatchError) as exc_info:
-            _build_registrar_with(mocker=mocker, plugins=[v13_plugin])
-        assert "written_against_v13" in str(exc_info.value)
-        assert PLUGIN_API_VERSION > 13
-
-    def test_a_plugin_written_before_the_audio_leaves_were_reached_is_refused(self, mocker: MockerFixture) -> None:
-        """Plugin API v14 content generators could inherit `make_transcript` and `make_speech_audio` refusing at the first audio step."""
-        v14_plugin = _InferencePlugin(name="written_against_v14", sdk="v14_sdk", targets_api=14)
-        with pytest.raises(PluginApiVersionMismatchError) as exc_info:
-            _build_registrar_with(mocker=mocker, plugins=[v14_plugin])
-        assert "written_against_v14" in str(exc_info.value)
-        assert PLUGIN_API_VERSION > 14
-
-    def test_a_plugin_written_before_the_input_contract_check_leaf_is_refused(self, mocker: MockerFixture) -> None:
-        """Plugin API v15 content generators lack `check_input_contracts`, which the entry pipe's input gate now calls."""
-        v15_plugin = _InferencePlugin(name="written_against_v15", sdk="v15_sdk", targets_api=15)
-        with pytest.raises(PluginApiVersionMismatchError) as exc_info:
-            _build_registrar_with(mocker=mocker, plugins=[v15_plugin])
-        assert "written_against_v15" in str(exc_info.value)
-        assert PLUGIN_API_VERSION > 15
-
-    def test_a_plugin_written_before_the_file_head_leaf_is_refused(self, mocker: MockerFixture) -> None:
-        """Plugin API v16 content generators lack `read_file_heads`, which a step judging file formats now calls."""
-        v16_plugin = _InferencePlugin(name="written_against_v16", sdk="v16_sdk", targets_api=16)
-        with pytest.raises(PluginApiVersionMismatchError) as exc_info:
-            _build_registrar_with(mocker=mocker, plugins=[v16_plugin])
-        assert "written_against_v16" in str(exc_info.value)
-        assert PLUGIN_API_VERSION > 16
-
-    def test_a_plugin_written_while_the_spi_carried_the_gateway_distiller_is_refused(self, mocker: MockerFixture) -> None:
-        """Plugin API v17 still published `extract_gateway_metadata`, which the Inference SPI no longer carries."""
-        v17_plugin = _InferencePlugin(name="written_against_v17", sdk="v17_sdk", targets_api=17)
-        with pytest.raises(PluginApiVersionMismatchError) as exc_info:
-            _build_registrar_with(mocker=mocker, plugins=[v17_plugin])
-        assert "written_against_v17" in str(exc_info.value)
-        assert PLUGIN_API_VERSION > 17
+            _build_registrar_with(mocker=mocker, plugins=[old_plugin])
+        assert plugin_name in str(exc_info.value)
 
     def test_duplicate_inference_backend_names_both(self, mocker: MockerFixture) -> None:
         with pytest.raises(DuplicateInferenceBackendError) as exc_info:

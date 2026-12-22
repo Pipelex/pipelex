@@ -7,9 +7,6 @@ from openai import AsyncOpenAI
 from openai.types import CompletionUsage
 from openai.types.chat import ChatCompletion, ChatCompletionMessage
 from openai.types.chat.chat_completion import Choice
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import StatusCode
 
 from pipelex.cogt.exceptions import LLMCompletionError, LLMCompletionRefusedError, LLMCompletionTruncatedError
@@ -26,13 +23,13 @@ from pipelex.providers.openai.openai_completions_llm_worker import OpenAIComplet
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.system.job_metadata import JobMetadata, OtelContext, RunMetadata
 from pipelex.system.telemetry.otel_constants import GenAISpanAttr
-from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
 from tests.helpers.completion_stop import STOP_TEST_PARTIAL_TEXT, STOP_TEST_PIPE_CODE
 
 if TYPE_CHECKING:
     from typing import Literal
 
     from opentelemetry.sdk.trace import ReadableSpan
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
     from pytest_mock import MockerFixture, MockType
 
 INPUT_TOKENS = 50
@@ -110,16 +107,6 @@ def _assert_reported_once_with_its_usage(*, reporting_delegate: MockType, llm_jo
     assert tokens_usage.nb_tokens_by_category[TokenCategory.INPUT] == INPUT_TOKENS
     assert tokens_usage.nb_tokens_by_category[TokenCategory.OUTPUT] == OUTPUT_TOKENS
     assert llm_job.job_metadata.completed_at is not None
-
-
-@pytest.fixture
-def span_exporter(mocker: MockerFixture) -> InMemorySpanExporter:
-    """The runtime's tracer, replaced by one exporting to memory, so the test reads back the span the worker started."""
-    exporter = InMemorySpanExporter()
-    provider = TracerProvider()
-    provider.add_span_processor(SimpleSpanProcessor(exporter))
-    mocker.patch.object(TelemetryManagerAbstract, "get_instance_tracer", return_value=provider.get_tracer(__name__))
-    return exporter
 
 
 @pytest.mark.asyncio(loop_scope="class")
