@@ -155,7 +155,7 @@ jobs:
         run: |
           sudo apt-get update
           for attempt in 1 2 3; do
-            if sudo timeout 1 apt-get install -y --no-install-recommends --download-only ffmpeg; then break; fi
+            if sudo timeout 150 apt-get install -y --no-install-recommends --download-only ffmpeg; then break; fi
             if [ "$attempt" = 3 ]; then echo "::error::The FFmpeg download did not finish in three attempts."; exit 1; fi
             echo "::warning::FFmpeg download attempt $attempt was too slow or failed; retrying."
           done
