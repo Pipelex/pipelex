@@ -121,8 +121,27 @@ class TestRepeatedValues:
 
         assert meter.repeats == Repeats(values=0, characters=0)
 
-    def test_a_value_within_the_limits_is_kept(self) -> None:
-        ensure_repeats_within_limits(value=_pairs_chain(depth=3, text="abc"), slot="the output of the pipe 'combine'", limits=SMALL_LIMITS)
+    def test_a_part_added_after_the_value_holding_it_repeats_whole(self) -> None:
+        part = ListContent[StuffContent](items=[TextContent(text="hello"), TextContent(text="world")])
+        whole = ListContent[StuffContent](items=[part, TextContent(text="alone")])
+        meter = RepeatsMeter()
+
+        assert meter.add(value=whole) == Repeats(values=0, characters=0)
+        repeats = meter.add(value=part)
+
+        assert repeats == measure_repeats(value=[whole, part])
+        assert repeats.characters == len("hello") + len("world")
+
+    @pytest.mark.parametrize("unit", ["values", "characters"])
+    def test_a_value_repeating_exactly_what_a_limit_allows_is_kept(self, unit: str) -> None:
+        value = _pairs_chain(depth=3, text="abc")
+        repeats = measure_repeats(value=value)
+        limits = RepeatedValuesLimits(
+            max_values=repeats.values if unit == "values" else 10_000,
+            max_characters=repeats.characters if unit == "characters" else 10_000,
+        )
+
+        ensure_repeats_within_limits(value=value, slot="the output of the pipe 'combine'", limits=limits)
 
     @pytest.mark.parametrize(
         ("limits", "refused_unit", "refused_limit"),

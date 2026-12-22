@@ -32,25 +32,18 @@ class TestTheNarrowingRelation:
             ("list[str]", "list[int]"),
             ("int | str", "int"),
             ("str", "table"),
+            # A union inside a container is one member, so nothing of the old type survives here.
+            ("list[int | str]", "int"),
+            # The structural reading must not become a licence: same head, narrower argument, still a narrowing.
+            ("list[int | str]", "list[int]"),
+            ("dict[str, int]", "dict[str, str]"),
+            ("float", "int"),
+            ("list[int]", "list[int, str]"),
         ],
     )
     def test_a_type_that_stops_accepting_what_it_accepted_is_a_narrowing(self, before_type: str, after_type: str) -> None:
         reasons = describe_narrowing(before=_record(value_type=before_type), after=_record(value_type=after_type))
         assert reasons == [f"its type went from '{before_type}' to '{after_type}'"]
-
-    @pytest.mark.parametrize(
-        ("before_type", "after_type"),
-        [
-            ("int", "int | str"),
-            ("enum", "str"),
-            ("literal", "str"),
-            ("enum | literal", "str"),
-            ("enum", "enum | int"),
-        ],
-    )
-    def test_a_type_that_still_accepts_everything_it_did_is_not(self, before_type: str, after_type: str) -> None:
-        """Both widening shapes: a union that gains members, and an enumerated type relaxed into `str`."""
-        assert describe_narrowing(before=_record(value_type=before_type), after=_record(value_type=after_type)) == []
 
     @pytest.mark.parametrize(
         ("before_type", "after_type", "expected"),
@@ -88,14 +81,14 @@ class TestTheNarrowingRelation:
         after = _record(value_type="dict[str, int] | list[str]")
         assert describe_narrowing(before=before, after=after) == ["its type went from 'dict[str, str]' to 'dict[str, int] | list[str]'"]
 
-    def test_a_union_inside_a_container_is_one_member_not_two(self) -> None:
-        """Splitting a rendered type on `|` without respecting brackets would read this as a widening."""
-        reasons = describe_narrowing(before=_record(value_type="list[int | str]"), after=_record(value_type="int"))
-        assert reasons == ["its type went from 'list[int | str]' to 'int'"]
-
     @pytest.mark.parametrize(
         ("before_type", "after_type"),
         [
+            ("int", "int | str"),
+            ("enum", "str"),
+            ("literal", "str"),
+            ("enum | literal", "str"),
+            ("enum", "enum | int"),
             ("list[int]", "list[int | str]"),
             ("dict[str, int]", "dict[str, int | str]"),
             ("list[enum]", "list[str]"),
@@ -107,29 +100,15 @@ class TestTheNarrowingRelation:
         ],
     )
     def test_a_container_or_scalar_that_only_gained_room_is_not_a_narrowing(self, before_type: str, after_type: str) -> None:
-        """Four crying-wolf shapes, each a widening no file notices.
+        """The crying-wolf shapes, each a widening no file notices.
 
-        A container whose item type widened is a widening of the container; `int` is accepted
+        A union gains members, or an enumerated type is relaxed into `str`;
+        a container whose item type widened is a widening of the container; `int` is accepted
         wherever `float` is, in strict validation as well as lax; and `enum` and `literal` are two
         renderings of the same thing — a closed set of string spellings — whose *member* movement
         is reported by the enumerated-spelling half rather than by the type half.
         """
         assert describe_narrowing(before=_record(value_type=before_type), after=_record(value_type=after_type)) == []
-
-    @pytest.mark.parametrize(
-        ("before_type", "after_type"),
-        [
-            ("list[int | str]", "list[int]"),
-            ("dict[str, int]", "dict[str, str]"),
-            ("float", "int"),
-            ("list[int]", "list[int, str]"),
-        ],
-    )
-    def test_a_container_whose_items_narrowed_is_still_a_narrowing(self, before_type: str, after_type: str) -> None:
-        """The structural reading must not become a licence: same head, narrower argument, still red."""
-        assert describe_narrowing(before=_record(value_type=before_type), after=_record(value_type=after_type)) == [
-            f"its type went from '{before_type}' to '{after_type}'"
-        ]
 
     @pytest.mark.parametrize(
         ("value_type", "before_constraints", "after_constraints"),
@@ -209,6 +188,10 @@ class TestTheNarrowingRelation:
             ({ConstraintKind.MAX_LENGTH: 40}, {}),
             ({ConstraintKind.MULTIPLE_OF: 4}, {ConstraintKind.MULTIPLE_OF: 2}),
             ({ConstraintKind.MULTIPLE_OF: 2}, {ConstraintKind.MULTIPLE_OF: 2}),
+            # `0.3 % 0.1` is not zero in binary floating point; a widening must not read as a tightening for it.
+            ({ConstraintKind.MULTIPLE_OF: 0.3}, {ConstraintKind.MULTIPLE_OF: 0.1}),
+            ({ConstraintKind.MULTIPLE_OF: 1.0}, {ConstraintKind.MULTIPLE_OF: 0.5}),
+            ({ConstraintKind.MULTIPLE_OF: 0.6}, {ConstraintKind.MULTIPLE_OF: 0.2}),
         ],
     )
     def test_a_relaxed_or_dropped_bound_is_not(
@@ -227,10 +210,6 @@ class TestTheNarrowingRelation:
         )
         assert reasons == ["its type went from 'int | str' to 'int'", "its upper bound tightened from le=10 to le=6"]
 
-    def test_an_unchanged_record_narrows_nothing(self) -> None:
-        record = _record(value_type="int", constraints={ConstraintKind.GE: 1, ConstraintKind.LE: 10})
-        assert describe_narrowing(before=record, after=record) == []
-
     def test_a_spelling_the_new_member_set_lacks_is_lost(self) -> None:
         lost = lost_enumerated_spellings(
             before=_record(value_type="enum", enum_members=["basic", "premium"]),
@@ -238,55 +217,28 @@ class TestTheNarrowingRelation:
         )
         assert lost == ["basic"]
 
-    def test_an_enum_relaxed_into_a_free_string_loses_no_spelling(self) -> None:
-        """The set difference says every member vanished; the truth is that `str` accepts them all.
-
-        Left as a raw difference, the most benign loosening a config model can undergo would demand
-        a version bump and a remap for every spelling it had.
-        """
+    @pytest.mark.parametrize(
+        ("before_type", "after_type", "expected"),
+        [
+            # The set difference says every member vanished; the truth is that `str` accepts them all.
+            ("enum", "str", []),
+            # The same relaxation one container down, which the type half already reads structurally.
+            ("list[enum]", "list[str]", []),
+            # The exemption travels into the container, and so does its limit: `list[int]` accepts no spelling.
+            ("list[enum]", "list[int]", ["basic", "premium"]),
+            # A `list[enum]` is not absorbed by `str`: a file carrying a list stops validating outright.
+            ("list[enum]", "str", ["basic", "premium"]),
+            # The exemption is for widening only: `int` accepts none of the spellings the enum did.
+            ("enum", "int", ["basic", "premium"]),
+        ],
+    )
+    def test_spellings_are_lost_unless_the_new_type_accepts_them_all(self, before_type: str, after_type: str, expected: list[str]) -> None:
+        """An enumerated type relaxed into free strings loses nothing, and must not demand a version bump for every spelling it had."""
         lost = lost_enumerated_spellings(
-            before=_record(value_type="enum", enum_members=["basic", "premium"]),
-            after=_record(value_type="str"),
+            before=_record(value_type=before_type, enum_members=["basic", "premium"]),
+            after=_record(value_type=after_type),
         )
-        assert lost == []
-
-    def test_an_enumerated_container_relaxed_into_free_strings_loses_no_spelling(self) -> None:
-        """The same relaxation one container down, which the type half already reads structurally.
-
-        `list[enum]` to `list[str]` is the widening `test_a_container_or_scalar_that_only_gained_room_is_not_a_narrowing`
-        asserts it is. Reading the exemption only at the top level made this half disagree with that
-        one: no narrowing, and every spelling lost — a bump and an `unsafe` entry demanded, then
-        reported to every user forever, for a change no file notices.
-        """
-        lost = lost_enumerated_spellings(
-            before=_record(value_type="list[enum]", enum_members=["basic", "premium"]),
-            after=_record(value_type="list[str]"),
-        )
-        assert lost == []
-
-    def test_an_enumerated_container_relaxed_into_something_else_still_loses_its_spellings(self) -> None:
-        """The exemption travels into the container, and so does its limit: `list[int]` accepts no spelling."""
-        lost = lost_enumerated_spellings(
-            before=_record(value_type="list[enum]", enum_members=["basic", "premium"]),
-            after=_record(value_type="list[int]"),
-        )
-        assert lost == ["basic", "premium"]
-
-    def test_an_enumerated_container_flattened_to_a_bare_string_still_loses_its_spellings(self) -> None:
-        """A `list[enum]` is not absorbed by `str`: a file carrying a list stops validating outright."""
-        lost = lost_enumerated_spellings(
-            before=_record(value_type="list[enum]", enum_members=["basic", "premium"]),
-            after=_record(value_type="str"),
-        )
-        assert lost == ["basic", "premium"]
-
-    def test_an_enum_that_became_something_else_entirely_still_loses_its_spellings(self) -> None:
-        """The exemption is for widening only — `int` accepts none of the spellings `str` did."""
-        lost = lost_enumerated_spellings(
-            before=_record(value_type="enum", enum_members=["basic", "premium"]),
-            after=_record(value_type="int"),
-        )
-        assert lost == ["basic", "premium"]
+        assert lost == expected
 
     def test_a_literal_whose_spellings_became_non_strings_still_loses_them(self) -> None:
         """`Literal['a']` to `Literal[1]` renders the same type on both sides and records no members
@@ -297,15 +249,3 @@ class TestTheNarrowingRelation:
             after=_record(value_type="literal"),
         )
         assert lost == ["a"]
-
-    @pytest.mark.parametrize(
-        ("before_step", "after_step"),
-        [(0.3, 0.1), (1.0, 0.5), (0.6, 0.2)],
-    )
-    def test_a_relaxed_float_step_is_read_exactly_rather_than_in_binary(self, before_step: float, after_step: float) -> None:
-        """`0.3 % 0.1` is not zero in binary floating point; a widening must not read as a tightening for it."""
-        reasons = describe_narrowing(
-            before=_record(constraints={ConstraintKind.MULTIPLE_OF: before_step}),
-            after=_record(constraints={ConstraintKind.MULTIPLE_OF: after_step}),
-        )
-        assert reasons == []

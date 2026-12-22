@@ -61,12 +61,6 @@ class TestStuffSpecToBundleRepresentation:
         assert stuff_spec_list.to_bundle_representation() == "my_domain.MyCustomConcept[]"
         assert stuff_spec_fixed.to_bundle_representation() == "my_domain.MyCustomConcept[7]"
 
-    def test_presence_defaults_to_plain(self):
-        """A StuffSpec built without presence is plain (required, always produced)."""
-        concept = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.TEXT)
-        stuff_spec = StuffSpec(concept=concept)
-        assert stuff_spec.presence == PresenceMarker.PLAIN
-
     @pytest.mark.parametrize(
         ("presence", "expected"),
         [

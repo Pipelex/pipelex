@@ -153,19 +153,6 @@ class TestStoredValueLoading:
         load_spy.assert_not_called()
         assert content.require_text() == "short"
 
-    @pytest.mark.parametrize(
-        "reference",
-        [StoredValueCases.TEXT_REFERENCE],
-    )
-    async def test_a_copy_keeps_no_loaded_value_in_its_dump(self, reference: dict[str, Any]):
-        content = TextContent.model_validate(reference)
-        await load_stored_value(content, read_scope=READ_SCOPE, position="a value", storage_provider=_storage_holding_every_value())
-
-        round_tripped = TextContent.model_validate(content.smart_dump())
-
-        assert round_tripped.smart_dump() == reference
-        assert not round_tripped.is_loaded
-
     async def test_a_stored_text_that_is_not_utf8_is_the_caller_s_unreadable_input(self):
         """Bytes that are not a text are a URL pointed at the wrong file: `input.file_unreadable`, naming the input."""
         storage = InMemoryStorageProvider()

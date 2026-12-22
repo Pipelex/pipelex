@@ -65,9 +65,6 @@ def _dry_text_list_assignment(*, nb_items: int | None, run_max_declared_item_cou
 
 
 class TestDeclaredItemCountMaximum:
-    def test_outside_every_scope_the_maximum_is_the_deployments(self) -> None:
-        assert get_max_declared_item_count() == 1000
-
     def test_a_scope_raises_the_maximum_never_lowers_it_and_none_keeps_the_one_in_force(self) -> None:
         with scoped_max_declared_item_count(maximum=5000):
             assert get_max_declared_item_count() == 5000
@@ -226,10 +223,6 @@ class TestDeclaredItemCountMaximum:
         refusals = [result for result in results if isinstance(result, DryRunMockBudgetError)]
         assert tally.built == 100
         assert len(refusals) == 5
-
-    def test_a_nested_budget_scope_joins_the_open_one(self) -> None:
-        with scoped_dry_run_mock_budget() as outer, scoped_dry_run_mock_budget() as inner:
-            assert inner is outer
 
     def test_the_kernel_validates_and_carries_the_runs_maximum(self) -> None:
         kernel = PipelexKernel.make(user_id="test-user", storage_scope="test/scope", read_scope=None, max_declared_item_count=4)

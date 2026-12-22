@@ -1,5 +1,6 @@
 from typing import Any
 
+import pytest
 from pydantic import BaseModel, create_model
 
 from pipelex.core.concepts.concept import Concept
@@ -52,17 +53,25 @@ class TestCrateClassCache:
         assert cache.lookup(fingerprint="crate-a", seed=other_seed, field_order=ORDER) is None
         assert cache.lookup(fingerprint="crate-a", seed={**SEED, "Extra": BaseModel}, field_order=ORDER) is None
 
-    def test_another_field_order_misses_and_replaces_the_entry(self):
-        """Two crates sharing a fingerprint but declaring their fields in another order never share their classes."""
+    @pytest.mark.parametrize(
+        ("newer_seed", "newer_order"),
+        [
+            # Two crates sharing a fingerprint but declaring their fields in another order never share their classes.
+            pytest.param(SEED, (("cached.Idea", ("score", "title")),), id="another-field-order"),
+            # Classes built under an older starting registry are not those a load starting from the newer one would build.
+            pytest.param({**SEED, "Extra": BaseModel}, ORDER, id="another-seed"),
+        ],
+    )
+    def test_another_seed_or_field_order_misses_and_replaces_the_entry(self, newer_seed: dict[str, type[Any]], newer_order: FieldOrder):
+        """A crate loaded again under another starting registry or field order misses, and its newer classes replace the older ones."""
         cache = CrateClassCache()
-        reordered: FieldOrder = (("cached.Idea", ("score", "title")),)
         cache.insert(fingerprint="crate-a", seed=SEED, field_order=ORDER, built=_built(class_names=["Idea"]), max_classes=10)
 
-        assert cache.lookup(fingerprint="crate-a", seed=SEED, field_order=reordered) is None
+        assert cache.lookup(fingerprint="crate-a", seed=newer_seed, field_order=newer_order) is None
         newer = _built(class_names=["Idea"])
-        cache.insert(fingerprint="crate-a", seed=SEED, field_order=reordered, built=newer, max_classes=10)
+        cache.insert(fingerprint="crate-a", seed=newer_seed, field_order=newer_order, built=newer, max_classes=10)
         assert cache.lookup(fingerprint="crate-a", seed=SEED, field_order=ORDER) is None
-        hit = cache.lookup(fingerprint="crate-a", seed=SEED, field_order=reordered)
+        hit = cache.lookup(fingerprint="crate-a", seed=newer_seed, field_order=newer_order)
         assert hit is not None
         assert hit.classes["cached__Idea"] is newer.classes["cached__Idea"]
         assert cache.fingerprints() == ["crate-a"]
@@ -79,20 +88,6 @@ class TestCrateClassCache:
         assert hit is not None
         assert hit.classes["cached__Idea"] is first.classes["cached__Idea"]
         assert hit.classes["cached__Idea"] is not second.classes["cached__Idea"]
-
-    def test_a_new_seed_replaces_the_entry(self):
-        """When the starting registry changed, the crate's newer classes replace the ones built under the old registry."""
-        cache = CrateClassCache()
-        newer_seed: dict[str, type[Any]] = {**SEED, "Extra": BaseModel}
-        cache.insert(fingerprint="crate-a", seed=SEED, field_order=ORDER, built=_built(class_names=["Idea"]), max_classes=10)
-        newer = _built(class_names=["Idea"])
-        cache.insert(fingerprint="crate-a", seed=newer_seed, field_order=ORDER, built=newer, max_classes=10)
-
-        assert cache.lookup(fingerprint="crate-a", seed=SEED, field_order=ORDER) is None
-        hit = cache.lookup(fingerprint="crate-a", seed=newer_seed, field_order=ORDER)
-        assert hit is not None
-        assert hit.classes["cached__Idea"] is newer.classes["cached__Idea"]
-        assert cache.fingerprints() == ["crate-a"]
 
     def test_bound_evicts_the_least_recently_used_crate(self):
         """The classes kept over all crates stay within the bound, the crate used longest ago leaving first."""

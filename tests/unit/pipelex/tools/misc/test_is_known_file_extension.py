@@ -11,10 +11,6 @@ class TestIsKnownFileExtension:
     def test_the_extension_of_a_format_is_known(self, extension: str) -> None:
         assert is_known_file_extension(extension=extension)
 
-    @pytest.mark.parametrize("extension", ["", ".v2", ".final", ".Q4", ".php", ".PHP", ".aspx", ".jsp"])
-    def test_a_part_of_the_name_and_a_servers_script_are_not(self, extension: str) -> None:
-        assert not is_known_file_extension(extension=extension)
-
     def test_a_type_python_gives_a_servers_script_does_not_make_it_a_format(self, mocker: MockerFixture) -> None:
         """Python 3.14's table types `.php` and earlier ones do not, so the entry is given to every Python here."""
         mocker.patch.object(mimetypes.MimeTypes, "guess_type", return_value=("application/x-httpd-php", None))

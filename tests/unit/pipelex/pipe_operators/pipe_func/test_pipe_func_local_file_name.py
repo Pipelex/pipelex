@@ -75,7 +75,9 @@ class TestLocalFileName:
             ("dir/budget.xlsx", "budget.xlsx"),
             # An address that says nothing of the file it serves lends it no name.
             ("report.php", "document.xlsx"),
+            ("report.PHP", "document.xlsx"),
             ("export.aspx", "document.xlsx"),
+            ("view.jsp", "document.xlsx"),
             ("download", "document.xlsx"),
             ("v1.2", "document.xlsx"),
             ("budget.v2", "document.xlsx"),

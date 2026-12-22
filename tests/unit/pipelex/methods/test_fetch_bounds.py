@@ -80,14 +80,6 @@ def _make_other_fetched(base: Path) -> FetchedMethodPackage:
     )
 
 
-@pytest.fixture(name="isolated_methods_dirs")
-def isolated_methods_dirs_fixture(tmp_path: Path, mocker: MockerFixture) -> Path:
-    global_dir = tmp_path / "global-methods"
-    mocker.patch("pipelex.cli.installed_methods.GLOBAL_METHODS_DIR", global_dir)
-    mocker.patch("pipelex.cli.installed_methods.PROJECT_METHODS_DIR", tmp_path / "project-methods")
-    return global_dir
-
-
 class TestFetchBounds:
     @pytest.mark.usefixtures("isolated_methods_dirs")
     def test_a_failed_fetch_is_not_tried_again_at_once(self, mocker: MockerFixture) -> None:

@@ -48,27 +48,37 @@ class TestRenderOutputAnythingFormats:
         with pytest.raises(ValueError, match=r"native\.Anything"):
             render_output(anything_pipe, output_format=output_format)
 
-    def test_anything_json_renders_output_options(self, mocker: MockerFixture, renderer_concept_library: ConceptLibrary) -> None:
-        """JSON format wraps each possible output under an output_option_N key with concept and content."""
-        condition_pipe = _make_anything_condition_pipe(mocker, "make_summary")
-        mapped_pipe = _make_mapped_pipe(
-            mocker,
-            "test.Summary",
-            rendered={"concept": "test.Summary", "content": {"text": "summary text"}},
-        )
+    @pytest.mark.parametrize(
+        ("output_format", "option_key", "concept_ref", "content"),
+        [
+            (ConceptRepresentationFormat.JSON, "output_option_1", "test.Summary", {"text": "summary text"}),
+            (
+                ConceptRepresentationFormat.SCHEMA,
+                "schema_option_1",
+                "test.Schema",
+                {"type": "object", "properties": {"text": {"type": "string"}}},
+            ),
+        ],
+    )
+    def test_anything_json_and_schema_render_numbered_options(
+        self,
+        mocker: MockerFixture,
+        renderer_concept_library: ConceptLibrary,
+        output_format: ConceptRepresentationFormat,
+        option_key: str,
+        concept_ref: str,
+        content: dict[str, Any],
+    ) -> None:
+        """Each possible output is wrapped under the format's numbered key, with its concept and content."""
+        condition_pipe = _make_anything_condition_pipe(mocker, "make_option")
+        mapped_pipe = _make_mapped_pipe(mocker, concept_ref, rendered={"concept": concept_ref, "content": content})
         mocker.patch(GET_REQUIRED_PIPE_TARGET, return_value=mapped_pipe)
 
-        result = render_output(condition_pipe, output_format=ConceptRepresentationFormat.JSON)
+        result = render_output(condition_pipe, output_format=output_format)
 
-        parsed = json.loads(result)
-        assert parsed == {
-            "output_option_1": {
-                "concept": "test.Summary",
-                "content": {"text": "summary text"},
-            }
-        }
+        assert json.loads(result) == {option_key: {"concept": concept_ref, "content": content}}
         mapped_pipe.output.render_stuff_spec.assert_called_once_with(
-            concept_provider=renderer_concept_library, output_format=ConceptRepresentationFormat.JSON, max_fields=expected_shape_field_budget()
+            concept_provider=renderer_concept_library, output_format=output_format, max_fields=expected_shape_field_budget()
         )
 
     def test_anything_python_renders_option_lines(self, mocker: MockerFixture, renderer_concept_library: ConceptLibrary) -> None:
@@ -90,28 +100,4 @@ class TestRenderOutputAnythingFormats:
         assert 'output_1 = SummaryContent(text="hello")' in result_lines
         mapped_pipe.output.render_stuff_spec.assert_called_once_with(
             concept_provider=renderer_concept_library, output_format=ConceptRepresentationFormat.PYTHON, max_fields=expected_shape_field_budget()
-        )
-
-    def test_anything_schema_renders_schema_options(self, mocker: MockerFixture, renderer_concept_library: ConceptLibrary) -> None:
-        """SCHEMA format wraps each possible output under a schema_option_N key with concept and content."""
-        condition_pipe = _make_anything_condition_pipe(mocker, "build_schema")
-        schema_content = {"type": "object", "properties": {"text": {"type": "string"}}}
-        mapped_pipe = _make_mapped_pipe(
-            mocker,
-            "test.Schema",
-            rendered={"concept": "test.Schema", "content": schema_content},
-        )
-        mocker.patch(GET_REQUIRED_PIPE_TARGET, return_value=mapped_pipe)
-
-        result = render_output(condition_pipe, output_format=ConceptRepresentationFormat.SCHEMA)
-
-        parsed = json.loads(result)
-        assert parsed == {
-            "schema_option_1": {
-                "concept": "test.Schema",
-                "content": schema_content,
-            }
-        }
-        mapped_pipe.output.render_stuff_spec.assert_called_once_with(
-            concept_provider=renderer_concept_library, output_format=ConceptRepresentationFormat.SCHEMA, max_fields=expected_shape_field_budget()
         )

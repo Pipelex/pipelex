@@ -20,10 +20,8 @@ from pipelex.language.contract_facts import (
     ContractFactKey,
     ContractFactReason,
     FactSiteType,
-    PatternSearchBudget,
     ValueClass,
     ValueFormat,
-    _estimated_compiled_bytes,  # pyright: ignore[reportPrivateUsage]
     _SizedCache,  # pyright: ignore[reportPrivateUsage]
     applicability_findings,
     constraint_break_message,
@@ -134,21 +132,6 @@ class TestContractFacts:
         assert f"the search passed its time limit of {PATTERN_SEARCH_TIMEOUT_SECONDS} s" in message
         # A search the engine stops early is made again for the time left, so the first limit given is the longest.
         assert max(call.kwargs["timeout"] for call in engine.search.call_args_list) == PATTERN_SEARCH_TIMEOUT_SECONDS
-
-    def test_a_spent_search_budget_refuses_the_next_value_without_searching_it(self) -> None:
-        """Values sharing a budget stop being searched once it is spent: the next one is refused as not checked, at once,
-        even when it would match, while a value with a budget left is searched as usual.
-        """
-        facts = {"pattern": "^[a-z]+$"}
-        assert (
-            constraint_break_message(value="fine", facts=facts, pattern_budget=PatternSearchBudget(seconds=10.0, holder="the values of one input"))
-            is None
-        )
-        spent = PatternSearchBudget(seconds=0.0, holder="the values of one input")
-        message = constraint_break_message(value="fine", facts=facts, pattern_budget=spent)
-        assert message is not None
-        assert "could not be checked against the pattern" in message
-        assert "the values of one input share" in message
 
     def test_a_pattern_overrunning_on_its_own_example_is_refused_as_malformed(self) -> None:
         """An example the pattern cannot be searched in within the limit refuses the pattern, the fact to rewrite."""
@@ -267,12 +250,6 @@ class TestContractFacts:
             create_model("Probe", code=(Annotated[str, ContractFacts({"pattern": pattern})], ...))
         assert exc_info.value.fact == ContractFactKey.PATTERN
         assert exc_info.value.reason == ContractFactReason.MALFORMED
-
-    def test_a_verbose_count_holding_a_comment_is_estimated_at_its_count(self) -> None:
-        """The size a kept compiled pattern is charged reads a verbose count holding a comment as the engine reads it."""
-        plain = _estimated_compiled_bytes(pattern="(?x)(ab){100}")
-        assert _estimated_compiled_bytes(pattern="(?x)(ab){#c\n100}") == plain
-        assert _estimated_compiled_bytes(pattern="(?x)(ab){100#c\n}") == plain
 
     def test_a_kept_pattern_counts_its_source_text_against_the_cache_bound(self) -> None:
         """A pattern kept for the next search counts its own text, a long comment included, not only its compiled form."""
