@@ -14,7 +14,15 @@ from pydantic.dataclasses import dataclass as pydantic_dataclass
 from typing_extensions import override
 
 from pipelex import log
-from pipelex.cogt.exceptions import CogtError, InferenceErrorCategory, LLMCapabilityError, LLMCompletionError, MaxTokensCeiling, SdkTypeError
+from pipelex.cogt.exceptions import (
+    CogtError,
+    CompletionOutputKind,
+    InferenceErrorCategory,
+    LLMCapabilityError,
+    LLMCompletionError,
+    MaxTokensCeiling,
+    SdkTypeError,
+)
 from pipelex.cogt.inference.error_classification import (
     UserAction,
     UserActionKind,
@@ -427,6 +435,11 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
                 f"model: {self.inference_model.desc}\nstop_reason: {final_message.stop_reason}\n"
                 f"content_block_types: {block_types}"
             )
+            thinking_advice = (
+                "lower the reasoning effort"
+                if ListedConstraint.THINKING_CANNOT_BE_DISABLED in self.inference_model.listed_constraints
+                else "disable thinking"
+            )
             raise LLMCompletionError(
                 msg,
                 error_category=InferenceErrorCategory.CONTENT,
@@ -435,7 +448,7 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
                     kind=UserActionKind.CHANGE_INPUT,
                     detail=(
                         "Model produced no answer (likely exhausted token budget on reasoning)"
-                        " — shorten the prompt, raise max_tokens, or disable thinking"
+                        f" — shorten the prompt, raise max_tokens, or {thinking_advice}"
                     ),
                 ),
             ).with_error_code(CoreCode.PROVIDER_RESPONSE_INVALID)
@@ -493,6 +506,11 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
             return AnthropicFactory.make_nb_tokens_by_category(usage=usage)
         return None
 
+    def _read_answer_stop_reason(self, *, response: Any) -> str | None:
+        """The stop value one answer of a structured generation carries, which says whether re-asking can mend it."""
+        stop_reason = getattr(response, "stop_reason", None)
+        return stop_reason if isinstance(stop_reason, str) else None
+
     @override
     async def _gen_object(
         self,
@@ -524,7 +542,7 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
         # Deferred import: avoid pulling heavy SDK at module-load time
         from instructor.core import IncompleteOutputException, InstructorRetryException  # ruff: ignore[import-outside-top-level]
 
-        attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens)
+        attempts = InstructorAttempts(read_nb_tokens=self._read_answer_nb_tokens, read_stop_reason=self._read_answer_stop_reason)
         try:
             result_object, completion = await self.instructor_for_objects.chat.completions.create_with_completion(
                 messages=messages,
@@ -532,8 +550,12 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
                 # instructor's retry is confined to schema re-ask: this validation-only AsyncRetrying
                 # re-asks on a malformed/invalid output but never retries a transport error, which ends the
                 # loop and comes out wrapped, for the except clause below to unwrap — transport retry is the
-                # SDK client floor (Tier 1) alone.
-                max_retries=make_instructor_schema_retrying(max_attempts=llm_job.job_config.schema_reask_max_attempts),
+                # SDK client floor (Tier 1) alone. An answer the model refused, or that filled its context window,
+                # is not re-asked: the same request ends the same way.
+                max_retries=make_instructor_schema_retrying(
+                    max_attempts=llm_job.job_config.schema_reask_max_attempts,
+                    may_reask=lambda: attempts.may_reask(model_handle=self.inference_model.name),
+                ),
                 # Counts each request and reads the usage of each answer, so the re-asks' spend is summed whichever way the call ends
                 hooks=attempts.make_hooks(),
                 model=self.inference_model.model_id,
@@ -546,6 +568,12 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
                 **self._request_extras_kwargs(llm_job=llm_job, output_desc=schema.__name__),
             )
         except InstructorRetryException as instructor_exc:
+            # A refusal, or an answer that filled the context window, reads as an answer failing the schema: its stop value
+            # says what it is. The usage is recorded first, for the error to name the output tokens.
+            attempts.record_into(llm_job=llm_job)
+            self._check_completion_stop(
+                llm_job=llm_job, stop_reason=attempts.last_stop_reason, max_tokens=effective_max_tokens, output_kind=CompletionOutputKind.STRUCTURED
+            )
             # instructor wraps SDK exceptions during retries; recover the underlying
             # one so transient/capacity/auth errors aren't all flattened to UNKNOWN.
             underlying_exc = extract_underlying_sdk_exception(instructor_exc=instructor_exc)
@@ -595,5 +623,10 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
         # The hooks summed the usage of every answer; the last answer's own is read only when they saw none
         if not attempts.has_usage and (llm_tokens_usage := llm_job.job_report.llm_tokens_usage) and (usage := completion.usage):
             llm_tokens_usage.nb_tokens_by_category = AnthropicFactory.make_nb_tokens_by_category(usage=usage)
+
+        # What the model wrote before it was stopped can satisfy the schema and still be unfinished, as a text can
+        self._check_completion_stop(
+            llm_job=llm_job, stop_reason=attempts.last_stop_reason, max_tokens=effective_max_tokens, output_kind=CompletionOutputKind.STRUCTURED
+        )
 
         return restore_schema_class_name(answer=result_object, schema=schema)

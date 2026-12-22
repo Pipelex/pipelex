@@ -5,8 +5,9 @@ from typing import TYPE_CHECKING
 import pytest
 from anthropic.types import ContentBlock, Message, TextBlock, ThinkingBlock, Usage
 
-from pipelex.cogt.exceptions import LLMCompletionRefusedError, LLMCompletionTruncatedError
+from pipelex.cogt.exceptions import LLMCompletionError, LLMCompletionRefusedError, LLMCompletionTruncatedError
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
+from pipelex.cogt.model_backends.constraints import ListedConstraint
 from pipelex.providers.anthropic.anthropic_config import AnthropicConfig
 from pipelex.providers.anthropic.anthropic_llm_worker import AnthropicLLMWorker
 from tests.helpers.anthropic_structured_request import ANTHROPIC_LEVEL_MAP, ANTHROPIC_MIN_THINKING_BUDGET, anthropic_budget
@@ -101,3 +102,19 @@ class TestAnthropicTextStop:
         text = await worker._gen_text(llm_job=make_text_llm_job())  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
         assert text == STOP_TEST_PARTIAL_TEXT
+
+    @pytest.mark.parametrize(
+        ("listed_constraints", "advice"),
+        [([], "disable thinking"), ([ListedConstraint.THINKING_CANNOT_BE_DISABLED], "lower the reasoning effort")],
+    )
+    async def test_an_answer_with_no_text_advises_what_the_model_allows(
+        self, mocker: MockerFixture, listed_constraints: list[ListedConstraint], advice: str
+    ) -> None:
+        worker = _text_worker(mocker, final_message=_final_message(stop_reason="end_turn", content=[]))
+        worker.inference_model.listed_constraints = listed_constraints
+
+        with pytest.raises(LLMCompletionError) as exc_info:
+            await worker._gen_text(llm_job=make_text_llm_job())  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert exc_info.value.user_action is not None
+        assert exc_info.value.user_action.detail.endswith(f"raise max_tokens, or {advice}")
