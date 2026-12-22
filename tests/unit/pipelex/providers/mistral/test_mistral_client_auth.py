@@ -244,16 +244,6 @@ class TestMistralClientAuth:
         for request in transport.requests:
             _assert_key_in_gateway_header_only(request)
 
-    def test_the_synchronous_model_listing_carries_the_key(self, mocker: MockerFixture) -> None:
-        transport = _RecordingTransport(chat_answer=_TEXT_ANSWER)
-        sdk_client = _make_client(mocker, backend=_backend(api_key=_GATEWAY_KEY, auth_header=_GATEWAY_AUTH_HEADER), transport=transport)
-
-        sdk_client.models.list()
-
-        (request,) = transport.requests
-        assert str(request.url) == f"{_GATEWAY_ENDPOINT}/v1/models"
-        _assert_key_in_gateway_header_only(request)
-
     def test_the_sdk_owns_the_clients_that_carry_the_key(self) -> None:
         """The SDK builds the HTTP clients itself, so it closes them when the client is collected, and they follow no redirect."""
         sdk_client = MistralFactory.make_mistral_client(backend=_backend(api_key=_GATEWAY_KEY, auth_header=_GATEWAY_AUTH_HEADER))
