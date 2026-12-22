@@ -480,6 +480,13 @@ class TestPipeBatchFlatResult:
                 id="through-a-sequence",
             ),
             pytest.param("shout_words_of_group", {"words": ["s1", "s2"]}, "words", PipeRunMode.LIVE, id="both-over-the-same-name"),
+            pytest.param(
+                "shout_words_of_group",
+                {"sentences": ["s1", "s2"], "words": ["w1", "w2", "w3"]},
+                "sentences",
+                PipeRunMode.DRY,
+                id="a-batch-itself-dry",
+            ),
             pytest.param("shout_words_of_group", {"words": ["s1", "s2"]}, "words", PipeRunMode.DRY, id="both-over-the-same-name-dry"),
         ],
     )

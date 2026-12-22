@@ -362,7 +362,9 @@ class TestBindingNestedWrites:
     @pytest.mark.asyncio(loop_scope="class")
     @pytest.mark.parametrize("shape", _NESTED_SHAPES)
     async def test_the_three_analyses_agree_on_what_a_nested_shape_stores(self, load_empty_library: Callable[[], str], shape: NestedShape) -> None:
-        """Needed inputs, derived type and absence agree on the name a nested shape stores, and the run does what they say."""
+        """Needed inputs, derived type and absence agree on the name a nested shape stores, the run does what they say, and a plain output that
+        may resolve absent is refused.
+        """
         mthds_content = _bundle(stash_step=shape.stash_step, inputs=shape.inputs, output="Number?" if shape.is_maybe_absent else "Number")
         for old_text, new_text in shape.replacements:
             assert old_text in mthds_content
@@ -376,6 +378,12 @@ class TestBindingNestedWrites:
         assert record_spec.concept.concept_ref == shape.record_concept_ref
         assert typed_flow.binding_specs[1].concept.concept_ref == "native.Number"
         assert (sequence.analyze_taint().output_taint is not None) is shape.is_maybe_absent
+        if shape.is_maybe_absent:
+            plain_output_content = mthds_content.replace('output = "Number?"', 'output = "Number"')
+            with pytest.raises(PipeValidationError) as exc_info:
+                _load_sequence(mthds_content=plain_output_content, library_id=load_empty_library())
+            assert exc_info.value.error_type == PipeValidationErrorType.OPTIONAL_NOT_HANDLED
+            assert exc_info.value.pipe_code == "read_stashed_weight"
 
         for extra_inputs, expected_weight in shape.runs:
             amount_inputs: PipelineInputs = (
