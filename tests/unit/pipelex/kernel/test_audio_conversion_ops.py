@@ -255,6 +255,8 @@ class TestAudioConversionOps:
         speech_gen: SpeechGenAssignment = content_generator.make_speech_audio.call_args.args[0]
         assert speech_gen.job_params.output_format == SpeechOutputFormat.WAV
         assert speech_gen.delivered_format == SpeechOutputFormat.MP3
+        # The conversion carries the speech's length, so the converted speech is not measured again.
+        assert content_generator.make_readable_audio.call_count == 1
         conversion: AudioConversionAssignment = content_generator.make_readable_audio.call_args.args[0]
         assert conversion.target is not None
         assert (conversion.source_format, conversion.target.label) == ("wav", "mp3-1ch-24000hz-64k")
@@ -320,24 +322,6 @@ class TestAudioConversionOps:
         speech_gen: SpeechGenAssignment = content_generator.make_speech_audio.call_args.args[0]
         assert speech_gen.delivered_format == output_format
         assert is_speech_delivered_as_written(mime_type=SPOKEN_MP3.mime_type, delivered_format=speech_gen.delivered_format) is True
-
-    @pytest.mark.asyncio(loop_scope="class")
-    async def test_converted_speech_is_not_measured_again(self, mocker: MockerFixture):
-        spoken = AudioContent(url="pipelex-storage://run/generated/speech.wav", mime_type="audio/wav", source_text="Boarding now.")
-        delivered = SPOKEN_MP3.model_copy(update={"duration_seconds": 3.0})
-        content_generator = _wire(
-            mocker=mocker,
-            has_converter=True,
-            readable_audio=_readable(audio=delivered, origin=AudioOrigin.MADE, target_label="mp3-1ch-24000hz-64k"),
-        )
-
-        result = await _deliver(speech=spoken, asked_format=SpeechOutputFormat.MP3)
-
-        assert content_generator.make_readable_audio.call_count == 1
-        conversion: AudioConversionAssignment = content_generator.make_readable_audio.call_args.args[0]
-        assert conversion.target is not None
-        assert conversion.target.label == "mp3-1ch-24000hz-64k"
-        assert result == delivered
 
     @pytest.mark.asyncio(loop_scope="class")
     @pytest.mark.parametrize(

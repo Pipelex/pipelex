@@ -24,7 +24,7 @@ from pipelex.pipeline.dry_run_pipeline import dry_run_pipeline
 _CONDITION_DOMAIN = "dry_run_condition_branch_order"
 _CONDITION_MTHDS = f"""
 domain = "{_CONDITION_DOMAIN}"
-description = "Sequence whose second step is a condition over two named branches"
+description = "Sequence whose second step is a condition over three named branches"
 main_pipe = "respond"
 
 [pipe.respond]
@@ -46,11 +46,11 @@ prompt = "Classify $request"
 
 [pipe.route]
 type = "PipeCondition"
-description = "Route to one of two branches"
+description = "Route to one of three branches"
 inputs = {{ classified = "Text" }}
 output = "Text"
 expression = "classified"
-outcomes = {{ alpha = "alpha_branch", beta = "beta_branch" }}
+outcomes = {{ alpha = "alpha_branch", beta = "beta_branch", gamma = "gamma_branch" }}
 default_outcome = "alpha_branch"
 
 [pipe.alpha_branch]
@@ -71,6 +71,15 @@ steps = [
   {{ pipe = "write_beta", result = "beta_result" }},
 ]
 
+[pipe.gamma_branch]
+type = "PipeSequence"
+description = "Gamma branch, whose tail step names its own result"
+inputs = {{ classified = "Text" }}
+output = "Text"
+steps = [
+  {{ pipe = "write_gamma", result = "gamma_result" }},
+]
+
 [pipe.write_alpha]
 type = "PipeLLM"
 description = "Alpha branch body"
@@ -84,6 +93,13 @@ description = "Beta branch body"
 inputs = {{ classified = "Text" }}
 output = "Text"
 prompt = "Beta $classified"
+
+[pipe.write_gamma]
+type = "PipeLLM"
+description = "Gamma branch body"
+inputs = {{ classified = "Text" }}
+output = "Text"
+prompt = "Gamma $classified"
 """
 
 
@@ -140,9 +156,10 @@ class TestDryRunConditionBranchOrder:
         reverse = await self._graph_output_names(mocker=mocker, reverse=True)
 
         assert forward == reverse
-        # Pin the value too, not just the agreement: the loop ends on the default outcome's pipe,
-        # so the enclosing sequence's output is always alpha's stuff, although alpha sorts first.
-        # Following set iteration order instead, these two runs disagree. Every branch stores its
+        # Pin the value too, not just the agreement. The outcomes other than the default run sorted,
+        # beta before gamma, where following set iteration order would make these two runs disagree.
+        # The loop ends on the default outcome's pipe, so the enclosing sequence's output is always
+        # alpha's stuff, although alpha sorts first. Every branch stores its
         # output under the condition step's result, `response`, so the order of the branches' nodes
         # says which ran last.
         assert forward == [
@@ -151,6 +168,8 @@ class TestDryRunConditionBranchOrder:
             ("route", ["response"]),
             ("beta_branch", ["response"]),
             ("write_beta", ["beta_result"]),
+            ("gamma_branch", ["response"]),
+            ("write_gamma", ["gamma_result"]),
             ("alpha_branch", ["response"]),
             ("write_alpha", ["alpha_result"]),
         ]

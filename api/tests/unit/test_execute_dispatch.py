@@ -219,12 +219,22 @@ class TestExecuteDispatch:
         assert len(stub.calls) == 1
         assert stub.calls[0]["delivery_assignment"] is None
 
-    def test_a_stored_main_text_reaches_the_caller_as_its_reference(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize(
+        ("stored_main_text", "expected_content"),
+        [
+            pytest.param(_STORED_MAIN_TEXT, _STORED_MAIN_TEXT._asdict(), id="stored"),
+            pytest.param(None, {"text": "hello"}, id="inline"),
+        ],
+    )
+    def test_the_main_text_reaches_the_caller_as_the_run_kept_it(
+        self, mocker: MockerFixture, stored_main_text: StoredTextReference | None, expected_content: dict[str, Any]
+    ) -> None:
         """A text the run stored travels to a raw HTTP caller as its reference: `url`, `size`, `mime_type`, `preview`, no `text`.
 
-        The wire never loads a stored value: the response stays small whatever the output, and the clients load it.
+        The wire never loads a stored value: the response stays small whatever the output, and the clients load it. A text
+        the run kept inline carries its `text` and none of the reference's fields, not even as nulls.
         """
-        stub = _StubOrchestrator(stored_main_text=_STORED_MAIN_TEXT)
+        stub = _StubOrchestrator(stored_main_text=stored_main_text)
         _register_stub(mocker, mode="direct", stub=stub)
 
         response = _build_client().post(
@@ -236,20 +246,7 @@ class TestExecuteDispatch:
         body = response.json()
         main_stuff = body["pipe_output"]["working_memory"]["root"][body["main_stuff_name"]]
         assert main_stuff["concept"] == "native.Text"
-        assert main_stuff["content"] == _STORED_MAIN_TEXT._asdict()
-
-    def test_an_inline_main_text_reaches_the_caller_as_its_value_alone(self, mocker: MockerFixture) -> None:
-        """A text the run kept inline carries its `text` and none of the reference's fields, not even as nulls."""
-        _register_stub(mocker, mode="direct", stub=_StubOrchestrator())
-
-        response = _build_client().post(
-            "/v1/execute",
-            json={"pipe_code": "echo", "mthds_contents": [VALID_MTHDS], "inputs": {"text": "hello"}},
-        )
-
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["pipe_output"]["working_memory"]["root"][body["main_stuff_name"]]["content"] == {"text": "hello"}
+        assert main_stuff["content"] == expected_content
 
     def test_the_result_reports_the_crate_the_job_was_built_from(self, mocker: MockerFixture) -> None:
         """`crate_fingerprint` is the fingerprint the dispatched job's `RunMetadata` carries, which a host records."""

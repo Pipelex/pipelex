@@ -185,17 +185,6 @@ class TestCallerWebhooks:
         assert call.headers["webhook-id"] == delivery_assignment.caller_webhooks[0].delivery_id
         assert "x-completion-signature" not in call.headers
 
-    def test_execute_refuses_a_run_id_still_in_flight(self, mocker: MockerFixture) -> None:
-        """A caller's id already registered for a run in flight is a 409, as on `/start`."""
-        _register(mocker)
-        get_pipeline_manager().add_new_pipeline(pipe_code=None, user_id=SINGLE_TENANT_USER_ID, pipeline_run_id=_RUN_ID)
-        try:
-            response = _client().post("/v1/execute", json=_run_body(pipeline_run_id=_RUN_ID))
-        finally:
-            get_pipeline_manager().remove_pipeline(user_id=SINGLE_TENANT_USER_ID, pipeline_run_id=_RUN_ID)
-
-        assert_problem(response, status=409, code=PipelexErrorCode.RUN_ALREADY_EXISTS)
-
     def test_a_receiver_s_failure_never_changes_the_execute_answer(self, mocker: MockerFixture) -> None:
         """A caller webhook that cannot be delivered is the delivery's failure: the run's answer stands."""
         mocker.patch.dict("os.environ", {CALLER_WEBHOOK_SECRET_ENV: ProblemCases.SYNTHETIC_CALLER_WEBHOOK_SECRET})

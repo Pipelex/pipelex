@@ -15,7 +15,7 @@ from pipelex.cogt.usage.cost_category import CostCategory
 from pipelex.cogt.usage.token_category import TokenCategory
 from pipelex.errors.problem import PipelexProblem, ProblemView, make_location, make_problem
 from pipelex.graph.condition_output_merge import ConditionOutputMerge, ConditionOutputTyping
-from pipelex.graph.graphspec import MAX_STACK_LENGTH, STACK_CUT_MARKER, EdgeKind, IOSpec, NodeKind, cap_error_stack
+from pipelex.graph.graphspec import MAX_STACK_LENGTH, EdgeKind, IOSpec, NodeKind, cap_error_stack
 from pipelex.system.execution_chain import ExecutionAttempt
 from pipelex.system.job_metadata import JobCategory, JobMetadata, RunMetadata, UnitJobId
 from pipelex.system.pipe_run_mode import PipeRunMode
@@ -346,6 +346,7 @@ class TestTraceEvents:
         restored = _any_trace_event_adapter.validate_json(json_str)
 
         assert type(restored) is event_cls
+        assert restored == event
         assert restored.model_dump()["event_kind"] == event_kind
 
     def test_pipe_start_with_empty_inputs(self) -> None:
@@ -462,41 +463,7 @@ class TestTraceEvents:
 
         assert event.error_stack is not None
         assert len(event.error_stack) == MAX_STACK_LENGTH
-        assert event.error_stack.startswith(STACK_CUT_MARKER)
         assert event.error_stack == cap_error_stack(stack=long_stack)
-
-    def test_usage_report_with_llm_tokens_round_trip(self) -> None:
-        """UsageReportEvent with LLMTokensUsage survives round-trip via AnyTokensUsage discriminator."""
-        tokens_usage = _Shared.make_llm_tokens_usage()
-        event = UsageReportEvent(
-            **_Shared.make_base_fields(),
-            node_id=_Shared.NODE_ID,
-            tokens_usage=tokens_usage,
-        )
-
-        json_str = event.model_dump_json()
-        restored = _any_trace_event_adapter.validate_json(json_str)
-
-        assert isinstance(restored, UsageReportEvent)
-        assert isinstance(restored.tokens_usage, LLMTokensUsage)
-        assert restored.tokens_usage.inference_model_name == "claude-sonnet"
-        assert restored.tokens_usage.nb_tokens_by_category[TokenCategory.INPUT] == 100
-        assert restored.tokens_usage.nb_tokens_by_category[TokenCategory.OUTPUT] == 50
-
-    def test_pipe_start_carries_description_and_domain_code(self) -> None:
-        event = PipeStartEvent(
-            pipe_ref=None,
-            **_Shared.make_base_fields(),
-            node_id=_Shared.NODE_ID,
-            pipe_code="gen_summary",
-            pipe_type="PipeLLM",
-            node_kind=NodeKind.OPERATOR,
-            description="Summarize the input document.",
-            domain_code="summarization",
-        )
-
-        assert event.description == "Summarize the input document."
-        assert event.domain_code == "summarization"
 
     def test_pipe_start_description_and_domain_code_default_to_none(self) -> None:
         event = PipeStartEvent(

@@ -3,6 +3,8 @@ effective merges visible on the wire, intent feeding `kind` on applicable sites 
 duplication, and preserved-content riding.
 """
 
+import pytest
+
 from pipelex.core.concepts.concept_blueprint import ConceptBlueprint
 from pipelex.core.concepts.concept_structure_blueprint import ConceptStructureBlueprint, ConceptStructureBlueprintFieldType
 from pipelex.pipeline.input_form import FieldKind, FormPosition, InputFormDeriver, NumberField
@@ -46,46 +48,25 @@ def _deriver() -> InputFormDeriver:
 
 
 class TestConceptEffectiveHints:
-    def test_prose_intent_keeps_prose_kind(self):
-        node = _deriver().derive_concept(name="essay", concept_ref="docs.Essay")
-        assert node.kind is FieldKind.PROSE
-        assert node.hints == {"intent": "prose"}
-
-    def test_label_intent_flips_text_valued_node_to_text(self):
-        node = _deriver().derive_concept(name="title", concept_ref="docs.Title")
-        assert node.kind is FieldKind.TEXT
-        assert node.hints == {"intent": "label"}
-
-    def test_chain_override_nearer_wins_key_by_key(self):
-        node = _deriver().derive_concept(name="badge", concept_ref="docs.SpecialBadge")
-        # Own `intent` wins; `emphasis` inherited, not cleared.
-        assert node.hints == {"intent": "prose", "emphasis": "base"}
-        assert node.kind is FieldKind.PROSE
-
-    def test_hintless_refiner_inherits_effective_hints(self):
-        node = _deriver().derive_concept(name="badge", concept_ref="docs.PlainBadge")
-        assert node.hints == {"intent": "label", "emphasis": "base"}
-        assert node.kind is FieldKind.TEXT
-
-    def test_rating_on_number_valued_node_rides_without_changing_kind(self):
-        node = _deriver().derive_concept(name="score", concept_ref="docs.Score")
-        assert node.kind is FieldKind.NUMBER
-        assert node.hints == {"intent": "rating"}
-
-    def test_webpage_intent_on_document_rides_without_changing_kind(self):
-        node = _deriver().derive_concept(name="page", concept_ref="docs.WebPage")
-        assert node.kind is FieldKind.DOCUMENT
-        assert node.hints == {"intent": "webpage"}
-
-    def test_webpage_intent_on_image_rides_without_changing_kind(self):
-        node = _deriver().derive_concept(name="picture", concept_ref="docs.Picture")
-        assert node.kind is FieldKind.IMAGE
-        assert node.hints == {"intent": "webpage"}
-
-    def test_inapplicable_intent_on_object_rides_without_changing_kind(self):
-        node = _deriver().derive_concept(name="card", concept_ref="docs.Card")
-        assert node.kind is FieldKind.OBJECT
-        assert node.hints == {"intent": "prose"}
+    @pytest.mark.parametrize(
+        ("concept_ref", "expected_kind", "expected_hints"),
+        [
+            pytest.param("docs.Essay", FieldKind.PROSE, {"intent": "prose"}, id="prose_on_text"),
+            pytest.param("docs.Title", FieldKind.TEXT, {"intent": "label"}, id="label_on_text"),
+            # Own `intent` wins; `emphasis` inherited, not cleared.
+            pytest.param("docs.SpecialBadge", FieldKind.PROSE, {"intent": "prose", "emphasis": "base"}, id="refiner_overrides_key_by_key"),
+            pytest.param("docs.PlainBadge", FieldKind.TEXT, {"intent": "label", "emphasis": "base"}, id="hintless_refiner_inherits"),
+            # The intents below ride along without changing the kind the concept's value gives.
+            pytest.param("docs.Score", FieldKind.NUMBER, {"intent": "rating"}, id="rating_on_number"),
+            pytest.param("docs.WebPage", FieldKind.DOCUMENT, {"intent": "webpage"}, id="webpage_on_document"),
+            pytest.param("docs.Picture", FieldKind.IMAGE, {"intent": "webpage"}, id="webpage_on_image"),
+            pytest.param("docs.Card", FieldKind.OBJECT, {"intent": "prose"}, id="prose_on_object"),
+        ],
+    )
+    def test_concept_hints_give_the_node_its_kind_and_ride_on_it(self, concept_ref: str, expected_kind: FieldKind, expected_hints: dict[str, str]):
+        node = _deriver().derive_concept(name="value", concept_ref=concept_ref)
+        assert node.kind is expected_kind
+        assert node.hints == expected_hints
 
 
 class TestStructureFieldHints:

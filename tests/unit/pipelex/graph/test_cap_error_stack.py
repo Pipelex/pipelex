@@ -45,6 +45,8 @@ class TestCapErrorStack:
         assert capped.endswith(self.RAISE_FRAME + self.EXCEPTION_LINE)
         assert TRACEBACK_HEADER not in capped
         assert self.OUTER_FRAME not in capped
+        # Capping twice changes nothing.
+        assert cap_error_stack(stack=capped) == capped
 
     def test_a_stack_within_the_cap_is_kept_as_it_is(self) -> None:
         stack = TRACEBACK_HEADER + self.RAISE_FRAME + self.EXCEPTION_LINE
@@ -53,11 +55,6 @@ class TestCapErrorStack:
         assert cap_error_stack(stack=stack) == stack
         assert cap_error_stack(stack=exact) == exact
         assert cap_error_stack(stack=None) is None
-
-    def test_capping_twice_changes_nothing(self) -> None:
-        capped = cap_error_stack(stack=self._long_traceback())
-
-        assert cap_error_stack(stack=capped) == capped
 
     def test_a_chain_keeps_its_root_cause_where_the_wrapper_alone_fills_the_cap(self) -> None:
         """An outer pipe's stack prints the root cause first, then the router's wrapper, whose frames alone pass the cap."""
