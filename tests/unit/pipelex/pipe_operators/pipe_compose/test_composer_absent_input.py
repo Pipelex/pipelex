@@ -145,7 +145,7 @@ class TestStructuredContentComposerAbsentInput:
             construct={
                 "return_slip": {
                     "reason": "Not collected",
-                    "optional_name": {"from": f"{_ABSENT_NAME}.name"},
+                    "optional_name": {"from": f"{_ALIAS_OF_ABSENT_NAME}.name"},
                     "defaulted_name": {"from": f"{_ABSENT_NAME}.name"},
                 }
             },
@@ -184,12 +184,21 @@ class TestStructuredContentComposerAbsentInput:
         assert isinstance(result, TargetWithRequiredName)
         assert result.required_name == "Maëlle Le Gall"
 
-    @pytest.mark.parametrize("from_path", ["recipient", "recipient.name"])
-    async def test_a_name_with_neither_a_value_nor_an_absence_still_raises(self, working_memory_with_absent_sender: WorkingMemory, from_path: str):
+    @pytest.mark.parametrize(
+        ("from_path", "field_name", "output_class"),
+        [
+            pytest.param("recipient", "optional_name", TargetAcceptingNothing, id="plain"),
+            pytest.param("recipient.name", "optional_name", TargetAcceptingNothing, id="dotted"),
+            pytest.param("recipient.name", "required_name", TargetWithRequiredName, id="dotted-required-field"),
+        ],
+    )
+    async def test_a_name_with_neither_a_value_nor_an_absence_still_raises(
+        self, working_memory_with_absent_sender: WorkingMemory, from_path: str, field_name: str, output_class: type[StructuredContent]
+    ):
         composer = self._make_composer(
-            construct={"optional_name": {"from": from_path}, "required_nullable_name": "unused"},
+            construct={field_name: {"from": from_path}},
             working_memory=working_memory_with_absent_sender,
-            output_class=TargetAcceptingNothing,
+            output_class=output_class,
         )
 
         with pytest.raises(WorkingMemoryStuffNotFoundError, match="recipient") as exc_info:
