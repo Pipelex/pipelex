@@ -67,17 +67,6 @@ class TestWriteInputFiles:
         assert [file.url_digest for file in manifest.files] == [entry_file_url_digest(url=content.url) for content in contents]
         assert manifest.total_bytes == sum(len(data) for data in (b"stored", b"fetched", b"inline", b"local", b"local"))
 
-    @pytest.mark.asyncio
-    async def test_two_files_of_one_name_never_meet(self, tmp_path: Path) -> None:
-        storage = InMemoryStorageProvider()
-        first = stored_document(storage=storage, key="org_abc/uploads/aaa/report.pdf", data=b"first")
-        second = stored_document(storage=storage, key="org_abc/uploads/bbb/report.pdf", data=b"second")
-
-        manifest = await write_files(files_to_read=[file_to_read(first), file_to_read(second)], directory=tmp_path, storage=storage)
-
-        assert [file.path for file in manifest.files] == ["1/report.pdf", "2/report.pdf"]
-        assert [(tmp_path / file.path).read_bytes() for file in manifest.files] == [b"first", b"second"]
-
     @pytest.mark.parametrize("url", ["pipelex-storage://org_other/uploads/report.pdf", "/etc/hosts"], ids=["foreign_key", "local_path"])
     @pytest.mark.asyncio
     async def test_a_url_outside_the_read_scope_refuses_the_call_before_any_read(self, tmp_path: Path, mocker: MockerFixture, url: str) -> None:

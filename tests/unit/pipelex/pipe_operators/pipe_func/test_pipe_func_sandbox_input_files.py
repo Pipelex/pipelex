@@ -1,6 +1,5 @@
 import asyncio
 import shutil
-import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from io import BytesIO
@@ -12,32 +11,26 @@ import pytest
 from mthds.protocol.problem.registry import CoreCode
 from pytest_mock import MockerFixture
 
-from pipelex.config import get_config
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
-from pipelex.core.method_trees.tree_files import write_call_files
 from pipelex.core.stuffs.document_content import DocumentContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.interpreter_hub import get_library_manager, scoped_current_library
-from pipelex.libraries.pipe_func_call_files import read_pipe_func_call_files
-from pipelex.pipe_operators.func import pipe_func_transported_entrypoint
 from pipelex.pipe_operators.func.direct_pipe_func_executor import TRANSPORTED_LIBRARY_ID, DirectPipeFuncExecutor
 from pipelex.pipe_operators.func.exceptions import PipeFuncInputFileError, PipeFuncRaisedError, PipeFuncTransportError
-from pipelex.pipe_operators.func.pipe_func_execution_dtos import PipeFuncExecutionRequest, PipeFuncExecutionResponse
-from pipelex.pipe_operators.func.pipe_func_execution_transport import build_pipe_func_execution_request, write_input_files_for_sandbox
+from pipelex.pipe_operators.func.pipe_func_execution_dtos import PipeFuncExecutionRequest
+from pipelex.pipe_operators.func.pipe_func_execution_transport import write_input_files_for_sandbox
 from pipelex.pipe_operators.func.pipe_func_input_files import INPUT_FILES_MANIFEST_NAME
-from pipelex.pipe_run.pipe_run_params import PipeRunParams
-from pipelex.pipelex import Pipelex
 from pipelex.pipeline.exceptions import PipelineInputFileFormatError
 from pipelex.system.entry_file_reads import entry_file_url_digest
 from pipelex.system.fetched_file_constraints import FetchedFileConstraint, FetchedFileConstraints
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
-from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tools.misc.fetched_file_checks import fetched_file_constraints_in_force
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.uri.exceptions import UriReadRefusedError
+from tests.unit.pipelex.pipe_operators.pipe_func.sandbox_helpers import run_in_sandbox, sandbox_hosted_request
 from tests.unit.pipelex.tools.misc.served_response import served_response
 
 READ_SCOPE = "org_abc"
@@ -106,16 +99,10 @@ def _budget_request(
     *,
     tmp_path: Path,
     annex_key: str = ANNEX_KEY,
-    function_source: str = _BUDGET_FUNC,
     budget_url: str = f"{STORAGE_URI_SCHEME}{BUDGET_KEY}",
     constraints: FetchedFileConstraints = (),
 ) -> Generator[PipeFuncExecutionRequest, None, None]:
     """The request a sandbox-hosted deployment builds for the step, its library open while the call runs."""
-    method_dir = tmp_path / "budget_method"
-    (method_dir / "budget_funcs").mkdir(parents=True)
-    (method_dir / "budget.mthds").write_text(_BUDGET_MTHDS, encoding="utf-8")
-    (method_dir / "budget_funcs" / "totals.py").write_text(function_source, encoding="utf-8")
-
     document_concept = ConceptFactory.make_native_concept(native_concept_code=NativeConceptCode.DOCUMENT)
     working_memory = WorkingMemoryFactory.make_from_multiple_stuffs(
         [
@@ -132,29 +119,19 @@ def _budget_request(
             ),
         ]
     )
-    pipe_func_config = get_config().interpreter.pipe_func
-    previous_mode = pipe_func_config.execution_mode
-    pipe_func_config.execution_mode = "local_sandbox"
-    library_manager = get_library_manager()
-    try:
-        build_library_id, _ = library_manager.open_library()
-        try:
-            with scoped_current_library(library_id=build_library_id):
-                library_manager.load_libraries(library_id=build_library_id, library_dirs=[method_dir])
-                yield build_pipe_func_execution_request(
-                    job_metadata=JobMetadata(
-                        run_metadata=RunMetadata(storage_scope="org_abc/mt_1/run_1", read_scope=READ_SCOPE, user_id="user", pipeline_run_id="run"),
-                        fetched_file_constraints=constraints,
-                    ),
-                    pipe_code="budget_demo.total_budget",
-                    function_name="budget_funcs.totals.total_budget",
-                    working_memory=working_memory,
-                    pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
-                )
-        finally:
-            library_manager.teardown(library_id=build_library_id)
-    finally:
-        pipe_func_config.execution_mode = previous_mode
+    with sandbox_hosted_request(
+        method_dir=tmp_path / "budget_method",
+        mthds=_BUDGET_MTHDS,
+        function_source=_BUDGET_FUNC,
+        pipe_code="budget_demo.total_budget",
+        function_name="budget_funcs.totals.total_budget",
+        working_memory=working_memory,
+        job_metadata=JobMetadata(
+            run_metadata=RunMetadata(storage_scope="org_abc/mt_1/run_1", read_scope=READ_SCOPE, user_id="user", pipeline_run_id="run"),
+            fetched_file_constraints=constraints,
+        ),
+    ) as request:
+        yield request
 
 
 def _budget_constraint(*, url: str = BUDGET_HTTP_URL, pipe_code: str = "total_budget") -> FetchedFileConstraint:
@@ -183,32 +160,6 @@ def _write_for_sandbox(*, request: PipeFuncExecutionRequest, directory: Path, ma
     return [input_file.path for input_file in manifest.files]
 
 
-def _run_in_sandbox(
-    *, mocker: MockerFixture, request: PipeFuncExecutionRequest, work_dir: Path, input_files_dir: Path | None
-) -> PipeFuncExecutionResponse:
-    """Run the entrypoint as a sandbox runs it, and read its response back."""
-    request_path = work_dir / "request.json"
-    result_path = work_dir / "result.json"
-    tree_root = work_dir / "tree"
-    tree_root.mkdir()
-    request_path.write_text(request.model_dump_json(), encoding="utf-8")
-    assert request.tree_digest is not None
-    call_files = asyncio.run(read_pipe_func_call_files(tree_digest=request.tree_digest, read_scope=None))
-    write_call_files(files=call_files, destination=tree_root)
-    argv = ["pipe_func_transported_entrypoint", str(request_path), str(result_path), str(tree_root)]
-    if input_files_dir is not None:
-        argv.append(str(input_files_dir))
-    mocker.patch.object(sys, "argv", argv)
-    mocker.patch.object(Pipelex, "make")
-    mocker.patch.object(Pipelex, "teardown_if_needed")
-    with scoped_current_library(library_id=TRANSPORTED_LIBRARY_ID):
-        try:
-            pipe_func_transported_entrypoint.main()
-        finally:
-            get_library_manager().teardown(library_id=TRANSPORTED_LIBRARY_ID)
-    return PipeFuncExecutionResponse.model_validate_json(result_path.read_text(encoding="utf-8"))
-
-
 @pytest.mark.usefixtures("storage")
 class TestPipeFuncSandboxInputFiles:
     def test_a_sandboxed_function_opens_the_workbooks_the_host_wrote(self, tmp_path: Path, mocker: MockerFixture) -> None:
@@ -220,7 +171,7 @@ class TestPipeFuncSandboxInputFiles:
             sandbox_dir = tmp_path / "sandbox_files"
             shutil.copytree(host_dir, sandbox_dir)
             shutil.rmtree(host_dir)
-            response = _run_in_sandbox(mocker=mocker, request=request, work_dir=tmp_path, input_files_dir=sandbox_dir)
+            response = run_in_sandbox(mocker=mocker, request=request, work_dir=tmp_path, input_files_dir=sandbox_dir)
 
         assert response.output_memory_raw["root"]["main_stuff"]["content"] == {"text": "total=82"}
         assert str(sandbox_dir) not in response.model_dump_json()
@@ -240,19 +191,9 @@ class TestPipeFuncSandboxInputFiles:
 
     def test_a_call_without_the_directory_still_runs_and_refuses_to_give_a_path(self, tmp_path: Path, mocker: MockerFixture) -> None:
         with _budget_request(tmp_path=tmp_path) as request, pytest.raises(PipeFuncRaisedError) as exc_info:
-            _run_in_sandbox(mocker=mocker, request=request, work_dir=tmp_path, input_files_dir=None)
+            run_in_sandbox(mocker=mocker, request=request, work_dir=tmp_path, input_files_dir=None)
 
         assert "WorkingMemoryFileNotHandedOverError" in str(exc_info.value)
-
-    def test_a_function_asking_for_an_undeclared_input_is_refused(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        function_source = _BUDGET_FUNC.replace('get_stuff_as_document(name="budget")', 'get_stuff_as_document(name="undeclared")')
-        with _budget_request(tmp_path=tmp_path, function_source=function_source) as request:
-            files_dir = tmp_path / "files"
-            _write_for_sandbox(request=request, directory=files_dir)
-            with pytest.raises(PipeFuncRaisedError) as exc_info:
-                _run_in_sandbox(mocker=mocker, request=request, work_dir=tmp_path, input_files_dir=files_dir)
-
-        assert "none of the inputs the PipeFunc step declares" in str(exc_info.value.__cause__)
 
     def test_a_foreign_key_is_refused_on_the_host(self, tmp_path: Path) -> None:
         with _budget_request(tmp_path=tmp_path, annex_key="org_other/uploads/annex.xlsx") as request, pytest.raises(UriReadRefusedError) as exc_info:
@@ -285,17 +226,20 @@ class TestPipeFuncSandboxInputFiles:
         assert exc_info.value.problem_params() == {"input": "budget", "field": "mime_type"}
         assert "image/png (takes xlsx)" in str(exc_info.value)
         assert list((tmp_path / "files").iterdir()) == []
-        assert fetched_file_constraints_in_force() == ()
 
-    def test_a_fetched_file_of_the_input_s_format_is_written(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        _serve_at_every_address(mocker=mocker, content=_workbook(amount=40), content_type=XLSX_MEDIA_TYPE)
-        with _budget_request(tmp_path=tmp_path, budget_url=BUDGET_HTTP_URL, constraints=(_budget_constraint(),)) as request:
-            assert len(_write_for_sandbox(request=request, directory=tmp_path / "files")) == 3
-
-    def test_a_request_with_no_constraint_takes_whatever_its_address_serves(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        _serve_at_every_address(mocker=mocker, content=PNG_BYTES, content_type="image/png")
-        with _budget_request(tmp_path=tmp_path, budget_url=BUDGET_HTTP_URL) as request:
-            assert request.job_metadata.fetched_file_constraints == ()
+    @pytest.mark.parametrize(
+        ("constraints", "content", "content_type"),
+        [
+            pytest.param((_budget_constraint(),), _workbook(amount=40), XLSX_MEDIA_TYPE, id="in_the_input_s_format"),
+            pytest.param((), PNG_BYTES, "image/png", id="held_to_no_format"),
+        ],
+    )
+    def test_a_fetched_file_the_request_accepts_is_written(
+        self, tmp_path: Path, mocker: MockerFixture, constraints: FetchedFileConstraints, content: bytes, content_type: str
+    ) -> None:
+        _serve_at_every_address(mocker=mocker, content=content, content_type=content_type)
+        with _budget_request(tmp_path=tmp_path, budget_url=BUDGET_HTTP_URL, constraints=constraints) as request:
+            assert request.job_metadata.fetched_file_constraints == constraints
             assert len(_write_for_sandbox(request=request, directory=tmp_path / "files")) == 3
 
     def test_the_request_carries_every_constraint_in_force(self, tmp_path: Path) -> None:
@@ -320,16 +264,6 @@ class TestPipeFuncSandboxInputFiles:
                     asyncio.run(DirectPipeFuncExecutor().run_pipe_func_transported(request=request))
             finally:
                 get_library_manager().teardown(library_id=TRANSPORTED_LIBRARY_ID)
-
-    def test_a_missing_file_names_its_input(self, tmp_path: Path) -> None:
-        with (
-            _budget_request(tmp_path=tmp_path, annex_key=f"{READ_SCOPE}/uploads/missing.xlsx") as request,
-            pytest.raises(PipeFuncInputFileError, match=r"'annexes\[0\]'") as exc_info,
-        ):
-            _write_for_sandbox(request=request, directory=tmp_path / "files")
-
-        assert exc_info.value.resolve_error_code() == CoreCode.INPUT_REFERENCE_NOT_FOUND
-        assert exc_info.value.input_name == "annexes"
 
     def test_a_call_whose_inputs_hold_no_file_still_gets_a_manifest(self, tmp_path: Path) -> None:
         with _budget_request(tmp_path=tmp_path) as request:

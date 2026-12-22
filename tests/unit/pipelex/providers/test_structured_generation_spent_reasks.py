@@ -32,9 +32,6 @@ from mistralai.client.models import UsageInfo as MistralUsage
 from openai.types.completion_usage import CompletionUsage
 from openai.types.responses import ResponseUsage
 from openai.types.responses.response_usage import InputTokensDetails, OutputTokensDetails
-from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import StatusCode
 from pydantic import ValidationError
 
@@ -61,12 +58,13 @@ from pipelex.providers.openai.openai_responses_llm_worker import OpenAIResponses
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.system.job_metadata import JobMetadata, OtelContext, RunMetadata
 from pipelex.system.telemetry.otel_constants import GenAISpanAttr, PipelexSpanAttr
-from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
 from tests.helpers.instructor_test_utils import DummySchema, wrap_in_instructor_retry
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from opentelemetry.sdk.trace import ReadableSpan
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
     from pytest_mock import MockerFixture
 
     from pipelex.cogt.llm.llm_worker_abstract import LLMWorkerAbstract
@@ -252,16 +250,6 @@ _WORKERS = [
     pytest.param(_mistral_worker, id="mistral"),
     pytest.param(_google_worker, id="google"),
 ]
-
-
-@pytest.fixture
-def span_exporter(mocker: MockerFixture) -> InMemorySpanExporter:
-    """The runtime's tracer, replaced by one exporting to memory, so the test reads back the span the worker started."""
-    exporter = InMemorySpanExporter()
-    provider = TracerProvider()
-    provider.add_span_processor(SimpleSpanProcessor(exporter))
-    mocker.patch.object(TelemetryManagerAbstract, "get_instance_tracer", return_value=provider.get_tracer(__name__))
-    return exporter
 
 
 def _assert_spent_reasks_on(span: ReadableSpan) -> None:

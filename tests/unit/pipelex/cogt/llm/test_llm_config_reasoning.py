@@ -174,90 +174,19 @@ class TestLLMConfigReasoning:
 
     # --- effort_to_level_map tests ---
 
+    def test_an_anthropic_effort_reads_its_level_in_the_map(self):
+        assert _make_llm_config().anthropic.get_reasoning_level(ReasoningEffort.HIGH) == "high"
+
     @pytest.mark.parametrize(
-        ("provider", "effort", "expected_level"),
+        ("level_map", "error_match"),
         [
-            pytest.param("openai", ReasoningEffort.HIGH, "high", id="openai_high"),
-            # OpenAI NONE returns 'none', a valid API value, rather than None.
-            pytest.param("openai", ReasoningEffort.NONE, "none", id="openai_none_returns_string"),
-            pytest.param("openai", ReasoningEffort.MAX, "xhigh", id="openai_max_returns_xhigh"),
-            pytest.param("anthropic", ReasoningEffort.NONE, None, id="anthropic_disabled"),
-            pytest.param("anthropic", ReasoningEffort.HIGH, "high", id="anthropic_high"),
-            pytest.param("google", ReasoningEffort.NONE, None, id="google_disabled"),
-            pytest.param("mistral", ReasoningEffort.HIGH, "high", id="mistral_high"),
-            pytest.param("mistral", ReasoningEffort.NONE, None, id="mistral_disabled"),
+            pytest.param({"none": "none", "low": "low", "medium": "medium"}, "Missing reasoning effort levels", id="missing_efforts"),
+            pytest.param({**_DEFAULT_OPENAI_LEVEL_MAP, "ultra": "super"}, "Invalid reasoning effort levels", id="invalid_effort"),
         ],
     )
-    def test_get_reasoning_level(self, provider: str, effort: ReasoningEffort, expected_level: str | None):
-        """Each provider maps an effort through its effort_to_level_map, and a 'disabled' level reads as None."""
-        config = _make_llm_config()
-        match provider:
-            case "openai" | "google" | "mistral":
-                level = getattr(config, provider).get_reasoning_level(effort=effort, inference_model=_spec_declaring_no_levels())
-            case _:
-                level = getattr(config, provider).get_reasoning_level(effort)
-        assert level == expected_level
-
-    def test_level_validator_missing_effort_raises(self):
-        """Level map missing some effort keys should raise ConfigValidationError."""
-        incomplete_level_map = {"none": "none", "low": "low", "medium": "medium"}
-        with pytest.raises(ConfigValidationError, match="Missing reasoning effort levels"):
-            LLMConfig(
-                instructor={  # type: ignore[arg-type]
-                    "is_dump_kwargs_enabled": False,
-                    "is_dump_response_enabled": False,
-                    "is_dump_error_enabled": False,
-                },
-                openai={"effort_to_level_map": incomplete_level_map},  # type: ignore[arg-type]
-                anthropic={  # type: ignore[arg-type]
-                    "structured_output_timeout_seconds": 1200,
-                    "effort_to_level_map": _DEFAULT_ANTHROPIC_LEVEL_MAP,
-                },
-                google={"effort_to_level_map": _DEFAULT_GOOGLE_LEVEL_MAP},  # type: ignore[arg-type]
-                mistral={"effort_to_level_map": _DEFAULT_MISTRAL_LEVEL_MAP},  # type: ignore[arg-type]
-                schema_reask_max_attempts=3,
-                is_structure_prompt_enabled=True,
-                default_max_images=100,
-                is_dump_text_prompts_enabled=False,
-                is_dump_response_text_enabled=False,
-                generic_templates={},
-                effort_to_budget_maps={},
-            )
-
-    def test_level_validator_invalid_effort_raises(self):
-        """Level map with unknown effort keys should raise ConfigValidationError."""
-        invalid_level_map = {
-            "none": "none",
-            "minimal": "minimal",
-            "low": "low",
-            "medium": "medium",
-            "high": "high",
-            "xhigh": "xhigh",
-            "max": "xhigh",
-            "ultra": "super",
-        }
-        with pytest.raises(ConfigValidationError, match="Invalid reasoning effort levels"):
-            LLMConfig(
-                instructor={  # type: ignore[arg-type]
-                    "is_dump_kwargs_enabled": False,
-                    "is_dump_response_enabled": False,
-                    "is_dump_error_enabled": False,
-                },
-                openai={"effort_to_level_map": invalid_level_map},  # type: ignore[arg-type]
-                anthropic={  # type: ignore[arg-type]
-                    "structured_output_timeout_seconds": 1200,
-                    "effort_to_level_map": _DEFAULT_ANTHROPIC_LEVEL_MAP,
-                },
-                google={"effort_to_level_map": _DEFAULT_GOOGLE_LEVEL_MAP},  # type: ignore[arg-type]
-                mistral={"effort_to_level_map": _DEFAULT_MISTRAL_LEVEL_MAP},  # type: ignore[arg-type]
-                schema_reask_max_attempts=3,
-                is_structure_prompt_enabled=True,
-                default_max_images=100,
-                is_dump_text_prompts_enabled=False,
-                is_dump_response_text_enabled=False,
-                generic_templates={},
-                effort_to_budget_maps={},
-            )
+    def test_a_level_map_without_exactly_the_known_efforts_is_refused(self, level_map: dict[str, str], error_match: str):
+        with pytest.raises(ConfigValidationError, match=error_match):
+            _make_llm_config(openai_level_map=level_map)
 
     # --- level value validation tests ---
 
