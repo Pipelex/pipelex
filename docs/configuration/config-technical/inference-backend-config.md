@@ -486,6 +486,7 @@ Define user-friendly names that map to model names. Aliases are defined in the d
 [llm.aliases]
 # Simple aliases map to a single model
 best-gpt = "gpt-6.2-astra"
+best-claude = "claude-5.6-opus"
 best-gemini = "gemini-4-carbon"
 
 # Default aliases (used in presets)
