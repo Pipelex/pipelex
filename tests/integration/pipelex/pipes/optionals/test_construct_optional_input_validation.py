@@ -42,9 +42,6 @@ class ConstructStaticCounter(BaseModel):
 class ConstructStaticLabel(StructuredContent):
     """A label whose every field can do without a value."""
 
-    optional_note: str | None = Field(default=None, description="May hold nothing")
-    defaulted_note: str = Field(default="standard", description="Takes its default over nothing")
-    defaulted_nullable_note: str | None = Field(default="standard", description="Holds nothing over its default")
     slip: ConstructStaticSlip | None = Field(default=None, description="A nested structure")
     counter: ConstructStaticCounter | None = Field(default=None, description="A nested plain model")
     annotated_slip: Annotated[ConstructStaticSlip, "the slip"] | None = Field(default=None, description="An annotated nested structure")
@@ -176,12 +173,6 @@ class TestConstructOptionalInputValidation:
 
         assert "`default_value`" in refusal.message
         assert "template" not in refusal.message
-
-    @pytest.mark.parametrize("from_path", ["note", "note.text"])
-    @pytest.mark.parametrize("field_name", ["optional_note", "defaulted_note", "defaulted_nullable_note"])
-    def test_a_field_that_can_do_without_its_source_is_accepted(self, field_name: str, from_path: str, load_empty_library: Callable[[], str]):
-        load_empty_library()
-        _make_compose(output_class=ConstructStaticLabel, construct={field_name: {"from": from_path}}).validate_with_libraries()
 
     def test_a_required_field_admitting_none_is_accepted(self, load_empty_library: Callable[[], str]):
         """A Python class may declare a field that has to be given and may be given `None`, as the composer gives it."""

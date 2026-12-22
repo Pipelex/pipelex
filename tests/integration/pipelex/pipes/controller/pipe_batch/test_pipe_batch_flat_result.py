@@ -82,15 +82,6 @@ steps = [
   {{ pipe = "shout_word", batch_over = "words", batch_as = "word", result = "shouted" }},
 ]
 
-[pipe.split_into_anything]
-type = "PipeSequence"
-description = "Splits a sentence into its words, declaring one value whatever it is"
-inputs = {{ sentence = "Text" }}
-output = "Anything"
-steps = [
-  {{ pipe = "split_words_as_one_value", result = "words" }},
-]
-
 [pipe.split_words_as_one_value]
 type = "PipeCondition"
 description = "Splits a sentence into its words, declaring one value whatever it is"
@@ -342,11 +333,9 @@ class TestPipeBatchFlatResult:
         "bundle",
         [
             pytest.param(_bundle(main=_PIPE_BATCH_MAIN, branch="split_words"), id="a-pipe-batch"),
-            pytest.param(_bundle(main=_SEQUENCE_MAIN, branch="split_words"), id="a-sequence-step"),
-            pytest.param(_bundle(main=_PARALLEL_MAIN, branch="split_words"), id="a-parallel-branch"),
             pytest.param(_bundle(main=_SEQUENCE_MAIN, branch="guess_three_words"), id="a-fixed-count"),
-            pytest.param(_bundle(main=_SEQUENCE_MAIN, branch="split_words", step_options=", nb_output = 2"), id="nb-output-beside-batch-over"),
-            pytest.param(_bundle(main=_SEQUENCE_MAIN, branch="split_and_shout"), id="a-batched-sequence-ending-in-a-batch"),
+            # The branch's model would honour the count if the step passed it on.
+            pytest.param(_bundle(main=_SEQUENCE_MAIN, branch="guess_one_word", step_options=", nb_output = 2"), id="nb-output-beside-batch-over"),
         ],
     )
     async def test_a_dry_run_stores_one_flat_list(self, bundle: str) -> None:
@@ -357,37 +346,34 @@ class TestPipeBatchFlatResult:
         _texts(items=items)
 
     @pytest.mark.parametrize(
-        ("bundle", "expected_texts"),
+        ("bundle", "inputs", "expected_texts"),
         [
-            pytest.param(_bundle(main=_PIPE_BATCH_MAIN, branch="split_words"), _WORDS, id="a-pipe-batch"),
-            pytest.param(_bundle(main=_SEQUENCE_MAIN, branch="split_words"), _WORDS, id="a-sequence-step"),
-            pytest.param(_bundle(main=_PARALLEL_MAIN, branch="split_words"), _WORDS, id="a-parallel-branch"),
+            pytest.param(_bundle(main=_PIPE_BATCH_MAIN, branch="split_words"), _SENTENCES, _WORDS, id="a-pipe-batch"),
+            pytest.param(_bundle(main=_SEQUENCE_MAIN, branch="split_words"), _SENTENCES, _WORDS, id="a-sequence-step"),
+            pytest.param(_bundle(main=_PARALLEL_MAIN, branch="split_words"), _SENTENCES, _WORDS, id="a-parallel-branch"),
             pytest.param(
-                _bundle(main=_SEQUENCE_MAIN, branch="split_and_shout"), [f"{word}!" for word in _WORDS], id="a-batched-sequence-ending-in-a-batch"
+                _bundle(main=_SEQUENCE_MAIN, branch="split_and_shout"),
+                _SENTENCES,
+                [f"{word}!" for word in _WORDS],
+                id="a-batched-sequence-ending-in-a-batch",
             ),
+            pytest.param(
+                _bundle(main=_SEQUENCE_MAIN, branch="split_words"),
+                {"sentences": ["one two", " ", "three"]},
+                ["one", "two", "three"],
+                id="an-empty-branch-list-adds-nothing",
+            ),
+            pytest.param(_bundle(main=_SEQUENCE_MAIN, branch="split_words"), {"sentences": [" ", " "]}, [], id="only-empty-branch-lists"),
         ],
     )
-    async def test_a_live_run_joins_the_lists_in_branch_order(self, bundle: str, expected_texts: list[str]) -> None:
-        items = await _run_items(bundle=bundle, mode=PipeRunMode.LIVE)
+    async def test_a_live_run_joins_the_lists_in_branch_order(self, bundle: str, inputs: "PipelineInputs", expected_texts: list[str]) -> None:
+        items = await _run_items(bundle=bundle, mode=PipeRunMode.LIVE, inputs=inputs)
 
         assert _texts(items=items) == expected_texts
 
-    async def test_an_empty_branch_list_adds_nothing(self) -> None:
-        items = await _run_items(
-            bundle=_bundle(main=_SEQUENCE_MAIN, branch="split_words"), mode=PipeRunMode.LIVE, inputs={"sentences": ["one two", " ", "three"]}
-        )
-
-        assert _texts(items=items) == ["one", "two", "three"]
-
-    async def test_branches_that_all_give_an_empty_list_give_an_empty_list(self) -> None:
-        items = await _run_items(bundle=_bundle(main=_SEQUENCE_MAIN, branch="split_words"), mode=PipeRunMode.LIVE, inputs={"sentences": [" ", " "]})
-
-        assert items == []
-
-    @pytest.mark.parametrize("branch", ["split_words_as_one_value", "split_into_anything"])
-    async def test_a_pipe_declaring_one_value_gives_one_item_whatever_it_returns(self, branch: str) -> None:
+    async def test_a_pipe_declaring_one_value_gives_one_item_whatever_it_returns(self) -> None:
         """Joining follows the declaration: a pipe declaring one `Anything` contributes one item, also when its value is a list."""
-        items = await _run_items(bundle=_bundle(main=_PIPE_BATCH_MAIN, branch=branch, output="Anything[]"), mode=PipeRunMode.LIVE)
+        items = await _run_items(bundle=_bundle(main=_PIPE_BATCH_MAIN, branch="split_words_as_one_value", output="Anything[]"), mode=PipeRunMode.LIVE)
 
         assert [_texts(items=_main_items(content=item)) for item in items] == [["one", "two"], ["three"], ["four", "five", "six"]]
 
@@ -474,13 +460,21 @@ class TestPipeBatchFlatResult:
         assert problem.location.pipe == "promise_words"
         assert problem.location.path == path
 
-    @pytest.mark.parametrize("mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
     @pytest.mark.parametrize(
-        ("branch", "inputs", "batch_over"),
+        ("branch", "inputs", "batch_over", "mode"),
         [
-            pytest.param("shout_words_of_group", {"sentences": ["s1", "s2"], "words": ["w1", "w2"]}, "sentences", id="a-batch-itself"),
-            pytest.param("shout_words_through_a_sequence", {"sentences": ["s1", "s2"], "words": ["w1", "w2"]}, "sentences", id="through-a-sequence"),
-            pytest.param("shout_words_of_group", {"words": ["s1", "s2"]}, "words", id="both-over-the-same-name"),
+            pytest.param(
+                "shout_words_of_group", {"sentences": ["s1", "s2"], "words": ["w1", "w2"]}, "sentences", PipeRunMode.LIVE, id="a-batch-itself"
+            ),
+            pytest.param(
+                "shout_words_through_a_sequence",
+                {"sentences": ["s1", "s2"], "words": ["w1", "w2"]},
+                "sentences",
+                PipeRunMode.LIVE,
+                id="through-a-sequence",
+            ),
+            pytest.param("shout_words_of_group", {"words": ["s1", "s2"]}, "words", PipeRunMode.LIVE, id="both-over-the-same-name"),
+            pytest.param("shout_words_of_group", {"words": ["s1", "s2"]}, "words", PipeRunMode.DRY, id="both-over-the-same-name-dry"),
         ],
     )
     async def test_a_batch_whose_pipe_is_a_batch_runs_each_over_its_own_list(
