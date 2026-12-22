@@ -36,8 +36,8 @@ jobs:
   matrix-test-full:
     name: Tests full (py${{ matrix.python-version }}, shard ${{ matrix.group }}/8)
     runs-on: ubuntu-latest
-    # Every job here sets a limit in place of GitHub's default of 360 minutes, so a
-    # hang in any step fails the job and, through the aggregator, the required check.
+    # Every job here sets a limit in place of GitHub's default of 360 minutes. A job
+    # that reaches it ends `cancelled`, which the aggregator turns into a failed check.
     # The shards' limit leaves room for pytest's own --timeout=180 to report first.
     timeout-minutes: 25
     strategy:
