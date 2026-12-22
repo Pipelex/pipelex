@@ -358,6 +358,12 @@ class TestPipeBatchFlatResult:
                 id="a-batched-sequence-ending-in-a-batch",
             ),
             pytest.param(
+                _bundle(main=_SEQUENCE_MAIN, branch="split_words", step_options=", nb_output = 2"),
+                _SENTENCES,
+                _WORDS,
+                id="nb-output-beside-a-batch-of-lists",
+            ),
+            pytest.param(
                 _bundle(main=_SEQUENCE_MAIN, branch="split_words"),
                 {"sentences": ["one two", " ", "three"]},
                 ["one", "two", "three"],
