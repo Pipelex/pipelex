@@ -28,7 +28,9 @@ from mthds.protocol.problem.registry import CoreCode
 from pipelex.cogt.exceptions import CompletionOutputKind, CompletionTruncationLimit, LLMCompletionTruncatedError, MaxTokensCeiling
 from pipelex.cogt.llm.instructor_retry import make_instructor_schema_retrying
 from pipelex.providers.anthropic.anthropic_llm_worker import AnthropicLLMWorker
+from pipelex.providers.mistral.mistral_factory import MistralFactory
 from pipelex.providers.mistral.mistral_llm_worker import MistralLLMWorker
+from pipelex.providers.openai.openai_completions_factory import OpenAICompletionsFactory
 from pipelex.providers.openai.openai_completions_llm_worker import OpenAICompletionsLLMWorker
 from tests.helpers.completion_stop import STOP_TEST_PARTIAL_TEXT, STOP_TEST_PIPE_CODE, make_text_llm_job
 from tests.helpers.instructor_test_utils import DummySchema
@@ -190,6 +192,7 @@ def _openai_worker(mocker: MockerFixture, *, http_client: httpx.AsyncClient) -> 
     completions_factory = mocker.MagicMock()
     completions_factory.make_simple_messages = mocker.AsyncMock(return_value=[{"role": "user", "content": "Summarize the contract."}])
     completions_factory.make_extras = mocker.MagicMock(return_value=({}, {}))
+    completions_factory.make_nb_tokens_by_category = OpenAICompletionsFactory(is_http_url_enabled=False).make_nb_tokens_by_category
     worker.openai_completions_factory = completions_factory
     client = openai.AsyncOpenAI(api_key="unused-in-this-test", base_url=f"{_ORIGIN}/v1", max_retries=0, http_client=http_client)
     worker.instructor_for_objects = from_openai(client, mode=Mode.TOOLS)
@@ -220,6 +223,7 @@ def _mistral_worker(mocker: MockerFixture, *, http_client: httpx2.AsyncClient) -
     worker.default_max_tokens = 4096
     mistral_factory = mocker.MagicMock()
     mistral_factory.make_simple_messages_for_instructor = mocker.AsyncMock(return_value=[{"role": "user", "content": "Summarize the contract."}])
+    mistral_factory.make_nb_tokens_by_category = MistralFactory().make_nb_tokens_by_category
     worker.mistral_factory = mistral_factory
     client = Mistral(api_key="unused-in-this-test", server_url=_ORIGIN, async_client=http_client)
     worker.instructor_for_objects = from_mistral(client=client, mode=Mode.TOOLS, use_async=True)
@@ -281,6 +285,8 @@ class TestInstructorIncompleteOutput:
         # The request sent no max_tokens, so the next step sets one rather than raising it
         assert error.max_tokens is None
         assert "no max_tokens sent" in error.message
+        # The cut answer's own tokens, not the sum instructor writes over its usage
+        assert error.output_tokens == _OUTPUT_TOKENS
 
     async def test_the_anthropic_worker_reads_the_cut_as_output_truncated(self, mocker: MockerFixture) -> None:
         transport = _ScriptedTransport([_ANTHROPIC_CUT_ANSWER])

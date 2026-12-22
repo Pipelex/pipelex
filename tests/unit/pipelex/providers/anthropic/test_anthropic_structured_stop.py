@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-from anthropic.types import TextBlock, ToolUseBlock
+from anthropic.types import TextBlock, ToolUseBlock, Usage
 from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.cogt.exceptions import (
@@ -19,6 +19,7 @@ from pipelex.cogt.exceptions import (
     LLMCompletionTruncatedError,
 )
 from pipelex.cogt.llm.structured_output import StructureMethod
+from pipelex.cogt.usage.token_category import TokenCategory
 from pipelex.errors.problem import ProblemView
 from tests.helpers.anthropic_structured_request import make_message, make_structured_worker, tool_call_message
 from tests.helpers.completion_stop import STOP_TEST_PIPE_CODE, make_text_llm_job
@@ -98,6 +99,28 @@ class TestAnthropicStructuredStop:
         assert error.truncation_limit == CompletionTruncationLimit.CONTEXT_WINDOW
         assert error.output_tokens == 1
         assert error.output_kind == CompletionOutputKind.STRUCTURED
+
+    @pytest.mark.builds_problems_without_required_params(
+        reason="a context-window stop signal carries neither the prompt's size nor the window's, the counts of model.context_exceeded"
+    )
+    @pytest.mark.parametrize("stop_reason", ["model_context_window_exceeded", "max_tokens"])
+    @pytest.mark.parametrize("tool_input", [{}, {"text": "answer"}], ids=["unfinished call", "call that satisfies the schema"])
+    async def test_a_cut_re_ask_names_its_own_output_tokens(self, mocker: MockerFixture, stop_reason: str, tool_input: dict[str, str]) -> None:
+        """The error names the tokens of the answer that was cut, while the job's report holds what every attempt spent."""
+        invalid = make_message(_tool_call()).model_copy(update={"usage": Usage(input_tokens=10, output_tokens=1000)})
+        cut = _stopped_message(stop_reason, _tool_call(**tool_input)).model_copy(update={"usage": Usage(input_tokens=10, output_tokens=7)})
+        worker, create = make_structured_worker(
+            mocker, structure_method=StructureMethod.INSTRUCTOR_ANTHROPIC_TOOLS, responses=[invalid, cut, tool_call_message()]
+        )
+        llm_job = _structured_job()
+
+        with pytest.raises(LLMCompletionTruncatedError) as exc_info:
+            await worker._gen_object(llm_job=llm_job, schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert create.await_count == 2
+        assert exc_info.value.output_tokens == 7
+        assert llm_job.job_report.llm_tokens_usage is not None
+        assert llm_job.job_report.llm_tokens_usage.nb_tokens_by_category[TokenCategory.OUTPUT] == 1007
 
     async def test_an_answer_failing_the_schema_is_still_asked_again(self, mocker: MockerFixture) -> None:
         worker, create = make_structured_worker(

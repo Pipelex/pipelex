@@ -12,7 +12,8 @@ report however the call ended, so a generation whose re-asks ran out still repor
 its summary event.
 
 A worker may also have the recorder read each answer's stop value. ``instructor`` takes a refused answer for one that
-fails the schema, so the worker re-asks only while `may_reask` holds, and raises on the last answer's stop value.
+fails the schema, so the worker re-asks only while `may_reask` holds, and raises on the last answer's stop value. The error of
+an answer that was cut names the output tokens of that answer, `last_output_tokens`, not the sum of the attempts.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pipelex.cogt.llm.completion_stop import CompletionStopOutcome, classify_stop_reason
+from pipelex.cogt.usage.token_category import TokenCategory
 
 if TYPE_CHECKING:
     from instructor.core import Hooks
@@ -53,6 +55,7 @@ class InstructorAttempts:
         self._read_nb_tokens = read_nb_tokens
         self._read_stop_reason = read_stop_reason
         self.last_stop_reason: str | None = None
+        self.last_output_tokens: int | None = None
         self.attempt_count = 0
         self.nb_tokens_by_category: NbTokensByCategoryDict = {}
         self.has_usage = False
@@ -85,6 +88,7 @@ class InstructorAttempts:
     def _add_response_usage(self, response: Any) -> None:  # kw-only: ignore — instructor hook, invoked positionally with the answer
         """Add the tokens one answer reports to the sum, read now, before `instructor` folds them into a running total."""
         nb_tokens = self._read_nb_tokens(response=response)
+        self.last_output_tokens = nb_tokens.get(TokenCategory.OUTPUT) if nb_tokens else None
         if not nb_tokens:
             return
         self.has_usage = True

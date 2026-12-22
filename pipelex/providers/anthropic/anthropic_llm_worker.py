@@ -569,10 +569,13 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
             )
         except InstructorRetryException as instructor_exc:
             # A refusal, or an answer that filled the context window, reads as an answer failing the schema: its stop value
-            # says what it is. The usage is recorded first, for the error to name the output tokens.
-            attempts.record_into(llm_job=llm_job)
+            # says what it is.
             self._check_completion_stop(
-                llm_job=llm_job, stop_reason=attempts.last_stop_reason, max_tokens=effective_max_tokens, output_kind=CompletionOutputKind.STRUCTURED
+                llm_job=llm_job,
+                stop_reason=attempts.last_stop_reason,
+                max_tokens=effective_max_tokens,
+                output_kind=CompletionOutputKind.STRUCTURED,
+                last_output_tokens=attempts.last_output_tokens,
             )
             # instructor wraps SDK exceptions during retries; recover the underlying
             # one so transient/capacity/auth errors aren't all flattened to UNKNOWN.
@@ -602,6 +605,7 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
             raise self._incomplete_output_error(
                 llm_job=llm_job,
                 last_completion=incomplete_exc.last_completion,
+                last_output_tokens=attempts.last_output_tokens,
                 max_tokens=effective_max_tokens,
                 max_tokens_ceiling=max_tokens_ceiling,
             ) from incomplete_exc
@@ -626,7 +630,11 @@ class AnthropicLLMWorker(LLMWorkerAbstract):
 
         # What the model wrote before it was stopped can satisfy the schema and still be unfinished, as a text can
         self._check_completion_stop(
-            llm_job=llm_job, stop_reason=attempts.last_stop_reason, max_tokens=effective_max_tokens, output_kind=CompletionOutputKind.STRUCTURED
+            llm_job=llm_job,
+            stop_reason=attempts.last_stop_reason,
+            max_tokens=effective_max_tokens,
+            output_kind=CompletionOutputKind.STRUCTURED,
+            last_output_tokens=attempts.last_output_tokens,
         )
 
         return restore_schema_class_name(answer=result_object, schema=schema)
