@@ -7,6 +7,10 @@
 - **Claude Opus 5.6 and Claude Sonnet 5.6 on the `anthropic` backend**: `claude-5.6-opus` at $4 / $20 and `claude-5.6-sonnet` at $2 / $10 per million input and output tokens. Both read text, images and PDFs, produce text up to 128,000 tokens and structured output up to what `structured_output_timeout_seconds` allows (42,666 tokens at the default 1200 seconds), always think, so a reasoning effort of `none` on them is refused when the method loads, and take no temperature. Anthropic requires 30-day data retention for Opus 5.6, so an organization under zero data retention may be refused it.
 - **The `best-claude` alias is back in the shipped deck**, on `claude-5.6-opus`: a pipe with `model = "@best-claude"` runs Claude Opus 5.6 with an Anthropic key. No preset or default uses it, so nothing else changes model. The parked multi-provider deck moves its `best-claude`, its premium aliases and `retrieval-premium` from Claude Opus 4.8 to Claude Opus 5.6.
 
+### Changed
+
+- **A validation stops redoing work it has done before**: a process now keeps each compiled Jinja2 template and its sigil rewrite, each dry-run mock factory, the JSON schema of each content class, and which classes each loaded module holds, so a library's validation and its live runs no longer compile the same template, make the same mock factory, generate the same schema or inspect every loaded module again at each pipe or load. Verdicts, mocks and rendered output are unchanged; validating the test corpus of `.mthds` bundles in one process takes about half the CPU time it took.
+
 ### Fixed
 
 - **A structured output a Claude model refuses is reported as a refusal**: the pipe fails with `model.content_refused` at the first refused answer, and with `model.context_exceeded` when the answer filled the context window, where it asked the model again until its attempts were spent and then reported an answer that did not match the schema.

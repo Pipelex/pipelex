@@ -92,6 +92,7 @@ from pipelex.core.stuffs.transcript_content import TranscriptContent, Transcript
 from pipelex.runtime_hub import get_report_delegate
 from pipelex.system.job_metadata import JobMetadata
 from pipelex.tools.jinja2.jinja2_parsing import check_jinja2_parsing
+from pipelex.tools.typing.json_schema_cache import json_schema_of
 from pipelex.tools.typing.pydantic_utils import BaseModelTypeVar
 
 # Sentinel model identifiers so a synthetic usage record is never confused with real inference.
@@ -561,6 +562,6 @@ def dry_search_gen_structured_object(*, output_class: type[BaseModelTypeVar]) ->
 def _validate_schema_is_generable(*, output_class: type[BaseModel]) -> None:
     """Prove the output class can describe itself as JSON Schema, which every structured leaf requires."""
     try:
-        output_class.model_json_schema()
+        json_schema_of(model_class=output_class)
     except PydanticInvalidForJsonSchema as exc:
         raise OutputStructureSchemaError.for_object_class(object_class_name=output_class.__name__, reason=str(exc)) from exc

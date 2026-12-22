@@ -85,6 +85,59 @@ class MockFormat(StrEnum):
 _STORED_VALUE_CONTENT_CLASSES: tuple[type[StoredValueContent], ...] = (TextContent, MarkdownContent, HtmlContent, JSONContent)
 
 
+class _FactoryPartsKept:
+    """Keeps what polyfactory makes again for every field and every nested object a factory builds, on the factory class.
+
+    Polyfactory builds its provider map again for every field it fills, and makes a new factory class for every nested
+    object it builds, configured from the enclosing factory. Both are kept on the factory class itself, so they go with
+    the class, and are made again when what they are made of changes: the factory's Faker and random instances, its
+    extra providers, or the providers registered on every factory. Polyfactory only reads the map, so the same one is
+    handed to every caller. Mixed in before `ModelFactory`. `_get_or_create_factory` is polyfactory's own hook, which
+    the pinned polyfactory calls with `model` as its only argument.
+    """
+
+    @classmethod
+    def get_provider_map(cls) -> dict[Any, Callable[[], Any]]:
+        factory_class = cast("type[BaseFactory[Any]]", cls)
+        # Polyfactory's own attributes, which its provider map is made of.
+        extra_providers = factory_class._extra_providers  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        made_of = (factory_class.__faker__, factory_class.__random__, extra_providers)
+        registered = dict(factory_class._providers or {})  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        kept = cls.__dict__.get(_PROVIDER_MAP_ATTRIBUTE)
+        if kept is not None:
+            kept_made_of, kept_registered, kept_map = kept
+            if all(left is right for left, right in zip(kept_made_of, made_of, strict=True)) and kept_registered == registered:
+                return cast("dict[Any, Callable[[], Any]]", kept_map)
+        provider_map = cast("dict[Any, Callable[[], Any]]", super().get_provider_map())  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType]
+        setattr(cls, _PROVIDER_MAP_ATTRIBUTE, (made_of, registered, provider_map))
+        return provider_map
+
+    @classmethod
+    def _get_or_create_factory(cls, model: type[Any]) -> type[Any]:  # kw-only: ignore -- polyfactory's own hook, overridden as it is declared
+        # The factory polyfactory made is configured from this factory's provider map, so it is kept as long as that map is.
+        provider_map = cls.get_provider_map()
+        kept_factories: dict[type[Any], tuple[dict[Any, Callable[[], Any]], type[Any]]] | None = cls.__dict__.get(_NESTED_FACTORIES_ATTRIBUTE)
+        if kept_factories is None:
+            kept_factories = {}
+            setattr(cls, _NESTED_FACTORIES_ATTRIBUTE, kept_factories)
+        kept = kept_factories.get(model)
+        if kept is not None and kept[0] is provider_map:
+            return kept[1]
+        factory = cast("type[Any]", super()._get_or_create_factory(model=model))  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType]
+        kept_factories[model] = (provider_map, factory)
+        return factory
+
+
+# The attribute of a factory class keeping its provider map (`_FactoryPartsKept`).
+_PROVIDER_MAP_ATTRIBUTE = "__pipelex_provider_map__"
+
+# The attribute of a factory class keeping the factories polyfactory made for the objects nested in its own (`_FactoryPartsKept`).
+_NESTED_FACTORIES_ATTRIBUTE = "__pipelex_nested_factories__"
+
+# The attribute of a model class keeping the dry-run factories made for it (`DryRunFactory.make_dry_run_factory`).
+_DRY_RUN_FACTORIES_ATTRIBUTE = "__pipelex_dry_run_factories__"
+
+
 class _NestedMockCounting:
     """Counts each object a nested factory builds against the dry run's budget of mock items, before it builds it.
 
@@ -603,7 +656,7 @@ class DryRunFactory:
         # Create the factory class using ModelFactory directly
         factory: type[ModelFactory[Any]] = type(
             f"DryRunFactory_{nested_class.__name__}",
-            (_NestedMockCounting, ModelFactory),
+            (_NestedMockCounting, _FactoryPartsKept, ModelFactory),
             class_attrs,
         )
         return factory
@@ -637,11 +690,15 @@ class DryRunFactory:
         snake_case_field_names: set[str] | None = None,
         pascal_case_field_names: set[str] | None = None,
     ) -> type[ModelFactory[BaseModelTypeVar]]:
-        """Create a ModelFactory with field-specific providers for dry run mocks.
+        """The ModelFactory with field-specific providers for dry run mocks of a class, made once per class and field names.
 
         Automatically detects format constraints from Field definitions using
         json_schema_extra={"mock_format": "snake_case"|"pascal_case"|"ignore"|...}.
         Explicit field name sets take precedence over auto-detected constraints.
+
+        The factory is kept on the model class itself, keyed by the two sets of field names, so a mock of the same class
+        reuses it and it is released with the class, a library's class with its library. A factory holds no state of a
+        build: every value it draws is drawn when it builds.
 
         Args:
             object_class: The Pydantic model class to create a factory for
@@ -651,6 +708,32 @@ class DryRunFactory:
         Returns:
             A configured ModelFactory class
         """
+        factory_key = (frozenset(snake_case_field_names or ()), frozenset(pascal_case_field_names or ()))
+        kept_factories: dict[tuple[frozenset[str], frozenset[str]], type[ModelFactory[Any]]] | None = object_class.__dict__.get(
+            _DRY_RUN_FACTORIES_ATTRIBUTE
+        )
+        if kept_factories is None:
+            kept_factories = {}
+            setattr(object_class, _DRY_RUN_FACTORIES_ATTRIBUTE, kept_factories)
+        kept_factory = kept_factories.get(factory_key)
+        if kept_factory is None:
+            kept_factory = cls._build_dry_run_factory(
+                object_class,
+                snake_case_field_names=snake_case_field_names,
+                pascal_case_field_names=pascal_case_field_names,
+            )
+            kept_factories[factory_key] = kept_factory
+        return cast("type[ModelFactory[BaseModelTypeVar]]", kept_factory)
+
+    @classmethod
+    def _build_dry_run_factory(
+        cls,
+        object_class: type[BaseModelTypeVar],
+        *,
+        snake_case_field_names: set[str] | None,
+        pascal_case_field_names: set[str] | None,
+    ) -> type[ModelFactory[BaseModelTypeVar]]:
+        """Build the factory `make_dry_run_factory` keeps."""
         # Auto-detect format constraints from field definitions
         detected_formats = cls._detect_format_constraints(object_class)
 
@@ -743,7 +826,7 @@ class DryRunFactory:
         # Dynamically create the factory class using ModelFactory as the parent
         dry_run_factory: type[ModelFactory[BaseModelTypeVar]] = type(  # type: ignore[assignment]
             f"DryRunFactory_{object_class.__name__}",
-            (ModelFactory,),
+            (_FactoryPartsKept, ModelFactory),
             class_attrs,
         )
 

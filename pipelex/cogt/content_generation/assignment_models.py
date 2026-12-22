@@ -32,6 +32,7 @@ from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.tabular.table_selector import TableSelector
 from pipelex.tools.templating.templating_style import TemplatingStyle
+from pipelex.tools.typing.json_schema_cache import json_schema_of
 from pipelex.tools.uri.uri_read_scope import UriReference
 
 
@@ -119,7 +120,7 @@ class ObjectAssignment(BaseModel):
         # The schema a model generates from, and a leaf with no class in hand rebuilds the class from: a stored-value
         # content's value alone, never its reference (`generation_schema`).
         with generation_schema():
-            object_class_schema = object_class.model_json_schema()
+            object_class_schema = json_schema_of(model_class=object_class)
         return ObjectAssignment(
             object_class_name=object_class.__name__,
             object_class_schema=object_class_schema,
@@ -327,7 +328,7 @@ class SearchObjectAssignment(BaseModel):
         search_assignment: SearchAssignment,
     ) -> "SearchObjectAssignment":
         with generation_schema():
-            output_class_schema = output_class.model_json_schema()
+            output_class_schema = json_schema_of(model_class=output_class)
         return SearchObjectAssignment(
             output_class_name=output_class.__name__,
             output_class_schema=output_class_schema,

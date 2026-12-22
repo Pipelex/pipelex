@@ -1,6 +1,8 @@
 import re
 import string
 import sys
+import threading
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from typing import Any, NamedTuple, Protocol, TypeVar
@@ -20,6 +22,7 @@ from mthds.protocol.problem.registry import CoreCode, MethodNameConflictConflict
 
 from pipelex.base_exceptions import PipelexError, PipelexUnexpectedError
 from pipelex.system.exceptions import ToolError
+from pipelex.tools.jinja2 import jinja2_parsing
 from pipelex.tools.jinja2.exceptions import (
     TEMPLATE_NESTING_ERRORS,
     TEMPLATE_NESTING_FAULT,
@@ -36,10 +39,12 @@ from pipelex.tools.jinja2.exceptions import (
 from pipelex.tools.jinja2.jinja2_environment import (
     make_jinja2_env_from_registry,
     make_jinja2_env_without_loader,
+    shared_jinja2_env,
 )
 from pipelex.tools.jinja2.jinja2_models import Jinja2ContextKey
 from pipelex.tools.jinja2.jinja2_parsing import parse_jinja2_template
 from pipelex.tools.jinja2.jinja2_render_budget import RenderBudgetExceededError
+from pipelex.tools.jinja2.jinja2_sandbox import PipelexTemplateEnvironment
 from pipelex.tools.jinja2.template_category import TemplateCategory
 from pipelex.tools.jinja2.template_owner import TemplateOwner
 from pipelex.tools.misc.async_utils import WorkerThreads
@@ -82,6 +87,81 @@ class _Jinja2Template(Protocol):
     def render_async(self, **kwargs: Any) -> Awaitable[str]: ...
 
 
+def _compile_with_env(*, jinja2_env: PipelexTemplateEnvironment, template_source: str) -> _Jinja2Template:
+    # Parsed through the bounded parse, so that a template nested too deeply is refused before Jinja2 compiles it.
+    return jinja2_env.from_string(parse_jinja2_template(jinja2_env=jinja2_env, template_source=template_source))
+
+
+class _CompiledTemplateKey(NamedTuple):
+    """What decides the template compiled from a source: the source, the settings of its environment and the node limit."""
+
+    template_source: str
+    template_category: TemplateCategory
+    use_registry: bool
+    enable_async: bool
+    is_undefined_strict: bool
+    max_template_nodes: int
+
+
+class _CompiledTemplates:
+    """The templates compiled in a shared environment (`shared_jinja2_env`), the least recently used released first.
+
+    A compiled template holds no state of a render, so every render of the same source with the same settings reuses
+    it, concurrently and from any thread. Only a template that compiled is kept: one that fails raises again each time.
+    """
+
+    def __init__(self, *, max_entries: int) -> None:
+        self.max_entries = max_entries
+        self._templates: OrderedDict[_CompiledTemplateKey, _Jinja2Template] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, *, key: _CompiledTemplateKey) -> _Jinja2Template | None:
+        with self._lock:
+            template = self._templates.get(key)
+            if template is not None:
+                self._templates.move_to_end(key)
+            return template
+
+    def put(self, *, key: _CompiledTemplateKey, template: _Jinja2Template) -> None:
+        with self._lock:
+            self._templates[key] = template
+            self._templates.move_to_end(key)
+            while len(self._templates) > self.max_entries:
+                self._templates.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._templates.clear()
+
+    def __len__(self) -> int:
+        return len(self._templates)
+
+
+# How many compiled templates a process keeps: far more than the distinct templates of the methods it runs at once.
+_COMPILED_TEMPLATES_KEPT = 512
+
+# The templates compiled without a caller's `finalize`, keyed by `_CompiledTemplateKey`, for the life of the process.
+_COMPILED_TEMPLATES = _CompiledTemplates(max_entries=_COMPILED_TEMPLATES_KEPT)
+
+
+def _compiled_template_key(
+    *,
+    template_source: str,
+    template_category: TemplateCategory,
+    use_registry: bool,
+    enable_async: bool,
+    is_undefined_strict: bool,
+) -> _CompiledTemplateKey:
+    return _CompiledTemplateKey(
+        template_source=template_source,
+        template_category=template_category,
+        use_registry=use_registry,
+        enable_async=enable_async,
+        is_undefined_strict=is_undefined_strict,
+        max_template_nodes=jinja2_parsing.MAX_TEMPLATE_NODES,
+    )
+
+
 def _compile_jinja2_template(
     template_source: str,
     *,
@@ -92,24 +172,49 @@ def _compile_jinja2_template(
     finalize: Callable[[Any], Any] | None = None,
     is_undefined_strict: bool = False,
 ) -> _Jinja2Template:
-    if use_registry:
-        jinja2_env = make_jinja2_env_from_registry(
-            template_category=template_category,
-            enable_async=enable_async,
-            finalize=finalize,
-            is_undefined_strict=is_undefined_strict,
-        )
-    else:
-        jinja2_env = make_jinja2_env_without_loader(
-            template_category=template_category,
-            enable_async=enable_async,
-            finalize=finalize,
-            is_undefined_strict=is_undefined_strict,
-        )
+    """Compile a template, or reuse the one compiled before from the same source with the same settings.
 
+    Without a caller's `finalize`, the template compiles in the environment shared by its settings
+    (`shared_jinja2_env`) and is kept in `_COMPILED_TEMPLATES`, keyed by its source, those settings and the node limit
+    in force (`_CompiledTemplateKey`), until it is the least recently used of `_COMPILED_TEMPLATES_KEPT`. A template
+    rendered with a caller's `finalize` compiles afresh in an environment of its own, the `finalize` being the render's,
+    such as one holding the render's images.
+    """
     try:
-        # Parsed through the bounded parse, so that a template nested too deeply is refused before Jinja2 compiles it.
-        return jinja2_env.from_string(parse_jinja2_template(jinja2_env=jinja2_env, template_source=template_source))
+        if finalize is None:
+            key = _compiled_template_key(
+                template_source=template_source,
+                template_category=template_category,
+                use_registry=use_registry,
+                enable_async=enable_async,
+                is_undefined_strict=is_undefined_strict,
+            )
+            template = _COMPILED_TEMPLATES.get(key=key)
+            if template is None:
+                jinja2_env = shared_jinja2_env(
+                    template_category=template_category,
+                    use_registry=use_registry,
+                    enable_async=enable_async,
+                    is_undefined_strict=is_undefined_strict,
+                )
+                template = _compile_with_env(jinja2_env=jinja2_env, template_source=template_source)
+                _COMPILED_TEMPLATES.put(key=key, template=template)
+            return template
+        if use_registry:
+            jinja2_env = make_jinja2_env_from_registry(
+                template_category=template_category,
+                enable_async=enable_async,
+                finalize=finalize,
+                is_undefined_strict=is_undefined_strict,
+            )
+        else:
+            jinja2_env = make_jinja2_env_without_loader(
+                template_category=template_category,
+                enable_async=enable_async,
+                finalize=finalize,
+                is_undefined_strict=is_undefined_strict,
+            )
+        return _compile_with_env(jinja2_env=jinja2_env, template_source=template_source)
     except TemplateNestingError as exc:
         raise Jinja2TemplateInvalidError.make_for_owner(fault=TEMPLATE_NESTING_FAULT, template_owner=template_owner) from exc
     except TemplateSizeError as exc:
@@ -252,7 +357,7 @@ def template_spelled_names(*, template_source: str) -> SpelledNames:
     ``template_source`` is the source Jinja2 compiles, after Pipelex's sigils are rewritten into Jinja2's syntax. Parsing
     runs none of the template.
     """
-    jinja2_env = make_jinja2_env_without_loader(template_category=TemplateCategory.BASIC, enable_async=False)
+    jinja2_env = shared_jinja2_env(template_category=TemplateCategory.BASIC, use_registry=False, enable_async=False, is_undefined_strict=False)
     try:
         parsed_template = parse_jinja2_template(jinja2_env=jinja2_env, template_source=template_source)
     except TemplateSyntaxError:
@@ -650,7 +755,8 @@ async def render_jinja2_async(
     A method's template is rendered through `pipelex.cogt.templating.template_rendering.render_template`, which says so.
     A template longer than `_INLINE_COMPILE_MAX_CHARS` is compiled in a worker thread, so that compiling it never
     holds the event loop the other runs of the process share, and inline on a loop that lends no thread, such as the one
-    running Temporal workflow code.
+    running Temporal workflow code. A template compiled before from the same source and settings is reused as it is,
+    on the loop (`_compile_jinja2_template`).
     """
 
     def compile_template() -> _Jinja2Template:
@@ -663,7 +769,25 @@ async def render_jinja2_async(
             is_undefined_strict=is_undefined_strict,
         )
 
-    template = compile_template() if len(template_source) <= _INLINE_COMPILE_MAX_CHARS else await _TEMPLATE_COMPILE_THREADS.run(compile_template)
+    kept_template = (
+        None
+        if finalize is not None
+        else _COMPILED_TEMPLATES.get(
+            key=_compiled_template_key(
+                template_source=template_source,
+                template_category=template_category,
+                use_registry=use_registry,
+                enable_async=True,
+                is_undefined_strict=is_undefined_strict,
+            )
+        )
+    )
+    if kept_template is not None:
+        template = kept_template
+    elif len(template_source) <= _INLINE_COMPILE_MAX_CHARS:
+        template = compile_template()
+    else:
+        template = await _TEMPLATE_COMPILE_THREADS.run(compile_template)
     prepared_templating_context = _prepare_templating_context(
         templating_context=templating_context,
         templating_style=templating_style,

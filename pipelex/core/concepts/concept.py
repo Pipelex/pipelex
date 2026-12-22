@@ -22,6 +22,7 @@ from pipelex.core.pipes.variable_multiplicity import VariableMultiplicity, fixed
 from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.tools.misc.string_utils import pascal_case_to_sentence
+from pipelex.tools.typing.json_schema_cache import json_schema_of
 
 
 class Concept(ConceptAbstract):
@@ -328,7 +329,7 @@ class Concept(ConceptAbstract):
             Tuple of (representation dict with JSON Schema content, empty set)
             The dict has "concept" and "content" keys where content is the JSON Schema.
         """
-        json_schema = structure_class.model_json_schema(schema_generator=schema_generator)
+        json_schema = json_schema_of(model_class=structure_class, schema_generator=schema_generator)
         # The concept's identity and authored description are facts of the concept, not of its
         # (possibly shared) structure class, so they are injected on the object schema at the
         # render: `title` is the concept ref, `description` the concept's authored description.

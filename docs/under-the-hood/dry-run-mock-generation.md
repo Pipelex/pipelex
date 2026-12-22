@@ -102,6 +102,8 @@ class DryRunFactory:
     ) -> type[ModelFactory[BaseModelTypeVar]]: ...
 ```
 
+The factory of a class is made once and kept on the class itself, keyed by the two sets of field names, so every later mock of that class reuses it and it is released with the class, a library's classes with their library. Polyfactory would otherwise build its provider map again for every field it fills and make a new factory class for every nested object it builds: both are kept on the factory class as well, and made again only when what the provider map is made of changes (the factory's Faker and random instances, or the providers registered on every factory). A kept factory holds no state of a build, so each mock still draws fresh values and each nested object still counts against the dry run's budget of mock items.
+
 ---
 
 ## Generated Mock Value Formats
