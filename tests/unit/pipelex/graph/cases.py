@@ -227,7 +227,6 @@ class InvalidGraphData:
 class PreviewTruncationData:
     """Test data for preview truncation tests."""
 
-    MAX_PREVIEW_LENGTH: ClassVar[int] = 200
     MAX_STACK_LENGTH: ClassVar[int] = 2000
 
     LONG_PREVIEW_TEXT: ClassVar[str] = "A" * 500

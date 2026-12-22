@@ -18,6 +18,7 @@ from pytest_mock import MockerFixture
 from pipelex.config import get_config
 from pipelex.pipeline import pipeline_run_setup as pipeline_run_setup_module
 from pipelex.pipeline.pipeline_run_setup import pipeline_run_setup
+from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.storage_scope import LOCAL_STORAGE_SCOPE
 
 _MINIMAL_MTHDS = """
@@ -91,7 +92,8 @@ class TestPipelineRunSetupStorageScopeGate:
         acquire_library.assert_not_called()
         telemetry_manager.assert_not_called()
 
-    async def test_the_sentinel_itself_still_passes_and_becomes_the_run_id(self) -> None:
+    @pytest.mark.parametrize("pipe_run_mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
+    async def test_the_sentinel_itself_still_passes_and_becomes_the_run_id(self, pipe_run_mode: PipeRunMode) -> None:
         """The gate must not reject the sentinel: `local` is a valid one-segment scope.
 
         This is what makes the new gate additive rather than a behaviour change —
@@ -106,6 +108,7 @@ class TestPipelineRunSetupStorageScopeGate:
             execution_config=execution_config,
             mthds_contents=[_MINIMAL_MTHDS],
             pipe_code="echo_topic",
+            pipe_run_mode=pipe_run_mode,
         )
 
         assert pipe_job.job_metadata.run_metadata.storage_scope == pipeline_run_id

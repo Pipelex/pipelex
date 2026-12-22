@@ -640,6 +640,8 @@ class TestHostedRun:
         assert error.user_action is not None
         assert "run history" in error.user_action.detail
         assert "before running again" in error.user_action.detail
+        # One run request and never a second, on either route: each could start a paid run.
+        assert client.start.await_count + client.execute.await_count == 1
 
     @pytest.mark.asyncio
     async def test_a_tree_upload_that_fails_is_the_sdk_s_transfer_error_and_no_unknown_outcome(self, mocker: MockerFixture) -> None:
