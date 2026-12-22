@@ -242,7 +242,9 @@ class TestAudioConversionOps:
     @pytest.mark.asyncio(loop_scope="class")
     async def test_speech_in_a_format_its_model_does_not_write_is_spoken_in_one_it_writes_then_converted(self, mocker: MockerFixture):
         spoken = AudioContent(url="pipelex-storage://run/generated/speech.wav", mime_type="audio/wav", source_text="Boarding now.")
-        delivered = AudioContent(url="pipelex-storage://run/generated/speech.mp3", mime_type="audio/mpeg", source_text="Boarding now.")
+        delivered = AudioContent(
+            url="pipelex-storage://run/generated/speech.mp3", mime_type="audio/mpeg", source_text="Boarding now.", duration_seconds=3.0
+        )
         content_generator = _wire(
             mocker=mocker,
             has_converter=True,

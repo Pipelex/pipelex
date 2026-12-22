@@ -92,23 +92,27 @@ class TestPipelineRunSetupStorageScopeGate:
         acquire_library.assert_not_called()
         telemetry_manager.assert_not_called()
 
-    @pytest.mark.parametrize("pipe_run_mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
-    async def test_the_sentinel_itself_still_passes_and_becomes_the_run_id(self, pipe_run_mode: PipeRunMode) -> None:
+    async def test_the_sentinel_itself_still_passes_and_becomes_the_run_id(self) -> None:
         """The gate must not reject the sentinel: `local` is a valid one-segment scope.
 
         This is what makes the new gate additive rather than a behaviour change —
-        a local run still gets its own run id as its scope.
+        each local run still gets its own run id as its scope, so no two share a key.
         """
         execution_config = get_config().interpreter.pipeline_execution.with_execution_overrides(generate_graph=False)
 
-        pipe_job, pipeline_run_id, _ = await pipeline_run_setup(
-            storage_scope=LOCAL_STORAGE_SCOPE,
-            read_scope=None,
-            user_id="test-user",
-            execution_config=execution_config,
-            mthds_contents=[_MINIMAL_MTHDS],
-            pipe_code="echo_topic",
-            pipe_run_mode=pipe_run_mode,
-        )
+        scopes: list[str] = []
+        for pipe_run_mode in (PipeRunMode.LIVE, PipeRunMode.DRY):
+            pipe_job, pipeline_run_id, _ = await pipeline_run_setup(
+                storage_scope=LOCAL_STORAGE_SCOPE,
+                read_scope=None,
+                user_id="test-user",
+                execution_config=execution_config,
+                mthds_contents=[_MINIMAL_MTHDS],
+                pipe_code="echo_topic",
+                pipe_run_mode=pipe_run_mode,
+            )
 
-        assert pipe_job.job_metadata.run_metadata.storage_scope == pipeline_run_id
+            assert pipe_job.job_metadata.run_metadata.storage_scope == pipeline_run_id
+            scopes.append(pipe_job.job_metadata.run_metadata.storage_scope)
+
+        assert scopes[0] != scopes[1], "two local runs shared a storage scope, so their results would overwrite each other"

@@ -663,6 +663,20 @@ class TestHostedRun:
         client.wait_for_result.assert_not_awaited()
 
     @pytest.mark.asyncio
+    async def test_a_connection_reset_on_the_start_request_sends_no_second_one(self) -> None:
+        """Over the real SDK client, the start leaves this machine once: a resend after the reset could start a second paid run."""
+        requested: list[str] = []
+        sdk_client = _client_reset_on(path="/v1/start", requested=requested)
+
+        try:
+            with pytest.raises(HostedRunOutcomeUnknownError):
+                await run_hosted(client=sdk_client, request=HostedRunRequest(contents=BUNDLE_CONTENTS, pipe_code="entry"))
+        finally:
+            await sdk_client.close()
+
+        assert requested == ["GET /v1/version", "POST /v1/start"]
+
+    @pytest.mark.asyncio
     async def test_a_connection_reset_on_the_blob_request_of_a_large_tree_is_an_unreachable_api(self) -> None:
         """The SDK asks which blobs the hosted API lacks before the start leaves, so a reset there started no run: it stays
         the SDK's error, and no start is sent.
