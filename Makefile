@@ -188,6 +188,8 @@ make atd                      - Shorthand -> agent-test-debug
 make ts-toolchain             - Install the pinned prettier + zod the TypeScript emission gates need
 make test-ts-gates            - Run the codegen tests with that toolchain, where the node gates may not skip
 make ttg                      - Shorthand -> test-ts-gates
+make test-ffmpeg-gate         - Run the audio conversion tests against the FFmpeg on PATH, where they may not skip
+make tfg                      - Shorthand -> test-ffmpeg-gate
 make t                        - Shorthand -> test-xdist
 make test-quiet               - Run unit tests without prints (no inference)
 make tq                       - Shorthand -> test-quiet
@@ -277,7 +279,7 @@ export HELP
 	generate-error-identity generate-error-identity-quiet gei \
 	up \
 	test-count check-test-badge \
-	ts-toolchain test-ts-gates ttg \
+	ts-toolchain test-ts-gates ttg test-ffmpeg-gate tfg \
 	serve-graph serve-graph-bg stop-graph-server view-graph sg vg \
 	docs-deploy-root
 
@@ -724,6 +726,22 @@ test-ts-gates: env ts-toolchain
 
 ttg: test-ts-gates
 	@echo "> done: ttg = test-ts-gates"
+
+# --------------------------------------------------------------------------------------
+# The FFmpeg gate: the audio conversion tests that run a real FFmpeg, with
+# PIPELEX_REQUIRE_FFMPEG set, under which an absent FFmpeg is a failure instead of a
+# skip. FFmpeg itself is not provisioned here: CI installs Ubuntu's build in the one job
+# that runs this target, and the shards skip these tests rather than each installing it.
+# --------------------------------------------------------------------------------------
+test-ffmpeg-gate: env
+	$(call PRINT_TITLE,"Running the audio conversion tests against a real FFmpeg")
+	@command -v ffmpeg >/dev/null 2>&1 || { echo "The FFmpeg gate needs ffmpeg on PATH — install it and retry."; exit 1; }
+	@ffmpeg -hide_banner -version | head -n 1
+	@PIPELEX_REQUIRE_FFMPEG=1 \
+		$(VENV_PYTEST) tests/integration/pipelex/tools/audio_conversion --no-header -p no:cacheprovider -q -rs --timeout=180 --timeout-method=thread
+
+tfg: test-ffmpeg-gate
+	@echo "> done: tfg = test-ffmpeg-gate"
 
 run-all-tests: env
 	$(call PRINT_TITLE,"Running all unit tests")

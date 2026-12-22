@@ -1,6 +1,16 @@
+"""The FFmpeg backend against a real FFmpeg.
+
+On a developer's machine these tests skip when FFmpeg is absent. `make test-ffmpeg-gate` sets
+`PIPELEX_REQUIRE_FFMPEG=1`, under which an absent FFmpeg, or one that cannot write the tones, is a
+failure instead of a skip. CI runs that target in the job that installs FFmpeg, and only there: the
+shards skip these tests rather than each installing FFmpeg (docs/features/audio-conversion.md, "Running the integration tests").
+"""
+
 import asyncio
+import os
 import shutil
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -10,6 +20,21 @@ from pipelex.tools.audio_conversion.ffmpeg_converter import FfmpegConverter
 
 _FFMPEG = shutil.which("ffmpeg")
 _TONE_SECONDS = 2
+_REQUIRE_FFMPEG_ENV = "PIPELEX_REQUIRE_FFMPEG"
+_FFMPEG_IS_REQUIRED = os.environ.get(_REQUIRE_FFMPEG_ENV, "").strip().lower() not in {"", "0", "false", "no"}
+
+
+def _unavailable(reason: str) -> NoReturn:
+    """Skip, unless the run declared FFmpeg mandatory, in which case its absence is the failure."""
+    if _FFMPEG_IS_REQUIRED:
+        pytest.fail(f"{reason}, and {_REQUIRE_FFMPEG_ENV} is set, so this test may not skip")
+    pytest.skip(reason)
+
+
+@pytest.fixture(autouse=True)
+def ffmpeg_is_installed() -> None:
+    if _FFMPEG is None:
+        _unavailable("FFmpeg is not installed on this machine")
 
 
 async def _tone(*, binary: Path, tmp_path: Path, extension: str) -> bytes:
@@ -31,11 +56,10 @@ async def _tone(*, binary: Path, tmp_path: Path, extension: str) -> bytes:
     )
     await process.wait()
     if process.returncode != 0:
-        pytest.skip(f"This FFmpeg cannot write a .{extension} tone")
+        _unavailable(f"This FFmpeg cannot write a .{extension} tone")
     return output_path.read_bytes()
 
 
-@pytest.mark.skipif(_FFMPEG is None, reason="FFmpeg is not installed on this machine")
 @pytest.mark.asyncio(loop_scope="class")
 class TestFfmpegBackend:
     @pytest.mark.parametrize(

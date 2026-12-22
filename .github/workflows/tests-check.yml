@@ -62,10 +62,8 @@ jobs:
         if: matrix.group == 1
         run: make tp TEST=TestFundamentals
 
-      # FFmpeg, so the audio conversion integration tests (tests/integration/pipelex/tools/audio_conversion/)
-      # run its real argument lines instead of skipping. Ubuntu's build carries libopus and libmp3lame.
-      - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      # No FFmpeg here: the tests that need a real one skip in the shards and run
+      # in `Tests (ffmpeg)` below, which installs it once.
 
       - name: Run tests (shard ${{ matrix.group }}/8)
         run: SKIP_SLOW_TESTS=1 SPLITS=8 GROUP=${{ matrix.group }} make gha-tests
@@ -121,6 +119,50 @@ jobs:
 
       - name: Run the TypeScript emission gates
         run: make test-ts-gates
+
+# --------------------------------------------------------------------------
+# 2b. The FFmpeg gate — the audio conversion tests that run a real FFmpeg
+#     (tests/integration/pipelex/tools/audio_conversion/), under
+#     PIPELEX_REQUIRE_FFMPEG, where an absent FFmpeg fails instead of skipping.
+#     One job, not an install on every shard: one test file needs the binary,
+#     and each install fetches some 66 MB from Ubuntu's mirror, which can
+#     trickle for many minutes (run 51014444894 held a shard for 18). Ubuntu's
+#     build carries libopus and libmp3lame. Only the download is bounded and
+#     retried: apt keeps the archives it finished, so a retry resumes, and
+#     dpkg itself is never interrupted. See docs/features/audio-conversion.md.
+# --------------------------------------------------------------------------
+  ffmpeg-tests:
+    name: Tests (ffmpeg)
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.11"
+      VIRTUAL_ENV: ${{ github.workspace }}/.venv
+      ENV: dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv (with cache)
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install dependencies
+        run: make install
+
+      - name: Install FFmpeg
+        timeout-minutes: 8
+        run: |
+          sudo apt-get update
+          for attempt in 1 2 3; do
+            if sudo timeout 150 apt-get install -y --no-install-recommends --download-only ffmpeg; then break; fi
+            if [ "$attempt" = 3 ]; then echo "::error::The FFmpeg download did not finish in three attempts."; exit 1; fi
+            echo "::warning::FFmpeg download attempt $attempt was too slow or failed; retrying."
+          done
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Run the FFmpeg gate
+        run: make test-ffmpeg-gate
 
 # --------------------------------------------------------------------------
 # 3.  The API server (`api/`, the `pipelex-api` workspace member) — its unit
@@ -216,7 +258,7 @@ jobs:
   tests-all:
     name: Tests (all)
     runs-on: ubuntu-latest
-    needs: [matrix-test, ts-emission-gates, api-tests, packages, api-image]
+    needs: [matrix-test, ts-emission-gates, ffmpeg-tests, api-tests, packages, api-image]
     if: always()
 
     steps:
@@ -224,6 +266,7 @@ jobs:
         run: |
           if [ "${{ needs.matrix-test.result }}" != "success" ] || \
              [ "${{ needs.ts-emission-gates.result }}" != "success" ] || \
+             [ "${{ needs.ffmpeg-tests.result }}" != "success" ] || \
              [ "${{ needs.api-tests.result }}" != "success" ] || \
              [ "${{ needs.packages.result }}" != "success" ] || \
              [ "${{ needs.api-image.result }}" != "success" ]; then
