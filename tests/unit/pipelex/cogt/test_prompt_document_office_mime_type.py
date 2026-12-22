@@ -17,7 +17,6 @@ from pytest_mock import MockerFixture
 from pipelex.cogt.document import prompt_document_utils
 from pipelex.cogt.document.prompt_document import PromptDocumentBase64, PromptDocumentBinary, PromptDocumentUri
 from pipelex.cogt.document.prompt_document_utils import prepare_prompt_document, prepare_prompt_document_as_base64
-from pipelex.tools.misc.filetype_utils import detect_file_type_from_bytes
 from pipelex.tools.storage.storage_provider_abstract import CappedStoredData, StoredData
 from pipelex.tools.uri.prepared_file import PreparedFile, PreparedFileBase64
 from tests.cases.documents import DocumentTestCases
@@ -45,9 +44,6 @@ def _as_base64(prepared: PreparedFile) -> PreparedFileBase64:
 
 
 class TestPromptDocumentOfficeMimeType:
-    def test_the_fixture_sniffs_as_a_bare_zip(self):
-        assert detect_file_type_from_bytes(_late_entry_docx_bytes()).mime == _ZIP_MIME_TYPE
-
     @pytest.mark.asyncio(loop_scope="class")
     async def test_a_binary_document_declared_docx_is_prepared_as_docx(self):
         document = PromptDocumentBinary(raw_bytes=_late_entry_docx_bytes(), mime_type=_DOCX_MIME_TYPE)

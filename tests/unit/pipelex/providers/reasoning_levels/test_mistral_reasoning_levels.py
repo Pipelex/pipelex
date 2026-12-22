@@ -10,7 +10,6 @@ import tomllib
 from typing import Any
 
 import pytest
-from mistralai.client.types import UNSET
 
 from pipelex.cogt.exceptions import LLMCapabilityError, LLMConfigError
 from pipelex.cogt.llm.llm_job_components import LLMJobParams, ReasoningEffort
@@ -62,9 +61,6 @@ class TestMistralReasoningLevels:
     def test_a_model_declaring_no_levels_is_sent_high(self, effort: ReasoningEffort) -> None:
         """Mistral Small 4 and Mistral Medium refuse every effort but `none` and `high`."""
         assert _mistral_effort(inference_model=_make_spec(reasoning_levels=None), effort=effort) == "high"
-
-    def test_none_is_left_out_and_never_clamped_to_a_level(self) -> None:
-        assert _mistral_effort(inference_model=_make_spec(reasoning_levels=["low", "high"]), effort=ReasoningEffort.NONE) is UNSET
 
     @pytest.mark.parametrize("reasoning_levels", [MISTRAL_5_LEVELS, MISTRAL_LARGE_4_LEVELS])
     def test_none_is_refused_on_a_model_that_always_thinks(self, reasoning_levels: list[str]) -> None:

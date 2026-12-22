@@ -139,6 +139,12 @@ _ANTHROPIC_REQUEST_TOO_LARGE: Body = {
     "error": {"type": "request_too_large", "message": "Request exceeds the maximum allowed number of bytes."},
 }
 
+# The advice a language model's context-window refusal gives. The window holds the prompt and the output max_tokens reserves,
+# which may be the deck's default: either can be reduced
+_LLM_WINDOW_ADVICE = (
+    "The prompt plus the output requested with max_tokens exceed the model's context window — shorten the input "
+    "or lower max_tokens, or choose a model with a larger context window."
+)
 
 # Each case: the provider's SDK raising its 400 from the provider's answer, the Extract step reading it, and the code
 # the 400 must read.
@@ -219,39 +225,10 @@ class TestContextWindowRefusals:
         assert isinstance(rendered, LLMCompletionError)
         assert rendered.resolve_error_code() == expected_error_code
         assert rendered.user_action is not None
-        assert ("context window" in rendered.user_action.detail) is is_over_the_window
-
-    @pytest.mark.parametrize(
-        ("raise_refusal", "answer", "extract_metadata"),
-        [
-            pytest.param(anthropic_refusal, _ANTHROPIC_INPUT_AND_MAX_TOKENS, extract_anthropic_metadata, id="anthropic-input-and-max-tokens"),
-            pytest.param(openai_refusal, _OPENAI_MESSAGES_AND_COMPLETION, extract_openai_metadata, id="openai-messages-and-completion"),
-            pytest.param(anthropic_refusal, _ANTHROPIC_PROMPT_TOO_LONG, extract_anthropic_metadata, id="anthropic-prompt-too-long"),
-        ],
-    )
-    def test_a_language_models_window_advice_names_the_input_and_max_tokens(
-        self,
-        raise_refusal: Callable[[Any], BaseException],
-        answer: Any,
-        extract_metadata: Callable[[BaseException], ProviderErrorMetadata],
-    ) -> None:
-        """The window holds the prompt and the output max_tokens reserves, which may be the deck's default: either can be reduced."""
-        metadata = extract_metadata(raise_refusal(answer))
-        classification = classify_inference_error(metadata, family=InferenceErrorFamily.LLM)
-        rendered = render_inference_error(
-            metadata=metadata,
-            classification=classification,
-            family=InferenceErrorFamily.LLM,
-            model_desc="test-model-desc",
-            model_handle="test-model",
-        )
-
-        assert rendered.resolve_error_code() == CoreCode.MODEL_CONTEXT_EXCEEDED
-        assert rendered.user_action is not None
-        assert rendered.user_action.detail == (
-            "The prompt plus the output requested with max_tokens exceed the model's context window — shorten the input "
-            "or lower max_tokens, or choose a model with a larger context window."
-        )
+        if is_over_the_window:
+            assert rendered.user_action.detail == _LLM_WINDOW_ADVICE
+        else:
+            assert "context window" not in rendered.user_action.detail
 
     @pytest.mark.parametrize(
         ("family", "expected_class", "expected_detail"),
