@@ -151,16 +151,14 @@ jobs:
       - name: Install dependencies
         run: make install
 
+      # Three 60 s index updates and three 150 s downloads at worst: 10.5 minutes.
+      - name: Download FFmpeg
+        timeout-minutes: 12
+        run: .github/scripts/ffmpeg.sh download
+
       - name: Install FFmpeg
-        timeout-minutes: 8
-        run: |
-          sudo apt-get update
-          for attempt in 1 2 3; do
-            if sudo timeout 150 apt-get install -y --no-install-recommends --download-only ffmpeg; then break; fi
-            if [ "$attempt" = 3 ]; then echo "::error::The FFmpeg download did not finish in three attempts."; exit 1; fi
-            echo "::warning::FFmpeg download attempt $attempt was too slow or failed; retrying."
-          done
-          sudo apt-get install -y --no-install-recommends ffmpeg
+        timeout-minutes: 5
+        run: .github/scripts/ffmpeg.sh install
 
       - name: Run the FFmpeg gate (py${{ matrix.python-version }})
         run: make test-ffmpeg-gate

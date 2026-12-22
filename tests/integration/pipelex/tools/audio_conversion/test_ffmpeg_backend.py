@@ -7,7 +7,6 @@ shards skip these tests rather than each installing FFmpeg (docs/features/audio-
 """
 
 import asyncio
-import os
 import shutil
 from pathlib import Path
 from typing import NoReturn
@@ -17,18 +16,16 @@ import pytest
 from pipelex.tools.audio_conversion.audio_converter_protocol import AudioTarget, AudioTargetFormat
 from pipelex.tools.audio_conversion.exceptions import AudioUnreadableByConverterError
 from pipelex.tools.audio_conversion.ffmpeg_converter import FfmpegConverter
+from tests.helpers.required_gates import skip_or_fail
 
 _FFMPEG = shutil.which("ffmpeg")
 _TONE_SECONDS = 2
 _REQUIRE_FFMPEG_ENV = "PIPELEX_REQUIRE_FFMPEG"
-_FFMPEG_IS_REQUIRED = os.environ.get(_REQUIRE_FFMPEG_ENV, "").strip().lower() not in {"", "0", "false", "no"}
 
 
 def _unavailable(reason: str) -> NoReturn:
     """Skip, unless the run declared FFmpeg mandatory, in which case its absence is the failure."""
-    if _FFMPEG_IS_REQUIRED:
-        pytest.fail(f"{reason}, and {_REQUIRE_FFMPEG_ENV} is set, so this test may not skip")
-    pytest.skip(reason)
+    skip_or_fail(reason=reason, env_var=_REQUIRE_FFMPEG_ENV, fail_hint=" Run it where FFmpeg is installed.")
 
 
 @pytest.fixture(autouse=True)
