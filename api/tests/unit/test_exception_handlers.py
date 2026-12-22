@@ -1187,3 +1187,19 @@ class TestExceptionHandlers:
             assert "diagnostics" not in body
         log_spy.warning.assert_called_once()
         log_spy.error.assert_not_called()
+
+    def test_pipeline_run_id_conflict_logs_at_warning(self, mocker: MockerFixture):
+        # A duplicate pipeline_run_id is a client-visible 409 conflict, not a
+        # server fault: disposition is keyed off the final HTTP status, so it
+        # logs at `warning` without a traceback — never `error` (which would
+        # page or pollute error dashboards for a normal conflict). The record
+        # still agrees with the status the client saw.
+        log_spy = mocker.patch("pipelex_api.exception_handlers.log")
+        response = _build_client().get("/pipeline-run-id-conflict")
+        assert response.status_code == 409
+        log_spy.warning.assert_called_once()
+        log_spy.error.assert_not_called()
+        fields = _emitted_fields(log_spy, as_error=False)
+        assert fields["http.response.status_code"] == 409
+        assert fields["error.type"] == "PipelineManagerAlreadyExistsError"
+        assert fields["error.code"] == PipelexErrorCode.RUN_ALREADY_EXISTS
