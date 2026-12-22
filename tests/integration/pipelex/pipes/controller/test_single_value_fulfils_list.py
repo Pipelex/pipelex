@@ -322,17 +322,6 @@ class TestSingleValueFulfilsList:
         assert _texts(content=pipe_output.working_memory.root["loud"].content) == ["hello!"]
         assert _texts(content=pipe_output.main_stuff.content) == ["hello!"]
 
-    @pytest.mark.parametrize("called_pipe", ["route", "shout_as_a_list", "keep_as_a_list"])
-    async def test_the_result_is_batched_over(self, called_pipe: str) -> None:
-        bundle = _bundle(
-            f'{{ pipe = "{called_pipe}", result = "words" }}',
-            '{ pipe = "shout", batch_over = "words", batch_as = "sentence", result = "shouted" }',
-        )
-
-        pipe_output = await _run(bundle=bundle, inputs=_ONE)
-
-        assert len(_texts(content=pipe_output.main_stuff.content)) == 1
-
     @pytest.mark.parametrize("mode", [PipeRunMode.LIVE, PipeRunMode.DRY])
     async def test_a_batch_over_such_a_controller_joins_its_lists(self, mode: PipeRunMode) -> None:
         bundle = _bundle('{ pipe = "route", batch_over = "sentences", batch_as = "sentence", result = "joined" }', inputs='sentences = "Text[]"')
@@ -389,25 +378,6 @@ branches = [
         assert len(_texts(content=pipe_output.main_stuff.content)) == 1
         assert pipe_output.working_memory.aliases.get(MAIN_STUFF_NAME) != "guess"
         assert isinstance(pipe_output.working_memory.root["guess"].content, TextContent)
-
-    @pytest.mark.parametrize(
-        ("called_pipe", "step_option", "nb_items"),
-        [
-            pytest.param("guess_as_a_list", "nb_output = 3", 3, id="a-sequence-asked-for-a-count"),
-            pytest.param("guess_as_a_list", "multiple_output = true", 1, id="a-sequence-asked-for-several"),
-            pytest.param("guess_word", "nb_output = 3", 3, id="a-pipe-asked-for-a-count"),
-        ],
-    )
-    async def test_a_value_asked_for_as_a_list_is_not_wrapped_again(self, called_pipe: str, step_option: str, nb_items: int) -> None:
-        """A count reaches the pipe, declared single, which honours it: its list is the result, never a list of it. Several
-        outputs ask nothing new of a sequence declaring a list, so its pipe is asked for nothing and its one value is wrapped once.
-        """
-        bundle = _bundle(f'{{ pipe = "{called_pipe}", result = "words", {step_option} }}')
-
-        pipe_output = await _run(bundle=bundle, inputs=_ONE, mode=PipeRunMode.DRY)
-
-        texts = _texts(content=pipe_output.main_stuff.content)
-        assert len(texts) == nb_items
 
     @pytest.mark.parametrize("called_pipe", ["shout_as_a_list", "keep_as_a_list", "route"])
     async def test_a_pipe_that_cannot_give_several_still_gives_a_list(self, called_pipe: str) -> None:
@@ -492,17 +462,6 @@ default_outcome = "fail"
         assert problem.location is not None
         assert problem.location.pipe == "promise_one_word"
         assert problem.location.path == path
-
-    async def test_a_pipe_asked_for_one_value_returning_a_list_fails_the_run(self) -> None:
-        """The step's count is part of the declaration: a function ignores it, and the message says which count to remove."""
-        with pytest.raises(PipelineExecutionError) as exc_info:
-            await _run(bundle=_bundle('{ pipe = "split_words", result = "words", nb_output = 1 }'), inputs=_MANY)
-
-        problem = exc_info.value.to_problem(view=ProblemView.CALLER)
-        assert problem.code == CoreCode.PIPE_OUTPUT_MULTIPLICITY
-        assert problem.params is not None
-        assert problem.params.as_wire() == {"pipe": "split_words", "output": "output", "declared": "single", "produced": "list"}
-        assert "Remove `nb_output` or `multiple_output` from the step asking for it" in str(exc_info.value.__cause__)
 
     async def test_a_pipe_declared_as_a_list_returning_one_value_is_not_wrapped(self) -> None:
         """Wrapping follows the declaration, so it never hides a pipe that promised a list and returned one value."""

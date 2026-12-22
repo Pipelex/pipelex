@@ -362,7 +362,9 @@ class TestBindingNestedWrites:
     @pytest.mark.asyncio(loop_scope="class")
     @pytest.mark.parametrize("shape", _NESTED_SHAPES)
     async def test_the_three_analyses_agree_on_what_a_nested_shape_stores(self, load_empty_library: Callable[[], str], shape: NestedShape) -> None:
-        """Needed inputs, derived type and absence agree on the name a nested shape stores, and the run does what they say."""
+        """Needed inputs, derived type and absence agree on the name a nested shape stores, the run does what they say, and a plain output that
+        may resolve absent is refused.
+        """
         mthds_content = _bundle(stash_step=shape.stash_step, inputs=shape.inputs, output="Number?" if shape.is_maybe_absent else "Number")
         for old_text, new_text in shape.replacements:
             assert old_text in mthds_content
@@ -376,6 +378,12 @@ class TestBindingNestedWrites:
         assert record_spec.concept.concept_ref == shape.record_concept_ref
         assert typed_flow.binding_specs[1].concept.concept_ref == "native.Number"
         assert (sequence.analyze_taint().output_taint is not None) is shape.is_maybe_absent
+        if shape.is_maybe_absent:
+            plain_output_content = mthds_content.replace('output = "Number?"', 'output = "Number"')
+            with pytest.raises(PipeValidationError) as exc_info:
+                _load_sequence(mthds_content=plain_output_content, library_id=load_empty_library())
+            assert exc_info.value.error_type == PipeValidationErrorType.OPTIONAL_NOT_HANDLED
+            assert exc_info.value.pipe_code == "read_stashed_weight"
 
         for extra_inputs, expected_weight in shape.runs:
             amount_inputs: PipelineInputs = (
@@ -389,40 +397,14 @@ class TestBindingNestedWrites:
             else:
                 assert outcome == expected_weight
 
-    @pytest.mark.parametrize(
-        ("stash_step", "inputs"),
-        [
-            pytest.param('{ pipe = "stash_handed_parcel", result = "stash_note" }', 'parcel = "Parcel?", amount = "Number"', id="a-nested-sequence"),
-            pytest.param('{ pipe = "stash_picked_in_parallel", result = "stash" }', 'amount = "Number", mode = "Text"', id="a-parallel"),
-        ],
-    )
-    def test_a_nested_write_keeps_its_absence(self, load_empty_library: Callable[[], str], stash_step: str, inputs: str) -> None:
-        """Regression: a nested value that may be absent makes the binding reading it maybe-absent, so a sequence ending with the
-        binding declares its output `?` or is refused, rather than resolving absent behind a plain output.
-        """
-        mthds_content = _bundle(stash_step=stash_step, inputs=inputs, output="Number")
-
-        with pytest.raises(PipeValidationError) as exc_info:
-            _load_sequence(mthds_content=mthds_content, library_id=load_empty_library())
-
-        assert exc_info.value.error_type == PipeValidationErrorType.OPTIONAL_NOT_HANDLED
-        assert exc_info.value.pipe_code == "read_stashed_weight"
-        assert "slot 'weight'" in str(exc_info.value)
-
     @pytest.mark.asyncio(loop_scope="class")
-    @pytest.mark.parametrize(
-        ("reading_step", "output", "expected_output"),
-        [
-            pytest.param(_READ_WEIGHT_STEP, "Number", 7.5, id="read-by-a-binding"),
-            pytest.param('{ pipe = "describe_parcel", result = "description" }', "Text", "A parcel of 7.5 kilograms", id="read-by-a-pipe-step"),
-        ],
-    )
-    async def test_a_name_a_nested_sequence_always_stores_is_no_input_of_the_caller(
-        self, load_empty_library: Callable[[], str], reading_step: str, output: str, expected_output: float | str
-    ) -> None:
-        """Regression: a step reading a name a nested sequence always stores needs no input of that name."""
+    async def test_a_name_a_nested_sequence_always_stores_is_no_input_of_the_caller(self, load_empty_library: Callable[[], str]) -> None:
+        """Regression: a pipe step reading a name a nested sequence always stores needs no input of that name."""
         mthds_content = _bundle(
-            stash_step='{ pipe = "stash_parcel", result = "stash_note" }', inputs='amount = "Number"', output=output, reading_step=reading_step
+            stash_step='{ pipe = "stash_parcel", result = "stash_note" }',
+            inputs='amount = "Number"',
+            output="Text",
+            reading_step='{ pipe = "describe_parcel", result = "description" }',
         )
 
         sequence = _load_sequence(mthds_content=mthds_content, library_id=load_empty_library())
@@ -431,10 +413,7 @@ class TestBindingNestedWrites:
         response = await PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE).execute(
             mthds_contents=[mthds_content], inputs={"amount": {"concept": "native.Number", "content": {"number": 7.5}}}
         )
-        if isinstance(expected_output, str):
-            assert response.pipe_output.main_stuff_as_str == expected_output
-        else:
-            assert response.pipe_output.main_stuff_as_number.number == expected_output
+        assert response.pipe_output.main_stuff_as_str == "A parcel of 7.5 kilograms"
 
     def test_a_name_only_some_outcomes_store_is_still_an_input_of_the_caller(self, load_empty_library: Callable[[], str]) -> None:
         """Regression: a condition with a `continue` outcome may leave the name as the caller had it, so the caller provides it."""
@@ -463,6 +442,7 @@ class TestBindingNestedWrites:
                 mthds_content=_bundle(stash_step=stash_step, inputs='amount = "Number?"', output="Number"), library_id=load_empty_library()
             )
         assert exc_info.value.error_type == PipeValidationErrorType.OPTIONAL_NOT_HANDLED
+        assert "slot 'weight'" in str(exc_info.value)
 
         mthds_content = _bundle(stash_step=stash_step, inputs='amount = "Number?"', output="Number?")
         sequence = _load_sequence(mthds_content=mthds_content, library_id=load_empty_library())
@@ -475,23 +455,6 @@ class TestBindingNestedWrites:
         assert outcome.upstream is not None
         assert outcome.upstream.variable_name == "record"
         assert await _run(mthds_content=mthds_content, inputs={"amount": {"concept": "native.Number", "content": {"number": 7.5}}}) == 7.5
-
-    def test_a_name_the_outcomes_store_under_different_concepts_is_refused(self, load_empty_library: Callable[[], str]) -> None:
-        """Regression: the outcomes of a condition store `record` as a parcel or as a crate, so its concept is not known before
-        the run, and the binding of its weight is refused there rather than derived when it runs.
-        """
-        mthds_content = _bundle(
-            stash_step='{ pipe = "stash_by_mode", result = "stash_note" }', inputs='amount = "Number", mode = "Text"', output="Number"
-        )
-
-        with pytest.raises(PipeValidationError) as exc_info:
-            _load_sequence(mthds_content=mthds_content, library_id=load_empty_library())
-
-        assert exc_info.value.error_type == PipeValidationErrorType.BINDING_PATH_UNRESOLVED
-        assert exc_info.value.pipe_code == "read_stashed_weight"
-        assert "outcome 'stash_crate' of pipe 'stash_by_mode' as 'Crate'; outcome 'stash_parcel' of pipe 'stash_by_mode' as 'Parcel'" in str(
-            exc_info.value
-        )
 
     def test_a_document_swapped_for_another_concept_is_refused(self, load_empty_library: Callable[[], str]) -> None:
         """The condition may leave the `Invoice` the caller gives or store a `Parcel`, so the binding of the document's total

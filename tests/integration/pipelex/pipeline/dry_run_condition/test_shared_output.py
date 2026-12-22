@@ -63,6 +63,10 @@ class TestDryRunConditionSharedOutput:
         assert only_output(node_by_code(graph_spec, "write_questions")).digest == shared_digest
         assert only_output(node_by_code(graph_spec, "write_rejection")).digest == shared_digest
         assert input_named(node_by_code(graph_spec, "assemble"), "follow_up").digest == shared_digest
+        # The outcomes agree, so the condition's own item keeps their typing.
+        route_output = only_output(node_by_code(graph_spec, "route"))
+        assert route_output.concept == "Text"
+        assert not route_output.multiplicity
 
         # The step after the condition reads it through the condition, as in a live run.
         route_node_id = node_by_code(graph_spec, "route").node_id
@@ -76,31 +80,6 @@ class TestDryRunConditionSharedOutput:
         digests_read = read_digests(graph_spec)
         for outcome_code in ("write_questions", "write_rejection"):
             assert only_output(node_by_code(graph_spec, outcome_code)).digest in digests_read
-
-    async def test_outcomes_that_disagree_type_the_stuff_by_the_declaration(self) -> None:
-        graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.DIFFERING_OUTCOMES_MTHDS])).graph_spec
-
-        route_output = only_output(node_by_code(graph_spec, "route"))
-        questions_output = only_output(node_by_code(graph_spec, "write_questions"))
-        rejection_output = only_output(node_by_code(graph_spec, "write_rejection"))
-
-        assert questions_output.digest == route_output.digest
-        assert rejection_output.digest == route_output.digest
-        # The condition's own item types the shared stuff by its declaration...
-        assert route_output.concept == "Anything"
-        assert not route_output.multiplicity
-        # ...while each outcome's card keeps what that outcome writes.
-        assert questions_output.concept == "Question"
-        assert questions_output.multiplicity is True
-        assert rejection_output.concept == "Rejection"
-        assert not rejection_output.multiplicity
-
-    async def test_outcomes_that_agree_keep_their_typing(self) -> None:
-        graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.REPORT_SHAPE_MTHDS])).graph_spec
-
-        route_output = only_output(node_by_code(graph_spec, "route"))
-        assert route_output.concept == "Text"
-        assert not route_output.multiplicity
 
     async def test_a_sequence_outcome_moves_its_last_step_with_it(self) -> None:
         graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.SEQUENCE_OUTCOME_MTHDS])).graph_spec

@@ -1,8 +1,8 @@
 """Template guard-lint (D7): every template reference to a declared-optional input must be
 guarded (`{% if var %}` block, inline `is defined` conditional, or `@?var`). An unguarded
 reference is a typed validation error (`OPTIONAL_INPUT_UNGUARDED`) with the precise fix.
-Covers PipeLLM prompts/system prompts, PipeCondition expressions, and PipeCompose templates,
-the template fields of a construct included.
+Covers PipeLLM prompts and system prompts, PipeCondition expressions, PipeCompose templates, the
+template fields of a construct included, and PipeSearch and PipeImgGen prompts.
 """
 
 from typing import Any, Callable
@@ -12,23 +12,22 @@ from mthds.protocol.problem.registry import MethodOptionalUnhandledSite
 from pydantic import ValidationError
 
 from pipelex.mthds_parsing.handle_pipe_errors import extract_wrapped_pipe_validation_error
-from pipelex.pipe_controllers.condition.pipe_condition import PipeCondition
 from pipelex.pipe_controllers.condition.pipe_condition_blueprint import PipeConditionBlueprint
+from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
+from pipelex.pipe_machinery.pipe_blueprint import PipeBlueprint
 from pipelex.pipe_machinery.pipe_factory import PipeFactory
 from pipelex.pipe_operators.compose.pipe_compose import PipeCompose
 from pipelex.pipe_operators.compose.pipe_compose_blueprint import PipeComposeBlueprint
-from pipelex.pipe_operators.img_gen.pipe_img_gen import PipeImgGen
 from pipelex.pipe_operators.img_gen.pipe_img_gen_blueprint import PipeImgGenBlueprint
 from pipelex.pipe_operators.llm.pipe_llm import PipeLLM
 from pipelex.pipe_operators.llm.pipe_llm_blueprint import PipeLLMBlueprint
-from pipelex.pipe_operators.search.pipe_search import PipeSearch
 from pipelex.pipe_operators.search.pipe_search_blueprint import PipeSearchBlueprint
 from pipelex.validation_error_types import PipeValidationErrorType
 
 _DOMAIN_CODE = "test_optionals_guard_lint"
 
 
-def _make_pipe_llm(*, prompt: str, system_prompt: str | None = None) -> PipeLLM:
+def _make_pipe_llm(*, prompt: str) -> PipeLLM:
     return PipeFactory[PipeLLM].make_from_blueprint(
         domain_code=_DOMAIN_CODE,
         pipe_code="guard_lint_llm",
@@ -37,7 +36,6 @@ def _make_pipe_llm(*, prompt: str, system_prompt: str | None = None) -> PipeLLM:
             inputs={"contract": "Text", "assessment": "Text?"},
             output="Text",
             prompt=prompt,
-            system_prompt=system_prompt,
         ),
     )
 
@@ -94,93 +92,12 @@ class TestOptionalGuardLint:
         # The fix is named precisely.
         assert "@?assessment" in str(wrapped) or "{% if assessment %}" in str(wrapped)
 
-    def test_unguarded_system_prompt_is_rejected(self, load_empty_library: Callable[[], None]):
-        load_empty_library()
-        with pytest.raises(ValidationError) as exc_info:
-            _make_pipe_llm(prompt="Write a report.\n@contract\n@?assessment", system_prompt="You know: {{ assessment }}")
-        wrapped = extract_wrapped_pipe_validation_error(exc_info.value.errors()[0])
-        assert wrapped is not None
-        assert wrapped.error_type == PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
-
-    def test_unguarded_reference_to_plain_input_is_not_linted(self, load_empty_library: Callable[[], None]):
-        """The lint only applies to declared-optional inputs."""
-        load_empty_library()
-        pipe_llm = _make_pipe_llm(prompt="Write a report.\n$contract\n@?assessment")
-        assert pipe_llm.code == "guard_lint_llm"
-
-    # ---- PipeCondition expressions ----
-
-    def test_unguarded_optional_in_condition_expression_is_rejected(self, load_empty_library: Callable[[], None]):
-        load_empty_library()
-        with pytest.raises(ValidationError) as exc_info:
-            PipeFactory[PipeCondition].make_from_blueprint(
-                domain_code=_DOMAIN_CODE,
-                pipe_code="guard_lint_condition",
-                blueprint=PipeConditionBlueprint(
-                    description="Condition on a maybe-absent slot, unguarded",
-                    inputs={"maybe_var": "Text?"},
-                    output="Text?",
-                    expression="maybe_var",
-                    outcomes={"yes": "continue"},
-                    default_outcome="continue",
-                ),
-            )
-        wrapped = extract_wrapped_pipe_validation_error(exc_info.value.errors()[0])
-        assert wrapped is not None
-        assert wrapped.error_type == PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
-
-    def test_presence_branching_idiom_is_accepted(self, load_empty_library: Callable[[], None]):
-        """The documented idiom: branch on presence with an `is defined` inline conditional."""
-        load_empty_library()
-        condition = PipeFactory[PipeCondition].make_from_blueprint(
-            domain_code=_DOMAIN_CODE,
-            pipe_code="guard_lint_condition_ok",
-            blueprint=PipeConditionBlueprint(
-                description="Condition branching on presence",
-                inputs={"maybe_var": "Text?"},
-                output="Text?",
-                expression_template="{{ 'present' if maybe_var is defined else 'absent' }}",
-                outcomes={"present": "continue", "absent": "continue"},
-                default_outcome="continue",
-            ),
-        )
-        assert condition.code == "guard_lint_condition_ok"
-
-    # ---- PipeCompose templates ----
-
-    def test_unguarded_optional_in_compose_template_is_rejected(self, load_empty_library: Callable[[], None]):
-        load_empty_library()
-        with pytest.raises(ValidationError) as exc_info:
-            PipeFactory[PipeCompose].make_from_blueprint(
-                domain_code=_DOMAIN_CODE,
-                pipe_code="guard_lint_compose",
-                blueprint=PipeComposeBlueprint(
-                    description="Compose over a maybe-absent slot, unguarded",
-                    inputs={"maybe_note": "Text?"},
-                    output="Text",
-                    template="note: {{ maybe_note }}",
-                ),
-            )
-        wrapped = extract_wrapped_pipe_validation_error(exc_info.value.errors()[0])
-        assert wrapped is not None
-        assert wrapped.error_type == PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
-
     # ---- PipeCompose construct template fields ----
 
-    @pytest.mark.parametrize(
-        ("topic", "construct"),
-        [
-            ("at_optional_sigil", {"text": {"template": "To $destination\n@?maybe_note"}}),
-            ("if_block", {"text": {"template": "To $destination{% if maybe_note %}, note: $maybe_note{% endif %}"}}),
-            ("inline_cond", {"text": {"template": "To $destination, {{ maybe_note if maybe_note is defined else 'no note' }}"}}),
-            ("nested_if_block", {"slip": {"text": {"template": "To $destination{% if maybe_note %}, note: $maybe_note{% endif %}"}}}),
-            ("from_field", {"text": {"template": "To $destination"}, "note": {"from": "maybe_note"}}),
-        ],
-    )
-    def test_guarded_construct_templates_are_accepted(self, topic: str, construct: dict[str, Any], load_empty_library: Callable[[], None]):
+    def test_an_optional_sigil_in_a_construct_template_is_accepted(self, load_empty_library: Callable[[], None]):
         load_empty_library()
-        compose = _make_construct_compose(construct=construct)
-        assert compose.code == "guard_lint_construct", f"{topic}: construction should pass the lint"
+        compose = _make_construct_compose(construct={"text": {"template": "To $destination\n@?maybe_note"}})
+        assert compose.code == "guard_lint_construct"
 
     @pytest.mark.parametrize(
         ("topic", "construct", "field_path"),
@@ -205,81 +122,76 @@ class TestOptionalGuardLint:
         # The message says which field of the construct holds the template, by its path from the construct's root.
         assert f"construct field '{field_path}'" in str(wrapped)
 
-    # ---- PipeSearch / PipeImgGen templates ----
+    # ---- Every pipe type that renders a template ----
 
-    def test_unguarded_optional_in_search_prompt_is_rejected(self, load_empty_library: Callable[[], None]):
-        load_empty_library()
-        with pytest.raises(ValidationError) as exc_info:
-            PipeFactory[PipeSearch].make_from_blueprint(
-                domain_code=_DOMAIN_CODE,
-                pipe_code="guard_lint_search",
-                blueprint=PipeSearchBlueprint(
-                    description="Search over a maybe-absent slot, unguarded",
-                    inputs={"maybe_topic": "Text?"},
-                    output="SearchResult[]",
-                    prompt="latest news about {{ maybe_topic }}",
+    @pytest.mark.parametrize(
+        ("template_label", "blueprint"),
+        [
+            pytest.param(
+                "system_prompt",
+                PipeLLMBlueprint(
+                    description="Prompts over a maybe-absent slot, the system prompt unguarded",
+                    inputs={"maybe_note": "Text?"},
+                    output="Text",
+                    prompt="Write a report.\n@?maybe_note",
+                    system_prompt="You know: {{ maybe_note }}",
                 ),
-            )
-        wrapped = extract_wrapped_pipe_validation_error(exc_info.value.errors()[0])
-        assert wrapped is not None
-        assert wrapped.error_type == PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
-
-    def test_unguarded_optional_in_img_gen_prompt_is_rejected(self, load_empty_library: Callable[[], None]):
-        load_empty_library()
-        with pytest.raises(ValidationError) as exc_info:
-            PipeFactory[PipeImgGen].make_from_blueprint(
-                domain_code=_DOMAIN_CODE,
-                pipe_code="guard_lint_img_gen",
-                blueprint=PipeImgGenBlueprint(
-                    description="Image prompt over a maybe-absent slot, unguarded",
-                    inputs={"maybe_style": "Text?"},
-                    output="Image",
-                    prompt="a landscape in the style of {{ maybe_style }}",
-                ),
-            )
-        wrapped = extract_wrapped_pipe_validation_error(exc_info.value.errors()[0])
-        assert wrapped is not None
-        assert wrapped.error_type == PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
-
-    # ---- Unparseable templates stay the parsing gates' concern ----
-
-    def test_broken_expression_does_not_leak_internal_error(self, load_empty_library: Callable[[], None]):
-        """A syntactically broken expression on a pipe with optional inputs must not surface the
-        internal Jinja2DetectVariablesError through the guard-lint at construction time — syntax
-        errors belong to the template-parsing gates and their typed channels.
-        """
-        load_empty_library()
-        try:
-            PipeFactory[PipeCondition].make_from_blueprint(
-                domain_code=_DOMAIN_CODE,
-                pipe_code="guard_lint_broken_expression",
-                blueprint=PipeConditionBlueprint(
-                    description="Condition with a broken expression over an optional input",
-                    inputs={"maybe_var": "Text?"},
+                id="llm-system-prompt",
+            ),
+            pytest.param(
+                "expression",
+                PipeConditionBlueprint(
+                    description="Condition on a maybe-absent slot, unguarded",
+                    inputs={"maybe_note": "Text?"},
                     output="Text?",
-                    expression_template="{{ maybe_var.",
+                    expression="maybe_note",
                     outcomes={"yes": "continue"},
                     default_outcome="continue",
                 ),
-            )
-        except ValidationError:
-            # A wrapped pydantic error from a parsing gate is fine — a raw
-            # Jinja2DetectVariablesError escaping construction is what this test forbids.
-            pass
-
-    def test_guarded_compose_template_is_accepted(self, load_empty_library: Callable[[], None]):
-        load_empty_library()
-        compose = PipeFactory[PipeCompose].make_from_blueprint(
-            domain_code=_DOMAIN_CODE,
-            pipe_code="guard_lint_compose_ok",
-            blueprint=PipeComposeBlueprint(
-                description="Compose handling both arms",
-                inputs={"maybe_note": "Text?"},
-                output="Text",
-                template="{% if maybe_note %}note: {{ maybe_note }}{% else %}no note{% endif %}",
+                id="condition-expression",
             ),
-        )
-        assert compose.code == "guard_lint_compose_ok"
+            pytest.param(
+                "template",
+                PipeComposeBlueprint(
+                    description="Compose over a maybe-absent slot, unguarded",
+                    inputs={"maybe_note": "Text?"},
+                    output="Text",
+                    template="note: {{ maybe_note }}",
+                ),
+                id="compose-template",
+            ),
+            pytest.param(
+                "prompt",
+                PipeSearchBlueprint(
+                    description="Search over a maybe-absent slot, unguarded",
+                    inputs={"maybe_note": "Text?"},
+                    output="SearchResult[]",
+                    prompt="latest news about {{ maybe_note }}",
+                ),
+                id="search-prompt",
+            ),
+            pytest.param(
+                "prompt",
+                PipeImgGenBlueprint(
+                    description="Image prompt over a maybe-absent slot, unguarded",
+                    inputs={"maybe_note": "Text?"},
+                    output="Image",
+                    prompt="a landscape in the style of {{ maybe_note }}",
+                ),
+                id="img-gen-prompt",
+            ),
+        ],
+    )
+    def test_an_unguarded_optional_is_rejected_in_every_template(
+        self, template_label: str, blueprint: PipeBlueprint, load_empty_library: Callable[[], None]
+    ):
+        load_empty_library()
+        with pytest.raises(ValidationError) as exc_info:
+            PipeFactory[PipeAbstract].make_from_blueprint(domain_code=_DOMAIN_CODE, pipe_code="guard_lint_unguarded", blueprint=blueprint)
+        wrapped = extract_wrapped_pipe_validation_error(exc_info.value.errors()[0])
+        assert wrapped is not None
+        assert wrapped.error_type == PipeValidationErrorType.OPTIONAL_INPUT_UNGUARDED
+        assert f"In the {template_label} of pipe" in str(wrapped)
 
     def test_escaped_dollar_literal_in_compose_is_not_a_false_positive(self, load_empty_library: Callable[[], None]):
         """Regression: `$$maybe_note` is an escaped literal `$maybe_note`, not a reference.

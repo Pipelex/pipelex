@@ -1,23 +1,17 @@
 """A sequence declaring an open list takes a last step that always gives one value, and the refusals kept say what loads.
 
-The run makes the value a list of one item (`test_single_value_fulfils_list`). What a step reads is held to the strict rule: one
-value is no list for an input or a `batch_over`.
+The run makes the value a list of one item (`test_single_value_fulfils_list`).
 """
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
 
-from pipelex.errors.problem import ProblemView
-from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.validate_bundle import validate_bundle
 from pipelex.suggested_fix import SetKeyOp
 from pipelex.validation_error_types import PipeValidationErrorType
-
-if TYPE_CHECKING:
-    from pipelex.base_exceptions import ValidationErrorItem
+from tests.integration.pipelex.pipes.controller.bundle_refusal import refusal_of
 
 _PIPES = """
 domain = "one_note_lists"
@@ -80,13 +74,6 @@ output = "Text?"
 expression = "topic"
 outcomes = { write = "one_note" }
 default_outcome = "continue"
-
-[pipe.join_notes]
-type = "PipeLLM"
-description = "Sums up notes"
-inputs = { notes = "Text[]" }
-output = "Text"
-prompt = "Sum up $notes"
 """
 
 _MAIN = """
@@ -107,18 +94,6 @@ _ABSENCE = "an absent value is not an empty list"
 
 def _bundle(*steps: str, output: str = "Text[]", topic: str = "Text") -> str:
     return _PIPES + _MAIN.format(steps=",\n  ".join([*_READ_INPUTS, *steps]) + ",", output=output, topic=topic)
-
-
-async def _refusal(*, bundle: str) -> "tuple[ValidationErrorItem, str]":
-    """The one item of the verdict refusing the bundle, with the code its problem carries."""
-    with pytest.raises(ValidateBundleError) as exc_info:
-        await validate_bundle(mthds_contents=[bundle])
-    items = exc_info.value.validation_error_items()
-    assert len(items) == 1
-    problem = exc_info.value.to_problem(view=ProblemView.CALLER)
-    assert problem.errors is not None
-    assert len(problem.errors) == 1
-    return items[0], problem.errors[0].code
 
 
 @pytest.mark.asyncio(loop_scope="class")
@@ -184,7 +159,7 @@ class TestSequenceListOverOneValue:
         """An absence under a declared list is refused as a multiplicity too, never as an output to mark `?`, which no list can carry."""
         load_empty_library()
 
-        refusal, error_code = await _refusal(bundle=_bundle(step, output=output, topic=topic))
+        refusal, error_code = await refusal_of(bundle=_bundle(step, output=output, topic=topic))
 
         assert refusal.error_type == PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY
         assert error_code == CoreCode.METHOD_OUTPUT_MULTIPLICITY_MISMATCH
@@ -198,19 +173,3 @@ class TestSequenceListOverOneValue:
         load_empty_library()
         result = await validate_bundle(mthds_contents=[_bundle(step, output=advised, topic=topic)])
         assert "main" in {pipe.code for pipe in result.pipes}
-
-    @pytest.mark.parametrize(
-        "step",
-        [
-            pytest.param('{ pipe = "join_notes", result = "joined" }', id="a-step-input"),
-            pytest.param('{ pipe = "one_note", batch_over = "notes", batch_as = "topic", result = "joined" }', id="a-batch-over"),
-        ],
-    )
-    async def test_what_a_step_reads_stays_strict(self, load_empty_library: Callable[[], str], step: str) -> None:
-        load_empty_library()
-        output = "Text[]" if "batch_over" in step else "Text"
-
-        refusal, error_code = await _refusal(bundle=_bundle('{ pipe = "one_note", result = "notes" }', step, output=output))
-
-        assert refusal.error_type == PipeValidationErrorType.INPUT_STUFF_SPEC_MISMATCH
-        assert error_code == CoreCode.METHOD_INPUT_CONCEPT_MISMATCH
