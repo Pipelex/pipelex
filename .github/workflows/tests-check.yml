@@ -35,6 +35,10 @@ jobs:
   matrix-test:
     name: Tests (py3.11, shard ${{ matrix.group }}/8)
     runs-on: ubuntu-latest
+    # Every job here sets a limit in place of GitHub's default of 360 minutes. A job
+    # that reaches it ends `cancelled`, which the aggregator turns into a failed check.
+    # The shards' limit leaves room for pytest's own --timeout=180 to report first.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +47,6 @@ jobs:
       UV_PYTHON: "3.11"
       VIRTUAL_ENV: ${{ github.workspace }}/.venv
       ENV: dev
-      PIPELEX_HANG_DUMP_DIR: /tmp/pipelex-hang-dumps-${{ github.run_id }}-shard${{ matrix.group }}
     steps:
       - uses: actions/checkout@v4
 
@@ -68,19 +71,6 @@ jobs:
       - name: Run tests (shard ${{ matrix.group }}/8)
         run: SKIP_SLOW_TESTS=1 SPLITS=8 GROUP=${{ matrix.group }} make gha-tests
 
-      - name: Show hang dumps
-        if: failure()
-        run: |
-          if ls "$PIPELEX_HANG_DUMP_DIR"/* >/dev/null 2>&1; then
-            for dump_file in "$PIPELEX_HANG_DUMP_DIR"/*; do
-              echo "::group::$dump_file"
-              cat "$dump_file"
-              echo "::endgroup::"
-            done
-          else
-            echo "No hang dumps were produced."
-          fi
-
 # --------------------------------------------------------------------------
 # 2.  TypeScript emission gates — the two codegen tests that need node.
 #     The shards above run them too, and there they skip: `prettier --check`
@@ -95,6 +85,7 @@ jobs:
   ts-emission-gates:
     name: Tests (ts emission gates)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       UV_PYTHON: "3.11"
       VIRTUAL_ENV: ${{ github.workspace }}/.venv
@@ -135,6 +126,7 @@ jobs:
   ffmpeg-tests:
     name: Tests (ffmpeg)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     env:
       UV_PYTHON: "3.11"
       VIRTUAL_ENV: ${{ github.workspace }}/.venv
@@ -173,6 +165,7 @@ jobs:
   api-tests:
     name: Tests (api)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       UV_PYTHON: "3.11"
       ENV: dev
@@ -204,6 +197,7 @@ jobs:
   packages:
     name: Tests (packages)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -240,6 +234,7 @@ jobs:
   api-image:
     name: Tests (api image)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -257,6 +252,7 @@ jobs:
   tests-all:
     name: Tests (all)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [matrix-test, ts-emission-gates, ffmpeg-tests, api-tests, packages, api-image]
     if: always()
 

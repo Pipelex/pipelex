@@ -36,6 +36,10 @@ jobs:
   matrix-test-full:
     name: Tests full (py${{ matrix.python-version }}, shard ${{ matrix.group }}/8)
     runs-on: ubuntu-latest
+    # Every job here sets a limit in place of GitHub's default of 360 minutes. A job
+    # that reaches it ends `cancelled`, which the aggregator turns into a failed check.
+    # The shards' limit leaves room for pytest's own --timeout=180 to report first.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -45,7 +49,6 @@ jobs:
       UV_PYTHON: ${{ matrix.python-version }}
       VIRTUAL_ENV: ${{ github.workspace }}/.venv
       ENV: dev
-      PIPELEX_HANG_DUMP_DIR: /tmp/pipelex-hang-dumps-${{ github.run_id }}-py${{ matrix.python-version }}-shard${{ matrix.group }}
     steps:
       # On a pull_request this checks out the merge ref (dev merged into main),
       # which is exactly what must be gated. workflow_dispatch can override.
@@ -68,19 +71,6 @@ jobs:
       - name: Run tests (py${{ matrix.python-version }}, shard ${{ matrix.group }}/8)
         run: SPLITS=8 GROUP=${{ matrix.group }} make gha-tests
 
-      - name: Show hang dumps
-        if: failure()
-        run: |
-          if ls "$PIPELEX_HANG_DUMP_DIR"/* >/dev/null 2>&1; then
-            for dump_file in "$PIPELEX_HANG_DUMP_DIR"/*; do
-              echo "::group::$dump_file"
-              cat "$dump_file"
-              echo "::endgroup::"
-            done
-          else
-            echo "No hang dumps were produced."
-          fi
-
       - name: The interpreter is the one this job names
         run: .venv/bin/python -c 'import sys; want = "${{ matrix.python-version }}"; got = "%d.%d" % sys.version_info[:2]; assert got == want, f"ran {got}, expected {want}"'
 
@@ -93,6 +83,7 @@ jobs:
   api-test-full:
     name: Tests full (api, py${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -129,6 +120,7 @@ jobs:
   ffmpeg-test-full:
     name: Tests full (ffmpeg, py${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -174,6 +166,7 @@ jobs:
   tests-full-all:
     name: Tests full (all)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [matrix-test-full, ffmpeg-test-full, api-test-full]
     if: always()
 
