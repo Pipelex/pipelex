@@ -342,10 +342,8 @@ _STRUCTURED_MODES = [
     ),
 ]
 
-# Left out: the modes whose request has no field for the class's name, and the Anthropic one sending the tools of `anthropic-tools`
-_MODES_WITH_THEIR_OWN_NAMES = [
-    mode for mode in _STRUCTURED_MODES if mode.id not in {"openai-completions-json", "google-structured-outputs", "anthropic-reasoning-tools"}
-]
+# Left out: the Anthropic mode sending the tools of `anthropic-tools`. A mode with no field for the class's name still sends the nested names
+_MODES_WITH_THEIR_OWN_SCHEMA = [mode for mode in _STRUCTURED_MODES if mode.id != "anthropic-reasoning-tools"]
 
 
 def _value_at(*, body: dict[str, Any], path: list[str | int]) -> Any:
@@ -395,7 +393,7 @@ class TestDottedDomainStructuredRequest:
         return get_class_registry().get_required_subclass(name=class_name, base_class=BaseModel)
 
     @pytest.mark.parametrize("is_list", [False, True], ids=["single", "list"])
-    @pytest.mark.parametrize("structured_mode", _MODES_WITH_THEIR_OWN_NAMES)
+    @pytest.mark.parametrize("structured_mode", _MODES_WITH_THEIR_OWN_SCHEMA)
     async def test_every_name_sent_is_one_the_providers_accept(
         self, mocker: MockerFixture, result_class: type[BaseModel], structured_mode: _StructuredMode, is_list: bool
     ) -> None:
