@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import logging
 from typing import TYPE_CHECKING
 
@@ -52,3 +53,11 @@ def restore_logging_cutoff() -> Iterator[None]:
     original_disable = logging.root.manager.disable
     yield
     logging.disable(original_disable)
+
+
+@pytest.fixture
+def tty_stdin(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make stdin look like a TTY so parse_cli_inputs skips the stdin fallback."""
+    mock_stdin = io.StringIO("")
+    mock_stdin.isatty = lambda: True  # type: ignore[assignment]
+    monkeypatch.setattr("sys.stdin", mock_stdin)

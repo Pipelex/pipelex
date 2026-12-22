@@ -89,7 +89,7 @@ class ShadowingFieldCases:
     )
 
     # One concept per name the emitted class body reads: the builtins its annotations spell, the `typing`, `pydantic` and
-    # Pipelex names it imports, and names no annotation reads, which must keep working as they did.
+    # Pipelex names it imports, and the names its class statements read rather than its annotations.
     READ_NAME_CASES: ClassVar[list[ShadowingFieldCase]] = [
         ShadowingFieldCase(
             concept_code="ShadowsStr",
@@ -188,7 +188,7 @@ class ShadowingFieldCases:
                 payload={unread_name: "first", "after": "second"},
                 expected_dump={unread_name: "first", "after": "second"},
             )
-            for unread_name in ("BaseModel", "ConfigDict", "Optional", "List", "Union", "Enum", "Text")
+            for unread_name in ("BaseModel", "ConfigDict")
         ],
     ]
 
