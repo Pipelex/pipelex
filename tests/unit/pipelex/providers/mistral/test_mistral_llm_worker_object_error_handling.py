@@ -94,123 +94,100 @@ class TestMistralLLMWorkerObjectErrorHandling:
         assert metadata.retry_after_seconds == 3.0
         assert metadata.provider_error_code == "rate_limit_error"
 
-    async def test_wrapped_rate_limit_whose_words_name_a_quota_is_transient(self, mocker: MockerFixture) -> None:
-        """Every Mistral 429 is a rate limit, whatever its words say; a spent balance answers 402."""
+    @pytest.mark.parametrize(
+        ("sdk_exc", "expected_class", "expected_category", "expected_action_kind", "expected_detail_substring", "expected_status_code"),
+        [
+            # Every Mistral 429 is a rate limit, whatever its words say; a spent balance answers 402
+            pytest.param(
+                _make_mistral_error(429, "Rate limit reached: your account quota has been exceeded"),
+                LLMCompletionError,
+                InferenceErrorCategory.TRANSIENT,
+                UserActionKind.WAIT_AND_RETRY,
+                "run it again",
+                429,
+                id="rate_limit_whose_words_name_a_quota",
+            ),
+            pytest.param(
+                _make_mistral_error(402, "Payment required: insufficient credits"),
+                LLMCompletionError,
+                InferenceErrorCategory.CAPACITY,
+                UserActionKind.CHECK_BILLING,
+                None,
+                402,
+                id="payment_required",
+            ),
+            pytest.param(
+                _make_mistral_error(400, "Your request was rejected due to content_policy_violation"),
+                LLMCompletionError,
+                InferenceErrorCategory.CONTENT,
+                UserActionKind.CHANGE_INPUT,
+                "safety filters",
+                400,
+                id="content_policy",
+            ),
+            pytest.param(
+                _make_mistral_error(400, "Invalid parameter: temperature must be between 0 and 1"),
+                LLMCompletionError,
+                InferenceErrorCategory.UNKNOWN,
+                UserActionKind.CONTACT_SUPPORT,
+                None,
+                400,
+                id="unexplained_refusal",
+            ),
+            pytest.param(
+                _make_mistral_error(401, "Invalid API key provided"),
+                LLMCompletionError,
+                InferenceErrorCategory.CONFIGURATION,
+                UserActionKind.CHECK_CREDENTIALS,
+                None,
+                401,
+                id="auth_error",
+            ),
+            pytest.param(
+                _make_mistral_error(404, "Model mistral-unknown not found"),
+                LLMModelNotFoundError,
+                InferenceErrorCategory.CONFIGURATION,
+                UserActionKind.CHANGE_MODEL,
+                None,
+                404,
+                id="model_not_found",
+            ),
+            pytest.param(
+                _make_mistral_error(500, "Internal server error"),
+                LLMCompletionError,
+                InferenceErrorCategory.TRANSIENT,
+                UserActionKind.WAIT_AND_RETRY,
+                None,
+                500,
+                id="server_error",
+            ),
+        ],
+    )
+    async def test_wrapped_sdk_error_is_classified(
+        self,
+        mocker: MockerFixture,
+        sdk_exc: MistralError,
+        expected_class: type[LLMCompletionError],
+        expected_category: InferenceErrorCategory,
+        expected_action_kind: UserActionKind,
+        expected_detail_substring: str | None,
+        expected_status_code: int,
+    ) -> None:
         worker = _make_worker(mocker)
-        sdk_exc = _make_mistral_error(
-            429,
-            "Rate limit reached: your account quota has been exceeded",
-        )
         wrapped = wrap_in_instructor_retry(sdk_exc)
         worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
 
-        with pytest.raises(LLMCompletionError) as exc_info:
+        with pytest.raises(expected_class) as exc_info:
             await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-        assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
+        assert exc_info.value.error_category is expected_category
         assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.WAIT_AND_RETRY
-        assert "run it again" in exc_info.value.user_action.detail
+        assert exc_info.value.user_action.kind is expected_action_kind
+        if expected_detail_substring is not None:
+            assert expected_detail_substring in exc_info.value.user_action.detail.lower()
         metadata = exc_info.value.provider_metadata
         assert metadata is not None
-        assert metadata.status_code == 429
-
-    async def test_wrapped_payment_required_is_capacity(self, mocker: MockerFixture) -> None:
-        worker = _make_worker(mocker)
-        sdk_exc = _make_mistral_error(402, "Payment required: insufficient credits")
-        wrapped = wrap_in_instructor_retry(sdk_exc)
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CAPACITY
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHECK_BILLING
-        metadata = exc_info.value.provider_metadata
-        assert metadata is not None
-        assert metadata.status_code == 402
-
-    async def test_wrapped_bad_request_content_policy(self, mocker: MockerFixture) -> None:
-        worker = _make_worker(mocker)
-        sdk_exc = _make_mistral_error(400, "Your request was rejected due to content_policy_violation")
-        wrapped = wrap_in_instructor_retry(sdk_exc)
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CONTENT
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHANGE_INPUT
-        assert "safety filters" in exc_info.value.user_action.detail.lower()
-        metadata = exc_info.value.provider_metadata
-        assert metadata is not None
-        assert metadata.status_code == 400
-
-    async def test_wrapped_bad_request_generic_is_an_unexplained_refusal(self, mocker: MockerFixture) -> None:
-        worker = _make_worker(mocker)
-        sdk_exc = _make_mistral_error(400, "Invalid parameter: temperature must be between 0 and 1")
-        wrapped = wrap_in_instructor_retry(sdk_exc)
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.UNKNOWN
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CONTACT_SUPPORT
-        metadata = exc_info.value.provider_metadata
-        assert metadata is not None
-        assert metadata.status_code == 400
-
-    async def test_wrapped_auth_error_is_configuration(self, mocker: MockerFixture) -> None:
-        worker = _make_worker(mocker)
-        sdk_exc = _make_mistral_error(401, "Invalid API key provided")
-        wrapped = wrap_in_instructor_retry(sdk_exc)
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHECK_CREDENTIALS
-        metadata = exc_info.value.provider_metadata
-        assert metadata is not None
-        assert metadata.status_code == 401
-
-    async def test_wrapped_not_found_raises_llm_model_not_found_error(self, mocker: MockerFixture) -> None:
-        worker = _make_worker(mocker)
-        sdk_exc = _make_mistral_error(404, "Model mistral-unknown not found")
-        wrapped = wrap_in_instructor_retry(sdk_exc)
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMModelNotFoundError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.CONFIGURATION
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.CHANGE_MODEL
-        metadata = exc_info.value.provider_metadata
-        assert metadata is not None
-        assert metadata.status_code == 404
-
-    async def test_wrapped_server_error_is_transient(self, mocker: MockerFixture) -> None:
-        worker = _make_worker(mocker)
-        sdk_exc = _make_mistral_error(500, "Internal server error")
-        wrapped = wrap_in_instructor_retry(sdk_exc)
-        worker.instructor_for_objects.chat.completions.create_with_completion.side_effect = wrapped  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=make_llm_job(mocker), schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert exc_info.value.error_category is InferenceErrorCategory.TRANSIENT
-        assert exc_info.value.user_action is not None
-        assert exc_info.value.user_action.kind is UserActionKind.WAIT_AND_RETRY
-        metadata = exc_info.value.provider_metadata
-        assert metadata is not None
-        assert metadata.status_code == 500
+        assert metadata.status_code == expected_status_code
 
     async def test_unrecognized_underlying_falls_back_to_unknown(self, mocker: MockerFixture) -> None:
         """A wrapped non-MistralError exception (e.g. schema validation) routes to UNKNOWN, not CONTENT."""

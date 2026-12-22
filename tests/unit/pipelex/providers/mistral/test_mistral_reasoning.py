@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from pytest_mock import MockerFixture
 
@@ -35,32 +37,47 @@ def _mock_config(mocker: MockerFixture) -> None:
 class TestMistralReasoning:
     """Tests for _resolve_reasoning_effort on MistralLLMWorker."""
 
-    def test_reasoning_budget_with_thinking_mode_none_raises(self, mocker: MockerFixture):
-        """reasoning_budget with thinking_mode=none gives an accurate 'does not support reasoning' error."""
-        worker = _make_worker(mocker, thinking_mode=ThinkingMode.NONE)
-        job_params = LLMJobParams(temperature=0.5, reasoning_budget=4096)
-        with pytest.raises(LLMCapabilityError, match="does not support reasoning"):
-            worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-    def test_reasoning_budget_with_thinking_mode_manual_raises(self, mocker: MockerFixture):
-        """reasoning_budget with thinking_mode=manual raises with 'reasoning_effort' guidance."""
-        worker = _make_worker(mocker, thinking_mode=ThinkingMode.MANUAL)
-        job_params = LLMJobParams(temperature=0.5, reasoning_budget=4096)
-        with pytest.raises(LLMCapabilityError, match="does not support reasoning_budget; Mistral uses reasoning_effort instead"):
-            worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-    def test_thinking_mode_none_raises_capability_error(self, mocker: MockerFixture):
-        """Models with thinking_mode=none should raise LLMCapabilityError."""
-        worker = _make_worker(mocker, thinking_mode=ThinkingMode.NONE)
-        job_params = LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.HIGH)
-        with pytest.raises(LLMCapabilityError, match="does not support reasoning"):
-            worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-    def test_thinking_mode_adaptive_raises_capability_error(self, mocker: MockerFixture):
-        """Adaptive thinking mode is not applicable to Mistral models."""
-        worker = _make_worker(mocker, thinking_mode=ThinkingMode.ADAPTIVE)
-        job_params = LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.HIGH)
-        with pytest.raises(LLMCapabilityError, match="adaptive"):
+    @pytest.mark.parametrize(
+        ("thinking_mode", "job_params", "expected_message"),
+        [
+            pytest.param(
+                ThinkingMode.NONE,
+                LLMJobParams(temperature=0.5, reasoning_budget=4096),
+                "does not support reasoning (thinking_mode=none)",
+                id="budget_none",
+            ),
+            pytest.param(
+                ThinkingMode.MANUAL,
+                LLMJobParams(temperature=0.5, reasoning_budget=4096),
+                "does not support reasoning_budget; Mistral uses reasoning_effort instead",
+                id="budget_manual",
+            ),
+            pytest.param(
+                ThinkingMode.ADAPTIVE,
+                LLMJobParams(temperature=0.5, reasoning_budget=4096),
+                "thinking_mode=adaptive which is not supported for Mistral models",
+                id="budget_adaptive",
+            ),
+            pytest.param(
+                ThinkingMode.NONE,
+                LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.HIGH),
+                "does not support reasoning (thinking_mode=none)",
+                id="effort_none",
+            ),
+            pytest.param(
+                ThinkingMode.ADAPTIVE,
+                LLMJobParams(temperature=0.5, reasoning_effort=ReasoningEffort.HIGH),
+                "thinking_mode=adaptive which is not supported for Mistral models",
+                id="effort_adaptive",
+            ),
+        ],
+    )
+    def test_a_reasoning_setting_the_thinking_mode_cannot_carry_is_refused(
+        self, mocker: MockerFixture, thinking_mode: ThinkingMode, job_params: LLMJobParams, expected_message: str
+    ):
+        """A budget is never sent to Mistral, and an effort only to a model in manual mode; the refusal says which it is."""
+        worker = _make_worker(mocker, thinking_mode=thinking_mode)
+        with pytest.raises(LLMCapabilityError, match=re.escape(expected_message)):
             worker._resolve_reasoning_effort(inference_model=worker.inference_model, job_params=job_params)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
     def test_none_effort_omits_the_parameter(self, mocker: MockerFixture):

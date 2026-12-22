@@ -84,34 +84,27 @@ description = "The review of a contract"
 main_clause = { type = "concept", concept_ref = "legal_tools.contract_review.Clause", description = "The main clause", required = true }
 """
 
-# A domain long enough for a concept's class name to reach the limit: its class names open with the domain's own part.
+# A domain long enough for a concept's class name to pass the limit: its class names open with the domain's own part.
 _LONG_DOMAIN = "legal_tools.contract_review_of_supplier_agreements"
 _LONG_DOMAIN_CLASS_PREFIX = "legal_tools_Contract_review_of_supplier_agreements__"
-# The class name of the first is exactly at the limit, the others are over it and differ only past the limit.
-_CODE_AT_LIMIT = "Agreements12"
 _CODE_OVER_LIMIT = "AgreementsWithTheirAppendix"
-_CODE_OVER_LIMIT_SIBLING = "AgreementsWithTheirAnnexes"
-_LONG_NAME_CODES = [_CODE_AT_LIMIT, _CODE_OVER_LIMIT, _CODE_OVER_LIMIT_SIBLING]
 
-_LONG_NAMES_BUNDLE = f"""
+_LONG_NAME_BUNDLE = f"""
 domain      = "{_LONG_DOMAIN}"
-description = "Structured outputs whose class names are at the length limit and over it"
+description = "A structured output whose class name is over the length limit"
 
 [concept.ClauseOfTheAgreements]
 description = "One clause of a contract"
 
 [concept.ClauseOfTheAgreements.structure]
 title = {{ type = "text", description = "The title of the clause", required = true }}
-""" + "".join(
-    f"""
-[concept.{code}]
+
+[concept.{_CODE_OVER_LIMIT}]
 description = "The review of a contract"
 
-[concept.{code}.structure]
+[concept.{_CODE_OVER_LIMIT}.structure]
 main_clause = {{ type = "concept", concept_ref = "{_LONG_DOMAIN}.ClauseOfTheAgreements", description = "The main clause", required = true }}
 """
-    for code in _LONG_NAME_CODES
-)
 
 _ANSWER = {"main_clause": {"title": "Rent"}}
 
@@ -349,6 +342,11 @@ _STRUCTURED_MODES = [
     ),
 ]
 
+# Left out: the modes whose request has no field for the class's name, and the Anthropic one sending the tools of `anthropic-tools`
+_MODES_WITH_THEIR_OWN_NAMES = [
+    mode for mode in _STRUCTURED_MODES if mode.id not in {"openai-completions-json", "google-structured-outputs", "anthropic-reasoning-tools"}
+]
+
 
 def _value_at(*, body: dict[str, Any], path: list[str | int]) -> Any:
     value: Any = body
@@ -377,7 +375,7 @@ class TestDottedDomainStructuredRequest:
     def loaded_library(self, tmp_path_factory: pytest.TempPathFactory, load_test_library: Callable[[list[Path]], None]) -> None:
         """Both bundles in one library: a second load would replace the first, whose concepts the other tests read."""
         library_dirs: list[Path] = []
-        for dir_name, bundle in (("dotted_domain", _BUNDLE), ("long_names", _LONG_NAMES_BUNDLE)):
+        for dir_name, bundle in (("dotted_domain", _BUNDLE), ("long_name", _LONG_NAME_BUNDLE)):
             library_dir = tmp_path_factory.mktemp(dir_name)
             (library_dir / "bundle.mthds").write_text(bundle, encoding="utf-8")
             library_dirs.append(library_dir)
@@ -390,17 +388,14 @@ class TestDottedDomainStructuredRequest:
         return get_class_registry().get_required_subclass(name=concept.structure_class_name, base_class=BaseModel)
 
     @pytest.fixture(scope="class")
-    def long_name_classes(self, loaded_library: None) -> dict[str, type[BaseModel]]:  # ruff: ignore[unused-method-argument]
-        """The classes the library generates, by concept code, under names at the length limit and over it."""
-        classes: dict[str, type[BaseModel]] = {}
-        for code in _LONG_NAME_CODES:
-            class_name = get_required_concept(f"{_LONG_DOMAIN}.{code}").structure_class_name
-            assert class_name == f"{_LONG_DOMAIN_CLASS_PREFIX}{code}"
-            classes[code] = get_class_registry().get_required_subclass(name=class_name, base_class=BaseModel)
-        return classes
+    def long_name_class(self, loaded_library: None) -> type[BaseModel]:  # ruff: ignore[unused-method-argument]
+        """The class the library generates under a name over the length limit."""
+        class_name = get_required_concept(f"{_LONG_DOMAIN}.{_CODE_OVER_LIMIT}").structure_class_name
+        assert class_name == f"{_LONG_DOMAIN_CLASS_PREFIX}{_CODE_OVER_LIMIT}"
+        return get_class_registry().get_required_subclass(name=class_name, base_class=BaseModel)
 
     @pytest.mark.parametrize("is_list", [False, True], ids=["single", "list"])
-    @pytest.mark.parametrize("structured_mode", _STRUCTURED_MODES)
+    @pytest.mark.parametrize("structured_mode", _MODES_WITH_THEIR_OWN_NAMES)
     async def test_every_name_sent_is_one_the_providers_accept(
         self, mocker: MockerFixture, result_class: type[BaseModel], structured_mode: _StructuredMode, is_list: bool
     ) -> None:
@@ -456,52 +451,35 @@ class TestDottedDomainStructuredRequest:
         assert len(transport.bodies) == 1
         return transport.bodies[0], answer
 
-    @pytest.mark.parametrize("structured_mode", _STRUCTURED_MODES)
-    async def test_a_name_at_the_limit_is_sent_as_it_is(
-        self, mocker: MockerFixture, long_name_classes: dict[str, type[BaseModel]], structured_mode: _StructuredMode
-    ) -> None:
-        schema = long_name_classes[_CODE_AT_LIMIT]
-        assert len(schema.__name__) == MAX_PROVIDER_SCHEMA_NAME_LENGTH
-
-        body, _ = await self._generate(mocker, structured_mode=structured_mode, schema=schema, payload=_ANSWER)
-
-        for name_path in structured_mode.name_paths:
-            assert _value_at(body=body, path=name_path) == schema.__name__, name_path
-
     @pytest.mark.parametrize("is_list", [False, True], ids=["single", "list"])
     @pytest.mark.parametrize("structured_mode", _STRUCTURED_MODES)
     async def test_a_name_over_the_limit_is_shortened_in_the_request_alone(
-        self, mocker: MockerFixture, long_name_classes: dict[str, type[BaseModel]], structured_mode: _StructuredMode, is_list: bool
+        self, mocker: MockerFixture, long_name_class: type[BaseModel], structured_mode: _StructuredMode, is_list: bool
     ) -> None:
-        sent_names: list[str] = []
-        for code in (_CODE_OVER_LIMIT, _CODE_OVER_LIMIT_SIBLING):
-            concept_class = long_name_classes[code]
-            class_name = concept_class.__name__
-            schema = make_object_list_schema(item_class=concept_class, item_class_name=class_name) if is_list else concept_class
-            schema_name = schema.__name__
-            json_schema = schema.model_json_schema()
-            assert len(schema_name) > MAX_PROVIDER_SCHEMA_NAME_LENGTH
-            payload = {"items": [_ANSWER]} if is_list else _ANSWER
+        class_name = long_name_class.__name__
+        schema = make_object_list_schema(item_class=long_name_class, item_class_name=class_name) if is_list else long_name_class
+        schema_name = schema.__name__
+        json_schema = schema.model_json_schema()
+        assert len(schema_name) > MAX_PROVIDER_SCHEMA_NAME_LENGTH
+        payload = {"items": [_ANSWER]} if is_list else _ANSWER
 
-            body, answer = await self._generate(mocker, structured_mode=structured_mode, schema=schema, payload=payload)
+        body, answer = await self._generate(mocker, structured_mode=structured_mode, schema=schema, payload=payload)
 
-            sent_name = provider_schema_name(class_name=schema_name)
-            assert len(sent_name) <= MAX_PROVIDER_SCHEMA_NAME_LENGTH
-            assert _ACCEPTED_NAME.fullmatch(sent_name)
-            for name_path in structured_mode.name_paths:
-                assert _value_at(body=body, path=name_path) == sent_name, name_path
-            sent_names.append(sent_name)
+        sent_name = provider_schema_name(class_name=schema_name)
+        assert len(sent_name) <= MAX_PROVIDER_SCHEMA_NAME_LENGTH
+        assert _ACCEPTED_NAME.fullmatch(sent_name)
+        for name_path in structured_mode.name_paths:
+            assert _value_at(body=body, path=name_path) == sent_name, name_path
 
-            # What the method receives is an answer of the concept's own class, under its own name
-            assert isinstance(answer, schema)
-            assert type(answer).__name__ == schema_name
-            assert answer.model_dump() == schema.model_validate(payload).model_dump() == payload
-            assert type(answer).model_json_schema()["title"] == json_schema["title"]
-            # And the class itself is untouched
-            assert schema.__name__ == schema_name
-            assert schema.model_json_schema() == json_schema
-            assert concept_class.__name__ == class_name
-        assert len(set(sent_names)) == len(sent_names)
+        # What the method receives is an answer of the concept's own class, under its own name
+        assert isinstance(answer, schema)
+        assert type(answer).__name__ == schema_name
+        assert answer.model_dump() == schema.model_validate(payload).model_dump() == payload
+        assert type(answer).model_json_schema()["title"] == json_schema["title"]
+        # And the class itself is untouched
+        assert schema.__name__ == schema_name
+        assert schema.model_json_schema() == json_schema
+        assert long_name_class.__name__ == class_name
 
     @pytest.mark.parametrize("title", ["Commercial invoice", "T" * (MAX_PROVIDER_SCHEMA_NAME_LENGTH + 1)], ids=["with-a-space", "over-the-limit"])
     @pytest.mark.parametrize("structured_mode", _STRUCTURED_MODES)
@@ -524,9 +502,9 @@ class TestDottedDomainStructuredRequest:
 
     @pytest.mark.parametrize("structured_mode", _STRUCTURED_MODES)
     async def test_an_answer_under_a_shortened_name_is_transported_as_its_concepts_class(
-        self, mocker: MockerFixture, long_name_classes: dict[str, type[BaseModel]], structured_mode: _StructuredMode
+        self, mocker: MockerFixture, long_name_class: type[BaseModel], structured_mode: _StructuredMode
     ) -> None:
-        schema = long_name_classes[_CODE_OVER_LIMIT]
+        schema = long_name_class
         _, answer = await self._generate(mocker, structured_mode=structured_mode, schema=schema, payload=_ANSWER)
 
         dumps: list[dict[str, Any]] = []

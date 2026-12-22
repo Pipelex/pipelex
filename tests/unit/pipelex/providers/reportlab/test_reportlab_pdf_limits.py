@@ -52,18 +52,23 @@ def _rgba_png_bytes(*, width: int, height: int, bit_depth: int) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(line * height)) + chunk(b"IEND", b"")
 
 
-def _embedded_image_sizes(*, pdf_data: bytes) -> list[tuple[int, int]]:
-    """The pixel size of every image the pages draw."""
+def _embedded_images(*, pdf_data: bytes) -> list[PilImage.Image]:
+    """Every image the pages draw, as it is stored."""
     pdf = pdfium.PdfDocument(pdf_data)
     try:
-        sizes: list[tuple[int, int]] = []
+        images: list[PilImage.Image] = []
         for page_index in range(len(pdf)):
             for image in pdf[page_index].get_objects(filter=(pdfium_c.FPDF_PAGEOBJ_IMAGE,)):  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
                 assert isinstance(image, pdfium.PdfImage)
-                sizes.append(image.get_size())
-        return sizes
+                images.append(image.get_bitmap().to_pil().copy())
+        return images
     finally:
         pdf.close()
+
+
+def _embedded_image_sizes(*, pdf_data: bytes) -> list[tuple[int, int]]:
+    """The pixel size of every image the pages draw."""
+    return [image.size for image in _embedded_images(pdf_data=pdf_data)]
 
 
 class TestReportlabPdfLimits:
@@ -120,7 +125,7 @@ class TestReportlabPdfLimits:
     def test_a_bilevel_image_is_scaled_down_as_grey(self, mocker: MockerFixture) -> None:
         _use_limits(mocker, max_image_side_pixels=100)
         pdf_data = render_layout(blocks=[ImageBlock(url=_bilevel_png_data_url(width=1000, height=500), caption="Scan")])
-        assert _embedded_image_sizes(pdf_data=pdf_data) == [(100, 50)]
+        assert [(image.mode, image.size) for image in _embedded_images(pdf_data=pdf_data)] == [("L", (100, 50))]
 
     @pytest.mark.parametrize(
         ("image_size", "embedded_size"),

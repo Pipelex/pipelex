@@ -23,8 +23,6 @@ import pytest
 from opentelemetry import trace
 from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import INVALID_SPAN_ID, StatusCode
 from pydantic import Field, PrivateAttr
 from typing_extensions import override
@@ -54,6 +52,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from opentelemetry.sdk.trace import ReadableSpan
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
     from pytest_mock import MockerFixture
 
     from pipelex.core.memory.working_memory import WorkingMemory
@@ -290,15 +289,6 @@ class TestLiveRunPipeCurrentSpan:
         finally:
             fresh.reset()
 
-    @pytest.fixture
-    def span_exporter(self, mocker: MockerFixture) -> InMemorySpanExporter:
-        """The runtime's tracer, replaced by one exporting to memory, so the test reads back the spans the pipes started."""
-        exporter = InMemorySpanExporter()
-        provider = TracerProvider()
-        provider.add_span_processor(SimpleSpanProcessor(exporter))
-        mocker.patch.object(TelemetryManagerAbstract, "get_instance_tracer", return_value=provider.get_tracer(__name__))
-        return exporter
-
     async def test_a_line_logged_during_the_run_carries_the_pipes_span(self, sunk: Sunk, span_exporter: InMemorySpanExporter) -> None:
         pipe = _make_pipe(code="solo")
 
@@ -366,9 +356,13 @@ class TestLiveRunPipeCurrentSpan:
         assert pipe_span.status.status_code is StatusCode.ERROR
         assert [event.name for event in pipe_span.events] == ["exception"]
 
-    async def test_without_a_tracer_a_line_names_the_callers_span(self, sunk: Sunk, mocker: MockerFixture) -> None:
-        """No tracer, no pipe span: nothing is held, so a line names whatever span the caller runs under."""
-        mocker.patch.object(TelemetryManagerAbstract, "get_instance_tracer", return_value=None)
+    @pytest.mark.parametrize("tracer", [None, trace.NoOpTracer()], ids=["no tracer", "no-op tracer"])
+    async def test_without_a_pipe_span_a_line_names_the_callers_span(self, sunk: Sunk, mocker: MockerFixture, tracer: trace.Tracer | None) -> None:
+        """No tracer, or the no-op one ``OTEL_SDK_DISABLED`` hands out, starts no pipe span: a line names whatever span the caller runs under.
+
+        The no-op tracer gives the parent back as if it had started it, and that parent must not name the line.
+        """
+        mocker.patch.object(TelemetryManagerAbstract, "get_instance_tracer", return_value=tracer)
         caller_tracer = TracerProvider().get_tracer(__name__)
         pipe = _make_pipe(code="untraced")
 
@@ -392,15 +386,3 @@ class TestLiveRunPipeCurrentSpan:
         pipe_span = _span_named(span_exporter.get_finished_spans(), code="cancelled")
         assert pipe_span.status.status_code is StatusCode.ERROR
         assert sunk.read_lines()["inside cancelled"].pipelex_span_id == _hex_span_id(pipe_span)
-
-    async def test_a_no_op_tracer_leaves_the_callers_span_to_the_line(self, sunk: Sunk, mocker: MockerFixture) -> None:
-        """A no-op tracer, the one ``OTEL_SDK_DISABLED`` hands out, starts no span; the parent it gives back must not name the line."""
-        mocker.patch.object(TelemetryManagerAbstract, "get_instance_tracer", return_value=trace.NoOpTracer())
-        caller_tracer = TracerProvider().get_tracer(__name__)
-        pipe = _make_pipe(code="no_op")
-
-        with caller_tracer.start_as_current_span("caller") as caller_span:
-            await _run(pipe)
-        caller_context = caller_span.get_span_context()
-
-        assert sunk.read_lines()["inside no_op"] == LineTrace(trace_id=f"{caller_context.trace_id:032x}", span_id=f"{caller_context.span_id:016x}")

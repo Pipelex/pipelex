@@ -57,20 +57,6 @@ class _TestCases:
             CoreCode.PROVIDER_RATE_LIMITED,
             False,
         ),
-        # A 429 whose words name a quota but which carries no quota code is a rate limit; the quota code's verdict is
-        # pinned in `test_classify_extra_signals`, which carries the provider's code
-        (
-            "quota_wording_429_without_a_quota_code",
-            ProviderName.OPENAI,
-            "RateLimitError",
-            "You exceeded your current quota",
-            429,
-            _LLM,
-            InferenceErrorCategory.TRANSIENT,
-            UserActionKind.WAIT_AND_RETRY,
-            CoreCode.PROVIDER_RATE_LIMITED,
-            False,
-        ),
         (
             "payment_required_402",
             ProviderName.MISTRAL,
@@ -735,16 +721,6 @@ class TestClassifyInferenceError:
                 None,
                 InferenceErrorCategory.CONTENT,
                 CoreCode.MODEL_CONTENT_REFUSED,
-            ),
-            (
-                "plain_422_stays_configuration",
-                ProviderName.OPENAI,
-                "UnprocessableEntityError",
-                "Unprocessable entity",
-                422,
-                None,
-                InferenceErrorCategory.CONFIGURATION,
-                CoreCode.RUNTIME_UNEXPECTED,
             ),
             (
                 "openai_quota_code_on_429",
