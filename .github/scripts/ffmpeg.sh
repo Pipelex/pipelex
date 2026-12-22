@@ -29,7 +29,9 @@ retry_bounded() {
 
 case "${1:-}" in
     download)
-        retry_bounded "The package index update" 60 apt-get update
+        # --error-on=any: by default a failed index fetch only warns and exits 0, so a transient
+        # DNS or connection failure would skip the retry and leave the download on a stale index.
+        retry_bounded "The package index update" 60 apt-get update --error-on=any
         retry_bounded "The FFmpeg download" 150 apt-get install -y --no-install-recommends --download-only ffmpeg
         ;;
     install)
