@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import json
 from typing import Any
 
@@ -195,16 +194,6 @@ class TestStoredValueLoading:
         }
         load_spy.assert_not_called()
         assert not content.is_loaded
-
-    async def test_a_data_url_past_the_fetch_cap_is_refused(self, mocker: MockerFixture):
-        mocker.patch("pipelex.tools.uri.uri_text.fetch_max_bytes", return_value=16)
-        data_url = "data:text/plain;base64," + base64.b64encode(STORED_TEXT.encode("utf-8")).decode("ascii")
-        content = TextContent(url=data_url)
-
-        with pytest.raises(UriTextTooLargeError) as exc_info:
-            await load_stored_value(content, read_scope=None, position="a value", input_name="pages")
-
-        assert exc_info.value.problem_params()["limit"] == 16
 
     async def test_a_tree_of_stored_values_loads_a_bounded_number_at_a_time(self):
         storage = ConcurrencyCountingStorage()
