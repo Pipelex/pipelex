@@ -83,10 +83,9 @@ signed_urls_lifespan_seconds = 3600 # Set to "disabled" for public URLs
 
 [runtime.storage.pipelex_api]
 # The Pipelex platform's storage, through its API with the key PIPELEX_API_KEY holds. The platform chooses each file's
-# address, so uri_format is only the name a generated file is listed under on the organization's Files page.
+# address, so uri_format is only the name a generated file is listed under on the organization's Files page. The files
+# go in the workspace the key was created in.
 uri_format = "generated-{hash}.{extension}"
-# The id of the workspace the files go in ("ws_..."), or "" for the organization's Default workspace
-workspace_id = ""
 
 ####################################################################################################
 # Network Config

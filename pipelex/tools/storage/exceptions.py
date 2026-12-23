@@ -155,9 +155,9 @@ class StorageGcpCredentialsError(StorageGcpError):
 class StoragePipelexApiError(StorageError):
     """Raised when storing or reading a file on the Pipelex platform, through its API, fails.
 
-    A failure is ``pipelex.storage.unavailable`` unless its cause is known: an API key the platform refuses, or that may
-    not do what was asked, is ``pipelex.config.credential_refused``; a base URL that serves no such route, or a workspace
-    the key's owner is not in, ``pipelex.config.invalid``; a file past the plan's size limit, or one the platform's store
+    A failure is ``pipelex.storage.unavailable`` unless its cause is known: an API key the platform refuses, that may not
+    do what was asked, or whose workspace is gone or left by its owner, is ``pipelex.config.credential_refused``; a base
+    URL that serves no such route, ``pipelex.config.invalid``; a file past the plan's size limit, or one the platform's store
     refuses, ``pipelex.storage.upload_refused``; and a request the platform calls wrong, ``runtime.unexpected``.
 
     No message quotes the API key, an upload grant or a file's link, each of which is a secret.

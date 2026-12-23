@@ -83,7 +83,6 @@ def _make_pipelex_api_storage_provider(config: StorageProviderConfig) -> Storage
     base_url = make_hosted_client(api_key=api_key, app_name=None).base_url
     return PipelexApiStorageProvider(
         make_api_client=lambda: make_hosted_client(base_url=base_url, api_key=api_key, app_name=None),
-        workspace_id=config.pipelex_api.workspace_id or None,
     )
 
 

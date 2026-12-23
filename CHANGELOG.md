@@ -4,7 +4,7 @@
 
 ### Added
 
-- **Storage on the Pipelex platform**: `[runtime.storage] method = "pipelex_api"` keeps the files a self-run runtime takes and makes in your Pipelex organization, through the API with the key `PIPELEX_API_KEY` holds, and reads the `pipelex-storage://` addresses the platform holds. `[runtime.storage.pipelex_api]` sets the `workspace_id`, the organization's Default workspace when empty, and the name generated files are listed under. The platform chooses each file's address, so converted files are made again rather than reused, and result-file delivery and the API server refuse this storage.
+- **Storage on the Pipelex platform**: `[runtime.storage] method = "pipelex_api"` keeps the files a self-run runtime takes and makes in your Pipelex organization, through the API with the key `PIPELEX_API_KEY` holds, and reads the `pipelex-storage://` addresses the platform holds. The files are those of the workspace the key was created in, and `[runtime.storage.pipelex_api]` sets the name generated files are listed under. The platform chooses each file's address, so converted files are made again rather than reused, and result-file delivery and the API server refuse this storage.
 - **`chooses_addresses` on `StorageProviderAbstract`**: a storage plugin whose storage names each object itself sets it and overrides `_store_returning_uri`, and `store` then returns that address. Existing storage plugins need no change.
 
 ### Changed

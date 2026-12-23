@@ -30,10 +30,9 @@ project_id = ""
 signed_urls_lifespan_seconds = 3600
 
 # The Pipelex platform, reached with the API key PIPELEX_API_KEY holds. It chooses each file's address, so uri_format is
-# only the name a generated file is listed under. An empty workspace_id is the organization's Default workspace.
+# only the name a generated file is listed under. The files go in the workspace the key was created in.
 [runtime.storage.pipelex_api]
 uri_format = "generated-{hash}.{extension}"
-workspace_id = ""
 
 [runtime.network]
 is_fetch_ssrf_guard_enabled = true

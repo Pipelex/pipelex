@@ -206,9 +206,6 @@ class StoragePipelexApiConfig(StorageMethodConfig):
 
     provider_label: ClassVar[str] = "pipelex_api"
 
-    # The workspace the files go in, the organization's Default one when empty.
-    workspace_id: str
-
 
 class StorageProviderConfig(ConfigModel):
     """Provider-selection config shared by asset storage and payload codec storage."""

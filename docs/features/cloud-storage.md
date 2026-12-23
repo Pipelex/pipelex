@@ -42,7 +42,7 @@ When an image-generation provider returns a URL rather than bytes and `is_fetch_
 
 ## The Pipelex platform
 
-A runtime you run yourself, such as a worker in your own infrastructure, can keep its files in your organization on Pipelex instead of a bucket you manage. Files uploaded to Pipelex then resolve for that runtime by their `pipelex-storage://` addresses, and the files its runs take and make are listed on your organization's Files page.
+A runtime you run yourself, such as a worker in your own infrastructure, can keep its files in your organization on Pipelex instead of a bucket you manage. Files uploaded to the same workspace on Pipelex then resolve for that runtime by their `pipelex-storage://` addresses, and the files its runs take and make are listed on your organization's Files page.
 
 ```toml
 [runtime.storage]
@@ -50,11 +50,10 @@ method = "pipelex_api"
 
 [runtime.storage.pipelex_api]
 uri_format = "generated-{hash}.{extension}"
-workspace_id = ""
 ```
 
 - **It needs a Pipelex API key**, in `PIPELEX_API_KEY`, read through the [secrets provider](../under-the-hood/secrets-provider-plugins.md) as other secrets are. `pipelex login` saves one, or create one in your organization. A missing or malformed key stops the boot, and one the platform refuses fails the first read or write with `pipelex.config.credential_refused`.
-- **`workspace_id`** is the id of the workspace the files go in. Empty, they go in the organization's Default workspace. The key's owner must be in that workspace.
+- **The files go in the key's workspace.** An API key acts in the one workspace it was created in, so this storage keeps its files there and reads the files of that workspace alone. To use another workspace, use a key created in it. A key whose owner has left its workspace fails the first write with `pipelex.config.credential_refused`.
 - **`uri_format`** renders only the name a generated file is listed under, since the platform chooses the address.
 - **`PIPELEX_BASE_URL`**, an environment variable, replaces the origin `https://api.pipelex.com`.
 
@@ -67,7 +66,7 @@ What differs from a bucket:
 - **A file's size is limited by the organization's plan.** A larger one fails with `pipelex.storage.upload_refused`, whose message gives the limit.
 - **`public_url` is left empty.** The platform's links expire within minutes and let anyone who holds one read the file, so none is written into a run's values.
 - **A run's result files cannot be delivered to it, and the Pipelex API server cannot use it**: both find files at keys they choose. A delivery fails with `runtime.misconfigured` before storing anything, and the server refuses to start.
-- **A host that restricts what a run may read** must allow the organization's own addresses, `<organization>/<workspace>`, in the run's read scope, or the run cannot read back the files it stored.
+- **A host that restricts what a run may read** must allow the addresses of the key's workspace, `<organization>/<workspace>`, in the run's read scope, or the run cannot read back the files it stored.
 
 A write answers once the platform serves the file, so another process can read it at once. A failure that may pass, such as an unreachable API or a grant that expired, is tried again a few times, and once a file is sent only the wait for it is. A file sent by a Runner's key gets a new address each time it is stored, so storing the same bytes twice, or again after a write that failed once they were sent, keeps two files. The API key, the grants and the links never appear in an error or a log line of the runtime.
 

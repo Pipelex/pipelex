@@ -50,7 +50,7 @@ def make_gcp_config() -> StorageGcpConfig:
 
 
 def make_pipelex_api_config() -> StoragePipelexApiConfig:
-    return StoragePipelexApiConfig(uri_format=PIPELEX_API_URI_FORMAT, workspace_id="")
+    return StoragePipelexApiConfig(uri_format=PIPELEX_API_URI_FORMAT)
 
 
 class TestStorageProviderConfig:

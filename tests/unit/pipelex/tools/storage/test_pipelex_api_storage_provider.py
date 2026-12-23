@@ -51,7 +51,7 @@ def platform(mocker: MockerFixture) -> FakePipelexPlatform:
 
 @pytest.fixture
 def provider() -> PipelexApiStorageProvider:
-    return PipelexApiStorageProvider(make_api_client=make_api_client, workspace_id=None)
+    return PipelexApiStorageProvider(make_api_client=make_api_client)
 
 
 def _assert_holds_no_secret(*, exc: BaseException) -> None:
@@ -259,6 +259,7 @@ class TestPipelexApiStorageWrites:
         [
             pytest.param(401, "auth.invalid", None, PipelexErrorCode.CONFIG_CREDENTIAL_REFUSED, "PIPELEX_API_KEY", id="key-refused"),
             pytest.param(403, "auth.forbidden", None, PipelexErrorCode.CONFIG_CREDENTIAL_REFUSED, "PIPELEX_API_KEY", id="key-may-not"),
+            pytest.param(404, "pipelex.org.not_found", None, PipelexErrorCode.CONFIG_CREDENTIAL_REFUSED, "no longer in it", id="workspace-left"),
             pytest.param(404, "request.not_found", None, PipelexErrorCode.CONFIG_INVALID, "PIPELEX_BASE_URL", id="no-such-route"),
             pytest.param(
                 413, "request.too_large", {"limit": 1000, "size": 2000}, PipelexErrorCode.STORAGE_UPLOAD_REFUSED, "1000 bytes", id="past-the-plan"
@@ -285,12 +286,11 @@ class TestPipelexApiStorageWrites:
         _assert_holds_no_secret(exc=exc_info.value)
 
     @pytest.mark.asyncio
-    async def test_a_workspace_the_key_is_not_in_names_the_setting(self, platform: FakePipelexPlatform) -> None:
-        provider = PipelexApiStorageProvider(make_api_client=make_api_client, workspace_id="ws_other")
+    async def test_a_workspace_left_is_not_blamed_on_the_base_url(self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider) -> None:
         platform.queued["grant"].append(problem_answer(status=404, code="pipelex.org.not_found"))
-        with pytest.raises(StoragePipelexApiError, match="workspace_id") as exc_info:
+        with pytest.raises(StoragePipelexApiError) as exc_info:
             await provider.store(data=DATA, key=KEY)
-        assert exc_info.value.resolve_error_code() == PipelexErrorCode.CONFIG_INVALID
+        assert "PIPELEX_BASE_URL" not in str(exc_info.value)
 
     @pytest.mark.asyncio
     async def test_a_file_the_store_refuses_is_not_tried_again(self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider) -> None:
@@ -478,7 +478,7 @@ class TestPipelexApiStorageClients:
         mocker.patch.object(httpx.AsyncHTTPTransport, "aclose", autospec=True, side_effect=_close_slowly)
         mocker.patch.object(httpx.AsyncHTTPTransport, "__aexit__", autospec=True, side_effect=_close_slowly)
         make_client = mocker.Mock(side_effect=_make_client)
-        provider = PipelexApiStorageProvider(make_api_client=make_client, workspace_id=None)
+        provider = PipelexApiStorageProvider(make_api_client=make_client)
         uri = platform.hold(name="a.txt", data=DATA)
 
         async def _read_twice() -> None:
@@ -498,7 +498,7 @@ class TestPipelexApiStorageClients:
     @pytest.mark.asyncio
     async def test_a_provider_works_again_after_its_teardown(self, platform: FakePipelexPlatform, mocker: MockerFixture) -> None:
         make_client = mocker.Mock(side_effect=make_api_client)
-        provider = PipelexApiStorageProvider(make_api_client=make_client, workspace_id=None)
+        provider = PipelexApiStorageProvider(make_api_client=make_client)
         uri = platform.hold(name="a.txt", data=DATA)
         await provider.load(uri)
         provider.teardown()

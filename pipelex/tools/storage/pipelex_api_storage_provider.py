@@ -112,20 +112,20 @@ class PipelexApiStorageProvider(StorageProviderAbstract):
     The platform chooses each file's address, by its bytes, so `chooses_addresses` is set: `store` returns that address,
     the key it is handed gives only the file's name, and nothing is created or found at a key. It also types a file by
     its name's extension and keeps none of the metadata handed with it.
+
+    An API key acts in one workspace of its organization, so the files go in that one and only its files are read.
     """
 
     storage_kind: ClassVar[StorageKind] = "pipelex_api"
     chooses_addresses: ClassVar[bool] = True
 
-    def __init__(self, *, make_api_client: Callable[[], PipelexAPIClient], workspace_id: str | None) -> None:
+    def __init__(self, *, make_api_client: Callable[[], PipelexAPIClient]) -> None:
         """Initialize the provider; nothing is sent before its first operation.
 
         Args:
             make_api_client: Makes an API client, not yet started, holding the API key and the base URL.
-            workspace_id: The workspace the files go in, or None for the organization's Default one.
         """
         self._make_api_client = make_api_client
-        self._workspace_id = workspace_id
         self._loop_clients: LoopClients[_Clients] = LoopClients(open_client=self._open_clients)
         hide_signed_urls_in_httpx_logs()
 
@@ -173,7 +173,6 @@ class PipelexApiStorageProvider(StorageProviderAbstract):
             size=len(data),
             sha256=sha256_hex,
             content_type=base_mime_type(mime_type=content_type) if content_type else None,
-            workspace_id=self._workspace_id,
         )
         grant = await self._upload(data=data, grant_input=grant_input)
         if not grant.stored:
@@ -421,10 +420,13 @@ class PipelexApiStorageProvider(StorageProviderAbstract):
             case 401 | 403:
                 msg = f"{described}. Check that PIPELEX_API_KEY holds a valid key whose owner may do this."
                 return StoragePipelexApiError(msg).with_error_code(PipelexErrorCode.CONFIG_CREDENTIAL_REFUSED)
-            case 404 if self._workspace_id is not None and problem.code == PipelexErrorCode.ORG_NOT_FOUND:
-                setting = "[runtime.storage.pipelex_api] workspace_id"
-                msg = f"{described}. The key's owner is not in the workspace '{self._workspace_id}' that {setting} names."
-                return StoragePipelexApiError(msg).with_error_code(PipelexErrorCode.CONFIG_INVALID)
+            case 404 if problem.code == PipelexErrorCode.ORG_NOT_FOUND:
+                # No request names a workspace, so the one not found is the key's own: leaving a workspace revokes no key.
+                msg = (
+                    f"{described}. The workspace the key in PIPELEX_API_KEY acts in is gone, or the key's owner is no longer in it. "
+                    "Use a key of a workspace its owner is in."
+                )
+                return StoragePipelexApiError(msg).with_error_code(PipelexErrorCode.CONFIG_CREDENTIAL_REFUSED)
             case 404:
                 msg = f"{described}. Check that PIPELEX_BASE_URL is the origin of the hosted Pipelex API."
                 return StoragePipelexApiError(msg).with_error_code(PipelexErrorCode.CONFIG_INVALID)

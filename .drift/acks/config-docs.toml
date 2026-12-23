@@ -1,8 +1,8 @@
 contract = "config-docs"
-digest = "sha256:61d57f5d43c23c5cdac70aaa6a06c631576039431afaf7256ea8a86613a0cbf9"
+digest = "sha256:4290946d11807ca1588e98244471757823062ce30e66ae88dd7b5844edea70e0"
 reviewed_by = "Claude (Opus 5.6)"
-reviewed_at = "2026-12-23T12:01:03Z"
-rationale = "clean-pass: [runtime.storage] gained the pipelex_api method and its section (uri_format, workspace_id); docs/features/cloud-storage.md, which docs/configuration/index.md points to for storage, describes both, and no migration is needed since the section is additive with packaged defaults."
+reviewed_at = "2026-12-23T12:15:23Z"
+rationale = "clean-pass: [runtime.storage] gained the pipelex_api method and its section (uri_format); docs/features/cloud-storage.md, which docs/configuration/index.md points to for storage, describes both and says the files go in the API key's workspace, and no migration is needed since the section is additive with packaged defaults."
 
 [trigger_files]
 "pipelex/cogt/config_cogt.py" = "blob:293ef22ae123266e6a1886d4ffb07f455e5be9e3"
@@ -10,7 +10,7 @@ rationale = "clean-pass: [runtime.storage] gained the pipelex_api method and its
 "pipelex/graph/graph_config.py" = "blob:dc0939a6d2730c0a10b88aa1a6e0b2dd583462a6"
 "pipelex/language/mthds_config.py" = "blob:353009ad8c59dc5266bdd9dfa42b1ad18b67dca7"
 "pipelex/methods/methods_config.py" = "blob:76ca9a0e64f8c10ef6a355aafd0d79d36b09f06a"
-"pipelex/pipelex.toml" = "blob:0313e20dbc3bb9bfebe90eff9a43bf193f89e535"
+"pipelex/pipelex.toml" = "blob:aaad46238a120c20a91426bd5145732595face2c"
 "pipelex/system/configuration/__init__.py" = "blob:8b137891791fe96927ad78e64b0aad7bded08bdc"
 "pipelex/system/configuration/config_check.py" = "blob:2d5de29aba3d2ce205d3d82b4623f37b53108332"
 "pipelex/system/configuration/config_loader.py" = "blob:2ddb6aa2f696b520685919ca4a5b5b1e09f6266a"
@@ -26,4 +26,4 @@ rationale = "clean-pass: [runtime.storage] gained the pipelex_api method and its
 "pipelex/tools/log/log_levels.py" = "blob:12b94e4d4793a70156ac547ee20c9d483910ecae"
 "pipelex/tools/network/network_config.py" = "blob:dc50819f70b10a834a7579559afe5462bd022f40"
 "pipelex/tools/secrets/secrets_config.py" = "blob:cf30aaec1c76c9cabc0531a5b9fe681e153d7024"
-"pipelex/tools/storage/storage_config.py" = "blob:0ce95c5128d1e1a6ae137a1bca1bed1323a5a86d"
+"pipelex/tools/storage/storage_config.py" = "blob:a32dd74f82229836d9b958e2940c9b52100c9cc8"
