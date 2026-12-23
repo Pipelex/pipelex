@@ -1,7 +1,7 @@
 contract = "config-docs"
 digest = "sha256:61d57f5d43c23c5cdac70aaa6a06c631576039431afaf7256ea8a86613a0cbf9"
-reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-23T11:22:04Z"
+reviewed_by = "Claude (Opus 5.6)"
+reviewed_at = "2026-12-23T12:01:03Z"
 rationale = "clean-pass: [runtime.storage] gained the pipelex_api method and its section (uri_format, workspace_id); docs/features/cloud-storage.md, which docs/configuration/index.md points to for storage, describes both, and no migration is needed since the section is additive with packaged defaults."
 
 [trigger_files]
