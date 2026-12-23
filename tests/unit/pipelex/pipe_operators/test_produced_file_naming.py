@@ -15,7 +15,7 @@ from pipelex.pipe_operators.produced_file_naming import input_naming_context, na
 from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.tools.misc.exceptions import RemoteFileFetchError
-from pipelex.tools.storage.exceptions import StorageFileNotFoundError, StorageNotConfiguredError
+from pipelex.tools.storage.exceptions import StorageFileNotFoundError, StorageNotConfiguredError, StoragePipelexApiError
 from pipelex.tools.uri.exceptions import UriReadRefusalReason, UriReadRefusedError, UriTextNotUtf8Error, UriTextTooLargeError
 
 
@@ -156,9 +156,10 @@ class TestProducedFileNaming:
             UriTextNotUtf8Error("not UTF-8", input_name="title"),
             StorageNotConfiguredError("no storage"),
             StorageFileNotFoundError("gone"),
+            StoragePipelexApiError("the platform did not answer"),
             RemoteFileFetchError("the server answered HTTP 503"),
         ],
-        ids=["oversized", "not_utf8", "storage_not_configured", "stored_file_missing", "remote_fetch_failed"],
+        ids=["oversized", "not_utf8", "storage_not_configured", "stored_file_missing", "platform_storage_unavailable", "remote_fetch_failed"],
     )
     async def test_a_stored_input_that_cannot_be_read_leaves_the_runtime_name(self, mocker: MockerFixture, read_failure: Exception) -> None:
         """Every documented way a stored text fails to read leaves the file its runtime name, with a warning, and the step goes on."""
