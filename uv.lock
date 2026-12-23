@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11, <3.15"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -3454,7 +3454,7 @@ wheels = [
 
 [[package]]
 name = "pipelex"
-version = "0.145.0"
+version = "0.146.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
