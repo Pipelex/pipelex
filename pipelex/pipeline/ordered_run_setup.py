@@ -170,6 +170,7 @@ async def ordered_run_setup(
         method_address=order.method_address,
         capture_pipe_codes=order.capture_pipe_codes,
         max_declared_item_count=order.max_declared_item_count,
+        max_loop_turns=order.max_loop_turns,
         template_bindings=order.template_bindings,
         pipeline_run_id=order.pipeline_run_id,
         request_id=order.request_id,

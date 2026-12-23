@@ -5,7 +5,14 @@
 ### Added
 
 - **Claude Opus 5.6 and Claude Sonnet 5.6 on the `anthropic` backend**: `claude-5.6-opus` at $4 / $20 and `claude-5.6-sonnet` at $2 / $10 per million input and output tokens. Both read text, images and PDFs, produce text up to 128,000 tokens and structured output up to what `structured_output_timeout_seconds` allows (42,666 tokens at the default 1200 seconds), always think, so a reasoning effort of `none` on them is refused when the method loads, and take no temperature. Anthropic requires 30-day data retention for Opus 5.6, so an organization under zero data retention may be refused it.
+- **Loops of pipes with a way out**: a `PipeCondition` may now run a pipe already running above it, such as the sequence it is a step of, when one of its outcomes, mapped or the default, leaves the loop: `continue`, or a pipe whose run can end, even through a loop of its own that has a way out. A dependency package's pipe of the consumer's own `domain.code` is another pipe, so calling it closes no loop. The dry run of a validation follows such a loop once: a pipe reached again on the current path is not dry-run a second time, its call recorded as a loop back to it. A run counts the loop's turns and fails the turn past `[interpreter.pipe_run] max_loop_turns` (10 by default) with `pipelex.deployment.loop_turn_limit_exceeded`, naming the loop in order and the turn. A host may state its own limit for each run with `max_loop_turns` on `PipeRunParamsFactory.make_run_params`, `PipelexMTHDSProtocol`, `pipeline_run_setup`, `PipeRunOrder` and the API's `/execute` and `/start` requests, and `PipeRunParams` carries it to every worker. See "Loops" in `docs/building-methods/pipes/pipe-controllers/PipeCondition.md` and "Loop Turn Limit" in `docs/configuration/config-practical/pipe-run-config.md`.
 - **The `best-claude` alias is back in the shipped deck**, on `claude-5.6-opus`: a pipe with `model = "@best-claude"` runs Claude Opus 5.6 with an Anthropic key. No preset or default uses it, so nothing else changes model. The parked multi-provider deck moves its `best-claude`, its premium aliases and `retrieval-premium` from Claude Opus 4.8 to Claude Opus 5.6.
+
+### Changed
+
+- **A loop no condition can leave is refused when the method loads (Breaking)**: pipes that call each other round a loop with no `PipeCondition` outcome leaving it, such as a sequence that runs itself again, loaded and failed at run time with `pipe.stack_overflow`. The load now refuses them with `method.cycle`, naming the loop in order, such as `a -> b -> c -> a`.
+- **`[interpreter.pipe_run] pipe_stack_limit` is 50 by default**, up from 20, so a loop with a way out can take its turns.
+- **`PipeRunParams` requires `max_loop_turns` (Breaking)**: a caller building `PipeRunParams` directly passes it, as it passes `max_pipe_runs`; `PipeRunParamsFactory.make_run_params` writes the deployment's.
 
 ### Fixed
 

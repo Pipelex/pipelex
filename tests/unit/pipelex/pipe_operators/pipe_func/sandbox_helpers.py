@@ -56,7 +56,9 @@ def sandbox_hosted_request(
                     pipe_code=pipe_code,
                     function_name=function_name,
                     working_memory=working_memory,
-                    pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
+                    pipe_run_params=PipeRunParams(
+                        run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, max_pipe_runs=1000, max_loop_turns=10, batch_max_concurrency=None
+                    ),
                 )
         finally:
             library_manager.teardown(library_id=build_library_id)
