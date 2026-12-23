@@ -406,6 +406,17 @@ async def _validate_in_a_fresh_library(
                 loaded_blueprints = [blueprint]
 
                 main_pipe_ref = select_primary_blueprint(loaded_blueprints).main_pipe_ref
+                sweep_main_pipe_ref = _sweep_main_pipe_ref(blueprints=loaded_blueprints) if dry_run_pipe_codes is None else None
+                # The file is a member of its method tree: the pipes that tree's manifest exports are entry points of the
+                # file as much as of the folder, so validating either judges the same pipes.
+                file_exported_pipe_refs = (
+                    await run_method_load(_file_exported_pipe_refs, tree_listing=listing, mthds_file_path=mthds_file_path)
+                    if sweep_main_pipe_ref is not None
+                    else frozenset[str]()
+                )
+                if file_exported_pipe_refs is None:
+                    # A manifest that cannot be read leaves the exports unknown: every pipe of the file is a root.
+                    sweep_main_pipe_ref = None
                 sweep = await BundleValidator().sweep_pipes(
                     _pipes_to_dry_run(loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes),
                     library_id=library_id,
@@ -415,7 +426,8 @@ async def _validate_in_a_fresh_library(
                     # same method included, since the library directories are the caller's own too.
                     source_pipe_refs=None,
                     collect_dry_run_warnings=collect_dry_run_warnings,
-                    main_pipe_ref=_sweep_main_pipe_ref(blueprints=loaded_blueprints) if dry_run_pipe_codes is None else None,
+                    main_pipe_ref=sweep_main_pipe_ref,
+                    exported_pipe_refs=file_exported_pipe_refs,
                     traces_main_pipe_graph=traces_graph,
                 )
                 result = ValidateBundleResult(
@@ -726,6 +738,18 @@ def _method_exported_pipe_refs(*, tree: MethodTree) -> frozenset[str]:
     if manifest is None:
         return frozenset()
     return frozenset(f"{domain}.{pipe_code}" for domain, domain_exports in manifest.exports.items() for pipe_code in domain_exports.pipes)
+
+
+def _file_exported_pipe_refs(*, tree_listing: MethodTreeListing, mthds_file_path: Path) -> frozenset[str] | None:
+    """The refs of the pipes the manifest of a bundle file's method tree exports, None when that manifest cannot be read.
+
+    Blocking work, run in the method-load pool. The validation of a file never refused it for its tree's manifest, so a
+    manifest that does not read leaves the exports unknown rather than failing the file.
+    """
+    try:
+        return _method_exported_pipe_refs(tree=tree_listing.method_tree(handed_over=mthds_file_path))
+    except MethodEntryError:
+        return None
 
 
 def _check_manifest_presentation(*, tree: MethodTree, member_blueprints: list[PipelexBundleBlueprint], member_pipes: list[PipeAbstract]) -> None:

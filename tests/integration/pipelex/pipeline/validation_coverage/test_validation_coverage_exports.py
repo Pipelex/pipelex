@@ -2,10 +2,12 @@ from pathlib import Path
 
 import pytest
 from mthds.method_tree.digest import digest_of_contents
+from mthds.method_tree.models import MethodTree
 
 from pipelex.libraries.written_trees import WRITTEN_METHOD_TREES, write_method_tree
 from pipelex.pipeline.bundle_validator import DryRunStatus
 from pipelex.pipeline.exceptions import ValidateBundleError
+from pipelex.pipeline.validate_bundle import validate_bundle
 from pipelex.pipeline.validate_in_process import validate_bundles_in_process
 from pipelex.pipeline.validation_report import PipelexValidationReport
 from pipelex.validation_error_types import ValidationCoverageErrorType
@@ -79,13 +81,16 @@ prompt      = "Note: $note"
 """
 
 
-async def _validate_folder(*, tmp_path: Path, exported: list[str]) -> PipelexValidationReport:
+def _write_package(*, tmp_path: Path, exported: list[str]) -> MethodTree:
     manifest = _MANIFEST.format(exported=", ".join(f'"{pipe_code}"' for pipe_code in exported)).encode()
     contents = {"METHODS.toml": manifest, "coverage_exports.mthds": _BUNDLE}
-    destination = tmp_path / "tree"
-    tree = write_method_tree(contents=contents, destination=destination, expected_digest=digest_of_contents(contents))
+    return write_method_tree(contents=contents, destination=tmp_path / "tree", expected_digest=digest_of_contents(contents))
+
+
+async def _validate_folder(*, tmp_path: Path, exported: list[str]) -> PipelexValidationReport:
+    tree = _write_package(tmp_path=tmp_path, exported=exported)
     with WRITTEN_METHOD_TREES.holding(tree=tree):
-        return await validate_bundles_in_process(method_dir=destination, library_dirs_are_callers=True)
+        return await validate_bundles_in_process(method_dir=tmp_path / "tree", library_dirs_are_callers=True)
 
 
 def _unused_pipe_codes(report: PipelexValidationReport) -> list[str | None]:
@@ -111,5 +116,14 @@ class TestValidationCoverageExports:
     async def test_a_failing_exported_pipe_the_main_pipe_never_runs_fails_the_validation_located_at_it(self, tmp_path: Path) -> None:
         with pytest.raises(ValidateBundleError) as exc_info:
             await _validate_folder(tmp_path=tmp_path, exported=["greet_reader", "read_third_finding"])
+
+        assert [failure.pipe_code for failure in exc_info.value.dry_run_failures] == ["read_third_finding"]
+
+    async def test_a_bundle_file_of_the_package_validates_its_exports_like_the_folder(self, tmp_path: Path) -> None:
+        """Validating the package's bundle file alone dry-runs the exports its tree's manifest lists, as the folder does."""
+        tree = _write_package(tmp_path=tmp_path, exported=["greet_reader", "read_third_finding"])
+
+        with WRITTEN_METHOD_TREES.holding(tree=tree), pytest.raises(ValidateBundleError) as exc_info:
+            await validate_bundle(mthds_file_path=tmp_path / "tree" / "coverage_exports.mthds")
 
         assert [failure.pipe_code for failure in exc_info.value.dry_run_failures] == ["read_third_finding"]
