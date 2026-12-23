@@ -41,22 +41,11 @@ class TestPatternSearchBudget:
             assert search_pattern(text=text, pattern="^[a-z]+$", budget=budget) is True
         assert budget.remaining == 2 * SEARCH_SECONDS
 
-    def test_a_search_inside_a_block_is_charged_to_the_block_budget(self, mocker: MockerFixture) -> None:
-        """Values searched inside a block share its budget: once it is spent, each one after is refused as not checked."""
-        clock = SearchClock.install(mocker=mocker)
-        facts = {"pattern": _CODE_PATTERN}
-        codes = codes_ending_in_x(count=40)
-        with charging_pattern_searches_to(budget=PatternSearchBudget(seconds=4 * SEARCH_SECONDS, holder="one run's inputs")):
-            messages = [constraint_break_message(value=code, facts=facts) for code in codes]
-        assert clock.searched_texts == codes[:4]
-        assert messages[:4] == [None] * 4
-        assert all(message is not None and "the 0.25 s of pattern searching one run's inputs share were spent" in message for message in messages[4:])
-
     def test_an_inner_budget_never_takes_more_than_the_outer_block_has_left(self) -> None:
         """A fresh budget for one input still stops searching once the block around it is spent."""
         outer = PatternSearchBudget(seconds=0.0, holder="one run's inputs")
-        with charging_pattern_searches_to(budget=outer):
-            message = constraint_break_message(value="abc", facts={"pattern": "^[a-z]+$"}, pattern_budget=PatternSearchBudget.for_input())
+        with charging_pattern_searches_to(budget=outer), charging_pattern_searches_to(budget=PatternSearchBudget.for_input()):
+            message = constraint_break_message(value="abc", facts={"pattern": "^[a-z]+$"})
         assert message is not None
         assert "one run's inputs" in message
 

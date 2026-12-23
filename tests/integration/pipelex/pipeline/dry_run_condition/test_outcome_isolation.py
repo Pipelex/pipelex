@@ -30,6 +30,7 @@ class TestDryRunConditionOutcomeIsolation:
         """`b_polish` runs after `a_rewrite` and reads `draft`: it must read `first_draft`'s value."""
         graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.SLOT_CROSS_READ_MTHDS])).graph_spec
 
+        shared_digest = only_output(node_by_code(graph_spec, "route")).digest
         first_draft_digest = only_output(node_by_code(graph_spec, "first_draft")).digest
         polish_read_digest = input_named(node_by_code(graph_spec, "b_polish"), "draft").digest
         rewrite_digest = only_output(node_by_code(graph_spec, "a_rewrite")).digest
@@ -37,6 +38,9 @@ class TestDryRunConditionOutcomeIsolation:
         assert first_draft_digest is not None
         assert polish_read_digest == first_draft_digest
         assert polish_read_digest != rewrite_digest
+        # Both outcomes replace what the slot held, so both write the one stuff the condition gives.
+        assert rewrite_digest == shared_digest
+        assert only_output(node_by_code(graph_spec, "b_polish")).digest == shared_digest
 
     async def test_no_outcome_replaces_a_sibling_value_in_the_slot(self, mocker: MockerFixture) -> None:
         """`follow_up` holds nothing before the condition, so no outcome may find it already written."""
@@ -45,11 +49,3 @@ class TestDryRunConditionOutcomeIsolation:
         await dry_run_pipeline(mthds_contents=[DryRunConditionCases.REPORT_SHAPE_MTHDS])
 
         assert _replacements_of(debug_spy.call_args_list, stuff_name="follow_up") == []
-
-    async def test_the_default_outcome_names_the_shared_stuff(self) -> None:
-        """The default outcome runs last, so its value is the one the next step reads."""
-        graph_spec = (await dry_run_pipeline(mthds_contents=[DryRunConditionCases.SLOT_CROSS_READ_MTHDS])).graph_spec
-
-        shared_digest = only_output(node_by_code(graph_spec, "route")).digest
-        assert only_output(node_by_code(graph_spec, "b_polish")).digest == shared_digest
-        assert only_output(node_by_code(graph_spec, "a_rewrite")).digest == shared_digest

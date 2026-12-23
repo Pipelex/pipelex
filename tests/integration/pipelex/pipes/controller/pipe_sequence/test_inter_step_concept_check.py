@@ -166,6 +166,8 @@ steps = [
   { pipe = "weigh_parcel", result = "weighed" },
 ]
 
+# The last step reading `note` reads a `Text`, so only the check of each step against the flow accepts a declaration other
+# than the last reader's need. `crate_then_list` is the same for a fixed count last read as a variable list.
 [pipe.render_then_archive]
 type = "PipeSequence"
 description = "Renders a note written in Markdown, then archives it as a text"
@@ -808,24 +810,6 @@ class TestInterStepConceptCheck:
                     ],
                 ),
                 id="a-declared-input-replaced-by-what-a-step-stores",
-            ),
-            pytest.param(
-                # The last step reading `note` reads a `Text`, so only the check of each step against the flow accepts a
-                # declaration other than the last reader's need.
-                _flow(
-                    inputs='note = "Markdown"',
-                    output="Text",
-                    steps=['{ pipe = "render_note", result = "rendered" }', '{ pipe = "archive_note", result = "archived" }'],
-                ),
-                id="a-declared-input-read-as-a-refinement-then-as-its-parent",
-            ),
-            pytest.param(
-                _flow(
-                    inputs='parcels = "Parcel[3]"',
-                    output="Text",
-                    steps=['{ pipe = "list_three_parcels", result = "crate" }', '{ pipe = "list_parcels", result = "manifest" }'],
-                ),
-                id="a-declared-fixed-count-read-as-it-then-as-a-variable-list",
             ),
             pytest.param(
                 _flow(

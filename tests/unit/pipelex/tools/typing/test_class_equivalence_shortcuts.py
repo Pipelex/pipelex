@@ -1,6 +1,5 @@
 import itertools
 
-import pydantic.main as pydantic_main
 import pytest
 from pydantic import BaseModel
 from pydantic_core import PydanticOmit
@@ -83,7 +82,7 @@ def _content_classes() -> list[type[BaseModel]]:
 class TestClassEquivalenceShortcuts:
     def test_a_class_is_equivalent_to_itself_without_a_schema(self, mocker: MockerFixture):
         """Identity answers True before any JSON schema is generated, plain model or not."""
-        schema_spy = mocker.spy(pydantic_main, "model_json_schema")
+        schema_spy = mocker.spy(class_utils, "json_schema_of")
 
         for model_class in (Person, ImageContent, CompositeContent, NamedWithSkippedField, TitledByOmission):
             assert are_classes_equivalent(model_class, class_2=model_class) is True
@@ -103,8 +102,8 @@ class TestClassEquivalenceShortcuts:
     def test_plain_models_with_different_fields_are_rejected_without_a_schema(
         self, mocker: MockerFixture, class_1: type[BaseModel], class_2: type[BaseModel]
     ):
-        """Two plain models whose field names differ are not equivalent, and that is settled without model_json_schema."""
-        schema_spy = mocker.spy(pydantic_main, "model_json_schema")
+        """Two plain models whose field names differ are not equivalent, and that is settled without a JSON schema."""
+        schema_spy = mocker.spy(class_utils, "json_schema_of")
 
         assert are_classes_equivalent(class_1, class_2=class_2) is False
         assert are_classes_equivalent(class_2, class_2=class_1) is False
@@ -121,7 +120,7 @@ class TestClassEquivalenceShortcuts:
         self, mocker: MockerFixture, class_1: type[BaseModel], class_2: type[BaseModel], expected: bool
     ):
         """Same field names: the shortcut steps aside and the full schema comparison gives the verdict."""
-        schema_spy = mocker.spy(pydantic_main, "model_json_schema")
+        schema_spy = mocker.spy(class_utils, "json_schema_of")
 
         assert are_classes_equivalent(class_1, class_2=class_2) is expected
         assert schema_spy.call_count == 2
@@ -145,7 +144,7 @@ class TestClassEquivalenceShortcuts:
         """The field names differ from `Named`'s but the published properties do not: the schema path decides, and says True."""
         assert set(class_1.model_fields) != set(Named.model_fields)
         assert set(class_1.model_json_schema()["properties"]) == set(Named.model_json_schema()["properties"])
-        schema_spy = mocker.spy(pydantic_main, "model_json_schema")
+        schema_spy = mocker.spy(class_utils, "json_schema_of")
 
         assert are_classes_equivalent(class_1, class_2=Named) is True
         assert are_classes_equivalent(Named, class_2=class_1) is True
@@ -181,7 +180,7 @@ class TestClassEquivalenceShortcuts:
         self, mocker: MockerFixture, class_1: type[BaseModel], class_2: type[BaseModel], expected: bool
     ):
         """An alias publishes a property under another name than the field's, so only the schemas can compare it."""
-        schema_spy = mocker.spy(pydantic_main, "model_json_schema")
+        schema_spy = mocker.spy(class_utils, "json_schema_of")
 
         assert are_classes_equivalent(class_1, class_2=class_2) is expected
         assert schema_spy.call_count == 2

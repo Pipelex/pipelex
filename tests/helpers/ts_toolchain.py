@@ -25,7 +25,7 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import]
 from pathlib import Path
 from typing import NoReturn
 
-import pytest
+from tests.helpers.required_gates import gate_is_required, skip_or_fail
 
 REQUIRE_TS_GATES_ENV = "PIPELEX_REQUIRE_TS_GATES"
 """Set by `make test-ts-gates` (and therefore by CI): a missing toolchain fails instead of skipping."""
@@ -36,19 +36,20 @@ ZOD_PACKAGE_ENV = "PIPELEX_ZOD_PACKAGE"
 NODE_TYPE_STRIPPING_MINIMUM = (22, 6)
 """`--experimental-strip-types` landed in node 22.6, which is what lets node run the emitted `.ts` directly."""
 
-_FALSE_SPELLINGS = {"", "0", "false", "no"}
-
 
 def ts_gates_are_required() -> bool:
     """Whether this run declared the node toolchain mandatory rather than opportunistic."""
-    return os.environ.get(REQUIRE_TS_GATES_ENV, "").strip().lower() not in _FALSE_SPELLINGS
+    return gate_is_required(env_var=REQUIRE_TS_GATES_ENV)
 
 
 def _unavailable(what: str) -> NoReturn:
     """Skip — unless the run declared the toolchain mandatory, in which case its absence is the failure."""
-    if ts_gates_are_required():
-        pytest.fail(f"{what}, and {REQUIRE_TS_GATES_ENV} is set, so this gate may not skip. Provision it with `make test-ts-gates`.")
-    pytest.skip(f"{what} (run `make test-ts-gates` to provision it)")
+    skip_or_fail(
+        reason=what,
+        env_var=REQUIRE_TS_GATES_ENV,
+        fail_hint=" Provision it with `make test-ts-gates`.",
+        skip_hint=" (run `make test-ts-gates` to provision it)",
+    )
 
 
 def _absolute_executable(found: str) -> str:

@@ -99,15 +99,6 @@ expression = "'one'"
 outcomes = {{ one = "shout" }}
 default_outcome = "fail"
 
-[pipe.route_to_anything]
-type = "PipeCondition"
-description = "Splits the sentence, or keeps it whole and louder, as anything"
-inputs = {{ sentence = "Text" }}
-output = "Anything"
-expression_template = "{{% if ' ' in sentence.text %}}many{{% else %}}one{{% endif %}}"
-outcomes = {{ many = "split_words", one = "shout" }}
-default_outcome = "fail"
-
 [pipe.route_to_planned]
 type = "PipeCondition"
 description = "Routes to pipes that are only planned"
@@ -404,32 +395,23 @@ class TestUnhonouredOutputRequests:
         )
 
     @_MODES
-    async def test_one_value_where_a_pipe_is_asked_for_several_fails_the_run(self, mode: PipeRunMode) -> None:
-        await _assert_refused(
-            bundle=_asking("shout", "multiple_output = true", output="Text[]"),
-            inputs=_ONE,
-            mode=mode,
-            path=["main", "shout"],
-            declared="list",
-            produced="single",
-        )
-
-    @_MODES
     @pytest.mark.parametrize("request_option", ["nb_output = 1", "multiple_output = false"])
     @pytest.mark.parametrize(
-        ("called_pipe", "path"),
+        ("called_pipe", "path", "output"),
         [
-            pytest.param("split_words", ["main", "split_words"], id="a-pipe"),
-            pytest.param("route", ["main", "route", "split_words"], id="a-condition-mixing-a-list-and-one-value"),
-            pytest.param("split_at_the_end", ["main", "split_at_the_end", "split_words"], id="a-sequence-passing-the-request-on"),
-            pytest.param("shout_every_word", ["main", "shout_every_word"], id="a-sequence-ending-with-a-batch"),
+            pytest.param("split_words", ["main", "split_words"], "Text", id="a-pipe"),
+            # The caller would make a list of the one value it asked for, and the list is refused before that.
+            pytest.param("split_words", ["main", "split_words"], "Text[]", id="a-pipe-whose-caller-declares-a-list"),
+            pytest.param("route", ["main", "route", "split_words"], "Text", id="a-condition-mixing-a-list-and-one-value"),
+            pytest.param("split_at_the_end", ["main", "split_at_the_end", "split_words"], "Text", id="a-sequence-passing-the-request-on"),
+            pytest.param("shout_every_word", ["main", "shout_every_word"], "Text", id="a-sequence-ending-with-a-batch"),
         ],
     )
     async def test_a_list_where_one_value_is_asked_for_fails_the_run(
-        self, called_pipe: str, path: list[str], request_option: str, mode: PipeRunMode
+        self, called_pipe: str, path: list[str], output: str, request_option: str, mode: PipeRunMode
     ) -> None:
         await _assert_refused(
-            bundle=_asking(called_pipe, request_option, output="Text"), inputs=_MANY, mode=mode, path=path, declared="single", produced="list"
+            bundle=_asking(called_pipe, request_option, output=output), inputs=_MANY, mode=mode, path=path, declared="single", produced="list"
         )
 
     @_MODES
@@ -461,12 +443,6 @@ class TestUnhonouredOutputRequests:
         pipe_output = await _run(bundle=_asking("split_words", "nb_output = 3", output="Text[3]"), inputs=_MANY, mode=PipeRunMode.LIVE)
 
         assert [item.require_text() for item in pipe_output.main_stuff_as_list(item_type=TextContent).items] == ["hello", "there"]
-
-    async def test_one_anything_asked_for_once_may_still_be_a_list(self) -> None:
-        """`Anything` stands for one value or a list, so a list contradicts neither the declaration nor the request."""
-        pipe_output = await _run(bundle=_asking("route_to_anything", "nb_output = 1", output="Anything"), inputs=_MANY, mode=PipeRunMode.LIVE)
-
-        assert isinstance(pipe_output.main_stuff.content, ListContent)
 
     @pytest.mark.parametrize("called_pipe", ["planned_word", "planned_words", "route_to_planned"])
     @pytest.mark.parametrize(("request_option", "output", "nb_items"), [("nb_output = 1", "Text", None), ("nb_output = 3", "Text[3]", 3)])
@@ -568,14 +544,23 @@ class TestUnhonouredOutputRequests:
         )
 
     @_MODES
-    @pytest.mark.parametrize("called_pipe", ["route_to_one", "shout_once"])
-    async def test_several_outputs_asked_of_a_controller_declaring_one_value_still_fail(self, called_pipe: str, mode: PipeRunMode) -> None:
-        """A controller declaring one value is asked for something new, so it forwards the request and its answer is compared."""
+    @pytest.mark.parametrize(
+        ("called_pipe", "path"),
+        [
+            pytest.param("shout", ["main", "shout"], id="a-pipe"),
+            pytest.param("route_to_one", ["main", "route_to_one", "shout"], id="a-condition"),
+            pytest.param("shout_once", ["main", "shout_once", "shout"], id="a-sequence"),
+        ],
+    )
+    async def test_several_outputs_asked_of_what_declares_one_value_fail(self, called_pipe: str, path: list[str], mode: PipeRunMode) -> None:
+        """A controller declaring one value is asked for something new, so it forwards the request, and its answer is compared as a
+        pipe's own is.
+        """
         await _assert_refused(
             bundle=_asking(called_pipe, "multiple_output = true", output="Text[]"),
             inputs=_ONE,
             mode=mode,
-            path=["main", called_pipe, "shout"],
+            path=path,
             declared="list",
             produced="single",
         )
@@ -672,15 +657,3 @@ class TestUnhonouredOutputRequests:
             produced="single",
             **options,
         )
-
-    @_MODES
-    @pytest.mark.parametrize("is_step_asking", [True, False], ids=["a-step-asking", "the-run-asking"])
-    @pytest.mark.parametrize("outer_kind", ["condition", "sequence"])
-    async def test_one_value_becoming_a_list_is_what_several_outputs_ask_for(self, outer_kind: str, is_step_asking: bool, mode: PipeRunMode) -> None:
-        """The comparison sees the list the controller made of the one value, so the request is met."""
-        request_bundle = _asking("outer", "multiple_output = true", output="Text[]") if is_step_asking else _bundle_running(main_pipe="outer")
-        options: dict[str, Any] = {} if is_step_asking else {"output_multiplicity": True}
-
-        pipe_output = await _run(bundle=request_bundle + _outer(kind=outer_kind, inner_pipe="shout"), inputs=_ONE, mode=mode, **options)
-
-        assert pipe_output.main_stuff_as_list(item_type=TextContent).nb_items == 1

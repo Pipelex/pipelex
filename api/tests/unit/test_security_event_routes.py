@@ -173,15 +173,7 @@ def _security_event_lines() -> Generator[list[dict[str, Any]]]:
 
 class TestSecurityEventRoutes:
     # `/execute` alone: `/start` shapes no input, its worker does, and refuses there, failing the run.
-    @pytest.mark.parametrize(
-        ("route", "pipeline_run_id"),
-        [
-            pytest.param("/v1/execute", None, id="execute"),
-        ],
-    )
-    def test_a_refused_input_answers_its_security_code_and_logs_one_event(
-        self, mocker: MockerFixture, route: str, pipeline_run_id: str | None
-    ) -> None:
+    def test_a_refused_input_answers_its_security_code_and_logs_one_event(self, mocker: MockerFixture) -> None:
         client = _build_client(mocker)
         body: dict[str, Any] = {
             "mthds_contents": [_DESCRIBE_IMAGE_MTHDS],
@@ -189,12 +181,11 @@ class TestSecurityEventRoutes:
             "storage_scope": "org_abc/mt_1/run_1",
             "read_scope": "org_abc",
             "analytics_groups": {"org_id": "org_abc"},
+            "pipeline_run_id": "run-security-event-1",
         }
-        if pipeline_run_id is not None:
-            body["pipeline_run_id"] = pipeline_run_id
 
         with _security_event_lines() as lines:
-            response = client.post(route, json=body, headers={REQUEST_ID_HEADER: _REQUEST_ID})
+            response = client.post("/v1/execute", json=body, headers={REQUEST_ID_HEADER: _REQUEST_ID})
 
         assert response.status_code == 422, response.text
         assert response.json()["code"] == CoreCode.SECURITY_INPUT_URL_REFUSED

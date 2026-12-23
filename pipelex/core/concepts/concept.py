@@ -3,6 +3,7 @@ from typing import Any, Callable
 from mthds.protocol.concept import ConceptAbstract
 from mthds.protocol.problem.registry import CoreCode
 from pydantic import Field, field_validator
+from pydantic.json_schema import GenerateJsonSchema
 
 from pipelex.core.concepts.concept_meaning_facts import ConceptMeaningFacts
 from pipelex.core.concepts.concept_representation_generator import (
@@ -21,6 +22,7 @@ from pipelex.core.pipes.variable_multiplicity import VariableMultiplicity, fixed
 from pipelex.core.qualified_ref import QualifiedRef
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.tools.misc.string_utils import pascal_case_to_sentence
+from pipelex.tools.typing.json_schema_cache import json_schema_of
 
 
 class Concept(ConceptAbstract):
@@ -225,6 +227,7 @@ class Concept(ConceptAbstract):
         output_format: ConceptRepresentationFormat,
         multiplicity: VariableMultiplicity | None = None,
         max_fields: int | None = None,
+        schema_generator: type[GenerateJsonSchema] = GenerateJsonSchema,
     ) -> tuple[dict[str, Any], set[str]]:
         """Render a representation for this concept.
 
@@ -240,6 +243,9 @@ class Concept(ConceptAbstract):
             max_fields: For the JSON and PYTHON formats, the most fields the example renders before a nested class
                 is named rather than expanded (`ConceptRepresentationGenerator`); `None` expands every nested class.
                 The SCHEMA render ignores it.
+            schema_generator: For the SCHEMA format, pydantic's JSON Schema generator: the default states the
+                content class as the runtime holds it, and `CallerInputJsonSchema` states what a caller sends.
+                The JSON and PYTHON formats ignore it.
 
         Returns:
             Tuple of (representation dict, imports_needed set)
@@ -249,7 +255,9 @@ class Concept(ConceptAbstract):
         """
         match output_format:
             case ConceptRepresentationFormat.SCHEMA:
-                return self._render_schema_representation(structure_class=structure_class, multiplicity=multiplicity)
+                return self._render_schema_representation(
+                    structure_class=structure_class, multiplicity=multiplicity, schema_generator=schema_generator
+                )
             case ConceptRepresentationFormat.JSON | ConceptRepresentationFormat.PYTHON:
                 generator = ConceptRepresentationGenerator(output_format, max_fields=max_fields)
                 # For inputs, we only want required fields (not optional ones)
@@ -304,7 +312,8 @@ class Concept(ConceptAbstract):
         self,
         *,
         structure_class: type[StuffContent],
-        multiplicity: VariableMultiplicity | None = None,
+        multiplicity: VariableMultiplicity | None,
+        schema_generator: type[GenerateJsonSchema],
     ) -> tuple[dict[str, Any], set[str]]:
         """Render JSON Schema for this concept.
 
@@ -313,12 +322,14 @@ class Concept(ConceptAbstract):
             multiplicity: None for a single item, True for a variable-length list, an int for a
                 fixed count. A list-shaped multiplicity wraps the schema in an array type, and a
                 fixed count adds `minItems`/`maxItems` bounds on the array.
+            schema_generator: Pydantic's JSON Schema generator, which says which position the
+                content class is read at (see `render_concept_representation`).
 
         Returns:
             Tuple of (representation dict with JSON Schema content, empty set)
             The dict has "concept" and "content" keys where content is the JSON Schema.
         """
-        json_schema = structure_class.model_json_schema()
+        json_schema = json_schema_of(model_class=structure_class, schema_generator=schema_generator)
         # The concept's identity and authored description are facts of the concept, not of its
         # (possibly shared) structure class, so they are injected on the object schema at the
         # render: `title` is the concept ref, `description` the concept's authored description.

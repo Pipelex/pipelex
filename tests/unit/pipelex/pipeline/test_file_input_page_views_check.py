@@ -83,12 +83,6 @@ class TestFileInputPageViewsCheck:
             file_input=_file_input(mime_type=PDF_MIME),
         )
 
-    def test_the_same_word_file_passes_when_the_step_asks_for_no_page_views(self):
-        _check(
-            consumer=_consumer(asks_for_page_views=False, readable_formats=WORD_READING_FORMATS),
-            file_input=_file_input(mime_type=DOCX_MIME),
-        )
-
     def test_a_url_declared_as_a_web_page_is_refused_even_by_a_model_that_fetches_web_pages(self):
         """A web-page model skips the format check on an http(s) URL: page views do not."""
         with pytest.raises(PipelineInputFormatUnsupportedError, match=r"is an HTML page \(\.html\): pipe 'extract_report' asks for page views"):
@@ -154,12 +148,6 @@ class TestFileInputPageViewsCheck:
             file_input=_file_input(mime_type=None, uri_kind=UriKind.HTTP_URL),
         )
 
-    def test_a_conditional_consumer_is_left_to_the_step(self):
-        _check(
-            consumer=_consumer(asks_for_page_views=True, readable_formats=WORD_READING_FORMATS, is_conditional=True),
-            file_input=_file_input(mime_type=DOCX_MIME),
-        )
-
     def test_a_consumer_whose_model_is_unresolved_is_still_refused_a_known_non_pdf(self):
         """The rule does not depend on the model, so an opaque one does not shield the file."""
         with pytest.raises(PipelineInputFormatUnsupportedError, match="asks for page views"):
@@ -203,7 +191,10 @@ class TestFileInputPageViewsCheck:
 
 
 class TestFileInputConversionCheck:
-    """With a document converter, run setup accepts the Office files a step will read as their PDF, and returns them."""
+    """With a document converter, run setup accepts the Office files a step will read as their PDF, and returns them.
+
+    What it leaves alone, a file every model reads or one of a conditional step, it leaves alone with or without a converter.
+    """
 
     def test_page_views_of_a_word_file_are_accepted_and_foreseen(self):
         foreseen = _check(
@@ -267,11 +258,12 @@ class TestFileInputConversionCheck:
 
         assert [conversion.reason for conversion in foreseen] == [ConversionReason.MODEL_FORMAT]
 
-    def test_a_word_file_every_model_reads_is_not_converted(self):
+    @pytest.mark.parametrize("can_convert_documents", [True, False])
+    def test_a_word_file_every_model_reads_is_accepted_unconverted(self, can_convert_documents: bool):
         foreseen = _check(
             consumer=_consumer(asks_for_page_views=False, readable_formats=WORD_READING_FORMATS),
             file_input=_file_input(mime_type=DOCX_MIME),
-            can_convert_documents=True,
+            can_convert_documents=can_convert_documents,
         )
 
         assert foreseen == []
@@ -286,11 +278,12 @@ class TestFileInputConversionCheck:
 
         assert exc_info.value.message.endswith("Give a file in a format its model reads, or use a model that reads this format.")
 
-    def test_a_conditional_consumer_foresees_nothing(self):
+    @pytest.mark.parametrize("can_convert_documents", [True, False])
+    def test_a_conditional_consumer_is_left_to_the_step(self, can_convert_documents: bool):
         foreseen = _check(
             consumer=_consumer(asks_for_page_views=True, readable_formats=PDF_ONLY_FORMATS, is_conditional=True),
             file_input=_file_input(mime_type=DOCX_MIME),
-            can_convert_documents=True,
+            can_convert_documents=can_convert_documents,
         )
 
         assert foreseen == []

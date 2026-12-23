@@ -1,3 +1,4 @@
+import functools
 import inspect
 from collections.abc import Callable
 from typing import Any
@@ -148,3 +149,36 @@ def make_jinja2_env_from_registry(
 
     _register_filters(jinja2_env, template_category=template_category, enable_async=enable_async)
     return jinja2_env
+
+
+# How many environments `shared_jinja2_env` keeps: one per combination of its settings, of which there are fewer than this.
+_SHARED_ENVS_KEPT = 64
+
+
+@functools.lru_cache(maxsize=_SHARED_ENVS_KEPT)
+def shared_jinja2_env(
+    *,
+    template_category: TemplateCategory,
+    use_registry: bool,
+    enable_async: bool,
+    is_undefined_strict: bool,
+) -> PipelexTemplateEnvironment:
+    """The environment for these settings, built once per process and shared by every template compiled with them.
+
+    The cache key is the four settings; an environment is never released, there being one per combination. An
+    environment carries no state of a render: a render's budget lives in the render's own context, and a caller's
+    `finalize`, which can hold a render's data, is never given here (`make_jinja2_env_from_loader` builds an environment
+    for it). The registry's environment stays current as templates are registered: its `DictLoader` reads the
+    registry's own dictionary, and Jinja2 reloads an included template whose source changed, its `auto_reload` being on.
+    """
+    if use_registry:
+        return make_jinja2_env_from_registry(
+            template_category=template_category,
+            enable_async=enable_async,
+            is_undefined_strict=is_undefined_strict,
+        )
+    return make_jinja2_env_without_loader(
+        template_category=template_category,
+        enable_async=enable_async,
+        is_undefined_strict=is_undefined_strict,
+    )

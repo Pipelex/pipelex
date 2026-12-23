@@ -27,6 +27,7 @@ from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.pipe_run.pipe_run_params import (
     FORCE_DRY_RUN_MODE_ENV_KEY,
     VariableMultiplicity,
+    validate_max_loop_turns,
 )
 from pipelex.pipeline.exceptions import PipeExecutionError, PipelineManagerAlreadyExistsError
 from pipelex.pipeline.execution_seams import acquire_library_async, prepare_pipe_job
@@ -71,6 +72,7 @@ class ValidatedRunParameters(NamedTuple):
     extras: dict[str, str]
     method_id: str | None
     max_declared_item_count: int | None
+    max_loop_turns: int | None
     template_bindings: list[TemplateBinding]
     storage_scope: str
     read_scope: str | None
@@ -81,6 +83,7 @@ def validate_run_parameters(
     extras: dict[str, str] | None,
     method_id: str | None,
     max_declared_item_count: int | None,
+    max_loop_turns: int | None,
     template_bindings: list[TemplateBinding] | None,
     output_multiplicity: VariableMultiplicity | None,
     storage_scope: str,
@@ -119,6 +122,10 @@ def validate_run_parameters(
     # library opens.
     if max_declared_item_count is not None:
         max_declared_item_count = validate_requested_max_declared_item_count(value=max_declared_item_count)
+    # And the limit on a loop's turns, which the run's parameters carry to every pipe it starts: one below a turn is the
+    # host's bug, refused here rather than when the run's parameters are built.
+    if max_loop_turns is not None:
+        max_loop_turns = validate_max_loop_turns(value=max_loop_turns)
     # And the template bindings the host states for the run, which `prepare_pipe_job` checks against the method's steps.
     validated_bindings = validate_template_bindings(value=template_bindings or [])
     # And the number of outputs the run asks for itself, held to the same maximum as a count a method declares: a live
@@ -161,6 +168,7 @@ def validate_run_parameters(
         extras=validated_extras,
         method_id=method_id,
         max_declared_item_count=max_declared_item_count,
+        max_loop_turns=max_loop_turns,
         template_bindings=validated_bindings,
         storage_scope=storage_scope,
         read_scope=read_scope,
@@ -189,6 +197,7 @@ async def pipeline_run_setup(
     method_address: str | None = None,
     capture_pipe_codes: bool | None = None,
     max_declared_item_count: int | None = None,
+    max_loop_turns: int | None = None,
     template_bindings: list[TemplateBinding] | None = None,
     pipeline_run_id: str | None = None,
     request_id: str | None = None,
@@ -306,6 +315,11 @@ async def pipeline_run_setup(
         carries it on its ``RunMetadata``, so every pipe run, in this process or a worker's, bounds its dry-run mock
         builders by it. It may not pass the deployment's ``max_declared_item_count_ceiling``: one past it is refused
         with ``RunParameterError``, as the host's bug. See :mod:`pipelex.core.pipes.declared_item_count`.
+    max_loop_turns:
+        The most turns the run may take round one loop of its method, as the host states it for this run, such as a
+        hosted plane from the caller's plan; ``None`` keeps the deployment's ``[interpreter.pipe_run] max_loop_turns``.
+        The run's ``PipeRunParams`` carry it to every pipe run, in this process or a worker's, and the turn past it is
+        refused with ``PipeLoopTurnLimitError``. One below one is refused with ``RunParameterError``, as the host's bug.
     template_bindings:
         The office templates the host binds, for this run, to the template roles its ``PipeDocGen`` steps name, each
         as ``{role_key, format, sha256}``, or ``None`` for none. Validated at the top of this function; each bound file
@@ -389,6 +403,7 @@ async def pipeline_run_setup(
         extras=extras,
         method_id=method_id,
         max_declared_item_count=max_declared_item_count,
+        max_loop_turns=max_loop_turns,
         template_bindings=template_bindings,
         output_multiplicity=output_multiplicity,
         storage_scope=storage_scope,
@@ -397,6 +412,7 @@ async def pipeline_run_setup(
     extras = validated.extras
     method_id = validated.method_id
     max_declared_item_count = validated.max_declared_item_count
+    max_loop_turns = validated.max_loop_turns
     template_bindings = validated.template_bindings
     storage_scope = validated.storage_scope
     read_scope = validated.read_scope
@@ -607,6 +623,7 @@ async def pipeline_run_setup(
                 method_address=method_address,
                 capture_pipe_codes=capture_pipe_codes,
                 max_declared_item_count=max_declared_item_count,
+                max_loop_turns=max_loop_turns,
                 template_bindings=template_bindings,
                 inputs=inputs,
                 search_scope=search_scope,
@@ -741,6 +758,7 @@ def make_pipe_run_order(
     template_bindings: list[TemplateBinding] | None,
     request_id: str | None,
     validated_runtime_version: str | None,
+    max_loop_turns: int | None = None,
 ) -> PipeRunOrder:
     """The order a host hands an orchestrator, every parameter it states validated and the run's id minted when it chose none.
 
@@ -759,6 +777,7 @@ def make_pipe_run_order(
         extras=extras,
         method_id=method_id,
         max_declared_item_count=max_declared_item_count,
+        max_loop_turns=max_loop_turns,
         template_bindings=template_bindings,
         output_multiplicity=output_multiplicity,
         storage_scope=storage_scope,
@@ -784,6 +803,7 @@ def make_pipe_run_order(
         method_address=method_address,
         capture_pipe_codes=capture_pipe_codes,
         max_declared_item_count=validated.max_declared_item_count,
+        max_loop_turns=validated.max_loop_turns,
         template_bindings=validated.template_bindings,
         request_id=validate_request_id(value=request_id) if request_id is not None else None,
         validated_runtime_version=validated_runtime_version,

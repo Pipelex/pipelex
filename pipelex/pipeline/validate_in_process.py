@@ -30,19 +30,17 @@ from pipelex.core.pipes.declared_item_count_scope import scoped_dry_run_mock_bud
 from pipelex.core.pipes.pipe_io_artifacts import PipeIOArtifacts
 from pipelex.interpreter_hub import clear_current_library, get_current_library_id_or_none, get_library_manager, set_current_library
 from pipelex.libraries.method_derivation_threads import run_method_derivation
-from pipelex.libraries.method_load_threads import run_method_load
 from pipelex.libraries.method_tree_listing import MethodTreeListing, get_scoped_tree_listing
-from pipelex.mthds_parsing.pipelex_bundle_blueprint import PipelexBundleBlueprint
+from pipelex.libraries.pipe.exceptions import PipeLibraryError
 from pipelex.pipe_run.dry_run_in_process import best_effort_graph_spec
 from pipelex.pipe_run.dry_run_warning_collector import collecting_dry_run_warnings
 from pipelex.pipeline.advisory_warnings import build_advisory_warnings
-from pipelex.pipeline.blueprint_selection import collect_entry_pipe_refs, select_primary_blueprint
+from pipelex.pipeline.blueprint_selection import collect_entry_pipe_refs
 from pipelex.pipeline.build_pipe_io_artifacts import build_pipe_io_artifacts
 from pipelex.pipeline.controller_taint import collect_controller_taint_analyses
-from pipelex.pipeline.exceptions import MethodEntryError, ValidationDeadlineError
+from pipelex.pipeline.exceptions import ValidationDeadlineError
 from pipelex.pipeline.input_form import qualify_current_library_crate
 from pipelex.pipeline.liftable_pipes import LiftablePipeEntry, build_liftable_pipes
-from pipelex.pipeline.method_entry import select_method_entry
 from pipelex.pipeline.tree_files_read import TreeFilesRead, build_tree_files_read
 from pipelex.pipeline.usage_stats_reporting import MethodValidationReport
 from pipelex.pipeline.validate_bundle import ValidateBundleResult, validate_bundle
@@ -56,26 +54,6 @@ from pipelex.tools.log.error_fields import error_fields
 
 if TYPE_CHECKING:
     from pipelex.graph.graphspec import GraphSpec
-
-
-def _graph_target_ref(
-    *, graph_pipe_code: str | None, method_dir: Path | None, blueprints: list[PipelexBundleBlueprint], tree_listing: MethodTreeListing
-) -> str | None:
-    """The pipe the graph arm draws: the explicit target, else a method tree's entry pipe, else the batch's `main_pipe`.
-
-    A method tree starts at its entry pipe by the MTHDS protocol's rule (`select_method_entry`), so its graph is that
-    pipe's, and a tree with no entry pipe, which a run naming no pipe refuses, gets no graph. The tree is the one the
-    validation loaded, taken from its listing; reading it is blocking work, so `validate_bundles_in_process` runs this
-    in a worker thread.
-    """
-    if graph_pipe_code is not None:
-        return graph_pipe_code
-    if method_dir is None:
-        return select_primary_blueprint(blueprints).main_pipe_ref
-    try:
-        return select_method_entry(tree=tree_listing.method_tree(handed_over=method_dir)).pipe_ref
-    except MethodEntryError:
-        return None
 
 
 class _WindowArtifacts(NamedTuple):
@@ -116,6 +94,24 @@ def _derive_window_artifacts(*, result: ValidateBundleResult) -> _WindowArtifact
     )
 
 
+def _targets_the_main_pipe(*, graph_pipe_code: str | None, main_pipe_ref: str | None, library_id: str | None) -> bool:
+    """Whether the graph a caller asked for is the main pipe's: no target named, or one naming that very pipe.
+
+    A host often names the entry pipe it settled itself, such as a method tree's, which is the pipe the sweep started
+    from: its traced dry run already holds that graph. A target that names no pipe, or names it ambiguously, is not the
+    main pipe's, and the graph arm degrades on it as it does on any target it cannot resolve.
+    """
+    if graph_pipe_code is None:
+        return True
+    if main_pipe_ref is None or library_id is None:
+        return False
+    try:
+        target_pipe = get_library_manager().get_library(library_id=library_id).pipe_library.get_optional_entry_pipe(pipe_code=graph_pipe_code)
+    except PipeLibraryError:
+        return False
+    return target_pipe is not None and target_pipe.pipe_ref == main_pipe_ref
+
+
 async def validate_bundles_in_process(
     *,
     mthds_contents: list[str] | None = None,
@@ -139,9 +135,11 @@ async def validate_bundles_in_process(
     `PipelexValidationReport` via `build_validation_report`: the primary
     `bundle_blueprint`, `pipe_io_contracts` keyed by namespaced `pipe_ref`, the per-pipe
     `validated_pipes` sweep outcomes, and the runnability verdict — `pending_signatures`
-    plus `is_runnable = not pending_signatures`. `graph_spec` is best-effort: the pipe
-    it is drawn from (see `graph_pipe_code`) is dry-run in-process against the validation library; a
-    graph-arm domain failure degrades to `graph_spec=None` with validation still successful.
+    plus `is_runnable = not pending_signatures`. `graph_spec` is best-effort. When
+    `graph_pipe_code` is omitted or names the main pipe, it is the graph the sweep traced while it dry-ran that pipe,
+    so the pipe runs once for both; when the sweep had no main pipe to trace, or the caller names another target, the
+    graph arm dry-runs that pipe once more in-process against the validation library. A graph-arm domain failure degrades to
+    `graph_spec=None` with validation still successful.
 
     Args:
         mthds_contents: MTHDS contents to load (always a list, even for one file), unless `method_dir` names the
@@ -152,10 +150,10 @@ async def validate_bundles_in_process(
             (so `source` stays `None` on that path).
         library_dirs: Resolved library directories to load before the bundle.
         allow_signatures: Tolerate unimplemented pipe signatures (strict by default).
-        graph_pipe_code: Optional explicit pipe target for the best-effort graph arm.
-            When omitted, the graph arm targets the entry pipe of `method_dir` by the MTHDS
-            protocol's rule, drawing no graph when it has none, or for contents the selected
-            bundle `main_pipe`. Bare and qualified refs are accepted according to the loaded
+        graph_pipe_code: Optional explicit pipe target for the best-effort graph arm, dry-run on its own after the
+            sweep unless it names the main pipe. When omitted, the graph is that of the main pipe, the entry pipe of `method_dir` by the MTHDS
+            protocol's rule, drawing no graph when it has none, or for contents the selected bundle `main_pipe`, traced
+            by its dry run in the sweep. Bare and qualified refs are accepted according to the loaded
             pipe library's normal resolution rules.
         log_context: Label the graph-arm degradation and teardown-failure lines carry in their ``caller`` field.
         caller_identity: Who asked for the validation, when the host knows it. It is the
@@ -261,8 +259,8 @@ async def _validate_bundles_in_scope(
     # need the open validation library are built INSIDE the window, before the `finally`
     # tears it down: `pipe_io_contracts`'s JSON-Schema rendering resolves bundle-defined
     # structure classes through the class registry, `input_form`'s class-backed reflection
-    # reads the same registry, and the graph arm dry-runs the main pipe against the loaded
-    # library.
+    # reads the same registry, and the graph arm, when it runs, dry-runs its target against the
+    # loaded library.
     prev_library_id = get_current_library_id_or_none()
     validation_library_id: str | None = None
     # Explicit body-success flag — NOT sys.exc_info() in the finally, which also sees an
@@ -281,6 +279,8 @@ async def _validate_bundles_in_scope(
             method_dir=method_dir,
             methods_dirs=methods_dirs,
             tree_listing=tree_listing,
+            # The main pipe's dry run in the sweep draws its graph, which serves unless the caller names another target.
+            traces_graph=True,
         )
         # Capture the validation library id ONCE, right after validate_bundle leaves it
         # current — the graph arm and the finally must target the SAME library even if
@@ -296,26 +296,29 @@ async def _validate_bundles_in_scope(
         tree_files_read = window_artifacts.tree_files_read
         warnings = window_artifacts.warnings
         validation_report.count_warnings(count=len(warnings))
-        # A method tree's entry pipe is read from its files on this host's disk: blocking work, done in a worker thread.
-        graph_target_ref = await run_method_load(
-            _graph_target_ref, graph_pipe_code=graph_pipe_code, method_dir=method_dir, blueprints=result.blueprints, tree_listing=tree_listing
-        )
-        # The graph arm dry-runs its target once more, and finds again what the sweep found, which `warnings`
-        # already carries: it is collected and dropped here rather than logged as if nothing reported it. It runs under
-        # the validation's deadline, as the sweep does, and passing it refuses the validation as the sweep's would: the
-        # same invalid verdict, which the sweep's gets from `validate_bundle`'s translation.
+        # The graph is the main pipe's, drawn from its dry run in the sweep, which validated the method from it. A graph
+        # target the caller named that is another pipe, or a main pipe the sweep did not start from, such as one excluded as a signature, is
+        # dry-run once more for its graph, under the validation's deadline as the sweep is: passing it refuses the
+        # validation as the sweep's would, the same invalid verdict, which the sweep's gets from `validate_bundle`'s
+        # translation. What that dry run finds again, which `warnings` already carries, is collected and dropped
+        # rather than logged as if nothing reported it.
         graph_spec: GraphSpec | None
-        try:
-            with collecting_dry_run_warnings():
-                async with within_validation_deadline():
-                    graph_spec = await best_effort_graph_spec(
-                        pipe_ref=graph_target_ref,
-                        library_id=validation_library_id,
-                        log_context=log_context,
-                    )
-        except ValidationDeadlineError:
-            with translate_to_validate_bundle_error():
-                raise
+        if result.is_graph_traced and _targets_the_main_pipe(
+            graph_pipe_code=graph_pipe_code, main_pipe_ref=result.main_pipe_ref, library_id=validation_library_id
+        ):
+            graph_spec = result.graph_spec
+        else:
+            try:
+                with collecting_dry_run_warnings():
+                    async with within_validation_deadline():
+                        graph_spec = await best_effort_graph_spec(
+                            pipe_ref=graph_pipe_code or result.main_pipe_ref,
+                            library_id=validation_library_id,
+                            log_context=log_context,
+                        )
+            except ValidationDeadlineError:
+                with translate_to_validate_bundle_error():
+                    raise
         body_succeeded = True
     finally:
         if validation_library_id is not None and validation_library_id != prev_library_id:

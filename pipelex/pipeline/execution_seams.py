@@ -427,6 +427,7 @@ async def prepare_pipe_job(
     method_address: str | None = None,
     capture_pipe_codes: bool | None = None,
     max_declared_item_count: int | None = None,
+    max_loop_turns: int | None = None,
     template_bindings: list[TemplateBinding] | None = None,
     inputs: PipelineInputs | WorkingMemory | None = None,
     search_scope: str | None = None,
@@ -664,6 +665,8 @@ async def prepare_pipe_job(
         dynamic_output_concept_ref=dynamic_output_concept_ref,
         pipe_run_mode=pipe_run_mode,
         is_mock_usage=is_mock_usage,
+        # The host's own limit on a loop's turns for this run, None for the deployment's.
+        max_loop_turns=max_loop_turns,
     )
 
     return PipeJobFactory.make_pipe_job(

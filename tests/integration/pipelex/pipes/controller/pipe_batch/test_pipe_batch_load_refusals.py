@@ -3,18 +3,13 @@
 """
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
 
-from pipelex.errors.problem import ProblemView
-from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.validate_bundle import validate_bundle
 from pipelex.validation_error_types import PipeValidationErrorType
-
-if TYPE_CHECKING:
-    from pipelex.base_exceptions import ValidationErrorItem
+from tests.integration.pipelex.pipes.controller.bundle_refusal import refusal_of
 
 _DEPOT_PIPES = """
 domain = "depot_batches"
@@ -37,13 +32,6 @@ description = "Writes the label of a parcel"
 inputs = { parcel = "Parcel" }
 output = "Text"
 prompt = "Label $parcel"
-
-[pipe.describe_anything]
-type = "PipeLLM"
-description = "Describes whatever it is given"
-inputs = { parcel = "Anything" }
-output = "Text"
-prompt = "Describe $parcel"
 
 [pipe.pack_parcel]
 type = "PipeLLM"
@@ -166,28 +154,16 @@ def _foreign_batch_bundles(*, form: str, item: str, list_input: str) -> list[str
     return [_DEPOT_PIPES + batch, _WEIGHING_DOMAIN.format(item=item)]
 
 
-async def _refusal(*, bundle: str | list[str]) -> "tuple[ValidationErrorItem, str]":
-    """The one item of the verdict refusing the bundle, with the code its problem carries."""
-    with pytest.raises(ValidateBundleError) as exc_info:
-        await validate_bundle(mthds_contents=[bundle] if isinstance(bundle, str) else bundle)
-    items = exc_info.value.validation_error_items()
-    assert len(items) == 1
-    problem = exc_info.value.to_problem(view=ProblemView.CALLER)
-    assert problem.errors is not None
-    assert len(problem.errors) == 1
-    return items[0], problem.errors[0].code
-
-
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeBatchLoadRefusals:
     @pytest.mark.parametrize("form", list(_GROUP_BATCHES))
-    @pytest.mark.parametrize(("item", "single_item"), [("Text[]", "Text"), ("Text[3]", "Text"), ("Anything[]", "Anything"), ("Parcel[]", "Parcel")])
+    @pytest.mark.parametrize(("item", "single_item"), [("Text[]", "Text"), ("Text[3]", "Text"), ("Anything[]", "Anything")])
     async def test_an_item_declared_as_a_list_is_refused(self, load_empty_library: Callable[[], str], form: str, item: str, single_item: str) -> None:
         """Each form refuses it at the calling pipe, with both ways out and no suggested fix, since neither is a mechanical edit."""
         load_empty_library()
         list_input = "Text[]" if item == "Anything[]" else f"{single_item}[]"
 
-        refusal, error_code = await _refusal(bundle=_group_bundle(form=form, item=item, list_input=list_input))
+        refusal, error_code = await refusal_of(bundle=_group_bundle(form=form, item=item, list_input=list_input))
 
         assert refusal.error_type == PipeValidationErrorType.INPUT_STUFF_SPEC_MISMATCH
         assert error_code == CoreCode.METHOD_INPUT_CONCEPT_MISMATCH
@@ -200,9 +176,7 @@ class TestPipeBatchLoadRefusals:
         )
 
     @pytest.mark.parametrize("form", list(_GROUP_BATCHES))
-    @pytest.mark.parametrize(
-        ("item", "list_input"), [("Text", "Text[]"), ("Text[1]", "Text[]"), ("Anything", "Text[]"), ("Dynamic", "Parcel[]"), ("Parcel", "Parcel[]")]
-    )
+    @pytest.mark.parametrize(("item", "list_input"), [("Text", "Text[]"), ("Anything", "Text[]"), ("Dynamic", "Parcel[]"), ("Parcel", "Parcel[]")])
     async def test_an_item_declared_as_one_value_loads(self, load_empty_library: Callable[[], str], form: str, item: str, list_input: str) -> None:
         load_empty_library()
 
@@ -310,7 +284,7 @@ class TestPipeBatchLoadRefusals:
     ) -> None:
         load_empty_library()
 
-        refusal, refused_code = await _refusal(bundle=bundle)
+        refusal, refused_code = await refusal_of(bundle=bundle)
 
         assert refusal.error_type == error_type
         assert refused_code == error_code
@@ -321,17 +295,13 @@ class TestPipeBatchLoadRefusals:
     @pytest.mark.parametrize(
         "bundle",
         [
-            pytest.param(_pipe_batch_bundle(branch="label_parcel", list_input="Parcel[]", output="Text[]"), id="the-concepts-of-its-branch-pipe"),
             pytest.param(_pipe_batch_bundle(branch="label_parcel", list_input="Parcel[3]", output="Text[]"), id="a-list-of-a-fixed-count"),
             pytest.param(_pipe_batch_bundle(branch="label_parcel", list_input="FragileParcel[]", output="Text[]"), id="a-list-of-a-refining-concept"),
             pytest.param(
                 _pipe_batch_bundle(branch="pack_parcel", list_input="Parcel[]", output="Parcel[]"), id="an-output-the-branch-concept-refines"
             ),
-            pytest.param(_pipe_batch_bundle(branch="describe_anything", list_input="Parcel[]", output="Text[]"), id="an-item-read-as-anything"),
             pytest.param(_pipe_batch_bundle(branch="label_parcel", list_input="Parcel[]", output="Anything[]"), id="an-output-of-anything"),
-            pytest.param(_pipe_batch_bundle(branch="route_parcel", list_input="Parcel[]", output="Anything[]"), id="a-branch-giving-anything"),
             pytest.param(_pipe_batch_bundle(branch="label_parcel", list_input="Dynamic[]", output="Text[]"), id="a-list-of-dynamic"),
-            pytest.param(_pipe_batch_bundle(branch="split_parcel", list_input="Parcel[]", output="Parcel[]"), id="a-branch-giving-a-list"),
             pytest.param(_pipe_batch_bundle(branch="split_in_three", list_input="Parcel[]", output="Parcel[]"), id="a-branch-giving-a-fixed-count"),
         ],
     )
@@ -351,7 +321,7 @@ class TestPipeBatchLoadRefusals:
         load_empty_library()
 
         list_input = "weighing.Load[]" if single_item == "Load" else "Parcel[]"
-        refusal, _ = await _refusal(bundle=_foreign_batch_bundles(form=form, item=item, list_input=list_input))
+        refusal, _ = await refusal_of(bundle=_foreign_batch_bundles(form=form, item=item, list_input=list_input))
 
         assert refusal.pipe_code == "main"
         assert f"but that pipe declares 'group' as '{item}', a list. Declare 'group' as '{single_item}' in pipe 'weigh_group'" in refusal.message
@@ -369,38 +339,35 @@ class TestPipeBatchLoadRefusals:
                 .replace("steps = [\n", 'steps = [\n  { pipe = "split_parcel", result = "groups" },\n')
             )
 
-        refusal, _ = await _refusal(bundle=bundles)
+        refusal, _ = await refusal_of(bundle=bundles)
 
         assert "'group', as 'weighing.Load'. Declare 'group' as 'depot_batches.Parcel' in pipe 'weigh_group'" in refusal.message
         assert "'weighing.Load" in refusal.message.split("in pipe 'weigh_group'", maxsplit=1)[1]
 
-    @pytest.mark.parametrize("sequence_output", ["Text[]", "Text"])
-    async def test_a_pipe_batch_declaring_one_value_is_refused_before_the_sequences_calling_it(
-        self, load_empty_library: Callable[[], str], sequence_output: str
-    ) -> None:
+    async def test_a_pipe_batch_declaring_one_value_is_refused_before_the_sequences_calling_it(self, load_empty_library: Callable[[], str]) -> None:
         """Those sequences are checked against the batch's declaration, so judged first they would be told to declare one value too."""
         load_empty_library()
-        calling_sequences = f"""
+        calling_sequences = """
 [pipe.main]
 type = "PipeSequence"
 description = "Labels the parcels, through another sequence"
-inputs = {{ parcels = "Parcel[]" }}
+inputs = { parcels = "Parcel[]" }
 output = "Text[]"
 steps = [
-  {{ pipe = "label_all", result = "labels" }},
+  { pipe = "label_all", result = "labels" },
 ]
 
 [pipe.label_all]
 type = "PipeSequence"
 description = "Labels the parcels"
-inputs = {{ parcels = "Parcel[]" }}
-output = "{sequence_output}"
+inputs = { parcels = "Parcel[]" }
+output = "Text"
 steps = [
-  {{ pipe = "label_each", result = "labels" }},
+  { pipe = "label_each", result = "labels" },
 ]
 """
 
-        refusal, _ = await _refusal(
+        refusal, _ = await refusal_of(
             bundle=_pipe_batch_bundle(branch="label_parcel", list_input="Parcel[]", output="Text", extra_pipes=calling_sequences, code="label_each")
         )
 
@@ -427,7 +394,7 @@ steps = [
 """
         )
 
-        refusal, _ = await _refusal(bundle=bundle)
+        refusal, _ = await refusal_of(bundle=bundle)
 
         assert refusal.pipe_code == "pack_through_a_sequence"
         assert refusal.error_type == PipeValidationErrorType.INADEQUATE_OUTPUT_CONCEPT

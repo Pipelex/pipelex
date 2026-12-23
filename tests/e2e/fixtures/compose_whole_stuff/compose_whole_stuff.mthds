@@ -1,6 +1,5 @@
 domain      = "compose_whole_stuff"
 description = "PipeCompose construct pipes that copy a whole native stuff (Text, Text[], Number) into a native-typed field of a structured concept, via { from = \"<stuff_name>\" }"
-main_pipe   = "fill_required_text"
 
 # One holder concept per target-field shape, so each pipe isolates exactly one conversion case.
 

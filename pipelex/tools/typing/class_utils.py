@@ -9,6 +9,8 @@ from pydantic.fields import FieldInfo
 from pydantic.types import Strict
 from pydantic_core import PydanticUndefined
 
+from pipelex.tools.typing.json_schema_cache import json_schema_of
+
 _NoneType = type(None)
 _UnionType = getattr(types, "UnionType", None)  # Py3.10+: types.UnionType
 
@@ -269,8 +271,8 @@ def are_classes_equivalent(class_1: type[Any], class_2: type[Any]) -> bool:
 
     # Compare model schemas using Pydantic's built-in capabilities
     try:
-        schema_1: dict[str, Any] = class_1.model_json_schema()
-        schema_2: dict[str, Any] = class_2.model_json_schema()
+        schema_1: dict[str, Any] = json_schema_of(model_class=class_1)
+        schema_2: dict[str, Any] = json_schema_of(model_class=class_2)
 
         # Compare required fields
         if schema_1.get("required") != schema_2.get("required"):

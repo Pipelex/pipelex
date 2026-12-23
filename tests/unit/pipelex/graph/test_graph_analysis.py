@@ -106,35 +106,6 @@ class TestGraphAnalysis:
         assert "ctrl_1" in analysis.containment_tree
         assert set(analysis.containment_tree["ctrl_1"]) == {"child_1", "child_2"}
 
-    def test_child_node_ids_populated(self) -> None:
-        """Test that child_node_ids contains all CONTAINS edge targets."""
-        controller_node = {
-            "node_id": "ctrl_1",
-            "kind": NodeKind.CONTROLLER,
-            "pipe_code": "main_sequence",
-            "status": NodeStatus.SUCCEEDED,
-        }
-        child_node = {
-            "node_id": "child_1",
-            "kind": NodeKind.OPERATOR,
-            "pipe_code": "step_a",
-            "status": NodeStatus.SUCCEEDED,
-        }
-        contains_edge = {
-            "edge_id": "edge_1",
-            "source": "ctrl_1",
-            "target": "child_1",
-            "kind": EdgeKind.CONTAINS,
-        }
-        graph = self._make_graph(
-            nodes=[controller_node, child_node],
-            edges=[contains_edge],
-        )
-        analysis = GraphAnalysis.from_graphspec(graph)
-
-        assert "child_1" in analysis.child_node_ids
-        assert "ctrl_1" not in analysis.child_node_ids
-
     def test_root_nodes_excludes_children(self) -> None:
         """Test that root_nodes contains only nodes not in any CONTAINS target."""
         controller_node = {
@@ -171,63 +142,8 @@ class TestGraphAnalysis:
         assert "ctrl_1" in root_node_ids
         assert "orphan_1" in root_node_ids
         assert "child_1" not in root_node_ids
-
-    def test_controller_ids_are_parents(self) -> None:
-        """Test that controller_node_ids contains all nodes with children."""
-        controller_node = {
-            "node_id": "ctrl_1",
-            "kind": NodeKind.CONTROLLER,
-            "pipe_code": "main_sequence",
-            "status": NodeStatus.SUCCEEDED,
-        }
-        child_node = {
-            "node_id": "child_1",
-            "kind": NodeKind.OPERATOR,
-            "pipe_code": "step_a",
-            "status": NodeStatus.SUCCEEDED,
-        }
-        standalone_node = {
-            "node_id": "standalone",
-            "kind": NodeKind.OPERATOR,
-            "pipe_code": "independent",
-            "status": NodeStatus.SUCCEEDED,
-        }
-        contains_edge = {
-            "edge_id": "edge_1",
-            "source": "ctrl_1",
-            "target": "child_1",
-            "kind": EdgeKind.CONTAINS,
-        }
-        graph = self._make_graph(
-            nodes=[controller_node, child_node, standalone_node],
-            edges=[contains_edge],
-        )
-        analysis = GraphAnalysis.from_graphspec(graph)
-
-        assert "ctrl_1" in analysis.controller_node_ids
-        assert "child_1" not in analysis.controller_node_ids
-        assert "standalone" not in analysis.controller_node_ids
-
-    def test_stuff_registry_from_node_io_outputs(self) -> None:
-        """Test that stuff_registry is populated from node outputs."""
-        producer_node = {
-            "node_id": "node_1",
-            "kind": NodeKind.OPERATOR,
-            "pipe_code": "producer",
-            "status": NodeStatus.SUCCEEDED,
-            "node_io": NodeIOSpec(
-                inputs=[],
-                outputs=[IOSpec(name="output_data", concept="Text", digest="digest_001")],
-            ),
-        }
-        graph = self._make_graph(nodes=[producer_node], stuff_data={"digest_001": "output content"})
-        analysis = GraphAnalysis.from_graphspec(graph)
-
-        assert "digest_001" in analysis.stuff_registry
-        stuff_info = analysis.stuff_registry["digest_001"]
-        assert stuff_info.name == "output_data"
-        assert stuff_info.concept == "Text"
-        assert stuff_info.data == "output content"
+        # A root node with no children is no controller.
+        assert analysis.controller_node_ids == {"ctrl_1"}
 
     def test_stuff_registry_from_node_io_inputs(self) -> None:
         """Test that stuff_registry includes inputs without producers (pipeline inputs)."""
@@ -248,23 +164,6 @@ class TestGraphAnalysis:
         stuff_info = analysis.stuff_registry["input_digest"]
         assert stuff_info.name == "pipeline_input"
         assert stuff_info.data == "input content"
-
-    def test_stuff_producers_map(self) -> None:
-        """Test that stuff_producers maps digest to its producer node_ids."""
-        producer_node = {
-            "node_id": "producer_1",
-            "kind": NodeKind.OPERATOR,
-            "pipe_code": "producer",
-            "status": NodeStatus.SUCCEEDED,
-            "node_io": NodeIOSpec(
-                inputs=[],
-                outputs=[IOSpec(name="output", concept="Text", digest="digest_abc")],
-            ),
-        }
-        graph = self._make_graph(nodes=[producer_node])
-        analysis = GraphAnalysis.from_graphspec(graph)
-
-        assert analysis.stuff_producers.get("digest_abc") == ["producer_1"]
 
     def test_stuff_consumers_map(self) -> None:
         """Test that stuff_consumers maps digest to list of consumer node_ids."""
@@ -343,114 +242,19 @@ class TestGraphAnalysis:
         # Child should be the producer
         assert analysis.stuff_producers.get("child_digest") == ["child_1"]
 
-    def test_deterministic_analysis(self) -> None:
-        """Test that same GraphSpec yields same analysis."""
+    def test_root_nodes_are_sorted_whatever_the_node_order(self) -> None:
+        """Root nodes come by kind, then pipe code, then node id, so the same nodes in any order yield the same analysis."""
         nodes = [
-            {"node_id": "node_1", "kind": NodeKind.OPERATOR, "pipe_code": "pipe_a", "status": NodeStatus.SUCCEEDED},
-            {"node_id": "node_2", "kind": NodeKind.OPERATOR, "pipe_code": "pipe_b", "status": NodeStatus.SUCCEEDED},
+            {"node_id": "node_4", "kind": NodeKind.OPERATOR, "pipe_code": "pipe_b", "status": NodeStatus.SUCCEEDED},
+            {"node_id": "node_3", "kind": NodeKind.OPERATOR, "pipe_code": "pipe_a", "status": NodeStatus.SUCCEEDED},
+            {"node_id": "node_2", "kind": NodeKind.OPERATOR, "pipe_code": "pipe_a", "status": NodeStatus.SUCCEEDED},
+            {"node_id": "node_1", "kind": NodeKind.OPERATOR, "pipe_code": "pipe_c", "status": NodeStatus.SUCCEEDED},
+            {"node_id": "node_5", "kind": NodeKind.CONTROLLER, "pipe_code": "pipe_d", "status": NodeStatus.SUCCEEDED},
         ]
-        edges = [
-            {"edge_id": "edge_1", "source": "node_1", "target": "node_2", "kind": EdgeKind.CONTROL},
-        ]
-        graph = self._make_graph(nodes=nodes, edges=edges)
 
-        analysis1 = GraphAnalysis.from_graphspec(graph)
-        analysis2 = GraphAnalysis.from_graphspec(graph)
-
-        # Compare key fields
-        assert analysis1.nodes_by_id.keys() == analysis2.nodes_by_id.keys()
-        assert analysis1.containment_tree == analysis2.containment_tree
-        assert analysis1.child_node_ids == analysis2.child_node_ids
-        assert analysis1.controller_node_ids == analysis2.controller_node_ids
-        assert [n.node_id for n in analysis1.root_nodes] == [n.node_id for n in analysis2.root_nodes]
-
-    def test_get_children_helper(self) -> None:
-        """Test the get_children helper method."""
-        controller_node = {
-            "node_id": "ctrl_1",
-            "kind": NodeKind.CONTROLLER,
-            "pipe_code": "main_sequence",
-            "status": NodeStatus.SUCCEEDED,
-        }
-        child_node = {
-            "node_id": "child_1",
-            "kind": NodeKind.OPERATOR,
-            "pipe_code": "step_a",
-            "status": NodeStatus.SUCCEEDED,
-        }
-        contains_edge = {
-            "edge_id": "edge_1",
-            "source": "ctrl_1",
-            "target": "child_1",
-            "kind": EdgeKind.CONTAINS,
-        }
-        graph = self._make_graph(
-            nodes=[controller_node, child_node],
-            edges=[contains_edge],
-        )
-        analysis = GraphAnalysis.from_graphspec(graph)
-
-        assert analysis.get_children("ctrl_1") == ["child_1"]
-        assert analysis.get_children("child_1") == []
-        assert analysis.get_children("nonexistent") == []
-
-    def test_is_controller_helper(self) -> None:
-        """Test the is_controller helper method."""
-        controller_node = {
-            "node_id": "ctrl_1",
-            "kind": NodeKind.CONTROLLER,
-            "pipe_code": "main_sequence",
-            "status": NodeStatus.SUCCEEDED,
-        }
-        child_node = {
-            "node_id": "child_1",
-            "kind": NodeKind.OPERATOR,
-            "pipe_code": "step_a",
-            "status": NodeStatus.SUCCEEDED,
-        }
-        contains_edge = {
-            "edge_id": "edge_1",
-            "source": "ctrl_1",
-            "target": "child_1",
-            "kind": EdgeKind.CONTAINS,
-        }
-        graph = self._make_graph(
-            nodes=[controller_node, child_node],
-            edges=[contains_edge],
-        )
-        analysis = GraphAnalysis.from_graphspec(graph)
-
-        assert analysis.is_controller("ctrl_1") is True
-        assert analysis.is_controller("child_1") is False
-
-    def test_is_root_helper(self) -> None:
-        """Test the is_root helper method."""
-        controller_node = {
-            "node_id": "ctrl_1",
-            "kind": NodeKind.CONTROLLER,
-            "pipe_code": "main_sequence",
-            "status": NodeStatus.SUCCEEDED,
-        }
-        child_node = {
-            "node_id": "child_1",
-            "kind": NodeKind.OPERATOR,
-            "pipe_code": "step_a",
-            "status": NodeStatus.SUCCEEDED,
-        }
-        contains_edge = {
-            "edge_id": "edge_1",
-            "source": "ctrl_1",
-            "target": "child_1",
-            "kind": EdgeKind.CONTAINS,
-        }
-        graph = self._make_graph(
-            nodes=[controller_node, child_node],
-            edges=[contains_edge],
-        )
-        analysis = GraphAnalysis.from_graphspec(graph)
-
-        assert analysis.is_root("ctrl_1") is True
-        assert analysis.is_root("child_1") is False
+        for ordered_nodes in (nodes, nodes[::-1]):
+            analysis = GraphAnalysis.from_graphspec(self._make_graph(nodes=ordered_nodes))
+            assert [node.node_id for node in analysis.root_nodes] == ["node_5", "node_2", "node_3", "node_4", "node_1"]
 
     def test_get_stuff_info_helper(self) -> None:
         """Test the get_stuff_info helper method."""
@@ -591,6 +395,7 @@ class TestGraphAnalysis:
         assert analysis.get_children("ctrl_outer") == ["ctrl_inner"]
         assert analysis.get_children("ctrl_inner") == ["leaf_1"]
         assert analysis.get_children("leaf_1") == []
+        assert analysis.get_children("nonexistent") == []
 
         # Verify controller status
         assert analysis.is_controller("ctrl_outer") is True

@@ -16,7 +16,9 @@ facts into the `json_schema` emitted on `pipe_io_contracts`:
 - ``hop3_raw_pydantic_schemas/`` — raw `model_json_schema()` per concept's structure class,
   before any Pipelex render wrapping.
 - ``hop4_schema_renders/`` — the `ConceptRepresentationFormat.SCHEMA` render per pipe input
-  (the `{"concept": ..., "content": ...}` envelope, with array wrapping when multiple).
+  (the `{"concept": ..., "content": ...}` envelope, with array wrapping when multiple), rendered
+  at the input position as the contract builder renders it, so a `YesNo` is its verdict alone and
+  the `probability` hop 3 shows is left out on purpose, at every depth.
 - ``hop5_pipe_io_contracts.json`` — the final wire contracts from `build_pipe_io_contracts`.
 - ``hop5_input_form.json`` — the input-form descriptors from `build_input_form`, the projection
   that reads the authored facts directly (a fact lost on the schema side should survive here).
@@ -46,6 +48,7 @@ from pipelex.cli.cli_factory import make_pipelex_for_cli
 from pipelex.cli.error_handlers import ErrorContext
 from pipelex.codegen.emitters.python_structures import emit_python_structures
 from pipelex.codegen.resolved_concepts import resolve_concepts_from_crate
+from pipelex.core.concepts.caller_input_json_schema import CallerInputJsonSchema
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
 from pipelex.core.concepts.concept_representation_generator import ConceptRepresentationFormat
 from pipelex.core.stuffs.non_null_any import field_admits_none
@@ -219,8 +222,12 @@ def _capture_hop4(
     captures: dict[str, str] = {}
     for pipe in pipes:
         for var_name, stuff_spec in pipe.inputs.root.items():
+            # The same render the contract builder runs for an input, read at the input position.
             render = stuff_spec.render_stuff_spec(
-                concept_provider=concept_provider, output_format=ConceptRepresentationFormat.SCHEMA, max_fields=None
+                concept_provider=concept_provider,
+                output_format=ConceptRepresentationFormat.SCHEMA,
+                max_fields=None,
+                schema_generator=CallerInputJsonSchema,
             )
             relative_path = f"{HOP4_DIR_NAME}/{pipe.pipe_ref}__{var_name}.json"
             _write_json(path=output_dir / relative_path, payload=render)

@@ -253,7 +253,12 @@ class TestFileFormatsAtFetchElsewhere:
         mocker.patch.object(PipeRouter, "run_batch_branch", _run_batch_branch)
         return handed
 
-    async def test_each_leaf_carries_what_every_enclosing_pipe_holds_its_own_file_to(self, sent_assignments: list[TableReadAssignment]):
+    async def test_each_leaf_carries_what_every_enclosing_pipe_holds_its_own_file_to(
+        self, sent_assignments: list[TableReadAssignment], branch_constraint_digests: list[list[str]]
+    ):
+        """Each branch's job already leaves out the constraints on the other items' files: a host that runs a branch as an
+        execution of its own hands it this metadata, once per branch.
+        """
         runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE)
         await runner.execute(mthds_contents=[_BUNDLE], inputs=_inputs(urls=[FIRST_URL, SECOND_URL]))
 
@@ -271,6 +276,8 @@ class TestFileFormatsAtFetchElsewhere:
             ]
             for url in (FIRST_URL, SECOND_URL)
         }
+        assert len(sent_assignments) == 2
+        assert branch_constraint_digests == [[entry_file_url_digest(url=FIRST_URL)], [entry_file_url_digest(url=SECOND_URL)]]
 
     async def test_a_leaf_carries_everything_in_force_for_its_step(self, sent_assignments: list[TableReadAssignment]):
         """The constraint on a file the leaf's assignment does not show included: no host is asked to leave anything out."""
@@ -309,16 +316,6 @@ class TestFileFormatsAtFetchElsewhere:
         assert "check_reference" in str(raised.value)
         assert [assignment.source_uri for assignment in sent_assignments] == [WORKBOOK_URL]
         assert branch_constraint_digests == [[entry_file_url_digest(url=WORKBOOK_URL)]]
-
-    async def test_a_batch_s_branch_leaves_out_the_constraints_on_the_other_items_files(
-        self, sent_assignments: list[TableReadAssignment], branch_constraint_digests: list[list[str]]
-    ):
-        """A host that runs a branch as an execution of its own hands it this metadata, once per branch."""
-        runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE)
-        await runner.execute(mthds_contents=[_BUNDLE], inputs=_inputs(urls=[FIRST_URL, SECOND_URL]))
-
-        assert branch_constraint_digests == [[entry_file_url_digest(url=FIRST_URL)], [entry_file_url_digest(url=SECOND_URL)]]
-        assert len(sent_assignments) == 2
 
     async def test_a_branch_that_reads_the_batched_list_leaves_out_nothing(self, branch_constraint_digests: list[list[str]]):
         runner = PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE)

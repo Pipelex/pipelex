@@ -33,6 +33,7 @@ from typing import Any, Sequence, cast
 from mthds.protocol.pipe_io_contracts import IOMultiplicity, PipeInputContract, PipeIOContract, PipeIOContracts, PipeOutputContract
 from pydantic import BaseModel, PydanticUndefinedAnnotation, PydanticUserError
 
+from pipelex.core.concepts.caller_input_json_schema import CallerInputJsonSchema
 from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstract
 from pipelex.core.concepts.concept_representation_generator import ConceptRepresentationFormat
 from pipelex.core.concepts.contract_fact_projection import slot_schema_with_facts
@@ -42,6 +43,7 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.interpreter_hub import get_concept_library
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipeline.exceptions import SCHEMA_UNRENDERABLE_FINDING, PipeIOContractError
+from pipelex.tools.typing.json_schema_cache import json_schema_of
 
 __all__ = [
     "IOMultiplicity",
@@ -79,9 +81,11 @@ def _render_output_schema(*, pipe: PipeAbstract, concept_provider: ConceptProvid
     would state a shape no run produces, which is worse than stating none: a consumer reading it
     would unwrap by a property that is not there.
 
-    On the single arm the two sides agree exactly, and deliberately so — the same
-    `render_stuff_spec` call the inputs go through, so a `native.Text` output and a `native.Text`
-    input carry byte-identical schemas.
+    On the single arm the two sides agree, and deliberately so — the same `render_stuff_spec` call
+    the inputs go through, so a `native.Text` output and a `native.Text` input carry byte-identical
+    schemas. The one native the standard reads by position is `YesNo`: the inputs render it with
+    `CallerInputJsonSchema`, its verdict alone, while this side keeps pydantic's default generator,
+    so a `YesNo` that comes back states the `probability` a producer may report beside the verdict.
 
     On the plural arm the envelope is asked of pydantic (`ListContent[structure_class]`) rather
     than hand-built. A hand-built copy would be a second declaration of a runtime type, and it
@@ -106,7 +110,7 @@ def _render_output_schema(*, pipe: PipeAbstract, concept_provider: ConceptProvid
             # `ListContent` — so it is asked of pydantic UNPARAMETRIZED, whose `items` are
             # then bounded by nothing. That states exactly what is true: a list envelope
             # holding values no schema constrains.
-            return ListContent.model_json_schema()
+            return json_schema_of(model_class=ListContent)
         structure_class = concept_provider.get_structure_class(concept=pipe.output.concept)
         # Parametrizing a generic with a class held in a variable is a runtime operation both type
         # checkers read as a type expression, so both are told to stand down here rather than the
@@ -115,7 +119,7 @@ def _render_output_schema(*, pipe: PipeAbstract, concept_provider: ConceptProvid
             "type[BaseModel]",
             ListContent[structure_class],  # type: ignore[valid-type]  # pyright: ignore[reportInvalidTypeArguments]
         )
-        schema = list_content_model.model_json_schema()
+        schema = json_schema_of(model_class=list_content_model)
         item_count = fixed_item_count(multiplicity=pipe.output.multiplicity)
         if item_count is not None:
             # The fixed arm's bounds, stated on the ELEMENT array inside the envelope — the input
@@ -180,8 +184,13 @@ def build_pipe_io_contracts(pipes: Sequence[PipeAbstract]) -> PipeIOContracts:
                     # Indexing (not .get with a default) is deliberate: a render-shape drift
                     # must surface as the structured error below, never ship a silently
                     # empty schema on the wire.
+                    # An input's schema states what a caller sends, so it is generated for the input
+                    # position: a `YesNo` is its verdict alone, at every depth (`CallerInputJsonSchema`).
                     json_schema = stuff_spec.render_stuff_spec(
-                        concept_provider=concept_provider, output_format=ConceptRepresentationFormat.SCHEMA, max_fields=None
+                        concept_provider=concept_provider,
+                        output_format=ConceptRepresentationFormat.SCHEMA,
+                        max_fields=None,
+                        schema_generator=CallerInputJsonSchema,
                     )["content"]
                 except (ConceptValueError, KeyError, PydanticUserError, PydanticUndefinedAnnotation) as exc:
                     msg = (

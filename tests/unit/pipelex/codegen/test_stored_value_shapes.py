@@ -109,6 +109,7 @@ class TestStoredValueShapes:
         types_ts = types_file.content
         assert "export const TextSchema = z.object({\n  /** The text */\n  text: z.string(),\n});" in types_ts
         assert "export const TextWireSchema = z.object({" in types_ts
+        assert "export const SummarySchema = z.lazy(() => TextSchema);" in types_ts
         assert "export const SummaryWireSchema = z.lazy(() => TextWireSchema);" in types_ts
         assert "export const ReportWire2Schema = z.object({" in types_ts
         assert "label: z.lazy(() => TextWireSchema).nullish()," in types_ts

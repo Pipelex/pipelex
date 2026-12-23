@@ -15,7 +15,6 @@ from kajson import kajson
 
 from pipelex.cogt.content_generation.assignment_models import AudioConversionAssignment, TranscriptionAssignment
 from pipelex.cogt.content_generation.cogt_run_params import CogtRunParams
-from pipelex.cogt.templating.prompt_file_registrations import PromptFileRegistrations
 from pipelex.cogt.transcription.transcription_job import TranscriptionJobParams
 from pipelex.cogt.transcription.transcription_setting import TranscriptionSetting
 from pipelex.core.memory.working_memory import WorkingMemory
@@ -98,21 +97,6 @@ def released_concepts_libraries() -> Generator[None, None, None]:
 
 
 class TestNativeContentBoundaries:
-    def test_a_prompt_s_refined_image_crosses_as_an_image(self) -> None:
-        with _run_library() as memory:
-            capture, _ = _refined_contents(memory)
-            registrations = PromptFileRegistrations(images=[capture], image_registry_indices={"capture": 0})
-            assert type(registrations.images[0]) is ImageContent
-            encoded = kajson.dumps(registrations)
-
-        _assert_far_side()
-        assert _CAPTURE_CLASS_NAME not in encoded
-        decoded = kajson.loads(encoded)
-        assert isinstance(decoded, PromptFileRegistrations)
-        assert type(decoded.images[0]) is ImageContent
-        assert decoded.images[0].url == _CAPTURE_URL
-        assert decoded.images[0].mime_type == "image/png"
-
     def test_a_transcription_s_refined_recording_crosses_as_an_audio(self) -> None:
         with _run_library() as memory:
             _, clip = _refined_contents(memory)

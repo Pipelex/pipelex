@@ -148,9 +148,12 @@ class TestDryRunMockBudgetScope:
 
     @pytest.mark.parametrize("branch", ["llm_text", "compose_text"])
     async def test_a_batch_of_text_outputs_exhausts_one_shared_budget(self, mocker: MockerFixture, branch: str) -> None:
-        """The batch's twenty mock inputs and twenty mock text outputs, with its branch's own dry run, pass a budget of forty."""
+        """The batch's twenty mock inputs and twenty mock text outputs pass a budget of thirty-nine.
+
+        The main pipe's run proves its branch, which is not dry-run again as its own root, so the batch's run alone spends it.
+        """
         mthds = _batch_over_texts(branch=branch)
-        mocker.patch.object(get_config().interpreter.method_limits, "max_dry_run_mock_items", 40)
+        mocker.patch.object(get_config().interpreter.method_limits, "max_dry_run_mock_items", 39)
 
         with pytest.raises(ValidateBundleError) as exc_info:
             await validate_bundles_in_process(mthds_contents=[mthds])

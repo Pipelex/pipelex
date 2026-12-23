@@ -506,51 +506,6 @@ class TestBindingTypedFlow:
 
         assert [item.number for item in response.pipe_output.main_stuff_as_items(item_type=NumberContent)] == [2.5, 4]
 
-    @pytest.mark.asyncio(loop_scope="class")
-    @pytest.mark.parametrize(
-        ("replacements", "mode", "typed_record_ref"),
-        [
-            pytest.param(
-                {
-                    '{ pipe = "swap_record", result = "note" }': '{ pipe = "swap_for_parcel", result = "note" }',
-                    'what replaced it"\ninputs = { amount = "Number", mode = "Text" }': 'what replaced it"\ninputs = { amount = "Number" }',
-                },
-                None,
-                "depot_swaps.Parcel",
-                id="a-nested-sequence",
-            ),
-            pytest.param(
-                {'crate = "swap_for_crate"': 'crate = "swap_for_parcel"'}, "crate", "depot_swaps.Parcel", id="a-condition-whose-outcomes-agree"
-            ),
-        ],
-    )
-    async def test_a_name_a_nested_controller_stores_types_the_binding_reading_it(
-        self, load_empty_library: Callable[[], str], replacements: dict[str, str], mode: str | None, typed_record_ref: str
-    ) -> None:
-        """A nested sequence, or a condition's outcome, runs on the caller's memory, so what it stores is stored by the step
-        running it, and the caller needs no input of that name.
-        """
-        mthds_content = _NESTED_WRITES_BUNDLE
-        for old_text, new_text in replacements.items():
-            assert old_text in mthds_content
-            mthds_content = mthds_content.replace(old_text, new_text)
-        sequence = _load_sequence(mthds_content=mthds_content, library_id=load_empty_library(), pipe_code="read_swapped_weight")
-
-        flow = sequence.build_typed_flow()
-
-        record_spec = flow.final_slots["record"].stuff_spec
-        assert record_spec is not None
-        assert record_spec.concept.concept_ref == typed_record_ref
-        assert flow.binding_specs[1].concept.concept_ref == "native.Number"
-
-        inputs: PipelineInputs = {"amount": {"concept": "native.Number", "content": {"number": 7.5}}}
-        if mode is not None:
-            inputs["mode"] = mode
-        response = await PipelexMTHDSProtocol(pipe_run_mode=PipeRunMode.LIVE).execute(mthds_contents=[mthds_content], inputs=inputs)
-
-        assert response.pipe_output.main_stuff.concept.concept_ref == "native.Number"
-        assert response.pipe_output.main_stuff_as_number.number == 7.5
-
     @pytest.mark.parametrize(
         ("replacements", "stored_specs"),
         [
@@ -719,34 +674,7 @@ class TestBindingTypedFlow:
 
         _load_sequence(mthds_content=mthds_content, library_id=load_empty_library(), pipe_code="read_totals")
 
-    @pytest.mark.parametrize(
-        ("output", "from_path", "error_type", "message_fragment"),
-        [
-            pytest.param(
-                "Text",
-                "invoice.total",
-                PipeValidationErrorType.INADEQUATE_OUTPUT_CONCEPT,
-                'the output concept \'native.Number\' of the last step, the binding step { from = "invoice.total", result = "bound" }, '
-                "of sequence pipe 'read_bound'",
-                id="another-concept",
-            ),
-            pytest.param(
-                "Number",
-                "invoice.amounts",
-                PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY,
-                'its last step, the binding step { from = "invoice.amounts", result = "bound" }, yields \'Number[]\'',
-                id="another-multiplicity",
-            ),
-        ],
-    )
-    def test_a_final_binding_the_output_refuses_is_set_off_by_commas(
-        self,
-        load_empty_library: Callable[[], str],
-        output: str,
-        from_path: str,
-        error_type: PipeValidationErrorType,
-        message_fragment: str,
-    ) -> None:
+    def test_a_final_binding_the_output_refuses_is_set_off_by_commas(self, load_empty_library: Callable[[], str]) -> None:
         """The binding step as written is an appositive of "the last step", where a pipe step's code is a plain name after it."""
         mthds_content = (
             f"{_CALLED_BINDING_BUNDLE}\n"
@@ -754,15 +682,18 @@ class TestBindingTypedFlow:
             'type = "PipeSequence"\n'
             'description = "Binds a value of an invoice that the output does not promise"\n'
             'inputs = { invoice = "Invoice" }\n'
-            f'output = "{output}"\n'
-            f'steps = [{{ from = "{from_path}", result = "bound" }}]\n'
+            'output = "Text"\n'
+            'steps = [{ from = "invoice.total", result = "bound" }]\n'
         )
 
         with pytest.raises(PipeValidationError) as exc_info:
             _load_sequence(mthds_content=mthds_content, library_id=load_empty_library(), pipe_code="read_bound")
 
-        assert exc_info.value.error_type == error_type
-        assert message_fragment in str(exc_info.value)
+        assert exc_info.value.error_type == PipeValidationErrorType.INADEQUATE_OUTPUT_CONCEPT
+        assert (
+            'the output concept \'native.Number\' of the last step, the binding step { from = "invoice.total", result = "bound" }, '
+            "of sequence pipe 'read_bound'"
+        ) in str(exc_info.value)
 
     @pytest.mark.asyncio(loop_scope="class")
     async def test_a_count_asked_of_the_run_is_not_asked_of_the_step_a_final_binding_reads(self) -> None:

@@ -1,22 +1,28 @@
-
-
 domain = "failing_pipelines"
 
 [pipe]
 [pipe.dummy]
-type = "PipeLLM"
+type        = "PipeCompose"
 description = "This pipe is a dummy pipe"
-output = "Text"
-model = { model = "gpt-4o-mini", temperature = 1, max_tokens = 50 }
-prompt = """
-Output only "Hello".
-"""
+output      = "Text"
+template    = "Hello"
 
 [pipe.infinite_loop_1]
 type = "PipeSequence"
-description = "This pipe will cause an infinite loop"
+description = "This pipe goes round a loop whose condition never chooses its way out"
 output = "Text"
 steps = [
   { pipe = "dummy", result = "dummy_result" },
-  { pipe = "infinite_loop_1", result = "disaster" },
+  { pipe = "infinite_loop_choice", result = "disaster" },
 ]
+
+[pipe.infinite_loop_choice]
+type            = "PipeCondition"
+description     = "Always chooses to go round the loop again, though it could leave it"
+inputs          = { dummy_result = "Text" }
+output          = "Text"
+expression      = "'again' if dummy_result else 'done'"
+default_outcome = "dummy"
+
+[pipe.infinite_loop_choice.outcomes]
+again = "infinite_loop_1"

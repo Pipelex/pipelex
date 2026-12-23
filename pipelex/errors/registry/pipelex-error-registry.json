@@ -1,5 +1,5 @@
 {
-  "version": "0.144.0",
+  "version": "0.145.0",
   "prefix": "pipelex",
   "base_url": "https://docs.pipelex.com/errors",
   "families": [
@@ -54,6 +54,10 @@
     {
       "family": "pipelex.docgen",
       "description": "The document engines that print a PipeDocGen step's documents."
+    },
+    {
+      "family": "pipelex.validation",
+      "description": "What a validation of a method covered, beyond its verdict."
     },
     {
       "family": "pipelex.sandbox",
@@ -1919,6 +1923,54 @@
       ]
     },
     {
+      "code": "pipelex.deployment.loop_turn_limit_exceeded",
+      "title": "A run went round a loop of the method more times than this runtime allows",
+      "domain": "method",
+      "retry": "no",
+      "raised_as": "problem",
+      "status": 422,
+      "detail": "The run went round the loop through the pipe '{pipe}' more than {limit} times, the most this runtime allows for one loop.",
+      "steps": {
+        "actor": {
+          "kind": "change_method",
+          "detail": "Make the condition of the loop through '{pipe}' leave it within {limit} turns, then run it again."
+        },
+        "other": {
+          "kind": "contact_owner",
+          "detail": "Ask the method's owner to make the loop through '{pipe}' leave within {limit} turns."
+        }
+      },
+      "params": {
+        "pipe": {
+          "type": "identifier",
+          "description": "The pipe the loop starts and ends at, started once more than the limit allows."
+        },
+        "loop": {
+          "type": "list",
+          "items": {
+            "type": "identifier"
+          },
+          "description": "The pipes around the loop, in the order the run started them, from the pipe back to itself."
+        },
+        "turns": {
+          "type": "integer",
+          "description": "The turn of the loop the run would have started."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "The most turns this runtime allows a run to take round one loop."
+        }
+      },
+      "meaning": "A pipe that a run starts again while it is still running below itself, such as a sequence whose condition runs that sequence again, makes a loop, and each time the run starts it again is one more turn. A method may loop when a condition gives the loop a way out, but the run is refused the turn past this runtime's limit, so a loop whose condition never chooses its way out stops.",
+      "what_to_do": "Check the condition that should leave the loop: its expression must choose the outcome leaving the loop within the limit. On your own runtime, the limit is `max_loop_turns` under `[interpreter.pipe_run]` in `.pipelex/pipelex.toml`; a host such as a hosted plane may set its own for each run.",
+      "see": [
+        {
+          "title": "Pipe Run Configuration",
+          "href": "configuration/config-practical/pipe-run-config.md"
+        }
+      ]
+    },
+    {
       "code": "pipelex.deployment.pipe_run_budget_exceeded",
       "title": "A run of the method would start more pipe runs than this runtime allows",
       "domain": "method",
@@ -2076,6 +2128,32 @@
           "href": "api-server/configuration.md"
         }
       ]
+    },
+    {
+      "code": "pipelex.validation.unused_pipe",
+      "title": "A pipe of the method is never run",
+      "domain": "method",
+      "retry": "no",
+      "raised_as": "warning",
+      "detail": "The pipe '{pipe}' is never run by the method's main pipe or by any pipe the method exports, so it was not validated.",
+      "steps": {
+        "actor": {
+          "kind": "change_method",
+          "detail": "Call the pipe '{pipe}' from a step the main pipe or an exported pipe runs, export it, or remove it from the method."
+        },
+        "other": {
+          "kind": "contact_owner",
+          "detail": "Ask the method's owner whether the pipe '{pipe}' is still needed."
+        }
+      },
+      "params": {
+        "pipe": {
+          "type": "identifier",
+          "description": "The pipe neither the main pipe nor an exported pipe runs."
+        }
+      },
+      "meaning": "An advisory: a validation dry-runs the method from its entry points, its main pipe and, for a method folder, every pipe its METHODS.toml exports and the main_pipe of each of its bundles, every pipe they can run included, and only those. A pipe that no step, branch or outcome of their trees runs proves nothing about the method, so it is not dry-run, and the method still validates.",
+      "what_to_do": "Call the pipe from a step of the method if it is meant to run, or remove it. Validate it on its own, as the main pipe of a bundle or with `pipelex validate pipe`, to check it anyway."
     },
     {
       "code": "pipelex.docgen.engine_unavailable",

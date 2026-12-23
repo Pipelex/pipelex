@@ -212,37 +212,43 @@ class TestHostedRun:
         )
 
     @pytest.mark.asyncio
-    async def test_inputs_naming_no_local_file_go_straight_to_the_run(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize(
+        ("source", "inputs"),
+        [
+            pytest.param(
+                {"method_ref": "github.com/Pipelex/methods/text_stats@v0.1.7"},
+                {"text": "report.pdf is a word here, not a file", "page": "https://example.com/page.png", "nested": {"cover": None}},
+                id="published_method",
+            ),
+            # pipe-io would refuse a local method calling a package nothing shipped, where the run route fetches it.
+            pytest.param({"contents": BUNDLE_CONTENTS}, {"item": "a widget"}, id="local_tree"),
+        ],
+    )
+    async def test_inputs_naming_no_local_file_go_straight_to_the_run(
+        self, mocker: MockerFixture, source: dict[str, Any], inputs: dict[str, Any]
+    ) -> None:
         """Inputs naming no file on this machine need no preparation, so the signature is not even read."""
         client = _mocked_client(mocker)
-        inputs = {"text": "report.pdf is a word here, not a file", "page": "https://example.com/page.png", "nested": {"cover": None}}
-        request = HostedRunRequest(method_ref="github.com/Pipelex/methods/text_stats@v0.1.7", inputs=inputs)
+        request = HostedRunRequest.model_validate({**source, "inputs": inputs})
 
         outcome = await run_hosted(client=client, request=request)
 
         client.pipe_io.assert_not_awaited()
         client.upload_file.assert_not_awaited()
         assert client.start.await_args.kwargs["inputs"] == inputs
+        assert outcome.results is DONE
         assert outcome.pipe_ref is None
 
     @pytest.mark.asyncio
-    async def test_an_address_dependency_runs_with_inputs_naming_no_local_file(self, mocker: MockerFixture) -> None:
-        """pipe-io loads no package nothing shipped; with no file to upload it is not asked, and the run route fetches the dependency."""
-        client = _mocked_client(mocker, pipe_io_report=_invalid_report(verdict_json=HostedPipeIoVerdicts.UNSHIPPED_ADDRESS_DEPENDENCY))
-        request = HostedRunRequest(contents=BUNDLE_CONTENTS, inputs={"item": "a widget"})
-
-        outcome = await run_hosted(client=client, request=request)
-
-        client.pipe_io.assert_not_awaited()
-        assert client.start.await_args.kwargs["inputs"] == {"item": "a widget"}
-        assert outcome.results is DONE
-
-    @pytest.mark.asyncio
-    async def test_a_local_file_is_anchored_then_uploaded_before_the_run(self, mocker: MockerFixture, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("workspace_id", [WORKSPACE_ID, None], ids=["named", "not_named"])
+    async def test_a_local_file_is_anchored_then_uploaded_before_the_run(
+        self, mocker: MockerFixture, tmp_path: Path, workspace_id: str | None
+    ) -> None:
         """A relative file path resolves against the inputs file's directory, is uploaded, and the run gets the storage URI.
 
         The signature is read once: the upload is driven from that one answer, not from a second pipe-io request. pipe-io
-        and the run receive the same tree.
+        and the run receive the same tree. A stored file given as an input must be in the run's workspace, so the upload
+        names the one the start names.
         """
         (tmp_path / "docs").mkdir()
         (tmp_path / "docs" / "invoice.pdf").write_bytes(b"%PDF")
@@ -255,6 +261,7 @@ class TestHostedRun:
             pipe_code="summarize_report",
             inputs={"document": "docs/invoice.pdf", "notes": "see attached"},
             inputs_base_dir=tmp_path,
+            workspace_id=workspace_id,
         )
 
         outcome = await run_hosted(client=client, request=request)
@@ -263,7 +270,8 @@ class TestHostedRun:
         client.pipe_io.assert_awaited_once_with(PipeIORequest(contents=sent_contents, pipe_ref="summarize_report"))
         assert client.start.await_args.kwargs["contents"] == BUNDLE_CONTENTS
         client.prepare_inputs.assert_not_awaited()
-        client.upload_file.assert_awaited_once_with(str(tmp_path / "docs" / "invoice.pdf"), workspace_id=None)
+        client.upload_file.assert_awaited_once_with(str(tmp_path / "docs" / "invoice.pdf"), workspace_id=workspace_id)
+        assert client.start.await_args.kwargs["workspace_id"] == workspace_id
         assert client.start.await_args.kwargs["inputs"] == {"document": {"url": "pipelex-storage://uploads/abc.pdf"}, "notes": "see attached"}
         assert outcome.uploads == [upload]
         assert outcome.pipe_ref == HostedDescriptors.MIXED_FILE_POSITIONS_PIPE_REF
@@ -294,22 +302,6 @@ class TestHostedRun:
             assert "workspace_id" not in bodies[0]
         else:
             assert bodies[0]["workspace_id"] == workspace_id
-
-    @pytest.mark.asyncio
-    async def test_a_local_file_is_uploaded_to_the_workspace_the_run_goes_in(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        """A stored file given as an input must be in the run's workspace, so the upload names the one the start names."""
-        (tmp_path / "invoice.pdf").write_bytes(b"%PDF")
-        report = _valid_report(pipe_ref=HostedDescriptors.MIXED_FILE_POSITIONS_PIPE_REF, descriptor_json=HostedDescriptors.MIXED_FILE_POSITIONS)
-        client = _mocked_client(mocker, pipe_io_report=report)
-        client.upload_file.return_value = UploadRecord(
-            uri="pipelex-storage://uploads/invoice.pdf", filename="invoice.pdf", content_type="application/pdf", size=4
-        )
-        request = HostedRunRequest(contents=BUNDLE_CONTENTS, inputs={"document": "invoice.pdf"}, inputs_base_dir=tmp_path, workspace_id=WORKSPACE_ID)
-
-        await run_hosted(client=client, request=request)
-
-        client.upload_file.assert_awaited_once_with(str(tmp_path / "invoice.pdf"), workspace_id=WORKSPACE_ID)
-        assert client.start.await_args.kwargs["workspace_id"] == WORKSPACE_ID
 
     @pytest.mark.asyncio
     async def test_a_null_optional_file_beside_a_local_file_reaches_the_run_as_null(self, mocker: MockerFixture, tmp_path: Path) -> None:
@@ -438,7 +430,10 @@ class TestHostedRun:
             ),
             httpx.RemoteProtocolError("server disconnected"),
             json.JSONDecodeError("Expecting value", "<html>Bad gateway</html>", 0),
+            # A drift in the results body fails after the run completed: the run id still locates it.
+            ValidationError.from_exception_data("RunResults", [{"type": "missing", "loc": ("pipeline_run_id",), "input": {}}]),
         ],
+        ids=["unreachable", "remote_protocol", "not_json", "drifted_results"],
     )
     async def test_a_failure_while_following_a_started_run_keeps_its_id(self, mocker: MockerFixture, follow_error: Exception) -> None:
         """A paid run that is still going is not reported as a plain network failure: the error names it."""
@@ -454,19 +449,6 @@ class TestHostedRun:
         assert RUN_ID in error.message
         assert error.user_action is not None
         assert RUN_ID in error.user_action.detail
-
-    @pytest.mark.asyncio
-    async def test_a_results_body_that_does_not_parse_keeps_the_run_id(self, mocker: MockerFixture) -> None:
-        """A drift in the results body fails after the run completed: the run id still locates it."""
-        with pytest.raises(ValidationError) as drift:
-            RunResults.model_validate({"main_stuff": 1})
-        client = _mocked_client(mocker)
-        client.wait_for_result.side_effect = drift.value
-
-        with pytest.raises(HostedRunPollingError) as exc_info:
-            await run_hosted(client=client, request=HostedRunRequest(contents=BUNDLE_CONTENTS))
-
-        assert exc_info.value.pipeline_run_id == RUN_ID
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -654,10 +636,12 @@ class TestHostedRun:
 
         error = exc_info.value
         assert error.__cause__ is sdk_error
-        assert type(transport_error).__name__ in error.message
+        assert f"{type(transport_error).__name__}: {transport_error}" in error.message
         assert error.user_action is not None
         assert "run history" in error.user_action.detail
         assert "before running again" in error.user_action.detail
+        # One run request and never a second, on either route: each could start a paid run.
+        assert client.start.await_count + client.execute.await_count == 1
 
     @pytest.mark.asyncio
     async def test_a_tree_upload_that_fails_is_the_sdk_s_transfer_error_and_no_unknown_outcome(self, mocker: MockerFixture) -> None:
@@ -679,22 +663,18 @@ class TestHostedRun:
         client.wait_for_result.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_a_connection_reset_on_the_start_request_itself_is_an_unknown_outcome(self) -> None:
-        """A tree inline asks nothing before the start, so the reset is on the request that may have created the run."""
+    async def test_a_connection_reset_on_the_start_request_sends_no_second_one(self) -> None:
+        """Over the real SDK client, the start leaves this machine once: a resend after the reset could start a second paid run."""
         requested: list[str] = []
         sdk_client = _client_reset_on(path="/v1/start", requested=requested)
 
         try:
-            with pytest.raises(HostedRunOutcomeUnknownError) as exc_info:
+            with pytest.raises(HostedRunOutcomeUnknownError):
                 await run_hosted(client=sdk_client, request=HostedRunRequest(contents=BUNDLE_CONTENTS, pipe_code="entry"))
         finally:
             await sdk_client.close()
 
         assert requested == ["GET /v1/version", "POST /v1/start"]
-        cause = exc_info.value.__cause__
-        assert isinstance(cause, ApiUnreachableError)
-        assert cause.problem.code == "client.outcome_unknown"
-        assert f"ReadError: {CONNECTION_RESET}" in exc_info.value.message
 
     @pytest.mark.asyncio
     async def test_a_connection_reset_on_the_blob_request_of_a_large_tree_is_an_unreachable_api(self) -> None:

@@ -35,6 +35,10 @@ jobs:
   matrix-test:
     name: Tests (py3.11, shard ${{ matrix.group }}/8)
     runs-on: ubuntu-latest
+    # Every job here sets a limit in place of GitHub's default of 360 minutes. A job
+    # that reaches it ends `cancelled`, which the aggregator turns into a failed check.
+    # The shards' limit leaves room for pytest's own --timeout=180 to report first.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +47,6 @@ jobs:
       UV_PYTHON: "3.11"
       VIRTUAL_ENV: ${{ github.workspace }}/.venv
       ENV: dev
-      PIPELEX_HANG_DUMP_DIR: /tmp/pipelex-hang-dumps-${{ github.run_id }}-shard${{ matrix.group }}
     steps:
       - uses: actions/checkout@v4
 
@@ -62,26 +65,11 @@ jobs:
         if: matrix.group == 1
         run: make tp TEST=TestFundamentals
 
-      # FFmpeg, so the audio conversion integration tests (tests/integration/pipelex/tools/audio_conversion/)
-      # run its real argument lines instead of skipping. Ubuntu's build carries libopus and libmp3lame.
-      - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      # No FFmpeg here: the tests that need a real one skip in the shards and run
+      # in `Tests (ffmpeg)` below, which installs it once.
 
       - name: Run tests (shard ${{ matrix.group }}/8)
         run: SKIP_SLOW_TESTS=1 SPLITS=8 GROUP=${{ matrix.group }} make gha-tests
-
-      - name: Show hang dumps
-        if: failure()
-        run: |
-          if ls "$PIPELEX_HANG_DUMP_DIR"/* >/dev/null 2>&1; then
-            for dump_file in "$PIPELEX_HANG_DUMP_DIR"/*; do
-              echo "::group::$dump_file"
-              cat "$dump_file"
-              echo "::endgroup::"
-            done
-          else
-            echo "No hang dumps were produced."
-          fi
 
 # --------------------------------------------------------------------------
 # 2.  TypeScript emission gates — the two codegen tests that need node.
@@ -97,6 +85,7 @@ jobs:
   ts-emission-gates:
     name: Tests (ts emission gates)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       UV_PYTHON: "3.11"
       VIRTUAL_ENV: ${{ github.workspace }}/.venv
@@ -123,6 +112,50 @@ jobs:
         run: make test-ts-gates
 
 # --------------------------------------------------------------------------
+# 2b. The FFmpeg gate — the audio conversion tests that run a real FFmpeg
+#     (tests/integration/pipelex/tools/audio_conversion/), under
+#     PIPELEX_REQUIRE_FFMPEG, where an absent FFmpeg fails instead of skipping.
+#     One job, not an install on every shard: one test file needs the binary,
+#     and each install fetches some 66 MB from Ubuntu's mirror, which can
+#     trickle for many minutes (run 51014444894 held a shard for 18). Ubuntu's
+#     build carries libopus and libmp3lame. `.github/scripts/ffmpeg.sh` bounds
+#     and retries the index update and the download in one step, and installs
+#     from the fetched archives in another, so a slow mirror can only fail the
+#     download step. See docs/features/audio-conversion.md.
+# --------------------------------------------------------------------------
+  ffmpeg-tests:
+    name: Tests (ffmpeg)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      UV_PYTHON: "3.11"
+      VIRTUAL_ENV: ${{ github.workspace }}/.venv
+      ENV: dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv (with cache)
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install dependencies
+        run: make install
+
+      # Three 60 s index updates and three 150 s downloads at worst: 10.5 minutes.
+      - name: Download FFmpeg
+        timeout-minutes: 12
+        run: .github/scripts/ffmpeg.sh download
+
+      - name: Install FFmpeg
+        timeout-minutes: 5
+        run: .github/scripts/ffmpeg.sh install
+
+      - name: Run the FFmpeg gate
+        run: make test-ffmpeg-gate
+
+# --------------------------------------------------------------------------
 # 3.  The API server (`api/`, the `pipelex-api` workspace member) — its unit
 #     tests, in its own environment (`api/.venv`) against the pipelex of this
 #     commit. No path filter, for the reason `Lint (api)` gives: a library change
@@ -132,6 +165,7 @@ jobs:
   api-tests:
     name: Tests (api)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       UV_PYTHON: "3.11"
       ENV: dev
@@ -163,6 +197,7 @@ jobs:
   packages:
     name: Tests (packages)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -199,6 +234,7 @@ jobs:
   api-image:
     name: Tests (api image)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -216,7 +252,8 @@ jobs:
   tests-all:
     name: Tests (all)
     runs-on: ubuntu-latest
-    needs: [matrix-test, ts-emission-gates, api-tests, packages, api-image]
+    timeout-minutes: 5
+    needs: [matrix-test, ts-emission-gates, ffmpeg-tests, api-tests, packages, api-image]
     if: always()
 
     steps:
@@ -224,6 +261,7 @@ jobs:
         run: |
           if [ "${{ needs.matrix-test.result }}" != "success" ] || \
              [ "${{ needs.ts-emission-gates.result }}" != "success" ] || \
+             [ "${{ needs.ffmpeg-tests.result }}" != "success" ] || \
              [ "${{ needs.api-tests.result }}" != "success" ] || \
              [ "${{ needs.packages.result }}" != "success" ] || \
              [ "${{ needs.api-image.result }}" != "success" ]; then

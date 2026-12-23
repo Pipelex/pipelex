@@ -41,6 +41,7 @@ from typing_extensions import override
 from pipelex.core.stuffs.exceptions import StoredValueNotLoadedError
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.tools.misc.pretty import require_rich_for_rendering
+from pipelex.tools.typing.json_schema_cache import vary_json_schemas_by
 from pipelex.tools.typing.validation_exceptions import InputFreeValueError
 from pipelex.tools.uri.uri_resolver import describe_uri
 
@@ -57,7 +58,8 @@ STORED_VALUE_REFERENCE_FIELDS: tuple[str, ...] = ("url", *REFERENCE_METADATA_FIE
 StoredValue = str | dict[str, Any]
 
 # Whether the JSON schema being written is one a model generates from, set by `generation_schema()`.
-_IS_GENERATION_SCHEMA: ContextVar[bool] = ContextVar("is_generation_schema", default=False)
+# Its value joins the key of the JSON schemas kept per class (`json_schema_cache`), since it changes them.
+_IS_GENERATION_SCHEMA: ContextVar[bool] = vary_json_schemas_by(context_var=ContextVar("is_generation_schema", default=False))
 
 
 @contextmanager

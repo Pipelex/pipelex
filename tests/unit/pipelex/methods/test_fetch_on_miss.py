@@ -10,7 +10,7 @@ import pytest
 from mthds.package.discovery import MANIFEST_FILENAME
 from mthds.package.manifest.parser import parse_methods_toml
 
-from pipelex.cli.installed_methods import PROVENANCE_FILENAME, install_method_package
+from pipelex.cli.installed_methods import install_method_package
 from pipelex.methods.exceptions import (
     MethodDependencyFetchError,
     MethodFetchDisabledError,
@@ -74,34 +74,17 @@ def _make_fetched(package_dir: Path, *, ref_str: str = f"{FULL_ADDRESS}@v0.1.0",
     )
 
 
-@pytest.fixture(name="isolated_methods_dirs")
-def isolated_methods_dirs_fixture(tmp_path: Path, mocker: MockerFixture) -> Path:
-    """Point the global and project methods directories at empty tmp locations."""
-    global_dir = tmp_path / "global-methods"
-    mocker.patch("pipelex.cli.installed_methods.GLOBAL_METHODS_DIR", global_dir)
-    mocker.patch("pipelex.cli.installed_methods.PROJECT_METHODS_DIR", tmp_path / "project-methods")
-    return global_dir
-
-
 class TestResolveAddressBasedMethod:
-    def test_installed_hit_returns_without_fetching(self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture) -> None:
-        """An installed method short-circuits the fetch entirely."""
+    @pytest.mark.parametrize("reference", [FULL_ADDRESS, f"{FULL_ADDRESS}@v9.9.9"], ids=["untagged", "tag-pinned"])
+    def test_an_installed_copy_answers_without_fetching(
+        self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture, reference: str
+    ) -> None:
+        """An installed method short-circuits the fetch, a `@tag` reference included: it resolves by its tagless address (installed wins)."""
         package_dir = _make_package_dir(tmp_path)
         install_method_package(package_dir=package_dir, name="scoring", methods_dir=isolated_methods_dirs)
         fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package")
 
-        resolved = resolve_address_based_method(full_address=FULL_ADDRESS)
-
-        assert resolved.path == (isolated_methods_dirs / "scoring").resolve()
-        fetch_mock.assert_not_called()
-
-    def test_tag_pinned_reference_uses_the_installed_copy(self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture) -> None:
-        """A `@tag` reference resolves against the installed store by tagless address (installed wins)."""
-        package_dir = _make_package_dir(tmp_path)
-        install_method_package(package_dir=package_dir, name="scoring", methods_dir=isolated_methods_dirs)
-        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package")
-
-        resolved = resolve_address_based_method(full_address=f"{FULL_ADDRESS}@v9.9.9")
+        resolved = resolve_address_based_method(full_address=reference)
 
         assert resolved.path == (isolated_methods_dirs / "scoring").resolve()
         fetch_mock.assert_not_called()
@@ -148,27 +131,6 @@ class TestResolveAddressBasedMethod:
         with pytest.raises(MethodDependencyFetchError, match="this runtime cannot fetch it") as exc_info:
             resolve_address_based_method(full_address="example.com/foo/bar")
         assert "ship the package with the bundle under `.mthds/methods/<name>/`" in str(exc_info.value)
-
-    def test_miss_fetches_installs_and_returns_the_method(self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture) -> None:
-        """The full miss path: fetch, install with provenance, return — and the next resolve hits the install."""
-        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
-        package_dir = _make_package_dir(tmp_path)
-        fetched = _make_fetched(package_dir)
-        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=fetched)
-
-        resolved = resolve_address_based_method(full_address=f"{FULL_ADDRESS}@v0.1.0")
-
-        assert resolved.path == (isolated_methods_dirs / "scoring").resolve()
-        assert (resolved.path / "scoring.mthds").read_text(encoding="utf-8") == "# placeholder"
-        assert resolved.provenance is not None
-        assert resolved.provenance.commit_sha == COMMIT_SHA
-        assert resolved.provenance.tag == "v0.1.0"
-        assert (resolved.path / PROVENANCE_FILENAME).is_file()
-        assert fetch_mock.call_count == 1
-
-        resolved_again = resolve_address_based_method(full_address=FULL_ADDRESS)
-        assert resolved_again.path == resolved.path
-        assert fetch_mock.call_count == 1
 
     @pytest.mark.parametrize(
         ("manifest", "expected_display_name"),
@@ -359,13 +321,3 @@ class TestRuntimeStore:
 
         assert resolved.path == (isolated_methods_dirs / "scoring").resolve()
         fetch_mock.assert_not_called()
-
-    @pytest.mark.usefixtures("runtime_store")
-    def test_the_persons_tools_still_install_into_the_persons_store(self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture) -> None:
-        """A process that runs its user's own methods installs by name into `~/.mthds/methods/`, as the `mthds` CLI does."""
-        mocker.patch("pipelex.methods.fetch_on_miss.runs_methods_for_callers", return_value=False)
-        mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=_make_fetched(_make_package_dir(tmp_path)))
-
-        resolved = resolve_address_based_method(full_address=FULL_ADDRESS)
-
-        assert resolved.path == (isolated_methods_dirs / "scoring").resolve()

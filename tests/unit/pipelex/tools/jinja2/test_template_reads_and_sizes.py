@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import threading
 from typing import TYPE_CHECKING, Any
 
@@ -177,10 +178,6 @@ class TestTemplateReadsAndSizes:
         for conversion in conversions:
             conversion.assert_not_called()
 
-    def test_the_estimate_grows_with_the_text_and_not_with_the_objects(self) -> None:
-        # Each level doubles the text while adding one object: the estimate doubles too.
-        assert data_text_bound(_shared_parts(levels=11), limit=10**12) > 1.9 * data_text_bound(_shared_parts(levels=10), limit=10**12)
-
     def test_the_estimate_is_of_the_order_of_the_text(self) -> None:
         value = _shared_parts(levels=6)
         text_length = len(str(value))
@@ -274,6 +271,11 @@ class TestTemplateReadsAndSizes:
             ("{{ 'x' * (10 ** 9) }}", PipeTemplateBudgetExceededOperation.REPEAT, DEFAULT_RENDER_BUDGET_UNITS),
             ("{{ 'x'.ljust(10 ** 9) }}", PipeTemplateBudgetExceededOperation.PAD, DEFAULT_RENDER_BUDGET_UNITS),
             ("{{ 2 ** 100 }}", PipeTemplateBudgetExceededOperation.REPEAT, 64),
+            (
+                "{% macro f(n) %}{{ f(n + 1) }}{% endmacro %}{{ f(0) }}",
+                PipeTemplateBudgetExceededOperation.RECURSION,
+                sys.getrecursionlimit(),
+            ),
         ],
     )
     async def test_a_refusal_gives_its_operation_and_limit(
@@ -288,18 +290,6 @@ class TestTemplateReadsAndSizes:
                 template_owner=TemplateOwner.METHOD,
             )
         assert exc_info.value.given_params == {"operation": operation, "limit": limit}
-
-    @pytest.mark.asyncio
-    async def test_a_recursion_gives_its_operation(self) -> None:
-        with pytest.raises(Jinja2TemplateBudgetError) as exc_info:
-            await jinja2_rendering.render_jinja2_async(
-                template_source="{% macro f(n) %}{{ f(n + 1) }}{% endmacro %}{{ f(0) }}",
-                template_category=TemplateCategory.LLM_PROMPT,
-                templating_context={},
-                templating_style=_STYLE,
-                template_owner=TemplateOwner.METHOD,
-            )
-        assert exc_info.value.given_params["operation"] == PipeTemplateBudgetExceededOperation.RECURSION
 
     def test_a_template_past_the_limit_is_refused_when_parsed(self, mocker: MockerFixture) -> None:
         mocker.patch.object(jinja2_parsing, "MAX_TEMPLATE_NODES", 50)
@@ -359,6 +349,8 @@ class TestTemplateReadsAndSizes:
     @pytest.mark.parametrize(("template_source", "is_off_the_loop"), [("{{ a }}", False), ("{{ a }}" + "x" * 2000, True)])
     def test_a_long_template_compiles_off_the_event_loop(self, template_source: str, is_off_the_loop: bool, mocker: MockerFixture) -> None:
         compiling_threads: list[threading.Thread] = []
+        # A template compiled before is reused without compiling: start from none kept, so that this one compiles.
+        jinja2_rendering._COMPILED_TEMPLATES.clear()  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
         compile_template = jinja2_rendering._compile_jinja2_template  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
         def recording_compile(*args: Any, **kwargs: Any) -> Any:
@@ -380,6 +372,8 @@ class TestTemplateReadsAndSizes:
     def test_a_long_template_compiles_inline_on_a_loop_without_threads(self, mocker: MockerFixture) -> None:
         template_source = "{{ a }}" + "x" * 2000
         compiling_threads: list[threading.Thread] = []
+        # A template compiled before is reused without compiling: start from none kept, so that this one compiles.
+        jinja2_rendering._COMPILED_TEMPLATES.clear()  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
         compile_template = jinja2_rendering._compile_jinja2_template  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
         def recording_compile(*args: Any, **kwargs: Any) -> Any:

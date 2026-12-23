@@ -154,7 +154,17 @@ The tests that convert real recordings run FFmpeg on this machine and skip when 
 .venv/bin/pytest -q tests/integration/pipelex/tools/audio_conversion
 ```
 
-They make a two-second tone with FFmpeg itself, convert it from M4A and WAV into each target format, check each conversion's length, and check that bytes that are no recording are refused as unreadable. The test shards of `tests-check.yml` and `tests-full-check.yml` install Ubuntu's FFmpeg before they run, so CI runs these tests rather than skipping them.
+They make a two-second tone with FFmpeg itself, convert it from M4A and WAV into each target format, check each conversion's length, and check that bytes that are no recording are refused as unreadable.
+
+To run them where they may not skip, use the FFmpeg gate:
+
+```bash
+make test-ffmpeg-gate   # alias: make tfg
+```
+
+It sets `PIPELEX_REQUIRE_FFMPEG=1`, under which an FFmpeg missing from `PATH`, or one that cannot write the test tones, is a failure instead of a skip. It installs nothing: FFmpeg must already be on `PATH`.
+
+CI runs this target in jobs of their own, `Tests (ffmpeg)` in `tests-check.yml` and `Tests full (ffmpeg, py…)` for each Python version in `tests-full-check.yml`, which install Ubuntu's FFmpeg (it carries `libopus` and `libmp3lame`) and which the `Tests (all)` and `Tests full (all)` aggregates require. The test shards install no FFmpeg and skip these tests. Only one test file needs the binary, and each install fetches some 66 MB from Ubuntu's mirror, which can slow to a trickle for many minutes, so installing it once rather than on every shard keeps a slow mirror from holding a pull request. Those jobs run `.github/scripts/ffmpeg.sh` in two steps, each with its own time limit: the first refreshes the package index and downloads the archives, bounding each attempt (60 seconds for the index, 150 for the download) and retrying up to three times, since apt keeps the archives it finished and a retry resumes; the second installs from those archives without the network. A slow mirror can therefore only fail the download step, never interrupt the install.
 
 ## Related Documentation
 

@@ -7,9 +7,6 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from typing_extensions import override
 
 from pipelex.core.concepts.concept_factory import ConceptFactory
@@ -24,7 +21,6 @@ from pipelex.system.job_metadata import JobMetadata, OtelContext, RunMetadata
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.telemetry.current_span import PIPELEX_SPAN_ID_KEY
 from pipelex.system.telemetry.otel_constants import OTelConstants
-from pipelex.system.telemetry.telemetry_manager_abstract import TelemetryManagerAbstract
 from pipelex.tools.log.console_layouts import LogLayout
 from pipelex.tools.log.json_log_sink import LOGGER_KEY, MESSAGE_KEY, JsonLogSink
 from pipelex.tools.log.log_fields import LAYOUT_MARK, attached_field_names
@@ -34,6 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from opentelemetry.sdk.trace import ReadableSpan
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
     from pytest_mock import MockerFixture
 
     from pipelex.core.memory.working_memory import WorkingMemory
@@ -142,7 +139,7 @@ def _job_metadata(*, otel_context: OtelContext | None = None) -> JobMetadata:
 
 
 def _pipe_run_params(*, run_mode: PipeRunMode) -> PipeRunParams:
-    return PipeRunParams(run_mode=run_mode, batch_max_concurrency=1, pipe_stack_limit=10, max_pipe_runs=1000)
+    return PipeRunParams(run_mode=run_mode, batch_max_concurrency=1, pipe_stack_limit=10, max_pipe_runs=1000, max_loop_turns=10)
 
 
 async def _run(*, pipe: EndingPipe, run_mode: PipeRunMode = PipeRunMode.LIVE, otel_context: OtelContext | None = None) -> None:
@@ -180,16 +177,6 @@ def fixed_clock(mocker: MockerFixture) -> None:
     """Every run starts at the same reading and ends 1.25 s later, so its duration is known."""
     mocker.patch("pipelex.tools.log.summary_event.start_clock", return_value=STARTED_AT)
     mocker.patch("pipelex.tools.log.summary_fields.perf_counter", return_value=ENDED_AT)
-
-
-@pytest.fixture
-def span_exporter(mocker: MockerFixture) -> InMemorySpanExporter:
-    """The runtime's tracer, replaced by one exporting to memory, so the test reads back the spans the pipes started."""
-    exporter = InMemorySpanExporter()
-    provider = TracerProvider()
-    provider.add_span_processor(SimpleSpanProcessor(exporter))
-    mocker.patch.object(TelemetryManagerAbstract, "get_instance_tracer", return_value=provider.get_tracer(__name__))
-    return exporter
 
 
 @pytest.fixture
@@ -271,6 +258,11 @@ class TestLiveRunPipeEnd:
             ("describe_company", 1, outcome),
             ("build_profile", 0, outcome),
         ]
+        ending = "failed after 1.25 s error.type=PipeRunError" if child_fails else "done in 1.25 s"
+        assert [rendered_text(record=record).plain for record in run_ends] == [
+            f"   ↳ EndingPipe: describe_company {ending}",
+            f"EndingPipe: build_profile {ending}",
+        ]
 
     async def test_a_dry_run_ends_with_no_event_as_it_starts_with_no_announcement(self, caplog: pytest.LogCaptureFixture) -> None:
         with caplog.at_level(logging.INFO, logger=PIPE_LOGGER):
@@ -278,20 +270,6 @@ class TestLiveRunPipeEnd:
 
         assert not _records(caplog, message=PIPE_RUN_STARTS_MESSAGE)
         assert not _records(caplog, message=PIPE_RUN_ENDS_MESSAGE)
-
-    async def test_the_console_draws_the_end_in_the_pipe_tree_at_its_depth(self, caplog: pytest.LogCaptureFixture) -> None:
-        pipe = _make_pipe(code="build_profile", child=_make_pipe(code="describe_company"))
-        with caplog.at_level(logging.INFO, logger=PIPE_LOGGER):
-            await _run(pipe=pipe)
-            with pytest.raises(PipeRunError):
-                await _run(pipe=_make_pipe(code="describe_company", fails=True))
-
-        lines = [rendered_text(record=record).plain for record in _records(caplog, message=PIPE_RUN_ENDS_MESSAGE)]
-        assert lines == [
-            "   ↳ EndingPipe: describe_company done in 1.25 s",
-            "EndingPipe: build_profile done in 1.25 s",
-            "EndingPipe: describe_company failed after 1.25 s error.type=PipeRunError",
-        ]
 
     async def test_the_json_sink_writes_the_duration_and_the_depth_as_numbers(self, caplog: pytest.LogCaptureFixture) -> None:
         with caplog.at_level(logging.INFO, logger=PIPE_LOGGER):

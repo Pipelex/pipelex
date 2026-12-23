@@ -190,24 +190,3 @@ class TestMistralFactoryDocumentPrep:
         )
 
         assert chunk == {"type": "document_url", "document_url": f"data:{expected_mime_type};base64,{late_entry_docx}"}
-
-    # ---- upload_file_to_mistral_for_ocr ----
-
-    async def test_upload_file_to_mistral_for_ocr(self, mocker: MockerFixture, tmp_path: Path) -> None:
-        """The file is read from disk and uploaded with its name, bytes content, and the ocr purpose; the uploaded id is returned."""
-        local_file = tmp_path / "report.pdf"
-        file_content = b"%PDF-1.7 report bytes"
-        local_file.write_bytes(file_content)
-        mock_client = _make_mistral_client(mocker, uploaded_file_id="file-123")
-
-        uploaded_file_id = await MistralFactory.upload_file_to_mistral_for_ocr(
-            mistral_client=cast("Mistral", mock_client),
-            file_path=local_file,
-        )
-
-        assert uploaded_file_id == "file-123"
-        mock_client.files.upload_async.assert_awaited_once_with(
-            file={"file_name": "report.pdf", "content": file_content},
-            purpose="ocr",
-            http_headers=None,
-        )

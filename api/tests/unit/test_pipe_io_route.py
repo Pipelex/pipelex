@@ -217,15 +217,6 @@ class TestPipeIoRoute:
         assert body["default_pipe_ref"] is None
         _assert_keys(body, {pipe_ref})
 
-    def test_default_pipe_ref_is_the_manifest_main_pipe(self, install_method_package: Callable[..., Path]):
-        # The package's bundle declares no main_pipe; only its manifest names the entry pipe.
-        install_method_package(files={"documents.mthds": NO_MAIN_PIPE_MTHDS}, manifest_toml=STUB_METHOD_MANIFEST_NOMAIN_ENTRY)
-        client = _build_client()
-        body = _valid_arm(client, {"method_ref": STUB_METHOD_REF})
-        assert body["pipe_ref"] == "nomain.echo"
-        assert body["default_pipe_ref"] == "nomain.echo"
-        _assert_keys(body, {"nomain.echo"})
-
     def test_the_manifest_main_pipe_outranks_the_closures_declarations(self, install_method_package: Callable[..., Path]):
         # Two declaring domains would leave the closure without a default; the manifest settles it,
         # and it stays the default when the caller names another pipe.
@@ -285,14 +276,6 @@ class TestPipeIoRoute:
         assert body["pipe_ref"] is None
         assert body["default_pipe_ref"] is None
 
-    def test_a_manifest_main_pipe_is_the_pipe_of_the_domain_exporting_it(self):
-        # Both domains define `echo` and the manifest exports only `twin`'s: `smoke`'s pipe of the same code is no rival.
-        client = _build_client()
-        files = {"METHODS.toml": _echo_manifest(exporting_domains=["twin"]), **_files(VALID_MTHDS, COLLIDING_ECHO_LIST_MTHDS)}
-        body = _valid_arm(client, {"files": files})
-        assert body["pipe_ref"] == "twin.echo"
-        assert body["default_pipe_ref"] == "twin.echo"
-
     @pytest.mark.parametrize(
         "contents",
         [
@@ -313,14 +296,6 @@ class TestPipeIoRoute:
         body = _valid_arm(client, {"files": files, "pipe_ref": "smoke.echo"})
         assert body["default_pipe_ref"] is None
 
-    def test_a_main_pipe_one_domain_declares_and_defines_in_two_bundles_is_one_pipe(self):
-        # A signature in one bundle and its definition in another are one pipe of one domain, never an ambiguity.
-        client = _build_client()
-        manifest = _echo_manifest(exporting_domains=["research"]).replace("echo", "find_key_findings")
-        files = {"METHODS.toml": manifest, **_files(*HEADER_AND_DEFINITION_BATCH)}
-        body = _valid_arm(client, {"files": files})
-        assert body["default_pipe_ref"] == "research.find_key_findings"
-
     @pytest.mark.parametrize(
         ("files", "entry_pipe_ref", "code"),
         [
@@ -340,6 +315,24 @@ class TestPipeIoRoute:
                 "smoke.echo",
                 None,
                 id="exported-by-one-of-two",
+            ),
+            # Both domains define `echo` and the manifest exports only `twin`'s: `smoke`'s pipe of the same code, its own
+            # bundle's `main_pipe`, is no rival.
+            pytest.param(
+                {"METHODS.toml": _echo_manifest(exporting_domains=["twin"]), "a.mthds": VALID_MTHDS, "b.mthds": COLLIDING_ECHO_LIST_MTHDS},
+                "twin.echo",
+                None,
+                id="exported-by-the-other-of-two",
+            ),
+            # A signature in one bundle and its definition in another are one pipe of one domain, never an ambiguity.
+            pytest.param(
+                {
+                    "METHODS.toml": _echo_manifest(exporting_domains=["research"]).replace("echo", "find_key_findings"),
+                    **_files(*HEADER_AND_DEFINITION_BATCH),
+                },
+                "research.find_key_findings",
+                None,
+                id="declared-and-defined-in-two-bundles",
             ),
             pytest.param(
                 {"METHODS.toml": _echo_manifest(exporting_domains=["nomain"]), "main.mthds": VALID_MTHDS},
@@ -373,6 +366,7 @@ class TestPipeIoRoute:
         validate_response = client.post("/v1/validate", json={"files": files})
         run_tree = RequestTree.make_from_contents(contents={tree_path: text.encode("utf-8") for tree_path, text in files.items()})
         if entry_pipe_ref is not None:
+            assert response.json()["pipe_ref"] == entry_pipe_ref
             assert response.json()["default_pipe_ref"] == entry_pipe_ref
             assert validate_response.json()["default_pipe_ref"] == entry_pipe_ref
             assert select_tree_entry(tree=run_tree, method_label=REQUEST_METHOD_LABEL).pipe_ref == entry_pipe_ref
@@ -434,14 +428,6 @@ class TestPipeIoRoute:
         client = _build_client()
         body = _valid_arm(client, {"method_ref": STUB_METHOD_REF, "include_files": True})
         assert body["files"] == {"documents.mthds": VALID_MTHDS, "steps/wrap.mthds": SIBLING_MTHDS}
-
-    def test_a_manifest_sent_in_the_tree_names_the_default_pipe(self):
-        # A `METHODS.toml` at the root of a sent tree is the method's manifest, as a fetched package's is.
-        client = _build_client()
-        files = {"METHODS.toml": STUB_METHOD_MANIFEST_NOMAIN_ENTRY, "documents.mthds": NO_MAIN_PIPE_MTHDS}
-        body = _valid_arm(client, {"files": files})
-        assert body["pipe_ref"] == "nomain.echo"
-        assert body["default_pipe_ref"] == "nomain.echo"
 
     def test_the_manifest_examples_are_listed_beside_the_entry_pipe(self):
         """The manifest's `examples` are offered as written, and a method without a manifest offers none."""
@@ -692,14 +678,10 @@ class TestPipeIoRoute:
         ("payload", "expected_status"),
         [
             pytest.param({"files": {"main.mthds": VALID_MTHDS}}, 200, id="valid-arm"),
-            pytest.param({"files": {"main.mthds": NO_MAIN_PIPE_MTHDS}, "all_pipes": True, "include_files": True}, 200, id="all-pipes"),
             pytest.param({"files": {"main.mthds": VALID_MTHDS}, "pipe_ref": "smoke.not_a_pipe"}, 422, id="selection-422"),
             pytest.param({"files": {"main.mthds": NO_MAIN_PIPE_MTHDS}}, 422, id="no-entry-pipe-422"),
             # A manifest that does not parse is the method entry rule's refusal, as on a run naming no pipe.
             pytest.param({"files": {"METHODS.toml": "not toml [", "main.mthds": VALID_MTHDS}}, 422, id="invalid-manifest-422"),
-            pytest.param(
-                {"files": {"METHODS.toml": "not toml [", "main.mthds": VALID_MTHDS}, "pipe_ref": "smoke.echo"}, 200, id="invalid-manifest-named-pipe"
-            ),
         ],
     )
     def test_every_exit_tears_its_library_down(self, mocker: MockerFixture, payload: dict[str, Any], expected_status: int):

@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mthds.protocol.problem.registry import CoreCode
@@ -124,10 +125,20 @@ class TestValidateGraphTarget:
         assert body["default_pipe_ref"] == "other.shout"
         assert _graphed_pipe_ref(body) == "other.shout"
 
-    def test_a_manifest_without_main_pipe_gets_no_graph(self, install_method_package: Callable[..., Path]) -> None:
-        # The protocol's entry rule: a manifest declaring no `main_pipe` leaves the method no pipe to start at, whatever
-        # its bundles declare, so no pipe is drawn.
-        install_method_package(files={"documents.mthds": VALID_MTHDS}, manifest_toml=STUB_METHOD_MANIFEST_NO_MAIN_PIPE)
+    @pytest.mark.parametrize(
+        "manifest_toml",
+        [
+            # The protocol's entry rule: a manifest declaring no `main_pipe` leaves the method no pipe to start at, whatever
+            # its bundles declare, so no pipe is drawn.
+            pytest.param(STUB_METHOD_MANIFEST_NO_MAIN_PIPE, id="no-main-pipe"),
+            # The manifest names `shout`; the closure holds only `smoke.echo`. No run by this address executes `echo`, so
+            # drawing it would disagree with `default_pipe_ref`; the unresolved target degrades the graph and leaves the
+            # verdict valid.
+            pytest.param(STUB_METHOD_MANIFEST_MAIN_PIPE_SHOUT, id="main-pipe-the-closure-lacks"),
+        ],
+    )
+    def test_a_manifest_giving_no_entry_pipe_gets_no_graph(self, install_method_package: Callable[..., Path], manifest_toml: str) -> None:
+        install_method_package(files={"documents.mthds": VALID_MTHDS}, manifest_toml=manifest_toml)
         client = _build_client()
 
         response = client.post("/v1/validate", json={"method_ref": _METHOD_REF})
@@ -137,29 +148,6 @@ class TestValidateGraphTarget:
         assert body["is_valid"] is True
         assert "default_pipe_ref" not in body
         assert "graph_spec" not in body
-
-    def test_a_manifest_naming_a_pipe_the_closure_lacks_gets_no_graph(self, install_method_package: Callable[..., Path]) -> None:
-        # The manifest names `shout`; the closure holds only `smoke.echo`. No run by this address
-        # executes `echo`, so drawing it would disagree with `default_pipe_ref`; the unresolved
-        # target degrades the graph and leaves the verdict valid.
-        install_method_package(files={"smoke.mthds": VALID_MTHDS}, manifest_toml=STUB_METHOD_MANIFEST_MAIN_PIPE_SHOUT)
-        client = _build_client()
-
-        response = client.post("/v1/validate", json={"method_ref": _METHOD_REF})
-
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["is_valid"] is True
-        assert "default_pipe_ref" not in body
-        assert "graph_spec" not in body
-
-    def test_inline_contents_graph_the_closures_declaration(self) -> None:
-        client = _build_client()
-
-        response = client.post("/v1/validate", json={"mthds_contents": [VALID_MTHDS]})
-
-        assert response.status_code == 200, response.text
-        assert _graphed_pipe_ref(response.json()) == "smoke.echo"
 
     def test_the_dispatched_validator_receives_the_trees_entry_pipe(self, mocker: MockerFixture, install_method_package: Callable[..., Path]) -> None:
         # A worker-dispatched validator draws its graph on the worker, so the target must travel

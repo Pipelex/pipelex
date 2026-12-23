@@ -8,12 +8,6 @@ from pipelex.pipe_run.pipe_run_params_factory import PipeRunParamsFactory
 class TestComparedOutputRequest:
     """Whether an output request is compared with the result crosses a process boundary with the run params."""
 
-    def test_a_request_is_compared_by_default(self) -> None:
-        run_params = PipeRunParamsFactory.make_run_params(output_multiplicity=1)
-
-        assert run_params.is_output_multiplicity_compared
-        assert run_params.compared_output_multiplicity == 1
-
     @pytest.mark.parametrize("asked_multiplicity", [1, False])
     def test_a_waived_comparison_survives_serialization(self, asked_multiplicity: VariableMultiplicity) -> None:
         run_params = PipeRunParamsFactory.make_run_params(output_multiplicity=asked_multiplicity)

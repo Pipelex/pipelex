@@ -60,15 +60,17 @@ def _records_with_message(*, caplog: pytest.LogCaptureFixture, message: str) -> 
     return [record for record in caplog.records if record.name == delivery_executor_module.__name__ and record.getMessage() == message]
 
 
-def _mock_webhook_client(mocker: MockerFixture) -> None:
-    """Patch the delivery's HTTP client with one whose POST succeeds."""
+def _mock_webhook_client(mocker: MockerFixture) -> MockType:
+    """Patch the delivery's HTTP client with one whose POST succeeds, and return the mock of that POST."""
     mock_client = mocker.AsyncMock()
     mock_response = mocker.MagicMock()
     mock_response.raise_for_status = mocker.Mock()
     mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
-    mocker.patch.object(delivery_executor_module, "post_reading_status_only", new=mocker.AsyncMock(return_value=mock_response))
+    post_mock: MockType = mocker.AsyncMock(return_value=mock_response)
+    mocker.patch.object(delivery_executor_module, "post_reading_status_only", new=post_mock)
     mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
+    return post_mock
 
 
 def _make_failed_run_problem() -> PipelexProblem:
@@ -227,13 +229,7 @@ class TestDeliveryExecutor:
             assert key.count("/results/") == 1
 
     async def test_execute_webhook_only(self, mocker: MockerFixture) -> None:
-        mock_client = mocker.AsyncMock()
-        mock_response = mocker.MagicMock()
-        mock_response.raise_for_status = mocker.Mock()
-        mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
-        post_mock = mocker.patch.object(delivery_executor_module, "post_reading_status_only", new=mocker.AsyncMock(return_value=mock_response))
-        mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
+        post_mock = _mock_webhook_client(mocker)
 
         executor = DeliveryExecutor()
         assignment = DeliveryAssignment(
@@ -259,13 +255,7 @@ class TestDeliveryExecutor:
         assert "result_url" not in payload
 
     async def test_execute_webhook_with_custom_payload(self, mocker: MockerFixture) -> None:
-        mock_client = mocker.AsyncMock()
-        mock_response = mocker.MagicMock()
-        mock_response.raise_for_status = mocker.Mock()
-        mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
-        post_mock = mocker.patch.object(delivery_executor_module, "post_reading_status_only", new=mocker.AsyncMock(return_value=mock_response))
-        mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
+        post_mock = _mock_webhook_client(mocker)
 
         executor = DeliveryExecutor()
         assignment = DeliveryAssignment(
@@ -454,35 +444,24 @@ class TestDeliveryExecutor:
         assert "unit_costs" not in record
         assert "job_metadata" not in record
 
-    async def test_generate_result_files_usage_artifact_null_when_usage_off(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize("usage_assembly_error", [None, "usage event read failed"], ids=["usage_off", "assembly_failed"])
+    async def test_generate_result_files_usage_artifact_without_usages(self, mocker: MockerFixture, usage_assembly_error: str | None) -> None:
         """A run with usage assembly off still writes the artifact with explicit nulls, so a
         durable client can tell "usage off for this run" (file present, null) from "run
-        delivered before the artifact existed" (file absent).
+        delivered before the artifact existed" (file absent). A failed usage assembly surfaces
+        on the artifact instead of silently reading as "usage off".
         """
         mock_output = _make_output_mock(mocker)
         mock_output.working_memory_raw = None
         mock_output.working_memory.smart_dump.return_value = {"root": {}, "aliases": {}}
         mock_output.working_memory.resolve_main_stuff.return_value = _make_main_stuff()
         mock_output.graph_spec = None
+        mock_output.usage_assembly_error = usage_assembly_error
 
         files = await DeliveryExecutor().generate_result_files(mock_output, read_scope=None)
 
         usage_doc = json.loads(files["tokens_usages.json"].data.decode("utf-8"))
-        assert usage_doc == {"tokens_usages": None, "usage_assembly_error": None}
-
-    async def test_generate_result_files_usage_artifact_carries_assembly_error(self, mocker: MockerFixture) -> None:
-        """A failed usage assembly surfaces on the artifact instead of silently reading as "usage off"."""
-        mock_output = _make_output_mock(mocker)
-        mock_output.working_memory_raw = None
-        mock_output.working_memory.smart_dump.return_value = {"root": {}, "aliases": {}}
-        mock_output.working_memory.resolve_main_stuff.return_value = _make_main_stuff()
-        mock_output.graph_spec = None
-        mock_output.usage_assembly_error = "usage event read failed"
-
-        files = await DeliveryExecutor().generate_result_files(mock_output, read_scope=None)
-
-        usage_doc = json.loads(files["tokens_usages.json"].data.decode("utf-8"))
-        assert usage_doc == {"tokens_usages": None, "usage_assembly_error": "usage event read failed"}
+        assert usage_doc == {"tokens_usages": None, "usage_assembly_error": usage_assembly_error}
 
     async def test_generate_result_files_writes_the_graphspec_companions_typed(self, mocker: MockerFixture) -> None:
         """A run that carried its I/O artifacts delivers them beside graphspec.json, byte for byte as the
@@ -532,20 +511,18 @@ class TestDeliveryExecutor:
 
         assert b'id="mthds-pipe-io-artifacts"' in files["reactflow.html"].data
 
-    @pytest.mark.parametrize("has_sources", [True, False])
-    async def test_generate_result_files_embeds_the_methods_files_in_the_page(self, mocker: MockerFixture, has_sources: bool) -> None:
-        """The delivered page holds the files the run carried, and no such element when it carried none."""
+    async def test_generate_result_files_embeds_the_methods_files_in_the_page(self, mocker: MockerFixture) -> None:
+        """The delivered page holds the files the run carried, which stay out of its graphspec."""
         mock_output = _make_output_mock(mocker)
         mock_output.working_memory_raw = {"root": {"main_stuff": {"content": {"text": "hi"}}}, "aliases": {}}
         mock_output.graph_spec = _make_graph_spec()
-        if has_sources:
-            mock_output.method_sources = [MethodSource(name="main.mthds", content="THE METHOD TEXT")]
+        mock_output.method_sources = [MethodSource(name="main.mthds", content="THE METHOD TEXT")]
 
         files = await DeliveryExecutor().generate_result_files(mock_output, read_scope=None)
 
         page = files["reactflow.html"].data.decode("utf-8")
-        assert ('id="mthds-sources"' in page) is has_sources
-        assert ("THE METHOD TEXT" in page) is has_sources
+        assert 'id="mthds-sources"' in page
+        assert "THE METHOD TEXT" in page
         assert "THE METHOD TEXT" not in files["graphspec.json"].data.decode("utf-8")
 
     async def test_generate_result_files_omits_the_companions_without_artifacts(self, mocker: MockerFixture) -> None:
@@ -577,13 +554,8 @@ class TestDeliveryExecutor:
             assert file_name not in files
 
     async def test_try_local_hydrate_stuff_returns_typed_for_builtin(self) -> None:
-        from pipelex.core.stuffs.text_content import TextContent  # ruff: ignore[import-outside-top-level]
-        from pipelex.runtime_hub import get_class_registry  # ruff: ignore[import-outside-top-level]
-
-        registry = get_class_registry()
-        if not registry.has_class(name="TextContent"):
-            registry.register_class(TextContent)
-
+        """A crate-free delivery worker has no current library; a native ref still resolves, from the pinned native set."""
+        assert get_current_library_id_or_none() is None
         stuff_raw = {
             "stuff_code": "test",
             "stuff_name": "greeting",
@@ -594,6 +566,8 @@ class TestDeliveryExecutor:
         result = DeliveryExecutor.try_local_hydrate_stuff(stuff_raw)
 
         assert result is not None
+        assert result.concept.concept_ref == "native.Text"
+        assert result.concept.structure_class_name == "TextContent"
         assert isinstance(result.content, TextContent)
         assert result.content.text == "Hello!"
 
@@ -693,18 +667,6 @@ class TestDeliveryExecutor:
         assert result is None
         assert warn_spy.call_count == 1
         assert "concept ref string" in str(warn_spy.call_args)
-
-    async def test_try_local_hydrate_stuff_resolves_the_native_concept_without_a_library(self) -> None:
-        """A crate-free delivery worker has no current library; a native ref still resolves, from the pinned native set."""
-        assert get_current_library_id_or_none() is None
-
-        stuff_raw = {"stuff_code": "test", "stuff_name": "greeting", "concept": "native.Text", "content": {"text": "Hello!"}}
-
-        result = DeliveryExecutor.try_local_hydrate_stuff(stuff_raw)
-
-        assert result is not None
-        assert result.concept.concept_ref == "native.Text"
-        assert result.concept.structure_class_name == "TextContent"
 
     @pytest.mark.parametrize("malformed_ref", ["native..Text", "native.", ".Text"])
     async def test_try_local_hydrate_stuff_renders_raw_on_a_malformed_ref(self, malformed_ref: str) -> None:
@@ -937,13 +899,7 @@ class TestDeliveryExecutor:
 
         The operator's webhook reads the diagnostics, the provider's own message among them; a caller's never does.
         """
-        mock_client = mocker.AsyncMock()
-        mock_response = mocker.MagicMock()
-        mock_response.raise_for_status = mocker.Mock()
-        mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
-        post_mock = mocker.patch.object(delivery_executor_module, "post_reading_status_only", new=mocker.AsyncMock(return_value=mock_response))
-        mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
+        post_mock = _mock_webhook_client(mocker)
 
         problem = _make_failed_run_problem()
 
@@ -979,13 +935,7 @@ class TestDeliveryExecutor:
 
     async def test_caller_webhooks_share_one_projection_that_fails_closed_on_an_unknown_code(self, mocker: MockerFixture) -> None:
         """Every caller webhook reads one caller view, built once, and a code this process does not know keeps no operator step."""
-        mock_client = mocker.AsyncMock()
-        mock_response = mocker.MagicMock()
-        mock_response.raise_for_status = mocker.Mock()
-        mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
-        post_mock = mocker.patch.object(delivery_executor_module, "post_reading_status_only", new=mocker.AsyncMock(return_value=mock_response))
-        mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
+        post_mock = _mock_webhook_client(mocker)
         projection_spy = mocker.spy(delivery_executor_module, "caller_view_of")
 
         problem = PipelexProblem.model_validate(ProblemViewsCases.UNKNOWN_OPERATOR_PROBLEM)
@@ -1016,15 +966,10 @@ class TestDeliveryExecutor:
             assert ProblemViewsCases.PRIVATE_HOST_FILE not in json.dumps(caller_error)
         assert errors_by_url["https://example.com/operator"] == problem.to_wire()
 
-    async def test_webhook_omits_error_when_problem_is_none(self, mocker: MockerFixture) -> None:
-        """A completed delivery (no problem) must not introduce an ``error`` field in the payload."""
-        mock_client = mocker.AsyncMock()
-        mock_response = mocker.MagicMock()
-        mock_response.raise_for_status = mocker.Mock()
-        mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
-        post_mock = mocker.patch.object(delivery_executor_module, "post_reading_status_only", new=mocker.AsyncMock(return_value=mock_response))
-        mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
+    @pytest.mark.parametrize("status", [DeliveryStatus.COMPLETED, DeliveryStatus.FAILED])
+    async def test_webhook_omits_error_when_problem_is_none(self, mocker: MockerFixture, status: DeliveryStatus) -> None:
+        """A delivery with no problem must not introduce an ``error`` field in the payload, a FAILED one included."""
+        post_mock = _mock_webhook_client(mocker)
 
         executor = DeliveryExecutor()
         assignment = DeliveryAssignment(webhooks=[WebhookTarget(url="https://example.com/callback")])
@@ -1033,46 +978,13 @@ class TestDeliveryExecutor:
             pipe_output=None,
             storage_scope="test-user",
             read_scope=None,
-            pipeline_run_id="plr-success",
+            pipeline_run_id="plr-no-problem",
             delivery_assignment=assignment,
-            status=DeliveryStatus.COMPLETED,
+            status=status,
         )
 
         payload = post_mock.call_args.kwargs["json_body"]
-        assert payload["status"] == DeliveryStatus.COMPLETED
-        assert "error" not in payload
-
-    async def test_webhook_omits_error_when_failed_status_with_none_problem(self, mocker: MockerFixture) -> None:
-        """A FAILED delivery with ``problem=None`` must not introduce an ``error`` field in the payload.
-
-        The COMPLETED case is pinned by ``test_webhook_omits_error_when_problem_is_none``,
-        but the FAILED case is not — a future regression defaulting ``error`` to ``{}``
-        on FAILED would slip through. ``_notify_webhook`` only writes
-        ``payload["error"]`` when ``problem is not None``, regardless of status.
-        """
-        mock_client = mocker.AsyncMock()
-        mock_response = mocker.MagicMock()
-        mock_response.raise_for_status = mocker.Mock()
-        mock_client.__aenter__ = mocker.AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = mocker.AsyncMock(return_value=False)
-        post_mock = mocker.patch.object(delivery_executor_module, "post_reading_status_only", new=mocker.AsyncMock(return_value=mock_response))
-        mocker.patch("pipelex.pipe_run.delivery_executor.httpx.AsyncClient", return_value=mock_client)
-
-        executor = DeliveryExecutor()
-        assignment = DeliveryAssignment(webhooks=[WebhookTarget(url="https://example.com/callback")])
-
-        await executor.execute(
-            pipe_output=None,
-            storage_scope="test-user",
-            read_scope=None,
-            pipeline_run_id="plr-failed-no-problem",
-            delivery_assignment=assignment,
-            status=DeliveryStatus.FAILED,
-            problem=None,
-        )
-
-        payload = post_mock.call_args.kwargs["json_body"]
-        assert payload["status"] == DeliveryStatus.FAILED
+        assert payload["status"] == status
         assert "error" not in payload
 
     async def test_the_storage_completion_line_names_the_run_through_its_context(

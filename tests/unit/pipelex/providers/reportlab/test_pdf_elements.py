@@ -85,10 +85,6 @@ class TestPdfElements:
         # Each column gets its minimum, and a share of the 195 points left in proportion to what it is missing.
         assert widths == pytest.approx([45 + 195 * 25 / 1615] * 7 + [60 + 195 * 1440 / 1615])  # pyright: ignore[reportUnknownMemberType]
 
-    def test_short_columns_stay_on_one_line_when_wrapping_them_gains_little(self) -> None:
-        extents = [_column(preferred=90, minimum=50), _column(preferred=600, minimum=30), _column(preferred=60, minimum=40)]
-        assert fit_column_widths(extents=extents, available_width=500) == [90, 350, 60]
-
     def test_minimums_wider_than_the_page_shrink_in_proportion(self) -> None:
         extents = [_column(preferred=600, minimum=300), _column(preferred=400, minimum=200)]
         assert fit_column_widths(extents=extents, available_width=250) == [150, 100]

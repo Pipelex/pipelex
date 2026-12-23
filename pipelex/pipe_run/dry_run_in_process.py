@@ -9,6 +9,9 @@ and the protocol's `validate` graph arm calls this function: sharing a module wo
 an import cycle through `runner`.
 """
 
+from collections.abc import Generator
+from contextlib import contextmanager
+
 from polyfactory.exceptions import FactoryException
 
 from pipelex import log
@@ -28,8 +31,10 @@ from pipelex.pipeline.execution_seams import prepare_pipe_job
 from pipelex.pipeline.pipeline_factory import PipelineFactory
 from pipelex.runtime_hub import scoped_content_generator, scoped_event_log
 from pipelex.system.caller_identity import CallerIdentity, scoped_caller_identity
+from pipelex.system.configuration.configs import PipelineExecutionConfig
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.system.storage_scope import DRY_RUN_STORAGE_SCOPE, DRY_RUN_USER_ID
+from pipelex.system.trace_context import TraceContext
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tracing.in_memory_event_log import InMemoryEventLog
 
@@ -93,6 +98,57 @@ def _graph_target_fields(*, pipe: PipeAbstract | None, target: str) -> dict[str,
     return {"pipe_code": target}
 
 
+def graph_dry_run_execution_config() -> PipelineExecutionConfig:
+    """The execution config of a dry run that traces its graph: mock inputs, and the graph generated."""
+    return get_config().interpreter.pipeline_execution.with_execution_overrides(
+        generate_graph=True,
+        mock_inputs=True,
+    )
+
+
+@contextmanager
+def tracing_graph_in_memory(
+    *, pipe: PipeAbstract, pipeline_run_id: str, execution_config: PipelineExecutionConfig
+) -> Generator[TraceContext, None, None]:
+    """Open a graph tracer for a dry run of ``pipe`` that traces into an in-memory event log, and close it on the way out.
+
+    The tracer is opened at ``graph_id=pipeline_run_id`` and the scope installs its in-memory event log, so emit and
+    assemble share one transport: the run's ``PipeRun.run`` closes the tracer by ``pipeline_run_id`` and assembles the
+    ``GraphSpec`` onto its output, and this scope closes it again on the way out, a no-op after a completed run, as a
+    safety net for a failure before the run owns it (``prepare_pipe_job`` raising): an entry in the process-wide
+    ``GraphTracerManager`` must never outlive the dry run. Usage events are not emitted: a dry run is not billed.
+
+    Args:
+        pipe: The pipe the dry run starts at, which the graph is drawn from.
+        pipeline_run_id: The run id of the dry run, which keys its tracer.
+        execution_config: The dry run's execution config (:func:`graph_dry_run_execution_config`).
+
+    Yields:
+        The trace context to put on the dry run's job.
+    """
+    event_log = InMemoryEventLog()
+    graph_tracer_manager = GraphTracerManager.get_or_create_instance()
+    trace_context = graph_tracer_manager.open_tracer(
+        graph_id=pipeline_run_id,
+        data_inclusion=execution_config.graph.data_inclusion,
+        pipeline_ref_domain=pipe.domain_code,
+        pipeline_ref_main_pipe=pipe.code,
+        event_log=event_log,
+        workflow_id="direct",
+        pipeline_run_id=pipeline_run_id,
+        emit_graph_events=True,
+        emit_usage_events=False,
+        # Validate builds the I/O artifacts once, for its report; this dry run keeps only the graph.
+        describe_pipe_io=False,
+        run_mode=PipeRunMode.DRY,
+    )
+    try:
+        with scoped_event_log(event_log):
+            yield trace_context
+    finally:
+        graph_tracer_manager.close_tracer(pipeline_run_id)
+
+
 async def dry_run_pipe_in_process(pipe: PipeAbstract, *, library_id: str, caller_identity: CallerIdentity | None = None) -> GraphSpec:
     """Dry-run ``pipe`` against an already-open library fully in-process, tracing the graph in memory.
 
@@ -131,12 +187,8 @@ async def dry_run_pipe_in_process(pipe: PipeAbstract, *, library_id: str, caller
     Raises:
         DryRunGraphNotProducedError: If the dry-run completes without producing a graph spec.
     """
-    execution_config = get_config().interpreter.pipeline_execution.with_execution_overrides(
-        generate_graph=True,
-        mock_inputs=True,
-    )
+    execution_config = graph_dry_run_execution_config()
     pipeline_run_id = f"dry_run_graph_{PipelineFactory.make_pipeline_run_id()}"
-    event_log = InMemoryEventLog()
 
     # Local, direct execution primitives — NOT get_pipe_run() (a Temporal hub would spawn a
     # workflow). Keep the router instance: the scope installs it for nested sub-pipes.
@@ -147,57 +199,37 @@ async def dry_run_pipe_in_process(pipe: PipeAbstract, *, library_id: str, caller
     pipe_run = PipeRun(pipe_router=pipe_router, reports_usage_stats=False, reports_errors=False)
     content_generator = ContentGenerator.make_inline()
 
-    graph_tracer_manager = GraphTracerManager.get_or_create_instance()
-    trace_context = graph_tracer_manager.open_tracer(
-        graph_id=pipeline_run_id,
-        data_inclusion=execution_config.graph.data_inclusion,
-        pipeline_ref_domain=pipe.domain_code,
-        pipeline_ref_main_pipe=pipe.code,
-        event_log=event_log,
-        workflow_id="direct",
-        pipeline_run_id=pipeline_run_id,
-        emit_graph_events=True,
-        emit_usage_events=False,
-        # Validate builds the I/O artifacts once, for its report; this dry run keeps only the graph.
-        describe_pipe_io=False,
-        run_mode=PipeRunMode.DRY,
-    )
-    try:
-        with (
-            scoped_caller_identity(caller_identity=caller_identity) as effective_caller_identity,
-            scoped_event_log(event_log),
-            scoped_pipe_router(pipe_router),
-            scoped_content_generator(content_generator),
-        ):
-            pipe_job = await prepare_pipe_job(
-                pipe=pipe,
-                library_id=library_id,
-                execution_config=execution_config,
-                pipe_run_mode=PipeRunMode.DRY,
-                pipeline_run_id=pipeline_run_id,
-                # The caller the dry run is done for, so its pipe runs are attributed to
-                # them; `DRY_RUN_USER_ID` says there is none.
-                user_id=effective_caller_identity.user_id if effective_caller_identity is not None else DRY_RUN_USER_ID,
-                extras=effective_caller_identity.extras if effective_caller_identity is not None else None,
-                # A dry run provably stores nothing, but `storage_scope` is
-                # required — so it says so, loudly and greppably, instead of
-                # inheriting a default. A silent default on this field is
-                # exactly how the shared `anonymous/` namespace grew: a
-                # placeholder never meant to reach storage became the key
-                # prefix for every run. If `dry-run-no-storage` ever appears as
-                # an S3 prefix, a dry run stored something and that is the bug.
-                storage_scope=DRY_RUN_STORAGE_SCOPE,
-                # A dry run on mock inputs reads nothing a caller named, so it is unscoped.
-                read_scope=None,
-                trace_context=trace_context,
-            )
-            # PipeRun.run's finally closes the tracer by pipeline_run_id and assembles the
-            # GraphSpec from the scoped in-memory log onto pipe_output.
-            pipe_output = await pipe_run.run(pipe_job)
-    finally:
-        # Safety net for failures before PipeRun.run owns the tracer (e.g. prepare_pipe_job
-        # raising): close_tracer pops by key, so this is a no-op after a completed run.
-        graph_tracer_manager.close_tracer(pipeline_run_id)
+    with (
+        scoped_caller_identity(caller_identity=caller_identity) as effective_caller_identity,
+        tracing_graph_in_memory(pipe=pipe, pipeline_run_id=pipeline_run_id, execution_config=execution_config) as trace_context,
+        scoped_pipe_router(pipe_router),
+        scoped_content_generator(content_generator),
+    ):
+        pipe_job = await prepare_pipe_job(
+            pipe=pipe,
+            library_id=library_id,
+            execution_config=execution_config,
+            pipe_run_mode=PipeRunMode.DRY,
+            pipeline_run_id=pipeline_run_id,
+            # The caller the dry run is done for, so its pipe runs are attributed to
+            # them; `DRY_RUN_USER_ID` says there is none.
+            user_id=effective_caller_identity.user_id if effective_caller_identity is not None else DRY_RUN_USER_ID,
+            extras=effective_caller_identity.extras if effective_caller_identity is not None else None,
+            # A dry run provably stores nothing, but `storage_scope` is
+            # required — so it says so, loudly and greppably, instead of
+            # inheriting a default. A silent default on this field is
+            # exactly how the shared `anonymous/` namespace grew: a
+            # placeholder never meant to reach storage became the key
+            # prefix for every run. If `dry-run-no-storage` ever appears as
+            # an S3 prefix, a dry run stored something and that is the bug.
+            storage_scope=DRY_RUN_STORAGE_SCOPE,
+            # A dry run on mock inputs reads nothing a caller named, so it is unscoped.
+            read_scope=None,
+            trace_context=trace_context,
+        )
+        # PipeRun.run's finally closes the tracer by pipeline_run_id and assembles the
+        # GraphSpec from the scoped in-memory log onto pipe_output.
+        pipe_output = await pipe_run.run(pipe_job)
 
     if not pipe_output.graph_spec:
         msg = f"In-process dry-run of pipe '{pipe.pipe_ref}' did not produce a graph spec"

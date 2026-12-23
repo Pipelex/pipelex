@@ -324,6 +324,7 @@ PipeJudgeInputCapabilityError | model.capability_unsupported
 PipeLLMFactoryError | one of method.template_invalid, method.schema_violation
 PipeLibraryError | one of method.name_conflict, method.ref_ambiguous, method.signature_mismatch, request.unsupported, runtime.unexpected
 PipeLoadRefusalError | inherits cause, else method.schema_violation
+PipeLoopTurnLimitError | pipelex.deployment.loop_turn_limit_exceeded
 PipeNotFoundError | method.pipe_unresolved
 PipeOperatorModelAvailabilityError | inherits cause, else model.unavailable
 PipeOperatorModelChoiceError | inherits cause, else model.unknown

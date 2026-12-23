@@ -20,7 +20,6 @@ from pipelex.tools.misc.fetched_file_checks import fetched_file_constraints_in_f
 from pipelex.tools.misc.file_fetch_utils import fetch_file_and_content_type_from_url_httpx
 from tests.unit.pipelex.pipe_machinery.received_table import (
     CALLERS_FILES,
-    CALLERS_TABLE,
     CSV_BYTES,
     PRODUCED_TABLE,
     TABLE_URL,
@@ -75,14 +74,6 @@ class TestFetchedInputFormats:
             await fetch_workbook()
         assert raised.value.own_error_code == "pipe.output_invalid"
         assert raised.value.problem_params() == {"pipe": "read_scores", "output_concept": "native.Document", "fields": ["mime_type"]}
-
-    async def test_a_file_the_caller_gave_is_refused_as_the_caller_s(self):
-        with (
-            checking_fetched_files(constraints=table_constraints(entry_file_reads=CALLERS_TABLE)),
-            pytest.raises(PipelineInputFileFormatError) as raised,
-        ):
-            await fetch_workbook()
-        assert raised.value.own_error_code == "input.invalid"
 
     async def test_a_file_a_plural_slot_holds_twice_is_one_constraint(self):
         memory = WorkingMemoryFactory.make_empty()

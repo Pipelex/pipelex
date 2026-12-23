@@ -56,7 +56,8 @@ class TestValidateEnvelope:
         # Runnability verdict + best-effort graph (main_pipe declared → graph produced).
         assert body["pending_signatures"] == []
         assert body["is_runnable"] is True
-        assert body["graph_spec"] is not None
+        assert body["graph_spec"]["pipeline_ref"]["domain"] == "smoke"
+        assert body["graph_spec"]["pipeline_ref"]["main_pipe"] == "echo"
 
         # Wire extras the Studio depends on.
         assert body["mthds_contents"] == [VALID_MTHDS]

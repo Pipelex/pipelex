@@ -18,6 +18,7 @@ from pipelex.libraries.exceptions import LibraryError, LibraryLoadingError
 from pipelex.libraries.pipe.exceptions import PipeLibraryError, PipeNotFoundError
 from pipelex.libraries.pipe.pipe_library import PipeLibrary
 from pipelex.libraries.pipe.pipe_suggestions import close_pipe_refs
+from pipelex.libraries.pipe_loops import check_pipe_loops_have_exits
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_machinery.pipe_blueprint import PipeType
 from pipelex.tools.typing.pydantic_utils import empty_list_factory_of
@@ -265,6 +266,10 @@ class Library(BaseModel):
                             message=msg,
                             params={"candidates": close_pipe_refs(name=sub_pipe_code, pipe_refs=candidate_refs)},
                         ) from pipe_error
+
+        # Pipes may call each other round a loop when a condition on it can leave it; a loop no condition can leave is
+        # refused now, naming it, before any pipe is judged against the pipes it calls.
+        check_pipe_loops_have_exits(pipes=self.pipe_library.root.values(), resolve_pipe=self.pipe_library.get_optional_pipe)
 
         for pipe in self._pipes_in_validation_order():
             # Skip full validation for pipe controllers with unresolved cross-package dependencies

@@ -1,0 +1,43 @@
+domain      = "coverage_library"
+description = "An invented library of pipes with no main pipe: two sequences share a pipe, run on the same inputs"
+
+[pipe.translate_then_shorten]
+type = "PipeSequence"
+description = "Translate a text, then shorten it"
+inputs = { source_text = "Text" }
+output = "Text"
+steps = [
+  { pipe = "translate_text", result = "translation" },
+  { pipe = "shorten_translation", result = "short_translation" },
+]
+
+[pipe.translate_then_title]
+type = "PipeSequence"
+description = "Translate a text, then title it"
+inputs = { source_text = "Text" }
+output = "Text"
+steps = [
+  { pipe = "translate_text", result = "translation" },
+  { pipe = "title_translation", result = "title" },
+]
+
+[pipe.translate_text]
+type        = "PipeLLM"
+description = "Translate a text"
+inputs      = { source_text = "Text" }
+output      = "Text"
+prompt      = "Translate: $source_text"
+
+[pipe.shorten_translation]
+type        = "PipeLLM"
+description = "Shorten a translation"
+inputs      = { translation = "Text" }
+output      = "Text"
+prompt      = "Shorten: $translation"
+
+[pipe.title_translation]
+type        = "PipeLLM"
+description = "Title a translation"
+inputs      = { translation = "Text" }
+output      = "Text"
+prompt      = "Title: $translation"

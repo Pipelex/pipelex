@@ -55,11 +55,6 @@ def _returns_a_list_holding_a_dict(working_memory: WorkingMemory) -> list[dict[s
     return [{"parcel": "7"}]
 
 
-def _returns_a_list_holding_a_number(working_memory: WorkingMemory) -> list[Any]:
-    _ = working_memory
-    return [TextContent(text="line 7"), 7]
-
-
 class _TimedOutExecutor(PipeFuncExecutorProtocol):
     """An executor whose own seam fails: the function ran past its timeout."""
 
@@ -156,7 +151,9 @@ async def _failure_of(*, pipe_func: PipeFunc, executor: PipeFuncExecutorProtocol
         await pipe_func._live_run_operator_pipe(  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
             job_metadata=job_metadata,
             working_memory=WorkingMemoryFactory.make_empty(),
-            pipe_run_params=PipeRunParams(run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, max_pipe_runs=1000, batch_max_concurrency=None),
+            pipe_run_params=PipeRunParams(
+                run_mode=PipeRunMode.LIVE, pipe_stack_limit=10, max_pipe_runs=1000, max_loop_turns=10, batch_max_concurrency=None
+            ),
         )
     return exc_info.value
 
@@ -221,19 +218,25 @@ class TestPipeFuncFailureCode:
         assert failure.to_problem(view=ProblemView.CALLER).code == expected_code
 
     @pytest.mark.parametrize(
-        ("failure", "expected_error"),
+        ("failure", "expected_error", "expected_code"),
         [
-            (PipeFuncRaisedError(f"KeyError: {_FUNCTION_TEXT}"), "Error: The function raised an exception"),
+            (
+                PipeFuncRaisedError(f"KeyError: {_FUNCTION_TEXT}").with_params(function="ledger_funcs.lines.read_line"),
+                "Error: The function raised an exception",
+                CoreCode.PIPE_FUNCTION_RAISED,
+            ),
             (
                 PipeFuncExecutionError(f"The function failed in the sandbox: {_FUNCTION_TEXT}"),
                 "Error: PipeFuncExecutionError (runtime.unexpected)",
+                CoreCode.RUNTIME_UNEXPECTED,
             ),
-            (ConnectionResetError(f"The sandbox closed the call: {_FUNCTION_TEXT}"), "Error: ConnectionResetError"),
+            (ConnectionResetError(f"The sandbox closed the call: {_FUNCTION_TEXT}"), "Error: ConnectionResetError", CoreCode.RUNTIME_UNEXPECTED),
             (
                 make_recovered_function_raised(
                     pipe="read_line", function="ledger_funcs.lines.read_line", message=f"The function raised in the sandbox: {_FUNCTION_TEXT}"
                 ),
                 "Error: RecoveredProblemError (pipe.function_raised)",
+                CoreCode.PIPE_FUNCTION_RAISED,
             ),
         ],
         ids=["function_raised_far_away", "coded_seam_failure", "foreign_transport_failure", "recovered_function_raised"],
@@ -245,8 +248,12 @@ class TestPipeFuncFailureCode:
         mocker: MockerFixture,
         failure: Exception,
         expected_error: str,
+        expected_code: ErrorCode,
     ) -> None:
-        """Whatever an executor raised, its text can hold the function's own, which quotes the run's inputs: the step names its class."""
+        """Whatever an executor raised, its text can hold the function's own, which quotes the run's inputs: the step names its class.
+
+        The step's trace record reads the code the failure reports, which for the carrier of a sandbox's report is the one it carries.
+        """
         load_empty_library()
         mocker.patch("pipelex.pipe_operators.func.pipe_func.is_pipe_func_sandbox_hosted", return_value=True)
 
@@ -254,42 +261,21 @@ class TestPipeFuncFailureCode:
 
         assert step_failure.message.endswith(expected_error)
         assert _FUNCTION_TEXT not in step_failure.message
-
-    @pytest.mark.asyncio
-    async def test_a_function_that_raised_in_a_sandbox_is_the_step_s_traced_failure(
-        self, load_empty_library: Callable[[], str], mocker: MockerFixture
-    ) -> None:
-        """The carrier of the sandbox's report declares `runtime.unexpected`: the step's trace record reads the code it carries."""
-        load_empty_library()
-        mocker.patch("pipelex.pipe_operators.func.pipe_func.is_pipe_func_sandbox_hosted", return_value=True)
-        carrier = make_recovered_function_raised(pipe="read_line", function="ledger_funcs.lines.read_line")
-
-        step_failure = await _failure_of(pipe_func=_make_pipe_func(), executor=_OutOfProcessExecutor(failure=carrier), function=_raises_a_plain_error)
-        node_problem = make_node_problem(error=step_failure, pipe_code="read_line", pipe_path=["flow", "read_line"])
-
-        assert step_failure.__cause__ is carrier
-        assert node_problem.code == CoreCode.PIPE_FUNCTION_RAISED
-        assert node_problem.location is not None
-        assert node_problem.location.as_wire() == {"pipe": "read_line", "path": ["flow", "read_line"]}
-        assert node_problem.diagnostics is None
+        assert step_failure.__cause__ is failure
+        assert make_node_problem(error=step_failure, pipe_code="read_line", pipe_path=["flow", "read_line"]).code == expected_code
 
     @pytest.mark.builds_problems_without_required_params(
         reason="the coercion of a function's return knows neither the step's output concept nor a field of it"
     )
-    @pytest.mark.parametrize(
-        "function",
-        [_returns_a_list_holding_a_dict, _returns_a_list_holding_a_number],
-        ids=["list_holding_a_dict", "list_holding_a_number"],
-    )
     @pytest.mark.asyncio
     async def test_a_return_shape_the_coercion_refuses_is_the_step_s_output_failing(
-        self, load_empty_library: Callable[[], str], mocker: MockerFixture, function: Callable[..., Any]
+        self, load_empty_library: Callable[[], str], mocker: MockerFixture
     ) -> None:
-        """The function returned, so what it returned failing the coercion is no failure of the function's, whatever its shape."""
+        """The function returned, so what it returned failing the coercion is no failure of the function's."""
         load_empty_library()
         mocker.patch("pipelex.pipe_operators.func.pipe_func.is_pipe_func_sandbox_hosted", return_value=True)
 
-        failure = await _failure_of(pipe_func=_make_pipe_func(), executor=DirectPipeFuncExecutor(), function=function)
+        failure = await _failure_of(pipe_func=_make_pipe_func(), executor=DirectPipeFuncExecutor(), function=_returns_a_list_holding_a_dict)
 
         assert failure.to_problem(view=ProblemView.CALLER).code == CoreCode.PIPE_OUTPUT_INVALID
         assert isinstance(failure.__cause__, FuncOutputTypeError)

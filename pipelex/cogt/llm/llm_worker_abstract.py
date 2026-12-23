@@ -434,8 +434,16 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
         # End OTel span with success status and usage data
         self._end_otel_span_with_completion_object(span=span, llm_job=llm_job, completion_object=result_object)
 
-    def _check_completion_stop(self, *, llm_job: LLMJob, stop_reason: str | None, max_tokens: int | None) -> None:
-        """Raise when the text's stop value says it was cut or refused, before the worker hands the text back.
+    def _check_completion_stop(
+        self,
+        *,
+        llm_job: LLMJob,
+        stop_reason: str | None,
+        max_tokens: int | None,
+        output_kind: CompletionOutputKind = CompletionOutputKind.TEXT,
+        last_output_tokens: int | None = None,
+    ) -> None:
+        """Raise when the output's stop value says it was cut or refused, before the worker hands the output back.
 
         Every worker's text generation calls it with its response's stop value, after it has read the response's
         token usage into the job, so a truncation names the output tokens used. A missing or unknown value is
@@ -445,19 +453,38 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
             llm_job: The job whose text it is: its pipe and its token usage are named by the error.
             stop_reason: The provider's stop value, None when the response carries none.
             max_tokens: The output limit the request sent, None when it sent none.
+            output_kind: Whether the output is a text or a structured output, as the error names it.
+            last_output_tokens: The output tokens of the answer that stopped, for a generation of several requests, whose
+                job holds their sum. None, for a single request, names the job's.
 
         Raises:
-            LLMCompletionTruncatedError: When the text was cut before the model finished it.
-            LLMCompletionRefusedError: When the model refused, or a content filter stopped the text.
+            LLMCompletionTruncatedError: When the output was cut before the model finished it.
+            LLMCompletionRefusedError: When the model refused, or a content filter stopped the output.
             LLMCompletionError: With `provider.credential_refused`, when the provider limited or disabled the account.
         """
         outcome = classify_stop_reason(stop_reason=stop_reason, model_handle=self.inference_model.name)
-        self._raise_for_completion_stop(llm_job=llm_job, outcome=outcome, stop_reason=stop_reason or "", max_tokens=max_tokens)
+        self._raise_for_completion_stop(
+            llm_job=llm_job,
+            outcome=outcome,
+            stop_reason=stop_reason or "",
+            max_tokens=max_tokens,
+            output_kind=output_kind,
+            last_output_tokens=last_output_tokens,
+        )
 
-    def _raise_for_completion_stop(self, *, llm_job: LLMJob, outcome: CompletionStopOutcome, stop_reason: str, max_tokens: int | None) -> None:
+    def _raise_for_completion_stop(
+        self,
+        *,
+        llm_job: LLMJob,
+        outcome: CompletionStopOutcome,
+        stop_reason: str,
+        max_tokens: int | None,
+        output_kind: CompletionOutputKind = CompletionOutputKind.TEXT,
+        last_output_tokens: int | None = None,
+    ) -> None:
         """Raise the error a classified stop stands for, naming the job's pipe, the model and the output tokens used."""
-        output_tokens: int | None = None
-        if tokens_usage := llm_job.job_report.llm_tokens_usage:
+        output_tokens = last_output_tokens
+        if output_tokens is None and (tokens_usage := llm_job.job_report.llm_tokens_usage):
             output_tokens = tokens_usage.nb_tokens_by_category.get(TokenCategory.OUTPUT)
         raise_for_completion_stop(
             outcome=outcome,
@@ -466,6 +493,7 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
             pipe_code=llm_job.job_metadata.pipe_code,
             max_tokens=max_tokens,
             output_tokens=output_tokens,
+            output_kind=output_kind,
         )
 
     def _make_structured_generation_failure(self, *, api_name: str, schema: type[BaseModel], instructor_exc: BaseException) -> LLMCompletionError:
@@ -505,6 +533,7 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
         last_completion: Any,
         max_tokens: int | None,
         max_tokens_ceiling: MaxTokensCeiling | None = None,
+        last_output_tokens: int | None = None,
     ) -> LLMCompletionTruncatedError:
         """The error for a structured output instructor found cut at its output limit, for the worker to raise.
 
@@ -516,10 +545,13 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
 
         Args:
             llm_job: The job whose output it was: its pipe is named by the error.
-            last_completion: The cut answer instructor's exception carries, whose stop value and output tokens are named.
+            last_completion: The cut answer instructor's exception carries, whose stop value is named.
             max_tokens: The output limit the request sent, None when it sent none.
             max_tokens_ceiling: Set by a worker that sent a lower max_tokens than it was given, to fit its call's
                 timeout, so the error's next step does not ask for a higher one.
+            last_output_tokens: The output tokens the cut answer reported, as the generation's attempts read them, for a
+                provider whose answers instructor overwrites the usage of with the sum of every attempt's: OpenAI's and
+                Anthropic's. None reads the answer's own usage.
 
         Returns:
             The truncation at the output limit, naming the provider's stop value as the answer carries it.
@@ -532,7 +564,7 @@ class LLMWorkerAbstract(InferenceWorkerAbstract, ABC):
             output_kind=CompletionOutputKind.STRUCTURED,
             pipe_code=llm_job.job_metadata.pipe_code,
             max_tokens=max_tokens,
-            output_tokens=incomplete_output.output_tokens,
+            output_tokens=last_output_tokens if last_output_tokens is not None else incomplete_output.output_tokens,
             max_tokens_ceiling=max_tokens_ceiling,
         )
 

@@ -6,18 +6,13 @@ outcome that always gives one value, which the run makes a list of one item (`te
 """
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 import pytest
 from mthds.protocol.problem.registry import CoreCode
 
-from pipelex.errors.problem import ProblemView
-from pipelex.pipeline.exceptions import ValidateBundleError
 from pipelex.pipeline.validate_bundle import validate_bundle
 from pipelex.validation_error_types import PipeValidationErrorType
-
-if TYPE_CHECKING:
-    from pipelex.base_exceptions import ValidationErrorItem
+from tests.integration.pipelex.pipes.controller.bundle_refusal import refusal_of
 
 _OUTCOME_PIPES = {
     "one_note": "Text",
@@ -136,18 +131,6 @@ _STATIC_ADVICE = (
 )
 
 
-async def _refusal(*, bundle: str) -> "tuple[ValidationErrorItem, str]":
-    """The one item of the verdict refusing the bundle, with the code its problem carries."""
-    with pytest.raises(ValidateBundleError) as exc_info:
-        await validate_bundle(mthds_contents=[bundle])
-    items = exc_info.value.validation_error_items()
-    assert len(items) == 1
-    problem = exc_info.value.to_problem(view=ProblemView.CALLER)
-    assert problem.errors is not None
-    assert len(problem.errors) == 1
-    return items[0], problem.errors[0].code
-
-
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeConditionOutputMultiplicity:
     @pytest.mark.parametrize(
@@ -254,7 +237,7 @@ class TestPipeConditionOutputMultiplicity:
     ) -> None:
         load_empty_library()
 
-        refusal, error_code = await _refusal(bundle=bundle)
+        refusal, error_code = await refusal_of(bundle=bundle)
 
         assert message in refusal.message
         assert refusal.error_type == PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY
@@ -278,7 +261,14 @@ class TestPipeConditionOutputMultiplicity:
             pytest.param(_condition(output="Text[]", outcomes=["one_note"], default_outcome="one_note_by_count"), id="an-open-list-over-one-value"),
             pytest.param(_condition(output="Anything[]", outcomes=["many_letters"], default_outcome="one_note"), id="a-list-of-anything-over-a-mix"),
             pytest.param(_condition(output="Anything?", outcomes=["many_notes"], default_outcome="continue"), id="anything-optional-beside-continue"),
-            pytest.param(_condition(output="Text?", outcomes=["one_note"], default_outcome="continue"), id="an-optional-value-beside-continue"),
+            pytest.param(
+                _condition(output="Anything?", outcomes=["many_notes", "one_letter"], default_outcome="continue"),
+                id="anything-optional-over-a-mix-beside-continue",
+            ),
+            pytest.param(_condition(output="Text[]", outcomes=["many_notes"], default_outcome="no_note"), id="lists-in-place-of-continue"),
+            pytest.param(
+                _condition(output="Text[]", outcomes=["one_note"], default_outcome="no_note"), id="one-value-made-a-list-in-place-of-continue"
+            ),
         ],
     )
     async def test_outcomes_fitting_the_declared_multiplicity_load(self, load_empty_library: Callable[[], str], bundle: str) -> None:
@@ -335,7 +325,7 @@ class TestPipeConditionOutputMultiplicity:
         """The advice names the declaration, and the bundle changed as it says loads: no advice leads to another refusal."""
         load_empty_library()
 
-        refusal, _ = await _refusal(bundle=_condition(output=declared, outcomes=outcomes, default_outcome=default_outcome, topic=topic))
+        refusal, _ = await refusal_of(bundle=_condition(output=declared, outcomes=outcomes, default_outcome=default_outcome, topic=topic))
 
         assert refusal.error_type == PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY
         advice = refusal.message.split("Declare the condition's output as", maxsplit=1)[1]
@@ -360,30 +350,18 @@ class TestPipeConditionOutputMultiplicity:
             ("Anything[]", "is not declared optional. Declare it as 'Anything?'."),
         ],
     )
-    @pytest.mark.parametrize(
-        ("advised", "outcomes", "default_outcome"),
-        [
-            pytest.param("Text?", ["one_note"], "continue", id="single-values"),
-            pytest.param("Text[]", ["many_notes"], "no_note", id="lists-in-place-of-continue"),
-            pytest.param("Text[]", ["one_note"], "no_note", id="single-values-made-lists-in-place-of-continue"),
-            pytest.param("Anything?", ["many_notes"], "continue", id="lists"),
-            pytest.param("Anything?", ["many_notes", "one_letter"], "continue", id="a-mix"),
-        ],
-    )
-    async def test_following_the_advice_given_to_continue_loads(
-        self, load_empty_library: Callable[[], str], declared: str, advice: str, advised: str, outcomes: list[str], default_outcome: str
+    async def test_a_condition_that_can_continue_is_told_what_to_declare(
+        self, load_empty_library: Callable[[], str], declared: str, advice: str
     ) -> None:
-        """A condition that can continue without declaring `?` is told what loads for single values, for lists and for any outcome."""
+        """A condition that can continue without declaring `?` is told so first, whatever its outcomes give. What the advice names
+        loads in `test_outcomes_fitting_the_declared_multiplicity_load`, `Text?` being what every bundle's `maybe_note` declares.
+        """
         load_empty_library()
 
-        refusal, _ = await _refusal(bundle=_condition(output=declared, outcomes=outcomes, default_outcome="continue"))
+        refusal, _ = await refusal_of(bundle=_condition(output=declared, outcomes=["many_notes", "one_letter"], default_outcome="continue"))
 
         assert refusal.error_type == PipeValidationErrorType.OPTIONAL_OUTPUT_REQUIRED
         assert refusal.message.endswith(advice)
-
-        load_empty_library()
-        result = await validate_bundle(mthds_contents=[_condition(output=advised, outcomes=outcomes, default_outcome=default_outcome)])
-        assert "main" in {pipe.code for pipe in result.pipes}
 
     async def test_the_condition_is_refused_before_the_sequence_ending_with_it(self, load_empty_library: Callable[[], str]) -> None:
         """The sequence, right to declare a list, would otherwise be told, with a fix applied without asking, to declare one value."""
@@ -391,7 +369,7 @@ class TestPipeConditionOutputMultiplicity:
         condition = _condition(output="Text", outcomes=["many_notes"], default_outcome="fail", code="route")
         head, pipes = condition.split("[pipe.one_note]", maxsplit=1)
 
-        refusal, _ = await _refusal(bundle=f"{head}{_CALLER.format(output='Text[]')}\n[pipe.one_note]{pipes}")
+        refusal, _ = await refusal_of(bundle=f"{head}{_CALLER.format(output='Text[]')}\n[pipe.one_note]{pipes}")
 
         assert refusal.pipe_code == "route"
         assert refusal.error_type == PipeValidationErrorType.INADEQUATE_OUTPUT_MULTIPLICITY

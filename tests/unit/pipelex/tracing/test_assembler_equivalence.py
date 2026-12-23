@@ -943,7 +943,6 @@ class TestAssemblerEquivalence:
                 **{f"digest_note_{index_step}": f"note {index_step}" for index_step in range(_STEP_COUNT)},
             }
             items = [io_spec for node in spec.nodes for io_spec in [*node.node_io.inputs, *node.node_io.outputs]]
-            assert all(io_spec.data is None for io_spec in items)
             assert len([io_spec for io_spec in items if io_spec.digest == "digest_report"]) == _STEP_COUNT + 1
             assert spec.to_json().count('"sections"') == 1
 

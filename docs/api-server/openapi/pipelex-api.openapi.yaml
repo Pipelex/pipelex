@@ -14,7 +14,7 @@ info:
   license:
     name: Elastic License 2.0
     identifier: Elastic-2.0
-  version: 0.144.0
+  version: 0.145.0
 paths:
   /health:
     get:
@@ -557,6 +557,19 @@ paths:
                     as a multi-tenant host sending the maximum of the caller''s plan; any other value is a 422 `request.invalid`
                     naming this field. It travels with a run to every process that runs a part of it. Omit it to keep the
                     deployment''s maximum.'
+                max_loop_turns:
+                  anyOf:
+                  - type: integer
+                    minimum: 1.0
+                  - type: 'null'
+                  title: Max Loop Turns
+                  description: 'PIPELEX-API EXTENSION (not part of the MTHDS Protocol) — host-computed: the most turns this
+                    run may take round one loop of its method, a pipe started again while it is still running below itself,
+                    such as a sequence whose condition runs it again. The turn past it fails the run with `pipelex.deployment.loop_turn_limit_exceeded`,
+                    naming the loop. It replaces the deployment''s `[interpreter.pipe_run] max_loop_turns` for this run, such
+                    as a multi-tenant host sending the limit of the caller''s plan; the deployment''s `pipe_stack_limit` still
+                    bounds how deeply pipe runs nest. It must be a JSON integer of at least 1. It travels with the run to
+                    every process that runs a part of it. Omit it to keep the deployment''s limit.'
                 template_bindings:
                   anyOf:
                   - items:
@@ -589,10 +602,9 @@ paths:
 
                 extensions the route actually honors (`pipeline_run_id`, `callback_urls`, `orchestration_mode`, `storage_scope`,
 
-                `read_scope`, `analytics_groups`, `method_key`, `capture_pipe_codes`, `max_declared_item_count`, `template_bindings`,
-                all parsed by
+                `read_scope`, `analytics_groups`, `method_key`, `capture_pipe_codes`, `max_declared_item_count`, `max_loop_turns`,
 
-                `PipelineApiExtras`).'
+                `template_bindings`, all parsed by `PipelineApiExtras`).'
         required: true
       responses:
         '200':
@@ -1095,6 +1107,19 @@ paths:
                     as a multi-tenant host sending the maximum of the caller''s plan; any other value is a 422 `request.invalid`
                     naming this field. It travels with a run to every process that runs a part of it. Omit it to keep the
                     deployment''s maximum.'
+                max_loop_turns:
+                  anyOf:
+                  - type: integer
+                    minimum: 1.0
+                  - type: 'null'
+                  title: Max Loop Turns
+                  description: 'PIPELEX-API EXTENSION (not part of the MTHDS Protocol) — host-computed: the most turns this
+                    run may take round one loop of its method, a pipe started again while it is still running below itself,
+                    such as a sequence whose condition runs it again. The turn past it fails the run with `pipelex.deployment.loop_turn_limit_exceeded`,
+                    naming the loop. It replaces the deployment''s `[interpreter.pipe_run] max_loop_turns` for this run, such
+                    as a multi-tenant host sending the limit of the caller''s plan; the deployment''s `pipe_stack_limit` still
+                    bounds how deeply pipe runs nest. It must be a JSON integer of at least 1. It travels with the run to
+                    every process that runs a part of it. Omit it to keep the deployment''s limit.'
                 template_bindings:
                   anyOf:
                   - items:

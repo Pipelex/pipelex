@@ -1,6 +1,7 @@
 import asyncio
 import traceback
 from abc import ABC, abstractmethod
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, NamedTuple, Self, final
 
@@ -36,6 +37,7 @@ from pipelex.language.contract_facts import PATTERN_INPUT_SEARCH_BUDGET_SECONDS,
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.pipe_machinery.memory_writes import MemoryWrite, SlotTaint
 from pipelex.pipe_machinery.pipe_blueprint import PipeCategory, PipeType, valid_pipe_type_tags
+from pipelex.pipe_machinery.pipe_run_watch import get_pipe_run_watcher
 from pipelex.pipe_machinery.received_file_formats import checking_fetched_files, make_fetched_input_constraints
 from pipelex.pipe_run.pipe_run_budget import scoped_pipe_run_budget, spend_pipe_run
 from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_to_apply
@@ -65,6 +67,7 @@ from pipelex.tools.log.log_fields import USER_ACTION_FIELD
 from pipelex.tools.log.summary_event import SummaryEvent
 from pipelex.tools.misc.package_utils import get_package_version
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path, is_snake_case
+from pipelex.tools.typing.json_schema_cache import json_schema_of
 from pipelex.validation_error_types import PipeValidationErrorType
 
 if TYPE_CHECKING:
@@ -187,11 +190,25 @@ class PipeAbstract(ABC, BaseModel):
     result_line: str | None = None
     inputs: InputStuffSpecs = Field(default_factory=InputStuffSpecs)
     output: StuffSpec
+    # The alias of the dependency package the pipe was loaded from, set by the dependency load; None for the consumer's own
+    # pipe. Runtime identity only: no member of the pipe as the graph or any payload writes it.
+    package_alias: str | None = Field(default=None, exclude=True)
 
     @property
     def pipe_ref(self) -> str:
         """Domain-qualified pipe reference, e.g. 'scoring.compute_score'."""
         return f"{self.domain_code}.{self.code}"
+
+    @property
+    def library_key(self) -> str:
+        """The key the consumer's library holds this pipe under: `alias->domain.code` for a dependency's pipe, `pipe_ref` otherwise.
+
+        Unlike `pipe_ref`, it tells a consumer's pipe from a dependency package's pipe of the same `domain.code`, and unlike
+        `visit_key` it is the same in every process, so a run's stack can carry it from a worker to another.
+        """
+        if self.package_alias is None:
+            return self.pipe_ref
+        return f"{self.package_alias}->{self.pipe_ref}"
 
     @property
     def visit_key(self) -> str:
@@ -228,6 +245,15 @@ class PipeAbstract(ABC, BaseModel):
         """The number of branches a parallel runs, which the trace records on the pipe's start.
 
         None for every pipe that runs no branches; `PipeParallel` overrides it.
+        """
+        return None
+
+    def chosen_outcomes(self) -> set[str] | None:
+        """Each outcome the pipe may choose to run, one of them on each run, for a pipe that chooses; None for one that runs all it calls.
+
+        An outcome is a pipe reference or a special outcome such as `continue`. A loop of pipes calling each other is left
+        only where a pipe chooses (`pipelex.libraries.pipe_loops`), so this is what tells where a loop may end. Every pipe
+        but a `PipeCondition` runs every pipe it calls, so the default is None.
         """
         return None
 
@@ -328,7 +354,7 @@ class PipeAbstract(ABC, BaseModel):
         # class yields `None` rather than failing the run.
         structure_class = get_class_registry().get_class(name=concept.structure_class_name)
         try:
-            concept_dict["json_schema"] = structure_class.model_json_schema() if structure_class is not None else None
+            concept_dict["json_schema"] = json_schema_of(model_class=structure_class) if structure_class is not None else None
         except (TypeError, ValueError):
             concept_dict["json_schema"] = None
         # The meaning facts the concept states, resolved when its library loaded: only those it states become members.
@@ -921,9 +947,21 @@ class PipeAbstract(ABC, BaseModel):
         # Every pipe run first hands the event loop back once, so a run of many pipes that never wait on anything, such as
         # a tree of controllers over templates, lets the other requests the loop serves through between two of its pipes.
         await asyncio.sleep(0)
-        pipe_run_params.push_pipe_to_stack(pipe_code=self.code)
+        # A dry run follows a loop once: a pipe already on the current path, which a condition's outcome or a step runs
+        # again below itself, is not dry-run a second time. Its call is a loop back to the pipe already being dry-run, which
+        # proves the rest of the loop; the call's inputs are still checked and it stands for the pipe's declared output.
+        # The pipe is told by its library key, so a dependency's pipe of the consumer's own `domain.code` is another pipe.
+        is_dry_loop_back = pipe_run_params.run_mode.is_dry and pipe_run_params.loop_turn_of(pipe_ref=self.library_key) > 0
+        pipe_run_params.push_pipe_to_stack(pipe_code=self.code, pipe_ref=self.library_key)
+        # A scope may watch every pipe run made inside it, such as a validation sweep noting what its dry runs reach
+        # (`pipelex.pipe_machinery.pipe_run_watch`). It sees the memory and the run params the pipe received, before it runs.
+        watcher = get_pipe_run_watcher()
+        run_watch: AbstractContextManager[None] = (
+            watcher.watch(pipe=self, working_memory=working_memory, pipe_run_params=pipe_run_params) if watcher is not None else nullcontext()
+        )
         try:
             with (
+                run_watch,
                 scoped_caller_identity(caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=job_metadata.run_metadata)),
                 # The run's maximum declared item count, when its host stated one, bounds the dry-run mock builders of
                 # this pipe and of every pipe below it, in this process or a worker's; None keeps the one in force.
@@ -943,6 +981,7 @@ class PipeAbstract(ABC, BaseModel):
                     pipe_run_params=pipe_run_params,
                     output_name=output_name,
                     library_crate=library_crate,
+                    is_dry_loop_back=is_dry_loop_back,
                 )
         finally:
             pipe_run_params.pop_pipe_from_stack(pipe_code=self.code)
@@ -956,6 +995,7 @@ class PipeAbstract(ABC, BaseModel):
         pipe_run_params: PipeRunParams,
         output_name: str | None = None,
         library_crate: LibraryCrate | None = None,
+        is_dry_loop_back: bool = False,
     ) -> PipeOutput:
         """Run the pipe with graph tracing — the inner body of `run_pipe()`.
 
@@ -1045,6 +1085,14 @@ class PipeAbstract(ABC, BaseModel):
                 match pipe_run_params.run_mode:
                     case PipeRunMode.LIVE:
                         pipe_output = await self.live_run_pipe(
+                            job_metadata=job_metadata,
+                            working_memory=working_memory,
+                            pipe_run_params=pipe_run_params,
+                            output_name=output_name,
+                            library_crate=library_crate,
+                        )
+                    case PipeRunMode.DRY if is_dry_loop_back:
+                        pipe_output = await self.dry_run_loop_back(
                             job_metadata=job_metadata,
                             working_memory=working_memory,
                             pipe_run_params=pipe_run_params,
@@ -1412,6 +1460,29 @@ class PipeAbstract(ABC, BaseModel):
         child_metadata = job_metadata.copy_with_update(otel_context=None, pipe_code=self.code, pipe_id=None)
         return await self._dry_run_pipe(
             job_metadata=child_metadata,
+            working_memory=working_memory,
+            pipe_run_params=pipe_run_params,
+            output_name=output_name,
+            library_crate=library_crate,
+        )
+
+    async def dry_run_loop_back(
+        self,
+        *,
+        job_metadata: JobMetadata,
+        working_memory: WorkingMemory,
+        pipe_run_params: PipeRunParams,
+        output_name: str | None = None,
+        library_crate: LibraryCrate | None = None,
+    ) -> PipeOutput:
+        """Close a loop in a dry run: called for a pipe already being dry-run further up the path, in place of `dry_run_pipe`.
+
+        Only a pipe that calls other pipes can be reached again on its own path, so `PipeController` overrides this to stand
+        for its declared output without dry-running its steps again. A pipe calling no other pipe closes no loop, so it is
+        dry-run as usual.
+        """
+        return await self.dry_run_pipe(
+            job_metadata=job_metadata,
             working_memory=working_memory,
             pipe_run_params=pipe_run_params,
             output_name=output_name,

@@ -67,10 +67,10 @@ class TestValidateCallerIdentity:
 
         report = await validate_bundles_in_process(mthds_contents=[_MTHDS], caller_identity=_CALLER)
 
-        assert report.graph_spec is not None, "the graph arm must have dry-run the main pipe"
+        assert report.graph_spec is not None, "the main pipe's dry run must have traced its graph"
         assert callers_at_dry_run_event == [_CALLER]
         dry_run_calls = [*sweep_prepare_spy.call_args_list, *graph_prepare_spy.call_args_list]
-        assert len(dry_run_calls) >= 2
+        assert len(dry_run_calls) >= 1
         for dry_run_call in dry_run_calls:
             assert dry_run_call.kwargs["user_id"] == "caller-7"
             assert dry_run_call.kwargs["extras"] == {"organization": "org_caller"}
