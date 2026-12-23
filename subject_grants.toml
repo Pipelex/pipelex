@@ -5108,6 +5108,10 @@ rationale = "Positional-Callable protocol: registered as a StorageProviderFactor
 param = "config"
 rationale = "Positional-Callable protocol: registered as a StorageProviderFactoryFn."
 
+["pipelex/providers/storage/storage_plugin.py::_make_pipelex_api_storage_provider"]
+param = "config"
+rationale = "Positional-Callable protocol: registered as a StorageProviderFactoryFn."
+
 ["pipelex/providers/storage/storage_plugin.py::_make_s3_storage_provider"]
 param = "config"
 rationale = "Positional-Callable protocol: registered as a StorageProviderFactoryFn."

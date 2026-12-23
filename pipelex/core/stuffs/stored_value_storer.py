@@ -78,6 +78,9 @@ async def store_value_if_large(
         return False
     sha256_hex = hashlib.sha256(data).hexdigest()
     key = make_stored_value_key(storage_scope=storage_scope, leaf=leaf, sha256_hex=sha256_hex, file_extension=content.stored_file_extension)
+    if storage_provider.chooses_addresses:
+        # Only the file name reaches such a storage, so it carries the hash that tells one listed value from another.
+        key = f"{storage_scope}/{leaf}/{STORED_VALUE_FILE_STEM}-{sha256_hex[:16]}.{content.stored_file_extension}"
     mime_type = content.stored_mime_type
     url = await storage_provider.store(data=data, key=key, content_type=f"{mime_type}; charset=utf-8", checksum_sha256_hex=sha256_hex)
     content.accept_storage(url=url, size=len(data), mime_type=mime_type, preview=stored_text[:STORED_VALUE_PREVIEW_MAX_CHARS])

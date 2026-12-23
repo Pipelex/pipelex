@@ -249,11 +249,12 @@ def bare_media_type(*, content_type: str | None) -> str | None:
 def _keeps_stored_type(*, storage_kind: StorageKind) -> bool:
     """Whether a provider of this kind answers the content type an object was stored with, rather than one it guessed.
 
-    S3 and GCS keep the type a write gave them, and a plugin is taken at its word. The local and in-memory providers keep
-    none: the type they answer is sniffed from the bytes, which the name the object was stored under says better.
+    S3 and GCS keep the type a write gave them, the Pipelex platform answers the one it records, and a plugin is taken at
+    its word. The local and in-memory providers keep none: the type they answer is sniffed from the bytes, which the name
+    the object was stored under says better.
     """
     match storage_kind:
-        case "s3" | "gcs" | "plugin":
+        case "s3" | "gcs" | "pipelex_api" | "plugin":
             return True
         case "local" | "memory":
             return False

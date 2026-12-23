@@ -23,6 +23,9 @@ goes back, so its bytes never cross a host runtime's boundary.
    and both metadata keys. A concurrent writer may win the race: the step then reads the PDF it stored, and the trace
    describes that PDF, kept, with its writer's version and page count.
 
+A storage that chooses its own addresses (`StorageProviderAbstract.chooses_addresses`) keeps nothing at a key, so no PDF
+is ever found there: each step that needs one converts the file, stores the PDF and reads it at the address it was given.
+
 Every refusal names the input the document came from. A conversion is never retried here: the backend retries what its
 converter's answers say is worth a retry, and a busy converter is `runtime.unavailable`, which the orchestrator may
 retry as it retries that code.
@@ -122,7 +125,7 @@ async def readable_pdf_of_document(*, conversion_assignment: DocumentConversionA
 
     source_bytes: bytes
     match resolve_uri(source_uri):
-        case ResolvedPipelexStorage() as resolved_storage:
+        case ResolvedPipelexStorage() as resolved_storage if not storage_provider.chooses_addresses:
             beside_pdf_key = pdf_key_of(source_key=resolved_storage.storage_uri.removeprefix(PIPELEX_STORAGE_SCHEME))
             beside_state = await _look_up_kept_pdf(storage_provider=storage_provider, pdf_key=beside_pdf_key)
             match beside_state.lookup:
@@ -164,7 +167,7 @@ async def readable_pdf_of_document(*, conversion_assignment: DocumentConversionA
                         max_source_bytes=max_source_bytes,
                         input_name=input_name,
                     )
-        case ResolvedHttpUrl() | ResolvedLocalPath() | ResolvedBase64DataUrl():
+        case ResolvedPipelexStorage() | ResolvedHttpUrl() | ResolvedLocalPath() | ResolvedBase64DataUrl():
             source_bytes = await _load_source(
                 storage_provider=storage_provider,
                 source_uri=source_uri,
@@ -174,6 +177,16 @@ async def readable_pdf_of_document(*, conversion_assignment: DocumentConversionA
             )
 
     pdf_key = scoped_pdf_key(storage_scope=storage_scope, source_sha256=hashlib.sha256(source_bytes).hexdigest(), format_key=format_key)
+    if storage_provider.chooses_addresses:
+        # No PDF can be found at the key, which only names the one made now.
+        return await _convert_and_keep(
+            converter=converter,
+            storage_provider=storage_provider,
+            source_bytes=source_bytes,
+            format_key=format_key,
+            pdf_key=pdf_key,
+            input_name=input_name,
+        )
     kept_state = await _look_up_kept_pdf(storage_provider=storage_provider, pdf_key=pdf_key)
     match kept_state.lookup:
         case _KeptLookup.KEPT:
@@ -268,6 +281,8 @@ async def _convert_and_keep(
 ) -> ReadablePdf:
     """Convert the source, count the PDF's pages and write it create-only with both metadata keys.
 
+    A storage that chooses its addresses stores it at one of its own instead, which the result names.
+
     Raises:
         KeptPdfConflictError: A concurrent writer won the key with an object that is not a printed-pages PDF.
     """
@@ -288,19 +303,22 @@ async def _convert_and_keep(
         PDF_METADATA_CONVERTER_VERSION: converted_pdf.converter_version,
         PDF_METADATA_EXPORT_OPTIONS: EXPORT_OPTIONS_PRINTED_PAGES,
     }
-    is_stored = await storage_provider.store_if_absent(
-        data=converted_pdf.pdf_bytes,
-        key=pdf_key,
-        content_type=_PDF_CONTENT_TYPE,
-        checksum_sha256_hex=hashlib.sha256(converted_pdf.pdf_bytes).hexdigest(),
-        metadata=metadata,
-    )
-    if not is_stored:
-        # A concurrent writer kept the same source's PDF since the lookup, and the write stored nothing: the step reads
-        # the stored PDF, so the result describes that one, with its writer's version and its own page count.
-        return await _winner_readable_pdf(storage_provider=storage_provider, pdf_key=pdf_key)
+    pdf_sha256 = hashlib.sha256(converted_pdf.pdf_bytes).hexdigest()
+    if storage_provider.chooses_addresses:
+        pdf_uri = await storage_provider.store(
+            data=converted_pdf.pdf_bytes, key=pdf_key, content_type=_PDF_CONTENT_TYPE, checksum_sha256_hex=pdf_sha256, metadata=metadata
+        )
+    else:
+        pdf_uri = _storage_uri(key=pdf_key)
+        is_stored = await storage_provider.store_if_absent(
+            data=converted_pdf.pdf_bytes, key=pdf_key, content_type=_PDF_CONTENT_TYPE, checksum_sha256_hex=pdf_sha256, metadata=metadata
+        )
+        if not is_stored:
+            # A concurrent writer kept the same source's PDF since the lookup, and the write stored nothing: the step reads
+            # the stored PDF, so the result describes that one, with its writer's version and its own page count.
+            return await _winner_readable_pdf(storage_provider=storage_provider, pdf_key=pdf_key)
     return ReadablePdf(
-        pdf_uri=_storage_uri(key=pdf_key),
+        pdf_uri=pdf_uri,
         origin=PdfOrigin.MADE,
         converter_name=converted_pdf.converter_name,
         converter_version=converted_pdf.converter_version,

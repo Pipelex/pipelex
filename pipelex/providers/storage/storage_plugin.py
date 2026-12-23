@@ -60,13 +60,40 @@ def _make_gcp_storage_provider(config: StorageProviderConfig) -> StorageProvider
     )
 
 
+def _make_pipelex_api_storage_provider(config: StorageProviderConfig) -> StorageProviderAbstract:
+    # Deferred: they load pipelex-sdk, which only a runtime storing on the Pipelex platform needs.
+    from pipelex.hosted.api_key_check import is_well_formed_pipelex_api_key  # ruff: ignore[import-outside-top-level]
+    from pipelex.hosted.client_factory import PIPELEX_API_KEY_ENV_KEY, make_hosted_client  # ruff: ignore[import-outside-top-level]
+    from pipelex.tools.storage.pipelex_api_storage_provider import PipelexApiStorageProvider  # ruff: ignore[import-outside-top-level]
+
+    if config.pipelex_api is None:
+        msg = "pipelex_api config is required when method is pipelex_api"
+        raise StorageConfigError(msg)
+    config.pipelex_api.lazy_validate()
+    # Stripped, so a value read from a file that ends in a newline is the key it means.
+    api_key = (get_secrets_provider().get_optional_secret(secret_id=PIPELEX_API_KEY_ENV_KEY) or "").strip()
+    if not is_well_formed_pipelex_api_key(api_key=api_key):
+        problem = "is not set" if not api_key else "does not hold a Pipelex API key, which starts with plx_sk_"
+        msg = (
+            f"The storage method pipelex_api needs a Pipelex API key, and {PIPELEX_API_KEY_ENV_KEY} {problem}. "
+            f"Create a key in your organization on app.pipelex.com and set {PIPELEX_API_KEY_ENV_KEY} to it, or choose another storage method."
+        )
+        raise StorageConfigError(msg)
+    # Built once here, so a base URL that is no origin stops the boot, and read once, so every client calls the same one.
+    base_url = make_hosted_client(api_key=api_key, app_name=None).base_url
+    return PipelexApiStorageProvider(
+        make_api_client=lambda: make_hosted_client(base_url=base_url, api_key=api_key, app_name=None),
+    )
+
+
 class StoragePlugin:
-    """Always-on built-in provider of the local / in_memory / s3 / gcp storage backends.
+    """Always-on built-in provider of the local / in_memory / s3 / gcp / pipelex_api storage backends.
 
     Core-unconditional: storage is required infra, so this plugin cannot be disabled into a
     boot with no storage (see ``KERNEL_CORE_UNCONDITIONAL_PLUGIN_NAMES``). It registers one factory per
     built-in method; ``runtime.storage.method`` selects which one boot invokes. Importing this
-    module is import-light — the s3/gcp SDKs load lazily inside their providers, not at register.
+    module is import-light — the s3/gcp SDKs load lazily inside their providers, and
+    pipelex-sdk with the pipelex_api factory, not at register.
     """
 
     name = "storage"
@@ -77,3 +104,4 @@ class StoragePlugin:
         registrar.add_storage_provider(method=StorageMethod.IN_MEMORY, factory=_make_in_memory_storage_provider)
         registrar.add_storage_provider(method=StorageMethod.S3, factory=_make_s3_storage_provider)
         registrar.add_storage_provider(method=StorageMethod.GCP, factory=_make_gcp_storage_provider)
+        registrar.add_storage_provider(method=StorageMethod.PIPELEX_API, factory=_make_pipelex_api_storage_provider)

@@ -49,6 +49,7 @@ from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProv
 from pipelex.tools.uri import uri_bytes
 from pipelex.tools.uri.exceptions import UriContentTooLargeError
 from tests.unit.pipelex.tools.misc.served_response import served_response
+from tests.unit.pipelex.tools.storage.address_choosing_provider import AddressChoosingStorageProvider
 
 _MODULE = "pipelex.cogt.content_generation.audio_conversion_generate"
 STORAGE_SCOPE = "org/method/run"
@@ -173,6 +174,19 @@ async def _convert(*, assignment: AudioConversionAssignment, storage: InMemorySt
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestAudioConversionGenerate:
+    async def test_a_storage_choosing_its_addresses_has_the_recording_converted_each_time_and_read_where_it_was_stored(self, mocker: MockerFixture):
+        converter = _StubConverter()
+        _wire(mocker=mocker, converter=converter)
+        storage = AddressChoosingStorageProvider(root={})
+        mocker.patch(f"{_MODULE}.get_storage_provider", return_value=storage)
+        source_uri = await storage.store(data=SOURCE_BYTES, key="memo.m4a")
+
+        for _ in range(2):
+            readable_audio = await _convert(assignment=_assignment(audio=AudioContent(url=source_uri, mime_type="audio/mp4")), storage=storage)
+            assert readable_audio.origin == AudioOrigin.MADE
+            assert await storage.load(readable_audio.audio.url) == CONVERTED_BYTES
+        assert len(converter.conversions) == 2
+
     async def test_a_recording_in_storage_is_converted_and_kept_beside_it(self, mocker: MockerFixture):
         converter = _StubConverter()
         storage = _wire(mocker=mocker, converter=converter)

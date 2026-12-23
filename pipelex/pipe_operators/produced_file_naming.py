@@ -44,7 +44,14 @@ from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.exceptions import RemoteFileFetchError
 from pipelex.tools.misc.filetype_utils import UNKNOWN_FILE_TYPE, mime_type_to_extension
 from pipelex.tools.misc.produced_file_name import build_produced_file_name
-from pipelex.tools.storage.exceptions import StorageFileNotFoundError, StorageGcpError, StorageLocalError, StorageNotConfiguredError, StorageS3Error
+from pipelex.tools.storage.exceptions import (
+    StorageFileNotFoundError,
+    StorageGcpError,
+    StorageLocalError,
+    StorageNotConfiguredError,
+    StoragePipelexApiError,
+    StorageS3Error,
+)
 from pipelex.tools.uri.exceptions import UriReadRefusedError, UriTextNotUtf8Error, UriTextTooLargeError
 
 # Every way loading a stored text a file name reads can fail, as the loader documents them (`load_text_from_any_uri`,
@@ -61,6 +68,7 @@ _STORED_TEXT_READ_FAILURES: tuple[type[Exception], ...] = (
     StorageLocalError,
     StorageS3Error,
     StorageGcpError,
+    StoragePipelexApiError,
     RemoteFileFetchError,
 )
 

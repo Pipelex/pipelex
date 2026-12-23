@@ -43,6 +43,7 @@ from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProv
 from pipelex.tools.uri import uri_bytes
 from pipelex.tools.uri.exceptions import UriContentTooLargeError
 from tests.unit.pipelex.tools.misc.served_response import served_response
+from tests.unit.pipelex.tools.storage.address_choosing_provider import AddressChoosingStorageProvider
 
 _MODULE = "pipelex.cogt.content_generation.document_conversion_generate"
 PDF_BYTES = Path("tests/data/documents/Job-Offer.pdf").read_bytes()
@@ -132,6 +133,19 @@ SCOPED_KEY = f"{STORAGE_SCOPE}/{hashlib.sha256(DOCX_BYTES).hexdigest()}.docx.pdf
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestDocumentConversionGenerate:
+    async def test_a_storage_choosing_its_addresses_has_the_pdf_made_each_time_and_read_where_it_was_stored(self, mocker: MockerFixture):
+        converter = _StubConverter()
+        _wire(mocker=mocker, converter=converter)
+        storage = AddressChoosingStorageProvider(root={})
+        mocker.patch(f"{_MODULE}.get_storage_provider", return_value=storage)
+        source_uri = await storage.store(data=DOCX_BYTES, key="report.docx")
+
+        for _ in range(2):
+            readable_pdf = await readable_pdf_of_document(conversion_assignment=_assignment(source_uri=source_uri))
+            assert readable_pdf.origin == PdfOrigin.MADE
+            assert await storage.load(readable_pdf.pdf_uri) == PDF_BYTES
+        assert converter.calls == ["docx", "docx"]
+
     async def test_a_file_in_storage_is_converted_and_its_pdf_kept_beside_it(self, mocker: MockerFixture):
         converter = _StubConverter()
         storage = _wire(mocker=mocker, converter=converter)

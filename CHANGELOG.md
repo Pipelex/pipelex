@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Storage on the Pipelex platform**: `[runtime.storage] method = "pipelex_api"` keeps the files a self-run runtime takes and makes in your Pipelex organization, through the API with the key `PIPELEX_API_KEY` holds, and reads the `pipelex-storage://` addresses the platform holds. The files are those of the workspace the key was created in, and `[runtime.storage.pipelex_api]` sets the name generated files are listed under. The platform chooses each file's address, so converted files are made again rather than reused, and result-file delivery and the API server refuse this storage.
+- **`chooses_addresses` on `StorageProviderAbstract`**: a storage plugin whose storage names each object itself sets it and overrides `_store_returning_uri`, and `store` then returns that address. Existing storage plugins need no change.
+
 ### Changed
 
 - **A development checkout of pipelex needs Python 3.11.5 or later**: `uv.lock` no longer resolves for 3.11.0 to 3.11.4, which `soupsieve` 4 does not support. The published `requires-python` stays `>=3.11,<3.15`.

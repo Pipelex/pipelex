@@ -149,7 +149,7 @@ class TestS3StorageProviderClientReuse:
         """The runtime's teardown must never fail, so a client that cannot be closed does not keep the next one open."""
         failing_session = _RecordingSession(mocker=mocker, failing_closes=1)
         mocker.patch("aiobotocore.session.get_session", return_value=failing_session)
-        log_debug = mocker.patch("pipelex.tools.storage.s3_storage_provider.log.debug")
+        log_debug = mocker.patch("pipelex.tools.storage.loop_clients.log.debug")
         provider = _make_provider()
         first_loop = asyncio.new_event_loop()
         second_loop = asyncio.new_event_loop()
@@ -165,7 +165,7 @@ class TestS3StorageProviderClientReuse:
                 _ClientEvent(kind="close", loop=second_loop),
             ]
             log_debug.assert_called_once()
-            assert log_debug.call_args.args == ("An S3 client could not be closed",)
+            assert log_debug.call_args.args == ("A storage client could not be closed",)
         finally:
             first_loop.close()
             second_loop.close()
@@ -173,7 +173,7 @@ class TestS3StorageProviderClientReuse:
     def test_a_close_failing_on_the_running_loop_is_logged(self, mocker: MockerFixture) -> None:
         failing_session = _RecordingSession(mocker=mocker, failing_closes=1)
         mocker.patch("aiobotocore.session.get_session", return_value=failing_session)
-        log_debug = mocker.patch("pipelex.tools.storage.s3_storage_provider.log.debug")
+        log_debug = mocker.patch("pipelex.tools.storage.loop_clients.log.debug")
         provider = _make_provider()
 
         async def _operate() -> None:
@@ -182,7 +182,7 @@ class TestS3StorageProviderClientReuse:
             for _ in range(5):
                 await asyncio.sleep(0)
             log_debug.assert_called_once()
-            assert log_debug.call_args.args == ("An S3 client could not be closed",)
+            assert log_debug.call_args.args == ("A storage client could not be closed",)
 
         asyncio.run(_operate())
 

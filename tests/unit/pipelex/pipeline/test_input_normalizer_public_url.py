@@ -1,3 +1,5 @@
+import base64
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -15,6 +17,7 @@ from pipelex.pipeline.exceptions import PipelineInputContentError
 from pipelex.pipeline.input_normalizer import prepare_file_inputs
 from pipelex.tools.storage.exceptions import StorageInvalidUriError
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract, StoredData
+from tests.unit.pipelex.tools.storage.address_choosing_provider import AddressChoosingStorageProvider
 
 STORED_INPUT_URI = "pipelex-storage://org/uploads/moodboard.png"
 FRESH_SIGNED_URL = "https://pipelex-app-dev.s3.us-west-2.amazonaws.com/org/uploads/moodboard.png?X-Amz-Signature=fresh"
@@ -121,3 +124,19 @@ class TestInputNormalizerPublicUrl:
 
         assert normalized.url == HTTP_INPUT_URL
         assert normalized.public_url == CALLER_PUBLIC_URL
+
+    async def test_an_upload_carries_the_file_s_own_name_where_the_storage_lists_it(self, mocker: MockerFixture, tmp_path: Path) -> None:
+        """A storage that chooses its addresses reads only a name in the key, which its owner then sees."""
+        storage = AddressChoosingStorageProvider(root={})
+        mocker.patch("pipelex.pipeline.input_normalizer.get_storage_provider", return_value=storage)
+        local_path = tmp_path / "Été 2026.png"
+        local_path.write_bytes(STORED_INPUT_HEAD)
+        data_url = f"data:image/png;base64,{base64.b64encode(STORED_INPUT_HEAD).decode()}"
+
+        from_path = await _normalized_content(ImageContent(url=str(local_path)))
+        from_data_url = await _normalized_content(ImageContent(url=data_url, filename="mood board.png"))
+        await _normalized_content(ImageContent(url=data_url))
+
+        assert storage.handed_keys == ["test/scope/assets/Ete-2026.png", "test/scope/assets/mood-board.png", "test/scope/assets/input.png"]
+        assert await storage.load(from_path.url) == STORED_INPUT_HEAD
+        assert from_data_url.url == from_path.url

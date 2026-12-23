@@ -15,6 +15,7 @@ class StorageMethod(StrEnum):
     IN_MEMORY = "in_memory"
     S3 = "s3"
     GCP = "gcp"
+    PIPELEX_API = "pipelex_api"
 
 
 class StorageMethodConfig(ConfigModel):
@@ -197,6 +198,15 @@ class StorageGcpConfig(StorageBucketConfig):
         return error_msgs
 
 
+class StoragePipelexApiConfig(StorageMethodConfig):
+    """The Pipelex platform's storage, reached through its API with the key `PIPELEX_API_KEY` holds.
+
+    The platform chooses each file's address, so `uri_format` renders only the name a generated file is listed under.
+    """
+
+    provider_label: ClassVar[str] = "pipelex_api"
+
+
 class StorageProviderConfig(ConfigModel):
     """Provider-selection config shared by asset storage and payload codec storage."""
 
@@ -209,6 +219,7 @@ class StorageProviderConfig(ConfigModel):
     in_memory: StorageInMemoryConfig | None = None
     s3: StorageS3Config | None = None
     gcp: StorageGcpConfig | None = None
+    pipelex_api: StoragePipelexApiConfig | None = None
 
     @model_validator(mode="after")
     def validate_storage_provider_config(self) -> Self:
@@ -228,6 +239,10 @@ class StorageProviderConfig(ConfigModel):
             case StorageMethod.GCP:
                 if not self.gcp:
                     msg = "gcp config is required when method is gcp"
+                    raise StorageConfigError(msg)
+            case StorageMethod.PIPELEX_API:
+                if not self.pipelex_api:
+                    msg = "pipelex_api config is required when method is pipelex_api"
                     raise StorageConfigError(msg)
             case _:
                 # External method token (D1): no built-in sub-config is required. Whether the token
@@ -270,6 +285,11 @@ class StorageProviderConfig(ConfigModel):
                     msg = "gcp config is required to access uri_format"
                     raise StorageConfigError(msg)
                 return self.gcp.uri_format
+            case StorageMethod.PIPELEX_API:
+                if not self.pipelex_api:
+                    msg = "pipelex_api config is required to access uri_format"
+                    raise StorageConfigError(msg)
+                return self.pipelex_api.uri_format
             case _:
                 msg = f"uri_format is not available for method '{self.method}' (no built-in sub-config)"
                 raise StorageConfigError(msg)

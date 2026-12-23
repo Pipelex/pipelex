@@ -15,6 +15,7 @@ from pipelex.system.storage_scope import DRY_RUN_STORAGE_SCOPE, GENERATED_CONTEN
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.storage.storage_file_name import STORAGE_FILE_EXTENSION_PATTERN, STORAGE_FILE_STEM_PATTERN
 from tests.unit.pipelex.core.stuffs.stored_value.cases import STORED_HTML, STORED_JSON_OBJ, STORED_TEXT
+from tests.unit.pipelex.tools.storage.address_choosing_provider import AddressChoosingStorageProvider
 
 STORAGE_SCOPE = "org_abc/mt_1/run_9"
 STORAGE_URI_SCHEME = "pipelex-storage://"
@@ -63,6 +64,16 @@ class TestStoredValueStoring:
         stem, file_extension = file_name.split(".")
         assert STORAGE_FILE_STEM_PATTERN.fullmatch(stem)
         assert STORAGE_FILE_EXTENSION_PATTERN.fullmatch(file_extension)
+
+    async def test_a_storage_choosing_its_addresses_is_given_a_name_telling_values_apart(self):
+        content = TextContent(text=STORED_TEXT)
+        storage = AddressChoosingStorageProvider(root={})
+
+        assert await store_value_if_large(content, storage_provider=storage, storage_scope=STORAGE_SCOPE, leaf=GENERATED_CONTENT_LEAF)
+
+        assert storage.handed_keys == [f"{STORAGE_SCOPE}/{GENERATED_CONTENT_LEAF}/value-{_sha16(STORED_TEXT)}.txt"]
+        assert content.url is not None
+        assert await storage.load(content.url) == STORED_TEXT.encode("utf-8")
 
     @pytest.mark.parametrize(
         ("topic", "content", "storage_scope", "inline_max_bytes"),

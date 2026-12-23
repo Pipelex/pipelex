@@ -23,9 +23,8 @@ PIPELEX_BASE_URL_ENV_KEY = "PIPELEX_BASE_URL"
 #: The origin a hosted run goes to when neither `--base-url` nor `PIPELEX_BASE_URL` names another.
 HOSTED_API_DEFAULT_BASE_URL = DEFAULT_API_BASE_URL
 #: The name the `pipelex` and `pipelex-agent` CLIs give themselves in the `User-Agent` of every hosted request: the
-#: client-identification registry's token for them, which the hosted plane counts on its `cli` surface. Every caller of
-#: `make_hosted_client` is one of their commands; library code calling the hosted API would need a name of its own.
-_CLI_APP_NAME = "pipelex-cli"
+#: client-identification registry's token for them, which the hosted plane counts on its `cli` surface.
+CLI_APP_NAME = "pipelex-cli"
 
 
 def redact_url_for_display(*, url: str) -> str:
@@ -59,7 +58,7 @@ def redact_url_for_display(*, url: str) -> str:
     return shown
 
 
-def make_hosted_client(*, base_url: str | None = None, api_key: str | None = None) -> PipelexAPIClient:
+def make_hosted_client(*, base_url: str | None = None, api_key: str | None = None, app_name: str | None = CLI_APP_NAME) -> PipelexAPIClient:
     """Build a hosted API client, the key and the base URL left to the SDK's own resolution.
 
     Args:
@@ -67,6 +66,8 @@ def make_hosted_client(*, base_url: str | None = None, api_key: str | None = Non
             `PIPELEX_BASE_URL`, then fall back to the hosted API.
         api_key: The key to send instead of `PIPELEX_API_KEY`, for `pipelex login` checking a key it has not saved
             yet. `None` lets the SDK read `PIPELEX_API_KEY`.
+        app_name: The name the client gives itself in its `User-Agent`: the CLIs', or None for library code,
+            which the registry gives no name, so that the client identifies itself as the SDK alone.
 
     Returns:
         A client not yet started: use it as an async context manager.
@@ -74,8 +75,9 @@ def make_hosted_client(*, base_url: str | None = None, api_key: str | None = Non
     Raises:
         HostedBaseUrlError: If the base URL is not host-only, naming the setting it came from.
     """
+    app_info = AppInfo(name=app_name, version=get_package_version()) if app_name is not None else None
     try:
-        return PipelexAPIClient(api_key=api_key, base_url=base_url, app_info=AppInfo(name=_CLI_APP_NAME, version=get_package_version()))
+        return PipelexAPIClient(api_key=api_key, base_url=base_url, app_info=app_info)
     except PipelineRequestError:
         # The SDK's constructor raises this for one reason only: a base URL that is not an origin.
         source = "--base-url" if base_url is not None else PIPELEX_BASE_URL_ENV_KEY

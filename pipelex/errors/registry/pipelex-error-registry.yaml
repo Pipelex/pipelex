@@ -469,7 +469,7 @@ codes:
       actor: {kind: report, detail: "Report this to whoever runs the runtime."}
       other: {kind: report, detail: "Report this to whoever runs the runtime."}
     params:
-      scheme: {type: enum, values: [local, s3, gcs, memory, plugin], description: "The kind of storage that no longer holds the file: one Pipelex ships, or `plugin` for a storage plugin's own."}
+      scheme: {type: enum, values: [local, s3, gcs, memory, pipelex_api, plugin], description: "The kind of storage that no longer holds the file: one Pipelex ships, or `plugin` for a storage plugin's own."}
     meaning: "A file the run wrote, or that the runtime handed out, is no longer in storage. A caller's own reference to something that does not exist is `input.reference_not_found` instead."
     what_to_do: "Report the problem to whoever runs the runtime, with the run's `pipeline_run_id` when it has one."
 
@@ -500,7 +500,7 @@ codes:
       actor: {kind: report, detail: "Report this to whoever runs the runtime."}
       other: {kind: report, detail: "Report this to whoever runs the runtime."}
     params:
-      scheme: {type: enum, values: [local, s3, gcs, memory, plugin], description: "The kind of storage that holds the damaged file: one Pipelex ships, or `plugin` for a storage plugin's own."}
+      scheme: {type: enum, values: [local, s3, gcs, memory, pipelex_api, plugin], description: "The kind of storage that holds the damaged file: one Pipelex ships, or `plugin` for a storage plugin's own."}
     meaning: "Storage still holds an object under the file's key, but its bytes are not the ones the runtime stored: they do not hash to the key the file is stored under, or they are not the size storage holds them at. A retry reads the same damaged object, and no upload writes over it, so it stays until whoever runs the runtime removes it."
     what_to_do: "Report the problem to whoever runs the runtime, with the `request_id`. Once they have removed the damaged object, upload the file again."
 
@@ -515,7 +515,7 @@ codes:
       actor: {kind: retry, detail: "Send the request again after a while."}
       other: {kind: wait, detail: "Wait, then send the request again."}
     params:
-      scheme: {type: enum, values: [local, s3, gcs, memory, plugin], description: "The kind of storage that failed: one Pipelex ships, or `plugin` for a storage plugin's own."}
+      scheme: {type: enum, values: [local, s3, gcs, memory, pipelex_api, plugin], description: "The kind of storage that failed: one Pipelex ships, or `plugin` for a storage plugin's own."}
     meaning: "The storage backend failed a read or a write, which may succeed later."
     what_to_do: "Send the request again after `retry_after` seconds when the problem gives it. If storage keeps failing, report it to whoever runs the runtime."
 
