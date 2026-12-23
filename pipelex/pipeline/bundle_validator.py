@@ -80,7 +80,13 @@ from pipelex.pipe_run.located_failure import find_foreign_fault, find_root_fault
 from pipelex.pipe_run.pipe_job import PipeJob
 from pipelex.pipe_run.pipe_router import PipeRouter
 from pipelex.pipe_run.pipe_run import PipeRun
-from pipelex.pipeline.dry_run_coverage import get_dry_run_coverage, ordered_callers_first, pipes_reached_from, scoped_dry_run_coverage
+from pipelex.pipeline.dry_run_coverage import (
+    PipeRunSignature,
+    get_dry_run_coverage,
+    ordered_callers_first,
+    pipes_reached_from,
+    scoped_dry_run_coverage,
+)
 from pipelex.pipeline.exceptions import withhold_names_in_text
 from pipelex.pipeline.execution_seams import acquire_library_async, prepare_pipe_job
 from pipelex.pipeline.pipeline_factory import PipelineFactory
@@ -784,6 +790,8 @@ class BundleValidator:
             execution_config = graph_dry_run_execution_config()
             pipeline_run_id = f"dry_run_graph_{PipelineFactory.make_pipeline_run_id()}"
             graph_trace = tracing_graph_in_memory(pipe=pipe, pipeline_run_id=pipeline_run_id, execution_config=execution_config)
+        coverage = get_dry_run_coverage()
+        root_signature: PipeRunSignature | None = None
         try:
             with graph_trace as trace_context:
                 pipe_job = await prepare_pipe_job(
@@ -809,8 +817,16 @@ class BundleValidator:
                 # A dry run tracing the graph always runs: the graph is drawn from its own pipe runs.
                 if not traces_graph and self._takes_recorded_verdict(pipe_job=pipe_job):
                     return _RootDryRun(output=DryRunOutput(pipe_code=pipe.code, pipe_ref=pipe.pipe_ref, status=DryRunStatus.SUCCESS), graph_spec=None)
+                if coverage is not None:
+                    root_signature = coverage.signature_of(
+                        pipe=pipe_job.pipe, working_memory=pipe_job.get_working_memory(), pipe_run_params=pipe_job.pipe_run_params
+                    )
                 pipe_output = await self._pipe_run.run(pipe_job)
         except (PipelexError, ValidationError, FactoryException) as exc:
+            if coverage is not None and root_signature is not None:
+                # The pipe's own run may have returned, and been recorded as succeeded, before a check only a root's
+                # output meets failed this run: that success must not stand for a later root dry run to take.
+                coverage.forget(signature=root_signature)
             # A foreign exception a pipe raised arrives located as a PipelexError by the router: it
             # is a programming bug, never the bundle's failure, and its text is never the caller's.
             foreign_fault = find_foreign_fault(error=exc)

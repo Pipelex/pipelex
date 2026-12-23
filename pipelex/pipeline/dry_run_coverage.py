@@ -171,6 +171,18 @@ class DryRunCoverage:
             return None
         return list(warnings)
 
+    def forget(self, *, signature: PipeRunSignature) -> None:
+        """Drop a success recorded under this signature, which a root run that then failed recorded before its root checks.
+
+        `watch` records a run as succeeded once the pipe's own run returns, but a root run goes on to checks only a root's
+        output meets, such as its values repeating past the run's limits (`PipeRun`). A root run failing one of them must
+        not leave a success behind for a later root dry run of the same signature to take.
+        """
+        if self._succeeded.pop(signature, None) is None:
+            return
+        if not any(recorded.pipe_ref == signature.pipe_ref for recorded in self._succeeded):
+            self._succeeded_pipe_refs.discard(signature.pipe_ref)
+
     def note_reused(self, *, signature: PipeRunSignature) -> None:
         """Note that a dry run took the verdict of an earlier run with this signature instead of running."""
         self._reused[signature] += 1

@@ -155,6 +155,25 @@ class TestDryRunCoverage:
         assert coverage.has_succeeded_runs_of(pipe_ref="desk.polish") is False
         assert coverage.executions[signature] == 1
 
+    def test_a_forgotten_success_is_no_longer_taken(self, mocker: MockerFixture) -> None:
+        """A root run that failed a root-only check after its pipe returned leaves no success for a later root to take."""
+        coverage = DryRunCoverage()
+        pipe = _pipe(mocker, pipe_ref="desk.polish")
+        signature = coverage.signature_of(pipe=pipe, working_memory=_text_memory(), pipe_run_params=_dry_params())
+        other_signature = coverage.signature_of(pipe=pipe, working_memory=_texts_memory("one"), pipe_run_params=_dry_params())
+        with coverage.watch(pipe=pipe, working_memory=_text_memory(), pipe_run_params=_dry_params()):
+            pass
+        with coverage.watch(pipe=pipe, working_memory=_texts_memory("one"), pipe_run_params=_dry_params()):
+            pass
+
+        coverage.forget(signature=signature)
+
+        assert coverage.succeeded_warnings(signature=signature) is None
+        assert coverage.has_succeeded_runs_of(pipe_ref="desk.polish") is True
+        coverage.forget(signature=other_signature)
+        assert coverage.has_succeeded_runs_of(pipe_ref="desk.polish") is False
+        assert coverage.executions[signature] == 1
+
     def test_reach_follows_the_pipes_a_controller_names_once_each(self, mocker: MockerFixture) -> None:
         main = _pipe(mocker, pipe_ref="desk.main", runs=("desk.step_b", "desk.step_a", "other->pkg.step"))
         step_a = _pipe(mocker, pipe_ref="desk.step_a", runs=("desk.leaf",))
