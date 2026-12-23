@@ -174,6 +174,32 @@ class TestDryRunCoverage:
         assert coverage.has_succeeded_runs_of(pipe_ref="desk.polish") is False
         assert coverage.executions[signature] == 1
 
+    def test_an_entry_point_s_pass_proves_the_pipes_it_ran_successfully_whatever_their_inputs(self, mocker: MockerFixture) -> None:
+        """A pipe is proven once its pass is over, on any of the inputs it ran on, with the warnings of every run of it."""
+        coverage = DryRunCoverage()
+        polish = _pipe(mocker, pipe_ref="desk.polish")
+        archive = _pipe(mocker, pipe_ref="desk.archive")
+        found_on_one = _warning(message="Found on one draft")
+        found_on_two = _warning(message="Found on two drafts")
+
+        with collecting_dry_run_warnings():
+            with coverage.watch(pipe=polish, working_memory=_texts_memory("one"), pipe_run_params=_dry_params()):
+                report_dry_run_warning(warning=found_on_one)
+            with coverage.watch(pipe=polish, working_memory=_texts_memory("one", "two"), pipe_run_params=_dry_params()):
+                report_dry_run_warning(warning=found_on_two)
+                report_dry_run_warning(warning=found_on_one)
+
+        assert coverage.is_proven(pipe_ref="desk.polish") is False
+        coverage.prove_succeeded_runs()
+        assert coverage.is_proven(pipe_ref="desk.polish") is True
+        assert coverage.proven_pipe_refs == {"desk.polish"}
+        assert coverage.proven_warnings(pipe_ref="desk.polish") == [found_on_one, found_on_two]
+
+        # A run that succeeds after the pass is over proves nothing until the next entry point's pass ends.
+        with coverage.watch(pipe=archive, working_memory=_text_memory(), pipe_run_params=_dry_params()):
+            pass
+        assert coverage.is_proven(pipe_ref="desk.archive") is False
+
     def test_reach_follows_the_pipes_a_controller_names_once_each(self, mocker: MockerFixture) -> None:
         main = _pipe(mocker, pipe_ref="desk.main", runs=("desk.step_b", "desk.step_a", "other->pkg.step"))
         step_a = _pipe(mocker, pipe_ref="desk.step_a", runs=("desk.leaf",))

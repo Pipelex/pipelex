@@ -124,25 +124,52 @@ class TestValidationCoverageCounts:
             }
         )
 
-    async def test_a_list_indexed_past_its_own_dry_run_s_length_is_not_taken_from_a_longer_run(self) -> None:
-        """The main pipe feeds the step three findings, its own dry run two: the step's third index fails on its own.
+    async def test_a_step_the_main_pipe_proved_is_not_dry_run_again_on_a_shorter_mocked_list(self, mocker: MockerFixture) -> None:
+        """The main pipe feeds the step three findings and the step reads the third: the main pass proves it valid.
 
-        A list's length is part of a run's signature, so the step's own dry run takes nothing from the main pipe's run.
+        Its own dry run would mock two findings and fail on the third index, a list the method never gives it, so it is
+        not dry-run again as its own root.
         """
-        with pytest.raises(ValidateBundleError) as exc_info:
-            await validate_bundles_in_process(mthds_contents=[_fixture("coverage_list_index.mthds")])
+        run_pipe_spy = _count_pipe_runs(mocker)
 
-        assert [failure.pipe_code for failure in exc_info.value.dry_run_failures] == ["read_third_finding"]
+        report = await validate_bundles_in_process(mthds_contents=[_fixture("coverage_list_index.mthds")])
 
-    async def test_a_list_nested_in_an_input_and_indexed_past_its_own_dry_run_s_length_is_not_taken_from_a_longer_run(self) -> None:
-        """The main pipe builds a report of three findings, the step's own dry run mocks one: its third index fails on its own.
+        assert set(_statuses(report).values()) == {DryRunStatus.SUCCESS}
+        assert set(_runs_by_pipe_ref(run_pipe_spy).values()) == {1}
 
-        The length of a list nested in a structured input is part of a run's signature, as a top-level list's is.
+    async def test_a_step_reading_a_nested_list_the_main_pipe_proved_is_not_dry_run_again(self, mocker: MockerFixture) -> None:
+        """The main pipe builds a report of three findings and the step reads the third: the main pass proves it valid."""
+        run_pipe_spy = _count_pipe_runs(mocker)
+
+        report = await validate_bundles_in_process(mthds_contents=[_fixture("coverage_nested_index.mthds")])
+
+        assert set(_statuses(report).values()) == {DryRunStatus.SUCCESS}
+        assert set(_runs_by_pipe_ref(run_pipe_spy).values()) == {1}
+
+    async def test_a_parallel_over_a_list_the_main_pipe_ran_is_not_dry_run_again_as_a_root(self, mocker: MockerFixture) -> None:
+        """The main pipe runs the parallel on three findings, its own dry run would mock two: no controller is run again.
+
+        The shape of the Atlas drafts, whose parallel was once dry-run again as a root with its whole subtree because its
+        mocked list differed in length from the one the main pass gave it.
         """
-        with pytest.raises(ValidateBundleError) as exc_info:
-            await validate_bundles_in_process(mthds_contents=[_fixture("coverage_nested_index.mthds")])
+        run_pipe_spy = _count_pipe_runs(mocker)
 
-        assert [failure.pipe_code for failure in exc_info.value.dry_run_failures] == ["read_third_finding"]
+        report = await validate_bundles_in_process(mthds_contents=[_fixture("coverage_parallel_list.mthds")])
+
+        assert report.graph_spec is not None
+        assert _unused_pipe_codes(report) == []
+        assert set(_statuses(report).values()) == {DryRunStatus.SUCCESS}
+        assert _runs_by_pipe_ref(run_pipe_spy) == Counter(dict.fromkeys(_statuses(report), 1))
+
+    async def test_a_failing_main_pipe_is_dry_run_once(self, mocker: MockerFixture) -> None:
+        """A main pipe whose traced dry run fails for an ordinary reason keeps that verdict: it is not run again untraced."""
+        run_pipe_spy = _count_pipe_runs(mocker)
+
+        with pytest.raises(ValidateBundleError) as exc_info:
+            await validate_bundles_in_process(mthds_contents=[ValidationDetailBundles.NESTED_PARALLEL_MISMATCH])
+
+        assert [failure.pipe_code for failure in exc_info.value.dry_run_failures] == ["analyze_topic"]
+        assert _runs_by_pipe_ref(run_pipe_spy)["idea_board.run_workshop"] == 1
 
     async def test_several_main_pipes_are_validated_as_a_library(self) -> None:
         """A second bundle's main pipe is a method of its own: its broken step fails the validation, in either order."""

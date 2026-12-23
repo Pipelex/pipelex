@@ -1,14 +1,16 @@
 """The coverage sweep against the sweep it replaced, over every ``.mthds`` of the test tree.
 
 Each method is validated with the sweep as it was before the coverage sweep (each pipe its own root, no reuse, the graph
-from a second dry run) and with the coverage sweep, and the test compares what a caller reads of the two. It also
+from a second dry run) and with the coverage sweep, and the test compares what a caller reads of the two. They differ in
+one documented way: a pipe the main pass ran successfully is proven, so a failure the old sweep met only in that pipe's
+own root dry run, on mocked inputs the method never gives it (such as a shorter list), is not met any more. It also
 counts the coverage sweep's runs: no root run starts on a signature that already succeeded, and the main pipe's traced
 run, from which the graph is drawn, runs once per pipe node of that graph, reusing nothing.
 """
 
 from collections import Counter
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -85,13 +87,32 @@ async def _verdict_of(mthds_content: str) -> _Verdict:
     )
 
 
+class _LegacyRootFailure(NamedTuple):
+    """One failing root dry run of the old sweep: the pipe dry-run as its own root, and the pipe its failure is located at."""
+
+    root_pipe_ref: str
+    failing_pipe_ref: str
+
+
 @contextmanager
-def _legacy_sweep(mocker: MockerFixture) -> Generator[None, None, None]:
+def _legacy_sweep(mocker: MockerFixture) -> Generator[list[_LegacyRootFailure], None, None]:
     """The sweep as it was: every pipe its own root, in the order the library gives, no reuse, no graph traced.
 
-    Without a traced graph, the validation draws the main pipe's graph from a dry run of its own, as it did.
+    Without a traced graph, the validation draws the main pipe's graph from a dry run of its own, as it did. Yields the
+    failing root dry runs, each with the pipe its failure is located at.
     """
     coverage_sweep = BundleValidator.sweep_pipes
+    classify_pipe = vars(BundleValidator)["_classify_pipe"]
+    root_failures: list[_LegacyRootFailure] = []
+
+    async def recording_classify_pipe(self: BundleValidator, **kwargs: Any) -> Any:
+        root_dry_run = await classify_pipe(self, **kwargs)
+        failure = root_dry_run.output.failure
+        if failure is not None:
+            root_failures.append(
+                _LegacyRootFailure(root_pipe_ref=kwargs["pipe"].pipe_ref, failing_pipe_ref=f"{failure.domain_code}.{failure.pipe_code}")
+            )
+        return root_dry_run
 
     async def legacy_sweep_pipes(self: BundleValidator, pipes: list[PipeAbstract], **kwargs: Any) -> DryRunSweep:
         kwargs.update(main_pipe_ref=None, traces_main_pipe_graph=False)
@@ -101,9 +122,10 @@ def _legacy_sweep(mocker: MockerFixture) -> Generator[None, None, None]:
         mocker.patch.object(BundleValidator, "sweep_pipes", new=legacy_sweep_pipes),
         mocker.patch.object(bundle_validator, "ordered_callers_first", new=list),
         mocker.patch.object(BundleValidator, "_takes_recorded_verdict", return_value=False),
+        mocker.patch.object(BundleValidator, "_classify_pipe", new=recording_classify_pipe),
     ]
     try:
-        yield
+        yield root_failures
     finally:
         for patch in patches:
             mocker.stop(patch)
@@ -154,6 +176,26 @@ def _recording_root_runs(mocker: MockerFixture) -> Generator[list[_RootRun], Non
             mocker.stop(patch)
 
 
+@contextmanager
+def _capturing_coverage(mocker: MockerFixture) -> Generator[list[DryRunCoverage], None, None]:
+    """Keep the coverage each sweep opens, so the test reads which pipes its entry points' passes proved."""
+    coverages: list[DryRunCoverage] = []
+    scoped_dry_run_coverage = bundle_validator.scoped_dry_run_coverage
+
+    @contextmanager
+    def capturing_scoped_dry_run_coverage() -> Generator[DryRunCoverage, None, None]:
+        scope: AbstractContextManager[DryRunCoverage] = scoped_dry_run_coverage()
+        with scope as coverage:
+            coverages.append(coverage)
+            yield coverage
+
+    patch = mocker.patch.object(bundle_validator, "scoped_dry_run_coverage", new=capturing_scoped_dry_run_coverage)
+    try:
+        yield coverages
+    finally:
+        mocker.stop(patch)
+
+
 _PIPE_NODE_KINDS = frozenset({NodeKind.PIPE_CALL, NodeKind.CONTROLLER, NodeKind.OPERATOR})
 
 _ALL_TEST_METHODS = sorted(_TESTS_DIR.rglob("*.mthds"))
@@ -163,16 +205,37 @@ _ALL_TEST_METHODS = sorted(_TESTS_DIR.rglob("*.mthds"))
 class TestValidationCoverageEquivalence:
     @pytest.mark.parametrize("mthds_path", _ALL_TEST_METHODS, ids=[str(path.relative_to(_TESTS_DIR)) for path in _ALL_TEST_METHODS])
     async def test_the_coverage_sweep_reaches_the_old_sweep_s_verdict(self, mocker: MockerFixture, mthds_path: Path) -> None:
-        """Every pipe the main pipe reaches reads as it did; every other one is skipped with the unused-pipe warning."""
+        """Every pipe the main pipe reaches reads as it did; every other one is skipped with the unused-pipe warning.
+
+        The one difference allowed: a failure the old sweep located at a pipe the main pass proved, which only that pipe's
+        own root dry run on mocked inputs met, is gone, and with no other failure the method is valid.
+        """
         mthds_content = mthds_path.read_text(encoding="utf-8")
-        with _legacy_sweep(mocker):
+        with _legacy_sweep(mocker) as legacy_root_failures:
             legacy = await _verdict_of(mthds_content)
         run_pipe_spy = mocker.spy(PipeAbstract, "run_pipe")
-        with _recording_root_runs(mocker) as root_runs:
+        with _recording_root_runs(mocker) as root_runs, _capturing_coverage(mocker) as sweep_coverages:
             coverage = await _verdict_of(mthds_content)
 
+        proven_refs = {pipe_ref for sweep_coverage in sweep_coverages for pipe_ref in sweep_coverage.proven_pipe_refs}
+        # A failure of the old sweep met only in the own root dry runs of pipes the main pass proved is not met any more.
+        root_only_failing_refs = {
+            root_failure.failing_pipe_ref
+            for root_failure in legacy_root_failures
+            if all(
+                other_failure.root_pipe_ref in proven_refs
+                for other_failure in legacy_root_failures
+                if other_failure.failing_pipe_ref == root_failure.failing_pipe_ref
+            )
+        }
+        main_pass_failures = [failure for failure in legacy.failures if f"{failure[2]}.{failure[1]}" not in root_only_failing_refs]
+        assert coverage.failures == main_pass_failures
+        if not legacy.is_valid and legacy.failures and not main_pass_failures:
+            # Every failure of the old sweep was met in the own root dry run of a pipe the main pass proved: the method
+            # is valid, and the old sweep, which raised, has nothing more to compare.
+            assert coverage.is_valid
+            return
         assert coverage.is_valid == legacy.is_valid
-        assert coverage.failures == legacy.failures
         assert coverage.graph == legacy.graph
         unused_warnings = [warning for warning in coverage.warnings if warning[1] == ValidationCoverageErrorType.UNUSED_PIPE]
         unused_codes = {warning[2] for warning in unused_warnings}

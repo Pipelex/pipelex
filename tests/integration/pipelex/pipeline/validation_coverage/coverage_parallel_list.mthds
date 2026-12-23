@@ -1,0 +1,65 @@
+domain      = "coverage_parallel_list"
+description = "An invented method: a parallel reviews a list of findings the main pipe made, on a longer list than its own dry run mocks"
+main_pipe   = "review_topic"
+
+[concept.Finding]
+description = "One finding of a review"
+
+[concept.Finding.structure]
+name = { type = "text", description = "The finding's name", required = true }
+
+[pipe.review_topic]
+type = "PipeSequence"
+description = "List the findings about a topic, then review them"
+inputs = { topic = "Text" }
+output = "Text"
+steps = [
+  { pipe = "list_findings", result = "findings" },
+  { pipe = "review_findings", result = "review" },
+  { pipe = "conclude_review", result = "conclusion" },
+]
+
+[pipe.list_findings]
+type        = "PipeLLM"
+description = "List the findings about a topic"
+inputs      = { topic = "Text" }
+output      = "Finding[]"
+prompt      = "List the findings about $topic"
+
+[pipe.review_findings]
+type = "PipeParallel"
+description = "Summarize the findings and rate them at once"
+inputs = { findings = "Finding[]" }
+output = "Composite"
+add_each_output = true
+branches = [
+  { pipe = "summarize_findings", result = "summary" },
+  { pipe = "rate_findings", result = "rating" },
+]
+
+[pipe.summarize_findings]
+type = "PipeLLM"
+description = "Summarize the findings"
+inputs = { findings = "Finding[]" }
+output = "Text"
+prompt = """
+Summarize these findings:
+@findings
+"""
+
+[pipe.rate_findings]
+type = "PipeLLM"
+description = "Rate the findings"
+inputs = { findings = "Finding[]" }
+output = "Text"
+prompt = """
+Rate these findings:
+@findings
+"""
+
+[pipe.conclude_review]
+type        = "PipeLLM"
+description = "Conclude the review"
+inputs      = { summary = "Text", rating = "Text" }
+output      = "Text"
+prompt      = "Conclude from $summary and $rating"

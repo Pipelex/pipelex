@@ -4,9 +4,12 @@ A validation proves each pipe of a method by dry-running it. A controller's dry 
 it reaches are proven in that same pass; dry-running each of them again as its own root, as the sweep once did, ran a
 pipe at depth d d+1 times. The sweep now watches every pipe run its dry runs make (`pipelex.pipe_machinery.pipe_run_watch`)
 and records each one under its signature, :class:`PipeRunSignature`: the pipe, and everything about its run that can
-change what its dry run finds. A pipe whose own dry run would have the signature of a run that already succeeded takes
-that run's verdict, a success with the warnings its subtree found, and runs nothing (`BundleValidator`). A run that
-failed is never taken: the pipe is dry-run again, so its failure is located and worded as its own dry run meets it.
+change what its dry run finds. The pass of an entry point, the main pipe or a pipe the method exports, proves every pipe it runs
+successfully (:meth:`DryRunCoverage.prove_succeeded_runs`): such a pipe is valid, whatever inputs its own dry run would
+mock, and is never dry-run again as its own root. Only a pipe no entry point's pass ran successfully is dry-run as its
+own root, and such a root whose own dry run would have the signature of a run that already succeeded takes that run's
+verdict, a success with the warnings its subtree found, and runs nothing (`BundleValidator`). A run that failed is never
+taken: the pipe is dry-run again, so its failure is located and worded as its own dry run meets it.
 
 The signature holds, for each input the pipe needs (`needed_inputs()`), whether the memory holds it, holds a recorded
 absence for it or holds nothing, and for a value its concept and the shape of its content, read all the way down: each
@@ -131,6 +134,8 @@ class DryRunCoverage:
         self._needed_input_names: dict[int, tuple[str, ...]] = {}
         self._succeeded: dict[PipeRunSignature, list[ValidationErrorItem]] = {}
         self._succeeded_pipe_refs: set[str] = set()
+        # The pipes an entry point's pass ran successfully, which no root dry run runs again.
+        self._proven_pipe_refs: set[str] = set()
         self._executions: Counter[PipeRunSignature] = Counter()
         self._reused: Counter[PipeRunSignature] = Counter()
 
@@ -183,6 +188,30 @@ class DryRunCoverage:
         if not any(recorded.pipe_ref == signature.pipe_ref for recorded in self._succeeded):
             self._succeeded_pipe_refs.discard(signature.pipe_ref)
 
+    def prove_succeeded_runs(self) -> None:
+        """Hold every pipe a run of which has succeeded so far as proven: called once an entry point's pass is over.
+
+        The pass of an entry point, the main pipe or an export, runs its pipes on the values the method itself passes
+        them, so a pipe it ran successfully is valid as the method runs it. A root dry run of that pipe on mocked inputs
+        would only judge it on values the method never gives it, such as a mocked list of another length.
+        """
+        self._proven_pipe_refs |= self._succeeded_pipe_refs
+
+    def is_proven(self, *, pipe_ref: str) -> bool:
+        """Whether an entry point's pass ran the pipe of this ref successfully (see :meth:`prove_succeeded_runs`)."""
+        return pipe_ref in self._proven_pipe_refs
+
+    def proven_warnings(self, *, pipe_ref: str) -> list[ValidationErrorItem]:
+        """The warnings the succeeded runs of the pipe of this ref found, each once, in the order they were recorded."""
+        warnings: list[ValidationErrorItem] = []
+        for signature, recorded_warnings in self._succeeded.items():
+            if signature.pipe_ref != pipe_ref:
+                continue
+            for warning in recorded_warnings:
+                if warning not in warnings:
+                    warnings.append(warning)
+        return warnings
+
     def note_reused(self, *, signature: PipeRunSignature) -> None:
         """Note that a dry run took the verdict of an earlier run with this signature instead of running."""
         self._reused[signature] += 1
@@ -196,6 +225,11 @@ class DryRunCoverage:
     def reused(self) -> Counter[PipeRunSignature]:
         """How many times a dry run took the verdict of each signature instead of running."""
         return Counter(self._reused)
+
+    @property
+    def proven_pipe_refs(self) -> set[str]:
+        """The refs of the pipes an entry point's pass ran successfully."""
+        return set(self._proven_pipe_refs)
 
     @property
     def run_pipe_refs(self) -> set[str]:

@@ -23,13 +23,16 @@ Two lifecycles (D6):
 
 The sweep is a **coverage sweep**. When the method has a main pipe, that pipe is dry-run
 first, traced when the caller wants its graph, so one pass gives both its verdict and the
-graph. The pipes a method folder's ``METHODS.toml`` exports are entry points too: each one the
-main pipe does not reach is then dry-run as its own root. Only the pipes the main pipe or an
-export reaches are validated: a pipe none of them runs is not dry-run, reads ``SKIPPED`` and
-gets the ``pipelex.validation.unused_pipe`` warning. Every
-other pipe is then dry-run as its own root, callers first, unless a run of that pipe with
-the same input signature (``pipelex.pipeline.dry_run_coverage``: the concept, multiplicity
-and presence of each input it needs, plus the run settings that change what it does)
+graph. The pipes a method folder's ``METHODS.toml`` exports, and every bundle's ``main_pipe``,
+are entry points too: each one the main pipe does not reach is then dry-run as its own root.
+**The pass of an entry point proves every pipe it runs successfully**: such a pipe reads
+``SUCCESS`` and is never dry-run again as its own root, whatever inputs its own dry run would
+mock. Only the pipes the main pipe or an export reaches are validated: a pipe none of them runs
+is not dry-run, reads ``SKIPPED`` and gets the ``pipelex.validation.unused_pipe`` warning. The
+roots are only the pipes left, those an entry point reaches but no entry point's pass ran
+successfully, such as a step after one that failed: each is dry-run as its own root, callers
+first, unless a run of that pipe with the same input signature (``pipelex.pipeline.dry_run_coverage``:
+the concept and shape of each input it needs, plus the run settings that change what it does)
 already succeeded in the sweep, in which case it takes that run's verdict and warnings. A
 bundle with no main pipe keeps every pipe a root, still with that reuse. The main pipe's
 own pass runs everything it reaches, since its graph needs every node.
@@ -59,8 +62,10 @@ from pipelex.config import get_config
 from pipelex.core.exceptions import DryRunFailureErrorData
 from pipelex.core.pipes.exceptions import caller_refusal
 from pipelex.core.pipes.pipe_output import PipeOutput
+from pipelex.core.stuffs.exceptions import RepeatedValuesOverLimitError
 from pipelex.errors.error_codes import ErrorCode
 from pipelex.errors.security_event import emit_security_event, mark_security_event_emitted
+from pipelex.graph.stuff_io_spec import GRAPH_VALUES_SLOT
 from pipelex.interpreter_hub import (
     clear_current_library,
     get_current_library,
@@ -305,6 +310,8 @@ class _RootDryRun(NamedTuple):
 
     output: DryRunOutput
     graph_spec: "GraphSpec | None"
+    # Whether the run failed on the values its graph records repeating past the run's limits, a failure only a traced run meets.
+    is_graph_values_failure: bool = False
 
 
 class BundleValidator:
@@ -436,18 +443,20 @@ class BundleValidator:
         4. Aggregation: a single ``allowed_to_fail`` match on the namespaced ``pipe_ref`` collecting
            **all** unexpected failures into one ``DryRunError`` (never a per-pipe early abort).
 
-        **No pipe is dry-run as its own root on a signature that already succeeded**
-        (`pipelex.pipeline.dry_run_coverage`). With a
+        **No pipe is dry-run as its own root once an entry point's pass ran it successfully, nor on a
+        signature that already succeeded** (`pipelex.pipeline.dry_run_coverage`). With a
         ``main_pipe_ref`` naming one of the swept pipes, the sweep validates the method that pipe starts:
         the main pipe is dry-run first, its whole tree with it, a condition's every outcome, a parallel's
         every branch and a batch's every mock item, as a run would: one run per node of its graph, nothing
-        reused inside it. The pipes it reaches, through what its
-        controllers name or by running them, are then classified each as its own dry run would classify it,
-        but a pipe whose own dry run would have the inputs and settings of a run that already succeeded in
-        the sweep takes that run's verdict, a success with the warnings its subtree found, and runs nothing.
-        ``exported_pipe_refs`` are the pipes the method's manifest exports, entry points other methods run:
-        each one the main pipe does not reach is then dry-run as its own root, with the same reuse, and what
-        it reaches is the method's too. A pipe neither the main pipe nor an export reaches is not dry-run:
+        reused inside it. ``exported_pipe_refs`` are the pipes the method's manifest exports and the
+        bundles' ``main_pipe``, entry points other methods run: each one the main pipe does not reach is
+        then dry-run as its own root, and what it reaches is the method's too. The main pass, and each
+        entry point's own pass, proves every pipe it ran successfully: that pipe reads ``SUCCESS``, with the
+        warnings its runs found, and is not dry-run again. The pipes left, which an entry point reaches
+        through what its controllers name or by running them but no entry point's pass ran successfully,
+        are the roots: each is classified as its own dry run would classify it, but a root whose own dry run
+        would have the inputs and settings of a run that already succeeded in the sweep takes that run's
+        verdict, a success with the warnings its subtree found, and runs nothing. A pipe neither the main pipe nor an export reaches is not dry-run:
         it is SKIPPED, with an advisory warning naming it as unused (``unused_pipe``), since a pipe that
         never runs proves nothing about the method. With no
         main pipe, a library of pipes, every pipe is a root, still each taking the verdict of a run that
@@ -457,9 +466,11 @@ class BundleValidator:
 
         With ``traces_main_pipe_graph``, the main pipe's dry run traces its graph in memory, which the
         sweep returns as its ``graph_spec``: the validate surfaces draw the method's graph from it rather
-        than dry-running the main pipe once more. A traced dry run that fails is run again untraced, which
-        decides the main pipe's verdict and located failure, so tracing the graph never changes either; the
-        sweep then has no graph.
+        than dry-running the main pipe once more. A traced dry run that fails only because the values its
+        graph records repeat past the run's limits, a failure an untraced run never meets, is run again
+        untraced, which decides the main pipe's verdict, and the sweep then has no graph. Any other failure
+        of the traced dry run is the main pipe's verdict and located failure as it stands: the main pipe is
+        dry-run once.
 
         Signatures are **never an error** (D-B): ``allow_signatures`` is a sweep-mechanics flag, not a
         verdict. In strict mode (``allow_signatures=False``) signature pipes are excluded from the
@@ -632,6 +643,9 @@ class BundleValidator:
         entry points of the method, so what each reaches is the method's as what the main pipe reaches is. They are dry-run
         before any other pipe is judged, so a pipe reached only through an export is never reported unused.
 
+        Each entry point's pass proves the pipes it ran successfully (`DryRunCoverage.prove_succeeded_runs`): they read
+        ``SUCCESS`` without a root dry run of their own. Only the pipes left are dry-run as roots.
+
         What the entry points reach is walked through every candidate pipe, the ones the wiring check skipped included, so
         a pipe reached only through a skipped controller is still the method's.
         """
@@ -640,11 +654,11 @@ class BundleValidator:
         reached_pipe_refs: set[str] | None = None
         if main_pipe is not None:
             main_dry_run = await self._classify_pipe(pipe=main_pipe, roots=roots, traces_graph=traces_main_pipe_graph)
-            if traces_main_pipe_graph and not main_dry_run.output.status.is_success:
-                # Tracing the graph adds failures of its own, such as the values its graph records repeating past the
-                # run's limits, and moves where a failure is located. The graph was always best effort: a traced run
-                # that failed is run again untraced, which gives the main pipe the verdict and the located failure an
-                # untraced dry run gives it, and the method no graph. It costs a second run only when the first failed.
+            if traces_main_pipe_graph and main_dry_run.is_graph_values_failure:
+                # Tracing the graph adds one failure of its own: the values its graph records repeating past the run's
+                # limits. The graph was always best effort, so a traced run that failed on it is run again untraced,
+                # which gives the main pipe the verdict an untraced dry run gives it, and the method no graph. Any other
+                # failure is the method's, met as an untraced run meets it, so it stands and the main pipe runs once.
                 main_dry_run = await self._classify_pipe(pipe=main_pipe, roots=roots, traces_graph=False)
             outputs[id(main_pipe)] = main_dry_run.output
             graph_spec = main_dry_run.graph_spec
@@ -655,19 +669,44 @@ class BundleValidator:
             # The exports the main pipe does not reach are entry points of their own: each is dry-run as its own root, and
             # what it reaches joins what the method reaches.
             unreached_exports = [pipe for pipe in sweepable_pipes if pipe.pipe_ref in exported_pipe_refs and pipe.pipe_ref not in reached_pipe_refs]
+            coverage = get_dry_run_coverage()
+            if coverage is not None:
+                coverage.prove_succeeded_runs()
             for exported_pipe in ordered_callers_first(unreached_exports):
                 if id(exported_pipe) in outputs:
                     continue
+                if coverage is not None and coverage.is_proven(pipe_ref=exported_pipe.pipe_ref):
+                    outputs[id(exported_pipe)] = self._proven_pipe_output(pipe=exported_pipe, roots=roots)
+                    continue
                 outputs[id(exported_pipe)] = (await self._classify_pipe(pipe=exported_pipe, roots=roots, traces_graph=False)).output
+                if coverage is not None:
+                    coverage.prove_succeeded_runs()
                 reached_pipe_refs |= self._reached_pipe_refs(entry_pipe=exported_pipe, candidate_pipes=candidate_pipes)
+        coverage = get_dry_run_coverage()
         for pipe in ordered_callers_first(sweepable_pipes):
             if id(pipe) in outputs:
                 continue
             if main_pipe is not None and reached_pipe_refs is not None and pipe.pipe_ref not in reached_pipe_refs:
                 outputs[id(pipe)] = self._unused_pipe_output(pipe=pipe, main_pipe=main_pipe, has_exports=bool(exported_pipe_refs), roots=roots)
                 continue
+            if coverage is not None and coverage.is_proven(pipe_ref=pipe.pipe_ref):
+                # An entry point's pass ran it successfully on the values the method gives it: it is not run again.
+                outputs[id(pipe)] = self._proven_pipe_output(pipe=pipe, roots=roots)
+                continue
             outputs[id(pipe)] = (await self._classify_pipe(pipe=pipe, roots=roots, traces_graph=False)).output
         return outputs, graph_spec
+
+    @classmethod
+    def _proven_pipe_output(cls, *, pipe: PipeAbstract, roots: "_SweepRoots") -> DryRunOutput:
+        """The output of a pipe an entry point's pass ran successfully: SUCCESS, with the warnings its runs found.
+
+        Without ``collect_dry_run_warnings`` those warnings were logged when its runs found them, so it carries none.
+        """
+        coverage = get_dry_run_coverage()
+        warnings: list[ValidationErrorItem] = []
+        if roots.collect_dry_run_warnings and coverage is not None:
+            warnings = _disclosed_warnings(warnings=coverage.proven_warnings(pipe_ref=pipe.pipe_ref), source_pipe_refs=roots.source_pipe_refs)
+        return DryRunOutput(pipe_code=pipe.code, pipe_ref=pipe.pipe_ref, status=DryRunStatus.SUCCESS, warnings=warnings)
 
     @classmethod
     def _reached_pipe_refs(cls, *, entry_pipe: PipeAbstract, candidate_pipes: list[PipeAbstract]) -> set[str]:
@@ -876,6 +915,7 @@ class BundleValidator:
                     pipe_code=pipe.code, pipe_ref=pipe.pipe_ref, status=DryRunStatus.FAILURE, error_message=error_message, failure=failure
                 ),
                 graph_spec=None,
+                is_graph_values_failure=traces_graph and self._is_graph_values_failure(exc=exc),
             )
         return _RootDryRun(
             output=DryRunOutput(pipe_code=pipe.code, pipe_ref=pipe.pipe_ref, status=DryRunStatus.SUCCESS), graph_spec=pipe_output.graph_spec
@@ -954,11 +994,25 @@ class BundleValidator:
 
     @classmethod
     def _root_cause_is(cls, *, exc: BaseException, exc_type: type[BaseException]) -> bool:
-        """Return True if ``exc`` itself, or any link in its ``__cause__`` / ``__context__`` chain, is ``exc_type``.
+        """Return True if ``exc`` itself, or any link in its ``__cause__`` / ``__context__`` chain, is ``exc_type``."""
+        return any(isinstance(linked, exc_type) for linked in cls._exception_chain(exc=exc))
 
-        Walks both chains (a tree, not a line) with a seen-set guard so a cyclic ``__context__`` cannot
-        loop forever.
+    @classmethod
+    def _is_graph_values_failure(cls, *, exc: BaseException) -> bool:
+        """Whether ``exc`` comes of the values a traced run's graph records repeating past the run's limits.
+
+        Only a run that traces its graph records them (`pipelex.graph.stuff_io_spec.GraphValuesMeter`), so an untraced
+        run never meets this failure.
         """
+        return any(isinstance(linked, RepeatedValuesOverLimitError) and linked.slot == GRAPH_VALUES_SLOT for linked in cls._exception_chain(exc=exc))
+
+    @classmethod
+    def _exception_chain(cls, *, exc: BaseException) -> list[BaseException]:
+        """``exc`` and every link of its ``__cause__`` / ``__context__`` chains, each once, ``exc`` first.
+
+        Walks both chains (a tree, not a line) with a seen-set guard so a cyclic ``__context__`` cannot loop forever.
+        """
+        chain: list[BaseException] = []
         seen: set[int] = set()
         stack: list[BaseException] = [exc]
         while stack:
@@ -966,9 +1020,8 @@ class BundleValidator:
             if id(current) in seen:
                 continue
             seen.add(id(current))
-            if isinstance(current, exc_type):
-                return True
+            chain.append(current)
             for linked in (current.__cause__, current.__context__):
                 if linked is not None:
                     stack.append(linked)
-        return False
+        return chain
