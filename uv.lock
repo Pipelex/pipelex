@@ -3436,7 +3436,7 @@ wheels = [
 
 [[package]]
 name = "pipelex"
-version = "0.146.0"
+version = "0.146.1"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
