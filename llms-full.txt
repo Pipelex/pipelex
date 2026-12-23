@@ -2206,6 +2206,7 @@ Pipelex can automatically upload generated artifacts — images, extracted pages
 - **In-memory** — Ephemeral storage for testing, no persistence
 - **AWS S3** — Amazon Simple Storage Service with configurable region and bucket
 - **Google Cloud Storage** — GCS buckets with project-level credentials
+- **The Pipelex platform** — Your organization on Pipelex, reached through its API with a Pipelex API key
 
 ## URL Options
 
@@ -2222,11 +2223,41 @@ A deployment whose egress rules allow S3 by hostname must allow `*.s3.<region>.a
 
 ## Configuration
 
-Storage is configured in `pipelex.toml` under `[runtime.storage]`. Set `method` to `local`, `in_memory`, `s3`, or `gcp`, then provide provider-specific settings such as `bucket_name`, `region`, or `project_id` in the matching subsection.
+Storage is configured in `pipelex.toml` under `[runtime.storage]`. Set `method` to `local`, `in_memory`, `s3`, `gcp`, or `pipelex_api`, then provide provider-specific settings such as `bucket_name`, `region`, or `project_id` in the matching subsection.
 
 For AWS configuration, see [AWS Configuration](../configuration/config-technical/aws-config.md).
 
 When an image-generation provider returns a URL rather than bytes and `is_fetch_remote_content_enabled` is on, Pipelex downloads the image into storage. That download, like every download of a URL a value carries, goes through the SSRF guard, which refuses private and metadata addresses; see [Network Configuration](../configuration/config-technical/network-config.md).
+
+## The Pipelex platform
+
+A runtime you run yourself, such as a worker in your own infrastructure, can keep its files in your organization on Pipelex instead of a bucket you manage. Files uploaded to the same workspace on Pipelex then resolve for that runtime by their `pipelex-storage://` addresses, and the files its runs take and make are listed on your organization's Files page.
+
+```toml
+[runtime.storage]
+method = "pipelex_api"
+
+[runtime.storage.pipelex_api]
+uri_format = "generated-{hash}.{extension}"
+```
+
+- **It needs a Pipelex API key**, in `PIPELEX_API_KEY`, read through the [secrets provider](../under-the-hood/secrets-provider-plugins.md) as other secrets are. `pipelex login` saves one, or create one in your organization. A missing or malformed key stops the boot, and one the platform refuses fails the first read or write with `pipelex.config.credential_refused`.
+- **The files go in the key's workspace.** An API key acts in the one workspace it was created in, so this storage keeps its files there and reads the files of that workspace alone. To use another workspace, use a key created in it. A key whose owner has left its workspace fails the first write with `pipelex.config.credential_refused`.
+- **`uri_format`** renders only the name a generated file is listed under, since the platform chooses the address.
+- **`PIPELEX_BASE_URL`**, an environment variable, replaces the origin `https://api.pipelex.com`.
+
+What differs from a bucket:
+
+- **The platform chooses each file's address**, from its bytes: `pipelex-storage://<organization>/<workspace>/assets/<sha256>.<extension>`. The run's storage scope is not in it, so purging a run's scope erases none of these files. The same bytes stored again under the same name are sent once and listed once.
+- **Files are listed as uploads of the key's owner**, those a run generated included, whoever started the run.
+- **The type a file is read back with is its name's**, not the one it was stored with. A name that says no type is given the extension of the declared type, and a type's parameters, such as `charset=utf-8`, are not kept. Neither is any object metadata.
+- **Converted files are made again**: the PDF of an Office file and a recording converted for a model are kept at an address nobody can look up beforehand, so each step that needs one converts the file.
+- **A file's size is limited by the organization's plan.** A larger one fails with `pipelex.storage.upload_refused`, whose message gives the limit.
+- **`public_url` is left empty.** The platform's links expire within minutes and let anyone who holds one read the file, so none is written into a run's values.
+- **A run's result files cannot be delivered to it, and the Pipelex API server cannot use it**: both find files at keys they choose. A delivery fails with `runtime.misconfigured` before storing anything, and the server refuses to start.
+- **A host that restricts what a run may read** must allow the addresses of the key's workspace, `<organization>/<workspace>`, in the run's read scope, or the run cannot read back the files it stored.
+
+A write answers once the platform serves the file, so another process can read it at once. A failure that may pass, such as an unreachable API or a grant that expired, is tried again a few times, and once a file is sent only the wait for it is. A file sent by a Runner's key gets a new address each time it is stored, so storing the same bytes twice, or again after a write that failed once they were sent, keeps two files. The API key, the grants and the links never appear in an error or a log line of the runtime.
 
 ## Large texts
 
@@ -2245,7 +2276,7 @@ A value is stored where it enters the run or is produced:
 - a `PipeLLM`'s text or markdown output, and the text of each page a `PipeExtract` step returns, under `{storage_scope}/generated/`;
 - the text, HTML and JSON values a `PipeFunc` function returns, under `{storage_scope}/generated/`.
 
-Each is stored as `{hash}/value.txt`, `value.md`, `value.html` or `value.json` under its folder, the hash being the first 16 hexadecimal digits of the value's SHA-256. A dry run stores nothing. A `PipeCompose` output, a search's answer and the text fields of a structured output stay inline.
+Each is stored as `{hash}/value.txt`, `value.md`, `value.html` or `value.json` under its folder, the hash being the first 16 hexadecimal digits of the value's SHA-256; on the Pipelex platform, which reads only a file name, it is named `value-{hash}.txt` and so on. A dry run stores nothing. A `PipeCompose` output, a search's answer and the text fields of a structured output stay inline.
 
 A stored value is read back where a step reads it, and never past `[runtime.network] max_fetch_bytes`: a larger one fails the run with `input.too_large`. How a stored value looks, and how a caller gives one, is described under [Stored values](../building-methods/concepts/native-concepts.md#stored-values).
 
@@ -25655,7 +25686,7 @@ Installing the distribution makes the mode available; uninstalling removes it. N
 
 Every asset Pipelex persists — a generated image, an uploaded document, a payload blob — is written through a single **storage provider** set on the hub at boot. Which provider that is comes entirely from data: one config field, `runtime.storage.method`, names a backend, and a **storage plugin** is what teaches Pipelex how to build the provider for that method.
 
-Core names no storage backend by import or by string. The built-in providers (`local`, `in_memory`, `s3`, `gcp`) are a plugin too — the always-on `StoragePlugin` — riding the exact same seam an out-of-tree `pipelex-storage-<backend>` package would. This page documents that seam, the factory contract a plugin registers, and how to write one.
+Core names no storage backend by import or by string. The built-in providers (`local`, `in_memory`, `s3`, `gcp`, `pipelex_api`) are a plugin too — the always-on `StoragePlugin` — riding the exact same seam an out-of-tree `pipelex-storage-<backend>` package would. This page documents that seam, the factory contract a plugin registers, and how to write one.
 
 ---
 
@@ -25686,7 +25717,7 @@ boot (Pipelex.setup)
 
 There is no `match runtime.storage.method:` anywhere in boot — the token set is open, so validation *is* the registry lookup. Adding a backend means registering a factory for its token; nothing in core changes. Every downstream consumer (input normalizer, content generator, PDF/image utilities, delivery executor) keeps calling `get_storage_provider()` and is unaffected by which method was selected.
 
-The provider is resolved **after** the secrets provider is on the hub, so a factory may perform a hub secrets read at its apply-point (the `gcp` factory does — see below).
+The provider is resolved **after** the secrets provider is on the hub, so a factory may perform a hub secrets read at its apply-point (the `gcp` and `pipelex_api` factories do — see below).
 
 ### Injection precedence
 
@@ -25740,11 +25771,12 @@ class StoragePlugin:
         registrar.add_storage_provider(method=StorageMethod.IN_MEMORY, factory=_make_in_memory_storage_provider)
         registrar.add_storage_provider(method=StorageMethod.S3, factory=_make_s3_storage_provider)
         registrar.add_storage_provider(method=StorageMethod.GCP, factory=_make_gcp_storage_provider)
+        registrar.add_storage_provider(method=StorageMethod.PIPELEX_API, factory=_make_pipelex_api_storage_provider)
 ```
 
-Each factory is a module-level closure that None-checks its sub-config, calls `lazy_validate()`, and constructs the provider. The built-in tokens are the `StorageMethod` enum values (`"local"`, `"in_memory"`, `"s3"`, `"gcp"`); because a `StrEnum` key compares and hashes equal to its plain-`str` form, boot's plain-`str` `config.method` resolves them.
+Each factory is a module-level closure that None-checks its sub-config, calls `lazy_validate()`, and constructs the provider. The built-in tokens are the `StorageMethod` enum values (`"local"`, `"in_memory"`, `"s3"`, `"gcp"`, `"pipelex_api"`); because a `StrEnum` key compares and hashes equal to its plain-`str` form, boot's plain-`str` `config.method` resolves them.
 
-The `gcp` factory is the one that reads a secret from the hub — legal because the factory runs at the boot apply-point, after the secrets provider is set, never inside `register`:
+The `gcp` and `pipelex_api` factories read a secret from the hub, `GCP_CREDENTIALS_FILE_PATH` and `PIPELEX_API_KEY` — legal because a factory runs at the boot apply-point, after the secrets provider is set, never inside `register`:
 
 ```python
 def _make_gcp_storage_provider(config: StorageProviderConfig) -> StorageProviderAbstract:
@@ -25761,7 +25793,7 @@ def _make_gcp_storage_provider(config: StorageProviderConfig) -> StorageProvider
 
 ## Selecting a method by config
 
-`runtime.storage.method` is an **open `str` token**, not a closed enum. The built-ins use the `StorageMethod` values; an external `pipelex-storage-<backend>` plugin registers its own (e.g. `"azure"`). A config naming an external method **parses fine** — the per-method sub-config validator requires a matching sub-config only for the four built-in tokens and lets any other token through:
+`runtime.storage.method` is an **open `str` token**, not a closed enum. The built-ins use the `StorageMethod` values; an external `pipelex-storage-<backend>` plugin registers its own (e.g. `"azure"`). A config naming an external method **parses fine** — the per-method sub-config validator requires a matching sub-config only for the built-in tokens and lets any other token through:
 
 ```toml
 # .pipelex/pipelex.toml
@@ -25772,7 +25804,7 @@ method = "azure"          # an out-of-tree provider — no built-in sub-config r
 Whether that token names an *installed* provider is validated at **registry lookup**, not at parse: an unknown method surfaces as `UnknownStorageMethodError` at boot, which is the right layer — it lists the registered methods so the fix is obvious.
 
 !!! note "External-provider config surface is a scoped follow-up"
-    `StorageProviderConfig` has fixed, typed per-method sub-models, so an out-of-tree `azure` provider has nowhere to read *its* structured config yet. The seam for built-in methods lands first; a generic passthrough sub-config for external providers is a possible follow-up, not built speculatively. Until it lands, an external provider reads its own config from the environment or its own file. **One live gap:** `StorageProviderConfig.uri_format` (read by `GeneratedContentFactory._build_storage_key` on every content store, where it renders the FILENAME only — its placeholders are `{hash}` and `{extension}`, while the prefix `{storage_scope}/generated/` is composed in code so a config cannot omit it) is only defined for the four built-in methods and raises `StorageConfigError` for any other token — so an external provider selects and boots cleanly but a *generated-content store* through it fails until every storage method has a `uri_format`. External providers are therefore usable today for their own direct storage API, not yet as the backing store for generated content.
+    `StorageProviderConfig` has fixed, typed per-method sub-models, so an out-of-tree `azure` provider has nowhere to read *its* structured config yet. The seam for built-in methods lands first; a generic passthrough sub-config for external providers is a possible follow-up, not built speculatively. Until it lands, an external provider reads its own config from the environment or its own file. **One live gap:** `StorageProviderConfig.uri_format` (read by `GeneratedContentFactory._build_storage_key` on every content store, where it renders the FILENAME only — its placeholders are `{hash}` and `{extension}`, while the prefix `{storage_scope}/generated/` is composed in code so a config cannot omit it) is only defined for the built-in methods and raises `StorageConfigError` for any other token — so an external provider selects and boots cleanly but a *generated-content store* through it fails until every storage method has a `uri_format`. External providers are therefore usable today for their own direct storage API, not yet as the backing store for generated content.
 
 ---
 
@@ -25813,7 +25845,18 @@ Use `pipelex plugins list` to see every discovered plugin, the entry-point group
 
 `store_if_absent(data=…, key=…, content_type=…, checksum_sha256_hex=…, metadata=…)` creates an object only when its key holds none, and answers whether this call created it: an object already there is never replaced, and the answer is then `False`. With a checksum, the bytes are checked against it before anything is written, a mismatch raising `StorageChecksumMismatchError`, and the provider sends it on when its storage can check it. The API server's blob store writes every blob and tree listing this way, so a bucket refusing unconditional writes under those prefixes refuses none of them.
 
-Each built-in provider makes the condition atomic in its storage: S3 sends `If-None-Match: *` with the SHA-256 as `x-amz-checksum-sha256` and reads a `412` as the key held, and on a `409`, which S3 answers while another write or delete of the key is in flight, sends the write again after a short pause, a bounded number of times, failing once the conflict outlasts them; GCS uploads on generation 0; the local provider writes a temporary file and hard-links it to the key, which fails when the name is taken, and fails loudly when something other than a file is there or a file stands where one of the key's folders should be; the in-memory one checks its dict. A provider that overrides `_store_if_absent_with_metadata` makes the same condition atomic there, since `store_if_absent` calls that hook and the default hook calls `_store_if_absent`. A provider that does not override `_store_if_absent`, such as an external plugin written before it existed, keeps working through the default, which looks the key up with `_load_size` and then calls `_store`, so two writers racing on one free key may both write, which a caller keying objects by their content can live with since both write the same bytes, but which a storage refusing unconditional writes would refuse.
+Each built-in provider that stores at a key makes the condition atomic in its storage: S3 sends `If-None-Match: *` with the SHA-256 as `x-amz-checksum-sha256` and reads a `412` as the key held, and on a `409`, which S3 answers while another write or delete of the key is in flight, sends the write again after a short pause, a bounded number of times, failing once the conflict outlasts them; GCS uploads on generation 0; the local provider writes a temporary file and hard-links it to the key, which fails when the name is taken, and fails loudly when something other than a file is there or a file stands where one of the key's folders should be; the in-memory one checks its dict. A provider that overrides `_store_if_absent_with_metadata` makes the same condition atomic there, since `store_if_absent` calls that hook and the default hook calls `_store_if_absent`. A provider that does not override `_store_if_absent`, such as an external plugin written before it existed, keeps working through the default, which looks the key up with `_load_size` and then calls `_store`, so two writers racing on one free key may both write, which a caller keying objects by their content can live with since both write the same bytes, but which a storage refusing unconditional writes would refuse.
+
+### A storage that chooses its addresses
+
+A provider normally stores an object at the key it is handed. One whose storage names each object itself sets the class attribute `chooses_addresses = True` and overrides `_store_returning_uri(*, data, key, content_type, checksum_sha256_hex, metadata)`, which answers the URI the object is read at. The default of that hook stores at the key and answers the key's URI, so every other provider is unaffected. The built-in `pipelex_api` provider is one: the Pipelex platform names a file by its bytes, and only the key's last segment reaches it, as the file's name (see [Cloud Storage](../features/cloud-storage.md#the-pipelex-platform)).
+
+A caller of `store` therefore reads the object back at the URI `store` returned, never at one it builds from the key. What must find an object at a key it derives reads `chooses_addresses` first:
+
+- `store_if_absent` refuses with `StorageKeyedWriteUnsupportedError` (`runtime.misconfigured`) before anything is sent;
+- the [API server](../api-server/index.md) refuses to start, naming `runtime.storage.method`, since it finds every blob at a key it derives;
+- the delivery of a run's result files refuses the same way, before generating them, since they are found by their keys under the result URL;
+- the conversions of an Office file and of a recording look for no kept file, convert each time, and read the converted file at the URI `store` returned.
 
 ### Object metadata
 
@@ -25827,7 +25870,7 @@ A provider that keeps metadata overrides these hooks:
 - `_store_if_absent_with_metadata(*, data, key, content_type, checksum_sha256_hex, metadata)`, which `store_if_absent` calls once the checksum is checked, and which writes the metadata only with an object it creates;
 - `_load_metadata(key)`, which answers the object's metadata with its keys lowercase, empty when it was stored with none, and raises `StorageFileNotFoundError` when no object is at the key.
 
-The built-in providers all do. S3 writes it as the object's user metadata and reads it with a `HeadObject`; GCS as the blob's custom metadata; the in-memory provider in a dictionary beside its bytes; and the local provider in a hidden JSON file beside the file, `.<name>.metadata.json`, a name no key may take. The local provider publishes a file and its sidecar as a pair: writes of one key in the process take turns, a write that cannot publish the sidecar removes the file it published and fails, and a file stored again with no metadata loses its sidecar. Two processes writing one key at once are not ordered, which a provider meant for one machine's runs accepts.
+The built-in providers do, except `pipelex_api`, whose platform keeps none. S3 writes it as the object's user metadata and reads it with a `HeadObject`; GCS as the blob's custom metadata; the in-memory provider in a dictionary beside its bytes; and the local provider in a hidden JSON file beside the file, `.<name>.metadata.json`, a name no key may take. The local provider publishes a file and its sidecar as a pair: writes of one key in the process take turns, a write that cannot publish the sidecar removes the file it published and fails, and a file stored again with no metadata loses its sidecar. Two processes writing one key at once are not ordered, which a provider meant for one machine's runs accepts.
 
 A provider that overrides none of them, such as a storage plugin written before metadata existed, keeps working unchanged. The defaults call `_store` and `_store_if_absent` and drop the metadata, and the default `_load_metadata` checks the object exists through `_load_size` and answers `None`. `None` means the provider keeps no metadata, which says nothing about what made the object, as opposed to an empty mapping, which says the object was stored with none. For a kept PDF this matters: with such a provider, any object at a PDF's key is taken for a printed-pages PDF of unknown version and reused, its trace record carrying no `converter_version`, where a provider that keeps metadata reuses only an object whose metadata says `export-options: printed-pages`.
 
@@ -25951,7 +25994,7 @@ Secrets is the **first capability resolved out of the registrar** — right afte
 
 - **The log sink**, its first consumer, receives the provider as the `secrets_provider` keyword of its factory, so a sink's settings can name secrets: the built-in `otlp` sink's header values and the `gcp` sink's key path accept `${…}` placeholders (see [Log Sink Plugins](log-sink-plugins.md#logsinkfactoryfn)). The provider goes on the hub only after the sink is installed, so the keyword is the one way a sink reaches it. Because the sink does not exist yet, what the provider logs while it is built is held and replayed into the sink, and a provider whose factory raises stops the boot with those held lines written to stderr, redacted, rather than through the configured sink.
 - **Telemetry** receives the config-selected secrets provider when it is constructed.
-- **Storage's `gcp` factory** reads the config-selected secrets provider from the hub at *its* apply-point (it resolves `GCP_CREDENTIALS_FILE_PATH`) — secrets is already on the hub by then. This ordering is pinned by an integration test that boots a non-`env` secrets method alongside `gcp` storage and asserts the gcp arm read the external provider.
+- **Storage's `gcp` and `pipelex_api` factories** read the config-selected secrets provider from the hub at *their* apply-point (they resolve `GCP_CREDENTIALS_FILE_PATH` and `PIPELEX_API_KEY`) — secrets is already on the hub by then. This ordering is pinned by an integration test that boots a non-`env` secrets method alongside `gcp` storage and asserts the gcp arm read the external provider.
 
 ### Injection precedence
 
@@ -27534,7 +27577,7 @@ InferenceErrorCategory.TRANSIENT.is_retryable  # True — only TRANSIENT
 
 An error code names a situation a runner or a client can meet, and its type URI is the URL of the code's page. A code of the MTHDS standard, such as `input.missing`, is a core code, documented with the standard on [mthds.ai](https://mthds.ai/latest/errors/) at `https://mthds.ai/errors/<code>`. A code that starts with `pipelex.` names a situation the standard leaves to its implementations, and has its page here, at `https://docs.pipelex.com/errors/<code>`. Each page says what its code means, who must act and what to do, and gives the code's steps, parameters and templates.
 
-These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.145.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
+These pages are generated from the Pipelex error registry, which follows the [MTHDS error registry format](https://mthds.ai/latest/spec/error-registry/) under the `pipelex` prefix the core registry registers to Pipelex. The registry is published with every Pipelex release, as the release asset `pipelex-error-registry.json` on [GitHub](https://github.com/Pipelex/pipelex/releases) and inside the `pipelex` package. This is version `0.146.0` of the registry. [The Error Registry](../contribute/error-registry.md) describes how it is maintained.
 
 Every Pipelex error carries a code, one of these or a core code: its problem document names it as `code`, and its `type` is the code's page. The [Error Model](../under-the-hood/error-model.md#error-codes-and-the-pipelex-error-registry) describes how an error class declares the code it raises.
 
@@ -33450,7 +33493,7 @@ The runner's own refusals answer these codes:
 - **422** — `request.invalid` for a field the route's rules refuse, `request.malformed` for a body or an encoded part that cannot be parsed, `request.unsupported` for a **registry-form** `method_ref` — not a `github.com/...` address — which no server-side method registry resolves yet (its `reason` is `registry_form_method_ref`; use an address or send the method's tree in `files`), and `pipelex.deployment.orchestration_override_forbidden`, naming the `requested_mode`, for a request asking for an `orchestration_mode` this deployment does not allow overriding per request (`allow_request_orchestration_mode_override = false`).
 - **500** — `runtime.misconfigured`: the runner's own configuration cannot serve the request, such as a missing `API_KEY` or `JWT_SECRET_KEY`, a `PUBLIC_BASE_URL` that is not an HTTP URL, or missing package metadata. Which setting is at fault is the operator's to read, in `diagnostics.params.component`, and in the `error.params.component` of the server's error line whichever view the response took. `pipelex.deployment.token_claims_invalid` is a **500** too: a token whose signature holds carries a `user_id` claim that is missing, unsafe or reserved, which its issuer, not its bearer, must fix.
 - **501** — `runtime.unsupported` naming the `capability` `asynchronous execution`: `POST /v1/start` is fire-and-forget by nature, and this deployment's orchestrator is blocking-only (the in-process `direct` default), so it refuses honestly rather than blocking and acking — use `POST /v1/execute` instead. `pipelex.deployment.custom_code_requires_sandbox`: the method holds custom Python `.py` files and this deployment is not sandbox-hosted, so running caller-supplied code in-process is refused; its `origin` says whether the code came in the request's `bundle` or a fetched `package`.
-- **500** — `pipelex.storage.damaged`, naming the kind of storage as `scheme` (`local`, `s3`, `gcs`, `memory`, or `plugin` for a store a storage plugin provides), on the routes that read files a request names by hash (`POST /v1/execute`, `POST /v1/start`, `POST /v1/validate`, `POST /v1/resolve`, `POST /v1/codegen` and `POST /v1/pipe-io`): the bytes the blob store holds under a hash do not hash to it, or are not the size it holds them at, so the object stored there is damaged. `PUT /v1/blobs/{sha256}` answers it too for an upload whose bytes hash to an object held at another size, since the runner never writes over a blob. Its verdict is not to retry, since a retry reads the same damaged object, and its step is to report it: the operator removes the object the server's line `Stored blob bytes do not match their hash` names under `blob_sha256` (see [Logging](logging.md#blob-store-lines)), after which the blob is uploaded again.
+- **500** — `pipelex.storage.damaged`, naming the kind of storage as `scheme` (`local`, `s3`, `gcs`, `memory`, `pipelex_api`, or `plugin` for a store a storage plugin provides), on the routes that read files a request names by hash (`POST /v1/execute`, `POST /v1/start`, `POST /v1/validate`, `POST /v1/resolve`, `POST /v1/codegen` and `POST /v1/pipe-io`): the bytes the blob store holds under a hash do not hash to it, or are not the size it holds them at, so the object stored there is damaged. `PUT /v1/blobs/{sha256}` answers it too for an upload whose bytes hash to an object held at another size, since the runner never writes over a blob. Its verdict is not to retry, since a retry reads the same damaged object, and its step is to report it: the operator removes the object the server's line `Stored blob bytes do not match their hash` names under `blob_sha256` (see [Logging](logging.md#blob-store-lines)), after which the blob is uploaded again.
 
 A client that disconnects before its request body was received in full is answered `request.malformed` with the reason `body_incomplete`, which only the server's logs show, at warning level, since the client is gone before the answer.
 
