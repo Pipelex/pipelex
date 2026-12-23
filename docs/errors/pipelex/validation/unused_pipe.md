@@ -18,7 +18,7 @@ description: "A pipe of the method is never run: what the Pipelex error code pip
 
 ## What it means
 
-An advisory: a validation dry-runs the method from its entry points, its main pipe and, for a method folder, every pipe its METHODS.toml exports, every pipe they can run included, and only those. A pipe that no step, branch or outcome of their trees runs proves nothing about the method, so it is not dry-run, and the method still validates.
+An advisory: a validation dry-runs the method from its entry points, its main pipe and, for a method folder, every pipe its METHODS.toml exports and the main_pipe of each of its bundles, every pipe they can run included, and only those. A pipe that no step, branch or outcome of their trees runs proves nothing about the method, so it is not dry-run, and the method still validates.
 
 ## What to do
 

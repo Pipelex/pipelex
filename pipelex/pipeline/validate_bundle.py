@@ -679,7 +679,11 @@ async def _validate_method_dir(
         # The tree's entry pipe and the pipes its manifest exports are read from its files on this host's disk: blocking
         # work, done in a worker thread.
         main_pipe_ref = await run_method_load(_method_entry_ref, tree=tree)
-        exported_pipe_refs = await run_method_load(_method_exported_pipe_refs, tree=tree) if main_pipe_ref is not None else frozenset[str]()
+        exported_pipe_refs = (
+            await run_method_load(_method_exported_pipe_refs, tree=tree) | _bundle_main_pipe_refs(blueprints=blueprints)
+            if main_pipe_ref is not None
+            else frozenset[str]()
+        )
         sweep = await BundleValidator().sweep_pipes(
             _pipes_to_dry_run(loaded_pipes, dry_run_pipe_codes=dry_run_pipe_codes),
             library_id=library_id,
@@ -738,6 +742,15 @@ def _method_exported_pipe_refs(*, tree: MethodTree) -> frozenset[str]:
     if manifest is None:
         return frozenset()
     return frozenset(f"{domain}.{pipe_code}" for domain, domain_exports in manifest.exports.items() for pipe_code in domain_exports.pipes)
+
+
+def _bundle_main_pipe_refs(*, blueprints: list[PipelexBundleBlueprint]) -> frozenset[str]:
+    """The refs of the `main_pipe` of every bundle of the method, which MTHDS makes public whatever its `[exports]` list.
+
+    A dependent package can call any of them (`library_manager._public_dependency_pipe_refs`), so the sweep validates each
+    as an entry point beside the tree's entry pipe and its exports, never as an unused pipe.
+    """
+    return frozenset(f"{blueprint.domain}.{blueprint.main_pipe}" for blueprint in blueprints if blueprint.main_pipe)
 
 
 def _file_exported_pipe_refs(*, tree_listing: MethodTreeListing, mthds_file_path: Path) -> frozenset[str] | None:

@@ -2104,7 +2104,7 @@
           "description": "The pipe neither the main pipe nor an exported pipe runs."
         }
       },
-      "meaning": "An advisory: a validation dry-runs the method from its entry points, its main pipe and, for a method folder, every pipe its METHODS.toml exports, every pipe they can run included, and only those. A pipe that no step, branch or outcome of their trees runs proves nothing about the method, so it is not dry-run, and the method still validates.",
+      "meaning": "An advisory: a validation dry-runs the method from its entry points, its main pipe and, for a method folder, every pipe its METHODS.toml exports and the main_pipe of each of its bundles, every pipe they can run included, and only those. A pipe that no step, branch or outcome of their trees runs proves nothing about the method, so it is not dry-run, and the method still validates.",
       "what_to_do": "Call the pipe from a step of the method if it is meant to run, or remove it. Validate it on its own, as the main pipe of a bundle or with `pipelex validate pipe`, to check it anyway."
     },
     {

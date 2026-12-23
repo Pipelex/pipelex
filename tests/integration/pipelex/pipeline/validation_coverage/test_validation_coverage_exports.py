@@ -81,14 +81,36 @@ prompt      = "Note: $note"
 """
 
 
-def _write_package(*, tmp_path: Path, exported: list[str]) -> MethodTree:
+_SIDE_BUNDLE = b"""\
+domain      = "coverage_exports_side"
+description = "A second bundle of the package, whose main pipe the package's main pipe never runs"
+main_pipe   = "read_third_item"
+
+[concept.Item]
+description = "One item of a list"
+
+[concept.Item.structure]
+name = { type = "text", description = "The item's name", required = true }
+
+[pipe.read_third_item]
+type        = "PipeLLM"
+description = "Read the third item, which its own dry run's two mocked items lack"
+inputs      = { items = "Item[]" }
+output      = "Text"
+prompt      = "Third item: {{ items[2].name }}"
+"""
+
+
+def _write_package(*, tmp_path: Path, exported: list[str], with_side_bundle: bool = False) -> MethodTree:
     manifest = _MANIFEST.format(exported=", ".join(f'"{pipe_code}"' for pipe_code in exported)).encode()
     contents = {"METHODS.toml": manifest, "coverage_exports.mthds": _BUNDLE}
+    if with_side_bundle:
+        contents["coverage_exports_side.mthds"] = _SIDE_BUNDLE
     return write_method_tree(contents=contents, destination=tmp_path / "tree", expected_digest=digest_of_contents(contents))
 
 
-async def _validate_folder(*, tmp_path: Path, exported: list[str]) -> PipelexValidationReport:
-    tree = _write_package(tmp_path=tmp_path, exported=exported)
+async def _validate_folder(*, tmp_path: Path, exported: list[str], with_side_bundle: bool = False) -> PipelexValidationReport:
+    tree = _write_package(tmp_path=tmp_path, exported=exported, with_side_bundle=with_side_bundle)
     with WRITTEN_METHOD_TREES.holding(tree=tree):
         return await validate_bundles_in_process(method_dir=tmp_path / "tree", library_dirs_are_callers=True)
 
@@ -127,3 +149,10 @@ class TestValidationCoverageExports:
             await validate_bundle(mthds_file_path=tmp_path / "tree" / "coverage_exports.mthds")
 
         assert [failure.pipe_code for failure in exc_info.value.dry_run_failures] == ["read_third_finding"]
+
+    async def test_another_bundle_s_main_pipe_is_an_entry_point_though_no_export_lists_it(self, tmp_path: Path) -> None:
+        """MTHDS makes every bundle's `main_pipe` public, so a dependent package can run it: it is dry-run, never unused."""
+        with pytest.raises(ValidateBundleError) as exc_info:
+            await _validate_folder(tmp_path=tmp_path, exported=["greet_reader"], with_side_bundle=True)
+
+        assert [failure.pipe_code for failure in exc_info.value.dry_run_failures] == ["read_third_item"]
