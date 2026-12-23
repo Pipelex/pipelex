@@ -156,3 +156,12 @@ class TestValidationCoverageExports:
             await _validate_folder(tmp_path=tmp_path, exported=["greet_reader"], with_side_bundle=True)
 
         assert [failure.pipe_code for failure in exc_info.value.dry_run_failures] == ["read_third_item"]
+
+    async def test_a_bundle_file_beside_another_bundle_judges_none_of_its_pipes_unused(self, tmp_path: Path) -> None:
+        """A sibling bundle may call any pipe of the file, which the file's validation alone cannot see: each is dry-run."""
+        tree = _write_package(tmp_path=tmp_path, exported=["greet_reader"], with_side_bundle=True)
+
+        with WRITTEN_METHOD_TREES.holding(tree=tree), pytest.raises(ValidateBundleError) as exc_info:
+            await validate_bundle(mthds_file_path=tmp_path / "tree" / "coverage_exports.mthds")
+
+        assert [failure.pipe_code for failure in exc_info.value.dry_run_failures] == ["read_third_finding"]

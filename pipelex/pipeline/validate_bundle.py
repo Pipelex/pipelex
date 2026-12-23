@@ -4,7 +4,7 @@ from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Sequence
 
-from mthds.method_tree.discovery import MANIFEST_NAME
+from mthds.method_tree.discovery import BUNDLE_SUFFIX, MANIFEST_NAME
 from mthds.method_tree.models import MethodTree
 from mthds.package.exceptions import ManifestValidationError
 from mthds.protocol.problem.registry import CoreCode
@@ -408,9 +408,15 @@ async def _validate_in_a_fresh_library(
                 main_pipe_ref = select_primary_blueprint(loaded_blueprints).main_pipe_ref
                 sweep_main_pipe_ref = _sweep_main_pipe_ref(blueprints=loaded_blueprints) if dry_run_pipe_codes is None else None
                 # The file is a member of its method tree: the pipes that tree's manifest exports are entry points of the
-                # file as much as of the folder, so validating either judges the same pipes.
+                # file as much as of the folder. A pipe another bundle of the tree may call is one too, since the file's
+                # own validation does not load those bundles to see what they reach.
                 file_exported_pipe_refs = (
-                    await run_method_load(_file_exported_pipe_refs, tree_listing=listing, mthds_file_path=mthds_file_path)
+                    await run_method_load(
+                        _file_exported_pipe_refs,
+                        tree_listing=listing,
+                        mthds_file_path=mthds_file_path,
+                        file_pipe_refs=frozenset(pipe.pipe_ref for pipe in loaded_pipes),
+                    )
                     if sweep_main_pipe_ref is not None
                     else frozenset[str]()
                 )
@@ -753,16 +759,32 @@ def _bundle_main_pipe_refs(*, blueprints: list[PipelexBundleBlueprint]) -> froze
     return frozenset(f"{blueprint.domain}.{blueprint.main_pipe}" for blueprint in blueprints if blueprint.main_pipe)
 
 
-def _file_exported_pipe_refs(*, tree_listing: MethodTreeListing, mthds_file_path: Path) -> frozenset[str] | None:
-    """The refs of the pipes the manifest of a bundle file's method tree exports, None when that manifest cannot be read.
+def _file_exported_pipe_refs(*, tree_listing: MethodTreeListing, mthds_file_path: Path, file_pipe_refs: frozenset[str]) -> frozenset[str] | None:
+    """The entry points of a bundle file's sweep beside its main pipe, None when its tree's manifest cannot be read.
+
+    They are the pipes the manifest of the file's method tree exports and, when that tree holds another bundle, every
+    pipe of the file (``file_pipe_refs``): a sibling bundle may call any of them, and the file's validation does not load
+    the siblings to see which, so none is judged unused. The folder's validation, which loads them all, tells.
 
     Blocking work, run in the method-load pool. The validation of a file never refused it for its tree's manifest, so a
     manifest that does not read leaves the exports unknown rather than failing the file.
     """
     try:
-        return _method_exported_pipe_refs(tree=tree_listing.method_tree(handed_over=mthds_file_path))
+        tree = tree_listing.method_tree(handed_over=mthds_file_path)
+        exported_pipe_refs = _method_exported_pipe_refs(tree=tree)
     except MethodEntryError:
         return None
+    if _holds_another_bundle(tree=tree, bundle_file=mthds_file_path):
+        return exported_pipe_refs | file_pipe_refs
+    return exported_pipe_refs
+
+
+def _holds_another_bundle(*, tree: MethodTree, bundle_file: Path) -> bool:
+    """Whether a method tree holds a `.mthds` bundle besides ``bundle_file``."""
+    if tree.is_one_file or tree.directory is None:
+        return False
+    resolved_file = bundle_file.resolve()
+    return any(tree_path.endswith(BUNDLE_SUFFIX) and tree.file_location(tree_path).resolve() != resolved_file for tree_path in tree.tree_paths)
 
 
 def _check_manifest_presentation(*, tree: MethodTree, member_blueprints: list[PipelexBundleBlueprint], member_pipes: list[PipeAbstract]) -> None:
