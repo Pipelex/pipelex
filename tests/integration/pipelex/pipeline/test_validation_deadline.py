@@ -61,7 +61,10 @@ class TestValidationDeadline:
         assert _deadline_item_params(exc_info.value) == [{"limit": 0.001}]
 
     async def test_the_graph_dry_run_runs_under_the_same_deadline(self, mocker: MockerFixture) -> None:
-        """A graph dry run still going at the deadline refuses the validation as the sweep's would."""
+        """A graph dry run of a target the caller named, still going at the deadline, refuses the validation as the sweep's would.
+
+        The main pipe's graph is traced by its dry run in the sweep; a target the caller names is dry-run once more.
+        """
         mocker.patch.object(get_config().interpreter.method_limits, "max_validation_dry_run_seconds", 0.5)
 
         async def slow_graph_spec(*, pipe_ref: str | None, library_id: str | None, log_context: str) -> GraphSpec | None:
@@ -72,7 +75,7 @@ class TestValidationDeadline:
         mocker.patch.object(validate_in_process_module, "best_effort_graph_spec", side_effect=slow_graph_spec)
 
         with pytest.raises(ValidateBundleError) as exc_info:
-            await validate_bundles_in_process(mthds_contents=[_outline_bundle(depth=1)])
+            await validate_bundles_in_process(mthds_contents=[_outline_bundle(depth=1)], graph_pipe_code="invented_outline.level_1")
 
         assert _deadline_item_params(exc_info.value) == [{"limit": 0.5}]
 

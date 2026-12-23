@@ -1,0 +1,49 @@
+domain      = "coverage_reuse"
+description = "An invented newsletter whose main pipe runs one pipe twice on the same inputs and twice on different ones, beside a pipe it never runs"
+main_pipe   = "write_newsletter"
+
+[concept.NewsSummary]
+description = "A summary of the week's news"
+refines     = "Text"
+
+[pipe.write_newsletter]
+type = "PipeSequence"
+description = "Write the newsletter: polish the draft twice, summarize, then polish the summary"
+inputs = { draft = "Text" }
+output = "Text"
+steps = [
+  { pipe = "polish_text", result = "first_polish" },
+  { pipe = "polish_text", result = "second_polish" },
+  { pipe = "polish_summary", result = "polished_summary" },
+]
+
+[pipe.polish_text]
+type        = "PipeLLM"
+description = "Polish a draft"
+inputs      = { draft = "Text" }
+output      = "Text"
+prompt      = "Polish: $draft"
+
+[pipe.summarize_news]
+type        = "PipeLLM"
+description = "Summarize the draft"
+inputs      = { draft = "Text" }
+output      = "NewsSummary"
+prompt      = "Summarize: $draft"
+
+[pipe.polish_summary]
+type = "PipeSequence"
+description = "Summarize the draft into the draft's name, then polish it with the same pipe, fed a summary this time"
+inputs = { draft = "Text" }
+output = "Text"
+steps = [
+  { pipe = "summarize_news", result = "draft" },
+  { pipe = "polish_text", result = "polished" },
+]
+
+[pipe.archive_newsletter]
+type        = "PipeLLM"
+description = "Archive a newsletter: no pipe of the method runs it"
+inputs      = { draft = "Text" }
+output      = "Text"
+prompt      = "Archive: $draft"

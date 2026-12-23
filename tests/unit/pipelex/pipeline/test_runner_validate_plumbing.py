@@ -68,7 +68,6 @@ class TestRunnerValidatePlumbing:
             return_value=PipeIOArtifacts(pipe_io_contracts={}, input_form={}, output_form={}),
         )
         mocker.patch("pipelex.pipeline.validate_in_process.build_advisory_warnings", return_value=[])
-        mocker.patch("pipelex.pipeline.validate_in_process.select_primary_blueprint")
         mocker.patch("pipelex.pipeline.validate_in_process.best_effort_graph_spec", new=mocker.AsyncMock(return_value=None))
         mocker.patch("pipelex.pipeline.validate_in_process.build_validation_report")
         return _ValidateEnv(
@@ -100,6 +99,7 @@ class TestRunnerValidatePlumbing:
             method_dir=None,
             methods_dirs=None,
             tree_listing=mocker.ANY,
+            traces_graph=True,
         )
 
     async def test_no_library_dirs_passes_none_and_strict_default(self, mocker: MockerFixture) -> None:
@@ -120,6 +120,7 @@ class TestRunnerValidatePlumbing:
             method_dir=None,
             methods_dirs=None,
             tree_listing=mocker.ANY,
+            traces_graph=True,
         )
 
     async def test_validation_runs_with_the_protocols_caller_in_scope(self, mocker: MockerFixture) -> None:

@@ -324,6 +324,8 @@ class TestProtocolValidate:
     ) -> None:
         """A graph-arm domain failure INSIDE the library window degrades to graph_spec=None with
         validation still successful, and the wrapper's restore/teardown guarantee still holds (D4).
+
+        The graph arm dry-runs a target the caller named: the main pipe's graph comes from its dry run in the sweep.
         """
         outer_library_id = load_empty_library()
         set_current_library(library_id=outer_library_id)
@@ -337,7 +339,10 @@ class TestProtocolValidate:
             )
 
             runner = PipelexMTHDSProtocol()
-            report = await runner.validate(mthds_contents=[_MAIN_PIPE_MTHDS])
+            report = await runner.validate(
+                mthds_contents=[_MAIN_PIPE_MTHDS],
+                extra={"graph_pipe_code": "protocol_validate_graph.outline"},
+            )
 
             assert isinstance(report, PipelexValidationReport)
             assert report.graph_spec is None

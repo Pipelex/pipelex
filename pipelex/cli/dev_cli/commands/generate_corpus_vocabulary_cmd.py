@@ -28,6 +28,7 @@ from pipelex.validation_error_types import (
     PipeFactoryErrorType,
     PipeValidationErrorType,
     TemplateCheckErrorType,
+    ValidationCoverageErrorType,
     ValidationErrorType,
 )
 
@@ -255,6 +256,11 @@ _ERROR_TYPE_EXCLUSIONS: dict[ValidationErrorType, str] = {
         "entry cannot carry: a template file beside the bundle, an office format, and an engine that reads that "
         "format, which no consumer but a runtime holding the document generation plugin has. Revisit if the manifest "
         "ever grows a warnings axis and an entry can carry its template files."
+    ),
+    ValidationCoverageErrorType.UNUSED_PIPE: (
+        "Advisory-only, for the same reason as `optional_force_redundant`: a pipe the main pipe never runs is reported in "
+        "the validation report's `warnings` array and never makes a verdict invalid. Revisit if the manifest ever grows a "
+        "warnings axis."
     ),
     PipeValidationErrorType.UNKNOWN_VALIDATION_ERROR: (
         "The generic fallback for a validation failure that matched no specific code. Reaching it on purpose "

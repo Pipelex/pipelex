@@ -1,6 +1,7 @@
 import asyncio
 import traceback
 from abc import ABC, abstractmethod
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, NamedTuple, Self, final
 
@@ -36,6 +37,7 @@ from pipelex.language.contract_facts import PATTERN_INPUT_SEARCH_BUDGET_SECONDS,
 from pipelex.libraries.library_crate import LibraryCrate
 from pipelex.pipe_machinery.memory_writes import MemoryWrite, SlotTaint
 from pipelex.pipe_machinery.pipe_blueprint import PipeCategory, PipeType, valid_pipe_type_tags
+from pipelex.pipe_machinery.pipe_run_watch import get_pipe_run_watcher
 from pipelex.pipe_machinery.received_file_formats import checking_fetched_files, make_fetched_input_constraints
 from pipelex.pipe_run.pipe_run_budget import scoped_pipe_run_budget, spend_pipe_run
 from pipelex.pipe_run.pipe_run_params import PipeRunParams, output_multiplicity_to_apply
@@ -950,8 +952,15 @@ class PipeAbstract(ABC, BaseModel):
         # The pipe is told by its library key, so a dependency's pipe of the consumer's own `domain.code` is another pipe.
         is_dry_loop_back = pipe_run_params.run_mode.is_dry and pipe_run_params.loop_turn_of(pipe_ref=self.library_key) > 0
         pipe_run_params.push_pipe_to_stack(pipe_code=self.code, pipe_ref=self.library_key)
+        # A scope may watch every pipe run made inside it, such as a validation sweep noting what its dry runs reach
+        # (`pipelex.pipe_machinery.pipe_run_watch`). It sees the memory and the run params the pipe received, before it runs.
+        watcher = get_pipe_run_watcher()
+        run_watch: AbstractContextManager[None] = (
+            watcher.watch(pipe=self, working_memory=working_memory, pipe_run_params=pipe_run_params) if watcher is not None else nullcontext()
+        )
         try:
             with (
+                run_watch,
                 scoped_caller_identity(caller_identity=CallerIdentity.make_from_run_metadata(run_metadata=job_metadata.run_metadata)),
                 # The run's maximum declared item count, when its host stated one, bounds the dry-run mock builders of
                 # this pipe and of every pipe below it, in this process or a worker's; None keeps the one in force.

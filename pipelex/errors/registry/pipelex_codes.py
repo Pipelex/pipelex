@@ -75,6 +75,7 @@ class PipelexErrorCode(StrEnum):
     DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT = "pipelex.deployment.repeated_values_over_limit"
     DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED = "pipelex.deployment.validation_deadline_exceeded"
     DEPLOYMENT_TOKEN_CLAIMS_INVALID = "pipelex.deployment.token_claims_invalid"
+    VALIDATION_UNUSED_PIPE = "pipelex.validation.unused_pipe"
     DOCGEN_ENGINE_UNAVAILABLE = "pipelex.docgen.engine_unavailable"
     DOCGEN_TEMPLATE_INVALID = "pipelex.docgen.template_invalid"
     DOCGEN_RESOURCE_REFUSED = "pipelex.docgen.resource_refused"
@@ -1018,6 +1019,20 @@ class DeploymentTokenClaimsInvalidParams(PipelexErrorParams):
     reason: Literal["missing", "unsafe", "reserved"]
 
 
+class ValidationUnusedPipeParams(PipelexErrorParams):
+    """The parameters of `pipelex.validation.unused_pipe`.
+
+    A pipe of the method is never run.
+
+    Attributes:
+        pipe: The pipe neither the main pipe nor an exported pipe runs.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.VALIDATION_UNUSED_PIPE
+
+    pipe: str
+
+
 class DocgenEngineUnavailableParams(PipelexErrorParams):
     """The parameters of `pipelex.docgen.engine_unavailable`.
 
@@ -1344,6 +1359,7 @@ PIPELEX_ERROR_PARAMS: dict[PipelexErrorCode, type[PipelexErrorParams]] = {
     PipelexErrorCode.DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT: DeploymentRepeatedValuesOverLimitParams,
     PipelexErrorCode.DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED: DeploymentValidationDeadlineExceededParams,
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: DeploymentTokenClaimsInvalidParams,
+    PipelexErrorCode.VALIDATION_UNUSED_PIPE: ValidationUnusedPipeParams,
     PipelexErrorCode.DOCGEN_ENGINE_UNAVAILABLE: DocgenEngineUnavailableParams,
     PipelexErrorCode.DOCGEN_TEMPLATE_INVALID: DocgenTemplateInvalidParams,
     PipelexErrorCode.DOCGEN_RESOURCE_REFUSED: DocgenResourceRefusedParams,
@@ -2111,6 +2127,17 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         actor_step_detail="Correct the claim '{claim}' ({reason}) that the token issuer writes, then send the request again.",
         other_step="report",
         other_step_detail="Report this to whoever runs the runtime.",
+    ),
+    PipelexErrorCode.VALIDATION_UNUSED_PIPE: PipelexErrorEntry(
+        title="A pipe of the method is never run",
+        domain="method",
+        retry="no",
+        status=None,
+        detail="The pipe '{pipe}' is never run by the method's main pipe or by any pipe the method exports, so it was not validated.",
+        actor_step="change_method",
+        actor_step_detail="Call the pipe '{pipe}' from a step the main pipe or an exported pipe runs, export it, or remove it from the method.",
+        other_step="contact_owner",
+        other_step_detail="Ask the method's owner whether the pipe '{pipe}' is still needed.",
     ),
     PipelexErrorCode.DOCGEN_ENGINE_UNAVAILABLE: PipelexErrorEntry(
         title="No document engine prints this here",
