@@ -481,6 +481,18 @@ class TestHostedRun:
         assert outcome.stored_text_error is None
 
     @pytest.mark.asyncio
+    async def test_a_stored_text_whose_reference_spells_its_text_as_null_is_loaded_into_its_text(self, mocker: MockerFixture) -> None:
+        """A reference may carry its own `text` as null beside its URL: the outcome holds the loaded text, not the null."""
+        reference = {**HostedStoredTexts.LOADABLE_REFERENCE, "text": None}
+        client = _mocked_client(mocker)
+        client.wait_for_result.return_value = RunResults.model_validate({**HostedStoredTexts.LOADABLE_RESULTS, "main_stuff": reference})
+
+        outcome = await run_hosted(client=client, request=HostedRunRequest(contents=BUNDLE_CONTENTS))
+
+        assert outcome.results.main_stuff == {"text": HostedStoredTexts.LONG_TEXT}
+        assert outcome.stored_text_error is None
+
+    @pytest.mark.asyncio
     async def test_a_stored_text_that_cannot_be_loaded_leaves_its_reference_and_says_why(self, mocker: MockerFixture) -> None:
         """The run completed, so a text that cannot be loaded costs it nothing: its reference stays, and the outcome names the failure."""
         client = _mocked_client(mocker)
