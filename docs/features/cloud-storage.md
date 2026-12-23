@@ -66,10 +66,10 @@ What differs from a bucket:
 - **Converted files are made again**: the PDF of an Office file and a recording converted for a model are kept at an address nobody can look up beforehand, so each step that needs one converts the file.
 - **A file's size is limited by the organization's plan.** A larger one fails with `pipelex.storage.upload_refused`, whose message gives the limit.
 - **`public_url` is left empty.** The platform's links expire within minutes and let anyone who holds one read the file, so none is written into a run's values.
-- **A run's result files cannot be delivered to it**, and neither can the Pipelex API server use it: both find files at keys they choose. They fail with `runtime.misconfigured` before storing anything.
+- **A run's result files cannot be delivered to it, and the Pipelex API server cannot use it**: both find files at keys they choose. A delivery fails with `runtime.misconfigured` before storing anything, and the server refuses to start.
 - **A host that restricts what a run may read** must allow the organization's own addresses, `<organization>/<workspace>`, in the run's read scope, or the run cannot read back the files it stored.
 
-A write answers once the platform serves the file, so another process can read it at once. A failure that may pass, such as an unreachable API or a grant that expired, is tried again a few times, each time with a new upload grant or a new link. The API key, the grants and the links never appear in an error or a log line of the runtime.
+A write answers once the platform serves the file, so another process can read it at once. A failure that may pass, such as an unreachable API or a grant that expired, is tried again a few times, and once a file is sent only the wait for it is. A file sent by a Runner's key gets a new address each time it is stored, so storing the same bytes twice, or again after a write that failed once they were sent, keeps two files. The API key, the grants and the links never appear in an error or a log line of the runtime.
 
 ## Large texts
 

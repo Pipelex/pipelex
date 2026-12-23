@@ -174,7 +174,8 @@ A provider normally stores an object at the key it is handed. One whose storage 
 
 A caller of `store` therefore reads the object back at the URI `store` returned, never at one it builds from the key. What must find an object at a key it derives reads `chooses_addresses` first:
 
-- `store_if_absent` refuses with `StorageKeyedWriteUnsupportedError` (`runtime.misconfigured`) before anything is sent, so the API server's blob store fails rather than losing a blob;
+- `store_if_absent` refuses with `StorageKeyedWriteUnsupportedError` (`runtime.misconfigured`) before anything is sent;
+- the [API server](../api-server/index.md) refuses to start, naming `runtime.storage.method`, since it finds every blob at a key it derives;
 - the delivery of a run's result files refuses the same way, before generating them, since they are found by their keys under the result URL;
 - the conversions of an Office file and of a recording look for no kept file, convert each time, and read the converted file at the URI `store` returned.
 
