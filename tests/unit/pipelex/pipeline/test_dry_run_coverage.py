@@ -24,6 +24,7 @@ from pipelex.validation_error_types import TemplateCheckErrorType
 def _pipe(mocker: MockerFixture, *, pipe_ref: str, needs: tuple[str, ...] = ("draft",), runs: tuple[str, ...] = ()) -> Any:
     pipe = mocker.MagicMock(name=pipe_ref)
     pipe.pipe_ref = pipe_ref
+    pipe.visit_key = f"{pipe_ref}@{id(pipe):x}"
     pipe.needed_inputs.return_value.declared_names = list(needs)
     pipe.pipe_dependencies.return_value = set(runs)
     return pipe
@@ -135,7 +136,7 @@ class TestDryRunCoverage:
                 report_dry_run_warning(warning=found_inside)
 
         assert coverage.succeeded_warnings(signature=signature) == [found_inside]
-        assert coverage.has_succeeded_runs_of(pipe_ref="desk.polish") is True
+        assert coverage.has_succeeded_runs_of(pipe=pipe) is True
         assert coverage.executions[signature] == 1
 
     def test_a_run_that_raises_is_counted_but_never_recorded(self, mocker: MockerFixture) -> None:
@@ -152,7 +153,7 @@ class TestDryRunCoverage:
             run_that_fails()
 
         assert coverage.succeeded_warnings(signature=signature) is None
-        assert coverage.has_succeeded_runs_of(pipe_ref="desk.polish") is False
+        assert coverage.has_succeeded_runs_of(pipe=pipe) is False
         assert coverage.executions[signature] == 1
 
     def test_a_forgotten_success_is_no_longer_taken(self, mocker: MockerFixture) -> None:
@@ -169,9 +170,9 @@ class TestDryRunCoverage:
         coverage.forget(signature=signature)
 
         assert coverage.succeeded_warnings(signature=signature) is None
-        assert coverage.has_succeeded_runs_of(pipe_ref="desk.polish") is True
+        assert coverage.has_succeeded_runs_of(pipe=pipe) is True
         coverage.forget(signature=other_signature)
-        assert coverage.has_succeeded_runs_of(pipe_ref="desk.polish") is False
+        assert coverage.has_succeeded_runs_of(pipe=pipe) is False
         assert coverage.executions[signature] == 1
 
     def test_an_entry_point_s_pass_proves_the_pipes_it_ran_successfully_whatever_their_inputs(self, mocker: MockerFixture) -> None:
@@ -189,16 +190,51 @@ class TestDryRunCoverage:
                 report_dry_run_warning(warning=found_on_two)
                 report_dry_run_warning(warning=found_on_one)
 
-        assert coverage.is_proven(pipe_ref="desk.polish") is False
+        assert coverage.is_proven(pipe=polish) is False
         coverage.prove_succeeded_runs()
-        assert coverage.is_proven(pipe_ref="desk.polish") is True
+        assert coverage.is_proven(pipe=polish) is True
         assert coverage.proven_pipe_refs == {"desk.polish"}
-        assert coverage.proven_warnings(pipe_ref="desk.polish") == [found_on_one, found_on_two]
+        assert coverage.proven_warnings(pipe=polish) == [found_on_one, found_on_two]
 
         # A run that succeeds after the pass is over proves nothing until the next entry point's pass ends.
         with coverage.watch(pipe=archive, working_memory=_text_memory(), pipe_run_params=_dry_params()):
             pass
-        assert coverage.is_proven(pipe_ref="desk.archive") is False
+        assert coverage.is_proven(pipe=archive) is False
+
+    def test_a_dependency_s_pipe_of_the_same_ref_proves_nothing_of_the_consumer_s(self, mocker: MockerFixture) -> None:
+        """Two pipes of the same `domain.code`, a consumer's and a dependency package's, are two pipes to the coverage."""
+        coverage = DryRunCoverage()
+        consumer_pipe = _pipe(mocker, pipe_ref="legal.summarize")
+        dependency_pipe = _pipe(mocker, pipe_ref="legal.summarize")
+
+        with coverage.watch(pipe=dependency_pipe, working_memory=_text_memory(), pipe_run_params=_dry_params()):
+            pass
+        coverage.prove_succeeded_runs()
+
+        assert coverage.has_succeeded_runs_of(pipe=dependency_pipe) is True
+        assert coverage.is_proven(pipe=dependency_pipe) is True
+        assert coverage.has_succeeded_runs_of(pipe=consumer_pipe) is False
+        assert coverage.is_proven(pipe=consumer_pipe) is False
+        assert consumer_pipe.visit_key not in coverage.run_pipe_keys
+        consumer_signature = coverage.signature_of(pipe=consumer_pipe, working_memory=_text_memory(), pipe_run_params=_dry_params())
+        assert coverage.succeeded_warnings(signature=consumer_signature) is None
+
+    def test_values_nested_past_the_read_depth_never_share_a_signature(self, mocker: MockerFixture) -> None:
+        """A shape left unread is unique, even for a value made after an earlier one was freed at the same address."""
+        coverage = DryRunCoverage()
+        pipe = _pipe(mocker, pipe_ref="desk.polish")
+
+        def deep_memory() -> WorkingMemory:
+            nested: Any = TextContent(text="leaf")
+            for _ in range(20):
+                nested = ListContent[Any](items=[nested])
+            stuff = StuffFactory.make_stuff(get_native_concept(NativeConceptCode.TEXT), content=nested, name="draft")
+            return WorkingMemoryFactory.make_from_single_stuff(stuff)
+
+        first = coverage.signature_of(pipe=pipe, working_memory=deep_memory(), pipe_run_params=_dry_params())
+        second = coverage.signature_of(pipe=pipe, working_memory=deep_memory(), pipe_run_params=_dry_params())
+
+        assert first != second
 
     def test_reach_follows_the_pipes_a_controller_names_once_each(self, mocker: MockerFixture) -> None:
         main = _pipe(mocker, pipe_ref="desk.main", runs=("desk.step_b", "desk.step_a", "other->pkg.step"))

@@ -480,7 +480,8 @@ class BundleValidator:
         by the caller, and the "is this a failure?" decision is the consumer's (the CLI exit-code gate;
         the HTTP caller reading ``is_runnable``). A non-signature pipe that *reaches* a signature
         dry-runs trivially in both modes (the signature mints a mock), so it is never a failure here.
-        A main pipe that is excluded or SKIPPED leaves the sweep with no main pipe.
+        A main pipe that is excluded as a signature or skipped by the wiring check leaves the sweep with no main pipe;
+        one its own dry run reads SKIPPED is still the main pipe, whose reach is read from what it names.
 
         ``caller_identity`` is who asked for the sweep, when a host knows it (the hosted
         ``/validate`` route does). It is made the ambient caller for the sweep, so the
@@ -675,7 +676,7 @@ class BundleValidator:
             for exported_pipe in ordered_callers_first(unreached_exports):
                 if id(exported_pipe) in outputs:
                     continue
-                if coverage is not None and coverage.is_proven(pipe_ref=exported_pipe.pipe_ref):
+                if coverage is not None and coverage.is_proven(pipe=exported_pipe):
                     outputs[id(exported_pipe)] = self._proven_pipe_output(pipe=exported_pipe, roots=roots)
                     continue
                 outputs[id(exported_pipe)] = (await self._classify_pipe(pipe=exported_pipe, roots=roots, traces_graph=False)).output
@@ -689,7 +690,7 @@ class BundleValidator:
             if main_pipe is not None and reached_pipe_refs is not None and pipe.pipe_ref not in reached_pipe_refs:
                 outputs[id(pipe)] = self._unused_pipe_output(pipe=pipe, main_pipe=main_pipe, has_exports=bool(exported_pipe_refs), roots=roots)
                 continue
-            if coverage is not None and coverage.is_proven(pipe_ref=pipe.pipe_ref):
+            if coverage is not None and coverage.is_proven(pipe=pipe):
                 # An entry point's pass ran it successfully on the values the method gives it: it is not run again.
                 outputs[id(pipe)] = self._proven_pipe_output(pipe=pipe, roots=roots)
                 continue
@@ -705,14 +706,19 @@ class BundleValidator:
         coverage = get_dry_run_coverage()
         warnings: list[ValidationErrorItem] = []
         if roots.collect_dry_run_warnings and coverage is not None:
-            warnings = _disclosed_warnings(warnings=coverage.proven_warnings(pipe_ref=pipe.pipe_ref), source_pipe_refs=roots.source_pipe_refs)
+            warnings = _disclosed_warnings(warnings=coverage.proven_warnings(pipe=pipe), source_pipe_refs=roots.source_pipe_refs)
         return DryRunOutput(pipe_code=pipe.code, pipe_ref=pipe.pipe_ref, status=DryRunStatus.SUCCESS, warnings=warnings)
 
     @classmethod
     def _reached_pipe_refs(cls, *, entry_pipe: PipeAbstract, candidate_pipes: list[PipeAbstract]) -> set[str]:
-        """What an entry point reaches: what its controllers name, and whatever the sweep's dry runs have run so far."""
+        """What an entry point reaches: what its controllers name, and whatever the sweep's dry runs have run so far.
+
+        A candidate counts as run only when that very pipe ran (`DryRunCoverage.run_pipe_keys`), never because a dependency
+        package's pipe of the same `domain.code` did.
+        """
         coverage = get_dry_run_coverage()
-        run_pipe_refs: set[str] = coverage.run_pipe_refs if coverage is not None else set()
+        run_pipe_keys = coverage.run_pipe_keys if coverage is not None else set[str]()
+        run_pipe_refs = {pipe.pipe_ref for pipe in candidate_pipes if pipe.visit_key in run_pipe_keys}
         return {pipe.pipe_ref for pipe in pipes_reached_from(main_pipe=entry_pipe, pipes=candidate_pipes)} | run_pipe_refs
 
     @classmethod
@@ -799,7 +805,7 @@ class BundleValidator:
         """
         coverage = get_dry_run_coverage()
         # Reading a signature reads the job's memory: done only for a pipe a run of which succeeded.
-        if coverage is None or not coverage.has_succeeded_runs_of(pipe_ref=pipe_job.pipe.pipe_ref):
+        if coverage is None or not coverage.has_succeeded_runs_of(pipe=pipe_job.pipe):
             return False
         signature = coverage.signature_of(pipe=pipe_job.pipe, working_memory=pipe_job.get_working_memory(), pipe_run_params=pipe_job.pipe_run_params)
         recorded_warnings = coverage.succeeded_warnings(signature=signature)

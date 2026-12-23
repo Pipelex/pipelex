@@ -27,6 +27,9 @@ class WatchedPipe(Protocol):
     @property
     def pipe_ref(self) -> str: ...
 
+    @property
+    def visit_key(self) -> str: ...
+
     def needed_inputs(self, *, visited_pipes: set[str] | None = None) -> "InputStuffSpecs": ...
 
 

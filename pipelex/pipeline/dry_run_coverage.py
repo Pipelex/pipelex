@@ -26,6 +26,7 @@ which a sweep shares between its runs, so a run that succeeded under them would 
 The coverage is a context variable, scoped to one sweep, for the same reasons the sweep's failure recorder is one.
 """
 
+import itertools
 from collections import Counter
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
@@ -45,8 +46,14 @@ from pipelex.pipe_run.pipe_run_params import PipeRunParams
 
 
 class PipeRunSignature(NamedTuple):
-    """A pipe run as far as its dry run's verdict goes: the pipe, what each of its inputs is, and the run settings."""
+    """A pipe run as far as its dry run's verdict goes: the pipe, what each of its inputs is, and the run settings.
 
+    The pipe is told by its identity, ``pipe_key`` (`PipeAbstract.visit_key`), not by its ``pipe_ref``: a consumer and a
+    dependency package may each declare a pipe of the same `domain.code`, and a run of one proves nothing of the other.
+    ``pipe_ref`` names it for reading.
+    """
+
+    pipe_key: str
     pipe_ref: str
     inputs: tuple[str, ...]
     run_settings: tuple[str, ...]
@@ -54,6 +61,9 @@ class PipeRunSignature(NamedTuple):
 
 # Past this depth a content's shape is not read: its signature is made unique, so its run is never taken for another's.
 _MAX_SHAPE_DEPTH = 12
+# Numbers the shapes left unread, each once in the process: an object's `id` would come back once it is freed, while the
+# signature holding it is kept for the whole sweep, so a later value could share an earlier one's "unique" shape.
+_unread_shape_numbers = itertools.count()
 
 
 def _value_shape(*, value: object, depth: int) -> str:
@@ -65,7 +75,7 @@ def _value_shape(*, value: object, depth: int) -> str:
     gets a shape no other run shares, since its run's verdict cannot be vouched for by another's.
     """
     if depth > _MAX_SHAPE_DEPTH:
-        return f"unread:{id(value)}"
+        return f"unread:{next(_unread_shape_numbers)}"
     if value is None:
         return "none"
     if isinstance(value, BaseModel):
@@ -133,9 +143,10 @@ class DryRunCoverage:
         # The names of the inputs each pipe needs, read once per pipe: a controller's walks its subtree.
         self._needed_input_names: dict[int, tuple[str, ...]] = {}
         self._succeeded: dict[PipeRunSignature, list[ValidationErrorItem]] = {}
-        self._succeeded_pipe_refs: set[str] = set()
-        # The pipes an entry point's pass ran successfully, which no root dry run runs again.
-        self._proven_pipe_refs: set[str] = set()
+        # The pipes a run of which succeeded, by identity (`PipeRunSignature.pipe_key`).
+        self._succeeded_pipe_keys: set[str] = set()
+        # The pipes an entry point's pass ran successfully, which no root dry run runs again: each one's ref, by identity.
+        self._proven_pipes: dict[str, str] = {}
         self._executions: Counter[PipeRunSignature] = Counter()
         self._reused: Counter[PipeRunSignature] = Counter()
 
@@ -146,6 +157,7 @@ class DryRunCoverage:
             needed_input_names = tuple(sorted(pipe.needed_inputs().declared_names))
             self._needed_input_names[id(pipe)] = needed_input_names
         return PipeRunSignature(
+            pipe_key=pipe.visit_key,
             pipe_ref=pipe.pipe_ref,
             inputs=tuple(_input_signature(name=name, working_memory=working_memory) for name in needed_input_names),
             run_settings=_run_settings_signature(pipe_run_params=pipe_run_params),
@@ -163,11 +175,11 @@ class DryRunCoverage:
             yield
         if signature not in self._succeeded:
             self._succeeded[signature] = subtree_warnings.warnings if subtree_warnings is not None else []
-            self._succeeded_pipe_refs.add(signature.pipe_ref)
+            self._succeeded_pipe_keys.add(signature.pipe_key)
 
-    def has_succeeded_runs_of(self, *, pipe_ref: str) -> bool:
-        """Whether a run of the pipe of this ref succeeded in the sweep, whatever its signature."""
-        return pipe_ref in self._succeeded_pipe_refs
+    def has_succeeded_runs_of(self, *, pipe: WatchedPipe) -> bool:
+        """Whether a run of this pipe succeeded in the sweep, whatever its signature."""
+        return pipe.visit_key in self._succeeded_pipe_keys
 
     def succeeded_warnings(self, *, signature: PipeRunSignature) -> list[ValidationErrorItem] | None:
         """The warnings of a run with this signature that succeeded, None when no such run succeeded."""
@@ -185,8 +197,8 @@ class DryRunCoverage:
         """
         if self._succeeded.pop(signature, None) is None:
             return
-        if not any(recorded.pipe_ref == signature.pipe_ref for recorded in self._succeeded):
-            self._succeeded_pipe_refs.discard(signature.pipe_ref)
+        if not any(recorded.pipe_key == signature.pipe_key for recorded in self._succeeded):
+            self._succeeded_pipe_keys.discard(signature.pipe_key)
 
     def prove_succeeded_runs(self) -> None:
         """Hold every pipe a run of which has succeeded so far as proven: called once an entry point's pass is over.
@@ -195,17 +207,18 @@ class DryRunCoverage:
         them, so a pipe it ran successfully is valid as the method runs it. A root dry run of that pipe on mocked inputs
         would only judge it on values the method never gives it, such as a mocked list of another length.
         """
-        self._proven_pipe_refs |= self._succeeded_pipe_refs
+        for signature in self._succeeded:
+            self._proven_pipes[signature.pipe_key] = signature.pipe_ref
 
-    def is_proven(self, *, pipe_ref: str) -> bool:
-        """Whether an entry point's pass ran the pipe of this ref successfully (see :meth:`prove_succeeded_runs`)."""
-        return pipe_ref in self._proven_pipe_refs
+    def is_proven(self, *, pipe: WatchedPipe) -> bool:
+        """Whether an entry point's pass ran this pipe successfully (see :meth:`prove_succeeded_runs`)."""
+        return pipe.visit_key in self._proven_pipes
 
-    def proven_warnings(self, *, pipe_ref: str) -> list[ValidationErrorItem]:
-        """The warnings the succeeded runs of the pipe of this ref found, each once, in the order they were recorded."""
+    def proven_warnings(self, *, pipe: WatchedPipe) -> list[ValidationErrorItem]:
+        """The warnings the succeeded runs of this pipe found, each once, in the order they were recorded."""
         warnings: list[ValidationErrorItem] = []
         for signature, recorded_warnings in self._succeeded.items():
-            if signature.pipe_ref != pipe_ref:
+            if signature.pipe_key != pipe.visit_key:
                 continue
             for warning in recorded_warnings:
                 if warning not in warnings:
@@ -229,12 +242,12 @@ class DryRunCoverage:
     @property
     def proven_pipe_refs(self) -> set[str]:
         """The refs of the pipes an entry point's pass ran successfully."""
-        return set(self._proven_pipe_refs)
+        return set(self._proven_pipes.values())
 
     @property
-    def run_pipe_refs(self) -> set[str]:
-        """The refs of the pipes the sweep's dry runs ran."""
-        return {signature.pipe_ref for signature in self._executions}
+    def run_pipe_keys(self) -> set[str]:
+        """The pipes the sweep's dry runs ran, by identity (`PipeRunSignature.pipe_key`), not by ref."""
+        return {signature.pipe_key for signature in self._executions}
 
 
 _dry_run_coverage: ContextVar[DryRunCoverage | None] = ContextVar("dry_run_coverage", default=None)
