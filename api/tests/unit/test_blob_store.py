@@ -425,6 +425,7 @@ class TestProblemScheme:
             (StorageMethod.IN_MEMORY, "memory"),
             (StorageMethod.S3, "s3"),
             (StorageMethod.GCP, "gcs"),
+            (StorageMethod.PIPELEX_API, "pipelex_api"),
             ("azure", "plugin"),
         ],
     )

@@ -7,7 +7,7 @@ description: "How Pipelex selects a storage backend by config, the keyed-registr
 
 Every asset Pipelex persists — a generated image, an uploaded document, a payload blob — is written through a single **storage provider** set on the hub at boot. Which provider that is comes entirely from data: one config field, `runtime.storage.method`, names a backend, and a **storage plugin** is what teaches Pipelex how to build the provider for that method.
 
-Core names no storage backend by import or by string. The built-in providers (`local`, `in_memory`, `s3`, `gcp`) are a plugin too — the always-on `StoragePlugin` — riding the exact same seam an out-of-tree `pipelex-storage-<backend>` package would. This page documents that seam, the factory contract a plugin registers, and how to write one.
+Core names no storage backend by import or by string. The built-in providers (`local`, `in_memory`, `s3`, `gcp`, `pipelex_api`) are a plugin too — the always-on `StoragePlugin` — riding the exact same seam an out-of-tree `pipelex-storage-<backend>` package would. This page documents that seam, the factory contract a plugin registers, and how to write one.
 
 ---
 
@@ -38,7 +38,7 @@ boot (Pipelex.setup)
 
 There is no `match runtime.storage.method:` anywhere in boot — the token set is open, so validation *is* the registry lookup. Adding a backend means registering a factory for its token; nothing in core changes. Every downstream consumer (input normalizer, content generator, PDF/image utilities, delivery executor) keeps calling `get_storage_provider()` and is unaffected by which method was selected.
 
-The provider is resolved **after** the secrets provider is on the hub, so a factory may perform a hub secrets read at its apply-point (the `gcp` factory does — see below).
+The provider is resolved **after** the secrets provider is on the hub, so a factory may perform a hub secrets read at its apply-point (the `gcp` and `pipelex_api` factories do — see below).
 
 ### Injection precedence
 
@@ -92,11 +92,12 @@ class StoragePlugin:
         registrar.add_storage_provider(method=StorageMethod.IN_MEMORY, factory=_make_in_memory_storage_provider)
         registrar.add_storage_provider(method=StorageMethod.S3, factory=_make_s3_storage_provider)
         registrar.add_storage_provider(method=StorageMethod.GCP, factory=_make_gcp_storage_provider)
+        registrar.add_storage_provider(method=StorageMethod.PIPELEX_API, factory=_make_pipelex_api_storage_provider)
 ```
 
-Each factory is a module-level closure that None-checks its sub-config, calls `lazy_validate()`, and constructs the provider. The built-in tokens are the `StorageMethod` enum values (`"local"`, `"in_memory"`, `"s3"`, `"gcp"`); because a `StrEnum` key compares and hashes equal to its plain-`str` form, boot's plain-`str` `config.method` resolves them.
+Each factory is a module-level closure that None-checks its sub-config, calls `lazy_validate()`, and constructs the provider. The built-in tokens are the `StorageMethod` enum values (`"local"`, `"in_memory"`, `"s3"`, `"gcp"`, `"pipelex_api"`); because a `StrEnum` key compares and hashes equal to its plain-`str` form, boot's plain-`str` `config.method` resolves them.
 
-The `gcp` factory is the one that reads a secret from the hub — legal because the factory runs at the boot apply-point, after the secrets provider is set, never inside `register`:
+The `gcp` and `pipelex_api` factories read a secret from the hub, `GCP_CREDENTIALS_FILE_PATH` and `PIPELEX_API_KEY` — legal because a factory runs at the boot apply-point, after the secrets provider is set, never inside `register`:
 
 ```python
 def _make_gcp_storage_provider(config: StorageProviderConfig) -> StorageProviderAbstract:
@@ -113,7 +114,7 @@ def _make_gcp_storage_provider(config: StorageProviderConfig) -> StorageProvider
 
 ## Selecting a method by config
 
-`runtime.storage.method` is an **open `str` token**, not a closed enum. The built-ins use the `StorageMethod` values; an external `pipelex-storage-<backend>` plugin registers its own (e.g. `"azure"`). A config naming an external method **parses fine** — the per-method sub-config validator requires a matching sub-config only for the four built-in tokens and lets any other token through:
+`runtime.storage.method` is an **open `str` token**, not a closed enum. The built-ins use the `StorageMethod` values; an external `pipelex-storage-<backend>` plugin registers its own (e.g. `"azure"`). A config naming an external method **parses fine** — the per-method sub-config validator requires a matching sub-config only for the built-in tokens and lets any other token through:
 
 ```toml
 # .pipelex/pipelex.toml
@@ -124,7 +125,7 @@ method = "azure"          # an out-of-tree provider — no built-in sub-config r
 Whether that token names an *installed* provider is validated at **registry lookup**, not at parse: an unknown method surfaces as `UnknownStorageMethodError` at boot, which is the right layer — it lists the registered methods so the fix is obvious.
 
 !!! note "External-provider config surface is a scoped follow-up"
-    `StorageProviderConfig` has fixed, typed per-method sub-models, so an out-of-tree `azure` provider has nowhere to read *its* structured config yet. The seam for built-in methods lands first; a generic passthrough sub-config for external providers is a possible follow-up, not built speculatively. Until it lands, an external provider reads its own config from the environment or its own file. **One live gap:** `StorageProviderConfig.uri_format` (read by `GeneratedContentFactory._build_storage_key` on every content store, where it renders the FILENAME only — its placeholders are `{hash}` and `{extension}`, while the prefix `{storage_scope}/generated/` is composed in code so a config cannot omit it) is only defined for the four built-in methods and raises `StorageConfigError` for any other token — so an external provider selects and boots cleanly but a *generated-content store* through it fails until every storage method has a `uri_format`. External providers are therefore usable today for their own direct storage API, not yet as the backing store for generated content.
+    `StorageProviderConfig` has fixed, typed per-method sub-models, so an out-of-tree `azure` provider has nowhere to read *its* structured config yet. The seam for built-in methods lands first; a generic passthrough sub-config for external providers is a possible follow-up, not built speculatively. Until it lands, an external provider reads its own config from the environment or its own file. **One live gap:** `StorageProviderConfig.uri_format` (read by `GeneratedContentFactory._build_storage_key` on every content store, where it renders the FILENAME only — its placeholders are `{hash}` and `{extension}`, while the prefix `{storage_scope}/generated/` is composed in code so a config cannot omit it) is only defined for the built-in methods and raises `StorageConfigError` for any other token — so an external provider selects and boots cleanly but a *generated-content store* through it fails until every storage method has a `uri_format`. External providers are therefore usable today for their own direct storage API, not yet as the backing store for generated content.
 
 ---
 
@@ -165,7 +166,17 @@ Use `pipelex plugins list` to see every discovered plugin, the entry-point group
 
 `store_if_absent(data=…, key=…, content_type=…, checksum_sha256_hex=…, metadata=…)` creates an object only when its key holds none, and answers whether this call created it: an object already there is never replaced, and the answer is then `False`. With a checksum, the bytes are checked against it before anything is written, a mismatch raising `StorageChecksumMismatchError`, and the provider sends it on when its storage can check it. The API server's blob store writes every blob and tree listing this way, so a bucket refusing unconditional writes under those prefixes refuses none of them.
 
-Each built-in provider makes the condition atomic in its storage: S3 sends `If-None-Match: *` with the SHA-256 as `x-amz-checksum-sha256` and reads a `412` as the key held, and on a `409`, which S3 answers while another write or delete of the key is in flight, sends the write again after a short pause, a bounded number of times, failing once the conflict outlasts them; GCS uploads on generation 0; the local provider writes a temporary file and hard-links it to the key, which fails when the name is taken, and fails loudly when something other than a file is there or a file stands where one of the key's folders should be; the in-memory one checks its dict. A provider that overrides `_store_if_absent_with_metadata` makes the same condition atomic there, since `store_if_absent` calls that hook and the default hook calls `_store_if_absent`. A provider that does not override `_store_if_absent`, such as an external plugin written before it existed, keeps working through the default, which looks the key up with `_load_size` and then calls `_store`, so two writers racing on one free key may both write, which a caller keying objects by their content can live with since both write the same bytes, but which a storage refusing unconditional writes would refuse.
+Each built-in provider that stores at a key makes the condition atomic in its storage: S3 sends `If-None-Match: *` with the SHA-256 as `x-amz-checksum-sha256` and reads a `412` as the key held, and on a `409`, which S3 answers while another write or delete of the key is in flight, sends the write again after a short pause, a bounded number of times, failing once the conflict outlasts them; GCS uploads on generation 0; the local provider writes a temporary file and hard-links it to the key, which fails when the name is taken, and fails loudly when something other than a file is there or a file stands where one of the key's folders should be; the in-memory one checks its dict. A provider that overrides `_store_if_absent_with_metadata` makes the same condition atomic there, since `store_if_absent` calls that hook and the default hook calls `_store_if_absent`. A provider that does not override `_store_if_absent`, such as an external plugin written before it existed, keeps working through the default, which looks the key up with `_load_size` and then calls `_store`, so two writers racing on one free key may both write, which a caller keying objects by their content can live with since both write the same bytes, but which a storage refusing unconditional writes would refuse.
+
+### A storage that chooses its addresses
+
+A provider normally stores an object at the key it is handed. One whose storage names each object itself sets the class attribute `chooses_addresses = True` and overrides `_store_returning_uri(*, data, key, content_type, checksum_sha256_hex, metadata)`, which answers the URI the object is read at. The default of that hook stores at the key and answers the key's URI, so every other provider is unaffected. The built-in `pipelex_api` provider is one: the Pipelex platform names a file by its bytes, and only the key's last segment reaches it, as the file's name (see [Cloud Storage](../features/cloud-storage.md#the-pipelex-platform)).
+
+A caller of `store` therefore reads the object back at the URI `store` returned, never at one it builds from the key. What must find an object at a key it derives reads `chooses_addresses` first:
+
+- `store_if_absent` refuses with `StorageKeyedWriteUnsupportedError` (`runtime.misconfigured`) before anything is sent, so the API server's blob store fails rather than losing a blob;
+- the delivery of a run's result files refuses the same way, before generating them, since they are found by their keys under the result URL;
+- the conversions of an Office file and of a recording look for no kept file, convert each time, and read the converted file at the URI `store` returned.
 
 ### Object metadata
 
@@ -179,7 +190,7 @@ A provider that keeps metadata overrides these hooks:
 - `_store_if_absent_with_metadata(*, data, key, content_type, checksum_sha256_hex, metadata)`, which `store_if_absent` calls once the checksum is checked, and which writes the metadata only with an object it creates;
 - `_load_metadata(key)`, which answers the object's metadata with its keys lowercase, empty when it was stored with none, and raises `StorageFileNotFoundError` when no object is at the key.
 
-The built-in providers all do. S3 writes it as the object's user metadata and reads it with a `HeadObject`; GCS as the blob's custom metadata; the in-memory provider in a dictionary beside its bytes; and the local provider in a hidden JSON file beside the file, `.<name>.metadata.json`, a name no key may take. The local provider publishes a file and its sidecar as a pair: writes of one key in the process take turns, a write that cannot publish the sidecar removes the file it published and fails, and a file stored again with no metadata loses its sidecar. Two processes writing one key at once are not ordered, which a provider meant for one machine's runs accepts.
+The built-in providers do, except `pipelex_api`, whose platform keeps none. S3 writes it as the object's user metadata and reads it with a `HeadObject`; GCS as the blob's custom metadata; the in-memory provider in a dictionary beside its bytes; and the local provider in a hidden JSON file beside the file, `.<name>.metadata.json`, a name no key may take. The local provider publishes a file and its sidecar as a pair: writes of one key in the process take turns, a write that cannot publish the sidecar removes the file it published and fails, and a file stored again with no metadata loses its sidecar. Two processes writing one key at once are not ordered, which a provider meant for one machine's runs accepts.
 
 A provider that overrides none of them, such as a storage plugin written before metadata existed, keeps working unchanged. The defaults call `_store` and `_store_if_absent` and drop the metadata, and the default `_load_metadata` checks the object exists through `_load_size` and answers `None`. `None` means the provider keeps no metadata, which says nothing about what made the object, as opposed to an empty mapping, which says the object was stored with none. For a kept PDF this matters: with such a provider, any object at a PDF's key is taken for a printed-pages PDF of unknown version and reused, its trace record carrying no `converter_version`, where a provider that keeps metadata reuses only an object whose metadata says `export-options: printed-pages`.
 

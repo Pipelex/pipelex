@@ -1,27 +1,22 @@
-import asyncio
 import base64
 import importlib.util
-import threading
 from asyncio import sleep
-from collections.abc import AsyncGenerator, Callable, Mapping
-from concurrent.futures import Future
-from contextlib import AbstractAsyncContextManager, AsyncExitStack
+from collections.abc import Mapping
+from contextlib import AbstractAsyncContextManager
 from typing import Any, ClassVar
 from urllib.parse import quote
 
 from typing_extensions import override
 
-from pipelex import log
 from pipelex.errors.error_codes import ErrorCode
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.system.exceptions import MissingDependencyError
-from pipelex.tools.log.error_fields import error_fields
-from pipelex.tools.misc.async_utils import is_event_loop_running_on_this_thread
 from pipelex.tools.misc.filetype_utils import is_unknown_media_type
 from pipelex.tools.storage.exceptions import (
     StorageFileNotFoundError,
     StorageS3Error,
 )
+from pipelex.tools.storage.loop_clients import LoopClients
 from pipelex.tools.storage.storage_provider_abstract import StorageKind, StorageProviderAbstract, StoredData
 
 # How many connections the S3 client of one event loop keeps open at most. Every operation on the loop shares the
@@ -81,96 +76,13 @@ def _checksum_sha256_put_params(*, checksum_sha256_hex: str | None) -> dict[str,
     return params
 
 
-class _LoopClient:
-    """The S3 client of one event loop, opened on the loop's first operation and shared by every later one.
-
-    An aiobotocore client and the aiohttp session under it belong to the loop that opened them, so each loop gets a
-    client of its own. Its closer is an asynchronous generator iterated once on that loop, which registers it with the
-    loop: a loop shutting its asynchronous generators down, as `asyncio.run` does once its tasks have ended, closes the
-    closer, which closes the client on its own loop before the loop closes. The provider's teardown closes it sooner, on
-    a loop still running.
-    """
-
-    def __init__(self, *, loop: asyncio.AbstractEventLoop) -> None:
-        self.loop = loop
-        self._opening = asyncio.Lock()
-        self._releases = AsyncExitStack()
-        self._client: Any = None
-        self._closer: AsyncGenerator[None] | None = None
-        self.is_closed = False
-
-    async def client(self, *, open_client: Callable[[], AbstractAsyncContextManager[Any]]) -> Any:
-        """The loop's client, opened with `open_client` by the first caller, the others on the loop waiting for it.
-
-        A client that failed to open is opened again by the next caller.
-        """
-        if self._client is None:
-            async with self._opening:
-                if self._client is None:
-                    client = await self._releases.enter_async_context(open_client())
-                    closer = self._close_at_loop_shutdown()
-                    # The first iteration runs on the loop, which then holds the closer and closes it as it shuts down.
-                    await anext(closer)
-                    self._closer = closer
-                    self._client = client
-        return self._client
-
-    async def _close_at_loop_shutdown(self) -> AsyncGenerator[None]:
-        try:
-            yield
-        finally:
-            self.is_closed = True
-            self._client = None
-            await self._releases.aclose()
-
-    async def close(self) -> None:
-        """Close the client, on its own loop. Closing it again does nothing."""
-        if self._closer is not None:
-            await self._closer.aclose()
-
-    def close_soon(self) -> None:
-        """Close the client from synchronous code on any thread, as far as its loop allows, without waiting for it.
-
-        On a running loop the close is scheduled there. A loop no longer running is run until the close is done, unless
-        this thread runs another loop, which cannot run a second one: that client is left to its loop's own shutdown. A
-        closed loop has nothing left to close with, and holds no connection a client of it could still use.
-
-        It never raises, as it runs in the runtime's teardown: a close that fails is only logged, either way.
-        """
-        if self._closer is None or self.loop.is_closed():
-            return
-        if self.loop.is_running():
-            close_future = asyncio.run_coroutine_threadsafe(self.close(), self.loop)
-            close_future.add_done_callback(lambda done: self.log_close_failure(close_future=done))
-        elif not is_event_loop_running_on_this_thread():
-            try:
-                self.loop.run_until_complete(self.close())
-            except Exception as exc:  # ruff: ignore[blind-except]
-                # (2) closing runs aiobotocore's and aiohttp's own teardown, whose exception surface is not documented;
-                # the runtime's teardown must never fail, and the other loops' clients must still be closed.
-                log.debug("An S3 client could not be closed", fields=error_fields(exc=exc))
-
-    @classmethod
-    def log_close_failure(cls, *, close_future: Future[None]) -> None:
-        """Say at DEBUG why a close scheduled on a running loop failed, as that close's done callback.
-
-        A cancelled close holds no exception to read: `Future.exception()` raises `CancelledError` for it, which would
-        escape the callback.
-        """
-        if close_future.cancelled():
-            return
-        close_exc = close_future.exception()
-        if close_exc is not None:
-            log.debug("An S3 client could not be closed", fields=error_fields(exc=close_exc))
-
-
 class S3StorageProvider(StorageProviderAbstract):
     """Storage provider implementation for AWS S3 storage.
 
     Files are stored in an S3 bucket with keys being path strings, through aiobotocore. Each event loop that reaches the
     provider opens one S3 client on its first operation, and every operation on that loop shares it, with its pool of
     connections, so an operation pays neither a client build nor a new TLS connection. The client is closed as its loop
-    shuts down, or by `teardown`, whichever comes first (`_LoopClient`).
+    shuts down, or by `teardown`, whichever comes first (`LoopClient`).
     """
 
     storage_kind: ClassVar[StorageKind] = "s3"
@@ -192,23 +104,11 @@ class S3StorageProvider(StorageProviderAbstract):
         self._region = region
         self._signed_urls_lifespan = signed_urls_lifespan
         self._session: Any = None
-        # Several threads may each run a loop of their own, so the map of each loop's client is guarded.
-        self._loop_clients: dict[asyncio.AbstractEventLoop, _LoopClient] = {}
-        self._loop_clients_lock = threading.Lock()
+        self._loop_clients: LoopClients[Any] = LoopClients(open_client=self._open_client)
 
     async def _client(self) -> Any:
         """The S3 client of the running event loop, opened on the loop's first operation."""
-        loop = asyncio.get_running_loop()
-        with self._loop_clients_lock:
-            loop_client = self._loop_clients.get(loop)
-            if loop_client is None or loop_client.is_closed:
-                # A loop that has closed never runs again: its entry is dropped as a new loop arrives, so a process
-                # running loop after loop, as a command line running each step under `asyncio.run` does, holds one.
-                for closed_loop in [known_loop for known_loop in self._loop_clients if known_loop.is_closed()]:
-                    del self._loop_clients[closed_loop]
-                loop_client = _LoopClient(loop=loop)
-                self._loop_clients[loop] = loop_client
-        return await loop_client.client(open_client=self._open_client)
+        return await self._loop_clients.client()
 
     def _open_client(self) -> AbstractAsyncContextManager[Any]:
         """The context that opens an S3 client on entry and closes it on exit."""
@@ -222,11 +122,7 @@ class S3StorageProvider(StorageProviderAbstract):
         A client whose loop is running is closed there soon after, without this waiting for it, since this runs as the
         runtime's synchronous teardown, on that very loop when a server shuts down. Any later operation opens a new one.
         """
-        with self._loop_clients_lock:
-            loop_clients = list(self._loop_clients.values())
-            self._loop_clients = {}
-        for loop_client in loop_clients:
-            loop_client.close_soon()
+        self._loop_clients.close_soon()
 
     def _check_dependency(self) -> None:
         """Check if aiobotocore is installed.

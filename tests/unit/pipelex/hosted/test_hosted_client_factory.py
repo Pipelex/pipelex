@@ -58,6 +58,9 @@ class TestHostedClientFactory:
         """No key is not refused here: a self-hosted runner answers its protocol routes without one."""
         assert make_hosted_client().api_key == ""
 
+    def test_library_code_identifies_itself_as_the_sdk_alone(self) -> None:
+        assert make_hosted_client(app_name=None).user_agent.startswith("pipelex-sdk-python/")
+
     def test_the_user_agent_names_the_cli(self) -> None:
         """Every request leads with `pipelex-cli`, the registry's token for these CLIs, so the hosted plane counts it on
         its `cli` surface: an unregistered first token would be read as an integrator app on the `sdk` surface.

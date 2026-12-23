@@ -104,6 +104,8 @@ def problem_scheme_of(*, storage_method: str) -> str:
             return "s3"
         case StorageMethod.GCP:
             return "gcs"
+        case StorageMethod.PIPELEX_API:
+            return "pipelex_api"
         case _:
             # An external storage plugin's method token: the configured method is an open string.
             return PLUGIN_STORAGE_SCHEME

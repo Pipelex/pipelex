@@ -10,6 +10,7 @@ from pipelex.tools.storage.storage_config import (
     StorageInMemoryConfig,
     StorageLocalConfig,
     StorageMethod,
+    StoragePipelexApiConfig,
     StorageProviderConfig,
     StorageS3Config,
 )
@@ -18,6 +19,7 @@ LOCAL_URI_FORMAT = "local-assets/{hash}"
 IN_MEMORY_URI_FORMAT = "memory-assets/{hash}"
 S3_URI_FORMAT = "s3-assets/{hash}"
 GCP_URI_FORMAT = "gcp-assets/{hash}"
+PIPELEX_API_URI_FORMAT = "generated-{hash}.{extension}"
 LOCAL_STORAGE_PATH = "/opt/pipelex-test-storage"
 
 
@@ -47,6 +49,10 @@ def make_gcp_config() -> StorageGcpConfig:
     )
 
 
+def make_pipelex_api_config() -> StoragePipelexApiConfig:
+    return StoragePipelexApiConfig(uri_format=PIPELEX_API_URI_FORMAT, workspace_id="")
+
+
 class TestStorageProviderConfig:
     @pytest.mark.parametrize(
         ("method", "field_name", "sub_config_factory"),
@@ -55,6 +61,7 @@ class TestStorageProviderConfig:
             pytest.param(StorageMethod.IN_MEMORY, "in_memory", make_in_memory_config, id="in-memory"),
             pytest.param(StorageMethod.S3, "s3", make_s3_config, id="s3"),
             pytest.param(StorageMethod.GCP, "gcp", make_gcp_config, id="gcp"),
+            pytest.param(StorageMethod.PIPELEX_API, "pipelex_api", make_pipelex_api_config, id="pipelex-api"),
         ],
     )
     def test_validator_accepts_method_with_matching_sub_config(
@@ -76,6 +83,7 @@ class TestStorageProviderConfig:
             pytest.param(StorageMethod.IN_MEMORY, "in_memory config is required when method is in_memory", id="in-memory"),
             pytest.param(StorageMethod.S3, "s3 config is required when method is s3", id="s3"),
             pytest.param(StorageMethod.GCP, "gcp config is required when method is gcp", id="gcp"),
+            pytest.param(StorageMethod.PIPELEX_API, "pipelex_api config is required when method is pipelex_api", id="pipelex-api"),
         ],
     )
     def test_validator_rejects_method_without_matching_sub_config(
@@ -106,6 +114,7 @@ class TestStorageProviderConfig:
             pytest.param(StorageMethod.IN_MEMORY, "in_memory", make_in_memory_config, IN_MEMORY_URI_FORMAT, id="in-memory"),
             pytest.param(StorageMethod.S3, "s3", make_s3_config, S3_URI_FORMAT, id="s3"),
             pytest.param(StorageMethod.GCP, "gcp", make_gcp_config, GCP_URI_FORMAT, id="gcp"),
+            pytest.param(StorageMethod.PIPELEX_API, "pipelex_api", make_pipelex_api_config, PIPELEX_API_URI_FORMAT, id="pipelex-api"),
         ],
     )
     def test_uri_format_returns_matching_sub_config_format(
@@ -127,6 +136,7 @@ class TestStorageProviderConfig:
             pytest.param(StorageMethod.IN_MEMORY, "in_memory config is required to access uri_format", id="in-memory"),
             pytest.param(StorageMethod.S3, "s3 config is required to access uri_format", id="s3"),
             pytest.param(StorageMethod.GCP, "gcp config is required to access uri_format", id="gcp"),
+            pytest.param(StorageMethod.PIPELEX_API, "pipelex_api config is required to access uri_format", id="pipelex-api"),
         ],
     )
     def test_uri_format_raises_when_matching_sub_config_is_none(

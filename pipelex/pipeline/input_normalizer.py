@@ -88,7 +88,7 @@ from pipelex.tools.misc.filetype_utils import (
 )
 from pipelex.tools.misc.http_utils import validate_http_url_syntax
 from pipelex.tools.storage.exceptions import StorageFileNotFoundError, StorageInvalidUriError
-from pipelex.tools.storage.storage_file_name import path_safe_extension
+from pipelex.tools.storage.storage_file_name import path_safe_extension, path_safe_file_name
 from pipelex.tools.storage.storage_provider_abstract import StorageProviderAbstract
 from pipelex.tools.uri.data_url import ACCEPTED_DATA_URL_FORM, is_data_url, parse_base64_data_url
 from pipelex.tools.uri.data_url_exceptions import DataUrlError
@@ -162,6 +162,9 @@ class _PreparationContext(NamedTuple):
 
 # The field of a file input that holds its reference, named by an `input.invalid` refusal of a blank or malformed one.
 _URL_FIELD = "url"
+
+# The stem of an uploaded input whose name says nothing a file name can, where the storage lists it under a name.
+_INPUT_ASSET_FALLBACK_STEM = "input"
 
 # The field of a file input that declares its media type, named by the refusal of a declaration that is not one media type.
 _MIME_TYPE_FIELD = "mime_type"
@@ -895,7 +898,7 @@ async def _prepare_data_url(
     # only by a random id. Under the run's own scope they are inside the
     # tenant's namespace and go away with the run.
     extension = _storage_key_extension(raw_bytes=raw_bytes, mime_type=mime_type, fallback_suffix=None)
-    key = f"{context.storage_scope}/{INPUT_ASSETS_LEAF}/{shortuuid.uuid()}.{extension}"
+    key = _input_asset_key(context=context, file_name=content.filename, extension=extension)
     storage_uri = await context.storage.store(data=raw_bytes, key=key, content_type=mime_type)
     public_url = await context.storage.public_url(uri=storage_uri)
 
@@ -907,6 +910,19 @@ async def _prepare_data_url(
             "mime_type": mime_type,
         }
     )
+
+
+def _input_asset_key(*, context: _PreparationContext, file_name: str | None, extension: str) -> str:
+    """The key an input's bytes are uploaded under, in the `assets/` leaf of the run's storage scope.
+
+    Its last segment is random, so no input takes another's key. A storage that chooses its addresses reads only a name
+    there, which its owner then sees listed: it is given the file's own, which also lets the same file sent again be
+    recognized as the one it holds.
+    """
+    asset_name = f"{shortuuid.uuid()}.{extension}"
+    if context.storage.chooses_addresses:
+        asset_name = path_safe_file_name(name=file_name or "", fallback=_INPUT_ASSET_FALLBACK_STEM, extension=extension)
+    return f"{context.storage_scope}/{INPUT_ASSETS_LEAF}/{asset_name}"
 
 
 async def _prepare_local_path(
@@ -974,7 +990,7 @@ async def _prepare_local_path(
         context=context,
     )
     extension = _storage_key_extension(raw_bytes=raw_bytes, mime_type=mime_type, fallback_suffix=local_path.suffix.removeprefix(".") or None)
-    key = f"{context.storage_scope}/{INPUT_ASSETS_LEAF}/{shortuuid.uuid()}.{extension}"
+    key = _input_asset_key(context=context, file_name=file_name_of(content=content), extension=extension)
     storage_uri = await context.storage.store(data=raw_bytes, key=key, content_type=mime_type)
     public_url = await context.storage.public_url(uri=storage_uri)
 

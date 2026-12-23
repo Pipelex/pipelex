@@ -48,6 +48,7 @@ from pipelex.tools.misc.json_utils import clean_json_dumps
 from pipelex.tools.network.exceptions import SsrfBlockedError
 from pipelex.tools.network.ssrf_guard import SsrfGuardedTransport
 from pipelex.tools.network.status_only_send import post_reading_status_only
+from pipelex.tools.storage.exceptions import StorageKeyedWriteUnsupportedError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -729,6 +730,11 @@ class DeliveryExecutor:
         try:
             storage_provider = get_storage_provider()
             storage_kind = storage_provider.storage_kind
+            if storage_provider.chooses_addresses:
+                # Whoever collects the results finds each one by its key under the result URL, which leads to nothing
+                # on such a storage: refused before anything is stored where nobody would find it.
+                keyed_write_msg = f"Result files are found by their keys, and the {storage_kind} storage chooses the address of each file it stores."
+                raise StorageKeyedWriteUnsupportedError(keyed_write_msg)
             prefix: str = storage.key_prefix or ""
             base_key: str = f"{storage_scope}/{prefix}results"
 

@@ -415,8 +415,10 @@ StorageGcpError | one of pipelex.storage.unavailable, pipelex.config.credential_
 StorageInvalidKeyError | runtime.unexpected
 StorageInvalidMetadataError | runtime.unexpected
 StorageInvalidUriError | one of security.input_path_refused, security.method_url_refused, runtime.unexpected
+StorageKeyedWriteUnsupportedError | runtime.misconfigured
 StorageLocalError | runtime.misconfigured
 StorageNotConfiguredError | pipelex.storage.not_configured
+StoragePipelexApiError | one of pipelex.storage.unavailable, pipelex.config.invalid, pipelex.config.credential_refused, pipelex.storage.upload_refused, runtime.unexpected
 StorageS3Error | one of pipelex.storage.unavailable, pipelex.config.invalid, pipelex.config.credential_refused, pipelex.config.credential_missing
 StoredValueNotLoadedError | runtime.unexpected
 StoredValueUnreadableError | input.file_unreadable

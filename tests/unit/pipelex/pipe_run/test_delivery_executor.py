@@ -50,9 +50,11 @@ from pipelex.pipe_run.delivery_executor import DeliveryExecutor
 from pipelex.pipe_run.exceptions import PipeJobError, StorageDeliveryError, WebhookDeliveryError
 from pipelex.system.job_metadata import JobMetadata, RunMetadata
 from pipelex.tools.network.exceptions import SsrfBlockedError
+from pipelex.tools.storage.exceptions import StorageKeyedWriteUnsupportedError
 from tests.helpers.pipe_io_artifacts import make_pipe_io_artifacts
 from tests.helpers.watched_reply import WatchedReplyBody, compressed_reply, twice_gzipped
 from tests.unit.pipelex.errors.cases import ProblemViewsCases
+from tests.unit.pipelex.tools.storage.address_choosing_provider import AddressChoosingStorageProvider
 
 
 def _records_with_message(*, caplog: pytest.LogCaptureFixture, message: str) -> list[logging.LogRecord]:
@@ -129,7 +131,7 @@ _COMPANION_FILE_NAMES = (PIPE_IO_CONTRACTS_FILE_NAME, INPUT_FORM_FILE_NAME, OUTP
 @pytest.mark.asyncio(loop_scope="class")
 class TestDeliveryExecutor:
     async def test_execute_storage_only(self, mocker: MockerFixture) -> None:
-        mock_storage = mocker.AsyncMock()
+        mock_storage = mocker.AsyncMock(chooses_addresses=False)
         mock_storage.store = mocker.AsyncMock(return_value="pipelex-storage://test-key")
         mock_storage.public_url = mocker.Mock(return_value="file:///tmp/results/plr-123")
         mocker.patch("pipelex.pipe_run.delivery_executor.get_storage_provider", return_value=mock_storage)
@@ -161,12 +163,31 @@ class TestDeliveryExecutor:
         assert any("tenant/plr-123/results/main_stuff.html" in key for key in stored_keys)
         assert any("tenant/plr-123/results/tokens_usages.json" in key for key in stored_keys)
 
+    async def test_a_storage_that_chooses_its_addresses_refuses_the_delivery_before_storing_anything(self, mocker: MockerFixture) -> None:
+        """Results are found by their keys, so storing them where no key leads would lose them."""
+        storage = AddressChoosingStorageProvider(root={})
+        mocker.patch("pipelex.pipe_run.delivery_executor.get_storage_provider", return_value=storage)
+
+        with pytest.raises(StorageDeliveryError) as exc_info:
+            await DeliveryExecutor().execute(
+                pipe_output=_make_output_mock(mocker),
+                storage_scope="tenant/plr-123",
+                read_scope=None,
+                pipeline_run_id="plr-123",
+                delivery_assignment=DeliveryAssignment(storage=StorageTarget()),
+                status=DeliveryStatus.COMPLETED,
+            )
+
+        assert isinstance(exc_info.value.__cause__, StorageKeyedWriteUnsupportedError)
+        assert exc_info.value.resolve_error_code() == CoreCode.RUNTIME_MISCONFIGURED
+        assert storage.root == {}
+
     async def test_each_stored_file_is_logged_at_debug_by_its_key(self, mocker: MockerFixture) -> None:
         """A user's log says which result files were written before a failure, one line per key."""
         from pipelex import log as pipelex_log  # ruff: ignore[import-outside-top-level]
 
         debug_spy = mocker.spy(pipelex_log, "debug")
-        mock_storage = mocker.AsyncMock()
+        mock_storage = mocker.AsyncMock(chooses_addresses=False)
         mock_storage.store = mocker.AsyncMock(return_value="pipelex-storage://test-key")
         mocker.patch("pipelex.pipe_run.delivery_executor.get_storage_provider", return_value=mock_storage)
 
@@ -200,7 +221,7 @@ class TestDeliveryExecutor:
         reads `<scope>/results/` finds an empty prefix. `pipelex-api` shipped
         exactly that, which is what this test pins down.
         """
-        mock_storage = mocker.AsyncMock()
+        mock_storage = mocker.AsyncMock(chooses_addresses=False)
         mock_storage.store = mocker.AsyncMock(return_value="pipelex-storage://test-key")
         mock_storage.public_url = mocker.Mock(return_value="file:///tmp/results/plr-123")
         mocker.patch("pipelex.pipe_run.delivery_executor.get_storage_provider", return_value=mock_storage)
@@ -277,7 +298,7 @@ class TestDeliveryExecutor:
 
     async def test_execute_no_storage_on_failure(self, mocker: MockerFixture) -> None:
         """Storage should be skipped when pipe_output is None (failure case)."""
-        mock_storage = mocker.AsyncMock()
+        mock_storage = mocker.AsyncMock(chooses_addresses=False)
         mocker.patch("pipelex.pipe_run.delivery_executor.get_storage_provider", return_value=mock_storage)
 
         executor = DeliveryExecutor()
@@ -296,7 +317,7 @@ class TestDeliveryExecutor:
 
     async def test_storage_failure_raises(self, mocker: MockerFixture) -> None:
         """An uncoded failure of the storage is the storage being unavailable, naming the storage's kind."""
-        mock_storage = mocker.AsyncMock()
+        mock_storage = mocker.AsyncMock(chooses_addresses=False)
         mock_storage.storage_kind = "s3"
         mock_storage.store = mocker.AsyncMock(side_effect=Exception("S3 down"))
         mocker.patch("pipelex.pipe_run.delivery_executor.get_storage_provider", return_value=mock_storage)
@@ -993,7 +1014,7 @@ class TestDeliveryExecutor:
         """The delivery binds the run's identifiers onto the log context, so the completion line carries them as the record's
         own, and its message stays the same on every run.
         """
-        mock_storage = mocker.AsyncMock()
+        mock_storage = mocker.AsyncMock(chooses_addresses=False)
         mock_storage.store = mocker.AsyncMock(return_value="pipelex-storage://test-key")
         mocker.patch("pipelex.pipe_run.delivery_executor.get_storage_provider", return_value=mock_storage)
 
@@ -1274,7 +1295,7 @@ class TestDeliveryExecutor:
     async def test_the_caller_is_sent_its_event_last_once_the_host_step_settled(self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch) -> None:
         """The storage and the host's webhook come first, and the caller's event after them, once, saying the run completed."""
         order: list[str] = []
-        mock_storage = mocker.AsyncMock()
+        mock_storage = mocker.AsyncMock(chooses_addresses=False)
 
         def record_store(**_kwargs: object) -> None:
             order.append("storage")
@@ -1323,7 +1344,7 @@ class TestDeliveryExecutor:
         """A completed run whose results cannot be stored fails, so its caller is told it failed, with the storage's
         problem, and the storage error is raised once the caller was told; the host's webhook is never notified.
         """
-        mock_storage = mocker.AsyncMock()
+        mock_storage = mocker.AsyncMock(chooses_addresses=False)
         mock_storage.storage_kind = "s3"
         mock_storage.store = mocker.AsyncMock(side_effect=Exception("S3 down"))
         mocker.patch("pipelex.pipe_run.delivery_executor.get_storage_provider", return_value=mock_storage)

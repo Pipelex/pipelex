@@ -106,6 +106,8 @@ Every PDF is written create-only, with the content type `application/pdf` and th
 
 A PDF found at its key is reused when its metadata says `export-options: printed-pages`, whatever its `converter-version`; replacing PDFs made by an older converter is not done yet. An object at `<source key>.pdf` whose metadata names another export, or that PDFium cannot open, is not the PDF the step wants, and since it cannot be replaced, the run converts the file and keeps its own PDF under its storage scope instead. The key under the run's storage scope cannot be replaced either, and only the runtime writes there, so a PDF there that does not open fails the step with `runtime.unexpected`, a fault of the storage rather than of the file. A storage provider that keeps no metadata, such as a storage plugin written before metadata existed, answers none for any object, and an object at the PDF's key is then taken for a printed-pages PDF of unknown version, so that such a storage still reuses its PDFs (see [Storage Provider Plugins](../under-the-hood/storage-provider-plugins.md#object-metadata)).
 
+A storage that chooses the address of each file, as [the Pipelex platform](cloud-storage.md#the-pipelex-platform) does, holds nothing at a key, so no PDF is ever found there: each step that needs one converts the file, stores the PDF and reads it at the address it was given.
+
 The run's read scope applies to the source as to every file a step reads: a source outside it is refused before anything is converted.
 
 ## What the trace records

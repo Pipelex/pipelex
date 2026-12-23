@@ -2003,6 +2003,23 @@
       "default": "local",
       "open_node": false
     },
+    "runtime.storage.pipelex_api": {
+      "value_type": "table",
+      "required": false,
+      "open_node": false
+    },
+    "runtime.storage.pipelex_api.uri_format": {
+      "value_type": "str",
+      "required": true,
+      "default": "generated-{hash}.{extension}",
+      "open_node": false
+    },
+    "runtime.storage.pipelex_api.workspace_id": {
+      "value_type": "str",
+      "required": true,
+      "default": "",
+      "open_node": false
+    },
     "runtime.storage.s3": {
       "value_type": "table",
       "required": false,

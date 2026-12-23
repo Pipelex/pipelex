@@ -345,8 +345,8 @@ class PluginRegistrar:
     def add_storage_provider(self, *, method: str, factory: StorageProviderFactoryFn) -> None:
         """Contribute a factory for one storage backend, keyed by an open ``method`` token.
 
-        The built-in ``StoragePlugin`` registers the ``local`` / ``in_memory`` / ``s3`` / ``gcp``
-        methods; an external ``pipelex-storage-<backend>`` plugin registers its own token (e.g.
+        The built-in ``StoragePlugin`` registers the ``local`` / ``in_memory`` / ``s3`` / ``gcp`` /
+        ``pipelex_api`` methods; an external ``pipelex-storage-<backend>`` plugin registers its own token (e.g.
         ``"azure"``). Boot reads ``runtime.storage.method`` and calls the looked-up factory to
         produce the one storage provider set on the hub. ``factory`` is invoked at that boot
         apply-point, never here — so a factory may do heavy work (SDK import, a hub secrets read)
