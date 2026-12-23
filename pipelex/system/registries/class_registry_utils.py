@@ -1,7 +1,9 @@
 import inspect
 import sys
 import warnings
+import weakref
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from pipelex import log
@@ -135,10 +137,14 @@ class ClassRegistryUtils:
         cls,
         base_class: type[Any],
     ) -> int:
-        """Scan all loaded modules in sys.modules and register all subclasses of base_class.
+        """Register in the active class registry every subclass of base_class that a loaded module holds.
 
         This enables auto-discovery of classes that are already in memory,
         making them available to concepts without explicit registration.
+
+        Each module of `sys.modules` is inspected once per base class for the life of the module
+        (`_module_subclasses`), so a load only inspects the modules imported since the last one, while every load
+        registers every class found in its own registry, a library's registry being its own.
 
         Args:
             base_class: Base class to filter by (e.g., StructuredContent)
@@ -154,25 +160,63 @@ class ClassRegistryUtils:
         # (inspect.getmembers can trigger imports which modify sys.modules)
         modules_snapshot = list(sys.modules.values())
 
-        # Iterate through all loaded modules
         for module in modules_snapshot:
-            try:
-                # Suppress all warnings during inspection (deprecation warnings from dependencies)
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore")
-                    # Find all classes in this module
-                    for _, obj in inspect.getmembers(module, inspect.isclass):
-                        # Check if it's a subclass of base_class (but not the base_class itself)
-                        if obj is not base_class and issubclass(obj, base_class):
-                            # Register if not already registered
-                            if not class_registry.has_class(name=obj.__name__):
-                                class_registry.register_class(obj)
-                                registered_count += 1
-            except (AttributeError, ImportError, TypeError):
-                # Expected: some modules in sys.modules can't be inspected
-                # - Built-in/native modules (ImportError)
-                # - Modules without expected attributes (AttributeError)
-                # - Non-module objects (TypeError)
-                pass
+            for subclass in _module_subclasses(module=module, base_class=base_class):
+                # Register if not already registered
+                if not class_registry.has_class(name=subclass.__name__):
+                    class_registry.register_class(subclass)
+                    registered_count += 1
 
         return registered_count
+
+
+# The subclasses each module holds, by base class, found by `_module_subclasses`. A module is weakly referenced, so its
+# entry goes with it, and a module imported again is a new module, inspected again.
+_MODULE_SUBCLASSES: "weakref.WeakKeyDictionary[ModuleType, dict[type[Any], tuple[type[Any], ...]]]" = weakref.WeakKeyDictionary()
+
+
+def _module_subclasses(*, module: Any, base_class: type[Any]) -> tuple[type[Any], ...]:
+    """The subclasses of base_class, base_class excluded, that a module holds among its attributes, in the order of their names.
+
+    The answer for a module is kept for the life of the module, a module's classes being set once its import has run;
+    a module still being imported is inspected each time and its answer not kept.
+    """
+    kept = _kept_module_subclasses(module=module).get(base_class)
+    if kept is not None:
+        return kept
+    subclasses: list[type[Any]] = []
+    try:
+        # Suppress all warnings during inspection (deprecation warnings from dependencies)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            # Find all classes in this module
+            for _, obj in inspect.getmembers(module, inspect.isclass):
+                # Check if it's a subclass of base_class (but not the base_class itself)
+                if obj is not base_class and issubclass(obj, base_class):
+                    subclasses.append(obj)
+    except (AttributeError, ImportError, TypeError):
+        # Expected: some modules in sys.modules can't be inspected
+        # - Built-in/native modules (ImportError)
+        # - Modules without expected attributes (AttributeError)
+        # - Non-module objects (TypeError)
+        pass
+    found = tuple(subclasses)
+    module_spec = getattr(module, "__spec__", None)
+    is_importing = bool(getattr(module_spec, "_initializing", False))
+    if isinstance(module, ModuleType) and not is_importing:
+        try:
+            _MODULE_SUBCLASSES.setdefault(module, {})[base_class] = found
+        except TypeError:
+            # A module object that takes no weak reference, such as a cffi library's: inspected at every load.
+            pass
+    return found
+
+
+def _kept_module_subclasses(*, module: Any) -> dict[type[Any], tuple[type[Any], ...]]:
+    """The subclasses kept for a module by base class, none for an object that is not a module or takes no weak reference."""
+    if not isinstance(module, ModuleType):
+        return {}
+    try:
+        return _MODULE_SUBCLASSES.get(module) or {}
+    except TypeError:
+        return {}

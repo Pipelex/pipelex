@@ -67,6 +67,7 @@ from pipelex.tools.log.log_fields import USER_ACTION_FIELD
 from pipelex.tools.log.summary_event import SummaryEvent
 from pipelex.tools.misc.package_utils import get_package_version
 from pipelex.tools.misc.string_utils import get_root_from_dotted_path, is_snake_case
+from pipelex.tools.typing.json_schema_cache import json_schema_of
 from pipelex.validation_error_types import PipeValidationErrorType
 
 if TYPE_CHECKING:
@@ -353,7 +354,7 @@ class PipeAbstract(ABC, BaseModel):
         # class yields `None` rather than failing the run.
         structure_class = get_class_registry().get_class(name=concept.structure_class_name)
         try:
-            concept_dict["json_schema"] = structure_class.model_json_schema() if structure_class is not None else None
+            concept_dict["json_schema"] = json_schema_of(model_class=structure_class) if structure_class is not None else None
         except (TypeError, ValueError):
             concept_dict["json_schema"] = None
         # The meaning facts the concept states, resolved when its library loaded: only those it states become members.

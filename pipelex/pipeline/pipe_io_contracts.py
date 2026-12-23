@@ -43,6 +43,7 @@ from pipelex.core.stuffs.list_content import ListContent
 from pipelex.interpreter_hub import get_concept_library
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipeline.exceptions import SCHEMA_UNRENDERABLE_FINDING, PipeIOContractError
+from pipelex.tools.typing.json_schema_cache import json_schema_of
 
 __all__ = [
     "IOMultiplicity",
@@ -109,7 +110,7 @@ def _render_output_schema(*, pipe: PipeAbstract, concept_provider: ConceptProvid
             # `ListContent` — so it is asked of pydantic UNPARAMETRIZED, whose `items` are
             # then bounded by nothing. That states exactly what is true: a list envelope
             # holding values no schema constrains.
-            return ListContent.model_json_schema()
+            return json_schema_of(model_class=ListContent)
         structure_class = concept_provider.get_structure_class(concept=pipe.output.concept)
         # Parametrizing a generic with a class held in a variable is a runtime operation both type
         # checkers read as a type expression, so both are told to stand down here rather than the
@@ -118,7 +119,7 @@ def _render_output_schema(*, pipe: PipeAbstract, concept_provider: ConceptProvid
             "type[BaseModel]",
             ListContent[structure_class],  # type: ignore[valid-type]  # pyright: ignore[reportInvalidTypeArguments]
         )
-        schema = list_content_model.model_json_schema()
+        schema = json_schema_of(model_class=list_content_model)
         item_count = fixed_item_count(multiplicity=pipe.output.multiplicity)
         if item_count is not None:
             # The fixed arm's bounds, stated on the ELEMENT array inside the envelope — the input

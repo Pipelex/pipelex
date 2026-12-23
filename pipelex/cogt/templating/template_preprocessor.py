@@ -1,3 +1,4 @@
+import functools
 import re
 from enum import StrEnum
 from re import Match
@@ -155,6 +156,11 @@ def validate_template_sigils(template: str, *, declared_inputs: set[str]) -> Non
     _validate_at_sigil_alone_on_line(prepared, declared_inputs=declared_inputs)
 
 
+# How many rewritten templates `rewrite_template_sigils` keeps, the least recently used released first.
+_REWRITTEN_TEMPLATES_KEPT = 512
+
+
+@functools.lru_cache(maxsize=_REWRITTEN_TEMPLATES_KEPT)
 def rewrite_template_sigils(template: str) -> str:
     r"""Apply the sigil rewrites without validation.
 
@@ -166,6 +172,9 @@ def rewrite_template_sigils(template: str) -> str:
 
     Use this at render time, when the template has already been validated at load time —
     there's no point re-running the validator.
+
+    The rewrite of each template is kept, keyed by the template's text, for the `_REWRITTEN_TEMPLATES_KEPT` most
+    recently rewritten: a pipe rewrites the same template at every render.
     """
     prepared = _normalize_and_escape(template)
     prepared = _DOLLAR_SIGIL_PATTERN.sub(_replace_dollar_sigil, prepared)

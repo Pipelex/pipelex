@@ -1,0 +1,81 @@
+import gc
+import weakref
+
+from polyfactory.factories.base import BaseFactory
+from pydantic import create_model
+from pytest_mock import MockerFixture
+
+from pipelex.cogt.content_generation.dry_mock import build_mock_object
+from pipelex.cogt.content_generation.dry_run_factory import DryRunFactory
+from pipelex.core.pipes.declared_item_count_scope import scoped_dry_run_mock_budget
+from pipelex.core.stuffs.structured_content import StructuredContent
+
+
+class _Leaf(StructuredContent):
+    title: str
+    score: int
+
+
+class _Branch(StructuredContent):
+    leaves: list[_Leaf]
+    name: str
+
+
+class _Tree(StructuredContent):
+    branches: list[_Branch]
+    label: str | None = None
+
+
+class TestDryRunFactoryCache:
+    def test_a_second_mock_reuses_the_factory_of_its_class(self) -> None:
+        """The factory of a class is made once for each set of field names, and kept on the class."""
+        first = DryRunFactory.make_dry_run_factory(_Tree)
+        assert DryRunFactory.make_dry_run_factory(_Tree) is first
+        with_names = DryRunFactory.make_dry_run_factory(_Tree, snake_case_field_names={"label"})
+        assert with_names is not first
+        assert DryRunFactory.make_dry_run_factory(_Tree, snake_case_field_names={"label"}) is with_names
+
+    def test_mocks_built_by_a_kept_factory_keep_their_shape(self) -> None:
+        """Every mock is a valid object of its class, nested objects included, however many times the factory is reused."""
+        for _ in range(3):
+            mock = build_mock_object(_Tree)
+            _Tree.model_validate(mock.model_dump())
+            for branch in mock.branches:
+                assert isinstance(branch, _Branch)
+                assert all(isinstance(leaf, _Leaf) for leaf in branch.leaves)
+
+    def test_a_kept_factory_still_counts_every_nested_object(self) -> None:
+        """Reusing a factory changes nothing to the budget: each build counts the objects it holds."""
+        build_mock_object(_Tree)
+        with scoped_dry_run_mock_budget() as tally:
+            mock = build_mock_object(_Tree)
+        nested_count = sum(1 + len(branch.leaves) for branch in mock.branches)
+        assert tally.built == 1 + nested_count
+
+    def test_the_provider_map_is_built_once_per_factory(self, mocker: MockerFixture) -> None:
+        """Polyfactory's provider map is built once for a factory, and again once what it is made of changes."""
+        factory = DryRunFactory.make_dry_run_factory(_Tree)
+        provider_map = factory.get_provider_map()
+        assert factory.get_provider_map() is provider_map
+        mocker.patch.dict(BaseFactory._providers, {complex: lambda: complex(1, 2)})  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        rebuilt_map = factory.get_provider_map()
+        assert rebuilt_map is not provider_map
+        assert complex in rebuilt_map
+
+    def test_building_again_makes_no_new_factory_class(self, mocker: MockerFixture) -> None:
+        """The factories polyfactory makes for nested objects are kept, so a later build makes none."""
+        build_mock_object(_Tree)
+        create_spy = mocker.spy(BaseFactory, "create_factory")
+        build_mock_object(_Tree)
+        assert create_spy.call_count == 0
+
+    def test_the_factory_is_released_with_its_class(self) -> None:
+        """A factory kept on a class goes with the class, as a library's classes go with their library."""
+        transient_class = create_model("TransientCacheModel", __base__=StructuredContent, text=(str, ...))
+        build_mock_object(transient_class)
+        class_ref = weakref.ref(transient_class)
+        factory_ref = weakref.ref(DryRunFactory.make_dry_run_factory(transient_class))
+        del transient_class
+        gc.collect()
+        assert class_ref() is None
+        assert factory_ref() is None

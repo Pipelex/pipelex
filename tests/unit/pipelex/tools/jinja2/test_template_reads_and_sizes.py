@@ -349,6 +349,8 @@ class TestTemplateReadsAndSizes:
     @pytest.mark.parametrize(("template_source", "is_off_the_loop"), [("{{ a }}", False), ("{{ a }}" + "x" * 2000, True)])
     def test_a_long_template_compiles_off_the_event_loop(self, template_source: str, is_off_the_loop: bool, mocker: MockerFixture) -> None:
         compiling_threads: list[threading.Thread] = []
+        # A template compiled before is reused without compiling: start from none kept, so that this one compiles.
+        jinja2_rendering._COMPILED_TEMPLATES.clear()  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
         compile_template = jinja2_rendering._compile_jinja2_template  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
         def recording_compile(*args: Any, **kwargs: Any) -> Any:
@@ -370,6 +372,8 @@ class TestTemplateReadsAndSizes:
     def test_a_long_template_compiles_inline_on_a_loop_without_threads(self, mocker: MockerFixture) -> None:
         template_source = "{{ a }}" + "x" * 2000
         compiling_threads: list[threading.Thread] = []
+        # A template compiled before is reused without compiling: start from none kept, so that this one compiles.
+        jinja2_rendering._COMPILED_TEMPLATES.clear()  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
         compile_template = jinja2_rendering._compile_jinja2_template  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
         def recording_compile(*args: Any, **kwargs: Any) -> Any:
