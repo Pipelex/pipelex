@@ -11,6 +11,7 @@ from mthds.protocol.problem.registry import CoreCode
 from pipelex_sdk.client import PipelexAPIClient
 from pytest_mock import MockerFixture
 
+from pipelex.errors.problem import ProblemView
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.tools.storage import pipelex_api_storage_provider
 from pipelex.tools.storage.exceptions import (
@@ -211,9 +212,11 @@ class TestPipelexApiStorageWrites:
         self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider
     ) -> None:
         platform.queued["grant"].append(problem_answer(status=429, code="request.rate_limited", retry="yes", retry_after=3600))
-        with pytest.raises(StoragePipelexApiError):
+        with pytest.raises(StoragePipelexApiError) as exc_info:
             await provider.store(data=DATA, key=KEY)
         assert platform.count(kind="grant") == 1
+        serialized = exc_info.value.to_problem(view=ProblemView.CALLER).to_wire()
+        assert (serialized["code"], serialized["retry_after"]) == (PipelexErrorCode.STORAGE_UNAVAILABLE, 3600)
 
     @pytest.mark.parametrize(
         ("status", "code", "params", "expected_code", "expected_text"),

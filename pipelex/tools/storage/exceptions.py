@@ -3,7 +3,7 @@ from typing import Any, ClassVar
 from mthds.protocol.problem.registry import CoreCode
 from typing_extensions import override
 
-from pipelex.base_exceptions import PipelexConfigError
+from pipelex.base_exceptions import PipelexConfigError, ProblemFacts
 from pipelex.errors.error_code_declaration import ABSTRACT_ERROR, ErrorCodeDeclaration, ErrorCodeSet
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.system.exceptions import ToolError
@@ -188,3 +188,8 @@ class StoragePipelexApiError(StorageError):
     @override
     def problem_params(self) -> dict[str, Any]:
         return {"scheme": "pipelex_api", "surface": "storage", "service": "pipelex_api"}
+
+    @override
+    def problem_facts(self) -> ProblemFacts:
+        """How long the platform asked to wait before a retry, when it said."""
+        return ProblemFacts(retry_after=self.retry_after)
