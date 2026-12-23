@@ -540,6 +540,10 @@ banned-module-level-imports = ["rich"]
 ]
 
 [tool.uv]
+# The lock resolves for Python 3.11.5 and later only: every patched soupsieve, which Docling brings in, requires it,
+# and without this line uv also locks a vulnerable soupsieve 2.x for 3.11.0 to 3.11.4. The published
+# `requires-python` is unchanged, so this narrows our own environments and nothing a user resolves.
+environments = ["python_full_version >= '3.11.5'"]
 required-version = ">=0.7.2"
 
 # The Pipelex API server lives in `api/` as a second workspace member, the `pipelex-api` distribution.

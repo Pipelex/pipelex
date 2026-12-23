@@ -33,7 +33,7 @@ We are open to contributions in all areas of our core Pipelex library:
 
 ## Requirements
 
-- Python ≥3.11
+- Python ≥3.11.5 (the published package supports 3.11.0 and later, but `uv.lock` resolves only from 3.11.5, the first version the patched `soupsieve` supports)
 - uv ≥ 0.7.2
 
 ## Development Setup

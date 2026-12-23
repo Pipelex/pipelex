@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **A development checkout of pipelex needs Python 3.11.5 or later**: `uv.lock` no longer resolves for 3.11.0 to 3.11.4, which `soupsieve` 4 does not support. The published `requires-python` stays `>=3.11,<3.15`.
+
+### Fixed
+
+- **`uv.lock` moves `filelock` to 4.7.0 and `soupsieve` to 4.1.6**: a development checkout installing the `docling` or `huggingface` extra gets these releases where the lock held 3.29.0 and 2.9.2, so Docling's HTML reader, which reaches `soupsieve` through `beautifulsoup4`, no longer takes polynomial time to match its selector on some pages. No published range moved, so an application installing these extras gets both on a fresh resolve, and one whose own lock or environment holds older ones upgrades them there. `soupsieve` 4 needs Python 3.11.5 or later.
+
 ## [v0.145.0] - 2026-12-23
 
 ### Added
