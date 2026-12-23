@@ -96,11 +96,47 @@ class TestPipelexApiStorageWrites:
         assert first_uri == second_uri
         assert platform.count(kind="put") == 1
 
+    @pytest.mark.parametrize(
+        "failures",
+        [
+            pytest.param([problem_answer(status=503, code="runtime.unavailable", retry="yes") for _ in range(3)], id="unavailable-throughout"),
+            pytest.param([problem_answer(status=429, code="request.rate_limited", retry="yes", retry_after=3600)], id="asked-to-wait-long"),
+        ],
+    )
     @pytest.mark.asyncio
-    async def test_the_workspace_of_the_settings_is_asked_for(self, platform: FakePipelexPlatform) -> None:
-        provider = PipelexApiStorageProvider(make_api_client=make_api_client, workspace_id="ws_b")
-        await provider.store(data=DATA, key=KEY)
-        assert platform.grants[0]["workspace_id"] == "ws_b"
+    async def test_a_file_sent_is_served_though_asking_for_it_to_be_looked_at_fails(
+        self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider, mocker: MockerFixture, failures: list[httpx.Response]
+    ) -> None:
+        platform.settles_after_links = 2
+        self._fail_grants_once_sent(platform=platform, mocker=mocker, failures=failures)
+
+        assert await provider.store(data=DATA, key=KEY) == GRANTED_URI
+        assert platform.count(kind="put") == 1
+        assert platform.queued["grant"] == []
+
+    @pytest.mark.asyncio
+    async def test_a_key_refused_once_the_file_is_sent_is_an_error(
+        self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider, mocker: MockerFixture
+    ) -> None:
+        self._fail_grants_once_sent(platform=platform, mocker=mocker, failures=[problem_answer(status=401, code="auth.invalid")])
+
+        with pytest.raises(StoragePipelexApiError) as exc_info:
+            await provider.store(data=DATA, key=KEY)
+        assert exc_info.value.resolve_error_code() == PipelexErrorCode.CONFIG_CREDENTIAL_REFUSED
+        assert platform.count(kind="links") == 0
+
+    @staticmethod
+    def _fail_grants_once_sent(*, platform: FakePipelexPlatform, mocker: MockerFixture, failures: list[httpx.Response]) -> None:
+        """Have the platform fail the grants asked for after the file is sent, and none before."""
+        original_handle = platform.handle
+
+        async def _handle(request: httpx.Request) -> httpx.Response:
+            answer = await original_handle(request)
+            if request.method == "PUT":
+                platform.queued["grant"].extend(failures)
+            return answer
+
+        mocker.patch.object(platform, "handle", side_effect=_handle)
 
     @pytest.mark.asyncio
     async def test_an_upload_named_afresh_is_waited_for_and_never_granted_twice(

@@ -235,15 +235,21 @@ class PipelexApiStorageProvider(StorageProviderAbstract):
         """Wait until the platform links a file just sent, which it does once it has recorded the bytes.
 
         Asking for a grant of the same bytes again has it look for them at once, but only when it named the file by
-        them: for a key whose uploads are named afresh, a new grant would be another file's.
+        them: for a key whose uploads are named afresh, a new grant would be another file's. That request only hastens
+        the look, so one that fails in a way that may pass leaves the file to be waited for as it would be without it.
 
         Raises:
             StoragePipelexApiError: The platform refused to answer, or did not serve the file in time.
         """
         if grant_input.sha256 is not None and grant_input.sha256 in uri:
-            settled_grant = await self._with_retries(operation=lambda: self._request_grant(grant_input=grant_input))
-            if settled_grant.stored:
-                return
+            try:
+                settled_grant = await self._with_retries(operation=lambda: self._request_grant(grant_input=grant_input))
+            except StoragePipelexApiError as exc:
+                if not exc.is_transient:
+                    raise
+            else:
+                if settled_grant.stored:
+                    return
         last_failure: StoragePipelexApiError | None = None
         for delay in (*SETTLE_DELAYS_SECONDS, None):
             pause = delay
