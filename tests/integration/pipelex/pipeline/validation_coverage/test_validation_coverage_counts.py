@@ -134,6 +134,16 @@ class TestValidationCoverageCounts:
 
         assert [failure.pipe_code for failure in exc_info.value.dry_run_failures] == ["read_third_finding"]
 
+    async def test_a_list_nested_in_an_input_and_indexed_past_its_own_dry_run_s_length_is_not_taken_from_a_longer_run(self) -> None:
+        """The main pipe builds a report of three findings, the step's own dry run mocks one: its third index fails on its own.
+
+        The length of a list nested in a structured input is part of a run's signature, as a top-level list's is.
+        """
+        with pytest.raises(ValidateBundleError) as exc_info:
+            await validate_bundles_in_process(mthds_contents=[_fixture("coverage_nested_index.mthds")])
+
+        assert [failure.pipe_code for failure in exc_info.value.dry_run_failures] == ["read_third_finding"]
+
     async def test_several_main_pipes_are_validated_as_a_library(self) -> None:
         """A second bundle's main pipe is a method of its own: its broken step fails the validation, in either order."""
         broken_method = ValidationDetailBundles.NESTED_PARALLEL_MISMATCH

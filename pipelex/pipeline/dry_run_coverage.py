@@ -9,9 +9,10 @@ that run's verdict, a success with the warnings its subtree found, and runs noth
 failed is never taken: the pipe is dry-run again, so its failure is located and worded as its own dry run meets it.
 
 The signature holds, for each input the pipe needs (`needed_inputs()`), whether the memory holds it, holds a recorded
-absence for it or holds nothing, and for a value its concept and the shape of its content: the content's class, and for
-a list its length and the classes of its items. The length is kept because a template may index a list
-(`{{ docs[2].name }}`), so a run on three items can succeed where its own dry run on two would fail.
+absence for it or holds nothing, and for a value its concept and the shape of its content, read all the way down: each
+model's class and fields, each list's length and the shape of each of its items, and whether an optional field is
+empty. Every length is kept because a template may index a list, at the top (`{{ docs[2].name }}`) or nested
+(`{{ doc.items[2].name }}`), so a run on three items can succeed where its own dry run on two would fail.
 It holds every run setting a controller passes that changes what the run
 does: the output multiplicity asked for and whether the result is compared with it, the dynamic output concept, the batch
 parameters and the extra parameters such as an injected `nb_output`. The run mode is the same for every run of a sweep.
@@ -23,10 +24,12 @@ The coverage is a context variable, scoped to one sweep, for the same reasons th
 """
 
 from collections import Counter
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import NamedTuple, cast
+
+from pydantic import BaseModel
 
 from pipelex.base_exceptions import ValidationErrorItem
 from pipelex.core.memory.working_memory import WorkingMemory
@@ -46,20 +49,49 @@ class PipeRunSignature(NamedTuple):
     run_settings: tuple[str, ...]
 
 
-def _content_shape(*, content: StuffContent) -> str:
-    """The class of a content, and for a list its length and the classes its items have.
+# Past this depth a content's shape is not read: its signature is made unique, so its run is never taken for another's.
+_MAX_SHAPE_DEPTH = 12
 
-    A list's length is kept: a pipe whose template indexes the list (`{{ docs[2].name }}`) succeeds on three items and
-    fails on two, so two runs on lists of different lengths may reach different verdicts. A list is named as such rather
-    than by its class, whose name carries the item type it was parametrized with, if any.
+
+def _value_shape(*, value: object, depth: int) -> str:
+    """The shape of a value, recursively: what a template or a binding reading into it can tell apart.
+
+    A model is its class with the shape of each field, a list or a tuple the shape of each of its items in order, so its
+    length too, a mapping the shape of each of its entries, and ``None`` is told from a value, so an optional field
+    left empty differs from one filled. A scalar is its type alone. A value nested deeper than ``_MAX_SHAPE_DEPTH``
+    gets a shape no other run shares, since its run's verdict cannot be vouched for by another's.
+    """
+    if depth > _MAX_SHAPE_DEPTH:
+        return f"unread:{id(value)}"
+    if value is None:
+        return "none"
+    if isinstance(value, BaseModel):
+        fields = ",".join(
+            f"{field_name}={_value_shape(value=getattr(value, field_name), depth=depth + 1)}" for field_name in type(value).model_fields
+        )
+        return f"{type(value).__name__}({fields})"
+    if isinstance(value, (list, tuple)):
+        sequence = cast("Sequence[object]", value)
+        return f"[{','.join(_value_shape(value=item, depth=depth + 1) for item in sequence)}]"
+    if isinstance(value, Mapping):
+        mapping = cast("Mapping[object, object]", value)
+        entries = ",".join(sorted(f"{key!r}:{_value_shape(value=item, depth=depth + 1)}" for key, item in mapping.items()))
+        return f"{{{entries}}}"
+    return type(value).__name__
+
+
+def _content_shape(*, content: StuffContent) -> str:
+    """The shape of a content, nested values included (see :func:`_value_shape`).
+
+    Every list length is kept, a nested one as much as the top-level one: a pipe whose template indexes a list
+    (`{{ docs[2].name }}`, `{{ doc.items[2].name }}`) succeeds on three items and fails on two, so two runs on lists of
+    different lengths may reach different verdicts. A list content is named as such rather than by its class, whose
+    name carries the item type it was parametrized with, if any.
     """
     if isinstance(content, ListContent):
         list_content = cast("ListContent[StuffContent]", content)
-        if not list_content.items:
-            return "list(empty)"
-        item_classes = ",".join(sorted({type(item).__name__ for item in list_content.items}))
-        return f"list({len(list_content.items)}:{item_classes})"
-    return type(content).__name__
+        return f"list[{','.join(_value_shape(value=item, depth=1) for item in list_content.items)}]"
+    return _value_shape(value=content, depth=0)
 
 
 def _input_signature(*, name: str, working_memory: WorkingMemory) -> str:
