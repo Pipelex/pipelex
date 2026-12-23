@@ -3,7 +3,7 @@ from typing import Any, ClassVar
 from mthds.protocol.problem.registry import CoreCode
 from typing_extensions import override
 
-from pipelex.base_exceptions import PipelexConfigError
+from pipelex.base_exceptions import PipelexConfigError, ProblemFacts
 from pipelex.errors.error_code_declaration import ABSTRACT_ERROR, ErrorCodeDeclaration, ErrorCodeSet
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
 from pipelex.system.exceptions import ToolError
@@ -82,6 +82,20 @@ class StorageChecksumMismatchError(StorageError):
     error_code = CoreCode.RUNTIME_UNEXPECTED
 
 
+class StorageKeyedWriteUnsupportedError(StorageError):
+    """Raised when an object must be stored at a key of its writer's choosing, on a storage that chooses each address itself.
+
+    Whoever runs the runtime chose the storage, and what needs a key, such as a delivery of a run's result files, needs
+    another one.
+    """
+
+    error_code = CoreCode.RUNTIME_MISCONFIGURED
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"component": "runtime.storage.method"}
+
+
 class StorageLocalError(StorageError):
     """Raised when a local filesystem storage operation fails.
 
@@ -136,3 +150,46 @@ class StorageGcpCredentialsError(StorageGcpError):
     """Raised when GCP credentials file is not found or invalid."""
 
     error_code = PipelexErrorCode.CONFIG_FILE_MISSING
+
+
+class StoragePipelexApiError(StorageError):
+    """Raised when storing or reading a file on the Pipelex platform, through its API, fails.
+
+    A failure is ``pipelex.storage.unavailable`` unless its cause is known: an API key the platform refuses, that may not
+    do what was asked, or whose workspace is gone or left by its owner, is ``pipelex.config.credential_refused``; a base
+    URL that serves no such route, ``pipelex.config.invalid``; a file past the plan's size limit, or one the platform's store
+    refuses, ``pipelex.storage.upload_refused``; and a request the platform calls wrong, ``runtime.unexpected``.
+
+    No message quotes the API key, an upload grant or a file's link, each of which is a secret.
+    """
+
+    error_code: ClassVar[ErrorCodeDeclaration] = ErrorCodeSet(
+        default=PipelexErrorCode.STORAGE_UNAVAILABLE,
+        others=(
+            PipelexErrorCode.CONFIG_INVALID,
+            PipelexErrorCode.CONFIG_CREDENTIAL_REFUSED,
+            PipelexErrorCode.STORAGE_UPLOAD_REFUSED,
+            CoreCode.RUNTIME_UNEXPECTED,
+        ),
+    )
+
+    def __init__(self, message: str, *, is_transient: bool = False, retry_after: float | None = None) -> None:
+        """Build the failure.
+
+        Args:
+            message: What failed and why, for whoever runs the runtime.
+            is_transient: Whether the same operation may succeed shortly, so that the provider tries it again.
+            retry_after: How many seconds the platform asked to wait before that, when it said.
+        """
+        super().__init__(message)
+        self.is_transient = is_transient
+        self.retry_after = retry_after
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"scheme": "pipelex_api", "surface": "storage", "service": "pipelex_api"}
+
+    @override
+    def problem_facts(self) -> ProblemFacts:
+        """How long the platform asked to wait before a retry, when it said."""
+        return ProblemFacts(retry_after=self.retry_after)

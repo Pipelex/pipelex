@@ -7,7 +7,7 @@
 [runtime.storage]
 is_fetch_remote_content_enabled = true
 is_upload_local_content_enabled = true
-method = "local"                       # local, in_memory, s3, gcp
+method = "local"                       # local, in_memory, s3, gcp, pipelex_api
 inline_text_max_bytes = 4096           # a Text, Html or JSON value past this many bytes lives in storage
 
 [runtime.storage.local]
@@ -28,6 +28,11 @@ uri_format = "{hash}.{extension}"
 bucket_name = ""
 project_id = ""
 signed_urls_lifespan_seconds = 3600
+
+# The Pipelex platform, reached with the API key PIPELEX_API_KEY holds. It chooses each file's address, so uri_format is
+# only the name a generated file is listed under. The files go in the workspace the key was created in.
+[runtime.storage.pipelex_api]
+uri_format = "generated-{hash}.{extension}"
 
 [runtime.network]
 is_fetch_ssrf_guard_enabled = true

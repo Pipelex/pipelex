@@ -13,6 +13,7 @@ import logging
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from mthds.method_tree.digest import digest_of_contents, sha256_hex, tree_files_from_contents, tree_listing
 from pipelex.base_exceptions import PipelexError
 from pipelex.tools.log.log_fields import carried_attributes
@@ -28,9 +29,10 @@ from pipelex_api.blob_store import (
     MAX_CONCURRENT_BLOB_LOOKUPS,
     MAX_CONCURRENT_BLOB_READS,
     RunnerBlobStore,
+    ensure_storage_keeps_keys,
     problem_scheme_of,
 )
-from pipelex_api.exceptions import BlobStoreDamagedError, RunnerRequestError
+from pipelex_api.exceptions import BlobStoreDamagedError, RunnerMisconfiguredError, RunnerRequestError
 from pipelex_api.method_tree_request import RequestTree, read_request_tree
 from tests.unit._problems import problem_of
 
@@ -417,6 +419,31 @@ class TestRunnerBlobStore:
         assert await blob_store.tree_hashes(tree_digest=digest) is None
 
 
+class TestStorageKeepsKeys:
+    def test_a_storage_choosing_its_addresses_stops_the_server_before_any_call(self, mocker: MockerFixture) -> None:
+        """Its files are found at keys the server derives, which such a storage refuses as if the caller had sent them."""
+        # Imported in-test, as the conformance suite imports the app, so a bad env var fails this test, not the collection.
+        from pipelex_api.main import lifespan  # noqa: PLC0415
+
+        provider = mocker.Mock(spec=StorageProviderAbstract, chooses_addresses=True, storage_kind="pipelex_api")
+        mocker.patch("pipelex_api.blob_store.get_storage_provider", return_value=provider)
+        mocker.patch("pipelex_api.main.Pipelex.make")
+        teardown_spy = mocker.patch("pipelex_api.main.Pipelex.teardown_if_needed")
+
+        async def boot() -> None:
+            async with lifespan(FastAPI()):
+                pass
+
+        with pytest.raises(RunnerMisconfiguredError) as exc_info:
+            asyncio.run(boot())
+        assert exc_info.value.component == "runtime.storage.method"
+        assert provider.method_calls == []
+        teardown_spy.assert_called_once()
+
+    def test_a_storage_keeping_keys_is_served(self) -> None:
+        ensure_storage_keeps_keys()
+
+
 class TestProblemScheme:
     @pytest.mark.parametrize(
         ("storage_method", "scheme"),
@@ -425,6 +452,7 @@ class TestProblemScheme:
             (StorageMethod.IN_MEMORY, "memory"),
             (StorageMethod.S3, "s3"),
             (StorageMethod.GCP, "gcs"),
+            (StorageMethod.PIPELEX_API, "pipelex_api"),
             ("azure", "plugin"),
         ],
     )

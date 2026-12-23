@@ -29,7 +29,9 @@ written to storage here and only its URI goes back, so no recording's bytes cros
   length and its source's SHA-256. A source in storage whose key beside it holds another object, the conversion of
   another target or of the recording the source replaced, has its conversion kept under the run's storage scope
   instead, as a source outside storage does; the run's own key holding another object fails the step as a fault of
-  the storage, `runtime.unexpected`, since only the runtime writes there.
+  the storage, `runtime.unexpected`, since only the runtime writes there. A storage that chooses its own addresses
+  (`StorageProviderAbstract.chooses_addresses`) keeps nothing at a key, so each step converts the recording, stores the
+  conversion and reads it at the address it was given.
 - **A target, for speech: the step's output.** The model's speech is converted into the format the step asks for and
   stored as a generated file, which the step delivers with the text it speaks. Speech the converter cannot read is the
   model's answer the runtime cannot use, `provider.response_invalid`, and speech too large or too slow to convert is
@@ -186,7 +188,8 @@ class _ConversionJob:
         which a provider keeping no metadata cannot say, and only when no racing writer can replace it, which a provider
         whose create-only write is a lookup then a write cannot promise.
         """
-        return self._storage_provider.keeps_metadata and self._storage_provider.creates_only_when_absent
+        provider = self._storage_provider
+        return provider.keeps_metadata and provider.creates_only_when_absent and not provider.chooses_addresses
 
     async def measured(self) -> ReadableAudio:
         """The original recording with its length measured; as it is, of unknown length, when the measurement cannot take it.
@@ -317,6 +320,9 @@ class _ConversionJob:
             target_label=target.label,
             extension=target.target_format,
         )
+        if self._storage_provider.chooses_addresses:
+            # No conversion can be found at the key, which only names the one made now.
+            return await self._convert_and_keep(source_bytes=source_bytes, source_sha256=source_sha256, key=scoped_key, target=target)
         scoped_state = await self._look_up_kept(key=scoped_key, target=target, source_sha256=source_sha256)
         match scoped_state.lookup:
             case _KeptLookup.KEPT:
@@ -464,6 +470,8 @@ class _ConversionJob:
     async def _convert_and_keep(self, *, source_bytes: bytes, source_sha256: str, key: str, target: AudioTarget) -> ReadableAudio:
         """Convert the recording and write the conversion create-only, with its version, its target, its length and its source's SHA-256.
 
+        A storage that chooses its addresses stores it at one of its own instead, which the result names.
+
         Raises:
             KeptAudioConflictError: A concurrent writer won the key with an object that is not this conversion, or that
                 the converter cannot decode.
@@ -471,18 +479,23 @@ class _ConversionJob:
         started_at = time.monotonic()
         converted = await self._convert(data=source_bytes, target=target)
         conversion_seconds = time.monotonic() - started_at
-        is_stored = await self._storage_provider.store_if_absent(
-            data=converted.data,
-            key=key,
-            content_type=target.mime_type,
-            checksum_sha256_hex=hashlib.sha256(converted.data).hexdigest(),
-            metadata={
-                AUDIO_METADATA_CONVERTER_VERSION: converted.converter_version,
-                AUDIO_METADATA_TARGET: target.label,
-                AUDIO_METADATA_DURATION_SECONDS: repr(converted.duration_seconds),
-                AUDIO_METADATA_SOURCE_SHA256: source_sha256,
-            },
-        )
+        converted_sha256 = hashlib.sha256(converted.data).hexdigest()
+        metadata = {
+            AUDIO_METADATA_CONVERTER_VERSION: converted.converter_version,
+            AUDIO_METADATA_TARGET: target.label,
+            AUDIO_METADATA_DURATION_SECONDS: repr(converted.duration_seconds),
+            AUDIO_METADATA_SOURCE_SHA256: source_sha256,
+        }
+        if self._storage_provider.chooses_addresses:
+            is_stored = True
+            uri = await self._storage_provider.store(
+                data=converted.data, key=key, content_type=target.mime_type, checksum_sha256_hex=converted_sha256, metadata=metadata
+            )
+        else:
+            uri = _storage_uri(key=key)
+            is_stored = await self._storage_provider.store_if_absent(
+                data=converted.data, key=key, content_type=target.mime_type, checksum_sha256_hex=converted_sha256, metadata=metadata
+            )
         if not is_stored:
             # A concurrent writer kept the same conversion since the lookup: the step reads the stored one.
             winner_state = await self._look_up_kept(key=key, target=target, source_sha256=source_sha256)
@@ -495,7 +508,7 @@ class _ConversionJob:
                 case _KeptLookup.FOREIGN | _KeptLookup.ABSENT:
                     raise KeptAudioConflictError(msg)
         return ReadableAudio(
-            audio=await self._converted_audio_content(uri=_storage_uri(key=key), target=target, duration_seconds=converted.duration_seconds),
+            audio=await self._converted_audio_content(uri=uri, target=target, duration_seconds=converted.duration_seconds),
             origin=AudioOrigin.MADE,
             source_format=self._source_format,
             target_label=target.label,

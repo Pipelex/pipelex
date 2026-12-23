@@ -14,19 +14,23 @@ from typing import TYPE_CHECKING, Any, Callable, cast
 
 import pytest
 
+from pipelex.hosted.client_factory import make_hosted_client
 from pipelex.plugins.contract import PLUGIN_API_VERSION
 from pipelex.plugins.registrar import PluginOrigin, PluginRegistrar
 from pipelex.plugins.storage_provider_registry import StorageProviderRegistry
 from pipelex.providers.storage.storage_plugin import StoragePlugin
+from pipelex.tools.storage.exceptions import StorageConfigError
 from pipelex.tools.storage.gcp_storage_provider import GcpStorageProvider
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.storage.local_storage_provider import LocalStorageProvider
+from pipelex.tools.storage.pipelex_api_storage_provider import PipelexApiStorageProvider
 from pipelex.tools.storage.s3_storage_provider import S3StorageProvider
 from pipelex.tools.storage.storage_config import StorageMethod, StorageProviderConfig
 from tests.unit.pipelex.tools.storage.test_storage_provider_config import (
     make_gcp_config,
     make_in_memory_config,
     make_local_config,
+    make_pipelex_api_config,
     make_s3_config,
 )
 
@@ -67,7 +71,7 @@ class TestStoragePlugin:
         plugin.register(registrar)
 
         # StrEnum keys compare equal to their plain-str form, so boot's plain-str config.method resolves them.
-        assert set(registrar.storage_providers) == {"local", "in_memory", "s3", "gcp"}
+        assert set(registrar.storage_providers) == {"local", "in_memory", "s3", "gcp", "pipelex_api"}
         assert set(registrar.storage_providers) == set(StorageMethod)
         for method in StorageMethod:
             assert f"storage provider {method}" in discovery.contributions
@@ -113,3 +117,41 @@ class TestStoragePlugin:
             credentials_file_path=fake_secrets.credentials_path,
             signed_urls_lifespan=gcp_config.signed_urls_lifespan,
         )
+
+    @pytest.mark.parametrize("raw_key", [pytest.param("plx_sk_abcdef", id="plain"), pytest.param("plx_sk_abcdef\n", id="read-from-a-file")])
+    def test_the_pipelex_api_factory_takes_its_key_from_the_secrets_provider(self, mocker: MockerFixture, raw_key: str) -> None:
+        secrets = mocker.Mock()
+        secrets.get_optional_secret.return_value = raw_key
+        mocker.patch("pipelex.providers.storage.storage_plugin.get_secrets_provider", return_value=secrets)
+        make_client = mocker.patch("pipelex.hosted.client_factory.make_hosted_client", wraps=make_hosted_client)
+
+        provider = _build_storage_registry().get_required(method=StorageMethod.PIPELEX_API)(
+            StorageProviderConfig(method=StorageMethod.PIPELEX_API, pipelex_api=make_pipelex_api_config())
+        )
+
+        assert isinstance(provider, PipelexApiStorageProvider)
+        secrets.get_optional_secret.assert_called_once_with(secret_id="PIPELEX_API_KEY")
+        assert make_client.call_args.kwargs == {"api_key": "plx_sk_abcdef", "app_name": None}
+
+    @pytest.mark.parametrize(
+        ("raw_key", "expected_text"),
+        [
+            pytest.param(None, "is not set", id="missing"),
+            pytest.param("  ", "is not set", id="blank"),
+            pytest.param("sk-other-Secret", "does not hold a Pipelex API key", id="another-services"),
+            pytest.param("plx_sk_Sec\nret", "does not hold a Pipelex API key", id="broken"),
+        ],
+    )
+    def test_the_pipelex_api_factory_refuses_a_missing_or_malformed_key_without_quoting_it(
+        self, mocker: MockerFixture, raw_key: str | None, expected_text: str
+    ) -> None:
+        secrets = mocker.Mock()
+        secrets.get_optional_secret.return_value = raw_key
+        mocker.patch("pipelex.providers.storage.storage_plugin.get_secrets_provider", return_value=secrets)
+
+        with pytest.raises(StorageConfigError, match=expected_text) as exc_info:
+            _build_storage_registry().get_required(method=StorageMethod.PIPELEX_API)(
+                StorageProviderConfig(method=StorageMethod.PIPELEX_API, pipelex_api=make_pipelex_api_config())
+            )
+        assert "PIPELEX_API_KEY" in str(exc_info.value)
+        assert "Sec" not in str(exc_info.value)

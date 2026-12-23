@@ -52,7 +52,7 @@ execution = "local"
 is_fetch_remote_content_enabled = true
 # Whether to upload local file paths to storage and replace with pipelex-storage:// URIs
 is_upload_local_content_enabled = true
-# Storage method: "local", "in_memory", "s3", or "gcp"
+# Storage method: "local", "in_memory", "s3", "gcp", or "pipelex_api"
 method = "local"
 # The largest Text, Markdown, Html or JSON value kept inline, in bytes (UTF-8 for a text, serialized for JSON).
 # A larger value lives in the run's storage and travels as a reference, as an image does. 0 stores every value.
@@ -80,6 +80,12 @@ uri_format = "{hash}.{extension}"
 bucket_name = ""
 project_id = ""
 signed_urls_lifespan_seconds = 3600 # Set to "disabled" for public URLs
+
+[runtime.storage.pipelex_api]
+# The Pipelex platform's storage, through its API with the key PIPELEX_API_KEY holds. The platform chooses each file's
+# address, so uri_format is only the name a generated file is listed under on the organization's Files page. The files
+# go in the workspace the key was created in.
+uri_format = "generated-{hash}.{extension}"
 
 ####################################################################################################
 # Network Config

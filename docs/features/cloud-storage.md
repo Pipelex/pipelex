@@ -1,6 +1,6 @@
 ---
 title: Cloud Storage
-description: "Store pipeline artifacts on AWS S3, Google Cloud Storage, or local disk. Pipelex handles uploads, signed URLs, and access control out of the box."
+description: "Store pipeline artifacts on AWS S3, Google Cloud Storage, your Pipelex organization, or local disk. Pipelex handles uploads, signed URLs, and access control out of the box."
 ---
 
 # Cloud Storage
@@ -17,6 +17,7 @@ Pipelex can automatically upload generated artifacts — images, extracted pages
 - **In-memory** — Ephemeral storage for testing, no persistence
 - **AWS S3** — Amazon Simple Storage Service with configurable region and bucket
 - **Google Cloud Storage** — GCS buckets with project-level credentials
+- **The Pipelex platform** — Your organization on Pipelex, reached through its API with a Pipelex API key
 
 ## URL Options
 
@@ -33,11 +34,41 @@ A deployment whose egress rules allow S3 by hostname must allow `*.s3.<region>.a
 
 ## Configuration
 
-Storage is configured in `pipelex.toml` under `[runtime.storage]`. Set `method` to `local`, `in_memory`, `s3`, or `gcp`, then provide provider-specific settings such as `bucket_name`, `region`, or `project_id` in the matching subsection.
+Storage is configured in `pipelex.toml` under `[runtime.storage]`. Set `method` to `local`, `in_memory`, `s3`, `gcp`, or `pipelex_api`, then provide provider-specific settings such as `bucket_name`, `region`, or `project_id` in the matching subsection.
 
 For AWS configuration, see [AWS Configuration](../configuration/config-technical/aws-config.md).
 
 When an image-generation provider returns a URL rather than bytes and `is_fetch_remote_content_enabled` is on, Pipelex downloads the image into storage. That download, like every download of a URL a value carries, goes through the SSRF guard, which refuses private and metadata addresses; see [Network Configuration](../configuration/config-technical/network-config.md).
+
+## The Pipelex platform
+
+A runtime you run yourself, such as a worker in your own infrastructure, can keep its files in your organization on Pipelex instead of a bucket you manage. Files uploaded to the same workspace on Pipelex then resolve for that runtime by their `pipelex-storage://` addresses, and the files its runs take and make are listed on your organization's Files page.
+
+```toml
+[runtime.storage]
+method = "pipelex_api"
+
+[runtime.storage.pipelex_api]
+uri_format = "generated-{hash}.{extension}"
+```
+
+- **It needs a Pipelex API key**, in `PIPELEX_API_KEY`, read through the [secrets provider](../under-the-hood/secrets-provider-plugins.md) as other secrets are. `pipelex login` saves one, or create one in your organization. A missing or malformed key stops the boot, and one the platform refuses fails the first read or write with `pipelex.config.credential_refused`.
+- **The files go in the key's workspace.** An API key acts in the one workspace it was created in, so this storage keeps its files there and reads the files of that workspace alone. To use another workspace, use a key created in it. A key whose owner has left its workspace fails the first write with `pipelex.config.credential_refused`.
+- **`uri_format`** renders only the name a generated file is listed under, since the platform chooses the address.
+- **`PIPELEX_BASE_URL`**, an environment variable, replaces the origin `https://api.pipelex.com`.
+
+What differs from a bucket:
+
+- **The platform chooses each file's address**, from its bytes: `pipelex-storage://<organization>/<workspace>/assets/<sha256>.<extension>`. The run's storage scope is not in it, so purging a run's scope erases none of these files. The same bytes stored again under the same name are sent once and listed once.
+- **Files are listed as uploads of the key's owner**, those a run generated included, whoever started the run.
+- **The type a file is read back with is its name's**, not the one it was stored with. A name that says no type is given the extension of the declared type, and a type's parameters, such as `charset=utf-8`, are not kept. Neither is any object metadata.
+- **Converted files are made again**: the PDF of an Office file and a recording converted for a model are kept at an address nobody can look up beforehand, so each step that needs one converts the file.
+- **A file's size is limited by the organization's plan.** A larger one fails with `pipelex.storage.upload_refused`, whose message gives the limit.
+- **`public_url` is left empty.** The platform's links expire within minutes and let anyone who holds one read the file, so none is written into a run's values.
+- **A run's result files cannot be delivered to it, and the Pipelex API server cannot use it**: both find files at keys they choose. A delivery fails with `runtime.misconfigured` before storing anything, and the server refuses to start.
+- **A host that restricts what a run may read** must allow the addresses of the key's workspace, `<organization>/<workspace>`, in the run's read scope, or the run cannot read back the files it stored.
+
+A write answers once the platform serves the file, so another process can read it at once. A failure that may pass, such as an unreachable API or a grant that expired, is tried again a few times, and once a file is sent only the wait for it is. A file sent by a Runner's key gets a new address each time it is stored, so storing the same bytes twice, or again after a write that failed once they were sent, keeps two files. The API key, the grants and the links never appear in an error or a log line of the runtime.
 
 ## Large texts
 
@@ -56,7 +87,7 @@ A value is stored where it enters the run or is produced:
 - a `PipeLLM`'s text or markdown output, and the text of each page a `PipeExtract` step returns, under `{storage_scope}/generated/`;
 - the text, HTML and JSON values a `PipeFunc` function returns, under `{storage_scope}/generated/`.
 
-Each is stored as `{hash}/value.txt`, `value.md`, `value.html` or `value.json` under its folder, the hash being the first 16 hexadecimal digits of the value's SHA-256. A dry run stores nothing. A `PipeCompose` output, a search's answer and the text fields of a structured output stay inline.
+Each is stored as `{hash}/value.txt`, `value.md`, `value.html` or `value.json` under its folder, the hash being the first 16 hexadecimal digits of the value's SHA-256; on the Pipelex platform, which reads only a file name, it is named `value-{hash}.txt` and so on. A dry run stores nothing. A `PipeCompose` output, a search's answer and the text fields of a structured output stay inline.
 
 A stored value is read back where a step reads it, and never past `[runtime.network] max_fetch_bytes`: a larger one fails the run with `input.too_large`. How a stored value looks, and how a caller gives one, is described under [Stored values](../building-methods/concepts/native-concepts.md#stored-values).
 

@@ -495,7 +495,7 @@ class StorageNotFoundParams(PipelexErrorParams):
 
     code: ClassVar[PipelexErrorCode] = PipelexErrorCode.STORAGE_NOT_FOUND
 
-    scheme: Literal["local", "s3", "gcs", "memory", "plugin"]
+    scheme: Literal["local", "s3", "gcs", "memory", "pipelex_api", "plugin"]
 
 
 class StorageObjectMissingParams(PipelexErrorParams):
@@ -519,7 +519,7 @@ class StorageDamagedParams(PipelexErrorParams):
 
     code: ClassVar[PipelexErrorCode] = PipelexErrorCode.STORAGE_DAMAGED
 
-    scheme: Literal["local", "s3", "gcs", "memory", "plugin"]
+    scheme: Literal["local", "s3", "gcs", "memory", "pipelex_api", "plugin"]
 
 
 class StorageUnavailableParams(PipelexErrorParams):
@@ -533,7 +533,7 @@ class StorageUnavailableParams(PipelexErrorParams):
 
     code: ClassVar[PipelexErrorCode] = PipelexErrorCode.STORAGE_UNAVAILABLE
 
-    scheme: Literal["local", "s3", "gcs", "memory", "plugin"]
+    scheme: Literal["local", "s3", "gcs", "memory", "pipelex_api", "plugin"]
 
 
 class StorageNotConfiguredParams(PipelexErrorParams):

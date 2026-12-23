@@ -11,13 +11,14 @@ from pipelex.tools.storage.exceptions import (
     StorageFileNotFoundError,
     StorageInvalidKeyError,
     StorageInvalidMetadataError,
+    StorageKeyedWriteUnsupportedError,
 )
 
 PIPELEX_STORAGE_SCHEME = "pipelex-storage://"
 
 # The kind of storage a provider is, as the `scheme` parameter of the `pipelex.storage.*` codes names it: one Pipelex
 # ships, or `plugin` for a storage plugin's own.
-StorageKind = Literal["local", "s3", "gcs", "memory", "plugin"]
+StorageKind = Literal["local", "s3", "gcs", "memory", "pipelex_api", "plugin"]
 
 
 class StoredData(NamedTuple):
@@ -64,6 +65,12 @@ class StorageProviderAbstract(ABC):
     anything is stored, and refuse another as a fault of their caller: the runtime reduces every type a caller declares
     before it stores a file (`pipelex.tools.misc.filetype_utils.declared_media_type`).
 
+    **Addresses.** A provider stores an object at the key it is handed, so its URI is that key under the scheme. One
+    whose storage chooses each object's address itself, as the Pipelex platform names an upload by its bytes, sets
+    `chooses_addresses` and overrides `_store_returning_uri`: the URI `store` returns is then the only address of the
+    object, and nothing is ever found at the key. A caller that reads an object back uses the URI `store` returned, and
+    one that must find it at a key it derives, `store_if_absent` among them, reads `chooses_addresses` first.
+
     A subclass holding a client open between operations overrides ``teardown`` to close it.
 
     A provider Pipelex ships names its kind in ``storage_kind``, the ``scheme`` its refusals carry; a plugin's provider
@@ -71,6 +78,9 @@ class StorageProviderAbstract(ABC):
     """
 
     storage_kind: ClassVar[StorageKind] = "plugin"
+
+    # Whether the storage chooses each object's address, the key handed to `store` giving only the object's file name.
+    chooses_addresses: ClassVar[bool] = False
 
     @property
     def keeps_metadata(self) -> bool:
@@ -311,24 +321,53 @@ class StorageProviderAbstract(ABC):
 
         Args:
             data: The bytes to store.
-            key: Storage key (without scheme prefix).
+            key: Storage key (without scheme prefix), of which a provider that chooses its addresses reads the file name alone.
             content_type: Optional MIME type for the data (used by cloud providers).
             checksum_sha256_hex: The SHA-256 of `data` in lowercase hexadecimal, when the caller has it, or None.
             metadata: String pairs to keep beside the object, replacing any it had, or None for none. A provider that
                 keeps no metadata ignores them.
 
         Returns:
-            Full URI with PIPELEX_STORAGE_SCHEME prefix.
+            Full URI with PIPELEX_STORAGE_SCHEME prefix: the address to read the object at, which is not the key's when
+            the provider chooses its addresses.
 
         Raises:
             StorageInvalidMetadataError: If a metadata key is empty, or a key or value is not ASCII.
             ValueError: If `content_type` is not one media type.
         """
-        uri = self._add_scheme(key)
+        self._add_scheme(key)
         _check_content_type(content_type=content_type, key=key)
         _check_metadata(metadata=metadata, key=key)
+        return await self._store_returning_uri(
+            data=data, key=key, content_type=content_type, checksum_sha256_hex=checksum_sha256_hex, metadata=metadata
+        )
+
+    async def _store_returning_uri(
+        self,
+        *,
+        data: bytes,
+        key: str,
+        content_type: str | None,
+        checksum_sha256_hex: str | None,
+        metadata: Mapping[str, str] | None,
+    ) -> str:
+        """Store data and answer the URI it is read at.
+
+        This default stores at the key, through `_store_with_metadata`, and answers the key's URI. Only a provider that
+        sets `chooses_addresses` overrides it, to answer the address its storage chose.
+
+        Args:
+            data: The bytes to store.
+            key: Storage key (without scheme prefix).
+            content_type: Optional MIME type for the data.
+            checksum_sha256_hex: The SHA-256 of `data`, or None.
+            metadata: String pairs to keep beside the object, or None for none.
+
+        Returns:
+            Full URI with PIPELEX_STORAGE_SCHEME prefix.
+        """
         await self._store_with_metadata(data=data, key=key, content_type=content_type, checksum_sha256_hex=checksum_sha256_hex, metadata=metadata)
-        return uri
+        return self._add_scheme(key)
 
     async def _store_with_metadata(
         self,
@@ -396,11 +435,15 @@ class StorageProviderAbstract(ABC):
 
         Raises:
             StorageInvalidKeyError: If the key includes the scheme prefix.
+            StorageKeyedWriteUnsupportedError: If the provider chooses its addresses, so nothing can be created at the key.
             StorageChecksumMismatchError: If `data` does not hash to `checksum_sha256_hex`.
             StorageInvalidMetadataError: If a metadata key is empty, or a key or value is not ASCII.
             ValueError: If `content_type` is not one media type.
         """
         self._add_scheme(key)
+        if self.chooses_addresses:
+            msg = f"Nothing can be created at the key '{key}': the {self.storage_kind} storage chooses the address of each file it stores."
+            raise StorageKeyedWriteUnsupportedError(msg)
         _check_content_type(content_type=content_type, key=key)
         _check_metadata(metadata=metadata, key=key)
         if checksum_sha256_hex is not None and hashlib.sha256(data).hexdigest() != checksum_sha256_hex:

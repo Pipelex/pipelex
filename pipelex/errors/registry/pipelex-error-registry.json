@@ -1,5 +1,5 @@
 {
-  "version": "0.145.0",
+  "version": "0.146.0",
   "prefix": "pipelex",
   "base_url": "https://docs.pipelex.com/errors",
   "families": [
@@ -905,6 +905,7 @@
             "s3",
             "gcs",
             "memory",
+            "pipelex_api",
             "plugin"
           ],
           "description": "The kind of storage that no longer holds the file: one Pipelex ships, or `plugin` for a storage plugin's own."
@@ -967,6 +968,7 @@
             "s3",
             "gcs",
             "memory",
+            "pipelex_api",
             "plugin"
           ],
           "description": "The kind of storage that holds the damaged file: one Pipelex ships, or `plugin` for a storage plugin's own."
@@ -1001,6 +1003,7 @@
             "s3",
             "gcs",
             "memory",
+            "pipelex_api",
             "plugin"
           ],
           "description": "The kind of storage that failed: one Pipelex ships, or `plugin` for a storage plugin's own."

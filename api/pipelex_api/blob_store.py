@@ -70,7 +70,7 @@ from pipelex.tools.storage.exceptions import StorageFileNotFoundError
 from pipelex.tools.storage.storage_config import StorageMethod
 from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME, StorageProviderAbstract
 
-from pipelex_api.exceptions import BlobStoreDamagedError
+from pipelex_api.exceptions import BlobStoreDamagedError, RunnerMisconfiguredError
 
 BLOBS_PREFIX = "blobs"
 TREES_PREFIX = "trees"
@@ -104,9 +104,30 @@ def problem_scheme_of(*, storage_method: str) -> str:
             return "s3"
         case StorageMethod.GCP:
             return "gcs"
+        case StorageMethod.PIPELEX_API:
+            return "pipelex_api"
         case _:
             # An external storage plugin's method token: the configured method is an open string.
             return PLUGIN_STORAGE_SCHEME
+
+
+def ensure_storage_keeps_keys() -> None:
+    """Refuse the storage provider the runtime booted with when it chooses its files' addresses.
+
+    This server finds every blob, tree listing and result file at a key it derives, where such a storage holds nothing
+    and answers whatever it makes of a foreign address. The server's start calls this, so a deployment on such a storage
+    stops there rather than blaming its callers' requests.
+
+    Raises:
+        RunnerMisconfiguredError: The provider chooses its addresses, naming the setting that selected it.
+    """
+    provider = get_storage_provider()
+    if provider.chooses_addresses:
+        msg = (
+            f"The Pipelex API server finds its files at keys it derives, and the {provider.storage_kind} storage chooses the address of "
+            "each file it stores: set [runtime.storage] method to another storage."
+        )
+        raise RunnerMisconfiguredError(msg, component="runtime.storage.method")
 
 
 class StatedBlobs(NamedTuple):
