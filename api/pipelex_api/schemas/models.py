@@ -460,6 +460,16 @@ _CAPTURE_PIPE_CODES_DESCRIPTION = (
     "part of it. Omit it to keep the deployment's setting."
 )
 
+_MAX_LOOP_TURNS_DESCRIPTION = (
+    "PIPELEX-API EXTENSION (not part of the MTHDS Protocol) — host-computed: the most turns this run may take round one "
+    "loop of its method, a pipe started again while it is still running below itself, such as a sequence whose condition "
+    "runs it again. The turn past it fails the run with `pipelex.deployment.loop_turn_limit_exceeded`, naming the loop. It "
+    "replaces the deployment's `[interpreter.pipe_run] max_loop_turns` for this run, such as a multi-tenant host sending "
+    "the limit of the caller's plan; the deployment's `pipe_stack_limit` still bounds how deeply pipe runs nest. It must be "
+    "a JSON integer of at least 1. It travels with the run to every process that runs a part of it. Omit it to keep the "
+    "deployment's limit."
+)
+
 _VALIDATED_RUNTIME_VERSION_DESCRIPTION = (
     "PIPELEX-API EXTENSION (not part of the MTHDS Protocol), read by `/start` alone — the Pipelex runtime version whose "
     "validation passed this run's method, as the host's validation stamp for the method's tree records it. `/start` "
@@ -583,8 +593,8 @@ class PipelineApiExtras(BaseModel):
     are defined and handled by the implementation that owns them). The upstream
     protocol models don't know about `callback_urls`.
 
-    `storage_scope`, `read_scope`, `analytics_groups`, `method_key`, `capture_pipe_codes`, `max_declared_item_count` and
-    `template_bindings` are the host-computed run context: data a multi-tenant host knows about its own tenancy and sends
+    `storage_scope`, `read_scope`, `analytics_groups`, `method_key`, `capture_pipe_codes`, `max_declared_item_count`,
+    `max_loop_turns` and `template_bindings` are the host-computed run context: data a multi-tenant host knows about its own tenancy and sends
     in the body, as opposed to the caller's identity, which arrives on a trusted header. The runtime carries them opaquely
     and validates them again at its own seam. `/start` reads one more, `validated_runtime_version`
     (`PipelineApiStartExtras`).
@@ -601,6 +611,7 @@ class PipelineApiExtras(BaseModel):
     method_key: str | None = Field(default=None, description=_METHOD_KEY_DESCRIPTION)
     capture_pipe_codes: bool | None = Field(default=None, description=_CAPTURE_PIPE_CODES_DESCRIPTION)
     max_declared_item_count: RequestMaxDeclaredItemCount = max_declared_item_count_field()
+    max_loop_turns: int | None = Field(default=None, strict=True, ge=1, description=_MAX_LOOP_TURNS_DESCRIPTION)
     template_bindings: list[TemplateBinding] | None = Field(default=None, description=_TEMPLATE_BINDINGS_DESCRIPTION)
 
     @field_validator("method_key")
@@ -753,6 +764,7 @@ class PipelexApiStartRequest(StartRequest):
     method_key: str | None = Field(default=None, description=_METHOD_KEY_DESCRIPTION)
     capture_pipe_codes: bool | None = Field(default=None, description=_CAPTURE_PIPE_CODES_DESCRIPTION)
     max_declared_item_count: RequestMaxDeclaredItemCount = max_declared_item_count_field()
+    max_loop_turns: int | None = Field(default=None, strict=True, ge=1, description=_MAX_LOOP_TURNS_DESCRIPTION)
     template_bindings: list[TemplateBinding] | None = Field(default=None, description=_TEMPLATE_BINDINGS_DESCRIPTION)
     validated_runtime_version: str | None = Field(
         default=None,
@@ -768,8 +780,8 @@ class PipelexApiExecuteRequest(RunRequest):
     Used only to publish the OpenAPI request schema: `/execute` reads the body through the raw
     `Request` (plain JSON, parsed by the route), so FastAPI cannot infer the body type; this model documents the
     extensions the route actually honors (`pipeline_run_id`, `callback_urls`, `orchestration_mode`, `storage_scope`,
-    `read_scope`, `analytics_groups`, `method_key`, `capture_pipe_codes`, `max_declared_item_count`, `template_bindings`, all parsed by
-    `PipelineApiExtras`).
+    `read_scope`, `analytics_groups`, `method_key`, `capture_pipe_codes`, `max_declared_item_count`, `max_loop_turns`,
+    `template_bindings`, all parsed by `PipelineApiExtras`).
     """
 
     pipeline_run_id: str | None = Field(
@@ -787,6 +799,7 @@ class PipelexApiExecuteRequest(RunRequest):
     method_key: str | None = Field(default=None, description=_METHOD_KEY_DESCRIPTION)
     capture_pipe_codes: bool | None = Field(default=None, description=_CAPTURE_PIPE_CODES_DESCRIPTION)
     max_declared_item_count: RequestMaxDeclaredItemCount = max_declared_item_count_field()
+    max_loop_turns: int | None = Field(default=None, strict=True, ge=1, description=_MAX_LOOP_TURNS_DESCRIPTION)
     template_bindings: list[TemplateBinding] | None = Field(default=None, description=_TEMPLATE_BINDINGS_DESCRIPTION)
 
 

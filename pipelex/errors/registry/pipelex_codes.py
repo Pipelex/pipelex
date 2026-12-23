@@ -70,6 +70,7 @@ class PipelexErrorCode(StrEnum):
     DEPLOYMENT_DRY_RUN_MOCK_TEXT_BUDGET_EXCEEDED = "pipelex.deployment.dry_run_mock_text_budget_exceeded"
     DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED = "pipelex.deployment.file_input_walk_budget_exceeded"
     DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT = "pipelex.deployment.image_paths_over_limit"
+    DEPLOYMENT_LOOP_TURN_LIMIT_EXCEEDED = "pipelex.deployment.loop_turn_limit_exceeded"
     DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED = "pipelex.deployment.pipe_run_budget_exceeded"
     DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT = "pipelex.deployment.repeated_values_over_limit"
     DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED = "pipelex.deployment.validation_deadline_exceeded"
@@ -930,6 +931,26 @@ class DeploymentImagePathsOverLimitParams(PipelexErrorParams):
     limit: int
 
 
+class DeploymentLoopTurnLimitExceededParams(PipelexErrorParams):
+    """The parameters of `pipelex.deployment.loop_turn_limit_exceeded`.
+
+    A run went round a loop of the method more times than this runtime allows.
+
+    Attributes:
+        pipe: The pipe the loop starts and ends at, started once more than the limit allows.
+        loop: The pipes around the loop, in the order the run started them, from the pipe back to itself.
+        turns: The turn of the loop the run would have started.
+        limit: The most turns this runtime allows a run to take round one loop.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_LOOP_TURN_LIMIT_EXCEEDED
+
+    pipe: str
+    loop: list[str]
+    turns: int
+    limit: int
+
+
 class DeploymentPipeRunBudgetExceededParams(PipelexErrorParams):
     """The parameters of `pipelex.deployment.pipe_run_budget_exceeded`.
 
@@ -1333,6 +1354,7 @@ PIPELEX_ERROR_PARAMS: dict[PipelexErrorCode, type[PipelexErrorParams]] = {
     PipelexErrorCode.DEPLOYMENT_DRY_RUN_MOCK_TEXT_BUDGET_EXCEEDED: DeploymentDryRunMockTextBudgetExceededParams,
     PipelexErrorCode.DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED: DeploymentFileInputWalkBudgetExceededParams,
     PipelexErrorCode.DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT: DeploymentImagePathsOverLimitParams,
+    PipelexErrorCode.DEPLOYMENT_LOOP_TURN_LIMIT_EXCEEDED: DeploymentLoopTurnLimitExceededParams,
     PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED: DeploymentPipeRunBudgetExceededParams,
     PipelexErrorCode.DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT: DeploymentRepeatedValuesOverLimitParams,
     PipelexErrorCode.DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED: DeploymentValidationDeadlineExceededParams,
@@ -2033,6 +2055,17 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         ),
         other_step="contact_owner",
         other_step_detail="Ask the method's owner to hold the images of '{structure}' in lists rather than in separate fields.",
+    ),
+    PipelexErrorCode.DEPLOYMENT_LOOP_TURN_LIMIT_EXCEEDED: PipelexErrorEntry(
+        title="A run went round a loop of the method more times than this runtime allows",
+        domain="method",
+        retry="no",
+        status=422,
+        detail="The run went round the loop through the pipe '{pipe}' more than {limit} times, the most this runtime allows for one loop.",
+        actor_step="change_method",
+        actor_step_detail="Make the condition of the loop through '{pipe}' leave it within {limit} turns, then run it again.",
+        other_step="contact_owner",
+        other_step_detail="Ask the method's owner to make the loop through '{pipe}' leave within {limit} turns.",
     ),
     PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED: PipelexErrorEntry(
         title="A run of the method would start more pipe runs than this runtime allows",

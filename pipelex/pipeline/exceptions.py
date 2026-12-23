@@ -126,6 +126,35 @@ class PipeStackOverflowError(PipelexError):
         return {"limit": self.limit}
 
 
+class PipeLoopTurnLimitError(PipelexError):
+    """A run would go round one loop of its method more times than the runtime's limit for one loop.
+
+    A pipe started while it is already on the run's pipe stack closes a loop, and starts one more turn of it, its turn
+    being the number of times it is already on the stack (`PipeRunParams.push_pipe_to_stack`). The turn past
+    `PipeRunParams.max_loop_turns`, the deployment's `[interpreter.pipe_run] max_loop_turns` unless the run's host set its
+    own, is refused before the pipe starts, naming the loop. The method is valid MTHDS: the limit is the runtime's.
+
+    Attributes:
+        pipe_code: The pipe the loop starts and ends at.
+        loop: The pipes around the loop, from `pipe_code` back to itself, in the order the run started them.
+        turns: The turn the run would have started.
+        limit: The most turns the run may take round one loop.
+    """
+
+    error_code = PipelexErrorCode.DEPLOYMENT_LOOP_TURN_LIMIT_EXCEEDED
+
+    def __init__(self, message: str, *, pipe_code: str, loop: list[str], turns: int, limit: int):
+        self.pipe_code = pipe_code
+        self.loop = list(loop)
+        self.turns = turns
+        self.limit = limit
+        super().__init__(message)
+
+    @override
+    def problem_params(self) -> dict[str, Any]:
+        return {"pipe": self.pipe_code, "loop": self.loop, "turns": self.turns, "limit": self.limit}
+
+
 class PipeRunBudgetError(PipelexError):
     """A run would start more pipe runs in all than the runtime's budget for one run.
 

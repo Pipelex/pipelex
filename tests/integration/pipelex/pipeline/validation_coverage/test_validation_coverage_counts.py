@@ -191,15 +191,23 @@ class TestValidationCoverageCounts:
         assert set(_statuses(report).values()) == {DryRunStatus.SUCCESS}
         assert _runs_by_pipe_ref(run_pipe_spy)["coverage_graph_values.quad_each_note"] == 2
 
-    @pytest.mark.xfail(
-        reason="A dry run follows every outcome of a condition, so a loop through one nests until the stack limit "
-        "until loops with an exit are dry-run once per turn (L-261222-34d186)",
-        strict=False,
-    )
-    async def test_a_loop_through_a_condition_with_an_exit_runs_each_pipe_once(self, mocker: MockerFixture) -> None:
+    async def test_a_loop_through_a_condition_with_an_exit_is_dry_run_once(self, mocker: MockerFixture) -> None:
+        """The condition's default outcome runs the sequence it is a step of: the dry run follows that loop once.
+
+        The sequence is entered twice, as the main pipe and as the condition's loop back to it, which stops there without
+        dry-running the sequence's steps again. Every other pipe of the loop runs once.
+        """
         run_pipe_spy = _count_pipe_runs(mocker)
 
         report = await validate_bundles_in_process(mthds_contents=[_fixture("coverage_loop.mthds")])
 
         assert _unused_pipe_codes(report) == []
-        assert set(_runs_by_pipe_ref(run_pipe_spy).values()) == {1}
+        assert set(_statuses(report).values()) == {DryRunStatus.SUCCESS}
+        assert _runs_by_pipe_ref(run_pipe_spy) == Counter(
+            {
+                "coverage_loop.proofread": 2,
+                "coverage_loop.correct_draft": 1,
+                "coverage_loop.decide_next_pass": 1,
+                "coverage_loop.keep_draft": 1,
+            }
+        )
