@@ -9,6 +9,7 @@ from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.memory.absence import AbsenceKind, AbsenceRecord
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
+from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
@@ -37,6 +38,11 @@ def _text_memory(*, name: str = "draft", text: str = "a draft") -> WorkingMemory
 def _texts_memory(*texts: str) -> WorkingMemory:
     content = ListContent[TextContent](items=[TextContent(text=text) for text in texts])
     stuff = StuffFactory.make_stuff(get_native_concept(NativeConceptCode.TEXT), content=content, name="draft")
+    return WorkingMemoryFactory.make_from_single_stuff(stuff)
+
+
+def _composite_memory(**components: TextContent) -> WorkingMemory:
+    stuff = StuffFactory.make_stuff(get_native_concept(NativeConceptCode.COMPOSITE), content=CompositeContent(**components), name="draft")
     return WorkingMemoryFactory.make_from_single_stuff(stuff)
 
 
@@ -81,6 +87,29 @@ class TestDryRunCoverage:
         assert coverage.signature_of(pipe=pipe, working_memory=_texts_memory("one", "two"), pipe_run_params=_dry_params()) != coverage.signature_of(
             pipe=pipe, working_memory=_texts_memory("one", "two", "three"), pipe_run_params=_dry_params()
         )
+
+    def test_composites_holding_other_components_are_other_signatures(self, mocker: MockerFixture) -> None:
+        """A composite keeps its components as extra fields, which a template reads as much as declared ones."""
+        coverage = DryRunCoverage()
+        pipe = _pipe(mocker, pipe_ref="desk.polish")
+
+        full = coverage.signature_of(
+            pipe=pipe,
+            working_memory=_composite_memory(summary=TextContent(text="a summary"), notes=TextContent(text="notes")),
+            pipe_run_params=_dry_params(),
+        )
+        same_shape = coverage.signature_of(
+            pipe=pipe,
+            working_memory=_composite_memory(notes=TextContent(text="other"), summary=TextContent(text="other")),
+            pipe_run_params=_dry_params(),
+        )
+        partial = coverage.signature_of(
+            pipe=pipe, working_memory=_composite_memory(summary=TextContent(text="a summary")), pipe_run_params=_dry_params()
+        )
+        empty = coverage.signature_of(pipe=pipe, working_memory=_composite_memory(), pipe_run_params=_dry_params())
+
+        assert full == same_shape
+        assert len({full, partial, empty}) == 3
 
     @pytest.mark.parametrize(
         ("other_memory_kind", "other_params"),

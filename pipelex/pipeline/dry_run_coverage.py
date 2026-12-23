@@ -69,7 +69,8 @@ _unread_shape_numbers = itertools.count()
 def _value_shape(*, value: object, depth: int) -> str:
     """The shape of a value, recursively: what a template or a binding reading into it can tell apart.
 
-    A model is its class with the shape of each field, a list or a tuple the shape of each of its items in order, so its
+    A model is its class with the shape of each field, the extra fields a model that allows them holds included (a
+    composite content keeps every component there), a list or a tuple the shape of each of its items in order, so its
     length too, a mapping the shape of each of its entries, and ``None`` is told from a value, so an optional field
     left empty differs from one filled. A scalar is its type alone. A value nested deeper than ``_MAX_SHAPE_DEPTH``
     gets a shape no other run shares, since its run's verdict cannot be vouched for by another's.
@@ -82,6 +83,12 @@ def _value_shape(*, value: object, depth: int) -> str:
         fields = ",".join(
             f"{field_name}={_value_shape(value=getattr(value, field_name), depth=depth + 1)}" for field_name in type(value).model_fields
         )
+        extra = value.model_extra
+        if extra:
+            extra_fields = ",".join(
+                sorted(f"+{extra_name}={_value_shape(value=extra_value, depth=depth + 1)}" for extra_name, extra_value in extra.items())
+            )
+            fields = f"{fields},{extra_fields}" if fields else extra_fields
         return f"{type(value).__name__}({fields})"
     if isinstance(value, (list, tuple)):
         sequence = cast("Sequence[object]", value)
