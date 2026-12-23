@@ -430,10 +430,12 @@ class BundleValidator:
         4. Aggregation: a single ``allowed_to_fail`` match on the namespaced ``pipe_ref`` collecting
            **all** unexpected failures into one ``DryRunError`` (never a per-pipe early abort).
 
-        **Each pipe is proven once per input signature** (`pipelex.pipeline.dry_run_coverage`). With a
+        **No pipe is dry-run as its own root on a signature that already succeeded**
+        (`pipelex.pipeline.dry_run_coverage`). With a
         ``main_pipe_ref`` naming one of the swept pipes, the sweep validates the method that pipe starts:
         the main pipe is dry-run first, its whole tree with it, a condition's every outcome, a parallel's
-        every branch and a batch's every mock item, as a run would. The pipes it reaches, through what its
+        every branch and a batch's every mock item, as a run would: one run per node of its graph, nothing
+        reused inside it. The pipes it reaches, through what its
         controllers name or by running them, are then classified each as its own dry run would classify it,
         but a pipe whose own dry run would have the inputs and settings of a run that already succeeded in
         the sweep takes that run's verdict, a success with the warnings its subtree found, and runs nothing.

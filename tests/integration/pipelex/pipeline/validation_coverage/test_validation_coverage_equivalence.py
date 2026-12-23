@@ -1,7 +1,9 @@
 """The coverage sweep against the sweep it replaced, over every ``.mthds`` of the test tree.
 
 Each method is validated with the sweep as it was before the coverage sweep (each pipe its own root, no reuse, the graph
-from a second dry run) and with the coverage sweep, and the test compares what a caller reads of the two.
+from a second dry run) and with the coverage sweep, and the test compares what a caller reads of the two. It also
+counts the coverage sweep's runs: no root run starts on a signature that already succeeded, and the main pipe's traced
+run, from which the graph is drawn, runs once per pipe node of that graph, reusing nothing.
 """
 
 from collections import Counter
@@ -13,7 +15,7 @@ from typing import Any, NamedTuple
 import pytest
 from pytest_mock import MockerFixture
 
-from pipelex.graph.graphspec import GraphSpec
+from pipelex.graph.graphspec import GraphSpec, NodeKind
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipeline import bundle_validator
 from pipelex.pipeline.bundle_validator import BundleValidator, DryRunStatus, DryRunSweep
@@ -110,26 +112,49 @@ def _legacy_sweep(mocker: MockerFixture) -> Generator[None, None, None]:
 class _RootRun(NamedTuple):
     signature: PipeRunSignature
     had_succeeded: bool
+    # Whether this root's run traces the graph: the main pipe's first run.
+    traces_graph: bool
+    # Every pipe run of this root's tree, the root's own included.
+    tree_runs: list[str]
 
 
 @contextmanager
 def _recording_root_runs(mocker: MockerFixture) -> Generator[list[_RootRun], None, None]:
-    """Record each root run of the sweep, and whether a run of its signature had already succeeded when it started."""
+    """Record each root run of the sweep, whether a run of its signature had already succeeded when it started, and its tree's runs."""
     root_runs: list[_RootRun] = []
     watch = DryRunCoverage.watch
+    classify_pipe = vars(BundleValidator)["_classify_pipe"]
+    traces_graph = False
+
+    async def recording_classify_pipe(self: BundleValidator, **kwargs: Any) -> Any:
+        nonlocal traces_graph
+        traces_graph = kwargs["traces_graph"]
+        try:
+            return await classify_pipe(self, **kwargs)
+        finally:
+            traces_graph = False
 
     def recording_watch(self: DryRunCoverage, **kwargs: Any) -> Any:
         if len(kwargs["pipe_run_params"].pipe_stack) == 1:
             signature = self.signature_of(**kwargs)
-            root_runs.append(_RootRun(signature=signature, had_succeeded=self.succeeded_warnings(signature=signature) is not None))
+            had_succeeded = self.succeeded_warnings(signature=signature) is not None
+            root_runs.append(_RootRun(signature=signature, had_succeeded=had_succeeded, traces_graph=traces_graph, tree_runs=[]))
+        # Root runs follow one another, so a run belongs to the tree of the last root that started.
+        root_runs[-1].tree_runs.append(kwargs["pipe"].pipe_ref)
         return watch(self, **kwargs)
 
-    patch = mocker.patch.object(DryRunCoverage, "watch", new=recording_watch)
+    patches = [
+        mocker.patch.object(DryRunCoverage, "watch", new=recording_watch),
+        mocker.patch.object(BundleValidator, "_classify_pipe", new=recording_classify_pipe),
+    ]
     try:
         yield root_runs
     finally:
-        mocker.stop(patch)
+        for patch in patches:
+            mocker.stop(patch)
 
+
+_PIPE_NODE_KINDS = frozenset({NodeKind.PIPE_CALL, NodeKind.CONTROLLER, NodeKind.OPERATOR})
 
 _ALL_TEST_METHODS = sorted(_TESTS_DIR.rglob("*.mthds"))
 
@@ -160,3 +185,8 @@ class TestValidationCoverageEquivalence:
         assert reached_statuses == {pipe_ref: legacy.statuses[pipe_ref] for pipe_ref in reached_statuses}
         assert [warning for warning in coverage.warnings if warning not in unused_warnings] == legacy.warnings
         assert [root_run.signature for root_run in root_runs if root_run.had_succeeded] == []
+        traced_roots = [root_run for root_run in root_runs if root_run.traces_graph]
+        if coverage.graph is not None and traced_roots:
+            # The graph was drawn from the main pipe's traced run: nothing is reused inside it, one run per pipe node.
+            pipe_node_count = sum(1 for node_key in coverage.graph[0] if node_key[0] in _PIPE_NODE_KINDS)
+            assert [len(root_run.tree_runs) for root_run in traced_roots] == [pipe_node_count]
