@@ -68,11 +68,13 @@ class PipeRunConfig(ConfigModel):
 
     `pipe_stack_limit` bounds how deeply pipe runs nest. `max_pipe_runs` bounds how many one run starts in all, live or
     dry: a controller whose steps or branches each run the level below again multiplies them with each level, which a
-    bound on depth leaves open (`pipelex.pipe_run.pipe_run_budget`).
+    bound on depth leaves open (`pipelex.pipe_run.pipe_run_budget`). `max_loop_turns` bounds how many times a run goes round
+    one loop: a pipe started while it is already on the run's pipe stack is one more turn of the loop it closes.
     """
 
     pipe_stack_limit: int
     max_pipe_runs: int = Field(ge=1)
+    max_loop_turns: int = Field(ge=1)
 
 
 class ReportingConfig(ConfigModel):

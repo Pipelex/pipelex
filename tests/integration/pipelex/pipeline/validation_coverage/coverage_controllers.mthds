@@ -1,0 +1,160 @@
+domain      = "coverage_controllers"
+description = "An invented support desk whose main pipe nests sequences under a batch, a condition and a parallel, to count a validation's dry runs"
+main_pipe   = "write_desk_report"
+
+[concept.DeskTicket]
+description = "An invented support ticket"
+
+[concept.DeskTicket.structure]
+category = { type = "text", description = "The ticket's category" }
+body     = { type = "text", description = "What the customer wrote" }
+
+[pipe.write_desk_report]
+type = "PipeSequence"
+description = "Write the desk's report from its tickets"
+inputs = { tickets = "DeskTicket[]" }
+output = "Text"
+steps = [
+  { pipe = "draft_desk_notes", result = "notes" },
+  { pipe = "answer_each_ticket", result = "answers" },
+  { pipe = "review_desk_notes", result = "review" },
+  { pipe = "conclude_report", result = "report" },
+]
+
+[pipe.draft_desk_notes]
+type = "PipeSequence"
+description = "Summarize the tickets, then outline the summary"
+inputs = { tickets = "DeskTicket[]" }
+output = "Text"
+steps = [
+  { pipe = "summarize_tickets", result = "summary" },
+  { pipe = "outline_summary", result = "outline" },
+]
+
+[pipe.summarize_tickets]
+type = "PipeLLM"
+description = "Summarize the tickets"
+inputs = { tickets = "DeskTicket[]" }
+output = "Text"
+prompt = """
+Summarize these tickets:
+@tickets
+"""
+
+[pipe.outline_summary]
+type        = "PipeLLM"
+description = "Outline the summary"
+inputs      = { summary = "Text" }
+output      = "Text"
+prompt      = "Outline this summary: $summary"
+
+[pipe.answer_each_ticket]
+type             = "PipeBatch"
+description      = "Answer each ticket"
+inputs           = { tickets = "DeskTicket[]" }
+output           = "Text[]"
+input_list_name  = "tickets"
+input_item_name  = "ticket"
+branch_pipe_code = "route_ticket"
+
+[pipe.route_ticket]
+type            = "PipeCondition"
+description     = "Route a ticket by its category"
+inputs          = { ticket = "DeskTicket" }
+output          = "Text"
+expression      = "ticket.category"
+default_outcome = "answer_other_ticket"
+
+[pipe.route_ticket.outcomes]
+billing = "answer_billing_ticket"
+bug     = "answer_bug_ticket"
+
+[pipe.answer_billing_ticket]
+type        = "PipeLLM"
+description = "Answer a billing ticket"
+inputs      = { ticket = "DeskTicket" }
+output      = "Text"
+prompt      = "Answer this billing ticket: $ticket.body"
+
+[pipe.answer_bug_ticket]
+type = "PipeSequence"
+description = "Reproduce the bug, then answer"
+inputs = { ticket = "DeskTicket" }
+output = "Text"
+steps = [
+  { pipe = "reproduce_bug", result = "reproduction" },
+  { pipe = "answer_with_reproduction", result = "answer" },
+]
+
+[pipe.reproduce_bug]
+type        = "PipeLLM"
+description = "Describe how to reproduce the bug"
+inputs      = { ticket = "DeskTicket" }
+output      = "Text"
+prompt      = "Describe how to reproduce: $ticket.body"
+
+[pipe.answer_with_reproduction]
+type        = "PipeLLM"
+description = "Answer from the reproduction"
+inputs      = { ticket = "DeskTicket", reproduction = "Text" }
+output      = "Text"
+prompt      = "Answer $ticket.body knowing: $reproduction"
+
+[pipe.answer_other_ticket]
+type        = "PipeLLM"
+description = "Answer any other ticket"
+inputs      = { ticket = "DeskTicket" }
+output      = "Text"
+prompt      = "Answer this ticket: $ticket.body"
+
+[pipe.review_desk_notes]
+type = "PipeParallel"
+description = "Review the notes for tone and for facts at once"
+inputs = { notes = "Text" }
+output = "Composite"
+add_each_output = true
+branches = [
+  { pipe = "check_tone", result = "tone" },
+  { pipe = "check_facts", result = "facts" },
+]
+
+[pipe.check_tone]
+type        = "PipeLLM"
+description = "Check the tone of the notes"
+inputs      = { notes = "Text" }
+output      = "Text"
+prompt      = "Check the tone of: $notes"
+
+[pipe.check_facts]
+type = "PipeSequence"
+description = "List the claims of the notes, then verify them"
+inputs = { notes = "Text" }
+output = "Text"
+steps = [
+  { pipe = "list_claims", result = "claims" },
+  { pipe = "verify_claims", result = "verdict" },
+]
+
+[pipe.list_claims]
+type        = "PipeLLM"
+description = "List the claims"
+inputs      = { notes = "Text" }
+output      = "Text"
+prompt      = "List the claims of: $notes"
+
+[pipe.verify_claims]
+type        = "PipeLLM"
+description = "Verify the claims"
+inputs      = { claims = "Text" }
+output      = "Text"
+prompt      = "Verify: $claims"
+
+[pipe.conclude_report]
+type = "PipeLLM"
+description = "Conclude the report"
+inputs = { notes = "Text", answers = "Text[]", tone = "Text", facts = "Text" }
+output = "Text"
+prompt = """
+Conclude from $notes, $tone and $facts, given the answers:
+@answers
+"""

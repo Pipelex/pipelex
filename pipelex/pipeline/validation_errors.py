@@ -51,6 +51,7 @@ from pipelex.validation_error_types import (
     PipeFactoryErrorType,
     PipeValidationErrorType,
     TemplateCheckErrorType,
+    ValidationCoverageErrorType,
     ValidationResidualErrorType,
 )
 
@@ -231,6 +232,8 @@ def validation_item_code(*, item: ValidationErrorItem, residual_code: ErrorCode)
         return CoreCode.METHOD_HINT_INVALID
     if isinstance(error_type, TemplateCheckErrorType):
         return PipelexErrorCode.DOCGEN_TEMPLATE_WARNING
+    if isinstance(error_type, ValidationCoverageErrorType):
+        return PipelexErrorCode.VALIDATION_UNUSED_PIPE
     # The dry-run residual, whose items take their failure's own code.
     return residual_code
 
@@ -283,7 +286,8 @@ def warning_problem_items(*, warnings: list[ValidationErrorItem]) -> list[Proble
     """A valid report's advisory warnings as problem items, each with its type's code.
 
     A warning's type names its code (:func:`validation_item_code`): an advisory pipe lint its own, a hint lint
-    `method.hint_invalid`, a template check's finding `pipelex.docgen.template_warning`. A warning no type classifies
+    `method.hint_invalid`, a template check's finding `pipelex.docgen.template_warning`, a pipe the main pipe never runs
+    `pipelex.validation.unused_pipe`. A warning no type classifies
     takes `method.schema_violation`, as an unclassified item of an invalid verdict does.
 
     Args:

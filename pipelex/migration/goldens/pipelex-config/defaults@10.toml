@@ -500,12 +500,17 @@ max_classes = 1000
 ####################################################################################################
 
 [interpreter.pipe_run]
-pipe_stack_limit = 20
+# The most pipe runs nested in one another, a loop's turns included: past it a run fails with `pipe.stack_overflow`.
+pipe_stack_limit = 50
 # The most pipe runs one run starts in all, the pipe the run starts with included, live or dry: a controller whose steps
 # or branches each run the level below again multiplies them with each level, which the stack limit above, a bound on
 # depth, does not bound. A pipe run past it is refused before it starts. A validation counts each pipe it dry-runs
 # against a budget of its own. A request cannot change it.
 max_pipe_runs = 100000
+# The most turns a run takes round one loop: a pipe started while it is already running below itself, such as a condition
+# whose outcome runs the sequence it belongs to again, is one more turn of that loop. Past it the run fails naming the loop
+# and its turns. A host may set its own for each run, such as a hosted plane from the caller's plan.
+max_loop_turns = 10
 
 ####################################################################################################
 # PipeFunc config

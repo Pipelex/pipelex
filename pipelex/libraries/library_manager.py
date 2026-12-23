@@ -2004,6 +2004,8 @@ class LibraryManager(LibraryManagerAbstract):
                     # What the pipe can tell is broken once built, such as a PipeFunc whose function the package does
                     # not hold, makes it a pipe the package could not build, refusing only a reference to it.
                     pipe.validate_once_built()
+                    # Its run identity, so a run tells it from a consumer's pipe of the same `domain.code` (`library_key`).
+                    pipe.package_alias = alias
                     child_library.pipe_library.add_new_pipe(pipe=pipe)
                 except ValidationError as exc:
                     # The pipe's blueprint is the dependency author's own document, no run's data: its refusal is

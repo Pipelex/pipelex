@@ -70,10 +70,12 @@ class PipelexErrorCode(StrEnum):
     DEPLOYMENT_DRY_RUN_MOCK_TEXT_BUDGET_EXCEEDED = "pipelex.deployment.dry_run_mock_text_budget_exceeded"
     DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED = "pipelex.deployment.file_input_walk_budget_exceeded"
     DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT = "pipelex.deployment.image_paths_over_limit"
+    DEPLOYMENT_LOOP_TURN_LIMIT_EXCEEDED = "pipelex.deployment.loop_turn_limit_exceeded"
     DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED = "pipelex.deployment.pipe_run_budget_exceeded"
     DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT = "pipelex.deployment.repeated_values_over_limit"
     DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED = "pipelex.deployment.validation_deadline_exceeded"
     DEPLOYMENT_TOKEN_CLAIMS_INVALID = "pipelex.deployment.token_claims_invalid"
+    VALIDATION_UNUSED_PIPE = "pipelex.validation.unused_pipe"
     DOCGEN_ENGINE_UNAVAILABLE = "pipelex.docgen.engine_unavailable"
     DOCGEN_TEMPLATE_INVALID = "pipelex.docgen.template_invalid"
     DOCGEN_RESOURCE_REFUSED = "pipelex.docgen.resource_refused"
@@ -929,6 +931,26 @@ class DeploymentImagePathsOverLimitParams(PipelexErrorParams):
     limit: int
 
 
+class DeploymentLoopTurnLimitExceededParams(PipelexErrorParams):
+    """The parameters of `pipelex.deployment.loop_turn_limit_exceeded`.
+
+    A run went round a loop of the method more times than this runtime allows.
+
+    Attributes:
+        pipe: The pipe the loop starts and ends at, started once more than the limit allows.
+        loop: The pipes around the loop, in the order the run started them, from the pipe back to itself.
+        turns: The turn of the loop the run would have started.
+        limit: The most turns this runtime allows a run to take round one loop.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.DEPLOYMENT_LOOP_TURN_LIMIT_EXCEEDED
+
+    pipe: str
+    loop: list[str]
+    turns: int
+    limit: int
+
+
 class DeploymentPipeRunBudgetExceededParams(PipelexErrorParams):
     """The parameters of `pipelex.deployment.pipe_run_budget_exceeded`.
 
@@ -995,6 +1017,20 @@ class DeploymentTokenClaimsInvalidParams(PipelexErrorParams):
 
     claim: str
     reason: Literal["missing", "unsafe", "reserved"]
+
+
+class ValidationUnusedPipeParams(PipelexErrorParams):
+    """The parameters of `pipelex.validation.unused_pipe`.
+
+    A pipe of the method is never run.
+
+    Attributes:
+        pipe: The pipe neither the main pipe nor an exported pipe runs.
+    """
+
+    code: ClassVar[PipelexErrorCode] = PipelexErrorCode.VALIDATION_UNUSED_PIPE
+
+    pipe: str
 
 
 class DocgenEngineUnavailableParams(PipelexErrorParams):
@@ -1318,10 +1354,12 @@ PIPELEX_ERROR_PARAMS: dict[PipelexErrorCode, type[PipelexErrorParams]] = {
     PipelexErrorCode.DEPLOYMENT_DRY_RUN_MOCK_TEXT_BUDGET_EXCEEDED: DeploymentDryRunMockTextBudgetExceededParams,
     PipelexErrorCode.DEPLOYMENT_FILE_INPUT_WALK_BUDGET_EXCEEDED: DeploymentFileInputWalkBudgetExceededParams,
     PipelexErrorCode.DEPLOYMENT_IMAGE_PATHS_OVER_LIMIT: DeploymentImagePathsOverLimitParams,
+    PipelexErrorCode.DEPLOYMENT_LOOP_TURN_LIMIT_EXCEEDED: DeploymentLoopTurnLimitExceededParams,
     PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED: DeploymentPipeRunBudgetExceededParams,
     PipelexErrorCode.DEPLOYMENT_REPEATED_VALUES_OVER_LIMIT: DeploymentRepeatedValuesOverLimitParams,
     PipelexErrorCode.DEPLOYMENT_VALIDATION_DEADLINE_EXCEEDED: DeploymentValidationDeadlineExceededParams,
     PipelexErrorCode.DEPLOYMENT_TOKEN_CLAIMS_INVALID: DeploymentTokenClaimsInvalidParams,
+    PipelexErrorCode.VALIDATION_UNUSED_PIPE: ValidationUnusedPipeParams,
     PipelexErrorCode.DOCGEN_ENGINE_UNAVAILABLE: DocgenEngineUnavailableParams,
     PipelexErrorCode.DOCGEN_TEMPLATE_INVALID: DocgenTemplateInvalidParams,
     PipelexErrorCode.DOCGEN_RESOURCE_REFUSED: DocgenResourceRefusedParams,
@@ -2018,6 +2056,17 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         other_step="contact_owner",
         other_step_detail="Ask the method's owner to hold the images of '{structure}' in lists rather than in separate fields.",
     ),
+    PipelexErrorCode.DEPLOYMENT_LOOP_TURN_LIMIT_EXCEEDED: PipelexErrorEntry(
+        title="A run went round a loop of the method more times than this runtime allows",
+        domain="method",
+        retry="no",
+        status=422,
+        detail="The run went round the loop through the pipe '{pipe}' more than {limit} times, the most this runtime allows for one loop.",
+        actor_step="change_method",
+        actor_step_detail="Make the condition of the loop through '{pipe}' leave it within {limit} turns, then run it again.",
+        other_step="contact_owner",
+        other_step_detail="Ask the method's owner to make the loop through '{pipe}' leave within {limit} turns.",
+    ),
     PipelexErrorCode.DEPLOYMENT_PIPE_RUN_BUDGET_EXCEEDED: PipelexErrorEntry(
         title="A run of the method would start more pipe runs than this runtime allows",
         domain="method",
@@ -2078,6 +2127,17 @@ PIPELEX_ERROR_ENTRIES: dict[PipelexErrorCode, PipelexErrorEntry] = {
         actor_step_detail="Correct the claim '{claim}' ({reason}) that the token issuer writes, then send the request again.",
         other_step="report",
         other_step_detail="Report this to whoever runs the runtime.",
+    ),
+    PipelexErrorCode.VALIDATION_UNUSED_PIPE: PipelexErrorEntry(
+        title="A pipe of the method is never run",
+        domain="method",
+        retry="no",
+        status=None,
+        detail="The pipe '{pipe}' is never run by the method's main pipe or by any pipe the method exports, so it was not validated.",
+        actor_step="change_method",
+        actor_step_detail="Call the pipe '{pipe}' from a step the main pipe or an exported pipe runs, export it, or remove it from the method.",
+        other_step="contact_owner",
+        other_step_detail="Ask the method's owner whether the pipe '{pipe}' is still needed.",
     ),
     PipelexErrorCode.DOCGEN_ENGINE_UNAVAILABLE: PipelexErrorEntry(
         title="No document engine prints this here",

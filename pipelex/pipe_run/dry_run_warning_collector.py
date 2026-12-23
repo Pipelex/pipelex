@@ -13,8 +13,12 @@ deep inside a sequence or a batch reports to the same collector, and concurrent 
 
 A dry run that no sweep collects has no verdict to put a warning in, and its pipe logs the warning instead
 (see :func:`report_dry_run_warning`): `pipelex run --dry-run`, and every sweep whose caller reports no verdict
-of its own, such as `pipelex fix bundle` or `pipelex build inputs`, so no warning is dropped unseen. The graph arm of a validation dry-runs
-its target again after the sweep, and collects what it finds only to drop it, since the sweep reported it.
+of its own, such as `pipelex fix bundle` or `pipelex build inputs`, so no warning is dropped unseen.
+
+Inside a sweep's collector, each pipe run the sweep watches opens a collector of its own whose warnings also reach the
+collectors around it (:func:`collecting_subtree_dry_run_warnings`): what one pipe run found, its subtree's runs included,
+is then known by itself, so a later dry run of that pipe with the same inputs can take it instead of running again
+(`pipelex.pipeline.dry_run_coverage`).
 """
 
 from collections.abc import Generator
@@ -28,15 +32,19 @@ class DryRunWarningCollector:
     """The warnings one pipe's dry run found, in the order they were found, each once.
 
     A pipe can be run several times within one dry run, such as a step a batch runs for each item, and each
-    run finds the same warning again; it is kept once.
+    run finds the same warning again; it is kept once. A collector with a ``parent`` hands each warning on to it as it
+    is found, so the outer collector keeps the order in which the warnings were found.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, parent: "DryRunWarningCollector | None" = None) -> None:
         self._warnings: list[ValidationErrorItem] = []
+        self._parent = parent
 
     def add(self, *, warning: ValidationErrorItem) -> None:
         if warning not in self._warnings:
             self._warnings.append(warning)
+        if self._parent is not None:
+            self._parent.add(warning=warning)
 
     @property
     def warnings(self) -> list[ValidationErrorItem]:
@@ -50,6 +58,24 @@ _dry_run_warning_collector: ContextVar[DryRunWarningCollector | None] = ContextV
 def collecting_dry_run_warnings() -> Generator[DryRunWarningCollector, None, None]:
     """Collect the warnings of the dry runs made inside this scope, for the sweep that opened it."""
     collector = DryRunWarningCollector()
+    token = _dry_run_warning_collector.set(collector)
+    try:
+        yield collector
+    finally:
+        _dry_run_warning_collector.reset(token)
+
+
+@contextmanager
+def collecting_subtree_dry_run_warnings() -> Generator[DryRunWarningCollector | None, None, None]:
+    """Collect the warnings found inside this scope apart, while still handing each to the collector around it.
+
+    Yields None, and collects nothing, when no collector is in scope: the warnings are then logged where they are found.
+    """
+    parent = _dry_run_warning_collector.get()
+    if parent is None:
+        yield None
+        return
+    collector = DryRunWarningCollector(parent=parent)
     token = _dry_run_warning_collector.set(collector)
     try:
         yield collector

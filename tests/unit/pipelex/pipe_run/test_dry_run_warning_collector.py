@@ -3,7 +3,11 @@ import asyncio
 import pytest
 
 from pipelex.base_exceptions import ValidationErrorCategory, ValidationErrorItem
-from pipelex.pipe_run.dry_run_warning_collector import collecting_dry_run_warnings, report_dry_run_warning
+from pipelex.pipe_run.dry_run_warning_collector import (
+    collecting_dry_run_warnings,
+    collecting_subtree_dry_run_warnings,
+    report_dry_run_warning,
+)
 from pipelex.validation_error_types import TemplateCheckErrorType
 
 
@@ -50,6 +54,29 @@ class TestDryRunWarningCollector:
 
         assert outer.warnings == [outer_warning]
         assert inner.warnings == [inner_warning]
+
+    def test_a_subtree_keeps_its_own_warnings_and_passes_each_on_at_once(self) -> None:
+        """A pipe run's subtree collects what it found, and the sweep still reads every warning in the order found."""
+        before = _template_warning(message="Found before the step")
+        inside = _template_warning(message="Found inside the step")
+        after = _template_warning(message="Found after the step")
+
+        with collecting_dry_run_warnings() as sweep:
+            report_dry_run_warning(warning=before)
+            with collecting_subtree_dry_run_warnings() as subtree:
+                report_dry_run_warning(warning=inside)
+                assert sweep.warnings == [before, inside]
+            report_dry_run_warning(warning=after)
+
+        assert subtree is not None
+        assert subtree.warnings == [inside]
+        assert sweep.warnings == [before, inside, after]
+
+    def test_a_subtree_outside_a_sweep_collects_nothing(self) -> None:
+        with collecting_subtree_dry_run_warnings() as subtree:
+            assert report_dry_run_warning(warning=_template_warning(message="Found by no sweep")) is False
+
+        assert subtree is None
 
     @pytest.mark.asyncio
     async def test_the_tasks_of_a_fan_out_report_to_the_sweep(self) -> None:

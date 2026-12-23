@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from pytest_mock import MockerFixture
 
+from pipelex.config import get_config
 from pipelex.interpreter_hub import get_current_library_id_or_none, get_pipeline_manager
 from pipelex.pipeline import ordered_run_setup as ordered_run_setup_module
 from pipelex.pipeline.exceptions import MethodEntryError, PipelineManagerAlreadyExistsError, ValidateBundleError
@@ -36,7 +37,14 @@ _BROKEN_MTHDS = 'domain = "broken"\n\n[pipe.oops\ntype = "PipeCompose"\n'
 _NO_ENTRY_MTHDS = _MTHDS.replace('main_pipe = "echo_topic"\n', "")
 
 
-def _order(*, run_id: str, pipe_code: str | None, validated_runtime_version: str | None, max_declared_item_count: int | None = None) -> PipeRunOrder:
+def _order(
+    *,
+    run_id: str,
+    pipe_code: str | None,
+    validated_runtime_version: str | None,
+    max_declared_item_count: int | None = None,
+    max_loop_turns: int | None = None,
+) -> PipeRunOrder:
     return make_pipe_run_order(
         pipeline_run_id=run_id,
         pipe_code=pipe_code,
@@ -56,6 +64,7 @@ def _order(*, run_id: str, pipe_code: str | None, validated_runtime_version: str
         template_bindings=None,
         request_id="req-ordered-1",
         validated_runtime_version=validated_runtime_version,
+        max_loop_turns=max_loop_turns,
     )
 
 
@@ -119,6 +128,20 @@ class TestOrderedRunSetup:
 
         # A stamp written by another runtime vouches for nothing here: the method was validated first.
         assert validate_spy.call_count == 1
+
+    async def test_the_run_s_own_loop_turn_limit_reaches_its_pipe_runs(self) -> None:
+        """A limit on a loop's turns the host states for a run travels on the order to the run's parameters; none keeps the deployment's."""
+        order = _order(run_id="ordered-loop-turns", pipe_code=None, validated_runtime_version=None, max_loop_turns=4)
+        assert order.max_loop_turns == 4
+        async with ordered_run_setup(order=order, method=OrderedMethod(mthds_contents=[_MTHDS])) as pipe_job:
+            assert pipe_job.pipe_run_params.max_loop_turns == 4
+
+        default_order = _order(run_id="ordered-default-loop-turns", pipe_code=None, validated_runtime_version=None)
+        async with ordered_run_setup(order=default_order, method=OrderedMethod(mthds_contents=[_MTHDS])) as pipe_job:
+            assert pipe_job.pipe_run_params.max_loop_turns == get_config().interpreter.pipe_run.max_loop_turns
+
+        with pytest.raises(RunParameterError, match="loop's turns"):
+            _order(run_id="ordered-zero-loop-turns", pipe_code=None, validated_runtime_version=None, max_loop_turns=0)
 
     async def test_the_validation_is_held_to_the_run_s_own_limits(self, mocker: MockerFixture, tmp_path: Path) -> None:
         """An unstamped method is validated as `/validate` judges it, under the run's own maximum declared item count and request id."""

@@ -168,7 +168,8 @@ async def _validate_pipe_or_bundle(
 ) -> None:
     """Core async validation logic shared between the bundle, method and pipe subcommands.
 
-    A method's folder is judged whole, every bundle of its method tree, with ``library_dirs`` loaded beside it, its tree
+    A method's folder is judged whole, every bundle of its method tree loaded and every pipe its entry pipe reaches
+    dry-run (every pipe of it when it decides no entry), with ``library_dirs`` loaded beside it, its tree
     loaded from ``tree_listing``, the listing the command resolved the folder through, when given.
     """
     with MethodValidationReport() as validation_report:

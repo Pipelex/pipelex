@@ -1,0 +1,49 @@
+domain      = "coverage_nested_index"
+description = "An invented method: a step reads the third item of a list nested in its input, which its own dry run lacks"
+main_pipe   = "gather_then_read"
+
+[concept.Finding]
+description = "One finding of a review"
+
+[concept.Finding.structure]
+name = { type = "text", description = "The finding's name", required = true }
+
+[concept.Report]
+description = "A report gathering findings"
+
+[concept.Report.structure]
+findings = { type = "list", item_type = "concept", item_concept_ref = "Finding", description = "The report's findings", required = true }
+
+[pipe.gather_then_read]
+type = "PipeSequence"
+description = "List findings, gather them in a report, then read the report's third finding"
+inputs = { topic = "Text" }
+output = "Text"
+steps = [
+  { pipe = "list_findings", result = "found" },
+  { pipe = "gather_report", result = "report" },
+  { pipe = "read_third_finding", result = "third" },
+]
+
+[pipe.list_findings]
+type        = "PipeLLM"
+description = "List findings about a topic"
+inputs      = { topic = "Text" }
+output      = "Finding[]"
+prompt      = "Findings about $topic"
+
+[pipe.gather_report]
+type        = "PipeCompose"
+description = "Gather the findings in a report"
+inputs      = { found = "Finding[]" }
+output      = "Report"
+
+[pipe.gather_report.construct]
+findings = { from = "found" }
+
+[pipe.read_third_finding]
+type        = "PipeLLM"
+description = "Read the report's third finding"
+inputs      = { report = "Report" }
+output      = "Text"
+prompt      = "Third finding: {{ report.findings[2].name }}"

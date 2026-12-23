@@ -18,6 +18,7 @@ from pipelex.validation_error_types import (
     PipeFactoryErrorType,
     PipeValidationErrorType,
     TemplateCheckErrorType,
+    ValidationCoverageErrorType,
     ValidationErrorType,
     ValidationResidualErrorType,
 )
@@ -36,6 +37,7 @@ class TestValidationErrorTypeRegistry:
             | set(ValidationResidualErrorType)
             | set(HintLintErrorType)
             | set(TemplateCheckErrorType)
+            | set(ValidationCoverageErrorType)
         )
         assert set(VALIDATION_ERROR_TYPES) == contributed
 
@@ -59,6 +61,7 @@ class TestValidationErrorTypeRegistry:
             *ValidationResidualErrorType,
             *HintLintErrorType,
             *TemplateCheckErrorType,
+            *ValidationCoverageErrorType,
         ]
 
     # The three tests below hold that the registry is enforced when an item is parsed, not merely

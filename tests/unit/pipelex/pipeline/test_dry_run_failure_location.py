@@ -62,6 +62,20 @@ class TestDryRunFailureLocation:
         pipe.pipe_ref = pipe_ref
         return pipe
 
+    def _patch_prepare_pipe_job(self, mocker: MockerFixture) -> None:
+        """Have ``prepare_pipe_job`` give a plain job carrying the swept pipe, as the real one does.
+
+        Patched bare, the async function would become an ``AsyncMock`` whose job, and the job's pipe, are ``AsyncMock`` too:
+        the sweep reads the pipe's ``needed_inputs()`` synchronously to sign its run, and would get a coroutine.
+        """
+
+        def _prepare_pipe_job(*, pipe: object, **_kwargs: object) -> object:
+            pipe_job = mocker.MagicMock()
+            pipe_job.pipe = pipe
+            return pipe_job
+
+        mocker.patch("pipelex.pipeline.bundle_validator.prepare_pipe_job", new=mocker.AsyncMock(side_effect=_prepare_pipe_job))
+
     def test_the_innermost_failing_pipe_is_found_through_the_cause_chain(self, mocker: MockerFixture) -> None:
         """A controller failing because a pipe it ran failed is attributed to that pipe, however it was wrapped."""
         inner_pipe = self._make_pipe(mocker, pipe_ref="board.analyze_topic")
@@ -165,7 +179,7 @@ class TestDryRunFailureLocation:
         """The failure's message is the sentence its code renders for a caller; its own text is the operator's error message."""
         mocker.patch("pipelex.pipeline.bundle_validator.get_telemetry_manager")
         mocker.patch("pipelex.pipeline.bundle_validator.get_config").return_value.inference.dry_run.allowed_to_fail_pipes = ["board.analyze_topic"]
-        mocker.patch("pipelex.pipeline.bundle_validator.prepare_pipe_job")
+        self._patch_prepare_pipe_job(mocker)
         pipe_run = mocker.MagicMock()
         pipe_run.run = mocker.AsyncMock(side_effect=error)
         mocker.patch("pipelex.pipeline.bundle_validator.PipeRun", return_value=pipe_run)
@@ -216,7 +230,7 @@ class TestDryRunFailureLocation:
         """The tolerated pipe is not the failure: the swept pipe that failed because of it is."""
         mocker.patch("pipelex.pipeline.bundle_validator.get_telemetry_manager")
         mocker.patch("pipelex.pipeline.bundle_validator.get_config").return_value.inference.dry_run.allowed_to_fail_pipes = ["board.analyze_topic"]
-        mocker.patch("pipelex.pipeline.bundle_validator.prepare_pipe_job")
+        self._patch_prepare_pipe_job(mocker)
         inner_pipe = self._make_pipe(mocker, pipe_ref="board.analyze_topic")
         failure = _MethodFaultError("the combine failed")
 
@@ -246,7 +260,7 @@ class TestDryRunFailureLocation:
         """Injected managers written against the previous protocol may still return ``Path``."""
         mocker.patch("pipelex.pipeline.bundle_validator.get_telemetry_manager")
         mocker.patch("pipelex.pipeline.bundle_validator.get_config").return_value.inference.dry_run.allowed_to_fail_pipes = ["board.analyze_topic"]
-        mocker.patch("pipelex.pipeline.bundle_validator.prepare_pipe_job")
+        self._patch_prepare_pipe_job(mocker)
         mocker.patch("pipelex.pipeline.bundle_validator.get_library_manager").return_value.get_pipe_source.return_value = Path("board.mthds")
         pipe_run = mocker.MagicMock()
         pipe_run.run = mocker.AsyncMock(side_effect=_MethodFaultError("the combine failed"))

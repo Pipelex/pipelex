@@ -170,15 +170,16 @@ async def validate_method_folder_core(
 ) -> dict[str, Any]:
     """Validate a method's folder whole: every bundle of its method tree, as the MTHDS protocol's validation judges a method.
 
-    The folder needs no pipe to start at. Every pipe its bundles define is dry-run, or only ``pipe_code`` when one is
-    named, while the whole tree still loads; the ``library_dirs`` load beside it for its bundles to use and are not
-    judged.
+    The folder needs no pipe to start at. When it decides one, the pipe a run of it starts at, every pipe that pipe
+    reaches is dry-run and the others are reported unused; when it decides none, every pipe its bundles define is
+    dry-run. Only ``pipe_code`` is dry-run when one is named, while the whole tree still loads; the ``library_dirs``
+    load beside it for its bundles to use and are not judged.
 
     Args:
         method_dir: The method's folder.
         library_dirs: The folder and the ``-L`` directories, the caller's own.
         allow_signatures: Whether to accept PipeSignature placeholders in the dependency graph.
-        pipe_code: The one pipe to dry-run, or None for every pipe of the method.
+        pipe_code: The one pipe to dry-run, or None for every pipe of the method its entry pipe reaches, every pipe of it when it has none.
         tree_listing: The listing the command resolved the folder through, which the validation loads its tree from, so
             the tree is listed once; None lists it for the validation.
 

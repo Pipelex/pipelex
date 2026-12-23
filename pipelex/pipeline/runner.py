@@ -30,6 +30,7 @@ from pipelex.interpreter_hub import (
     set_current_library,
 )
 from pipelex.pipe_run.exceptions import AsyncExecutionNotEnabledError
+from pipelex.pipe_run.pipe_run_params import validate_max_loop_turns
 from pipelex.pipeline.exceptions import PipeExecutionError, PipelineExecutionError
 from pipelex.pipeline.method_sources import set_method_sources_on_output
 from pipelex.pipeline.pipeline_response import PipelexRunResultExecute, PipelexRunResultStart, RunState
@@ -254,6 +255,10 @@ class PipelexMTHDSProtocol(MTHDSProtocol["PipeOutput"]):
         # `nb_output`), as the host states it, such as a hosted plane from the caller's plan; None keeps the
         # deployment's `[interpreter.method_limits] max_declared_item_count`. Refused here when no runtime may set it.
         max_declared_item_count: int | None = None,
+        # The most turns a run this protocol starts may take round one loop of its method, as the host states it, such as
+        # a hosted plane from the caller's plan; None keeps the deployment's `[interpreter.pipe_run] max_loop_turns`.
+        # Refused here when below one.
+        max_loop_turns: int | None = None,
         # The office templates the host binds, for each run, to the template roles its `PipeDocGen` steps name, as
         # `{role_key, format, sha256}` (`pipelex.system.template_bindings`); None binds none. Refused here when malformed.
         template_bindings: list[TemplateBinding] | None = None,
@@ -276,6 +281,7 @@ class PipelexMTHDSProtocol(MTHDSProtocol["PipeOutput"]):
         self.max_declared_item_count = (
             validate_max_declared_item_count(value=max_declared_item_count) if max_declared_item_count is not None else None
         )
+        self.max_loop_turns = validate_max_loop_turns(value=max_loop_turns) if max_loop_turns is not None else None
         self.template_bindings = validate_template_bindings(value=template_bindings or [])
         self.execution_config = execution_config
         self._pipe_run = pipe_run
@@ -450,6 +456,7 @@ class PipelexMTHDSProtocol(MTHDSProtocol["PipeOutput"]):
                 method_address=self.method_address,
                 capture_pipe_codes=self.capture_pipe_codes,
                 max_declared_item_count=self.max_declared_item_count,
+                max_loop_turns=self.max_loop_turns,
                 template_bindings=self.template_bindings,
                 inputs_base_dir=self.inputs_base_dir,
                 library_dirs_are_callers=self.library_dirs_are_callers,

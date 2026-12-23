@@ -89,7 +89,7 @@ class TestPipeDocGenTemplateWarnings:
     ) -> None:
         """The report every backend returns, the runner's `/v1/validate` included, carries the warning once and stays valid.
 
-        The graph arm dry-runs the sequence again and finds the warning again, and drops it rather than logging it. The
+        The sequence is the main pipe, so its one dry run checks the template and draws the graph at once. The
         library directory is the caller's own, so the step's template file is named as the step names it.
         """
         warning_spy = mocker.spy(log, "warning")
@@ -100,8 +100,8 @@ class TestPipeDocGenTemplateWarnings:
         assert report.is_valid is True
         assert report.is_runnable is True
         assert [warning for warning in report.warnings if warning.error_type == TemplateCheckErrorType.TEMPLATE_CHECK_WARNING] == [_NOTES_WARNING]
-        # Once in the sweep's dry run of the sequence, once more in the graph arm's.
-        assert len(stub_engines.check_requests) == 2
+        # Once, in the main pipe's dry run, which also draws the graph.
+        assert len(stub_engines.check_requests) == 1
         assert _template_check_log_calls(warning_spy) == []
 
     async def test_a_finding_with_an_empty_location_is_reported_with_no_location(self, tmp_path: Path, stub_engines: StubEngines) -> None:

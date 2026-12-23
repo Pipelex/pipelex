@@ -1,0 +1,48 @@
+domain      = "coverage_loop"
+description = "An invented proofreader that loops through a condition until the text is clean, with an exit"
+main_pipe   = "proofread"
+
+[concept.ProofreadDraft]
+description = "A draft under proofreading"
+
+[concept.ProofreadDraft.structure]
+text    = { type = "text", description = "The draft's text" }
+verdict = { type = "text", description = "Whether the draft is clean or needs another pass" }
+
+[pipe.proofread]
+type = "PipeSequence"
+description = "Correct the draft once, then decide whether to go round again"
+inputs = { draft = "ProofreadDraft" }
+output = "ProofreadDraft"
+steps = [
+  { pipe = "correct_draft", result = "draft" },
+  { pipe = "decide_next_pass", result = "draft" },
+]
+
+[pipe.correct_draft]
+type        = "PipeLLM"
+description = "Correct the draft and judge it"
+inputs      = { draft = "ProofreadDraft" }
+output      = "ProofreadDraft"
+prompt      = "Correct this draft and say whether it is clean: $draft.text"
+
+[pipe.decide_next_pass]
+type            = "PipeCondition"
+description     = "Go round again while the draft is not clean"
+inputs          = { draft = "ProofreadDraft" }
+output          = "ProofreadDraft"
+expression      = "draft.verdict"
+default_outcome = "proofread"
+
+[pipe.decide_next_pass.outcomes]
+clean = "keep_draft"
+
+[pipe.keep_draft]
+type        = "PipeCompose"
+description = "Keep the clean draft as it is"
+inputs      = { draft = "ProofreadDraft" }
+output      = "ProofreadDraft"
+
+[pipe.keep_draft.construct]
+text    = { from = "draft.text" }
+verdict = { from = "draft.verdict" }

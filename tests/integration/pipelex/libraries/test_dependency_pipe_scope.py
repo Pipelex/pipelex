@@ -178,6 +178,32 @@ class TestDependencyPipeScope:
 
         assert needed_input_names == {"data"}
 
+    @pytest.mark.asyncio(loop_scope="class")
+    async def test_a_consumer_pipe_wrapping_a_dependency_pipe_of_the_same_domain_code_closes_no_loop(
+        self, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        """The dry run must not take the dependency's `probe_dep.entry` for a loop back to the consumer's: it dry-runs its steps."""
+        isolate_installed_methods(mocker=mocker, root=tmp_path)
+        install_probe(root=tmp_path)
+        consumer_files = write_consumer(
+            root=tmp_path, bundles={"consumer_probe_dep.mthds": ProbePackageCases.CONSUMER_ENTRY_WRAPPING_THE_DEPENDENCY_BUNDLE}
+        )
+        library_manager = get_library_manager()
+        library_id, library = library_manager.open_library()
+        try:
+            library_manager.load_libraries(library_id=library_id, library_file_paths=consumer_files)
+            consumer_entry = library.pipe_library.get_required_pipe(pipe_code="probe_dep.entry")
+            dependency_entry = library.pipe_library.get_required_pipe(pipe_code=f"{PROBE_ALIAS}->probe_dep.entry")
+            assert consumer_entry.library_key == "probe_dep.entry"
+            assert dependency_entry.library_key == f"{PROBE_ALIAS}->probe_dep.entry"
+
+            with scoped_current_library(library_id=library_id):
+                graph_spec = await dry_run_pipe_in_process(pipe=consumer_entry, library_id=library_id)
+        finally:
+            library_manager.teardown(library_id=library_id)
+
+        assert "DEPENDENCY helper" in graph_spec.model_dump_json()
+
     def test_a_dependency_pipe_that_fails_to_build_is_refused_naming_why(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """The package declares `helper`, so a reference to it is not to a pipe the package lacks: the refusal says it failed to build."""
         isolate_installed_methods(mocker=mocker, root=tmp_path)
