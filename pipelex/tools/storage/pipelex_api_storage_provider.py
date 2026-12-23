@@ -8,8 +8,9 @@ holds one.
 
 import asyncio
 import hashlib
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
+from types import TracebackType
 from typing import ClassVar, NamedTuple, TypeVar
 
 import httpx
@@ -55,6 +56,8 @@ RETRY_DELAYS_SECONDS: tuple[float, ...] = (0.5, 2.0)
 MAX_RETRY_AFTER_SECONDS = 30.0
 # The pauses between the looks at a file just sent, until the platform has recorded its bytes and links it.
 SETTLE_DELAYS_SECONDS: tuple[float, ...] = (0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 8.0)
+# A grant lives minutes, so one that expired before the bytes arrived is replaced once.
+MAX_GRANTS_PER_UPLOAD = 2
 # The longest address the platform's links route takes.
 MAX_URI_CHARS = 512
 # How long a link's exchange may stall, connecting or between two pieces of the body.
@@ -68,6 +71,29 @@ class _Clients(NamedTuple):
 
     api: PipelexAPIClient
     links: httpx.AsyncClient
+
+
+class _OpenedClients(AbstractAsyncContextManager[_Clients]):
+    """Opens the clients of an event loop and closes them.
+
+    A class rather than an `asynccontextmanager`, which is an asynchronous generator: a loop shutting down closes every
+    such generator at once, so it would be closed while `LoopClient`'s closer is closing it, and the closing would fail.
+    """
+
+    def __init__(self, *, make_api_client: Callable[[], PipelexAPIClient]) -> None:
+        self._make_api_client = make_api_client
+        self._opened = AsyncExitStack()
+
+    @override
+    async def __aenter__(self) -> _Clients:
+        api_client = await self._opened.enter_async_context(self._make_api_client())
+        # A link is signed for its own host, so a redirect is never followed.
+        link_client = await self._opened.enter_async_context(httpx.AsyncClient(timeout=_LINK_TIMEOUT_SECONDS, follow_redirects=False))
+        return _Clients(api=api_client, links=link_client)
+
+    @override
+    async def __aexit__(self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None) -> None:
+        await self._opened.aclose()
 
 
 class _LinkedRead(NamedTuple):
@@ -103,11 +129,9 @@ class PipelexApiStorageProvider(StorageProviderAbstract):
         self._loop_clients: LoopClients[_Clients] = LoopClients(open_client=self._open_clients)
         hide_signed_urls_in_httpx_logs()
 
-    @asynccontextmanager
-    async def _open_clients(self) -> AsyncGenerator[_Clients]:
-        # A link is signed for its own host, so a redirect is never followed.
-        async with self._make_api_client() as api_client, httpx.AsyncClient(timeout=_LINK_TIMEOUT_SECONDS, follow_redirects=False) as link_client:
-            yield _Clients(api=api_client, links=link_client)
+    def _open_clients(self) -> AbstractAsyncContextManager[_Clients]:
+        """The context that opens an event loop's clients on entry and closes them on exit."""
+        return _OpenedClients(make_api_client=self._make_api_client)
 
     @override
     def teardown(self) -> None:
@@ -134,9 +158,11 @@ class PipelexApiStorageProvider(StorageProviderAbstract):
     ) -> str:
         """Upload the bytes under the name the key ends in, and answer the address the platform gave them.
 
-        The address is answered once the platform serves the file at it, so any process may read it at once. Sending the
-        same bytes again under the same name finds the file already held and sends nothing, which is also what makes a
-        new attempt safe after one whose outcome is unknown.
+        The address is answered once the platform serves the file at it, so any process may read it at once. The platform
+        normally names a file by its bytes, and storing them again finds the file already held. For a key whose owner may
+        only run methods, it names each upload afresh instead, so storing again makes another file: that is why, once
+        the bytes are sent, every new attempt here is of the wait alone. A call that fails after sending them leaves a
+        file whose address nobody has, and calling again for such a key stores a second one.
 
         Raises:
             StoragePipelexApiError: The platform or its store refused the file, or could not be reached.
@@ -149,26 +175,52 @@ class PipelexApiStorageProvider(StorageProviderAbstract):
             content_type=base_mime_type(mime_type=content_type) if content_type else None,
             workspace_id=self._workspace_id,
         )
-        return await self._with_retries(operation=lambda: self._upload(data=data, grant_input=grant_input))
-
-    async def _upload(self, *, data: bytes, grant_input: UploadGrantInput) -> str:
-        """One attempt at an upload: a new grant, the bytes unless the platform holds them, and the wait until it serves them."""
-        grant = await self._request_grant(grant_input=grant_input)
-        if grant.stored:
-            return grant.uri
-        try:
-            await upload_with_grant(grant, data, label=grant_input.filename)
-        except InputPreparationError as exc:
-            raise _error_of_upload(exc=exc) from exc
-        # The platform records the bytes a moment after its store has them, and links no file before that. Asking again
-        # for the same bytes has it look for them now, but only when it named the file by them: for a key whose owner
-        # may only run methods, it names each upload afresh, and asking again would make another file.
-        if grant_input.sha256 is not None and grant_input.sha256 in grant.uri:
-            settled_grant = await self._request_grant(grant_input=grant_input)
-            if settled_grant.stored:
-                return settled_grant.uri
-        await self._wait_until_linked(uri=grant.uri)
+        grant = await self._upload(data=data, grant_input=grant_input)
+        if not grant.stored:
+            await self._wait_until_served(uri=grant.uri, grant_input=grant_input)
         return grant.uri
+
+    async def _upload(self, *, data: bytes, grant_input: UploadGrantInput) -> UploadGrant:
+        """Have the platform's store hold the bytes, and answer the grant naming their address.
+
+        A grant the store no longer takes, expired before the bytes arrived, is replaced once.
+        """
+        for _ in range(MAX_GRANTS_PER_UPLOAD):
+            grant = await self._with_retries(operation=lambda: self._request_grant(grant_input=grant_input))
+            if grant.stored or await self._send(grant=grant, data=data, label=grant_input.filename):
+                return grant
+        msg = "The Pipelex platform's store took none of the upload grants of a file, each expired or used before the file was stored."
+        raise StoragePipelexApiError(msg)
+
+    async def _send(self, *, grant: UploadGrant, data: bytes, label: str) -> bool:
+        """Send the bytes with a grant, again with the same one when a sending failed in a way that may pass.
+
+        A sending that got no answer may have stored the file all the same. The grant only creates, so sending again
+        with it settles the question: the store refuses it as used when the file is there, and since nobody else holds
+        the grant, that file is this one. A new grant would instead store a second file for a key whose uploads are
+        named afresh, which can still happen when the grant expires between the two sendings.
+
+        Returns:
+            Whether the store holds the bytes at the grant's address; False when it no longer takes the grant.
+        """
+        is_earlier_outcome_unknown = False
+        for delay in (*RETRY_DELAYS_SECONDS, None):
+            try:
+                await upload_with_grant(grant, data, label=label)
+            except InputPreparationError as exc:
+                if isinstance(exc, RejectedAssetError):
+                    if exc.reason == RejectedAssetReason.GRANT_USED:
+                        return is_earlier_outcome_unknown
+                    if exc.reason == RejectedAssetReason.GRANT_EXPIRED:
+                        return False
+                failure = _error_of_upload(exc=exc)
+                if delay is None or not failure.is_transient:
+                    raise failure from exc
+                is_earlier_outcome_unknown = True
+                await asyncio.sleep(delay)
+            else:
+                return True
+        return False
 
     async def _request_grant(self, *, grant_input: UploadGrantInput) -> UploadGrant:
         clients = await self._loop_clients.client()
@@ -179,17 +231,38 @@ class PipelexApiStorageProvider(StorageProviderAbstract):
         except ApiUnreachableError as exc:
             raise _error_of_unreachable_api(exc=exc) from exc
 
-    async def _wait_until_linked(self, *, uri: str) -> None:
+    async def _wait_until_served(self, *, uri: str, grant_input: UploadGrantInput) -> None:
+        """Wait until the platform links a file just sent, which it does once it has recorded the bytes.
+
+        Asking for a grant of the same bytes again has it look for them at once, but only when it named the file by
+        them: for a key whose uploads are named afresh, a new grant would be another file's.
+
+        Raises:
+            StoragePipelexApiError: The platform refused to answer, or did not serve the file in time.
+        """
+        if grant_input.sha256 is not None and grant_input.sha256 in uri:
+            settled_grant = await self._with_retries(operation=lambda: self._request_grant(grant_input=grant_input))
+            if settled_grant.stored:
+                return
+        last_failure: StoragePipelexApiError | None = None
         for delay in (*SETTLE_DELAYS_SECONDS, None):
+            pause = delay
             try:
                 await self._link(uri=uri)
             except StorageFileNotFoundError:
-                if delay is not None:
-                    await asyncio.sleep(delay)
+                last_failure = None
+            except StoragePipelexApiError as exc:
+                # The file is stored, so an outage of the links route is waited out as the file's own delay is.
+                if not exc.is_transient or (exc.retry_after or 0.0) > MAX_RETRY_AFTER_SECONDS:
+                    raise
+                last_failure = exc
+                pause = max(delay, exc.retry_after or 0.0) if delay is not None else None
             else:
                 return
+            if pause is not None:
+                await asyncio.sleep(pause)
         msg = f"The Pipelex platform took a file and did not serve it in time at '{uri}'."
-        raise StoragePipelexApiError(msg)
+        raise StoragePipelexApiError(msg) from last_failure
 
     # ---- Reads ----
 
@@ -408,9 +481,6 @@ def _error_of_unreachable_api(*, exc: ApiUnreachableError) -> StoragePipelexApiE
 def _error_of_upload(*, exc: InputPreparationError) -> StoragePipelexApiError:
     """The storage error of an upload the platform's store refused or failed, which the SDK words without the grant."""
     match exc:
-        case RejectedAssetError(reason=RejectedAssetReason.GRANT_EXPIRED | RejectedAssetReason.GRANT_USED):
-            # A new attempt asks for a new grant.
-            return StoragePipelexApiError("The upload grant of a file expired, or was used, before the file was stored.", is_transient=True)
         case RejectedAssetError():
             msg = f"The Pipelex platform's store refused a file ({exc.status}, {exc.reason})."
             return StoragePipelexApiError(msg).with_error_code(PipelexErrorCode.STORAGE_UPLOAD_REFUSED).with_params(status=exc.status)

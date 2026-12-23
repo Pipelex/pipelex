@@ -47,7 +47,8 @@ class FakePipelexPlatform:
     """Grants, records, links and stores files as the platform does, each answer replaceable by a queued one.
 
     A file sent is recorded only when the platform looks again, on a repeated grant or, with `settles_after_links`, after
-    that many refused links.
+    that many refused links. An address no record holds is linked all the same, as the platform links a file older than
+    its records, and the store then answers that it holds nothing there.
     """
 
     def __init__(self) -> None:
@@ -59,6 +60,8 @@ class FakePipelexPlatform:
         self.settles_after_links = 0
         # Answers given instead of the next ones, by what they answer: `grant`, `put`, `links` or `get`.
         self.queued: dict[str, list[httpx.Response | Exception]] = {"grant": [], "put": [], "links": [], "get": []}
+        # How many uploads are stored without their sender hearing of it.
+        self.nb_lost_put_answers = 0
         # Has another writer store the bytes between the next grant and its upload.
         self.loses_race_with: bytes | None = None
         self.on_get: Callable[[httpx.Request], httpx.Response] | None = None
@@ -112,6 +115,10 @@ class FakePipelexPlatform:
         if key in self.objects:
             return httpx.Response(412)
         self.objects[key] = request.content
+        if self.nb_lost_put_answers:
+            self.nb_lost_put_answers -= 1
+            msg = "no answer"
+            raise httpx.ReadTimeout(msg)
         return httpx.Response(200)
 
     def _link(self, *, uri: str) -> httpx.Response:
@@ -122,7 +129,7 @@ class FakePipelexPlatform:
                 self.settled.add(key)
         if not key.startswith("org_a/"):
             return self.refused_link(uri=uri, code="pipelex.org.mismatch")
-        if key not in self.settled:
+        if key in self.objects and key not in self.settled:
             return self.refused_link(uri=uri, code="request.invalid")
         linked = {
             "file_id": "file_1",

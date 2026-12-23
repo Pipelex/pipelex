@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 import pytest
 from mthds.protocol.problem.registry import CoreCode
+from pipelex_sdk.client import PipelexAPIClient
 from pytest_mock import MockerFixture
 
 from pipelex.errors.registry.pipelex_codes import PipelexErrorCode
@@ -138,12 +139,58 @@ class TestPipelexApiStorageWrites:
         ],
     )
     @pytest.mark.asyncio
-    async def test_a_failure_that_may_pass_is_tried_again_with_a_new_grant(
+    async def test_a_failure_that_may_pass_is_tried_again(
         self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider, kind: str, answer: httpx.Response | Exception
     ) -> None:
         platform.queued[kind].append(answer)
         uri = await provider.store(data=DATA, key=KEY)
         assert await provider.load(uri) == DATA
+
+    @pytest.mark.parametrize("nb_failures", [1, 3])
+    @pytest.mark.asyncio
+    async def test_an_upload_named_afresh_is_not_sent_again_when_its_link_fails(
+        self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider, nb_failures: int
+    ) -> None:
+        platform.names_uploads_afresh = True
+        platform.settles_after_links = 1
+        platform.queued["links"] = [problem_answer(status=503, code="runtime.unavailable", retry="yes") for _ in range(nb_failures)]
+
+        uri = await provider.store(data=DATA, key=KEY)
+
+        assert (platform.count(kind="grant"), platform.count(kind="put")) == (1, 1)
+        assert [f"pipelex-storage://{key}" for key in platform.objects] == [uri]
+
+    @pytest.mark.asyncio
+    async def test_a_lasting_links_failure_is_raised_without_storing_again(
+        self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider
+    ) -> None:
+        platform.names_uploads_afresh = True
+        platform.queued["links"] = [problem_answer(status=503, code="runtime.unavailable", retry="yes") for _ in range(20)]
+        with pytest.raises(StoragePipelexApiError):
+            await provider.store(data=DATA, key=KEY)
+        assert len(platform.objects) == 1
+
+    @pytest.mark.asyncio
+    async def test_an_upload_named_afresh_whose_answer_was_lost_is_settled_with_its_own_grant(
+        self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider
+    ) -> None:
+        """The store took the bytes and its answer never came: the grant sent again is refused as used, so the file is there."""
+        platform.names_uploads_afresh = True
+        platform.settles_after_links = 1
+        platform.nb_lost_put_answers = 1
+
+        uri = await provider.store(data=DATA, key=KEY)
+
+        assert (platform.count(kind="grant"), platform.count(kind="put")) == (1, 2)
+        assert [f"pipelex-storage://{key}" for key in platform.objects] == [uri]
+
+    @pytest.mark.asyncio
+    async def test_a_grant_expired_again_and_again_fails(self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider) -> None:
+        expired = b"<Error><Code>AccessDenied</Code><Message>Request has expired</Message></Error>"
+        platform.queued["put"] = [httpx.Response(403, content=expired) for _ in range(5)]
+        with pytest.raises(StoragePipelexApiError, match="expired"):
+            await provider.store(data=DATA, key=KEY)
+        assert platform.count(kind="grant") == 2
 
     @pytest.mark.asyncio
     async def test_an_object_that_exists_already_is_the_file(self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider) -> None:
@@ -293,8 +340,18 @@ class TestPipelexApiStorageReads:
 
     @pytest.mark.asyncio
     async def test_an_unknown_file_is_not_found(self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider) -> None:
+        platform.hold(name="another.txt", data=DATA)
         with pytest.raises(StorageFileNotFoundError):
             await provider.load(f"pipelex-storage://{ORG_SCOPE}/assets/missing.txt")
+        with pytest.raises(StorageFileNotFoundError):
+            await provider.load_size(f"pipelex-storage://{ORG_SCOPE}/assets/missing.txt")
+
+    @pytest.mark.asyncio
+    async def test_a_file_whose_upload_has_not_settled_is_not_found(self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider) -> None:
+        uri = platform.hold(name="a.txt", data=DATA)
+        platform.settled.clear()
+        with pytest.raises(StorageFileNotFoundError):
+            await provider.load(uri)
         assert platform.count(kind="get") == 0
 
     @pytest.mark.asyncio
@@ -365,17 +422,39 @@ class TestPipelexApiStorageReads:
 
 class TestPipelexApiStorageClients:
     def test_each_loop_opens_its_own_clients_and_closes_them(self, platform: FakePipelexPlatform, mocker: MockerFixture) -> None:
-        make_client = mocker.Mock(side_effect=make_api_client)
+        made_clients: list[PipelexAPIClient] = []
+        loop_problems: list[dict[str, Any]] = []
+
+        def _make_client() -> PipelexAPIClient:
+            made_clients.append(make_api_client())
+            return made_clients[-1]
+
+        closed_transports: list[httpx.AsyncHTTPTransport] = []
+
+        async def _close_slowly(transport: httpx.AsyncHTTPTransport, *_exc_info: object) -> None:
+            # A real connection takes its time to close, during which the loop goes on closing everything else.
+            await asyncio.sleep(0.01)
+            closed_transports.append(transport)
+
+        mocker.patch.object(httpx.AsyncHTTPTransport, "aclose", autospec=True, side_effect=_close_slowly)
+        mocker.patch.object(httpx.AsyncHTTPTransport, "__aexit__", autospec=True, side_effect=_close_slowly)
+        make_client = mocker.Mock(side_effect=_make_client)
         provider = PipelexApiStorageProvider(make_api_client=make_client, workspace_id=None)
         uri = platform.hold(name="a.txt", data=DATA)
 
         async def _read_twice() -> None:
+            # A loop reports here a generator it could not close as it shuts down.
+            asyncio.get_running_loop().set_exception_handler(lambda _loop, context: loop_problems.append(context))
             assert await asyncio.gather(provider.load(uri), provider.load(uri)) == [DATA, DATA]
 
         asyncio.run(_read_twice())
         asyncio.run(_read_twice())
 
         assert make_client.call_count == 2
+        assert loop_problems == []
+        # The API's client and the links' own, for each loop.
+        assert len(closed_transports) == 4
+        assert [client.client for client in made_clients] == [None, None]
 
     @pytest.mark.asyncio
     async def test_a_provider_works_again_after_its_teardown(self, platform: FakePipelexPlatform, mocker: MockerFixture) -> None:
