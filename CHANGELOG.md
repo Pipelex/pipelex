@@ -1,5 +1,15 @@
 # Changelog
 
+## [v0.146.1] - 2026-12-23
+
+### Changed
+
+- **`pipelex-sdk` is now pinned to `0.93.1`**: a project that installs `pipelex` beside its own exact `pipelex-sdk` pin has to move that pin with it. `mthds` stays at `0.33.0`.
+
+### Fixed
+
+- **A hosted run shows a long text output whose stored reference carries `"text": null`**: `pipelex run` and `pipelex-agent run` on the hosted API gave such an output as `{"text": null}`, and now give the text itself.
+
 ## [v0.146.0] - 2026-12-23
 
 ### Added

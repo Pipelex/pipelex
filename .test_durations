@@ -15194,6 +15194,7 @@
     "tests/unit/pipelex/hosted/test_hosted_run.py::TestHostedRun::test_a_server_without_the_run_store_falls_back_to_the_blocking_route": 0.0307,
     "tests/unit/pipelex/hosted/test_hosted_run.py::TestHostedRun::test_a_stored_text_of_the_main_output_is_loaded_into_its_text": 0.4066,
     "tests/unit/pipelex/hosted/test_hosted_run.py::TestHostedRun::test_a_stored_text_that_cannot_be_loaded_leaves_its_reference_and_says_why": 0.3215,
+    "tests/unit/pipelex/hosted/test_hosted_run.py::TestHostedRun::test_a_stored_text_whose_reference_spells_its_text_as_null_is_loaded_into_its_text": 0.1776,
     "tests/unit/pipelex/hosted/test_hosted_run.py::TestHostedRun::test_a_transport_failure_after_the_run_request_was_sent_is_an_unknown_outcome[False-handshake_reset]": 0.0308,
     "tests/unit/pipelex/hosted/test_hosted_run.py::TestHostedRun::test_a_transport_failure_after_the_run_request_was_sent_is_an_unknown_outcome[False-proxy]": 0.0369,
     "tests/unit/pipelex/hosted/test_hosted_run.py::TestHostedRun::test_a_transport_failure_after_the_run_request_was_sent_is_an_unknown_outcome[False-read]": 0.1169,
