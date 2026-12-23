@@ -43,7 +43,7 @@ dependencies = [
   # The client for the hosted Pipelex API, behind hosted runs (pipelex/hosted/). Pinned exactly, like
   # mthds: each pipelex-sdk release pins mthds exactly too, so the release chosen here must pin the
   # same mthds as this file, and the two pins move together (the bump-mthds skill says so).
-  "pipelex-sdk==0.90.0",
+  "pipelex-sdk==0.93.1",
   "polyfactory>=2.21.0",
   "posthog>=6.7.0",
   "protobuf>=6.33.5",
@@ -543,7 +543,11 @@ banned-module-level-imports = ["rich"]
 # The lock resolves for Python 3.11.5 and later only: every patched soupsieve, which Docling brings in, requires it,
 # and without this line uv also locks a vulnerable soupsieve 2.x for 3.11.0 to 3.11.4. The published
 # `requires-python` is unchanged, so this narrows our own environments and nothing a user resolves.
-environments = ["python_full_version >= '3.11.5'"]
+# Emscripten (Python in the browser) is left out because torch, which Docling brings in, has no wheel for it: uv 0.13
+# and later resolve that platform on its own and refuse to write the lock.
+environments = [
+  "python_full_version >= '3.11.5' and sys_platform != 'emscripten'",
+]
 required-version = ">=0.7.2"
 
 # The Pipelex API server lives in `api/` as a second workspace member, the `pipelex-api` distribution.
