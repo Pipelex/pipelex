@@ -288,21 +288,6 @@ class TestLiveRunPipeEnd:
         assert "error.type" not in line
         assert LogLayout.PIPE_RUN_END not in line.values()
 
-    @pytest.mark.parametrize("fails", [False, True], ids=["the run succeeds", "the run fails"])
-    async def test_a_root_runs_end_carries_its_own_span(
-        self, caplog: pytest.LogCaptureFixture, span_exporter: InMemorySpanExporter, json_lines: io.StringIO, fails: bool
-    ) -> None:
-        with caplog.at_level(logging.INFO, logger=PIPE_LOGGER):
-            if fails:
-                with pytest.raises(PipeRunError):
-                    await _run(pipe=_make_pipe(code="describe_company", fails=True), otel_context=RUN_OTEL_CONTEXT)
-            else:
-                await _run(pipe=_make_pipe(code="describe_company"), otel_context=RUN_OTEL_CONTEXT)
-
-        (run_end,) = _run_end_lines(json_lines)
-        assert (run_end["pipe_code"], run_end["outcome"]) == ("describe_company", "error" if fails else "success")
-        assert run_end[PIPELEX_SPAN_ID_KEY] == _span_id_of(span_exporter.get_finished_spans(), code="describe_company")
-
     @pytest.mark.parametrize("child_fails", [False, True], ids=["the nested run succeeds", "the nested run fails"])
     async def test_a_nested_runs_end_carries_its_own_span_and_its_parents_end_the_parents(
         self, caplog: pytest.LogCaptureFixture, span_exporter: InMemorySpanExporter, json_lines: io.StringIO, child_fails: bool

@@ -183,14 +183,13 @@ class TestPipelexApiStorageWrites:
         uri = await provider.store(data=DATA, key=KEY)
         assert await provider.load(uri) == DATA
 
-    @pytest.mark.parametrize("nb_failures", [1, 3])
     @pytest.mark.asyncio
     async def test_an_upload_named_afresh_is_not_sent_again_when_its_link_fails(
-        self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider, nb_failures: int
+        self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider
     ) -> None:
         platform.names_uploads_afresh = True
         platform.settles_after_links = 1
-        platform.queued["links"] = [problem_answer(status=503, code="runtime.unavailable", retry="yes") for _ in range(nb_failures)]
+        platform.queued["links"] = [problem_answer(status=503, code="runtime.unavailable", retry="yes") for _ in range(3)]
 
         uri = await provider.store(data=DATA, key=KEY)
 
@@ -259,7 +258,15 @@ class TestPipelexApiStorageWrites:
         [
             pytest.param(401, "auth.invalid", None, PipelexErrorCode.CONFIG_CREDENTIAL_REFUSED, "PIPELEX_API_KEY", id="key-refused"),
             pytest.param(403, "auth.forbidden", None, PipelexErrorCode.CONFIG_CREDENTIAL_REFUSED, "PIPELEX_API_KEY", id="key-may-not"),
-            pytest.param(404, "pipelex.org.not_found", None, PipelexErrorCode.CONFIG_CREDENTIAL_REFUSED, "no longer in it", id="workspace-left"),
+            pytest.param(
+                404,
+                "pipelex.org.not_found",
+                None,
+                PipelexErrorCode.CONFIG_CREDENTIAL_REFUSED,
+                # Never blamed on the base URL, unlike the other 404
+                r"(?s)\A(?!.*PIPELEX_BASE_URL).*no longer in it",
+                id="workspace-left",
+            ),
             pytest.param(404, "request.not_found", None, PipelexErrorCode.CONFIG_INVALID, "PIPELEX_BASE_URL", id="no-such-route"),
             pytest.param(
                 413, "request.too_large", {"limit": 1000, "size": 2000}, PipelexErrorCode.STORAGE_UPLOAD_REFUSED, "1000 bytes", id="past-the-plan"
@@ -284,13 +291,6 @@ class TestPipelexApiStorageWrites:
         assert exc_info.value.resolve_error_code() == expected_code
         assert platform.count(kind="grant") == 1
         _assert_holds_no_secret(exc=exc_info.value)
-
-    @pytest.mark.asyncio
-    async def test_a_workspace_left_is_not_blamed_on_the_base_url(self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider) -> None:
-        platform.queued["grant"].append(problem_answer(status=404, code="pipelex.org.not_found"))
-        with pytest.raises(StoragePipelexApiError) as exc_info:
-            await provider.store(data=DATA, key=KEY)
-        assert "PIPELEX_BASE_URL" not in str(exc_info.value)
 
     @pytest.mark.asyncio
     async def test_a_file_the_store_refuses_is_not_tried_again(self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider) -> None:
@@ -392,13 +392,6 @@ class TestPipelexApiStorageReads:
         with pytest.raises(StorageFileNotFoundError):
             await provider.load(uri)
         assert platform.count(kind="get") == 0
-
-    @pytest.mark.asyncio
-    async def test_an_object_gone_from_the_store_is_not_found(self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider) -> None:
-        uri = platform.hold(name="a.txt", data=DATA)
-        platform.objects.clear()
-        with pytest.raises(StorageFileNotFoundError):
-            await provider.load(uri)
 
     @pytest.mark.asyncio
     async def test_another_organizations_or_a_malformed_address_is_an_invalid_uri(

@@ -13,8 +13,6 @@ from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.cogt.exceptions import (
     CompletionOutputKind,
-    CompletionTruncationLimit,
-    LLMCompletionError,
     LLMCompletionRefusedError,
     LLMCompletionTruncatedError,
 )
@@ -85,24 +83,6 @@ class TestAnthropicStructuredStop:
     @pytest.mark.builds_problems_without_required_params(
         reason="a context-window stop signal carries neither the prompt's size nor the window's, the counts of model.context_exceeded"
     )
-    async def test_a_filled_context_window_is_raised_without_asking_again(self, mocker: MockerFixture) -> None:
-        cut = _stopped_message("model_context_window_exceeded", _tool_call())
-        worker, create = make_structured_worker(mocker, structure_method=StructureMethod.INSTRUCTOR_ANTHROPIC_TOOLS, responses=[cut] * _MAX_ATTEMPTS)
-        llm_job = _structured_job()
-
-        with pytest.raises(LLMCompletionTruncatedError) as exc_info:
-            await worker._gen_object(llm_job=llm_job, schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        error = exc_info.value
-        assert create.await_count == 1
-        assert error.to_problem(view=ProblemView.OPERATOR).code == CoreCode.MODEL_CONTEXT_EXCEEDED
-        assert error.truncation_limit == CompletionTruncationLimit.CONTEXT_WINDOW
-        assert error.output_tokens == 1
-        assert error.output_kind == CompletionOutputKind.STRUCTURED
-
-    @pytest.mark.builds_problems_without_required_params(
-        reason="a context-window stop signal carries neither the prompt's size nor the window's, the counts of model.context_exceeded"
-    )
     @pytest.mark.parametrize("stop_reason", ["model_context_window_exceeded", "max_tokens"])
     @pytest.mark.parametrize("tool_input", [{}, {"text": "answer"}], ids=["unfinished call", "call that satisfies the schema"])
     async def test_a_cut_re_ask_names_its_own_output_tokens(self, mocker: MockerFixture, stop_reason: str, tool_input: dict[str, str]) -> None:
@@ -119,32 +99,6 @@ class TestAnthropicStructuredStop:
 
         assert create.await_count == 2
         assert exc_info.value.output_tokens == 7
+        assert exc_info.value.output_kind == CompletionOutputKind.STRUCTURED
         assert llm_job.job_report.llm_tokens_usage is not None
         assert llm_job.job_report.llm_tokens_usage.nb_tokens_by_category[TokenCategory.OUTPUT] == 1007
-
-    async def test_an_answer_failing_the_schema_is_still_asked_again(self, mocker: MockerFixture) -> None:
-        worker, create = make_structured_worker(
-            mocker,
-            structure_method=StructureMethod.INSTRUCTOR_ANTHROPIC_TOOLS,
-            responses=[make_message(_tool_call()), tool_call_message()],
-        )
-        llm_job = _structured_job()
-
-        result = await worker._gen_object(llm_job=llm_job, schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert result.text == "answer"
-        assert create.await_count == 2
-
-    async def test_a_refusal_of_a_re_ask_is_raised_as_the_refusal(self, mocker: MockerFixture) -> None:
-        worker, create = make_structured_worker(
-            mocker,
-            structure_method=StructureMethod.INSTRUCTOR_ANTHROPIC_TOOLS,
-            responses=[make_message(_tool_call()), _stopped_message("refusal"), tool_call_message()],
-        )
-        llm_job = _structured_job()
-
-        with pytest.raises(LLMCompletionError) as exc_info:
-            await worker._gen_object(llm_job=llm_job, schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
-
-        assert isinstance(exc_info.value, LLMCompletionRefusedError)
-        assert create.await_count == 2

@@ -124,24 +124,16 @@ class TestValidationCoverageCounts:
             }
         )
 
-    async def test_a_step_the_main_pipe_proved_is_not_dry_run_again_on_a_shorter_mocked_list(self, mocker: MockerFixture) -> None:
-        """The main pipe feeds the step three findings and the step reads the third: the main pass proves it valid.
+    @pytest.mark.parametrize("fixture_name", ["coverage_list_index.mthds", "coverage_nested_index.mthds"], ids=["flat_list", "nested_list"])
+    async def test_a_step_the_main_pipe_proved_is_not_dry_run_again_on_a_shorter_mocked_list(self, mocker: MockerFixture, fixture_name: str) -> None:
+        """The main pipe feeds the step three findings, as a list or nested in a report, and the step reads the third: the main pass proves it valid.
 
         Its own dry run would mock two findings and fail on the third index, a list the method never gives it, so it is
         not dry-run again as its own root.
         """
         run_pipe_spy = _count_pipe_runs(mocker)
 
-        report = await validate_bundles_in_process(mthds_contents=[_fixture("coverage_list_index.mthds")])
-
-        assert set(_statuses(report).values()) == {DryRunStatus.SUCCESS}
-        assert set(_runs_by_pipe_ref(run_pipe_spy).values()) == {1}
-
-    async def test_a_step_reading_a_nested_list_the_main_pipe_proved_is_not_dry_run_again(self, mocker: MockerFixture) -> None:
-        """The main pipe builds a report of three findings and the step reads the third: the main pass proves it valid."""
-        run_pipe_spy = _count_pipe_runs(mocker)
-
-        report = await validate_bundles_in_process(mthds_contents=[_fixture("coverage_nested_index.mthds")])
+        report = await validate_bundles_in_process(mthds_contents=[_fixture(fixture_name)])
 
         assert set(_statuses(report).values()) == {DryRunStatus.SUCCESS}
         assert set(_runs_by_pipe_ref(run_pipe_spy).values()) == {1}

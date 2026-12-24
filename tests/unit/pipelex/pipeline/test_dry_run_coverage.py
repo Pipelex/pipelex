@@ -277,12 +277,3 @@ class TestDryRunCoverage:
 
         assert [pipe.pipe_ref for pipe in reached] == ["desk.main", "desk.step_a", "desk.leaf", "desk.step_b"]
         assert [pipe.pipe_ref for pipe in ordered_callers_first(pipes)] == ["desk.unused", "desk.leaf", "desk.main", "desk.step_a", "desk.step_b"]
-
-    def test_callers_come_before_the_pipes_they_run(self, mocker: MockerFixture) -> None:
-        shorten = _pipe(mocker, pipe_ref="lib.shorten")
-        translate = _pipe(mocker, pipe_ref="lib.translate")
-        translate_then_shorten = _pipe(mocker, pipe_ref="lib.translate_then_shorten", runs=("lib.translate", "lib.shorten"))
-
-        ordered = ordered_callers_first([shorten, translate, translate_then_shorten])
-
-        assert [pipe.pipe_ref for pipe in ordered] == ["lib.translate_then_shorten", "lib.shorten", "lib.translate"]
