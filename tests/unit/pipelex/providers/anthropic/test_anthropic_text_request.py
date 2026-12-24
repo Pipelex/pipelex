@@ -16,6 +16,7 @@ from anthropic.types import TextBlock
 from pipelex.cogt.llm.llm_job_components import ReasoningEffort
 from pipelex.cogt.llm.thinking_mode import ThinkingMode
 from tests.helpers.anthropic_structured_request import make_message, make_text_worker
+from tests.helpers.completion_stop import STOP_TEST_PARTIAL_TEXT
 from tests.helpers.instructor_test_utils import make_llm_job
 
 if TYPE_CHECKING:
@@ -24,7 +25,7 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
 
-_ANSWER = make_message(TextBlock(type="text", text="answer")).model_copy(update={"stop_reason": "end_turn"})
+_ANSWER = make_message(TextBlock(type="text", text=STOP_TEST_PARTIAL_TEXT)).model_copy(update={"stop_reason": "end_turn"})
 
 
 def _sent_request(stream: MagicMock) -> dict[str, Any]:
@@ -39,7 +40,7 @@ class TestAnthropicTextRequest:
 
         result = await worker._gen_text(llm_job=make_llm_job(mocker))  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
-        assert result == "answer"
+        assert result == STOP_TEST_PARTIAL_TEXT
         assert _sent_request(stream)["temperature"] == 0.5
 
     async def test_thinking_drops_the_temperature(self, mocker: MockerFixture) -> None:

@@ -17,6 +17,7 @@ from pipelex.pipeline.bundle_validator import (
     BundleValidator,
     DryRunOutput,
     DryRunStatus,
+    _DryRunSweepRouter,  # pyright: ignore[reportPrivateUsage]
     _failing_pipe_recorder,  # pyright: ignore[reportPrivateUsage]
     _FailingPipeRecorder,  # pyright: ignore[reportPrivateUsage]
 )
@@ -106,6 +107,25 @@ class TestDryRunFailureLocation:
 
         assert recorder.find_failing_pipe(error=middle_error) is middle_pipe
         assert recorder.find_failing_pipe(error=inner_error) is None
+
+    @pytest.mark.asyncio
+    async def test_the_sweep_router_notes_the_pipe_a_failure_left(self, mocker: MockerFixture) -> None:
+        pipe = self._make_pipe(mocker, pipe_ref="board.analyze_topic")
+        failure = _MethodFaultError("the combine failed")
+        mocker.patch.object(_DryRunSweepRouter, "_run_pipe_job", side_effect=failure)
+        pipe_job = mocker.MagicMock()
+        pipe_job.pipe = pipe
+        recorder = _FailingPipeRecorder(tolerated_pipe_refs=frozenset())
+        token = _failing_pipe_recorder.set(recorder)
+        try:
+            # The router locates every failure of its pipe as a PipeRouterError chained to it.
+            with pytest.raises(PipeRouterError) as raised:
+                await _DryRunSweepRouter().run(pipe_job)
+        finally:
+            _failing_pipe_recorder.reset(token)
+
+        assert raised.value.__cause__ is failure
+        assert recorder.find_failing_pipe(error=raised.value) is pipe
 
     @pytest.mark.builds_problems_without_required_params(
         reason="raises failures built with a message alone, to check that the sweep reads their code's sentence"

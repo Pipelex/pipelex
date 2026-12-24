@@ -55,6 +55,28 @@ def make_pipelex_api_config() -> StoragePipelexApiConfig:
 
 class TestStorageProviderConfig:
     @pytest.mark.parametrize(
+        ("method", "field_name", "sub_config_factory"),
+        [
+            pytest.param(StorageMethod.LOCAL, "local", make_local_config, id="local"),
+            pytest.param(StorageMethod.IN_MEMORY, "in_memory", make_in_memory_config, id="in-memory"),
+            pytest.param(StorageMethod.S3, "s3", make_s3_config, id="s3"),
+            pytest.param(StorageMethod.GCP, "gcp", make_gcp_config, id="gcp"),
+            pytest.param(StorageMethod.PIPELEX_API, "pipelex_api", make_pipelex_api_config, id="pipelex-api"),
+        ],
+    )
+    def test_validator_accepts_method_with_matching_sub_config(
+        self,
+        method: StorageMethod,
+        field_name: str,
+        sub_config_factory: Callable[[], BaseModel],
+    ):
+        """Each storage method constructs fine when its matching sub-config is provided."""
+        kwargs: dict[str, Any] = {"method": method, field_name: sub_config_factory()}
+        provider_config = StorageProviderConfig(**kwargs)
+        assert provider_config.method == method
+        assert getattr(provider_config, field_name) is kwargs[field_name]
+
+    @pytest.mark.parametrize(
         ("method", "expected_message"),
         [
             pytest.param(StorageMethod.LOCAL, "local config is required when method is local", id="local"),

@@ -1259,7 +1259,19 @@ class TestDeliveryExecutor:
         assert reply_body.was_read is False
         assert reply_body.was_closed is True
 
-    async def test_no_caller_webhook_means_no_caller_delivery(self) -> None:
+    async def test_no_caller_webhook_means_no_caller_delivery(self, mocker: MockerFixture) -> None:
+        deliver_spy = mocker.patch.object(delivery_executor_module, "deliver_caller_webhooks", new=mocker.AsyncMock())
+        await DeliveryExecutor().execute(
+            pipe_output=None,
+            storage_scope="test-user",
+            read_scope=None,
+            pipeline_run_id="plr-none",
+            delivery_assignment=DeliveryAssignment(),
+            status=DeliveryStatus.COMPLETED,
+        )
+        deliver_spy.assert_not_awaited()
+
+    async def test_without_a_caller_webhook_the_host_attempt_is_not_read(self) -> None:
         """With no caller webhook the step ends before anything of it runs: a ``host_attempt`` below 1, refused with
         ``ValueError`` as soon as there is a webhook to call, raises nothing here.
         """

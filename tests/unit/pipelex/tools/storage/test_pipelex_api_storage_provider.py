@@ -183,13 +183,14 @@ class TestPipelexApiStorageWrites:
         uri = await provider.store(data=DATA, key=KEY)
         assert await provider.load(uri) == DATA
 
+    @pytest.mark.parametrize("nb_failures", [1, 3])
     @pytest.mark.asyncio
     async def test_an_upload_named_afresh_is_not_sent_again_when_its_link_fails(
-        self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider
+        self, platform: FakePipelexPlatform, provider: PipelexApiStorageProvider, nb_failures: int
     ) -> None:
         platform.names_uploads_afresh = True
         platform.settles_after_links = 1
-        platform.queued["links"] = [problem_answer(status=503, code="runtime.unavailable", retry="yes") for _ in range(3)]
+        platform.queued["links"] = [problem_answer(status=503, code="runtime.unavailable", retry="yes") for _ in range(nb_failures)]
 
         uri = await provider.store(data=DATA, key=KEY)
 
