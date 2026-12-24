@@ -13,6 +13,8 @@ from mthds.protocol.problem.registry import CoreCode
 
 from pipelex.cogt.exceptions import (
     CompletionOutputKind,
+    CompletionTruncationLimit,
+    LLMCompletionError,
     LLMCompletionRefusedError,
     LLMCompletionTruncatedError,
 )
@@ -83,9 +85,23 @@ class TestAnthropicStructuredStop:
     @pytest.mark.builds_problems_without_required_params(
         reason="a context-window stop signal carries neither the prompt's size nor the window's, the counts of model.context_exceeded"
     )
-    @pytest.mark.parametrize("stop_reason", ["model_context_window_exceeded", "max_tokens"])
+    @pytest.mark.parametrize(
+        ("stop_reason", "expected_limit", "expected_code"),
+        [
+            ("model_context_window_exceeded", CompletionTruncationLimit.CONTEXT_WINDOW, CoreCode.MODEL_CONTEXT_EXCEEDED),
+            ("max_tokens", CompletionTruncationLimit.MAX_TOKENS, CoreCode.MODEL_OUTPUT_TRUNCATED),
+        ],
+        ids=["model_context_window_exceeded", "max_tokens"],
+    )
     @pytest.mark.parametrize("tool_input", [{}, {"text": "answer"}], ids=["unfinished call", "call that satisfies the schema"])
-    async def test_a_cut_re_ask_names_its_own_output_tokens(self, mocker: MockerFixture, stop_reason: str, tool_input: dict[str, str]) -> None:
+    async def test_a_cut_re_ask_names_its_own_output_tokens(
+        self,
+        mocker: MockerFixture,
+        stop_reason: str,
+        expected_limit: CompletionTruncationLimit,
+        expected_code: CoreCode,
+        tool_input: dict[str, str],
+    ) -> None:
         """The error names the tokens of the answer that was cut, while the job's report holds what every attempt spent."""
         invalid = make_message(_tool_call()).model_copy(update={"usage": Usage(input_tokens=10, output_tokens=1000)})
         cut = _stopped_message(stop_reason, _tool_call(**tool_input)).model_copy(update={"usage": Usage(input_tokens=10, output_tokens=7)})
@@ -98,7 +114,23 @@ class TestAnthropicStructuredStop:
             await worker._gen_object(llm_job=llm_job, schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
 
         assert create.await_count == 2
+        assert exc_info.value.to_problem(view=ProblemView.OPERATOR).code == expected_code
+        assert exc_info.value.truncation_limit == expected_limit
         assert exc_info.value.output_tokens == 7
         assert exc_info.value.output_kind == CompletionOutputKind.STRUCTURED
         assert llm_job.job_report.llm_tokens_usage is not None
         assert llm_job.job_report.llm_tokens_usage.nb_tokens_by_category[TokenCategory.OUTPUT] == 1007
+
+    async def test_a_refusal_of_a_re_ask_is_raised_as_the_refusal(self, mocker: MockerFixture) -> None:
+        worker, create = make_structured_worker(
+            mocker,
+            structure_method=StructureMethod.INSTRUCTOR_ANTHROPIC_TOOLS,
+            responses=[make_message(_tool_call()), _stopped_message("refusal"), tool_call_message()],
+        )
+        llm_job = _structured_job()
+
+        with pytest.raises(LLMCompletionError) as exc_info:
+            await worker._gen_object(llm_job=llm_job, schema=DummySchema)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+
+        assert isinstance(exc_info.value, LLMCompletionRefusedError)
+        assert create.await_count == 2

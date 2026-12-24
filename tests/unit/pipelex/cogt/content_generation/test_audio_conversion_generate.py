@@ -9,6 +9,7 @@ import base64
 import hashlib
 from typing import Any
 
+import httpx
 import pytest
 from mthds.protocol.problem.registry import CoreCode
 from pytest_mock import MockerFixture
@@ -42,8 +43,12 @@ from pipelex.tools.audio_conversion.exceptions import (
 )
 from pipelex.tools.audio_conversion.readable_audio import AudioConversionPurpose, AudioOrigin
 from pipelex.tools.document_conversion.exceptions import ConversionLimitKind
+from pipelex.tools.misc.exceptions import RemoteFileTooLargeError
+from pipelex.tools.misc.file_fetch_utils import fetch_file_and_content_type_from_url_httpx
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
+from pipelex.tools.uri import uri_bytes
 from pipelex.tools.uri.exceptions import UriContentTooLargeError
+from tests.unit.pipelex.tools.misc.served_response import served_response
 from tests.unit.pipelex.tools.storage.address_choosing_provider import AddressChoosingStorageProvider
 
 _MODULE = "pipelex.cogt.content_generation.audio_conversion_generate"
@@ -279,6 +284,13 @@ class TestAudioConversionGenerate:
         assert converter.conversions == [("m4a", "ogg-1ch-16000hz-16k")]
         assert (readable_audio.origin, readable_audio.audio.url) == (AudioOrigin.MADE, f"pipelex-storage://{SCOPED_KEY}")
 
+    async def test_a_recording_outside_storage_is_converted_under_the_run_scope(self, mocker: MockerFixture):
+        storage = _wire(mocker=mocker, converter=_StubConverter())
+
+        readable_audio = await _convert(assignment=_assignment(audio=AudioContent(url=DATA_URL, mime_type="audio/mp4")), storage=storage)
+
+        assert readable_audio.audio.url == f"pipelex-storage://{SCOPED_KEY}"
+
     async def test_the_run_s_own_key_holding_another_object_is_a_fault_of_the_storage(self, mocker: MockerFixture):
         storage = _wire(mocker=mocker, converter=_StubConverter())
         data_url = f"data:audio/mp4;base64,{base64.b64encode(SOURCE_BYTES).decode()}"
@@ -463,6 +475,29 @@ class TestAudioConversionGenerate:
         assert problem.code == CoreCode.INPUT_TOO_LARGE
         assert problem.params is not None
         assert problem.params.as_wire() == {"input": "memo", "limit": 10, "size": len(SOURCE_BYTES), "unit": "bytes"}
+        advice = error.advised_action()
+        assert advice is not None
+        assert AUDIO_MAX_SOURCE_BYTES_SETTING in advice.detail
+
+    async def test_a_url_past_the_conversion_limit_advises_the_conversion_s_setting(self, mocker: MockerFixture):
+        converter = _StubConverter()
+        storage = _wire(mocker=mocker, converter=converter, max_source_bytes=10)
+        transport = httpx.MockTransport(lambda _request: served_response(content=SOURCE_BYTES))
+
+        async def _fetch_through_transport(url: str, *, max_bytes: int | None = None) -> tuple[bytes, str | None]:
+            return await fetch_file_and_content_type_from_url_httpx(url, max_bytes=max_bytes, transport=transport)
+
+        mocker.patch.object(uri_bytes, "fetch_file_and_content_type_from_url_httpx", _fetch_through_transport)
+
+        with pytest.raises(AudioTooLargeToConvertError) as raised:
+            await _convert(
+                assignment=_assignment(audio=AudioContent(url="https://files.example.com/memo.m4a", mime_type="audio/mp4")), storage=storage
+            )
+
+        error = raised.value
+        assert converter.conversions == []
+        assert isinstance(error.__cause__, RemoteFileTooLargeError)
+        assert "past the 10 bytes" in error.message
         advice = error.advised_action()
         assert advice is not None
         assert AUDIO_MAX_SOURCE_BYTES_SETTING in advice.detail

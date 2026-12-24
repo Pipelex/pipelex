@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
 
-_ANSWER = make_message(TextBlock(type="text", text="answer"))
+_ANSWER = make_message(TextBlock(type="text", text="answer")).model_copy(update={"stop_reason": "end_turn"})
 
 
 def _sent_request(stream: MagicMock) -> dict[str, Any]:

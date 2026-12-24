@@ -500,8 +500,10 @@ class TestDeliveryExecutor:
         """
         mock_output = _make_output_mock(mocker)
         mock_output.working_memory_raw = working_memory_raw
-        mock_output.working_memory.smart_dump.return_value = {"root": {}, "aliases": {}}
-        mock_output.working_memory.resolve_main_stuff.return_value = _make_main_stuff()
+        if working_memory_raw is None:
+            # Set for the typed row alone, so a raw run read through its typed memory fails
+            mock_output.working_memory.smart_dump.return_value = {"root": {}, "aliases": {}}
+            mock_output.working_memory.resolve_main_stuff.return_value = _make_main_stuff()
         mock_output.graph_spec = _make_graph_spec()
         artifacts = make_pipe_io_artifacts()
         mock_output.pipe_io_artifacts = artifacts
