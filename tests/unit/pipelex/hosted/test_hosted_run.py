@@ -468,27 +468,23 @@ class TestHostedRun:
 
         assert exc_info.value is terminal_error
 
+    @pytest.mark.parametrize(
+        "main_stuff",
+        [HostedStoredTexts.LOADABLE_REFERENCE, {**HostedStoredTexts.LOADABLE_REFERENCE, "text": None}],
+        ids=["no_text_member", "text_null"],
+    )
     @pytest.mark.asyncio
-    async def test_a_stored_text_of_the_main_output_is_loaded_into_its_text(self, mocker: MockerFixture) -> None:
-        """A long Text output arrives as a stored text's reference: the outcome holds its text, as an inline one is held."""
+    async def test_a_stored_text_of_the_main_output_is_loaded_into_its_text(self, mocker: MockerFixture, main_stuff: dict[str, Any]) -> None:
+        """A long Text output arrives as a stored text's reference: the outcome holds its text, as an inline one is held.
+
+        A reference may carry its own `text` as null beside its URL: the outcome holds the loaded text, not the null.
+        """
         client = _mocked_client(mocker)
-        client.wait_for_result.return_value = RunResults.model_validate(HostedStoredTexts.LOADABLE_RESULTS)
+        client.wait_for_result.return_value = RunResults.model_validate({**HostedStoredTexts.LOADABLE_RESULTS, "main_stuff": main_stuff})
 
         outcome = await run_hosted(client=client, request=HostedRunRequest(contents=BUNDLE_CONTENTS))
 
         client.wait_for_result.assert_awaited_once_with(RUN_ID, load_stored_texts=False)
-        assert outcome.results.main_stuff == {"text": HostedStoredTexts.LONG_TEXT}
-        assert outcome.stored_text_error is None
-
-    @pytest.mark.asyncio
-    async def test_a_stored_text_whose_reference_spells_its_text_as_null_is_loaded_into_its_text(self, mocker: MockerFixture) -> None:
-        """A reference may carry its own `text` as null beside its URL: the outcome holds the loaded text, not the null."""
-        reference = {**HostedStoredTexts.LOADABLE_REFERENCE, "text": None}
-        client = _mocked_client(mocker)
-        client.wait_for_result.return_value = RunResults.model_validate({**HostedStoredTexts.LOADABLE_RESULTS, "main_stuff": reference})
-
-        outcome = await run_hosted(client=client, request=HostedRunRequest(contents=BUNDLE_CONTENTS))
-
         assert outcome.results.main_stuff == {"text": HostedStoredTexts.LONG_TEXT}
         assert outcome.stored_text_error is None
 

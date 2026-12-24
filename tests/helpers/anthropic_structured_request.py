@@ -3,6 +3,8 @@
 The worker is built as it builds itself, over an Anthropic SDK client whose ``messages.create`` records the
 request and answers with a tool call, so a test asserts what instructor actually sends rather than the
 arguments the worker hands it.
+
+The text call streams instead, with no instructor client: ``make_text_worker`` builds its worker over a fake stream.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from pipelex.providers.anthropic.anthropic_config import AnthropicConfig
 from pipelex.providers.anthropic.anthropic_llm_worker import AnthropicLLMWorker
 
 if TYPE_CHECKING:
-    from unittest.mock import AsyncMock
+    from unittest.mock import AsyncMock, MagicMock
 
     from pytest_mock import MockerFixture
 
@@ -102,6 +104,43 @@ def make_structured_worker(
     config.inference.llm.get_reasoning_budget = mocker.MagicMock(side_effect=anthropic_budget)
     mocker.patch("pipelex.providers.anthropic.anthropic_llm_worker.get_config", return_value=config)
     return worker, create
+
+
+def make_text_worker(
+    mocker: MockerFixture,
+    *,
+    final_message: Message,
+    thinking_mode: ThinkingMode = ThinkingMode.NONE,
+    accepts_temperature: bool = True,
+) -> tuple[AnthropicLLMWorker, MagicMock]:
+    """A worker whose streaming text call records its arguments and hands back the final message given."""
+    stream = mocker.MagicMock()
+    stream.get_final_message = mocker.AsyncMock(return_value=final_message)
+    stream_context = mocker.MagicMock()
+    stream_context.__aenter__ = mocker.AsyncMock(return_value=stream)
+    stream_context.__aexit__ = mocker.AsyncMock(return_value=False)
+    sdk_client = mocker.MagicMock()
+    sdk_client.messages.stream = mocker.MagicMock(return_value=stream_context)
+
+    worker = object.__new__(AnthropicLLMWorker)
+    worker.extras_factory = None
+    model = mocker.MagicMock()
+    model.desc = "test-model-desc"
+    model.model_id = "claude-test"
+    model.name = "claude-test"
+    model.thinking_mode = thinking_mode
+    model.accepts_temperature = accepts_temperature
+    model.min_thinking_budget = ANTHROPIC_MIN_THINKING_BUDGET
+    model.max_thinking_budget = None
+    worker.inference_model = model
+    worker.default_max_tokens = 4096
+    worker.anthropic_async_client = sdk_client
+
+    config = mocker.MagicMock()
+    config.inference.llm.anthropic = AnthropicConfig(structured_output_timeout_seconds=1200, effort_to_level_map=ANTHROPIC_LEVEL_MAP)
+    config.inference.llm.get_reasoning_budget = mocker.MagicMock(side_effect=anthropic_budget)
+    mocker.patch("pipelex.providers.anthropic.anthropic_llm_worker.get_config", return_value=config)
+    return worker, sdk_client.messages.stream
 
 
 def sent_request(create: AsyncMock) -> dict[str, Any]:
