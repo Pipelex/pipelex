@@ -2,8 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **The `huggingface` extra accepts `huggingface_hub` up to 2.5**: it was held under 2.0, and it now takes `>=1.5.0,<2.6.0`. An application installing it beside the `docling` extra could get no `transformers` later than 5.24, since 5.25 needs `huggingface_hub` 2.4, and now gets the current one. The cap stays under 2.6, which drops the image providers `together`, `nscale` and `zai-org`. `black-forest-labs`, `hyperbolic` and `nebius` left the client in 1.22, which the previous range already allowed. `huggingface_hub` 2 sends its requests through `httpx2`, so code of yours that catches its transport errors names `httpx2` in place of `httpx`.
+
 ### Fixed
 
+- **`uv.lock` moves `transformers` to 5.27.1, past CVE-2026-145808**: a development checkout held 5.17.0, and the fix is in 5.25.0. The advisory is about the `transformers serve` command, which neither pipelex nor Docling runs. The move brings `huggingface_hub` 2.5.0, `docling-ibm-models` 4.0.6, `hf-xet` 1.8.2, `click` 8.5.1 and the new `kernels` 0.19.3 with it. An application upgrades `transformers` in its own lock or environment.
+- **A structure class's fields marked `Field(exclude=True)` stay out of its descriptions**: the input and output forms, the JSON Schemas of `pipe_io_contracts` and of a run graph's concepts, the inputs templates and the output renderings leave such a field out at every depth, with its default, where they listed it. A run still reads the field when a caller sends it, so give it a default when its concept is a method input: a required one cannot be filled in from a form.
 - **A download ends within one overall deadline**: fetching the file at a URL a value carries, from resolving its host to the last byte, redirects included, is given `[runtime.network] fetch_timeout_seconds` as a whole, 300 seconds by default. The request's own timeouts bound each step and each wait for more of the body, not the whole. A download past the deadline fails with `input.file_unreadable`, whose reason names the limit, its connection is closed, and it is not retried.
 - **The threads that resolve host names are shared out between runs**: a run holds at most `[runtime.network] name_resolution_threads_per_run` of the threads that resolve host names, 8 by default out of 32, a thread counting until its resolution returns even when the request gave up. Its further names wait for one of its own threads, and its requests for one host share one resolution. The deployment's own webhooks, such as the API server's completion callback, resolve on `callback_name_resolution_threads` threads of their own, 8 by default.
 

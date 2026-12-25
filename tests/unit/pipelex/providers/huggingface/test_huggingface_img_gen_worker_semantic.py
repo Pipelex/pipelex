@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import httpx
+import httpx2
 import pytest
 from huggingface_hub.errors import HfHubHTTPError, InferenceTimeoutError
 
@@ -17,9 +17,9 @@ from pipelex.providers.huggingface.huggingface_img_gen_worker import HuggingFace
 
 
 def _make_hf_http_error(status_code: int, message: str = "error") -> HfHubHTTPError:
-    response = httpx.Response(
+    response = httpx2.Response(
         status_code=status_code,
-        request=httpx.Request("POST", "https://router.huggingface.co/test"),
+        request=httpx2.Request("POST", "https://router.huggingface.co/test"),
     )
     return HfHubHTTPError(message=message, response=response)
 

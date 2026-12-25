@@ -362,7 +362,8 @@ class TestDoctorFixMode:
         output = doctor_mocks["console"].export_text()
         assert "Manual Fixes Required" in output
         assert "Backend credentials:" in output
-        assert f"{var_name}=your_value_here" in output
+        # On a line of its own: the `export` and `set` lines hold the same text.
+        assert f"\n{var_name}=your_value_here" in output
         assert f"export {var_name}=your_value_here" in output
         assert f'$env:{var_name}="your_value_here"' in output
         assert f"set {var_name}=your_value_here" in output
