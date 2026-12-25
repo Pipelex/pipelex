@@ -18,7 +18,7 @@ from pipelex.methods.exceptions import (
     MethodInstallError,
     MethodStructuresRefusedError,
 )
-from pipelex.methods.fetch_on_miss import resolve_address_based_method, runtime_methods_store
+from pipelex.methods.fetch_on_miss import AddressesToFetch, addresses_to_fetch, resolve_address_based_method, runtime_methods_store
 from pipelex.methods.fetching import FetchedMethodPackage, MethodProvenance
 from pipelex.methods.method_ref import parse_method_ref
 from pipelex.tools.log.log_fields import USER_ACTION_FIELD
@@ -74,20 +74,101 @@ def _make_fetched(package_dir: Path, *, ref_str: str = f"{FULL_ADDRESS}@v0.1.0",
     )
 
 
+def _install_copy(methods_dir: Path, *, base: Path, fetched_tag: str | None) -> None:
+    """Install the package into `methods_dir`: fetched at `fetched_tag`, or as another installer writes it, recording no fetch."""
+    provenance = MethodProvenance(address=FULL_ADDRESS, tag=fetched_tag, commit_sha=COMMIT_SHA) if fetched_tag is not None else None
+    install_method_package(
+        package_dir=_make_package_dir(base), name="scoring", full_address=FULL_ADDRESS, provenance=provenance, methods_dir=methods_dir
+    )
+
+
 class TestResolveAddressBasedMethod:
-    @pytest.mark.parametrize("reference", [FULL_ADDRESS, f"{FULL_ADDRESS}@v9.9.9"], ids=["untagged", "tag-pinned"])
+    @pytest.mark.parametrize(
+        ("reference", "fetched_tag"),
+        [
+            pytest.param(FULL_ADDRESS, None, id="unpinned"),
+            pytest.param(f"{FULL_ADDRESS}@v0.1.0", None, id="pinned to the version of a copy another installer wrote"),
+            pytest.param(f"{FULL_ADDRESS}@stable", "stable", id="pinned to the tag the copy was fetched at"),
+        ],
+    )
     def test_an_installed_copy_answers_without_fetching(
-        self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture, reference: str
+        self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture, reference: str, fetched_tag: str | None
     ) -> None:
-        """An installed method short-circuits the fetch, a `@tag` reference included: it resolves by its tagless address (installed wins)."""
-        package_dir = _make_package_dir(tmp_path)
-        install_method_package(package_dir=package_dir, name="scoring", methods_dir=isolated_methods_dirs)
+        """An installed method short-circuits the fetch, for an unpinned reference as for one pinning the tag the copy is at."""
+        _install_copy(isolated_methods_dirs, base=tmp_path, fetched_tag=fetched_tag)
         fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package")
 
         resolved = resolve_address_based_method(full_address=reference)
 
         assert resolved.path == (isolated_methods_dirs / "scoring").resolve()
         fetch_mock.assert_not_called()
+
+    @pytest.mark.parametrize("is_fetch_enabled", [True, False])
+    @pytest.mark.parametrize(
+        ("fetched_tag", "expected"),
+        [
+            (
+                None,
+                (
+                    "of version 0.1.0, records no tag and is of another version than the one that tag names, so it is not used. {remedy}, "
+                    "or pin the tag of the version 0.1.0 in every reference"
+                ),
+            ),
+            ("v0.1.0", "of version 0.1.0, was fetched at the tag v0.1.0, so it is not used. {remedy}, or pin the tag v0.1.0 in every reference"),
+        ],
+        ids=["another installer's copy", "fetched at another tag"],
+    )
+    def test_a_pin_the_installed_copy_is_not_at_is_refused(
+        self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture, fetched_tag: str | None, expected: str, is_fetch_enabled: bool
+    ) -> None:
+        """The installed layout holds one copy of a package: a reference pinning another tag never runs it, and it stays in place."""
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=is_fetch_enabled)
+        _install_copy(isolated_methods_dirs, base=tmp_path, fetched_tag=fetched_tag)
+        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package")
+        pinned = f"{FULL_ADDRESS}@v9.9.9"
+
+        assert addresses_to_fetch(full_addresses=[pinned]) == AddressesToFetch(missing=[], to_check=[])
+        with pytest.raises(MethodDependencyFetchError) as exc_info:
+            resolve_address_based_method(full_address=pinned)
+
+        message = str(exc_info.value)
+        assert pinned in message
+        remedy = (
+            "Remove the installed copy so that the pinned tag is fetched"
+            if is_fetch_enabled
+            else "Fetching is disabled on this runtime, so install the package at the pinned tag in place of that copy"
+        )
+        assert expected.format(remedy=remedy) in message
+        assert str(tmp_path) not in message
+        assert (isolated_methods_dirs / "scoring" / "scoring.mthds").is_file()
+        fetch_mock.assert_not_called()
+
+    def test_the_copy_at_the_pinned_tag_answers_among_several_stores(
+        self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        """A store searched first holds another version: the pinned reference is answered by the store holding its tag."""
+        project_dir = tmp_path / "project-methods"
+        _install_copy(project_dir, base=tmp_path / "other", fetched_tag="v0.2.0")
+        _install_copy(isolated_methods_dirs, base=tmp_path, fetched_tag="v0.1.0")
+        fetch_mock = mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package")
+
+        assert resolve_address_based_method(full_address=f"{FULL_ADDRESS}@v0.1.0").path == (isolated_methods_dirs / "scoring").resolve()
+        assert resolve_address_based_method(full_address=FULL_ADDRESS).path == (project_dir / "scoring").resolve()
+        fetch_mock.assert_not_called()
+
+    def test_another_version_installed_during_the_fetch_is_refused(self, isolated_methods_dirs: Path, tmp_path: Path, mocker: MockerFixture) -> None:
+        """Another process installs the package at another tag while this one fetches: its copy is not taken for the pinned one."""
+        mocker.patch("pipelex.methods.fetch_on_miss.is_method_fetch_on_miss_enabled", return_value=True)
+        fetched = _make_fetched(_make_package_dir(tmp_path))
+
+        def fetch_while_another_installs(**_kwargs: object) -> FetchedMethodPackage:
+            _install_copy(isolated_methods_dirs, base=tmp_path / "other", fetched_tag="v0.2.0")
+            return fetched
+
+        mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", side_effect=fetch_while_another_installs)
+
+        with pytest.raises(MethodDependencyFetchError, match="was fetched at the tag v0"):
+            resolve_address_based_method(full_address=f"{FULL_ADDRESS}@v0.1.0")
 
     @pytest.mark.usefixtures("isolated_methods_dirs")
     def test_miss_with_fetch_disabled_raises_the_disabled_diagnostic(self, mocker: MockerFixture) -> None:
