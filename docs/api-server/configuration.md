@@ -154,6 +154,8 @@ PIPELEX_ENV=dev
 # Fetched-package ceilings (enforced by the pipelex runtime on every fetch):
 # PIPELEX_MAX_FETCHED_PACKAGE_FILES=256       # files in the selected package
 # PIPELEX_MAX_FETCHED_PACKAGE_TOTAL_KIB=8192  # bytes across the selected package (default 8 MiB)
+# PIPELEX_MAX_FETCHED_PACKAGE_MATCH_STEPS=5000000  # steps matching the .gitignore and exclude patterns of the
+#                                             # selected package; the packages it ships share as many again
 # PIPELEX_MAX_SCANNED_MANIFESTS=100           # METHODS.toml files considered per repository
 # PIPELEX_MAX_MANIFEST_FILE_KIB=256           # per METHODS.toml read during package location
 #
