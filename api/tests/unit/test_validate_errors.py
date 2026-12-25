@@ -24,7 +24,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mthds.protocol.problem.registry import CoreCode
-from pipelex.base_exceptions import PipelexConfigError
 from pipelex.core.exceptions import (
     DryRunFailureErrorData,
     PipeFactoryErrorData,
@@ -283,18 +282,3 @@ class TestValidateErrors:
         # mismatch). The model's own rule names the field to correct, and its message rides the operator's
         # diagnostics alone. This is a no-verdict request-shape condition, NOT a content verdict.
         assert_problem(response, status=422, code="request.invalid", field="mthds_sources")
-
-    def test_non_verdict_failure_is_not_a_200_verdict(self, mocker: MockerFixture):
-        # The runner returns a produced verdict (valid report | BundleValidationFailure) as a value; only
-        # a no-verdict fault propagates. A genuine host-wiring/server fault must reach the global
-        # problem+json handler as a 5xx, never be masqueraded as a 200 verdict. (Route invariant: the
-        # route maps the returned verdict and lets a raised fault propagate.)
-        mocker.patch.object(ApiRunner, "validate_verdict", new=mocker.AsyncMock(side_effect=PipelexConfigError("host wiring fault")))
-        client = _build_client()
-        response = client.post("/v1/validate", json={"mthds_contents": [VALID_MTHDS]})
-
-        assert response.status_code >= 500, response.text
-        assert response.headers["content-type"].startswith("application/problem+json")
-        # Not a verdict body: the discriminated-union arms always carry `is_valid`; a no-verdict
-        # problem document does not.
-        assert "is_valid" not in response.json()

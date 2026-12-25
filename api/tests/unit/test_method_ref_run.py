@@ -30,7 +30,7 @@ from pytest_mock import MockerFixture
 from pipelex_api.exception_handlers import register_exception_handlers
 from pipelex_api.problem_view import mark_operator_request
 from pipelex_api.routes.pipelex.pipeline import router as pipeline_router
-from tests.unit._constants import STUB_METHOD_ADDRESS, STUB_METHOD_COMMIT_SHA, STUB_METHOD_MANIFEST, VALID_MTHDS
+from tests.unit._constants import SIBLING_MTHDS, STUB_METHOD_ADDRESS, STUB_METHOD_COMMIT_SHA, STUB_METHOD_MANIFEST, VALID_MTHDS
 from tests.unit._problems import assert_problem
 
 _METHOD_REF = f"{STUB_METHOD_ADDRESS}@v0.1.0"
@@ -169,11 +169,12 @@ class TestMethodRefRun:
         assert record_fields["commit_sha"] == STUB_METHOD_COMMIT_SHA
 
     def test_request_pipe_code_overrides_manifest_main_pipe(self, mocker: MockerFixture, install_method_package: Callable[..., Path]):
-        install_method_package(files={"documents.mthds": VALID_MTHDS})
+        install_method_package(files={"documents.mthds": VALID_MTHDS, "sibling.mthds": SIBLING_MTHDS})
         client, snapshot = _build_client(mocker)
-        response = client.post("/v1/execute", json={"method_ref": _METHOD_REF, "pipe_code": "smoke.echo", "inputs": {"text": "hi"}})
+        response = client.post("/v1/execute", json={"method_ref": _METHOD_REF, "pipe_code": "smoke.wrap_echo", "inputs": {"text": "hi"}})
         assert response.status_code == 200, response.text
-        assert snapshot["pipe_code"] == "smoke.echo"
+        # The manifest and the bundle both name `echo`, so only the request can give this one.
+        assert snapshot["pipe_code"] == "smoke.wrap_echo"
 
     def test_start_carries_provenance_on_the_ack(self, mocker: MockerFixture, install_method_package: Callable[..., Path]):
         install_method_package(files={"documents.mthds": VALID_MTHDS})

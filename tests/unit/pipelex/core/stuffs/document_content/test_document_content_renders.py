@@ -63,5 +63,4 @@ class TestDocumentContentRenders:
         """Verify async rendered_json returns the same as sync version."""
         content = DocumentContent(url=DocumentContentCases.SAMPLE_URL)
         result = await content.rendered_json_async()
-        # DocumentContent doesn't override rendered_json, so it uses base class behavior
-        assert isinstance(result, str)
+        assert result == content.rendered_json()

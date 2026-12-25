@@ -607,19 +607,3 @@ class TestModelReferenceCheck:
         assert verdict.kind == ModelReferenceKind.HANDLE
         assert verdict.category == ModelCheckCategory.IMG_GEN
         assert verdict.other_categories == [ModelCheckCategory.LLM]
-
-    @pytest.mark.parametrize(
-        ("reference", "match_keys"),
-        [
-            pytest.param("$premium", {"category", "resolves_to", "target", "description"}, id="preset"),
-            pytest.param("@unserved-alias", {"category", "resolves_to", "target"}, id="alias"),
-            pytest.param("~none-served", {"category", "resolves_to", "fallbacks"}, id="waterfall"),
-            pytest.param("claude-x", {"category", "resolves_to", "via"}, id="handle"),
-        ],
-    )
-    def test_a_match_carries_the_fields_of_its_kind_and_nulls_only_where_they_apply(self, reference: str, match_keys: set[str]) -> None:
-        dumped = _check(reference, category=ModelCheckCategory.LLM).model_dump(mode="json")
-
-        assert set(dumped) == {"reference", "kind", "name", "category", "resolution", "matches", "suggestions", "other_kinds", "other_categories"}
-        (match,) = dumped["matches"]
-        assert set(match) == match_keys

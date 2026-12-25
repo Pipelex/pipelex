@@ -215,6 +215,7 @@ class TestInitCmd:
         mocker.patch("pipelex.cli.commands.init.config_files.config_manager", mock_config_manager)
         mock_customize = mocker.patch("pipelex.cli.commands.init.backends.customize_backends_config")
 
-        init_config(reset=False)
+        assert init_config(reset=False) == 0
 
+        assert (target_dir / "pipelex.toml").read_text() == "[tool.pipelex]\nversion = '0.9'"
         mock_customize.assert_not_called()

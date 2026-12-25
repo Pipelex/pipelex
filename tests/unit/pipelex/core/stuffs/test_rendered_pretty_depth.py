@@ -1,6 +1,8 @@
 import re
 
 from pytest import CaptureFixture
+from rich.pretty import Pretty
+from rich.table import Table
 
 from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.tools.misc.pretty import MAX_RENDER_DEPTH, pretty_print
@@ -58,28 +60,38 @@ class TestNestedRendering:
     """Test that a record holding a record renders at every depth."""
 
     def test_depth_propagation_in_nested_structures(self):
-        """Test that depth increments properly in nested calls."""
-        # Create a structure that tracks depth calls
+        """The record held by another is rendered one level deeper, so it reaches the limit first."""
         nested = NestedData(label="level1", simple=SimpleData(name="level2", value=42))
 
-        # Call with explicit depth
-        result = nested.rendered_pretty(depth=0)
-        assert result is not None
+        table = nested.rendered_pretty(depth=0)
+        assert isinstance(table, Table)
+        _, held = table.columns[1].cells
+        assert isinstance(held, Table)
 
-        # Call at max depth - should fall back to Pretty/JSON
-        result_at_max = nested.rendered_pretty(depth=MAX_RENDER_DEPTH)
-        assert result_at_max is not None
+        table_below_limit = nested.rendered_pretty(depth=MAX_RENDER_DEPTH - 1)
+        assert isinstance(table_below_limit, Table)
+        _, held_at_limit = table_below_limit.columns[1].cells
+        assert isinstance(held_at_limit, Pretty)
+
+        assert isinstance(nested.rendered_pretty(depth=MAX_RENDER_DEPTH), Pretty)
 
     def test_width_decreases_with_depth(self):
         """Test that nested structures get progressively narrower."""
-        # Create nested structure using DeeplyNestedData which allows self-nesting
         level3 = DeeplyNestedData(level=3, nested=None)
         level2 = DeeplyNestedData(level=2, nested=level3)
         level1 = DeeplyNestedData(level=1, nested=level2)
 
-        # Render at different depths - just verify no crashes
-        result_depth0 = level1.rendered_pretty(depth=0)
-        result_depth3 = level1.rendered_pretty(depth=3)
+        widths: list[int] = []
+        rendered = level1.rendered_pretty(depth=0)
+        while isinstance(rendered, Table):
+            assert rendered.width is not None
+            widths.append(rendered.width)
+            rendered = list(rendered.columns[1].cells)[-1]
 
-        assert result_depth0 is not None
-        assert result_depth3 is not None
+        assert len(widths) == 3
+        assert widths[0] > widths[1] > widths[2]
+
+        table_at_depth_three = level1.rendered_pretty(depth=3)
+        assert isinstance(table_at_depth_three, Table)
+        assert table_at_depth_three.width is not None
+        assert table_at_depth_three.width < widths[2]

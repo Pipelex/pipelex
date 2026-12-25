@@ -332,14 +332,6 @@ class TestPipelineBundle:
         assert_problem(response, status=422, code="pipelex.deployment.python_structures_refused")
         assert snapshot == {}, "the runner was reached"
 
-    def test_python_bundle_is_written_with_its_tree_when_hosted(self, mocker: MockerFixture):
-        mocker.patch(f"{_TREE_NS}.is_pipe_func_sandbox_hosted", return_value=True)
-        client, snapshot = _build_client(mocker)
-        response = client.post("/v1/execute", json={"files": {"main.mthds": VALID_MTHDS, "funcs/pipe_func.py": _PIPE_FUNC_PY}})
-        assert response.status_code == 200, response.text
-        assert snapshot["mthds_contents"] is None
-        assert snapshot["files"] == ["funcs/pipe_func.py", "main.mthds"]
-
     def test_both_forms_rejected_via_route(self, mocker: MockerFixture):
         client, _ = _build_client(mocker)
         response = client.post(

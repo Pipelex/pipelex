@@ -77,17 +77,6 @@ class TestInitCredentials:
         result = read_env_file(env_path)
         assert result == entries
 
-    def test_write_env_file_merges_with_existing(self, tmp_path: Path) -> None:
-        """Writing merges: new keys added, existing keys updated."""
-        env_path = tmp_path / ".env"
-        write_env_file(env_path, entries={"OLD": "original", "SHARED": "old_val"})
-        existing = read_env_file(env_path)
-        existing["SHARED"] = "new_val"
-        existing["NEW"] = "fresh"
-        write_env_file(env_path, entries=existing)
-        result = read_env_file(env_path)
-        assert result == {"OLD": "original", "SHARED": "new_val", "NEW": "fresh"}
-
     def testget_required_vars_for_enabled_backends(self, tmp_path: Path) -> None:
         """Extract vars from enabled backends, ignoring disabled ones."""
         backends_toml = tmp_path / "backends.toml"
@@ -198,14 +187,19 @@ class TestInitCredentials:
         assert not env_path.is_file()
 
     def test_prompt_credentials_preserves_existing_env_entries(self, tmp_path: Path, mocker: MockerFixture) -> None:
-        """Existing entries in .env are preserved when new ones are added."""
+        """Saved entries in .env are kept, a saved credential given again is replaced and a new one is added."""
         env_path = tmp_path / ".env"
-        write_env_file(env_path, entries={"EXISTING_KEY": "existing_value"})
+        write_env_file(env_path, entries={"EXISTING_KEY": "existing_value", "OPENAI_API_KEY": "sk-old"})
 
         backends_toml = tmp_path / "backends.toml"
-        backends_toml.write_text('[openai]\nenabled = true\napi_key = "${OPENAI_API_KEY}"\n\n[internal]\nenabled = true\n')
+        backends_toml.write_text(
+            '[openai]\nenabled = true\napi_key = "${OPENAI_API_KEY}"\n\n'
+            '[mistral]\nenabled = true\napi_key = "${MISTRAL_API_KEY}"\n\n'
+            "[internal]\nenabled = true\n"
+        )
         mocker.patch.dict(os.environ, {}, clear=False)
         os.environ.pop("OPENAI_API_KEY", None)
+        os.environ.pop("MISTRAL_API_KEY", None)
 
         mocker.patch(
             "pipelex.cli.commands.init.credentials.config_manager",
@@ -218,12 +212,11 @@ class TestInitCredentials:
         mock_console: MockType = mocker.MagicMock()
         prompt_credentials(console=mock_console, backends_toml_path=backends_toml)
 
-        result = read_env_file(env_path)
-        assert result["EXISTING_KEY"] == "existing_value"
-        assert result["OPENAI_API_KEY"] == "sk-new"
+        assert read_env_file(env_path) == {"EXISTING_KEY": "existing_value", "OPENAI_API_KEY": "sk-new", "MISTRAL_API_KEY": "sk-new"}
 
         # Cleanup
         os.environ.pop("OPENAI_API_KEY", None)
+        os.environ.pop("MISTRAL_API_KEY", None)
 
     def test_prompt_credentials_no_backends(self, tmp_path: Path, mocker: MockerFixture) -> None:
         """No prompts when no backends are enabled."""

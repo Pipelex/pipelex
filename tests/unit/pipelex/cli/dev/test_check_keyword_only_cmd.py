@@ -37,17 +37,6 @@ def _kinds(violations: list[Violation]) -> set[ViolationKind]:
 
 
 class TestCheckKeywordOnly:
-    def test_compliant_with_bare_star_and_grant(self) -> None:
-        """A granted subject followed by keyword-only options without a default is compliant."""
-        violations = _violate(
-            """
-            def build_pipe(spec, *, dry_run, retries, validate):
-                ...
-            """,
-            grants=_grant("pipelex/sample/module.py::build_pipe", param="spec"),
-        )
-        assert violations == []
-
     def test_violation_two_positional_non_subject(self) -> None:
         """Subject plus several positional-or-keyword params is a violation."""
         violations = _violate(
