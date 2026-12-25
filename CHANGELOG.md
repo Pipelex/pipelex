@@ -8,7 +8,7 @@
 
 ### Changed
 
-- **`[runtime.doc_gen_limits] max_markdown_characters` counts what a document's Markdown prints**: every 128 characters of what the Markdown converts into now count as one character, and a cell of a Markdown table as four instead of one, so a document reaches the limit somewhat earlier than before. The refusal's `limit` is now that number of characters. The Markdown an engine converts to HTML with the contract's `markdown_as_html` is held to the same limit, for the whole document, and raises `MarkdownFormattingBudgetError` past it.
+- **`[runtime.doc_gen_limits] max_markdown_characters` counts what a document's Markdown prints**: every 128 characters of what the Markdown converts into now count as one character, and a cell of a Markdown table as four instead of one, so a document reaches the limit somewhat earlier than before. The refusal's `limit` is now that number of characters. The Markdown an engine converts to HTML with the contract's `markdown_as_html` is held to the same limit, for the whole document, and raises `MarkdownFormattingBudgetError` past it. A text a document prints in several places counts at each of them.
 
 ### Fixed
 

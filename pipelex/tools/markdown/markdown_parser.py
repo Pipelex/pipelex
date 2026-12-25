@@ -146,7 +146,7 @@ def render_markdown_as_html(markdown_text: str) -> str:
     parser = get_markdown_parser()
     budget = active_render_budget()
     if budget is None:
-        allowed = _current_allowance().parse(markdown_text=markdown_text, operation=_CONVERTING)
+        allowed = current_markdown_allowance().parse(markdown_text=markdown_text, operation=_CONVERTING)
         html: str = parser.renderer.render(allowed.tokens, parser.options, allowed.env)
         return html
     parsed = charged_parse(markdown_text=markdown_text, budget=budget, operation=_CONVERTING, output_bound=html_length_bound)
@@ -162,10 +162,15 @@ class TokensBound(Protocol):
 
 
 class ParsedMarkdown(NamedTuple):
-    """A Markdown text's tokens, the environment the parser filled, holding its reference definitions, and its output's bound."""
+    """A Markdown text's tokens, the environment the parser filled, holding its reference definitions, and what it was charged.
+
+    `source_units` is what its characters and its tables' cells were charged before the parse, and `output_units` the
+    bound of what the conversion builds out of its tokens.
+    """
 
     tokens: list["Token"]
     env: dict[str, Any]
+    source_units: int
     output_units: int
 
 
@@ -176,24 +181,27 @@ def charged_parse(
     operation: str,
     output_bound: TokensBound,
     cell_units: int = MARKDOWN_UNITS_PER_CHARACTER,
+    parser: MarkdownIt | None = None,
 ) -> ParsedMarkdown:
     """Parse a Markdown text for a conversion charged to `budget`, refusing it at the first step the budget cannot afford.
 
     In this order: its length, before anything reads it, since the table scan reads every line; then the cells of its
     tables, before the parser pads them (`table_cells_bound`), at `cell_units` each; then the parse; and then what the conversion builds out
     of the tokens, bounded from them by `output_bound`, must fit what is left. The caller builds its output and
-    charges what it built.
+    charges what it built. The parser is Pipelex's own (`get_markdown_parser`) unless another is given.
 
     Raises:
         RenderBudgetExceededError: a step would overdraw the budget, `operation` naming the conversion.
     """
-    budget.charge(units=MARKDOWN_UNITS_PER_CHARACTER * len(markdown_text), operation=operation, kind=BudgetKind.OUTPUT)
-    budget.charge(units=cell_units * table_cells_bound(markdown_text=markdown_text), operation=operation, kind=BudgetKind.OUTPUT)
+    text_units = MARKDOWN_UNITS_PER_CHARACTER * len(markdown_text)
+    budget.charge(units=text_units, operation=operation, kind=BudgetKind.OUTPUT)
+    table_units = cell_units * table_cells_bound(markdown_text=markdown_text)
+    budget.charge(units=table_units, operation=operation, kind=BudgetKind.OUTPUT)
     env: dict[str, Any] = {}
-    tokens = get_markdown_parser().parse(markdown_text, env)
+    tokens = (parser or get_markdown_parser()).parse(markdown_text, env)
     output_units = output_bound(tokens=tokens)
     budget.afford(units=output_units, operation=operation, kind=BudgetKind.OUTPUT)
-    return ParsedMarkdown(tokens=tokens, env=env, output_units=output_units)
+    return ParsedMarkdown(tokens=tokens, env=env, source_units=text_units + table_units, output_units=output_units)
 
 
 class MarkdownAllowance:
@@ -211,8 +219,10 @@ class MarkdownAllowance:
         self._setting = setting
         self._budget = RenderBudget(total=MARKDOWN_UNITS_PER_CHARACTER * max_characters)
 
-    def parse(self, *, markdown_text: str, operation: str) -> ParsedMarkdown:
+    def parse(self, *, markdown_text: str, operation: str, parser: MarkdownIt | None = None) -> ParsedMarkdown:
         """Parse a Markdown text and charge it, with the bound of its output, refusing it before the step that would pass the allowance.
+
+        The parser is Pipelex's own unless another is given, as the pretty view gives Rich's.
 
         Raises:
             MarkdownTooLargeError: the text, its tables or what they convert into come to more than what is left.
@@ -224,28 +234,31 @@ class MarkdownAllowance:
                 operation=operation,
                 output_bound=_allowance_output_units,
                 cell_units=ALLOWANCE_CHARACTERS_PER_CELL * MARKDOWN_UNITS_PER_CHARACTER,
+                parser=parser,
             )
         except RenderBudgetExceededError as exc:
-            msg = (
-                f"A Markdown text of {len(markdown_text):,} characters is too large to convert: with the Markdown converted "
-                f"beside it, its text, its tables and what they convert into come to more than about {self.max_characters:,} "
-                f"characters of Markdown ({self._setting})."
-            )
-            raise MarkdownTooLargeError(msg, limit=self.max_characters) from exc
+            raise self._too_large_error(markdown_text=markdown_text) from exc
         self._budget.charge(units=parsed.output_units, operation=operation, kind=BudgetKind.OUTPUT)
         return parsed
 
-    def takes_source(self, *, markdown_text: str) -> bool:
-        """Charge a text another parser reads, for its characters and its tables' cells, or say that the allowance cannot take it."""
-        characters = len(markdown_text)
-        # The length first: counting the cells reads every line.
-        if MARKDOWN_UNITS_PER_CHARACTER * characters <= self._budget.remaining:
-            characters += ALLOWANCE_CHARACTERS_PER_CELL * table_cells_bound(markdown_text=markdown_text)
-        units = MARKDOWN_UNITS_PER_CHARACTER * characters
-        if units > self._budget.remaining:
-            return False
-        self._budget.charge(units=units, operation=_CONVERTING, kind=BudgetKind.OUTPUT)
-        return True
+    def charge_again(self, *, markdown_text: str, parsed: ParsedMarkdown, operation: str) -> None:
+        """Charge a text already parsed for one more place it is converted at, as if it were another text of the same size.
+
+        Raises:
+            MarkdownTooLargeError: the text, its tables and what they convert into come to more than what is left.
+        """
+        try:
+            self._budget.charge(units=parsed.source_units + parsed.output_units, operation=operation, kind=BudgetKind.OUTPUT)
+        except RenderBudgetExceededError as exc:
+            raise self._too_large_error(markdown_text=markdown_text) from exc
+
+    def _too_large_error(self, *, markdown_text: str) -> MarkdownTooLargeError:
+        msg = (
+            f"A Markdown text of {len(markdown_text):,} characters is too large to convert: with the Markdown converted "
+            f"beside it, its text, its tables and what they convert into come to more than about {self.max_characters:,} "
+            f"characters of Markdown ({self._setting})."
+        )
+        return MarkdownTooLargeError(msg, limit=self.max_characters)
 
 
 def _allowance_output_units(*, tokens: Sequence["Token"]) -> int:
@@ -257,12 +270,8 @@ def _configured_allowance() -> MarkdownAllowance:
     return MarkdownAllowance(max_characters=limits.max_characters, setting="[runtime.markdown_conversion] max_characters")
 
 
-def is_markdown_within_allowance(*, markdown_text: str) -> bool:
-    """Whether the allowance shared at the time, or one of the text's own, takes a text another parser reads, charging it if so."""
-    return _current_allowance().takes_source(markdown_text=markdown_text)
-
-
-def _current_allowance() -> MarkdownAllowance:
+def current_markdown_allowance() -> MarkdownAllowance:
+    """The allowance shared at the time (`sharing_markdown_allowance`), or a new one sized by `[runtime.markdown_conversion]`."""
     return _SHARED_ALLOWANCE.get() or _configured_allowance()
 
 

@@ -2,22 +2,25 @@
 
 Rich reads Markdown with a parser of its own, so `pretty_markdown` hands it the tokens instead, parsed as Rich parses them
 except that text fragments are joined in one pass (`join_text_fragments`). The text is charged to the Markdown allowance
-first, for its characters and its tables, and one past it is shown as written.
+for its characters, its tables and what they print, as a conversion to HTML is, and one past it is shown as written.
 
 Rich is the `cli` extra, so it is imported when a text is rendered, never when this module is.
 """
 
 from functools import cache
-from typing import TYPE_CHECKING, Union
+from typing import TYPE_CHECKING, Final, Union
 
 from markdown_it import MarkdownIt
 
-from pipelex.tools.markdown.markdown_parser import is_markdown_within_allowance, join_text_fragments
+from pipelex.tools.markdown.exceptions import MarkdownTooLargeError
+from pipelex.tools.markdown.markdown_parser import current_markdown_allowance, join_text_fragments
 from pipelex.tools.misc.pretty import require_rich_for_rendering
 
 if TYPE_CHECKING:
     from rich.markdown import Markdown
     from rich.text import Text
+
+_FORMATTING: Final = "formatting Markdown for the pretty view"
 
 
 @cache
@@ -34,9 +37,11 @@ def pretty_markdown(*, markdown_text: str) -> Union["Markdown", "Text"]:
     from rich.markdown import Markdown
     from rich.text import Text
 
-    if not is_markdown_within_allowance(markdown_text=markdown_text):
+    try:
+        parsed = current_markdown_allowance().parse(markdown_text=markdown_text, operation=_FORMATTING, parser=_pretty_parser())
+    except MarkdownTooLargeError:
         return Text(markdown_text)
     markdown = Markdown("")
     markdown.markup = markdown_text
-    markdown.parsed = _pretty_parser().parse(markdown_text)
+    markdown.parsed = parsed.tokens
     return markdown

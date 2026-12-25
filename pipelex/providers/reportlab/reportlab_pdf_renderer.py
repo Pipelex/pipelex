@@ -102,7 +102,7 @@ from pipelex.providers.reportlab.pdf_elements import (
 )
 from pipelex.reporting.reporting_protocol import ReportingProtocol
 from pipelex.tools.markdown.exceptions import MarkdownTooLargeError
-from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, markdown_syntax_tree
+from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, ParsedMarkdown, markdown_syntax_tree
 
 PAGE_WIDTH, PAGE_HEIGHT = A4
 LEFT_MARGIN = RIGHT_MARGIN = 18 * mm
@@ -514,23 +514,20 @@ class _ParsedMarkdown:
 
     The texts are parsed under one `MarkdownAllowance` for the whole render, charged for every character and every table
     cell before a text is parsed, and for what its tokens make before it is built: about `max_markdown_characters`
-    characters of Markdown in all (`[runtime.doc_gen_limits]`).
+    characters of Markdown in all (`[runtime.doc_gen_limits]`). A text the document prints in several places is parsed
+    once and charged at each of them, since each prints it.
     """
 
     def __init__(self, *, limits: DocGenLimitsConfig):
         self._allowance = MarkdownAllowance(max_characters=limits.max_markdown_characters, setting="[runtime.doc_gen_limits] max_markdown_characters")
+        self._parsed: dict[str, ParsedMarkdown] = {}
         self._trees: dict[str, SyntaxTreeNode] = {}
 
     def preload(self, *, layout: LayoutDocument) -> None:
-        """Parse every Markdown text of the layout, before the build takes its lock."""
+        """Parse and charge every Markdown text of the layout, before the build takes its lock."""
         for markdown_text in layout.markdown_texts():
-            self.get(markdown_text=markdown_text)
-
-    def get(self, *, markdown_text: str) -> SyntaxTreeNode:
-        tree = self._trees.get(markdown_text)
-        if tree is None:
             try:
-                parsed = self._allowance.parse(markdown_text=markdown_text, operation=_MARKDOWN_CONVERSION)
+                self._take(markdown_text=markdown_text)
             except MarkdownTooLargeError as exc:
                 msg = (
                     f"The PDF engine cannot print a Markdown text of {len(markdown_text):,} characters: with the document's other "
@@ -538,9 +535,19 @@ class _ParsedMarkdown:
                     f"{self._allowance.max_characters:,} characters of Markdown a document may print ([runtime.doc_gen_limits])."
                 )
                 raise MarkdownFormattingBudgetError(msg).with_params(limit=self._allowance.max_characters) from exc
-            tree = markdown_syntax_tree(tokens=parsed.tokens)
-            self._trees[markdown_text] = tree
-        return tree
+
+    def _take(self, *, markdown_text: str) -> None:
+        parsed = self._parsed.get(markdown_text)
+        if parsed is not None:
+            self._allowance.charge_again(markdown_text=markdown_text, parsed=parsed, operation=_MARKDOWN_CONVERSION)
+            return
+        parsed = self._allowance.parse(markdown_text=markdown_text, operation=_MARKDOWN_CONVERSION)
+        self._parsed[markdown_text] = parsed
+        self._trees[markdown_text] = markdown_syntax_tree(tokens=parsed.tokens)
+
+    def tree(self, *, markdown_text: str) -> SyntaxTreeNode:
+        """The syntax tree of a text of the layout `preload` parsed."""
+        return self._trees[markdown_text]
 
 
 class _PagedDocTemplate(BaseDocTemplate):
@@ -651,7 +658,7 @@ class _LayoutWriter:
                             self._tagged(flowable=Paragraph(escape_text(text=paragraph), self._styles.body), origin=f"the text of {where}")
                         )
                 case MarkdownBlock():
-                    tree = self._markdown.get(markdown_text=block.markdown)
+                    tree = self._markdown.tree(markdown_text=block.markdown)
                     for flowable in markdown_nodes_to_flowables(nodes=tree.children, styles=self._styles, available_width=FRAME_WIDTH):
                         flowables.append(self._tagged(flowable=flowable, origin=f"the Markdown of {where}"))
                 case ImageBlock():

@@ -324,6 +324,13 @@ class TestReportlabPdfLimits:
         with pytest.raises(MarkdownFormattingBudgetError):
             render_layout(blocks=[MarkdownBlock(markdown=first_links), MarkdownBlock(markdown=second_links)])
 
+    def test_a_markdown_text_counts_at_every_place_it_prints(self, mocker: MockerFixture) -> None:
+        _use_limits(mocker, max_markdown_characters=12_000)
+        links = reused_reference(uses=100, address_length=1_000)
+        render_layout(blocks=[MarkdownBlock(markdown=links)])
+        with pytest.raises(MarkdownFormattingBudgetError):
+            render_layout(blocks=[MarkdownBlock(markdown=links), SectionBlock(title="Copy", level=1, blocks=[MarkdownBlock(markdown=links)])])
+
     def test_a_long_report_prints(self) -> None:
         pdf_data = render_layout(blocks=[MarkdownBlock(markdown=long_report(length=100_000))])
         assert "Results of period 200" in document_text(pdf_data=pdf_data)
