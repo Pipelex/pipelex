@@ -7,32 +7,25 @@ as it found it.
 
 from __future__ import annotations
 
-import io
 import json
 import logging
 import sys
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-import pytest
 from pydantic import BaseModel
 
-from pipelex.system.configuration.config_loader import ConfigLoader
 from pipelex.tools.log.console_fields import ERROR_MESSAGE_MAX_LENGTH, FIELD_VALUE_MAX_LENGTH, FINDING_MESSAGE_FIELD
 from pipelex.tools.log.json_log_sink import EXCEPTION_KEY, LOGGER_KEY, MESSAGE_KEY, SEVERITY_KEY, TIME_KEY, JsonLogFormatter, JsonLogSink
-from pipelex.tools.log.log import Log
-from pipelex.tools.log.log_config import LogConfig
 from pipelex.tools.log.log_fields import COLLIDING_FIELD_PREFIX, DATA_FIELD
 from pipelex.tools.log.log_redaction import CYCLE_TEXT, REDACTED_TEXT
-from pipelex.tools.misc.toml_utils import load_toml_from_path
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    import io
 
+    import pytest
 
-def _package_log_config() -> LogConfig:
-    config_dict = load_toml_from_path(ConfigLoader().pipelex_root_dir / "pipelex.toml")
-    return LogConfig.model_validate(config_dict["runtime"]["log"])
+    from pipelex.tools.log.log import Log
 
 
 def _own_lines(buffer: io.StringIO) -> list[dict[str, Any]]:
@@ -42,22 +35,6 @@ def _own_lines(buffer: io.StringIO) -> list[dict[str, Any]]:
 
 
 class TestJsonLogSink:
-    @pytest.fixture
-    def json_log(self, caplog: pytest.LogCaptureFixture) -> Iterator[tuple[Log, io.StringIO]]:
-        """A fresh ``Log`` with the json sink installed on a buffer, torn down so the root logger is left as found."""
-        # pytest's ``log_level`` option restores the root logger's level at every phase boundary, undoing the
-        # level ``configure`` sets from inside a fixture; the module's own logger is enabled explicitly and
-        # ``caplog`` restores it at teardown.
-        caplog.set_level(logging.INFO, logger=__name__)
-        buffer = io.StringIO()
-        fresh = Log()
-        fresh.configure(log_config=_package_log_config())
-        fresh.install_sink(JsonLogSink(stream=buffer))
-        try:
-            yield fresh, buffer
-        finally:
-            fresh.reset()
-
     def test_each_record_is_one_json_object_with_the_fixed_keys(self, json_log: tuple[Log, io.StringIO]) -> None:
         fresh, buffer = json_log
         before = datetime.now(tz=UTC)

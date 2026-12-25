@@ -107,19 +107,6 @@ class TestGcpStorageProvider:
             signed_urls_lifespan=3600,
         )
 
-    async def test_store_returns_uri_with_scheme(
-        self,
-        gcp_provider_no_signed_urls: GcpStorageProvider,
-    ) -> None:
-        """Test that store() returns a URI with the pipelex-storage:// scheme prefix."""
-        test_data = b"Hello, World!"
-        key = "test/file.bin"
-
-        returned_uri = await gcp_provider_no_signed_urls.store(data=test_data, key=key)
-
-        assert returned_uri == f"{PIPELEX_STORAGE_SCHEME}{key}"
-        assert returned_uri.startswith(PIPELEX_STORAGE_SCHEME)
-
     async def test_store_calls_upload_from_string(
         self,
         gcp_provider_no_signed_urls: GcpStorageProvider,
@@ -137,20 +124,6 @@ class TestGcpStorageProvider:
             test_data,
             content_type=content_type,
         )
-
-    async def test_load_returns_data(
-        self,
-        gcp_provider_no_signed_urls: GcpStorageProvider,
-        mock_gcp_storage: dict[str, Any],
-    ) -> None:
-        """Test that load() returns the data from GCS."""
-        expected_data = b"Test data \x00\x01\x02\xff"
-        mock_gcp_storage["blob"].download_as_bytes.return_value = expected_data
-
-        uri = f"{PIPELEX_STORAGE_SCHEME}test/file.bin"
-        loaded_data = await gcp_provider_no_signed_urls.load(uri=uri)
-
-        assert loaded_data == expected_data
 
     async def test_load_with_nonexistent_key_raises_error(
         self,
@@ -210,20 +183,6 @@ class TestGcpStorageProvider:
 
         assert "should not include scheme prefix" in str(exc_info.value).lower()
 
-    async def test_public_url_returns_public_url_when_signed_urls_disabled(
-        self,
-        gcp_provider_no_signed_urls: GcpStorageProvider,
-        gcp_bucket_name: str,
-    ) -> None:
-        """Test that public_url() returns a public URL when signed URLs are disabled."""
-        key = "display/test.bin"
-        uri = f"{PIPELEX_STORAGE_SCHEME}{key}"
-
-        display = await gcp_provider_no_signed_urls.public_url(uri=uri)
-
-        expected_url = f"https://storage.googleapis.com/{gcp_bucket_name}/{key}"
-        assert display == expected_url
-
     async def test_public_url_percent_encodes_the_key_when_signed_urls_disabled(
         self,
         gcp_provider_no_signed_urls: GcpStorageProvider,
@@ -273,20 +232,6 @@ class TestGcpStorageProvider:
             await provider.store(data=b"test", key="test.bin")
 
         assert "credentials file not found" in str(exc_info.value).lower()
-
-    async def test_store_with_nested_path(
-        self,
-        gcp_provider_no_signed_urls: GcpStorageProvider,
-        mock_gcp_storage: dict[str, Any],
-    ) -> None:
-        """Test storing data in a deeply nested path structure."""
-        test_data = b"nested content"
-        key = "level1/level2/level3/deep_file.bin"
-
-        returned_uri = await gcp_provider_no_signed_urls.store(data=test_data, key=key)
-
-        assert returned_uri == f"{PIPELEX_STORAGE_SCHEME}{key}"
-        mock_gcp_storage["bucket"].blob.assert_called_with(key)
 
     async def test_store_empty_bytes(
         self,

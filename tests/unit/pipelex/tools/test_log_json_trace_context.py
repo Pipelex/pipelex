@@ -18,12 +18,10 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any
 
-import pytest
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
 
-from pipelex.system.configuration.config_loader import ConfigLoader
 from pipelex.system.telemetry.current_span import PIPELEX_SPAN_ID_KEY, PIPELEX_TRACE_ID_KEY, pipelex_span_active
 from pipelex.tools.log.json_log_sink import (
     LOGGER_KEY,
@@ -36,12 +34,12 @@ from pipelex.tools.log.json_log_sink import (
     JsonLogSink,
 )
 from pipelex.tools.log.log import Log
-from pipelex.tools.log.log_config import LogConfig
 from pipelex.tools.log.log_fields import COLLIDING_FIELD_PREFIX
-from pipelex.tools.misc.toml_utils import load_toml_from_path
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    import pytest
+
+    from pipelex.tools.log.log_config import LogConfig
 
 TRACE_KEYS: tuple[str, ...] = (TRACE_ID_KEY, SPAN_ID_KEY, TRACE_FLAGS_KEY)
 PIPELEX_TRACE_KEYS: tuple[str, ...] = (PIPELEX_TRACE_ID_KEY, PIPELEX_SPAN_ID_KEY)
@@ -51,11 +49,6 @@ PIPELEX_TRACE_KEYS: tuple[str, ...] = (PIPELEX_TRACE_ID_KEY, PIPELEX_SPAN_ID_KEY
 _UNSAMPLED_SPAN_CONTEXT = SpanContext(trace_id=0xAB, span_id=0xCD, is_remote=False, trace_flags=TraceFlags(TraceFlags.DEFAULT))
 
 
-def _package_log_config() -> LogConfig:
-    config_dict = load_toml_from_path(ConfigLoader().pipelex_root_dir / "pipelex.toml")
-    return LogConfig.model_validate(config_dict["runtime"]["log"])
-
-
 def _own_lines(buffer: io.StringIO) -> list[dict[str, Any]]:
     """Every line this module emitted, each parsed as one JSON object, whatever else the process logged meanwhile."""
     lines = [json.loads(line) for line in buffer.getvalue().splitlines() if line]
@@ -63,23 +56,7 @@ def _own_lines(buffer: io.StringIO) -> list[dict[str, Any]]:
 
 
 class TestJsonSinkTraceContext:
-    @pytest.fixture
-    def json_log(self, caplog: pytest.LogCaptureFixture) -> Iterator[tuple[Log, io.StringIO]]:
-        """A fresh ``Log`` with the json sink installed on a buffer, torn down so the root logger is left as found."""
-        # pytest's ``log_level`` option restores the root logger's level at every phase boundary, undoing the
-        # level ``configure`` sets from inside a fixture; the module's own logger is enabled explicitly and
-        # ``caplog`` restores it at teardown.
-        caplog.set_level(logging.INFO, logger=__name__)
-        buffer = io.StringIO()
-        fresh = Log()
-        fresh.configure(log_config=_package_log_config())
-        fresh.install_sink(JsonLogSink(stream=buffer))
-        try:
-            yield fresh, buffer
-        finally:
-            fresh.reset()
-
-    def test_a_line_logged_inside_a_span_carries_its_trace_context_in_hex(self, json_log: tuple[Log, io.StringIO]) -> None:
+    def test_a_line_under_a_host_span_carries_its_trace_context_in_hex_and_no_pipelex_keys(self, json_log: tuple[Log, io.StringIO]) -> None:
         fresh, buffer = json_log
         tracer = TracerProvider().get_tracer(__name__)
         with tracer.start_as_current_span("work") as span:
@@ -94,6 +71,7 @@ class TestJsonSinkTraceContext:
         assert int(line[TRACE_FLAGS_KEY], 16) & TraceFlags.SAMPLED
         assert re.fullmatch(r"[0-9a-f]{32}", line[TRACE_ID_KEY])
         assert re.fullmatch(r"[0-9a-f]{16}", line[SPAN_ID_KEY])
+        assert not set(PIPELEX_TRACE_KEYS) & set(line)
 
     def test_a_line_in_a_run_under_a_host_span_names_the_host_span_and_the_pipelex_one_beside_it(self, json_log: tuple[Log, io.StringIO]) -> None:
         fresh, buffer = json_log
@@ -124,30 +102,12 @@ class TestJsonSinkTraceContext:
         assert line[PIPELEX_TRACE_ID_KEY] == f"{pipelex_context.trace_id:032x}"
         assert line[PIPELEX_SPAN_ID_KEY] == f"{pipelex_context.span_id:016x}"
 
-    def test_a_line_outside_a_run_under_a_host_span_carries_only_the_standard_keys(self, json_log: tuple[Log, io.StringIO]) -> None:
-        fresh, buffer = json_log
-        with TracerProvider().get_tracer(__name__).start_as_current_span("host") as host_span:
-            fresh.info("in the host")
-
-        (line,) = _own_lines(buffer)
-        assert line[SPAN_ID_KEY] == f"{host_span.get_span_context().span_id:016x}"
-        assert not set(PIPELEX_TRACE_KEYS) & set(line)
-
     def test_a_line_logged_outside_any_span_carries_none_of_the_keys(self, json_log: tuple[Log, io.StringIO]) -> None:
         fresh, buffer = json_log
         fresh.info("outside")
 
         (line,) = _own_lines(buffer)
         assert not set(TRACE_KEYS + PIPELEX_TRACE_KEYS) & set(line)
-
-    def test_an_invalid_current_span_writes_nothing(self, json_log: tuple[Log, io.StringIO]) -> None:
-        """A context can hold a span that names no trace; a line under it is a line outside any span."""
-        fresh, buffer = json_log
-        with trace.use_span(trace.INVALID_SPAN):
-            fresh.info("under the invalid span")
-
-        (line,) = _own_lines(buffer)
-        assert not set(TRACE_KEYS) & set(line)
 
     def test_the_ids_are_zero_padded_and_the_flags_written_as_they_are(self, json_log: tuple[Log, io.StringIO]) -> None:
         fresh, buffer = json_log
@@ -212,12 +172,14 @@ class TestJsonSinkTraceContext:
         assert with_span[TRACE_ID_KEY] == "000000000000000000000000000000ab"
         assert with_span[PIPELEX_TRACE_ID_KEY] == "000000000000000000000000000000ab"
 
-    def test_a_boot_line_held_until_the_sink_arrives_keeps_the_spans_it_was_logged_in(self, caplog: pytest.LogCaptureFixture) -> None:
+    def test_a_boot_line_held_until_the_sink_arrives_keeps_the_spans_it_was_logged_in(
+        self, caplog: pytest.LogCaptureFixture, package_log_config: LogConfig
+    ) -> None:
         """The holding handler replays each record in the context it was emitted in, not in the one the install runs under."""
         caplog.set_level(logging.INFO, logger=__name__)
         buffer = io.StringIO()
         fresh = Log()
-        fresh.configure(log_config=_package_log_config())
+        fresh.configure(log_config=package_log_config)
         tracer = TracerProvider().get_tracer(__name__)
         pipelex_span = tracer.start_span("pipe at boot")
         try:

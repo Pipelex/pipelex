@@ -31,41 +31,23 @@ class TestBase64Utils:
         assert result == expected
         assert isinstance(result, str)
 
-    def test_make_base64_url_png(self) -> None:
-        """Test creating a base64 data URL for PNG."""
-        base64_data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
-        file_type = FileType(extension="png", mime="image/png")
-
-        result = make_base64_url(base64_data=base64_data, file_type=file_type)
-
-        assert result == "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
-
-    def test_make_base64_url_jpeg(self) -> None:
-        """Test creating a base64 data URL for JPEG."""
-        base64_data = "/9j/4AAQSkZJRgABAQAAAQABAAD"
-        file_type = FileType(extension="jpg", mime="image/jpeg")
-
-        result = make_base64_url(base64_data=base64_data, file_type=file_type)
-
-        assert result == "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD"
-
-    def test_make_base64_url_pdf(self) -> None:
-        """Test creating a base64 data URL for PDF."""
-        base64_data = "JVBERi0xLjQK"
-        file_type = FileType(extension="pdf", mime="application/pdf")
-
-        result = make_base64_url(base64_data=base64_data, file_type=file_type)
-
-        assert result == "data:application/pdf;base64,JVBERi0xLjQK"
-
-    def test_make_base64_url_webp(self) -> None:
-        """Test creating a base64 data URL for WebP."""
-        base64_data = "UklGRhYAAABXRUJQ"
-        file_type = FileType(extension="webp", mime="image/webp")
-
-        result = make_base64_url(base64_data=base64_data, file_type=file_type)
-
-        assert result == "data:image/webp;base64,UklGRhYAAABXRUJQ"
+    @pytest.mark.parametrize(
+        ("base64_data", "extension", "mime", "expected"),
+        [
+            pytest.param(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ",
+                "png",
+                "image/png",
+                "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ",
+                id="png",
+            ),
+            pytest.param("/9j/4AAQSkZJRgABAQAAAQABAAD", "jpg", "image/jpeg", "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD", id="jpeg"),
+            pytest.param("JVBERi0xLjQK", "pdf", "application/pdf", "data:application/pdf;base64,JVBERi0xLjQK", id="pdf"),
+            pytest.param("UklGRhYAAABXRUJQ", "webp", "image/webp", "data:image/webp;base64,UklGRhYAAABXRUJQ", id="webp"),
+        ],
+    )
+    def test_make_base64_url(self, base64_data: str, extension: str, mime: str, expected: str) -> None:
+        assert make_base64_url(base64_data=base64_data, file_type=FileType(extension=extension, mime=mime)) == expected
 
     @pytest.mark.asyncio
     async def test_make_base64_url_from_path_async_png(self) -> None:
@@ -123,106 +105,40 @@ class TestBase64Utils:
         """Test that non-base64 URLs return False."""
         assert is_prefixed_base64_url(url) is False
 
-    def test_strip_full_data_url(self) -> None:
-        """Test stripping full data URL prefix."""
-        base64_str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="
+    @pytest.mark.parametrize(
+        ("base64_str", "expected"),
+        [
+            pytest.param("data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==", "iVBORw0KGgoAAAANSUhEUg==", id="full-data-url"),
+            pytest.param("image/png;base64,iVBORw0KGgoAAAANSUhEUg==", "iVBORw0KGgoAAAANSUhEUg==", id="scheme-less-header"),
+            pytest.param("iVBORw0KGgoAAAANSUhEUg==", "iVBORw0KGgoAAAANSUhEUg==", id="bare-payload"),
+            pytest.param("data:application/pdf;base64,JVBERi0xLjQK", "JVBERi0xLjQK", id="pdf-data-url"),
+        ],
+    )
+    def test_strip_base64_str_if_needed(self, base64_str: str, expected: str) -> None:
+        assert strip_base64_str_if_needed(base64_str) == expected
 
-        result = strip_base64_str_if_needed(base64_str)
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            pytest.param("data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==", ("iVBORw0KGgoAAAANSUhEUg==", "image/png"), id="png"),
+            pytest.param("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD", ("/9j/4AAQSkZJRgABAQAAAQABAAD", "image/jpeg"), id="jpeg"),
+            pytest.param("data:application/pdf;base64,JVBERi0xLjQK", ("JVBERi0xLjQK", "application/pdf"), id="pdf"),
+            pytest.param("DATA:text/plain;charset=utf-8;BASE64,aGVsbG8=", ("aGVsbG8=", "text/plain;charset=utf-8"), id="header-parameters-and-case"),
+        ],
+    )
+    def test_extract_base64_str_and_mime_type(self, url: str, expected: tuple[str, str]) -> None:
+        assert extract_base64_str_from_base64_url_if_possible(url) == expected
 
-        assert result == "iVBORw0KGgoAAAANSUhEUg=="
-
-    def test_strip_simple_comma_prefix(self) -> None:
-        """Test stripping when there's just a comma prefix."""
-        base64_str = "image/png;base64,iVBORw0KGgoAAAANSUhEUg=="
-
-        result = strip_base64_str_if_needed(base64_str)
-
-        assert result == "iVBORw0KGgoAAAANSUhEUg=="
-
-    def test_no_strip_needed(self) -> None:
-        """Test that plain base64 strings are returned as-is."""
-        base64_str = "iVBORw0KGgoAAAANSUhEUg=="
-
-        result = strip_base64_str_if_needed(base64_str)
-
-        assert result == "iVBORw0KGgoAAAANSUhEUg=="
-
-    def test_strip_with_different_mime_types(self) -> None:
-        """Test stripping with various MIME types."""
-        base64_str = "data:application/pdf;base64,JVBERi0xLjQK"
-
-        result = strip_base64_str_if_needed(base64_str)
-
-        assert result == "JVBERi0xLjQK"
-
-    def test_extract_png_base64_url(self) -> None:
-        """Test extracting from PNG data URL."""
-        url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="
-
-        result = extract_base64_str_from_base64_url_if_possible(url)
-
-        assert result is not None
-        base64_str, mime_type = result
-        assert base64_str == "iVBORw0KGgoAAAANSUhEUg=="
-        assert mime_type == "image/png"
-
-    def test_extract_jpeg_base64_url(self) -> None:
-        """Test extracting from JPEG data URL."""
-        url = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD"
-
-        result = extract_base64_str_from_base64_url_if_possible(url)
-
-        assert result is not None
-        base64_str, mime_type = result
-        assert base64_str == "/9j/4AAQSkZJRgABAQAAAQABAAD"
-        assert mime_type == "image/jpeg"
-
-    def test_extract_pdf_base64_url(self) -> None:
-        """Test extracting from PDF data URL."""
-        url = "data:application/pdf;base64,JVBERi0xLjQK"
-
-        result = extract_base64_str_from_base64_url_if_possible(url)
-
-        assert result is not None
-        base64_str, mime_type = result
-        assert base64_str == "JVBERi0xLjQK"
-        assert mime_type == "application/pdf"
-
-    def test_returns_none_for_non_data_url(self) -> None:
-        """Test that non-data URLs return None."""
-        url = URLs.png_example_1
-
-        result = extract_base64_str_from_base64_url_if_possible(url)
-
-        assert result is None
-
-    def test_returns_none_for_non_base64_data_url(self) -> None:
-        """Test that data URLs without ;base64, return None."""
-        url = "data:text/plain,Hello%20World"
-
-        result = extract_base64_str_from_base64_url_if_possible(url)
-
-        assert result is None
-
-    def test_returns_none_for_a_header_holding_a_comma(self) -> None:
-        """The header ends at its first comma, so a marker after it does not make the URL base64."""
-        result = extract_base64_str_from_base64_url_if_possible("data:application/pdf;,text/plain;base64,aGVsbG8=")
-
-        assert result is None
-
-    def test_extract_keeps_the_header_parameters(self) -> None:
-        result = extract_base64_str_from_base64_url_if_possible("DATA:text/plain;charset=utf-8;BASE64,aGVsbG8=")
-
-        assert result == ("aGVsbG8=", "text/plain;charset=utf-8")
-
-    def test_returns_none_for_empty_string(self) -> None:
-        """Test that empty string returns None."""
-        result = extract_base64_str_from_base64_url_if_possible("")
-
-        assert result is None
-
-    def test_returns_none_for_local_path(self) -> None:
-        """Test that local paths return None."""
-        result = extract_base64_str_from_base64_url_if_possible("/path/to/file.png")
-
-        assert result is None
+    @pytest.mark.parametrize(
+        "url",
+        [
+            pytest.param(URLs.png_example_1, id="non-data-url"),
+            pytest.param("data:text/plain,Hello%20World", id="non-base64-data-url"),
+            # The header ends at its first comma, so a marker after it does not make the URL base64.
+            pytest.param("data:application/pdf;,text/plain;base64,aGVsbG8=", id="comma-in-header"),
+            pytest.param("", id="empty-string"),
+            pytest.param("/path/to/file.png", id="local-path"),
+        ],
+    )
+    def test_extract_returns_none_for_a_value_that_is_not_a_base64_data_url(self, url: str) -> None:
+        assert extract_base64_str_from_base64_url_if_possible(url) is None

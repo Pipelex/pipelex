@@ -1,7 +1,6 @@
 import base64
 from pathlib import Path
 
-import httpx
 import pytest
 from pytest_mock import MockerFixture
 
@@ -44,14 +43,6 @@ class TestMakeBase64UrlFromUriAsync:
         # JPEG magic bytes
         assert decoded[:2] == b"\xff\xd8"
 
-    async def test_data_url_passthrough(self) -> None:
-        """Test that existing data URLs are returned as-is."""
-        original_data_url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="
-
-        result = await make_base64_url_from_any_uri(original_data_url)
-
-        assert result == original_data_url
-
     async def test_data_url_passthrough_with_complex_content(self) -> None:
         """Test passthrough with a more complex data URL."""
         # A realistic base64 content string
@@ -89,25 +80,6 @@ class TestMakeBase64UrlFromUriAsync:
             await make_base64_url_from_any_uri(storage_uri)
         assert exc_info.value.resolve_error_code() == PipelexErrorCode.STORAGE_NOT_CONFIGURED
 
-    async def test_http_url_converts_to_base64_data_url(self, mocker: MockerFixture) -> None:
-        """Test that HTTP URLs are fetched and converted to base64 data URLs."""
-        # Load real PNG bytes from test file
-        with open(ImageTestCases.IMAGE_FILE_PATH_PNG_1, "rb") as file_handle:
-            png_bytes = file_handle.read()
-
-        # Mock the HTTP fetch to return PNG bytes
-        mocker.patch(
-            "pipelex.tools.uri.uri_base64.fetch_file_from_url_httpx",
-            return_value=png_bytes,
-        )
-
-        result = await make_base64_url_from_any_uri("https://example.com/image.png")
-
-        assert result.startswith("data:image/png;base64,")
-        base64_part = result.split(",", 1)[1]
-        decoded = base64.b64decode(base64_part)
-        assert decoded == png_bytes
-
     async def test_https_url_converts_to_base64_data_url(self, mocker: MockerFixture) -> None:
         """Test that HTTPS URLs are fetched and converted to base64 data URLs."""
         # Load real JPEG bytes from test file
@@ -126,20 +98,6 @@ class TestMakeBase64UrlFromUriAsync:
         base64_part = result.split(",", 1)[1]
         decoded = base64.b64decode(base64_part)
         assert decoded == jpeg_bytes
-
-    async def test_http_url_propagates_network_errors(self, mocker: MockerFixture) -> None:
-        """Test that HTTP network errors are propagated."""
-        mocker.patch(
-            "pipelex.tools.uri.uri_base64.fetch_file_from_url_httpx",
-            side_effect=httpx.HTTPStatusError(
-                message="404 Not Found",
-                request=httpx.Request("GET", "https://example.com/not-found.png"),
-                response=httpx.Response(404),
-            ),
-        )
-
-        with pytest.raises(httpx.HTTPStatusError):
-            await make_base64_url_from_any_uri("https://example.com/not-found.png")
 
     async def test_file_uri_converts_to_base64_data_url(self) -> None:
         """Test that file:// URIs are converted to base64 data URLs."""

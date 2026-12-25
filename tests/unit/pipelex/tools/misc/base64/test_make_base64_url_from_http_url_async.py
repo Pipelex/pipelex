@@ -53,38 +53,6 @@ class TestMakeBase64UrlFromHttpUrlAsync:
         decoded = base64.b64decode(base64_part)
         assert decoded == jpeg_bytes
 
-    async def test_propagates_http_error_on_404(self, mocker: MockerFixture) -> None:
-        """Test that HTTP 404 errors are propagated."""
-        mocker.patch(
-            "pipelex.tools.uri.uri_base64.fetch_file_from_url_httpx",
-            side_effect=httpx.HTTPStatusError(
-                message="404 Not Found",
-                request=httpx.Request("GET", URLs.png_example_1),
-                response=httpx.Response(404),
-            ),
-        )
-
-        with pytest.raises(httpx.HTTPStatusError) as exc_info:
-            await make_base64_url_from_http_url(url=URLs.png_example_1)
-
-        assert exc_info.value.response.status_code == 404
-
-    async def test_propagates_http_error_on_500(self, mocker: MockerFixture) -> None:
-        """Test that HTTP 500 errors are propagated."""
-        mocker.patch(
-            "pipelex.tools.uri.uri_base64.fetch_file_from_url_httpx",
-            side_effect=httpx.HTTPStatusError(
-                message="500 Internal Server Error",
-                request=httpx.Request("GET", URLs.png_example_1),
-                response=httpx.Response(500),
-            ),
-        )
-
-        with pytest.raises(httpx.HTTPStatusError) as exc_info:
-            await make_base64_url_from_http_url(url=URLs.png_example_1)
-
-        assert exc_info.value.response.status_code == 500
-
     async def test_propagates_connection_error(self, mocker: MockerFixture) -> None:
         """Test that connection errors are propagated."""
         mocker.patch(

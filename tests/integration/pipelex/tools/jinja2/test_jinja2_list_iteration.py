@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
 from pipelex.core.stuffs.list_content import ListContent
@@ -33,96 +35,47 @@ def _make_list_artefact(texts: list[str]) -> StuffArtefact:
 class TestJinja2ListIteration:
     """Tests for direct iteration over ListContent in Jinja2 templates."""
 
-    def test_direct_iteration_in_template(self) -> None:
-        """Verify that {% for item in list_stuff %} works directly."""
-        artefact = _make_list_artefact(["Apple", "Banana", "Cherry"])
-        template = "{% for item in my_list %}{{ item.text }}, {% endfor %}"
-
+    @pytest.mark.parametrize(
+        ("texts", "template", "expected"),
+        [
+            pytest.param(
+                ["Apple", "Banana", "Cherry"],
+                "{% for item in my_list %}{{ item.text }}, {% endfor %}",
+                "Apple, Banana, Cherry, ",
+                id="direct-iteration",
+            ),
+            pytest.param(
+                ["First", "Second", "Third"],
+                "{% for item in my_list %}{{ loop.index }}. {{ item.text }}\n{% endfor %}",
+                "1. First\n2. Second\n3. Third\n",
+                id="loop-index",
+            ),
+            pytest.param(
+                ["Apple", "Banana"],
+                "{% for item in my_list.items %}{{ item.text }}, {% endfor %}",
+                "Apple, Banana, ",
+                id="items-attribute-still-works",
+            ),
+            pytest.param(["A", "B", "C", "D"], "Count: {{ my_list | length }}", "Count: 4", id="length-filter"),
+            pytest.param(
+                ["First", "Second", "Third"],
+                "First item: {{ my_list[0].text }}, Last item: {{ my_list[-1].text }}",
+                "First item: First, Last item: Third",
+                id="index-access",
+            ),
+            pytest.param([], "Items: {% for item in my_list %}{{ item.text }}{% else %}None{% endfor %}", "Items: None", id="empty-list"),
+            pytest.param(["A", "B"], "{% if my_list | length > 0 %}Has items{% else %}Empty{% endif %}", "Has items", id="conditional-with-length"),
+        ],
+    )
+    def test_list_artefact_renders_in_template(self, texts: list[str], template: str, expected: str) -> None:
+        """A list stuff iterates, counts and indexes directly in a template, without going through `.items`."""
         result = render_jinja2_sync(
             template_source=template,
             template_category=TemplateCategory.LLM_PROMPT,
-            templating_context={"my_list": artefact},
+            templating_context={"my_list": _make_list_artefact(texts)},
         )
 
-        assert result == "Apple, Banana, Cherry, "
-
-    def test_direct_iteration_with_loop_index(self) -> None:
-        """Verify that loop.index works with direct iteration."""
-        artefact = _make_list_artefact(["First", "Second", "Third"])
-        template = "{% for item in my_list %}{{ loop.index }}. {{ item.text }}\n{% endfor %}"
-
-        result = render_jinja2_sync(
-            template_source=template,
-            template_category=TemplateCategory.LLM_PROMPT,
-            templating_context={"my_list": artefact},
-        )
-
-        assert result == "1. First\n2. Second\n3. Third\n"
-
-    def test_backward_compatible_items_iteration(self) -> None:
-        """Verify that {% for item in list_stuff.items %} still works."""
-        artefact = _make_list_artefact(["Apple", "Banana"])
-        template = "{% for item in my_list.items %}{{ item.text }}, {% endfor %}"
-
-        result = render_jinja2_sync(
-            template_source=template,
-            template_category=TemplateCategory.LLM_PROMPT,
-            templating_context={"my_list": artefact},
-        )
-
-        assert result == "Apple, Banana, "
-
-    def test_len_filter_in_template(self) -> None:
-        """Verify that {{ list_stuff | length }} works."""
-        artefact = _make_list_artefact(["A", "B", "C", "D"])
-        template = "Count: {{ my_list | length }}"
-
-        result = render_jinja2_sync(
-            template_source=template,
-            template_category=TemplateCategory.LLM_PROMPT,
-            templating_context={"my_list": artefact},
-        )
-
-        assert result == "Count: 4"
-
-    def test_index_access_in_template(self) -> None:
-        """Verify that {{ list_stuff[0] }} works for index access."""
-        artefact = _make_list_artefact(["First", "Second", "Third"])
-        template = "First item: {{ my_list[0].text }}, Last item: {{ my_list[-1].text }}"
-
-        result = render_jinja2_sync(
-            template_source=template,
-            template_category=TemplateCategory.LLM_PROMPT,
-            templating_context={"my_list": artefact},
-        )
-
-        assert result == "First item: First, Last item: Third"
-
-    def test_empty_list_iteration(self) -> None:
-        """Verify that iterating over empty list works."""
-        artefact = _make_list_artefact([])
-        template = "Items: {% for item in my_list %}{{ item.text }}{% else %}None{% endfor %}"
-
-        result = render_jinja2_sync(
-            template_source=template,
-            template_category=TemplateCategory.LLM_PROMPT,
-            templating_context={"my_list": artefact},
-        )
-
-        assert result == "Items: None"
-
-    def test_conditional_with_length(self) -> None:
-        """Verify that conditional checks with length work."""
-        artefact = _make_list_artefact(["A", "B"])
-        template = "{% if my_list | length > 0 %}Has items{% else %}Empty{% endif %}"
-
-        result = render_jinja2_sync(
-            template_source=template,
-            template_category=TemplateCategory.LLM_PROMPT,
-            templating_context={"my_list": artefact},
-        )
-
-        assert result == "Has items"
+        assert result == expected
 
     def test_first_and_last_filters(self) -> None:
         """Verify that Jinja2 first/last filters work with direct iteration."""
