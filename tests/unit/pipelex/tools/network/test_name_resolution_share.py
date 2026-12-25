@@ -139,6 +139,21 @@ class TestNameResolutionShare:
                 PUBLIC_IP
             ]
 
+    async def test_runs_ending_together_share_the_lookup_of_their_completion_callback(self, stubbed_resolver: _StubbedResolver) -> None:
+        """The deployment's receiver is one host for every run, so runs that end together have it looked up once."""
+        host = f"completion{SLOW_SUFFIX}"
+
+        async def _resolve_receiver(*, run: str) -> list[str]:
+            with log.context(pipeline_run_id=run):
+                return await resolve_to_allowed_ips(host, port=80, timeout=HANG_GUARD_SECONDS, name_owner=NameOwner.DEPLOYMENT)
+
+        requests = [asyncio.ensure_future(_resolve_receiver(run=f"run-{index_run}")) for index_run in range(60)]
+        await asyncio.sleep(0)
+        stubbed_resolver.release.set()
+
+        assert await asyncio.gather(*requests) == [[PUBLIC_IP]] * len(requests)
+        assert stubbed_resolver.hosts_asked == [host]
+
     async def test_a_run_naming_many_hosts_resolves_them_all(self, stubbed_resolver: _StubbedResolver) -> None:
         """A run naming far more hosts at once than its share of threads has each resolved, in turn."""
         hosts = [f"files-{index_host}.example.com" for index_host in range(300)]

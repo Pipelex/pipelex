@@ -18,8 +18,9 @@ too. Work done for a request before its run has an id is counted against the req
 a script's own fetch, shares one count.
 
 **One lookup per name within a run.** Requests of one run that name the same host and port while it is being resolved
-share that lookup, so a host many of a run's values name holds one thread. Lookups are never shared between runs: a run
-would then wait on another's slow lookup rather than on its own.
+share that lookup, so a host many of a run's values name holds one thread. Such lookups are never shared between runs: a
+run would then wait on another's slow lookup rather than on its own. The deployment's names are the same for every run, so
+all runs share their lookups, and runs that end together have the receiver of their completion callback resolved once.
 """
 
 import os
@@ -230,6 +231,15 @@ def current_run_key() -> RunKey | None:
     return RunKey(request_id=log_context.request_id, pipeline_run_id=log_context.pipeline_run_id)
 
 
+def share_key_for(*, name_owner: NameOwner) -> RunKey | None:
+    """What a name ``name_owner`` gives is counted against here: the current run, and one share of them all for the deployment."""
+    match name_owner:
+        case NameOwner.RUN:
+            return current_run_key()
+        case NameOwner.DEPLOYMENT:
+            return None
+
+
 class ProcessResolvers:
     """The process's resolvers, one per :class:`NameOwner`, each made on first use.
 
@@ -249,7 +259,7 @@ class ProcessResolvers:
                 threads_per_run = name_resolution_threads_per_run()
                 thread_name_prefix = "pipelex-name-resolution"
             case NameOwner.DEPLOYMENT:
-                # Every run names the same receiver here, the deployment's own, so no run is held to a share.
+                # Every run names the same receiver here, the deployment's own: one share, of every thread (`share_key_for`).
                 threads = callback_name_resolution_threads()
                 threads_per_run = threads
                 thread_name_prefix = "pipelex-callback-name-resolution"

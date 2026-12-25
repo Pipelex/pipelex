@@ -28,7 +28,7 @@ from typing_extensions import override
 from pipelex.config import name_resolution_timeout_seconds
 from pipelex.tools.network.exceptions import SsrfBlockedError
 from pipelex.tools.network.host_rules import classify_disallowed_host, is_disallowed_host, is_disallowed_ip
-from pipelex.tools.network.name_resolver import NameOwner, current_run_key, name_resolver_for
+from pipelex.tools.network.name_resolver import NameOwner, name_resolver_for, share_key_for
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -73,7 +73,7 @@ async def resolve_to_allowed_ips(
     # Every resolution has a deadline, the smaller of the connect timeout and the configured one: one still waiting for a
     # thread when its deadline passes is given up on without taking one.
     resolution_timeout = name_resolution_timeout_seconds() if timeout is None else min(timeout, name_resolution_timeout_seconds())
-    answer = name_resolver_for(name_owner=name_owner).look_up(run=current_run_key(), host=host, port=port)
+    answer = name_resolver_for(name_owner=name_owner).look_up(run=share_key_for(name_owner=name_owner), host=host, port=port)
     try:
         resolved_ips = await asyncio.wait_for(asyncio.wrap_future(answer), timeout=resolution_timeout)
     except socket.gaierror as exc:
