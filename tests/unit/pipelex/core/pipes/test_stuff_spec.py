@@ -29,6 +29,8 @@ class TestStuffSpecToBundleRepresentation:
             # Various native concepts with fixed-length list
             (NativeConceptCode.TEXT, 5, "native.Text[5]"),
             (NativeConceptCode.IMAGE, 3, "native.Image[3]"),
+            # A count of one is written out
+            (NativeConceptCode.TEXT, 1, "native.Text[1]"),
         ],
     )
     def test_to_bundle_representation_with_various_native_concepts(

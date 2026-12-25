@@ -91,6 +91,22 @@ class ContentWithRequiredAndOptional(StructuredContent):
 
 
 # =============================================================================
+# Tests for ConceptRepresentationFormat enum
+# =============================================================================
+
+
+class TestConceptRepresentationFormat:
+    """Test the ConceptRepresentationFormat enum."""
+
+    def test_each_format_and_its_value(self) -> None:
+        assert {output_format.name: output_format.value for output_format in ConceptRepresentationFormat} == {
+            "JSON": "json",
+            "PYTHON": "python",
+            "SCHEMA": "schema",
+        }
+
+
+# =============================================================================
 # Tests for generate_field_value - basic types
 # =============================================================================
 
