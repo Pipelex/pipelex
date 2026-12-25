@@ -200,8 +200,8 @@ class MarkdownAllowance:
     """How much Markdown may be converted outside a template render, by every conversion that shares it.
 
     It is `max_characters` characters of source, each table cell counting as `ALLOWANCE_CHARACTERS_PER_CELL` of them, and
-    what the conversions make counting too, as HTML (`html_length_bound`), so what they make is bounded whatever the
-    source repeats. `setting` names the configuration `max_characters` comes from, for the refusal to say.
+    what the conversions make counting too, as HTML (`html_length_bound`), so what they make is bounded with what they
+    read. `setting` names the configuration `max_characters` comes from, for the refusal to say.
     """
 
     __slots__ = ("_budget", "_setting", "max_characters")
