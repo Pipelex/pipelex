@@ -30,26 +30,28 @@ bookmark   = { type = "concept", concept_ref = "Bookmark", description = "SCAFFO
 
 [pipe.scaffold_nesting]
 type = "PipeLLM"
-description = "SCAFFOLD_pipe_scaffold_nesting: url-named text fields and optional nested file fields, at two depths"
-inputs = { bookmark = "Bookmark", dossier = "Dossier" }
+description = "SCAFFOLD_pipe_scaffold_nesting: url-named text fields and optional nested file fields, at two depths, beside a variable list of a structure"
+inputs = { bookmark = "Bookmark", dossier = "Dossier", bookmarks = "Bookmark[]" }
 output = "Text"
 prompt = """
 Consider the bookmark:
 @bookmark
 And the dossier:
 @dossier
+Any number of bookmarks:
+@bookmarks
 """
 
+# The fixed-count list has a pipe of its own: its template shows one example element, which the input
+# shaper refuses until it is repeated, and a refused template round-trips none of its slots.
 [pipe.scaffold_fixed_batch]
 type = "PipeLLM"
-description = "SCAFFOLD_pipe_scaffold_fixed_batch: a fixed-count list of a structure carrying optional file fields, beside a variable one"
-inputs = { dossiers = "Dossier[2]", bookmarks = "Bookmark[]" }
+description = "SCAFFOLD_pipe_scaffold_fixed_batch: a fixed-count list of a structure carrying optional file fields"
+inputs = { dossiers = "Dossier[2]" }
 output = "Text"
 prompt = """
 Exactly two dossiers:
 @dossiers
-Any number of bookmarks:
-@bookmarks
 """
 
 # The natives whose payload shape the descriptor states openly, at slot positions — the one place
