@@ -67,7 +67,7 @@ The API server installs it into a store of its own, `pipelex/fetched-methods/` i
 
 A copy installed in `~/.mthds/methods/` answers first, for a reference with no tag and for one pinning the tag that copy is at.
 
-The versions kept are bounded with every other copy, by `PIPELEX_MAX_KEPT_FETCHED_PACKAGES` and `PIPELEX_MAX_KEPT_FETCHED_TOTAL_MIB`. The store also keeps a small record of the copy each reference runs, in `.references/`, at most four for each copy it may keep, the oldest leaving first; a reference whose record left is resolved again.
+The versions kept are bounded with every other copy, by `PIPELEX_MAX_KEPT_FETCHED_PACKAGES` and `PIPELEX_MAX_KEPT_FETCHED_TOTAL_MIB`. The store also keeps a small record of the copy each reference runs, in `.references/`, which leaves with that copy. The records of tags are also held to four for each copy the store may keep, the oldest leaving first; a tag whose record left is resolved again.
 
 ## Private Repositories
 

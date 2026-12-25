@@ -38,7 +38,10 @@ from pipelex.tools.log.error_fields import error_fields
 # Dot-prefixed, so neither the discovery of methods nor the bound on the copies takes it for a package.
 _REFERENCES_DIR_NAME = ".references"
 
-# Several tags may name one commit, and so one copy: the store keeps this many records for each copy it may keep.
+# Ends the name of the record of a reference pinning no tag, which the bound on the records tells from a tag's by it.
+_UNPINNED_SUFFIX = "-unpinned"
+
+# Several tags may name one commit, and so one copy: the store keeps this many records of tags for each copy it may keep.
 _RECORDS_PER_KEPT_COPY = 4
 
 # One record is written at a time in the process, so the first copy an unpinned reference fetched stays the first.
@@ -96,7 +99,8 @@ def reference_key(*, ref: MethodRef) -> str:
 
 
 def _record_path(*, store_root: Path, ref: MethodRef) -> Path:
-    return store_root / _REFERENCES_DIR_NAME / hashlib.sha256(reference_key(ref=ref).encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(reference_key(ref=ref).encode("utf-8")).hexdigest()
+    return store_root / _REFERENCES_DIR_NAME / (digest if ref.tag is not None else f"{digest}{_UNPINNED_SUFFIX}")
 
 
 def _read_copy(*, copy_dir: Path, ref: MethodRef) -> InstalledMethod | None:
@@ -228,7 +232,17 @@ def _write_record(*, store_root: Path, ref: MethodRef, copy_name: str, checked_a
 
 
 def bound_references(*, store_root: Path) -> None:
-    """Remove the records of copies the store no longer holds, then the oldest ones past a few for each copy it may keep."""
+    """Remove the records of copies the store no longer holds, then the oldest ones of tags past a few for each copy it may keep.
+
+    The record of a reference pinning no tag stays as long as its copy. Those are few without a bound of their own: only the
+    package's full address, and its repository's when it lies at the root, name a copy with no tag.
+    """
+    # Under the lock, so a record written meanwhile for a new copy is not removed for the copy it no longer names.
+    with _RECORDING_LOCK:
+        _bound_references(store_root=store_root)
+
+
+def _bound_references(*, store_root: Path) -> None:
     dated_records: list[tuple[float, Path]] = []
     try:
         for record_path in (store_root / _REFERENCES_DIR_NAME).iterdir():
@@ -242,7 +256,8 @@ def bound_references(*, store_root: Path) -> None:
             except OSError:
                 # Removed by another process meanwhile, or not readable: the next pass sees it again if it is still there.
                 continue
-            dated_records.append((recorded_at, record_path))
+            if not record_path.name.endswith(_UNPINNED_SUFFIX):
+                dated_records.append((recorded_at, record_path))
         dated_records.sort(key=itemgetter(0))
         excess_count = max(len(dated_records) - MAX_KEPT_FETCHED_PACKAGES * _RECORDS_PER_KEPT_COPY, 0)
         for _recorded_at, record_path in dated_records[:excess_count]:

@@ -487,6 +487,27 @@ class TestRuntimeStoreVersions:
         assert remote.clone_mock.call_count == 1
         bound_references(store_root=store_root / "no-such-store")
 
+    def test_an_unpinned_reference_keeps_its_first_copy_while_the_store_holds_it(
+        self, store_root: Path, remote: _Remote, mocker: MockerFixture
+    ) -> None:
+        """More tags of its commit than the store records leave it its copy; once that copy is removed, no record of it stays."""
+        mocker.patch("pipelex.methods.fetched_references.MAX_KEPT_FETCHED_PACKAGES", 1)
+        assert _run() == "# main"
+        for tag_index in range(6):
+            remote.tag(f"tag-{tag_index}")
+            assert _run(f"{FULL_ADDRESS}@tag-{tag_index}") == "# main"
+        remote.commit("# main, later")
+
+        assert _run() == "# main"
+        assert remote.clone_mock.call_count == 1
+        assert len(list((store_root / ".references").iterdir())) == 5
+
+        mocker.patch("pipelex.methods.fetched_copies.MAX_KEPT_FETCHED_PACKAGES", 1)
+        mocker.patch("pipelex.methods.fetched_copies.RECENT_USE_SECONDS", 0)
+        assert _run(f"{FULL_ADDRESS}@v1.0.0") == "# one"
+        assert len(list((store_root / ".references").iterdir())) == 1
+        assert _run() == "# main, later"
+
     @pytest.mark.usefixtures("store_root")
     def test_the_persons_copy_answers_only_the_tag_it_is_at(self, tmp_path: Path, remote: _Remote) -> None:
         """An operator installed the package for this runtime: it answers its own version, and another tag is fetched beside it."""
