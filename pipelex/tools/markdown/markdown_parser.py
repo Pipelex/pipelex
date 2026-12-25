@@ -40,10 +40,13 @@ from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import cache
-from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Protocol
 
 from markdown_it import MarkdownIt
+from markdown_it.rules_block import StateBlock
+from markdown_it.token import Token
 from markdown_it.tree import SyntaxTreeNode
+from typing_extensions import override
 
 from pipelex.tools.jinja2.jinja2_render_budget import (
     MARKDOWN_UNITS_PER_CHARACTER,
@@ -53,12 +56,10 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     active_render_budget,
 )
 from pipelex.tools.markdown.exceptions import MarkdownParserDependencyError, MarkdownTooLargeError
-from pipelex.tools.markdown.fenced_lines import without_fenced_lines
 from pipelex.tools.markdown.markdown_conversion_config import markdown_conversion_limits_slot
 
 if TYPE_CHECKING:
     from markdown_it.rules_inline import StateInline
-    from markdown_it.token import Token
 
 _CONVERTING: Final = "converting Markdown to HTML"
 
@@ -84,6 +85,9 @@ LINE_ENDING: Final = re.compile(r"\r\n?|\n")
 
 # What a table's delimiter row is made of, once its container's indentation and `>` markers are left out.
 _DELIMITER_ROW_CHARACTERS: Final = frozenset("|-: \t")
+
+# How many table cells are counted one by one: more than any budget or allowance affords at its default size.
+_MAX_COUNTED_CELLS: Final = 1_000_000
 
 # How deep inline markup may nest in a syntax tree, emphasis inside emphasis inside a link, an image's alt text one
 # level below the image: far beyond what a written text nests, and far within Python's stack for a walk of the tree.
@@ -159,7 +163,7 @@ def render_markdown_as_html(markdown_text: str) -> str:
 class TokensBound(Protocol):
     """At most the work units of what a conversion builds out of parsed tokens, taken without building it."""
 
-    def __call__(self, *, tokens: Sequence["Token"]) -> int: ...
+    def __call__(self, *, tokens: Sequence[Token]) -> int: ...
 
 
 class ParsedMarkdown(NamedTuple):
@@ -169,7 +173,7 @@ class ParsedMarkdown(NamedTuple):
     bound of what the conversion builds out of its tokens.
     """
 
-    tokens: list["Token"]
+    tokens: list[Token]
     env: dict[str, Any]
     source_units: int
     output_units: int
@@ -196,10 +200,11 @@ def charged_parse(
     """
     text_units = MARKDOWN_UNITS_PER_CHARACTER * len(markdown_text)
     budget.charge(units=text_units, operation=operation, kind=BudgetKind.OUTPUT)
-    table_units = cell_units * table_cells_bound(markdown_text=markdown_text)
+    parser = parser or get_markdown_parser()
+    table_units = cell_units * table_cells_bound(markdown_text=markdown_text, parser=parser)
     budget.charge(units=table_units, operation=operation, kind=BudgetKind.OUTPUT)
     env: dict[str, Any] = {}
-    tokens = (parser or get_markdown_parser()).parse(markdown_text, env)
+    tokens = parser.parse(markdown_text, env)
     output_units = output_bound(tokens=tokens)
     budget.afford(units=output_units, operation=operation, kind=BudgetKind.OUTPUT)
     return ParsedMarkdown(tokens=tokens, env=env, source_units=text_units + table_units, output_units=output_units)
@@ -262,7 +267,7 @@ class MarkdownAllowance:
         return MarkdownTooLargeError(msg, limit=self.max_characters)
 
 
-def _allowance_output_units(*, tokens: Sequence["Token"]) -> int:
+def _allowance_output_units(*, tokens: Sequence[Token]) -> int:
     return _ALLOWANCE_UNITS_PER_OUTPUT_CHARACTER * html_length_bound(tokens=tokens)
 
 
@@ -293,13 +298,13 @@ def sharing_markdown_allowance(*, allowance: MarkdownAllowance | None = None) ->
         _SHARED_ALLOWANCE.reset(token)
 
 
-def markdown_syntax_tree(*, tokens: Sequence["Token"]) -> SyntaxTreeNode:
+def markdown_syntax_tree(*, tokens: Sequence[Token]) -> SyntaxTreeNode:
     """The syntax tree of parsed tokens, their inline nesting capped first (`cap_inline_nesting`)."""
     cap_inline_nesting(tokens=tokens)
     return SyntaxTreeNode(tokens)
 
 
-def cap_inline_nesting(*, tokens: Sequence["Token"]) -> None:
+def cap_inline_nesting(*, tokens: Sequence[Token]) -> None:
     """Drop the inline markup of `tokens` that nests deeper than `MAX_INLINE_NESTING`, keeping its text.
 
     markdown-it caps the nesting of blocks at twenty, but emphasis is paired up after its delimiters are read, so it
@@ -334,21 +339,60 @@ def cap_inline_nesting(*, tokens: Sequence["Token"]) -> None:
         parent.children = kept
 
 
-def table_cells_bound(*, markdown_text: str) -> int:
-    """At most the number of cells the tables of `markdown_text` parse into, taken from its lines.
+class _TooManyCellsError(Exception):
+    """A text's tables have more cells than are counted one by one."""
+
+
+class _CellCountingState(StateBlock):
+    """markdown-it's state of a block parse, counting the cells of the tables instead of building their tokens."""
+
+    cell_count = 0
+
+    @override
+    def push(self, ttype: str, tag: str, nesting: Literal[-1, 0, 1]) -> Token:
+        if ttype in {"th_open", "td_open"}:
+            self.cell_count += 1
+            if self.cell_count > _MAX_COUNTED_CELLS:
+                raise _TooManyCellsError
+        if self.parentType == "table":
+            return Token(ttype, tag, nesting)
+        return super().push(ttype, tag, nesting)
+
+
+def table_cells_bound(*, markdown_text: str, parser: MarkdownIt | None = None) -> int:
+    """At most the number of cells the tables of `markdown_text` parse into, taken without building them.
 
     The table rule gives every row as many cells as its header, padding a short row with empty ones, so a
     table costs the parser its cells rather than its characters: a header of two hundred columns over three
     hundred one-character rows makes sixty thousand cells, about sixty megabytes of tokens, out of two
-    kilobytes of text. A table needs a delimiter row, a line of `|`, `-`, `:`, spaces and tabs under its
-    header once its container's indentation and `>` markers are left out, under a header line holding a `|`;
-    it has as many columns as its delimiter row has cells between its `|`, the outer ones left out, since the
-    parser refuses a header of another width; and its rows end at the latest at the next blank line. The lines of a
-    fenced code block make no table, so those certainly in one are left out (`without_fenced_lines`).
+    kilobytes of text.
+
+    A text with no line like a table's delimiter row has none (`_table_lines_bound`). In any other, the parser's own
+    block rules count the cells, so the lines of a code block, which often look like a table's, count for nothing
+    wherever the block is. Past `_MAX_COUNTED_CELLS`, the bound is the one taken from the lines. The parser is Pipelex's
+    own (`get_markdown_parser`) unless another is given: the count is that of the parser the text is then parsed with.
+    """
+    lines_bound = _table_lines_bound(markdown_text=markdown_text)
+    if lines_bound == 0:
+        return 0
+    parser = parser or get_markdown_parser()
+    state = _CellCountingState(LINE_ENDING.sub("\n", markdown_text), parser, {}, [])
+    try:
+        parser.block.tokenize(state, state.line, state.lineMax)
+    except _TooManyCellsError:
+        return lines_bound
+    return state.cell_count
+
+
+def _table_lines_bound(*, markdown_text: str) -> int:
+    """At most the number of cells the tables of `markdown_text` parse into, taken from its lines alone.
+
+    A table needs a delimiter row, a line of `|`, `-`, `:`, spaces and tabs under its header once its container's
+    indentation and `>` markers are left out, under a header line holding a `|`; it has as many columns as its
+    delimiter row has cells between its `|`, the outer ones left out, since the parser refuses a header of another
+    width; and its rows end at the latest at the next blank line.
     """
     lines = LINE_ENDING.split(markdown_text)
-    if "```" in markdown_text or "~~~" in markdown_text:
-        lines = without_fenced_lines(lines=lines)
     total = 0
     # Read from the bottom: the lines under the current one, down to the next blank line.
     lines_below = 0
@@ -367,7 +411,7 @@ def table_cells_bound(*, markdown_text: str) -> int:
     return total
 
 
-def html_length_bound(*, tokens: Sequence["Token"]) -> int:
+def html_length_bound(*, tokens: Sequence[Token]) -> int:
     """At most the length of the HTML the renderer makes of `tokens`, taken without rendering them.
 
     Every token counts its tag, its attributes and its content as if all were escaped, and an image counts
@@ -389,7 +433,7 @@ def html_length_bound(*, tokens: Sequence["Token"]) -> int:
     return total
 
 
-def _inline_text_length(*, tokens: Sequence["Token"]) -> int:
+def _inline_text_length(*, tokens: Sequence[Token]) -> int:
     """The length of the text an image's `alt` is made of: its text, and that of the images inside it."""
     total = 0
     pending: list[Sequence[Token]] = [tokens]

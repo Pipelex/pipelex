@@ -1,13 +1,13 @@
 import html as html_module
-from typing import Any
+from typing import Any, cast
 
-from pydantic import ConfigDict
+from pydantic import BaseModel, ConfigDict
 from typing_extensions import override
 
 from pipelex.core.stuffs.html_rendering import render_value_html
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.tools.misc.markdown_utils import convert_to_markdown
-from pipelex.tools.typing.pydantic_utils import clean_model_to_dict
+from pipelex.tools.typing.pydantic_utils import ValueFormRenderable
 
 
 class CompositeContent(StuffContent):
@@ -48,7 +48,7 @@ class CompositeContent(StuffContent):
 
     @override
     def rendered_markdown(self, *, level: int = 1, is_pretty: bool = False) -> str:
-        return convert_to_markdown(data=clean_model_to_dict(obj=self), level=level, is_pretty=is_pretty)
+        return convert_to_markdown(data=_with_stored_values(value=self, dumped=self.smart_dump()), level=level, is_pretty=is_pretty)
 
     @override
     def rendered_html(self) -> str:
@@ -59,3 +59,28 @@ class CompositeContent(StuffContent):
         if not rows:
             return "<table><tr><td><em>empty</em></td></tr></table>"
         return f"<table>{''.join(rows)}</table>"
+
+
+def _with_stored_values(*, value: Any, dumped: Any) -> Any:
+    """What `value` serialized into, each content held in storage replaced by its value: nothing its models leave out is added."""
+    if isinstance(value, ValueFormRenderable) and not isinstance(value, CompositeContent):
+        return value.rendered_value_form()
+    if isinstance(dumped, dict):
+        dumped_dict = cast("dict[Any, Any]", dumped)
+        parts: dict[Any, Any]
+        if isinstance(value, CompositeContent):
+            parts = value.components
+        elif isinstance(value, BaseModel):
+            parts = {name: getattr(value, name) for name in type(value).model_fields}
+        elif isinstance(value, dict):
+            parts = cast("dict[Any, Any]", value)
+        else:
+            return dumped_dict
+        return {key: _with_stored_values(value=parts[key], dumped=item) if key in parts else item for key, item in dumped_dict.items()}
+    if isinstance(value, list) and isinstance(dumped, list):
+        items = cast("list[Any]", value)
+        dumped_items = cast("list[Any]", dumped)
+        if len(items) != len(dumped_items):
+            return dumped_items
+        return [_with_stored_values(value=item, dumped=dumped_item) for item, dumped_item in zip(items, dumped_items, strict=True)]
+    return dumped

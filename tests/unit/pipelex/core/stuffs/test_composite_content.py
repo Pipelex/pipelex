@@ -3,6 +3,7 @@ from typing import Any, cast
 
 import pytest
 from kajson import kajson
+from pydantic import Field, field_serializer
 
 from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
@@ -11,10 +12,21 @@ from pipelex.core.stuffs.composite_content import CompositeContent
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.markdown_content import MarkdownContent
 from pipelex.core.stuffs.number_content import NumberContent
+from pipelex.core.stuffs.structured_content import StructuredContent
 from pipelex.core.stuffs.stuff_factory import StuffFactory
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.runtime_bridge.primitives.hydration import hydrate_working_memory
 from tests.unit.pipelex.core.stuffs.composite_content_cases import CompositeContentCases
+
+
+class QuoteWithNote(StructuredContent):
+    price: float
+    note: str = Field(exclude=True)
+    report: MarkdownContent
+
+    @field_serializer("price")
+    def serialize_price(self, price: float) -> str:
+        return f"{price:.2f} EUR"
 
 
 class TestCompositeContent:
@@ -182,6 +194,17 @@ class TestCompositeContent:
             assert "The whole report." in CompositeContent.model_validate({"inner": nested}).rendered_markdown()
         assert "pipelex-storage://runs/value.md" in composite.rendered_json()
         assert "The whole report." not in composite.rendered_json()
+
+    def test_rendered_markdown_shows_what_a_component_serializes(self):
+        """A field its model leaves out of the JSON stays out of the Markdown, beside a stored text that is read."""
+        stored_report = MarkdownContent(url="pipelex-storage://runs/value.md", size=18, mime_type="text/markdown", preview="The whole")
+        stored_report.accept_loaded_text(text="The whole report.")
+        quote = QuoteWithNote(price=12.5, note="Kept in the program", report=stored_report)
+        for component in (quote, [quote], {"q1": quote}):
+            markdown = CompositeContent.model_validate({"quote": component}).rendered_markdown()
+            assert "12.50 EUR" in markdown
+            assert "The whole report." in markdown
+            assert "Kept in the program" not in markdown
 
     def test_rendered_html_surfaces_named_sub_contents(self):
         composite = CompositeContent.model_validate(

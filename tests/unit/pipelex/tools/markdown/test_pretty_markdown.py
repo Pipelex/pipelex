@@ -1,4 +1,5 @@
 import pytest
+from markdown_it import MarkdownIt
 from pytest_mock import MockerFixture
 from rich.markdown import Markdown
 from rich.text import Text
@@ -8,7 +9,6 @@ from pipelex.core.stuffs import stuff_content as stuff_content_module
 from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.markdown_content import MarkdownContent
 from pipelex.core.stuffs.text_content import TextContent
-from pipelex.tools.markdown import pretty_markdown as pretty_markdown_module
 from pipelex.tools.markdown.exceptions import MarkdownTooLargeError
 from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, sharing_markdown_allowance
 from pipelex.tools.markdown.pretty_markdown import pretty_markdown
@@ -23,7 +23,7 @@ class TestPrettyMarkdown:
 
     @pytest.mark.parametrize("content_class", [TextContent, MarkdownContent])
     def test_a_text_past_the_limit_is_shown_as_written_and_never_parsed(self, mocker: MockerFixture, content_class: type[TextContent]) -> None:
-        parse_spy = mocker.patch.object(pretty_markdown_module, "_pretty_parser").return_value.parse
+        parse_spy = mocker.spy(MarkdownIt, "parse")
         tables = wide_tables(count=8)
         content = content_class(text=tables)
         pretty = content.rendered_pretty()
