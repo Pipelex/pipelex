@@ -10,9 +10,11 @@ import typer
 from pipelex.cli.error_handlers import (
     ErrorContext,
     handle_model_choice_error,
+    handle_validate_bundle_error,
 )
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.core.pipes.exceptions import PipeOperatorModelChoiceError
+from pipelex.pipeline.exceptions import ValidateBundleError
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -40,3 +42,25 @@ class TestErrorHandlers:
 
         assert exc_info.value.exit_code == 1
         spy.assert_called_once()
+
+    @pytest.mark.builds_problems_without_required_params(
+        reason="a message-only verdict's residual item names no declaration, so it carries no field path"
+    )
+    def test_handle_validate_bundle_error_exits_and_reads_its_items(self, mocker: MockerFixture) -> None:
+        """handle_validate_bundle_error should read the verdict's items and exit with code 1.
+
+        The items are read exactly twice: once for the panel's own sections, and once by the problem the panel prints
+        rows from, since ``to_problem`` builds its ``errors`` through ``problem_items``. Both reads are the same builder
+        over the same error data, so the sections and the problem cannot disagree.
+        """
+        mocker.patch("pipelex.cli.error_handlers.get_error_console")
+        exc = ValidateBundleError(message="validation failed")
+        spy = mocker.spy(exc, "validation_error_items")
+        problem_items_spy = mocker.spy(exc, "problem_items")
+
+        with pytest.raises(typer.Exit) as exc_info:
+            handle_validate_bundle_error(exc)
+
+        assert exc_info.value.exit_code == 1
+        assert spy.call_count == 2
+        problem_items_spy.assert_called_once()

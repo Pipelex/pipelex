@@ -41,11 +41,18 @@ from pipelex.pipe_controllers.absence_taint import (
 )
 from pipelex.pipe_controllers.condition.pipe_condition_blueprint import ConditionExpressionField, describe_expression_parse_failure
 from pipelex.pipe_controllers.condition.special_outcome import SpecialOutcome
-from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, is_independent_of_walk
+from pipelex.pipe_controllers.controller_walk_memo import ControllerWalkMemo, copy_of_needed_inputs, current_library_state, memo_for_walk
 from pipelex.pipe_controllers.one_item_list import OneItemListWrap, drop_request_already_met
 from pipelex.pipe_controllers.pipe_controller import PipeController
 from pipelex.pipe_controllers.returned_multiplicity import is_request_comparable, refuse_unhonoured_request
-from pipelex.pipe_machinery.memory_writes import AlternativeWrites, MemoryWrite, SlotTaint, merge_alternative_writes, write_after_lift
+from pipelex.pipe_machinery.memory_writes import (
+    AlternativeWrites,
+    MemoryWrite,
+    SlotTaint,
+    merge_alternative_writes,
+    size_of_writes,
+    write_after_lift,
+)
 from pipelex.pipe_machinery.pipe_abstract import PipeAbstract
 from pipelex.pipe_machinery.template_guard_lint import lint_authored_template
 from pipelex.pipe_run.pipe_job_factory import PipeJobFactory
@@ -114,7 +121,7 @@ class PipeCondition(PipeController):
         library_state = current_library_state()
         memo = self._walk_memo
         if not memo.is_valid_for(owner=self, library_state=library_state):
-            memo = ControllerWalkMemo(owner=self, library_state=library_state)
+            memo = ControllerWalkMemo.make_for(owner=self, library_state=library_state)
             self._walk_memo = memo
         return memo
 
@@ -161,11 +168,10 @@ class PipeCondition(PipeController):
             visited_pipes = set()
         if self.visit_key in visited_pipes:
             return set()
-        memo = self._current_walk_memo()
-        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
-        if is_kept and memo.required_variables is not None:
+        memo = memo_for_walk(pipe=self, memo=self._current_walk_memo(), visited_pipes=visited_pipes)
+        if memo.required_variables is not None:
             return set(memo.required_variables)
-        visited_pipes_with_current = visited_pipes | {self.visit_key}
+        visited_pipes_with_current = {*memo.stopping_keys, self.visit_key}
         required_variables: set[str] = set()
 
         # Variables from the expression/expression_template
@@ -175,14 +181,15 @@ class PipeCondition(PipeController):
         for pipe_code in self.pipe_dependencies():
             outcome_pipe = get_required_pipe(pipe_code=pipe_code, referring_pipe_code=self.code)
             if isinstance(outcome_pipe, PipeCondition):
-                required_variables.update(outcome_pipe.required_variables(visited_pipes=visited_pipes_with_current))
+                outcome_variables = outcome_pipe.required_variables(visited_pipes=visited_pipes_with_current)
             else:
-                required_variables.update(outcome_pipe.required_variables())
+                outcome_variables = outcome_pipe.required_variables()
+            memo.count_steps(nb_steps=1 + len(outcome_variables))
+            required_variables.update(outcome_variables)
 
         # Exclude internal variables starting with `_`
         public_variables = {var for var in required_variables if not var.startswith("_")}
-        if is_kept:
-            memo.required_variables = frozenset(public_variables)
+        memo.required_variables = frozenset(public_variables)
         return public_variables
 
     @override
@@ -202,11 +209,10 @@ class PipeCondition(PipeController):
             visited_pipes = set()
         if self.visit_key in visited_pipes:
             return {}
-        memo = self._current_walk_memo()
-        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
-        if is_kept and memo.memory_writes is not None:
+        memo = memo_for_walk(pipe=self, memo=self._current_walk_memo(), visited_pipes=visited_pipes)
+        if memo.memory_writes is not None:
             return dict(memo.memory_writes)
-        visited_pipes_with_current = visited_pipes | {self.visit_key}
+        visited_pipes_with_current = {*memo.stopping_keys, self.visit_key}
         input_taints = optional_input_taints(pipe=self)
         outcome_writes: list[AlternativeWrites] = []
         for outcome_pipe_code in sorted(self.pipe_dependencies()):
@@ -214,15 +220,15 @@ class PipeCondition(PipeController):
             if outcome_pipe is None:
                 continue
             writes = outcome_pipe.memory_writes(visited_pipes=visited_pipes_with_current)
+            memo.count_steps(nb_steps=1 + size_of_writes(writes=writes))
             if writes and input_taints:
-                trigger_scan = scan_taint_triggers(outcome_pipe, slot_taints=input_taints, visited_pipes=visited_pipes_with_current)
+                trigger_scan = scan_taint_triggers(outcome_pipe, slot_taints=input_taints, visited_pipes=visited_pipes_with_current, memo=memo)
                 writes = self._writes_after_outcome_lift(outcome_pipe=outcome_pipe, writes=writes, trigger_scan=trigger_scan)
             outcome_writes.append(AlternativeWrites(label=f"outcome '{outcome_pipe.code}' of pipe '{self.code}'", writes=writes))
         if self._continue_reachable:
             outcome_writes.append(AlternativeWrites(label=f"the `continue` outcome of pipe '{self.code}'", writes={}))
         written = merge_alternative_writes(alternatives=outcome_writes)
-        if is_kept:
-            memo.memory_writes = written
+        memo.memory_writes = written
         return dict(written)
 
     @override
@@ -232,20 +238,21 @@ class PipeCondition(PipeController):
         """
         if self.visit_key in visited_pipes:
             return None
-        memo = self._current_walk_memo()
-        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
-        if is_kept and absent_input_name in memo.single_output_absences:
+        memo = memo_for_walk(pipe=self, memo=self._current_walk_memo(), visited_pipes=visited_pipes)
+        if absent_input_name in memo.single_output_absences:
             return memo.single_output_absences[absent_input_name]
+        memo.count_steps(nb_steps=len(self.pipe_dependencies()))
         absence = self._first_outcome_absence(
-            input_taints=absent_input_taints(pipe=self, absent_input_name=absent_input_name), visited_pipes=visited_pipes | {self.visit_key}
+            input_taints=absent_input_taints(pipe=self, absent_input_name=absent_input_name),
+            visited_pipes={*memo.stopping_keys, self.visit_key},
+            memo=memo,
         )
-        if is_kept:
-            memo.single_output_absences[absent_input_name] = absence
+        memo.single_output_absences[absent_input_name] = absence
         return absence
 
-    def _first_outcome_absence(self, *, input_taints: dict[str, SlotTaint], visited_pipes: set[str]) -> SlotTaint | None:
+    def _first_outcome_absence(self, *, input_taints: dict[str, SlotTaint], visited_pipes: set[str], memo: ControllerWalkMemo) -> SlotTaint | None:
         """The absence of the first outcome, in the order of the outcome pipe codes, that may give nothing when asked for one value."""
-        for outcome_pipe, trigger_scan in self._outcome_trigger_scans(input_taints=input_taints, visited_pipes=visited_pipes):
+        for outcome_pipe, trigger_scan in self._outcome_trigger_scans(input_taints=input_taints, visited_pipes=visited_pipes, memo=memo):
             trigger_taint = trigger_scan.trigger_taint
             if trigger_taint is not None:
                 return SlotTaint(
@@ -254,7 +261,12 @@ class PipeCondition(PipeController):
                     chain=(*trigger_taint.chain, f"pipe '{outcome_pipe.code}' may be skipped when '{trigger_scan.trigger_names[0]}' is absent"),
                 )
             absence = asked_single_output_taint(
-                called_pipe=outcome_pipe, is_one_value_asked=True, slot_taints=input_taints, output_slot_name=None, visited_pipes=visited_pipes
+                called_pipe=outcome_pipe,
+                is_one_value_asked=True,
+                slot_taints=input_taints,
+                output_slot_name=None,
+                visited_pipes=visited_pipes,
+                memo=memo,
             )
             if absence is not None:
                 return absence
@@ -322,14 +334,15 @@ class PipeCondition(PipeController):
         return ConditionTaintAnalysis(liftable_steps=tuple(liftable_steps), force_consumptions=tuple(force_consumptions))
 
     def _outcome_trigger_scans(
-        self, *, input_taints: dict[str, SlotTaint], visited_pipes: set[str] | None
+        self, *, input_taints: dict[str, SlotTaint], visited_pipes: set[str] | None, memo: ControllerWalkMemo | None = None
     ) -> list[tuple[PipeAbstract, TaintTriggerScan]]:
         """How each outcome pipe that resolves consumes the inputs that may be absent, in the order of the outcome pipe codes."""
         trigger_scans: list[tuple[PipeAbstract, TaintTriggerScan]] = []
         for outcome_pipe_code in sorted(self.pipe_dependencies()):
             outcome_pipe = get_optional_pipe(pipe_code=outcome_pipe_code)
             if outcome_pipe is not None:
-                trigger_scans.append((outcome_pipe, scan_taint_triggers(outcome_pipe, slot_taints=input_taints, visited_pipes=visited_pipes)))
+                trigger_scan = scan_taint_triggers(outcome_pipe, slot_taints=input_taints, visited_pipes=visited_pipes, memo=memo)
+                trigger_scans.append((outcome_pipe, trigger_scan))
         return trigger_scans
 
     @override
@@ -343,13 +356,12 @@ class PipeCondition(PipeController):
 
         # Built once per state of the current libraries, so an outcome pipe that several controllers reach is walked once
         # rather than once per path leading to it.
-        memo = self._current_walk_memo()
-        is_kept = is_independent_of_walk(pipe=self, memo=memo, visited_pipes=visited_pipes)
-        if is_kept and memo.needed_inputs is not None:
+        memo = memo_for_walk(pipe=self, memo=self._current_walk_memo(), visited_pipes=visited_pipes)
+        if memo.needed_inputs is not None:
             return copy_of_needed_inputs(needed_inputs=memo.needed_inputs)
 
         # Add this pipe to visited set for recursive calls
-        visited_pipes_with_current = visited_pipes | {self.visit_key}
+        visited_pipes_with_current = {*memo.stopping_keys, self.visit_key}
 
         needed_inputs = InputStuffSpecsFactory.make_empty()
 
@@ -371,14 +383,14 @@ class PipeCondition(PipeController):
             pipe = get_required_pipe(pipe_code=pipe_code, referring_pipe_code=self.code)
             # Use the centralized recursion detection
             pipe_needed_inputs = pipe.needed_inputs(visited_pipes=visited_pipes_with_current)
+            memo.count_steps(nb_steps=1 + len(pipe_needed_inputs.root))
 
             for input_name, stuff_spec in pipe_needed_inputs.items:
                 needed_inputs.add_stuff_spec(
                     variable_name=input_name, concept=stuff_spec.concept, multiplicity=stuff_spec.multiplicity, presence=stuff_spec.presence
                 )
 
-        if is_kept:
-            memo.needed_inputs = copy_of_needed_inputs(needed_inputs=needed_inputs)
+        memo.needed_inputs = copy_of_needed_inputs(needed_inputs=needed_inputs)
         return needed_inputs
 
     @override

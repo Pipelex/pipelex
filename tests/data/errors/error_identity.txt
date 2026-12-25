@@ -235,6 +235,7 @@ MemoryTransportError | runtime.unexpected
 MethodDependencyFetchError | method.dependency_missing
 MethodDependencyNotShippedError | method.dependency_missing
 MethodEntryError | one of request.pipe_unspecified, method.ref_ambiguous, request.pipe_ambiguous, request.pipe_not_found, method.pipe_unresolved, method.package_invalid, method.syntax, method.invalid
+MethodFetchBoundsReachedError | method.dependency_missing
 MethodFetchDisabledError | method.dependency_missing
 MethodFetchError | one of method.fetch_failed, pipelex.config.dependency_missing, method.not_found, method.package_invalid
 MethodFetchedPythonRefusedError | pipelex.deployment.custom_code_requires_sandbox
@@ -283,6 +284,7 @@ MthdsParserError | one of method.invalid, method.syntax, method.schema_violation
 MultiplicityCountMismatchError | input.wrong_multiplicity
 NativeConceptDefinitionError | runtime.unexpected
 NativeConceptRedeclarationError | method.name_conflict
+NeededInputsWalkBudgetError | pipelex.deployment.needed_inputs_walk_budget_exceeded
 NeitherUrlNorDataError | provider.response_invalid
 NestedImagePathLimitError | pipelex.deployment.image_paths_over_limit
 NestedKeyConflictError | pipe.template_render_failed

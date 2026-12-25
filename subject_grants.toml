@@ -4660,6 +4660,10 @@ rationale = "Factory from source: builds the result from the pipe output; single
 param = "extra"
 rationale = "Derivation: extracts from the extra mapping; single operand."
 
+["pipelex/pipeline/vacuous_presence_warnings.py::concept_requires_an_excluded_field"]
+param = "concept_ref"
+rationale = "Handed to the lint as a Callable[[str], bool] and called positionally; the concept ref is the single obvious operand."
+
 ["pipelex/pipeline/validate_bundle.py::_pipes_to_dry_run"]
 param = "loaded_pipes"
 rationale = "Verb-object: selects among the loaded pipes; the requested codes stay keyword."

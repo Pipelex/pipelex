@@ -20,23 +20,7 @@ from pipelex.cli.dev_cli.commands.generate_projection_corpus_cmd import (
     DivergenceCollector,
 )
 from pipelex.core.pipes.variable_multiplicity import PresenceMarker
-from pipelex.pipeline.input_form import ListField, ObjectField, ObjectItem, PipeInputFormDescriptor, TextField, TextItem, UnknownField
-
-
-def _list_slot_descriptor(*, name: str, item_count: int | None) -> PipeInputFormDescriptor:
-    """A one-slot descriptor whose only field is a list, fixed-count (`[N]`) or variable (`[]`)."""
-    return PipeInputFormDescriptor(
-        fields=[
-            ListField(
-                name=name,
-                required=True,
-                presence=PresenceMarker.PLAIN,
-                gating=item_count is not None,
-                item=TextItem(required=True),
-                item_count=item_count,
-            )
-        ]
-    )
+from pipelex.pipeline.input_form import ListField, ObjectField, ObjectItem, PipeInputFormDescriptor, TextField, UnknownField
 
 
 def _json_slots_descriptor() -> PipeInputFormDescriptor:
@@ -126,38 +110,9 @@ class TestTheDivergenceGateSeesEveryDifference:
         assert collector.counts == {"file-leaf-not-expanded": 1}
         assert not collector.unclassified
 
-    def test_a_wrong_element_count_at_a_fixed_slot_is_not_absorbed(self) -> None:
-        """`fixed-count-honoured` means the declared count, not merely more than one element."""
+    def test_a_list_longer_than_the_engines_is_unclassified(self) -> None:
+        """Both sides render one example element for a list, so a second one is nobody's declared divergence."""
         collector = DivergenceCollector()
-        collector.register_fixed_counts(pipe_ref="probe.probe_markers", descriptor=_list_slot_descriptor(name="two", item_count=2))
-
-        collector.compare(
-            engine_value=["gadget"],
-            projected_value=["gadget", "gadget", "gadget", "gadget"],
-            path=["probe.probe_markers", COMPACT_SHAPE, "two"],
-        )
-
-        assert "fixed-count-honoured" not in collector.counts
-        assert collector.unclassified
-
-    def test_a_duplicated_variable_list_is_not_misattributed(self) -> None:
-        """A `Concept[]` slot declares no count, so a second element there is nobody's declared divergence."""
-        collector = DivergenceCollector()
-        collector.register_fixed_counts(pipe_ref="probe.probe_markers", descriptor=_list_slot_descriptor(name="many", item_count=None))
-
-        collector.compare(
-            engine_value=["widget"],
-            projected_value=["widget", "widget"],
-            path=["probe.probe_markers", COMPACT_SHAPE, "many"],
-        )
-
-        assert "fixed-count-honoured" not in collector.counts
-        assert collector.unclassified
-
-    def test_an_honoured_fixed_count_keeps_its_class(self) -> None:
-        """The control: the engine emits one element whatever the count, and that is the declared difference."""
-        collector = DivergenceCollector()
-        collector.register_fixed_counts(pipe_ref="probe.probe_markers", descriptor=_list_slot_descriptor(name="two", item_count=2))
 
         collector.compare(
             engine_value=["gadget"],
@@ -165,8 +120,8 @@ class TestTheDivergenceGateSeesEveryDifference:
             path=["probe.probe_markers", COMPACT_SHAPE, "two"],
         )
 
-        assert collector.counts == {"fixed-count-honoured": 1}
-        assert not collector.unclassified
+        assert not collector.counts
+        assert collector.unclassified
 
     def test_a_structured_object_collapsed_to_nothing_is_not_absorbed(self) -> None:
         """`unknown-empty-object` means the engine's placeholder for a dict, not any object gone empty."""

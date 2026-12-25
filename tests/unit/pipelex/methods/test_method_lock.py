@@ -38,10 +38,9 @@ def _fetched(
     *,
     version: str = MethodLockCases.FETCHED_VERSION,
     pinned_tag: str | None = None,
-    fetched_tag: str | None = None,
 ) -> FetchedTree:
     """The tree listed for a copy of the dependency this runtime fetched, at `version`, as a reference pinning `pinned_tag` found it."""
-    copy = FetchedCopy(address=MethodLockCases.ADDRESS, version=version, pinned_tag=pinned_tag, fetched_tag=fetched_tag)
+    copy = FetchedCopy(address=MethodLockCases.ADDRESS, version=version, pinned_tag=pinned_tag)
     return FetchedTree(copy=copy, tree_digest=MethodLockCases.FETCHED_DIGEST)
 
 
@@ -90,18 +89,18 @@ class TestMethodLock:
         ("topic", "fetched", "present", "absent"),
         MethodLockCases.MISMATCH_MESSAGE_CASES,
     )
-    def test_the_refusal_names_the_remedy_that_fits_how_the_copy_was_found(
-        self, tmp_path: Path, topic: str, fetched: tuple[str, str | None, str | None], present: list[str], absent: list[str]
+    def test_the_refusal_names_the_remedy_that_fits_the_reference(
+        self, tmp_path: Path, topic: str, fetched: tuple[str, str | None], present: list[str], absent: list[str]
     ) -> None:
         """The lock verifies what was fetched, never chooses it: another version than the locked one is refused, both named,
-        and the remedy is the one that fits, an installed copy used in place of a pinned tag being named as such.
+        and the remedy is the one that fits the reference, pinned or not.
         """
         lock = MethodLockCases.lock_naming(address=MethodLockCases.ADDRESS, digest=MethodLockCases.LOCKED_DIGEST)
         tree = _tree(root=tmp_path / "caller", lock=lock)
-        version, pinned_tag, fetched_tag = fetched
+        version, pinned_tag = fetched
 
         with pytest.raises(MethodLockMismatchError) as exc_info:
-            ensure_fetched_tree_locked(fetched_tree=_fetched(version=version, pinned_tag=pinned_tag, fetched_tag=fetched_tag), caller_trees=[tree])
+            ensure_fetched_tree_locked(fetched_tree=_fetched(version=version, pinned_tag=pinned_tag), caller_trees=[tree])
 
         message = exc_info.value.message
         assert f"at version {MethodLockCases.LOCKED_VERSION}" in message, topic

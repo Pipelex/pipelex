@@ -10,6 +10,7 @@ Runs fully dry (`PipeRunMode.DRY` + `mock_inputs`), so no inference happens.
 """
 
 import pytest
+from pydantic import TypeAdapter, ValidationError
 from pytest_mock import MockerFixture
 
 from pipelex.config import get_config
@@ -148,6 +149,20 @@ class TestDirectPipeIOArtifacts:
         assert pipe_output.pipe_io_artifacts is None
         assert pipe_output.pipe_io_artifacts_error is not None
         assert "a bug in the builder" in pipe_output.pipe_io_artifacts_error
+
+    async def test_a_builder_error_never_quotes_the_value_it_refused(self, tmp_path_factory: pytest.TempPathFactory, mocker: MockerFixture) -> None:
+        """A pydantic refusal is noted by its reasons alone, as the graph's assembly error is."""
+        self._enable_ndjson_tracing(mocker, str(tmp_path_factory.mktemp("traces_artifacts_validation")))
+        refused_value = "a value the note leaves out"
+        with pytest.raises(ValidationError) as exc_info:
+            TypeAdapter(int).validate_python(refused_value)
+        mocker.patch("pipelex.pipe_run.pipe_run.build_pipe_io_artifacts", side_effect=exc_info.value)
+
+        pipe_output = await self._run(_config(generate_graph=True))
+
+        assert pipe_output.pipe_io_artifacts_error is not None
+        assert "Input should be a valid integer" in pipe_output.pipe_io_artifacts_error
+        assert refused_value not in pipe_output.pipe_io_artifacts_error
 
     async def test_validate_does_not_build_the_artifacts_a_second_time(self, mocker: MockerFixture) -> None:
         """Validate builds the artifacts once, for its report; its graph dry run must not build a set it throws away."""

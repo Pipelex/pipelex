@@ -7,6 +7,7 @@ MAKE_VARIABLE_MULTIPLICITY_TEST_CASES: list[tuple[int | None, bool | None, Varia
     (3, None, 3, "nb_output=3, multiple_output=None -> returns 3"),
     (5, False, 5, "nb_output=5, multiple_output=False -> returns 5 (nb_output takes precedence)"),
     (1, True, None, "nb_output=1, multiple_output=True -> returns None (a count of one is the single form)"),
+    (1, False, None, "nb_output=1, multiple_output=False -> returns None (a count of one is the single form)"),
     (10, None, 10, "nb_output=10, multiple_output=None -> returns 10"),
     # Test cases where multiple_output=True is used
     (None, True, True, "nb_output=None, multiple_output=True -> returns True"),

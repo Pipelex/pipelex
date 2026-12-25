@@ -23,13 +23,18 @@ Two scoping decisions define the rule:
 Nested structures are judged **one level deep**: a required field that is itself an all-optional
 object does not warn in this version (the transitive notion's boundary is arguable, and
 a lint whose boundary is arguable is a lint that gets ignored).
+
+One required field is out of the descriptor's sight: a structure class's field marked `exclude=True`, which no
+description of the class states. A concept backed by such a class refuses the empty object, so the slot is silent.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 from pipelex.base_exceptions import ValidationErrorCategory, ValidationErrorItem
+from pipelex.core.concepts.published_shape import requires_an_excluded_field
 from pipelex.core.pipes.variable_multiplicity import is_force_presence
 from pipelex.core.qualified_ref import QualifiedRef
+from pipelex.interpreter_hub import get_concept_library
 from pipelex.pipeline.input_form import InputFormField, ObjectField, PipeInputFormDescriptor
 from pipelex.validation_error_types import PipeValidationErrorType
 
@@ -38,6 +43,7 @@ def build_vacuous_presence_warnings(
     *,
     input_form: Mapping[str, PipeInputFormDescriptor],
     entry_pipe_refs: Iterable[str],
+    requires_undescribed_field: Callable[[str], bool] | None = None,
 ) -> list[ValidationErrorItem]:
     """Project the entry pipes' input-form descriptors into advisory `warnings` items.
 
@@ -46,6 +52,8 @@ def build_vacuous_presence_warnings(
             (the output of `build_input_form`).
         entry_pipe_refs: The domain-qualified refs of the batch's entry pipes. Refs with no
             descriptor are skipped, so a batch with no `main_pipe` is simply not linted.
+        requires_undescribed_field: Whether the concept of a given ref demands a field its descriptor leaves out
+            (`concept_requires_an_excluded_field`). `None` reads the descriptors alone.
 
     Returns:
         One `input_presence_vacuous` item per (entry pipe, gating slot whose concept demands
@@ -58,9 +66,24 @@ def build_vacuous_presence_warnings(
             continue
         for slot in descriptor.fields:
             item = _warning_for_slot(pipe_ref=pipe_ref, slot=slot)
-            if item is not None:
-                warnings.append(item)
+            if item is None:
+                continue
+            if requires_undescribed_field is not None and slot.concept_ref is not None and requires_undescribed_field(slot.concept_ref):
+                continue
+            warnings.append(item)
     return warnings
+
+
+def concept_requires_an_excluded_field(concept_ref: str) -> bool:
+    """Whether a concept of the current library is backed by a class demanding a field its descriptions leave out.
+
+    Must run while the validation library is current, like the derivation of the descriptors the lint reads.
+    """
+    concept_library = get_concept_library()
+    concept = concept_library.get_optional_concept(concept_ref)
+    if concept is None or not concept.declares_a_structure_class:
+        return False
+    return requires_an_excluded_field(model_class=concept_library.get_structure_class(concept=concept))
 
 
 def _warning_for_slot(*, pipe_ref: str, slot: InputFormField) -> ValidationErrorItem | None:

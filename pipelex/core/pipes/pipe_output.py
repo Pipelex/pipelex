@@ -30,6 +30,8 @@ class PipeOutput(PipeOutputAbstract[WorkingMemory]):
     working_memory_raw: dict[str, Any] | None = None
     pipeline_run_id: str = Field(default=SpecialPipelineId.UNTITLED)
     graph_spec: GraphSpec | None = None
+    # A note on a part the run could not build is named `*_error`: the API server rewrites every field so named for a
+    # caller (`pipelex_api.run_notes`), who never reads the exception's own text.
     graph_assembly_error: str | None = None
     # The I/O artifacts describing the graph's data (`pipe_io_contracts`, `input_form`, `output_form`),
     # built inside the run's library window over the whole run library and carried beside the graph:
