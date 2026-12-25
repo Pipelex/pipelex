@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import httpx
+import httpx2
 import pytest
 from huggingface_hub.errors import HfHubHTTPError, InferenceTimeoutError
 
@@ -20,9 +20,9 @@ if TYPE_CHECKING:
 
 def _make_hf_http_error(status_code: int | None, message: str) -> HfHubHTTPError:
     """Create a minimal HfHubHTTPError for testing with optional status code."""
-    response = httpx.Response(
+    response = httpx2.Response(
         status_code=status_code or 500,
-        request=httpx.Request("POST", "https://router.huggingface.co/test"),
+        request=httpx2.Request("POST", "https://router.huggingface.co/test"),
     )
     exc = HfHubHTTPError(message, response=response)
     if status_code is None:

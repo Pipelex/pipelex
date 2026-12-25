@@ -9,6 +9,7 @@ from pipelex.core.concepts.concept_provider_abstract import ConceptProviderAbstr
 from pipelex.core.concepts.concept_representation_generator import ConceptRepresentationFormat
 from pipelex.core.concepts.file_format_fields import FileFormatField
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
+from pipelex.core.concepts.published_shape import PublishedJsonSchema
 from pipelex.core.pipes.variable_multiplicity import (
     PresenceMarker,
     VariableMultiplicity,
@@ -191,7 +192,7 @@ class StuffSpec(BaseModel):
         concept_provider: ConceptProviderAbstract,
         output_format: ConceptRepresentationFormat,
         max_fields: int | None,
-        schema_generator: type[GenerateJsonSchema] = GenerateJsonSchema,
+        schema_generator: type[GenerateJsonSchema] = PublishedJsonSchema,
     ) -> dict[str, Any]:
         """Render a representation of this stuff spec.
 
@@ -209,8 +210,8 @@ class StuffSpec(BaseModel):
             output_format: The format to generate (JSON, PYTHON, or SCHEMA)
             max_fields: For the JSON and PYTHON formats, the most fields the example renders before a nested class is
                 named rather than expanded; `None` expands every nested class, which only a SCHEMA render may pass.
-            schema_generator: For the SCHEMA format, pydantic's JSON Schema generator: the default states the content
-                class as the runtime holds it, `CallerInputJsonSchema` what a caller sends. The other formats ignore it.
+            schema_generator: For the SCHEMA format, the JSON Schema generator: the default states the content class as
+                the runtime holds it, less its fields marked `exclude=True`, `CallerInputJsonSchema` what a caller sends. The other formats ignore it.
 
         Returns:
             Dictionary with concept and content structure,
