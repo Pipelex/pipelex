@@ -1,4 +1,4 @@
-"""Markdown texts of known sizes: links to one address, wide tables, and a long ordinary report."""
+"""Markdown texts of known sizes: links to one address, wide tables, a long ordinary report, and one quoting a long file."""
 
 _REPORT_SECTION = """## Results of period {number}
 
@@ -13,6 +13,18 @@ Revenue grew by 12% over the period, while costs stayed flat.
 | North | 12 | 3400 |
 | South | 7 | 1200 |
 
+"""
+
+_MANIFEST = """apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: probe-{number}
+  namespace: production
+data:
+  check.sh: |
+    set -e
+    curl -s http://svc-{number}:8080/health | grep ok
+---
 """
 
 
@@ -36,3 +48,8 @@ def long_report(*, length: int) -> str:
         sections.append(section)
         total += len(section)
     return "".join(sections)
+
+
+def fenced_manifests(*, count: int) -> str:
+    """A report quoting a stream of YAML documents in one code block, a `---` line under a line holding a `|` ending each."""
+    return "# Manifests\n\n```yaml\n" + "".join(_MANIFEST.format(number=number) for number in range(count)) + "```\n\nThat is all.\n"

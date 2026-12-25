@@ -19,7 +19,7 @@ from pipelex.config import DOC_GEN_LIMITS_FALLBACK
 from pipelex.errors.problem import ProblemView
 from pipelex.providers.reportlab import reportlab_pdf_renderer
 from pipelex.tools.markdown.markdown_parser import MarkdownAllowance
-from tests.helpers.markdown_documents import long_report, reused_reference
+from tests.helpers.markdown_documents import fenced_manifests, long_report, reused_reference
 from tests.unit.pipelex.providers.reportlab.reportlab_test_helpers import (
     ResourceRead,
     StubRenderResources,
@@ -334,3 +334,8 @@ class TestReportlabPdfLimits:
     def test_a_long_report_prints(self) -> None:
         pdf_data = render_layout(blocks=[MarkdownBlock(markdown=long_report(length=100_000))])
         assert "Results of period 200" in document_text(pdf_data=pdf_data)
+
+    def test_a_long_code_block_prints_whatever_its_lines_look_like(self) -> None:
+        text = document_text(pdf_data=render_layout(blocks=[MarkdownBlock(markdown=fenced_manifests(count=400))]))
+        assert "probe-399" in text
+        assert "That is all." in text

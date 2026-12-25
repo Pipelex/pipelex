@@ -11,7 +11,7 @@ from pipelex.tools.markdown.exceptions import MarkdownTooLargeError
 from pipelex.tools.markdown.markdown_conversion_config import MARKDOWN_CONVERSION_FALLBACK, MarkdownConversionLimitsSlot
 from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, get_markdown_parser, render_markdown_as_html, sharing_markdown_allowance
 from pipelex.tools.misc.toml_utils import load_toml_from_path
-from tests.helpers.markdown_documents import long_report, reused_reference, wide_tables
+from tests.helpers.markdown_documents import fenced_manifests, long_report, reused_reference, wide_tables
 
 
 class TestMarkdownAllowance:
@@ -44,6 +44,10 @@ class TestMarkdownAllowance:
 
     def test_a_long_report_converts_to_the_html_the_parser_makes(self) -> None:
         report = long_report(length=300_000)
+        assert render_markdown_as_html(report) == get_markdown_parser().render(report)
+
+    def test_a_long_code_block_converts_whatever_its_lines_look_like(self) -> None:
+        report = fenced_manifests(count=400)
         assert render_markdown_as_html(report) == get_markdown_parser().render(report)
 
     def test_a_markdown_value_is_converted_under_the_same_limit(self) -> None:

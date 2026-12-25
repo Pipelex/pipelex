@@ -53,6 +53,7 @@ from pipelex.tools.jinja2.jinja2_render_budget import (
     active_render_budget,
 )
 from pipelex.tools.markdown.exceptions import MarkdownParserDependencyError, MarkdownTooLargeError
+from pipelex.tools.markdown.fenced_lines import without_fenced_lines
 from pipelex.tools.markdown.markdown_conversion_config import markdown_conversion_limits_slot
 
 if TYPE_CHECKING:
@@ -342,9 +343,12 @@ def table_cells_bound(*, markdown_text: str) -> int:
     kilobytes of text. A table needs a delimiter row, a line of `|`, `-`, `:`, spaces and tabs under its
     header once its container's indentation and `>` markers are left out, under a header line holding a `|`;
     it has as many columns as its delimiter row has cells between its `|`, the outer ones left out, since the
-    parser refuses a header of another width; and its rows end at the latest at the next blank line.
+    parser refuses a header of another width; and its rows end at the latest at the next blank line. The lines of a
+    fenced code block make no table, so those certainly in one are left out (`without_fenced_lines`).
     """
     lines = LINE_ENDING.split(markdown_text)
+    if "```" in markdown_text or "~~~" in markdown_text:
+        lines = without_fenced_lines(lines=lines)
     total = 0
     # Read from the bottom: the lines under the current one, down to the next blank line.
     lines_below = 0

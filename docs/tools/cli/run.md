@@ -321,7 +321,9 @@ A main output may hold a `Text`, `Markdown`, `Html` or `JSON` value that lives i
 
 ### Long Markdown in the main output
 
-A local run formats the `Markdown` values of its main output as HTML up to the limit `[runtime.markdown_conversion]` sets, about 500,000 characters by default (see [MarkdownContent](../../building-methods/concepts/native-concepts.md#markdowncontent)). Past it, the run still succeeds and saves every file: `main_stuff.html` and the HTML tab of `main_stuff_viewer.html` show the output's Markdown as plain text, with a line saying so, and the output printed in the terminal shows as written a `Text` or `Markdown` value that passes the limit with the values printed before it. `pipelex-agent run` does the same with the `html` it returns.
+A local run formats the `Markdown` values of its main output as HTML up to the limit `[runtime.markdown_conversion]` sets, about 500,000 characters by default (see [MarkdownContent](../../building-methods/concepts/native-concepts.md#markdowncontent)). Past it, the run still succeeds and saves its files: `main_stuff.html` and the HTML tab of `main_stuff_viewer.html` show the output's Markdown as plain text, with a line saying so, and the output printed in the terminal shows as written a `Text` or `Markdown` value that passes the limit with the values printed before it. `pipelex-agent run` does the same with the `html` it returns.
+
+The viewer page has a limit of its own, the [budget of one template render](../../under-the-hood/template-sandbox.md#the-render-budget), since it holds the output as JSON, as HTML and as text. An output of millions of characters can pass it. `pipelex run --save-main-stuff` builds the page before it writes any `main_stuff` file, so it then exits with code `1`, as `input.too_large`, and saves none of them, though the output has already been printed in the terminal unless `--no-pretty-print` is set. `pipelex-agent run` builds no viewer page and returns such an output whole.
 
 ### Absent main output
 
