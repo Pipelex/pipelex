@@ -4,7 +4,7 @@ from collections.abc import Generator, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ForwardRef, Literal, NoReturn, get_args, get_origin
+from typing import TYPE_CHECKING, Any, ForwardRef, Literal, NamedTuple, NoReturn, get_args, get_origin
 
 from kajson.class_registry import ClassRegistry
 from kajson.kajson_manager import KajsonManager
@@ -32,6 +32,7 @@ from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.concepts.concept_meaning_resolution import resolve_meaning_facts
 from pipelex.core.concepts.helpers import make_qualified_structure_class_name
 from pipelex.core.concepts.native.concept_native import NativeConceptCode
+from pipelex.core.concepts.resolved_fields import ResolvedField, resolve_structure_fields
 from pipelex.core.domains.domain import SpecialDomain
 from pipelex.core.domains.domain_blueprint import DomainBlueprint
 from pipelex.core.domains.domain_factory import DomainFactory
@@ -273,6 +274,36 @@ def _holds_only_native_concepts(*, library: Library) -> bool:
     return all(SpecialDomain.is_native(domain_code=concept.domain_code) for concept in library.concept_library.list_concepts())
 
 
+class _PackageIdentity(NamedTuple):
+    """The package a dependency is, by its manifest: one package may be called by its repository's address or by its own."""
+
+    address: str
+    name: str | None
+
+
+def _package_identity(*, resolved_dep: ResolvedDependency) -> _PackageIdentity:
+    return _PackageIdentity(address=resolved_dep.address.casefold(), name=resolved_dep.manifest.name if resolved_dep.manifest is not None else None)
+
+
+class _StructureShape(NamedTuple):
+    """What a concept's structure class is generated from, descriptions included, since a model filling it reads them."""
+
+    class_name: str
+    description: str | None
+    refines: str | None
+    fields: list[ResolvedField]
+
+
+def _structure_shape(*, concept: "Concept") -> _StructureShape:
+    if concept.is_described_only:
+        # Such a concept refines `Text` or nothing depending on whether its class was registered already, which says nothing of it.
+        return _StructureShape(class_name=concept.structure_class_name, description=concept.description, refines=None, fields=[])
+    fields: list[ResolvedField] = []
+    if concept.declared_structure is not None:
+        fields = resolve_structure_fields(concept.declared_structure, local_domain=concept.domain_code)
+    return _StructureShape(class_name=concept.structure_class_name, description=concept.description, refines=concept.refines, fields=fields)
+
+
 def _dependency_entries_first(*, concepts_by_key: "Mapping[str, Concept]") -> list["Concept"]:
     """A library's concepts with its dependencies' aliased entries (`alias->domain.Code`) before its own.
 
@@ -416,6 +447,8 @@ class LibraryManager(LibraryManagerAbstract):
         # library_id -> alias -> the tree loaded for a dependency from a copy this runtime fetched, against which a later
         # load batch calling the same alias, which runs that tree, checks the locks of its own callers.
         self._fetched_dependency_trees: dict[str, dict[str, FetchedTree]] = {}
+        # library_id -> alias -> the package a dependency called by address is, whichever way its address is written.
+        self._dependency_packages: dict[str, dict[str, _PackageIdentity]] = {}
 
     ############################################################
     # Manager lifecycle
@@ -455,6 +488,7 @@ class LibraryManager(LibraryManagerAbstract):
             self._submitted_trees.pop(library_id, None)
             self._library_dir_submissions.pop(library_id, None)
             self._fetched_dependency_trees.pop(library_id, None)
+            self._dependency_packages.pop(library_id, None)
             # The library's runs are over: its hold on a method tree's Python, if a PipeFunc step took one, is released,
             # and so are the trees it held for its runs to read.
             TREE_PYTHON_HOLD.release(holder=library_id)
@@ -484,6 +518,7 @@ class LibraryManager(LibraryManagerAbstract):
         self._submitted_trees = {}
         self._library_dir_submissions = {}
         self._fetched_dependency_trees = {}
+        self._dependency_packages = {}
         TREE_PYTHON_HOLD.release_all()
         LOCAL_METHOD_FILES.release_all()
         CRATE_CLASS_CACHE.clear()
@@ -1897,6 +1932,9 @@ class LibraryManager(LibraryManagerAbstract):
         dep_concepts = self._load_concepts_from_blueprints(dep_blueprints)
         # A dependency's meaning facts name its own concepts and nothing else, as its forward references do.
         dep_concepts = resolve_meaning_facts(concepts=dep_concepts, visible_concepts_by_ref={})
+        self._ensure_versions_share_structures(
+            library=library, library_id=library_id, alias=alias, package=_package_identity(resolved_dep=resolved_dep), concepts=dep_concepts
+        )
         child_library.concept_library.add_concepts(concepts=dep_concepts)
         self._run_concept_stage(
             loaded_concepts=dep_concepts, visible_concepts=dep_concepts, concept_sources=crate.source_map, refuses_unresolved_structures=False
@@ -2027,6 +2065,7 @@ class LibraryManager(LibraryManagerAbstract):
 
         # Register child library for isolation
         library.dependency_libraries[alias] = child_library
+        self._dependency_packages.setdefault(library_id, {})[alias] = _package_identity(resolved_dep=resolved_dep)
         if fetched_tree is not None:
             # A later load batch calling this alias runs this tree, so the locks of its callers are checked against it.
             self._fetched_dependency_trees.setdefault(library_id, {})[alias] = fetched_tree
@@ -2115,6 +2154,10 @@ class LibraryManager(LibraryManagerAbstract):
         if not first_references:
             return
 
+        # Where one copy of a package answers all its references, one fetched at a tag answers those pinning none too, while
+        # one fetched with no tag answers no pin: the pinned references are resolved first.
+        resolution_order = sorted(first_references, key=lambda alias: split_address_reference(full_address=alias).tag is None)
+
         # Derive extra search dirs from bundle source paths, which only a load that may read this host's methods searches.
         extra_search_dirs: list[Path] | None
         match address_dependency_sources:
@@ -2131,14 +2174,14 @@ class LibraryManager(LibraryManagerAbstract):
                 pass
             case AddressDependencySources.ANYWHERE:
                 to_fetch = addresses_to_fetch(
-                    full_addresses=[alias for alias in first_references if alias not in library.dependency_libraries],
+                    full_addresses=[alias for alias in resolution_order if alias not in library.dependency_libraries],
                     methods_dirs=methods_dirs,
                     extra_search_dirs=extra_search_dirs,
                     load_fetches=load_fetches,
                 )
-                if len(to_fetch) > MAX_FETCHES_PER_LOAD:
+                if len(to_fetch.missing) > MAX_FETCHES_PER_LOAD:
                     too_many_items: list[PipesAndConceptValidationErrorData] = []
-                    for full_address in to_fetch:
+                    for full_address in [alias for alias in first_references if alias in to_fetch.missing]:
                         reference, blueprint = first_references[full_address]
                         too_many_items.append(
                             PipesAndConceptValidationErrorData(
@@ -2147,7 +2190,7 @@ class LibraryManager(LibraryManagerAbstract):
                                 source=blueprint.source,
                                 pipe_code=reference.referring_pipe_code,
                                 missing_pipe_code=reference.pipe_ref,
-                                message=too_many_fetches_message(full_address=full_address, fetch_count=len(to_fetch)),
+                                message=too_many_fetches_message(full_address=full_address, fetch_count=len(to_fetch.missing)),
                                 field_path=reference.field_path,
                             )
                         )
@@ -2156,10 +2199,13 @@ class LibraryManager(LibraryManagerAbstract):
                         pipe_concept_validation_errors=too_many_items,
                     )
                 # Under `fetching_off_the_load`, the fetches are handed out here, before any, and run off this load's thread.
-                defer_fetches(full_addresses=to_fetch, extra_search_dirs=extra_search_dirs, load_fetches=load_fetches)
+                defer_fetches(full_addresses=[*to_fetch.missing, *to_fetch.to_check], extra_search_dirs=extra_search_dirs, load_fetches=load_fetches)
+                # Checking a tag whose copy is held comes last here too, so it takes no time from the fetch of a missing package.
+                resolution_order.sort(key=lambda alias: alias in to_fetch.to_check)
 
-        unresolved_items: list[PipesAndConceptValidationErrorData] = []
-        for full_address, (reference, blueprint) in first_references.items():
+        unresolved: dict[str, PipesAndConceptValidationErrorData] = {}
+        for full_address in resolution_order:
+            reference, blueprint = first_references[full_address]
             if full_address in library.dependency_libraries:
                 # An earlier batch of this library loaded the package, and this batch runs the tree it loaded: when that
                 # tree is a copy this runtime fetched, the locks of this batch's callers are checked against it too.
@@ -2184,19 +2230,18 @@ class LibraryManager(LibraryManagerAbstract):
                 # included, since a cause on the host (git missing, an unwritable clone directory) becomes an item too.
                 causes = " <- ".join(f"{type(cause).__name__}: {cause}" for cause in iter_cause_chain(exc))
                 log.warning("A method package could not be resolved", fields={"package_address": full_address, **error_fields(exc=exc, text=causes)})
-                unresolved_items.append(
-                    PipesAndConceptValidationErrorData(
-                        error_type=PipeValidationErrorType.UNRESOLVED_PACKAGE_DEPENDENCY,
-                        domain_code=blueprint.domain,
-                        source=blueprint.source,
-                        pipe_code=reference.referring_pipe_code,
-                        missing_pipe_code=reference.pipe_ref,
-                        message=exc.message,
-                        field_path=reference.field_path,
-                    )
+                unresolved[full_address] = PipesAndConceptValidationErrorData(
+                    error_type=PipeValidationErrorType.UNRESOLVED_PACKAGE_DEPENDENCY,
+                    domain_code=blueprint.domain,
+                    source=blueprint.source,
+                    pipe_code=reference.referring_pipe_code,
+                    missing_pipe_code=reference.pipe_ref,
+                    message=exc.message,
+                    field_path=reference.field_path,
                 )
 
-        if unresolved_items:
+        if unresolved:
+            unresolved_items = [unresolved[full_address] for full_address in first_references if full_address in unresolved]
             raise LibraryLoadingError(
                 message=" ".join(item.message for item in unresolved_items),
                 pipe_concept_validation_errors=unresolved_items,
@@ -2204,6 +2249,39 @@ class LibraryManager(LibraryManagerAbstract):
 
         # Wire concept resolver after all deps are loaded
         library.concept_library.set_concept_resolver(library.resolve_concept)
+
+    def _ensure_versions_share_structures(
+        self, *, library: "Library", library_id: str, alias: str, package: "_PackageIdentity", concepts: "list[Concept]"
+    ) -> None:
+        """Refuse a second version of a package whose concept is declared otherwise than in the version already loaded.
+
+        The structure classes of a load are registered by domain and concept code, so the pipes of both versions would run
+        with the fields, and the descriptions a model reads, of the version loaded last.
+
+        Raises:
+            MethodDependencyFetchError: The two versions declare one concept with different fields or descriptions.
+        """
+        if not QualifiedRef.is_address_based_alias(alias):
+            return
+        loaded_packages = self._dependency_packages.get(library_id, {})
+        address = split_address_reference(full_address=alias).address.casefold()
+        for loaded_alias, loaded_library in library.dependency_libraries.items():
+            if not QualifiedRef.is_address_based_alias(loaded_alias):
+                continue
+            # The address alone tells two versions of a package its author renamed, and the manifest alone two spellings of its address.
+            is_same_address = split_address_reference(full_address=loaded_alias).address.casefold() == address
+            if not is_same_address and loaded_packages.get(loaded_alias) != package:
+                continue
+            loaded_concepts = {concept.concept_ref: concept for concept in loaded_library.concept_library.root.values()}
+            for concept in concepts:
+                loaded_concept = loaded_concepts.get(concept.concept_ref)
+                if loaded_concept is not None and _structure_shape(concept=loaded_concept) != _structure_shape(concept=concept):
+                    msg = (
+                        f"Method '{alias}' cannot be used beside '{loaded_alias}': the two versions of the package declare the concept "
+                        f"'{concept.concept_ref}' with different fields or descriptions, and one method runs with one of them. Pin the same tag in "
+                        f"both references, or call the two versions from two methods."
+                    )
+                    raise MethodDependencyFetchError(msg)
 
     def _load_address_based_dependency(
         self,
@@ -2221,9 +2299,9 @@ class LibraryManager(LibraryManagerAbstract):
         """Load a method package on demand using its full address, fetching it on a miss.
 
         Looks the address up among the packages of ``methods_dirs`` first, which win over an installed copy of the same
-        address since they are the ones the caller chose, and on a miss resolves it to an installed method, fetching
-        and installing the package (honoring an ``@<tag>`` pin) when no installed method matches and fetch-on-miss is
-        enabled. It then builds a ResolvedDependency and delegates to _load_single_dependency() to load it as a child
+        address since they are the ones the caller chose, and on a miss resolves it to an installed method at the
+        ``@<tag>`` it pins, if any, fetching and installing the package when no installed method matches and fetch-on-miss
+        is enabled. It then builds a ResolvedDependency and delegates to _load_single_dependency() to load it as a child
         library with the full address as alias.
 
         Args:
@@ -2241,8 +2319,9 @@ class LibraryManager(LibraryManagerAbstract):
 
         Raises:
             MethodRefError: The address resolves to no vendored or installed method and could not be
-                fetched — fetch-on-miss disabled, an unfetchable address, a failed fetch,
-                or a failed install. Never a silent pass.
+                fetched — fetch-on-miss disabled, an unfetchable address, a failed fetch, a failed
+                install, or another version than the pinned one installed where only one can be.
+                Never a silent pass.
             MethodDependencyNotShippedError: Under ``SHIPPED``, no package of ``methods_dirs`` answers the address.
             MethodLockMismatchError: The package is a copy this runtime fetched, and a calling method's lock records
                 another tree digest for its address.
@@ -2274,7 +2353,6 @@ class LibraryManager(LibraryManagerAbstract):
                 address=reference.address,
                 version=installed.manifest.version,
                 pinned_tag=reference.tag,
-                fetched_tag=installed.provenance.tag,
             )
 
         resolved_dep = ResolvedDependency(

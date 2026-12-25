@@ -38,14 +38,12 @@ class FetchedCopy(NamedTuple):
     Attributes:
         address: The package's address as a lock keys it, without any ``@<tag>``.
         version: The version the copy's manifest declares.
-        pinned_tag: The tag the reference pins, None for a reference pinning none.
-        fetched_tag: The tag the copy was fetched at, as its provenance records it, None for a fetch of the default branch.
+        pinned_tag: The tag the reference pins, which the copy is at, None for a reference pinning none.
     """
 
     address: str
     version: str
     pinned_tag: str | None
-    fetched_tag: str | None
 
 
 class FetchedTree(NamedTuple):
@@ -117,28 +115,14 @@ def _unique_trees(*, trees: Iterable[MethodTree]) -> list[MethodTree]:
     return list(unique.values())
 
 
-def _tag_names_version(*, tag: str, version: str) -> bool:
-    """Whether a tag names a version, written bare or with a leading ``v``, as a shipped copy's tag is matched."""
-    return tag in {version, f"v{version}"}
-
-
 def _mismatch_message(*, fetched_tree: FetchedTree, locked: LockedPackage) -> str:
-    """The operator's account of a fetched tree a lock does not record, with the remedy that fits how the copy was found."""
+    """The operator's account of a fetched tree a lock does not record, with the remedy that fits the reference."""
     copy = fetched_tree.copy
     msg = (
         f"The dependency '{copy.address}' differs from the method's {LOCK_FILENAME}: the lock records the tree digest {locked.digest} at "
         f"version {locked.version}, and this runtime fetched version {copy.version}, whose tree digest is {fetched_tree.tree_digest}."
     )
-    if copy.pinned_tag is not None and copy.fetched_tag != copy.pinned_tag:
-        # The reference pins a tag, but an installed copy an earlier fetch made at another tag answered it.
-        fetched_at = f"the tag {copy.fetched_tag}" if copy.fetched_tag is not None else "the repository's default branch"
-        msg += (
-            f" The reference pins the tag {copy.pinned_tag}, but an installed copy of version {copy.version}, fetched earlier at "
-            f"{fetched_at}, was used in place of the pinned version: remove that installed copy so the pinned tag is fetched."
-        )
-        if not _tag_names_version(tag=copy.pinned_tag, version=locked.version):
-            msg += f" The pinned tag does not name the locked version {locked.version} either: pin the reference to it, or lock the method again."
-    elif copy.version != locked.version:
+    if copy.version != locked.version:
         if copy.pinned_tag is None:
             msg += " The lock records another version than the one fetched"
         else:

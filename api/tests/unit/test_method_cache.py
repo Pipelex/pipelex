@@ -21,10 +21,11 @@ from pipelex.errors.problem import ProblemView
 from pipelex.methods.exceptions import MethodFetchError, MethodPackageTooLargeError
 from pipelex.methods.fetching import FetchedMethodPackage, fetch_method_package
 from pipelex.methods.method_ref import MethodRef, parse_method_ref
+from pipelex.methods.remote_commit import resolve_remote_commit_sha
 from pytest_mock import MockerFixture
 
 from pipelex_api.exceptions import RunnerMisconfiguredError
-from pipelex_api.method_cache import MethodCloneCache, get_method_clone_cache, resolve_remote_commit_sha
+from pipelex_api.method_cache import MethodCloneCache, get_method_clone_cache
 from tests.unit._constants import STUB_METHOD_MANIFEST, VALID_MTHDS
 
 _REF = parse_method_ref("github.com/pipelex/methods/documents@v0.1.0")
