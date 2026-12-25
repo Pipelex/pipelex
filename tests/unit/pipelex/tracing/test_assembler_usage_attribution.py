@@ -183,21 +183,6 @@ class TestAssemblerUsageAttribution:
         assert controller_usage.subtree_total_tokens == 300
         assert _is_close(controller_usage.subtree_cost, expected=2 * _COST_OF_ONE_RATED_CALL)
 
-    def test_unrated_usage_keeps_cost_none_all_the_way_up(self) -> None:
-        """A dry/mock run has tokens and no dollar — at the node and at the controller."""
-        events = [*_skeleton_events(), _usage_event(sequence=6, node_id=_LLM_NODE_ID, unit_costs=_UNRATED)]
-
-        graph_spec = GraphSpecAssembler.assemble(events=events, graph_id=_GRAPH_ID)
-
-        llm_usage = _node_by_id(graph_spec, node_id=_LLM_NODE_ID).usage
-        controller_usage = _node_by_id(graph_spec, node_id=_CONTROLLER_NODE_ID).usage
-        assert llm_usage is not None
-        assert controller_usage is not None
-        assert llm_usage.cost is None
-        assert llm_usage.total_tokens == 150
-        assert controller_usage.subtree_cost is None
-        assert controller_usage.subtree_total_tokens == 150
-
     def test_unattributed_node_id_goes_to_the_graph_bucket(self) -> None:
         """Usage emitted outside any pipe context is surfaced, not dropped."""
         events = [
@@ -275,6 +260,10 @@ class TestAssemblerUsageAttribution:
         assert llm_usage is not None
         assert llm_usage.cost is None
         assert llm_usage.total_tokens == 150
+        controller_usage = _node_by_id(restored, node_id=_CONTROLLER_NODE_ID).usage
+        assert controller_usage is not None
+        assert controller_usage.subtree_cost is None
+        assert controller_usage.subtree_total_tokens == 150
 
     def test_by_model_records_the_models_that_actually_ran(self) -> None:
         """The graph's only record of the model that RAN, as opposed to the one requested."""

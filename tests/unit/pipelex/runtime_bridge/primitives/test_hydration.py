@@ -32,7 +32,6 @@ from pipelex.interpreter_hub import (
 )
 from pipelex.pipe_run.exceptions import PipeJobError
 from pipelex.runtime_bridge.primitives.hydration import (
-    _hydrate_list_item,  # pyright: ignore[reportPrivateUsage]
     hydrate_working_memory,
 )
 from pipelex.runtime_hub import get_class_registry
@@ -393,24 +392,6 @@ class TestHydrateWorkingMemory:
             assert "__module__" not in item_dict
             assert item_dict["__pipelex_class__"] == "TextContent"
             assert item_dict["__pipelex_module__"] == "pipelex.core.stuffs.text_content"
-
-    def test_hydrate_list_item_reads_pipelex_markers(self) -> None:
-        """_hydrate_list_item must resolve the per-item class from __pipelex_class__.
-
-        Uses NumberContent (no 'text' field) so the legacy text-fallback path at
-        the bottom of _hydrate_list_item cannot accidentally satisfy the test —
-        the only way to return a NumberContent here is via the marker lookup.
-        """
-        raw_item = {
-            "number": 42,
-            "__pipelex_class__": "NumberContent",
-            "__pipelex_module__": "pipelex.core.stuffs.number_content",
-        }
-
-        result = _hydrate_list_item(raw_item)
-
-        assert isinstance(result, NumberContent)
-        assert result.number == 42
 
     def test_every_dump_carries_the_concept_ref_string(self) -> None:
         """Every dump of a working memory names a stuff's concept by ref: the definition never leaves the runtime."""

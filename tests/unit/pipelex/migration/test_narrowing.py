@@ -210,42 +210,31 @@ class TestTheNarrowingRelation:
         )
         assert reasons == ["its type went from 'int | str' to 'int'", "its upper bound tightened from le=10 to le=6"]
 
-    def test_a_spelling_the_new_member_set_lacks_is_lost(self) -> None:
-        lost = lost_enumerated_spellings(
-            before=_record(value_type="enum", enum_members=["basic", "premium"]),
-            after=_record(value_type="enum", enum_members=["premium"]),
-        )
-        assert lost == ["basic"]
-
     @pytest.mark.parametrize(
-        ("before_type", "after_type", "expected"),
+        ("before_type", "before_members", "after_type", "after_members", "expected"),
         [
+            pytest.param("enum", ["basic", "premium"], "enum", ["premium"], ["basic"], id="a spelling the new member set lacks"),
             # The set difference says every member vanished; the truth is that `str` accepts them all.
-            ("enum", "str", []),
+            ("enum", ["basic", "premium"], "str", None, []),
             # The same relaxation one container down, which the type half already reads structurally.
-            ("list[enum]", "list[str]", []),
+            ("list[enum]", ["basic", "premium"], "list[str]", None, []),
             # The exemption travels into the container, and so does its limit: `list[int]` accepts no spelling.
-            ("list[enum]", "list[int]", ["basic", "premium"]),
+            ("list[enum]", ["basic", "premium"], "list[int]", None, ["basic", "premium"]),
             # A `list[enum]` is not absorbed by `str`: a file carrying a list stops validating outright.
-            ("list[enum]", "str", ["basic", "premium"]),
+            ("list[enum]", ["basic", "premium"], "str", None, ["basic", "premium"]),
             # The exemption is for widening only: `int` accepts none of the spellings the enum did.
-            ("enum", "int", ["basic", "premium"]),
+            ("enum", ["basic", "premium"], "int", None, ["basic", "premium"]),
+            # `Literal['a']` to `Literal[1]` renders the same type on both sides and records no members after, the one shape
+            # where the type comparison alone would wave a lost spelling through.
+            pytest.param("literal", ["a"], "literal", None, ["a"], id="a literal whose spellings became non-strings"),
         ],
     )
-    def test_spellings_are_lost_unless_the_new_type_accepts_them_all(self, before_type: str, after_type: str, expected: list[str]) -> None:
+    def test_spellings_are_lost_unless_the_new_type_accepts_them_all(
+        self, before_type: str, before_members: list[str], after_type: str, after_members: list[str] | None, expected: list[str]
+    ) -> None:
         """An enumerated type relaxed into free strings loses nothing, and must not demand a version bump for every spelling it had."""
         lost = lost_enumerated_spellings(
-            before=_record(value_type=before_type, enum_members=["basic", "premium"]),
-            after=_record(value_type=after_type),
+            before=_record(value_type=before_type, enum_members=before_members),
+            after=_record(value_type=after_type, enum_members=after_members),
         )
         assert lost == expected
-
-    def test_a_literal_whose_spellings_became_non_strings_still_loses_them(self) -> None:
-        """`Literal['a']` to `Literal[1]` renders the same type on both sides and records no members
-        after — the one shape where the type comparison alone would wave a lost spelling through.
-        """
-        lost = lost_enumerated_spellings(
-            before=_record(value_type="literal", enum_members=["a"]),
-            after=_record(value_type="literal"),
-        )
-        assert lost == ["a"]

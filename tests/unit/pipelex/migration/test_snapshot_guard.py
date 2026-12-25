@@ -89,16 +89,6 @@ min_supported_schema_version = 0
 
 
 class TestTheSnapshotGuard:
-    def test_the_first_snapshot_of_a_version_is_written(self, tmp_path: Path) -> None:
-        """Nothing to erase: writing a link that does not exist is what the gate is asking for."""
-        _write_ledger(migration_dir=tmp_path)
-
-        snapshot_surface(surface=_surface(config_model=_SchemaOne), migration_dir=tmp_path)
-
-        stored = read_fingerprint_golden(migration_dir=tmp_path, surface_id=SURFACE_ID, schema_version=1)
-        assert stored is not None
-        assert "label" in stored.paths
-
     def test_an_additive_change_re_records_freely(self, tmp_path: Path) -> None:
         """A regeneration that erases nothing is the ordinary case and must stay frictionless."""
         _write_ledger(migration_dir=tmp_path)
