@@ -11,6 +11,7 @@ from pipelex.interpreter_hub import get_library_manager
 from pytest_mock import MockerFixture
 
 from pipelex_api.exception_handlers import register_exception_handlers
+from pipelex_api.limits import MAX_MTHDS_FILES_PER_REQUEST
 from pipelex_api.routes import router as api_router
 from tests.unit._constants import VALID_MTHDS
 from tests.unit._problems import assert_problem
@@ -37,7 +38,7 @@ class TestValidateAndModelsRoutes:
         client = _build_client()
         response = client.post(
             "/v1/validate",
-            json={"mthds_contents": [VALID_MTHDS] * 32},
+            json={"mthds_contents": [VALID_MTHDS] * (MAX_MTHDS_FILES_PER_REQUEST + 1)},
         )
         assert_problem(response, status=422, code="request.invalid", field="mthds_contents")
 

@@ -26,6 +26,7 @@ pipelex_api/
   signed_links.py      # The signing key, purpose-keyed HMAC signatures and public base URL of every signed link
   blob_upload.py       # The signed upload targets `POST /v1/blobs/missing` names, and their check
   storage_links.py     # The signed download links `POST /v1/resolve-storage-url/bulk` resolves to, and their check
+  run_notes.py         # The `*_error` notes of a completed run's `pipe_output`, in the reader's view: a new one gets a caller sentence there
   schemas/models.py    # Pydantic request/response models
   routes/
     health.py          # GET /health (no auth)
