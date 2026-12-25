@@ -46,6 +46,7 @@ from pipelex.system.error_tracking.error_report import build_operator_problem, u
 from pipelex.tools.log.error_fields import error_fields
 from pipelex.tools.misc.json_utils import clean_json_dumps
 from pipelex.tools.network.exceptions import SsrfBlockedError
+from pipelex.tools.network.name_resolver import NameOwner
 from pipelex.tools.network.ssrf_guard import SsrfGuardedTransport
 from pipelex.tools.network.status_only_send import post_reading_status_only
 from pipelex.tools.storage.exceptions import StorageKeyedWriteUnsupportedError
@@ -784,6 +785,8 @@ class DeliveryExecutor:
         :class:`pipelex.tools.network.exceptions.SsrfBlockedError`, which (being a
         security signal) is deliberately *not* caught and re-wrapped as a
         ``WebhookDeliveryError`` here — it propagates so the delivery aborts loudly.
+        The host's name is resolved on the threads kept for the deployment's own
+        webhooks, so the run's slow names, or other runs', never keep it waiting.
         """
         try:
             payload: dict[str, Any] = dict(webhook.payload)
@@ -800,7 +803,7 @@ class DeliveryExecutor:
             if problem_wire is not None:
                 payload["error"] = problem_wire
 
-            async with httpx.AsyncClient(transport=SsrfGuardedTransport()) as client:
+            async with httpx.AsyncClient(transport=SsrfGuardedTransport(name_owner=NameOwner.DEPLOYMENT)) as client:
                 # Only the status is read: the receiver's reply body is closed unread, whatever it holds.
                 response = await post_reading_status_only(
                     client=client,

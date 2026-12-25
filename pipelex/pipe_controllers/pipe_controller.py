@@ -33,6 +33,15 @@ class PipeController(PipeReadingStoredInputs):
         - PipeSequence: The pipes in the steps
         """
 
+    def walk_for_runs(self) -> None:
+        """Walk the pipes this one reaches for what a run reads and the validation of the pipe itself did not ask for.
+
+        Its library's validation calls it on each controller, so that everything a run reads was worked out within the
+        validation's budget (`pipelex.pipe_controllers.controller_walk_memo`): a run of a validated method takes no step of its
+        own, and is never refused for steps its validation did not count. A controller whose runs read more overrides it.
+        """
+        self.memory_writes()
+
     @override
     async def dry_run_loop_back(
         self,

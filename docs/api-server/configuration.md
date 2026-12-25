@@ -159,12 +159,14 @@ PIPELEX_ENV=dev
 #
 # Fetching the packages a method calls by address, on a miss (enforced by the pipelex runtime).
 # The server installs what it fetches into a store of its own, pipelex/fetched-methods/ in its user's
-# cache directory (~/.cache, or XDG_CACHE_HOME), one directory per package address and commit; it still reads
+# cache directory (~/.cache, or XDG_CACHE_HOME), one directory per package address and commit, so each tag runs its own version; it still reads
 # ~/.mthds/methods/, where `mthds install` puts packages, but never writes there:
 # PIPELEX_MAX_FETCHES_PER_LOAD=32             # packages one load fetches; a load needing more fetches none
 # PIPELEX_LOAD_FETCH_SECONDS=300              # time after a load's first fetch past which it starts no other
 # PIPELEX_MAX_CONCURRENT_FETCHES=2            # fetches running at once in the process
 # PIPELEX_FAILED_FETCH_RETRY_SECONDS=60       # a failed fetch is answered with its failure this long
+# PIPELEX_TAG_CHECK_SECONDS=60                # how long a pinned tag's commit is relied on before its repository is asked again
+# PIPELEX_TAG_CHECK_TIMEOUT_SECONDS=10        # how long a load waits to check a tag whose copy the server holds, which it then uses
 # PIPELEX_MAX_KEPT_FETCHED_PACKAGES=256       # fetched copies kept in the server's store, least recently used leave first
 # PIPELEX_MAX_KEPT_FETCHED_TOTAL_MIB=1024     # their bytes together (default 1 GiB)
 ```
@@ -374,7 +376,7 @@ Clients now need `Authorization: Bearer your-strong-secret`.
 
 ### Documents on an intranet host, or egress through a proxy
 
-When a run fetches a URL that a value carries (a document to extract, a prompt image for a provider that does not take URLs, a generated image a provider returned as a link), the runtime refuses a host that is `localhost`, a cloud metadata alias, or that resolves to a private, loopback, link-local or metadata address, on the first request and on every redirect hop. The pipe fails with `SsrfBlockedError` naming the host. The guarded fetch also connects directly, ignoring `HTTP_PROXY` and `HTTPS_PROXY`. The image ships with the guard on, which is right for any deployment that runs methods it did not write.
+When a run fetches a URL that a value carries (a document to extract, a prompt image for a provider that does not take URLs, a generated image a provider returned as a link), the runtime refuses a host that is `localhost`, a cloud metadata alias, or that resolves to a private, loopback, link-local or metadata address, on the first request and on every redirect hop. The pipe fails with `SsrfBlockedError`, whose message says that the destination was refused and names neither the host nor the address it resolved to. The guarded fetch also connects directly, ignoring `HTTP_PROXY` and `HTTPS_PROXY`. The image ships with the guard on, which is right for any deployment that runs methods it did not write.
 
 A deployment whose documents live on an intranet host, or whose only way out is an HTTP proxy, turns it off in a `pipelex_override.toml`:
 

@@ -19,16 +19,19 @@ from pipelex.cli.installed_methods import PROVENANCE_FILENAME
 from pipelex.core.method_trees.file_references import BundleFileOrigin
 from pipelex.errors.problem import ProblemView
 from pipelex.interpreter_hub import get_library_manager
+from pipelex.libraries.exceptions import LibraryLoadingError
 from pipelex.methods.exceptions import MethodLockInvalidError, MethodLockMismatchError
 from pipelex.methods.fetching import FetchedMethodPackage
-from pipelex.methods.method_ref import parse_method_ref
 from pipelex.mthds_parsing.parser import MthdsParser
+from pipelex.validation_error_types import PipeValidationErrorType
 from tests.integration.pipelex.libraries.cases import FetchedDependencyLockCases
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from pytest_mock import MockerFixture, MockType
+
+    from pipelex.methods.method_ref import MethodRef
 
 DEP_ALIAS = FetchedDependencyLockCases.DEP_ALIAS
 OTHER_DIGEST = "sha256:" + "0" * 64
@@ -56,15 +59,18 @@ def _mock_fetch(*, tmp_path: Path, mocker: MockerFixture) -> tuple[MockType, str
     """Serve every fetch of the dependency from a local fixture package; return the mock and the fixture tree's digest."""
     package_dir = tmp_path / "fetched-dep"
     digest = _write_dependency(package_dir=package_dir)
-    fetched = FetchedMethodPackage(
-        ref=parse_method_ref(DEP_ALIAS),
-        full_address=DEP_ALIAS,
-        commit_sha="c" * 40,
-        clone_dir=tmp_path,
-        package_dir=package_dir,
-        manifest=parse_methods_toml(FetchedDependencyLockCases.DEP_MANIFEST),
-    )
-    return mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", return_value=fetched), digest
+
+    def fetch_fixture(*, ref: MethodRef, **_kwargs: object) -> FetchedMethodPackage:
+        return FetchedMethodPackage(
+            ref=ref,
+            full_address=DEP_ALIAS,
+            commit_sha="c" * 40,
+            clone_dir=tmp_path,
+            package_dir=package_dir,
+            manifest=parse_methods_toml(FetchedDependencyLockCases.DEP_MANIFEST),
+        )
+
+    return mocker.patch("pipelex.methods.fetch_on_miss.fetch_method_package", side_effect=fetch_fixture), digest
 
 
 def _write_caller(*, method_dir: Path, lock: str | None, pipe_ref: str = f"{DEP_ALIAS}->fom_lock_scoring.compute") -> Path:
@@ -124,30 +130,41 @@ class TestFetchedDependencyLock:
         assert OTHER_DIGEST in exc_info.value.message
         assert digest in exc_info.value.message
 
-    @pytest.mark.parametrize("pinned_tag", [None, "v0.1.0"])
+    @pytest.mark.parametrize("pipe_ref_alias", [DEP_ALIAS, f"{DEP_ALIAS}@v0.1.0"], ids=["unpinned", "pinned"])
     def test_the_copy_an_earlier_fetch_installed_is_checked_too(
-        self, global_methods_dir: Path, tmp_path: Path, mocker: MockerFixture, pinned_tag: str | None
+        self, global_methods_dir: Path, tmp_path: Path, mocker: MockerFixture, pipe_ref_alias: str
     ) -> None:
-        """A first load with no lock installs the fetched copy; a second, locked to another tree, finds it installed and is refused.
-
-        The first fetch pinned no tag, so a second reference pinning one is answered by that installed copy, which the refusal
-        says, rather than telling the author to pin a reference that already pins.
-        """
-        fetch_mock, _digest = _mock_fetch(tmp_path=tmp_path, mocker=mocker)
-        assert _load(method_dir=_write_caller(method_dir=tmp_path / "unlocked-caller", lock=None)) == {DEP_ALIAS}
+        """A first load with no lock installs the fetched copy; a second, locked to another tree, finds it installed and is refused."""
+        fetch_mock, digest = _mock_fetch(tmp_path=tmp_path, mocker=mocker)
+        pipe_ref = f"{pipe_ref_alias}->fom_lock_scoring.compute"
+        assert _load(method_dir=_write_caller(method_dir=tmp_path / "unlocked-caller", lock=None, pipe_ref=pipe_ref)) == {pipe_ref_alias}
         assert (global_methods_dir / "scoring" / PROVENANCE_FILENAME).is_file()
 
         lock = FetchedDependencyLockCases.lock_naming(address=DEP_ALIAS, digest=OTHER_DIGEST)
-        pinned_alias = DEP_ALIAS if pinned_tag is None else f"{DEP_ALIAS}@{pinned_tag}"
         with pytest.raises(MethodLockMismatchError) as exc_info:
-            _load(method_dir=_write_caller(method_dir=tmp_path / "locked-caller", lock=lock, pipe_ref=f"{pinned_alias}->fom_lock_scoring.compute"))
+            _load(method_dir=_write_caller(method_dir=tmp_path / "locked-caller", lock=lock, pipe_ref=pipe_ref))
         assert fetch_mock.call_count == 1
-        message = exc_info.value.message
-        if pinned_tag is None:
-            assert "installed copy" not in message
-        else:
-            assert f"The reference pins the tag {pinned_tag}, but an installed copy of version 0.1.0" in message
-            assert "remove that installed copy so the pinned tag is fetched" in message
+        assert digest in exc_info.value.message
+
+    @pytest.mark.usefixtures("global_methods_dir")
+    def test_a_pin_the_installed_copy_is_not_at_is_refused_before_any_lock_is_read(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        """The first fetch pinned no tag, so its copy does not answer a pinned reference, which one item of the verdict says."""
+        fetch_mock, digest = _mock_fetch(tmp_path=tmp_path, mocker=mocker)
+        assert _load(method_dir=_write_caller(method_dir=tmp_path / "unpinned-caller", lock=None)) == {DEP_ALIAS}
+
+        lock = FetchedDependencyLockCases.lock_naming(address=DEP_ALIAS, digest=digest)
+        pipe_ref = f"{DEP_ALIAS}@v0.1.0->fom_lock_scoring.compute"
+        with pytest.raises(LibraryLoadingError) as exc_info:
+            _load(method_dir=_write_caller(method_dir=tmp_path / "pinned-caller", lock=lock, pipe_ref=pipe_ref))
+
+        (item,) = exc_info.value.pipe_concept_validation_errors or []
+        assert item.error_type == PipeValidationErrorType.UNRESOLVED_PACKAGE_DEPENDENCY
+        assert item.missing_pipe_code == pipe_ref
+        assert "pins the tag v0.1.0" in item.message
+        assert "was fetched with no tag" in item.message
+        assert "pin no tag in any reference to the package" in item.message
+        assert str(tmp_path) not in item.message
+        assert fetch_mock.call_count == 1
 
     @pytest.mark.usefixtures("global_methods_dir")
     @pytest.mark.parametrize("locks_the_fetched_tree", [True, False])

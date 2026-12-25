@@ -126,7 +126,13 @@ class MethodFetchDisabledError(MethodRefError):
 
 
 class MethodDependencyFetchError(MethodRefError):
-    """An address-referenced method is not installed and fetching it failed (or its address is not fetchable)."""
+    """An address-referenced method is not installed, or not at the tag the reference pins, and it could not be fetched."""
+
+    error_code = CoreCode.METHOD_DEPENDENCY_MISSING
+
+
+class MethodFetchBoundsReachedError(MethodDependencyFetchError):
+    """A load made as many fetches as one load makes, or spent its time for them, before this package was fetched."""
 
     error_code = CoreCode.METHOD_DEPENDENCY_MISSING
 

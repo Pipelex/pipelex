@@ -49,6 +49,21 @@ class FalErrorHandlingCases:
             UserActionKind.CONTACT_SUPPORT,
         ),
         (
+            # A 4xx with no arm of its own is a client error that no retry clears, not TRANSIENT.
+            "unhandled_conflict_409",
+            409,
+            "Conflict",
+            InferenceErrorCategory.CONFIGURATION,
+            UserActionKind.CHANGE_INPUT,
+        ),
+        (
+            "unhandled_unprocessable_422",
+            422,
+            "Unprocessable entity",
+            InferenceErrorCategory.CONFIGURATION,
+            UserActionKind.CHANGE_INPUT,
+        ),
+        (
             # An image generation is billed and not idempotent, so a failure after it was sent is an unknown outcome.
             "server_error_500",
             500,
