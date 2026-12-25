@@ -12,7 +12,7 @@ from pipelex.pipe_run.delivery_assignment import DeliveryAssignment, DeliverySta
 from pipelex.pipe_run.delivery_executor import DeliveryExecutor
 from pipelex.tools.misc.file_fetch_utils import fetch_file_from_url_httpx
 from pipelex.tools.network import name_resolver as name_resolver_module
-from pipelex.tools.network.name_resolver import NameOwner, ProcessResolvers, current_run_key, name_resolver_for
+from pipelex.tools.network.name_resolver import NameOwner, NameResolver, ProcessResolvers, current_run_key, name_resolver_for
 from pipelex.tools.network.ssrf_guard import resolve_to_allowed_ips
 
 PUBLIC_IP = "93.184.216.34"
@@ -198,6 +198,33 @@ class TestNameResolutionShare:
 
         assert all(isinstance(outcome, httpcore.ConnectError) for outcome in outcomes)
         assert await _resolve("files.example.com", run="run-a") == [PUBLIC_IP]
+
+    async def test_a_thread_the_system_does_not_give_is_not_counted(self, stubbed_resolver: _StubbedResolver, mocker: MockerFixture) -> None:
+        """A run whose lookups the pool could start no thread for holds none, and resolves names once threads are to be had."""
+        refused_start = mocker.patch("threading.Thread.start", side_effect=RuntimeError("can't start new thread"))
+        for index_host in range(THREADS_PER_RUN + 1):
+            with pytest.raises(RuntimeError, match="can't start new thread"):
+                await _resolve(f"refused-{index_host}.example.com", run="run-a")
+        mocker.stop(refused_start)
+
+        assert await _resolve("refused-0.example.com", run="run-a") == [PUBLIC_IP]
+        assert stubbed_resolver.hosts_asked == ["refused-0.example.com"]
+
+    async def test_a_finished_lookup_is_answered_when_the_next_gets_no_thread(
+        self, stubbed_resolver: _StubbedResolver, mocker: MockerFixture
+    ) -> None:
+        """The lookup that returns gives its answer whatever becomes of the run's next one, which fails rather than waits."""
+        resolver = NameResolver(threads=2, threads_per_run=1, thread_name_prefix="test-name-resolution")
+        first_answer = resolver.look_up(run="run-a", host=f"files{SLOW_SUFFIX}", port=80)
+        next_answer = resolver.look_up(run="run-a", host="next.example.com", port=80)
+        refused_start = mocker.patch("threading.Thread.start", side_effect=RuntimeError("can't start new thread"))
+        stubbed_resolver.release.set()
+
+        assert first_answer.result(timeout=HANG_GUARD_SECONDS) == [PUBLIC_IP]
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            next_answer.result(timeout=HANG_GUARD_SECONDS)
+        mocker.stop(refused_start)
+        assert resolver.threads_held(run="run-a") == 0
 
     async def test_work_outside_a_run_is_counted_by_its_request_else_together(self) -> None:
         """The run a name counts against is the log context's, else its request, else one count for all unbound work."""

@@ -47,6 +47,8 @@ class _Lookup:
         self.host = host
         self.port = port
         self.answers: list[Future[list[str]]] = []
+        self.is_withdrawn = False
+        """Whether the pool refused it: the pool may have queued it all the same, and must then leave it alone."""
 
     @property
     def is_wanted(self) -> bool:
@@ -61,6 +63,16 @@ class _Lookup:
     def resolve(self) -> list[str]:
         """The addresses the system resolver gives for the host, blocking this thread until it answers or gives up."""
         return [str(addr_info[4][0]) for addr_info in socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)]
+
+    def give_answers(self, *, addresses: list[str], failure: Exception | None) -> None:
+        """Give every request still waiting the addresses, or the failure when there is one."""
+        for answer in self.answers:
+            if not answer.set_running_or_notify_cancel():
+                continue
+            if failure is not None:
+                answer.set_exception(failure)
+            else:
+                answer.set_result(addresses)
 
 
 class _RunShare:
@@ -116,6 +128,10 @@ class NameResolver:
         Returns:
             The answer: the addresses, or the error the system resolver raised. Cancelling it gives up on it, and a
             lookup nobody waits on any more is dropped if it has not started.
+
+        Raises:
+            RuntimeError: The pool takes no work, as when the system gives the process no more threads. The run holds no
+                thread for it.
         """
         with self._lock:
             share = self._shares.setdefault(run, _RunShare())
@@ -128,7 +144,11 @@ class NameResolver:
             share.lookups[host, port] = lookup
             if share.threads_held < self.threads_per_run:
                 share.threads_held += 1
-                self._pool.submit(self._run_lookup, run=run, share=share, lookup=lookup)
+                try:
+                    self._hand_to_pool(run=run, share=share, lookup=lookup)
+                except RuntimeError:
+                    self._return_thread(run=run, share=share)
+                    raise
             else:
                 # The oldest given up on go now, so that a run whose threads stay held keeps no growing list of them.
                 while share.waiting and not share.waiting[0].is_wanted:
@@ -136,35 +156,60 @@ class NameResolver:
                 share.waiting.append(lookup)
             return answer
 
+    def _hand_to_pool(self, *, run: str | None, share: _RunShare, lookup: _Lookup) -> None:
+        """Have the pool run a lookup its run already holds a thread for. The caller holds the lock.
+
+        Raises:
+            RuntimeError: The pool takes no work. The lookup is withdrawn, and the thread is the caller's to return.
+        """
+        try:
+            self._pool.submit(self._run_lookup, run=run, share=share, lookup=lookup)
+        except RuntimeError:
+            # A pool that could not start a thread has queued the lookup before raising, for whichever thread comes next.
+            lookup.is_withdrawn = True
+            share.forget(lookup=lookup)
+            raise
+
+    def _return_thread(self, *, run: str | None, share: _RunShare) -> None:
+        """Count one thread fewer against the run. The caller holds the lock."""
+        share.threads_held -= 1
+        if share.threads_held == 0:
+            del self._shares[run]
+
     def _run_lookup(self, *, run: str | None, share: _RunShare, lookup: _Lookup) -> None:
         """Resolve a lookup on this thread, hand the thread the run held to its next lookup, then give the answers."""
         addresses: list[str] = []
         failure: Exception | None = None
-        if lookup.is_wanted:
+        with self._lock:
+            if lookup.is_withdrawn:
+                return
+            # Read under the lock, and the lookup forgotten with it, so that no request joins one that is not to be resolved.
+            is_wanted = lookup.is_wanted
+            if not is_wanted:
+                share.forget(lookup=lookup)
+        if is_wanted:
             try:
                 addresses = lookup.resolve()
             except Exception as exc:  # ruff: ignore[blind-except]
                 # Unbounded code: the system resolver raises its own errors, and Python's encoding of the name others.
                 # Each goes to the requests waiting on the lookup, which would otherwise wait out their deadline.
                 failure = exc
+        refusals: list[tuple[_Lookup, RuntimeError]] = []
         with self._lock:
             # From here nobody joins this lookup, so the answers below are all of them.
             share.forget(lookup=lookup)
-            next_lookup = share.next_waiting()
-            if next_lookup is not None:
-                # Submitted behind what the other runs already handed the pool, rather than resolved on this thread now.
-                self._pool.submit(self._run_lookup, run=run, share=share, lookup=next_lookup)
+            while (next_lookup := share.next_waiting()) is not None:
+                try:
+                    # Behind what the other runs already handed the pool, rather than resolved on this thread now.
+                    self._hand_to_pool(run=run, share=share, lookup=next_lookup)
+                    break
+                except RuntimeError as exc:
+                    refusals.append((next_lookup, exc))
             else:
-                share.threads_held -= 1
-                if share.threads_held == 0:
-                    del self._shares[run]
-        for answer in lookup.answers:
-            if not answer.set_running_or_notify_cancel():
-                continue
-            if failure is not None:
-                answer.set_exception(failure)
-            else:
-                answer.set_result(addresses)
+                self._return_thread(run=run, share=share)
+        lookup.give_answers(addresses=addresses, failure=failure)
+        for refused_lookup, refusal in refusals:
+            refused_lookup.give_answers(addresses=[], failure=refusal)
 
 
 def current_run_key() -> str | None:
