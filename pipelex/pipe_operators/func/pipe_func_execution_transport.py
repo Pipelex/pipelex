@@ -9,7 +9,7 @@ from pipelex.core.concepts.concept_factory import ConceptFactory
 from pipelex.core.memory.working_memory import WorkingMemory
 from pipelex.core.memory.working_memory_factory import WorkingMemoryFactory
 from pipelex.core.pipes.variable_multiplicity import parse_concept_with_multiplicity
-from pipelex.core.stuffs.stored_value_loader import load_stored_values
+from pipelex.core.stuffs.stored_value_loader import StoredValuesBudget, load_stored_values
 from pipelex.core.stuffs.stored_value_storer import store_large_values
 from pipelex.core.stuffs.stored_value_walker import find_unloaded_stored_values
 from pipelex.core.stuffs.stuff import Stuff
@@ -124,7 +124,9 @@ def pipe_func_execution_result_from_response(response: PipeFuncExecutionResponse
     )
 
 
-async def inline_stored_values_for_sandbox(*, request: PipeFuncExecutionRequest) -> PipeFuncExecutionRequest:
+async def inline_stored_values_for_sandbox(
+    *, request: PipeFuncExecutionRequest, budget: StoredValuesBudget | None = None
+) -> PipeFuncExecutionRequest:
     """The request with every stored value its memory holds read from the run's storage and held inline: what a sandbox can read.
 
     A sandbox reaches no storage, so a stored `Text`, `Markdown`, `Html` or `JSON` value would reach the function there as
@@ -141,8 +143,12 @@ async def inline_stored_values_for_sandbox(*, request: PipeFuncExecutionRequest)
     step or of an enclosing pipe holds a file at that same address, the response is judged against that input's
     `file_formats`, on the constraints the request carries, as `write_input_files_for_sandbox` judges a file.
 
+    With a `budget`, the values loaded are held to a total in bytes of text and in JSON values, each checked before a text
+    is parsed, and parsed off the event loop. A value the memory already holds inline is not counted.
+
     Args:
         request: The call's request, as `build_pipe_func_execution_request` built it.
+        budget: The most the stored values may hold together, `None` for the runtime's general limits alone.
 
     Returns:
         A copy of the request whose memory holds every value inline; the request itself when it holds no stored value.
@@ -150,6 +156,7 @@ async def inline_stored_values_for_sandbox(*, request: PipeFuncExecutionRequest)
     Raises:
         UriReadRefusedError: A stored value's URL is outside the run's read scope.
         UriTextTooLargeError: A stored value is past `[runtime.network] max_fetch_bytes`.
+        StoredValuesBudgetError: The stored values hold more together than `budget`, as `input.too_large`.
         UriTextNotUtf8Error: The stored bytes of a value are not UTF-8.
         StoredValueUnreadableError: A stored text is not a value of its content's kind.
         PipelineInputFileFormatError: A value's address serves a file the caller also gave, in none of the formats an input
@@ -166,6 +173,7 @@ async def inline_stored_values_for_sandbox(*, request: PipeFuncExecutionRequest)
                 stored_values=stored_values,
                 read_scope=request.job_metadata.run_metadata.read_scope,
                 storage_provider=get_storage_provider(),
+                budget=budget,
             )
         for stored_value in stored_values:
             stored_value.content.hold_value_inline()
