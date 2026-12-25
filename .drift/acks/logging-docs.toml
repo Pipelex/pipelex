@@ -1,10 +1,10 @@
 contract = "logging-docs"
-digest = "sha256:61788af8e6decbed5afa7d0e68f3959dd815dbc09026e5c9a49aeb2ca199d286"
+digest = "sha256:4ea6881a04e5f739130ae6bcfb0e498686c640ac796b0de722f62b20f3a576f7"
 reviewed_by = "Louis Choquel"
-reviewed_at = "2026-12-25T16:42:21Z"
-rationale = "clean-pass: pydantic_utils.py only changes how a value form, a list and a dict are serialized for a content's Markdown; neither logging.md nor log-sink-plugins.md covers content rendering, and the console field rules and handled-exception fields they restate are untouched"
+reviewed_at = "2026-12-25T19:53:26Z"
+rationale = "clean-pass: pydantic_utils.py only serializes a tuple as it does a list for a content's Markdown; no log module calls it, and neither logging.md nor log-sink-plugins.md covers content rendering"
 
 [trigger_files]
 "pipelex/tools/log/console_fields.py" = "blob:10c4516405dfdfe889590ef0d8e1914f56600a2f"
 "pipelex/tools/log/error_fields.py" = "blob:76a1e4c88aa57427a11e7550c1144644494d56f3"
-"pipelex/tools/typing/pydantic_utils.py" = "blob:65ffd0797a2f3498f64173ebceb686a370090211"
+"pipelex/tools/typing/pydantic_utils.py" = "blob:f117bcfc506e6f7519c93f7a914630b6cd65f797"

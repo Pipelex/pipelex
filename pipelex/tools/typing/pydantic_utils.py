@@ -678,10 +678,11 @@ def serialize_model(
     into a dictionary, omitting any fields marked with
     'json_schema_extra={ExtraFieldAttribute.IS_HIDDEN: True}'.
 
-    The models held in a list or a dict are serialized too, at any depth. Any other value that is not a BaseModel is returned as-is.
+    The models held in a list, a tuple or a dict are serialized too, at any depth, a tuple as a list.
+    Any other value that is not a BaseModel is returned as-is.
     """
-    if isinstance(obj, list):
-        obj_list = cast("list[Any]", obj)
+    if isinstance(obj, (list, tuple)):
+        obj_list = cast("list[Any] | tuple[Any, ...]", obj)
         return [serialize_model(obj=item, field_visibility=field_visibility, is_stringify_enums=is_stringify_enums) for item in obj_list]
     if isinstance(obj, dict):
         obj_dict = cast("dict[str, Any]", obj)
@@ -725,8 +726,8 @@ def serialize_model(
 
         value = getattr(obj, field_name)
 
-        # If the value is another BaseModel, or a list or a dict that may hold some, recurse
-        if isinstance(value, (BaseModel, list, dict)):
+        # If the value is another BaseModel, or a list, a tuple or a dict that may hold some, recurse
+        if isinstance(value, (BaseModel, list, tuple, dict)):
             data[field_name] = serialize_model(
                 obj=value,
                 field_visibility=field_visibility,

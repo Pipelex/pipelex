@@ -27,13 +27,13 @@ def convert_to_markdown(data: Any, *, level: int = 1, is_pretty: bool = False) -
                 dict_result_lines.append(f"{converted_line}: {converted_value}")
         return "\n\n".join(line for line in dict_result_lines if line.strip())
 
-    elif isinstance(data, list):
+    elif isinstance(data, (list, tuple)):
         # Treat lists as bullet lists. If list items are complex,
         # they get recursively converted. If they are simple strings,
         # they become list items.
         if not data:
             return ""
-        the_list = cast("list[Any]", data)
+        the_list = cast("list[Any] | tuple[Any, ...]", data)
         list_result_lines: list[str] = []
         for item in the_list:
             # Convert the item first

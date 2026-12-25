@@ -84,9 +84,9 @@ def _with_stored_values(*, value: Any, dumped: Any) -> Any:
         else:
             return dumped_dict
         return {key: _with_stored_values(value=parts[key], dumped=item) if key in parts else item for key, item in dumped_dict.items()}
-    if isinstance(value, list) and isinstance(dumped, list):
-        items = cast("list[Any]", value)
-        dumped_items = cast("list[Any]", dumped)
+    if isinstance(value, (list, tuple)) and isinstance(dumped, (list, tuple)):
+        items = cast("list[Any] | tuple[Any, ...]", value)
+        dumped_items = cast("list[Any] | tuple[Any, ...]", dumped)
         if len(items) != len(dumped_items):
             return dumped_items
         return [_with_stored_values(value=item, dumped=dumped_item) for item, dumped_item in zip(items, dumped_items, strict=True)]

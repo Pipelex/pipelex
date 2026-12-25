@@ -115,7 +115,7 @@ class TestPrettyPoor:
         assert "3" in output
         assert "object at 0x" not in output
 
-    @pytest.mark.parametrize("held_in", ["itself", "list", "composite", "beside_a_decimal"])
+    @pytest.mark.parametrize("held_in", ["itself", "list", "composite", "beside_a_decimal_and_a_set"])
     def test_a_stored_text_not_loaded_prints_as_its_reference(self, capsys: CaptureFixture[str], held_in: str) -> None:
         """A step's output prints before its stored values are loaded, and the print never fails the step."""
         stored_text = TextContent(url="reports/q3.txt", size=18, mime_type="text/plain", preview="The whole")
@@ -125,13 +125,15 @@ class TestPrettyPoor:
                 content = ListContent[TextContent](items=[stored_text])
             case "composite":
                 content = CompositeContent.model_validate({"report": stored_text})
-            case "beside_a_decimal":
-                content = CompositeContent.model_validate({"report": stored_text, "total": Decimal("12.50")})
+            case "beside_a_decimal_and_a_set":
+                content = CompositeContent.model_validate({"report": stored_text, "total": Decimal("12.50"), "tags": {"q3"}})
             case _:
                 content = stored_text
         content.pretty_print_content(title="Output")
         output = remove_ansi_escape_codes(capsys.readouterr().err)
         assert "The whole" in output
+        assert "reports/q3.txt" in output
+        assert "18" in output
 
     def test_a_rich_renderable_prints_as_its_text(self, capsys: CaptureFixture[str]) -> None:
         table = Table("Pipe")

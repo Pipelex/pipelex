@@ -6,7 +6,6 @@ from typing_extensions import override
 
 from pipelex.core.stuffs.exceptions import StoredValueNotLoadedError
 from pipelex.tools.markdown.markdown_parser import sharing_markdown_allowance
-from pipelex.tools.misc.json_utils import clean_json_dumps
 from pipelex.tools.misc.pretty import PrettyPrinter, PrettyPrintMode, PrettyRenderable, pretty_print, require_rich_for_rendering
 from pipelex.tools.templating.text_format import TextFormat
 from pipelex.tools.typing.pydantic_utils import CustomBaseModel
@@ -152,7 +151,7 @@ class StuffContent(PrettyRenderable, CustomBaseModel, StuffContentAbstract):
                 try:
                     plain = self.rendered_plain()
                 except StoredValueNotLoadedError:
-                    plain = clean_json_dumps(self.smart_dump(), indent=4)
+                    plain = self.model_dump_json(indent=4, serialize_as_any=True)
                 pretty_print(plain, title=title)
             case PrettyPrintMode.RICH:
                 # The texts of one content are formatted as Markdown under one allowance, those past it shown as written.

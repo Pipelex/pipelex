@@ -9,6 +9,7 @@ import random
 
 import pytest
 from markdown_it import MarkdownIt
+from markdown_it.rules_block import StateBlock
 from pytest_mock import MockerFixture
 
 from pipelex.tools.markdown import markdown_parser as markdown_parser_module
@@ -16,7 +17,7 @@ from pipelex.tools.markdown.markdown_parser import get_markdown_parser, table_ce
 from pipelex.tools.markdown.pretty_markdown import (
     _pretty_parser,  # pyright: ignore[reportPrivateUsage]
 )
-from tests.helpers.markdown_documents import fenced_manifests
+from tests.helpers.markdown_documents import fenced_manifests, wide_tables
 
 _TABLE = "| a | b |\n|---|---|\n| 1 | 2 |\n"
 _TABLE_CELLS = 4
@@ -140,16 +141,22 @@ class TestTableCellsBound:
         assert _parsed_cells(document=document, parser=parser) == expected_cells
         assert table_cells_bound(markdown_text=document, parser=parser) == expected_cells
 
-    @pytest.mark.parametrize("max_counted_cells", [pytest.param(1_000_000, id="counted"), pytest.param(1, id="too_many_to_count")])
-    def test_the_bound_is_never_below_the_cells_of_mixed_blocks(self, mocker: MockerFixture, max_counted_cells: int, parser: MarkdownIt) -> None:
-        mocker.patch.object(markdown_parser_module, "_MAX_COUNTED_CELLS", max_counted_cells)
+    @pytest.mark.parametrize("max_cells", [pytest.param(None, id="counted"), pytest.param(3, id="past_what_is_afforded")])
+    def test_the_bound_is_never_below_the_cells_of_mixed_blocks(self, max_cells: int | None, parser: MarkdownIt) -> None:
         generator = random.Random(20261225)
         documents = [_generated_document(generator=generator) for _ in range(2_000)]
         assert [
             document
             for document in documents
-            if table_cells_bound(markdown_text=document, parser=parser) < _parsed_cells(document=document, parser=parser)
+            if table_cells_bound(markdown_text=document, max_cells=max_cells, parser=parser) < _parsed_cells(document=document, parser=parser)
         ] == []
+
+    def test_the_count_stops_at_what_is_afforded(self, mocker: MockerFixture, parser: MarkdownIt) -> None:
+        """A table past the limit is refused without a visit to its every cell."""
+        push_spy = mocker.spy(StateBlock, "push")
+        token_spy = mocker.spy(markdown_parser_module, "Token")
+        assert table_cells_bound(markdown_text=wide_tables(count=1), max_cells=1_000, parser=parser) > 1_000
+        assert push_spy.call_count + token_spy.call_count < 5_000
 
     def test_a_long_code_block_of_documents_counts_no_cells(self, parser: MarkdownIt) -> None:
         assert table_cells_bound(markdown_text=fenced_manifests(count=400), parser=parser) == 0

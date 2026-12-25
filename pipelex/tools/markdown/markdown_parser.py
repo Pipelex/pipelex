@@ -86,9 +86,6 @@ LINE_ENDING: Final = re.compile(r"\r\n?|\n")
 # What a table's delimiter row is made of, once its container's indentation and `>` markers are left out.
 _DELIMITER_ROW_CHARACTERS: Final = frozenset("|-: \t")
 
-# How many table cells are counted one by one: more than any budget or allowance affords at its default size.
-_MAX_COUNTED_CELLS: Final = 1_000_000
-
 # How deep inline markup may nest in a syntax tree, emphasis inside emphasis inside a link, an image's alt text one
 # level below the image: far beyond what a written text nests, and far within Python's stack for a walk of the tree.
 MAX_INLINE_NESTING: Final = 50
@@ -201,7 +198,8 @@ def charged_parse(
     text_units = MARKDOWN_UNITS_PER_CHARACTER * len(markdown_text)
     budget.charge(units=text_units, operation=operation, kind=BudgetKind.OUTPUT)
     parser = parser or get_markdown_parser()
-    table_units = cell_units * table_cells_bound(markdown_text=markdown_text, parser=parser)
+    max_cells = budget.remaining // cell_units
+    table_units = cell_units * table_cells_bound(markdown_text=markdown_text, max_cells=max_cells, parser=parser)
     budget.charge(units=table_units, operation=operation, kind=BudgetKind.OUTPUT)
     env: dict[str, Any] = {}
     tokens = parser.parse(markdown_text, env)
@@ -340,26 +338,27 @@ def cap_inline_nesting(*, tokens: Sequence[Token]) -> None:
 
 
 class _TooManyCellsError(Exception):
-    """A text's tables have more cells than are counted one by one."""
+    """A text's tables have more cells than its caller affords."""
 
 
 class _CellCountingState(StateBlock):
     """markdown-it's state of a block parse, counting the cells of the tables instead of building their tokens."""
 
     cell_count = 0
+    max_cells: int | None = None
 
     @override
     def push(self, ttype: str, tag: str, nesting: Literal[-1, 0, 1]) -> Token:
         if ttype in {"th_open", "td_open"}:
             self.cell_count += 1
-            if self.cell_count > _MAX_COUNTED_CELLS:
+            if self.max_cells is not None and self.cell_count > self.max_cells:
                 raise _TooManyCellsError
         if self.parentType == "table":
             return Token(ttype, tag, nesting)
         return super().push(ttype, tag, nesting)
 
 
-def table_cells_bound(*, markdown_text: str, parser: MarkdownIt | None = None) -> int:
+def table_cells_bound(*, markdown_text: str, max_cells: int | None = None, parser: MarkdownIt | None = None) -> int:
     """At most the number of cells the tables of `markdown_text` parse into, taken without building them.
 
     The table rule gives every row as many cells as its header, padding a short row with empty ones, so a
@@ -369,8 +368,9 @@ def table_cells_bound(*, markdown_text: str, parser: MarkdownIt | None = None) -
 
     A text with no line like a table's delimiter row has none (`table_lines_bound`). In any other, the parser's own
     block rules count the cells, so the lines of a code block, which often look like a table's, count for nothing
-    wherever the block is. Past `_MAX_COUNTED_CELLS`, the bound is the one taken from the lines. The parser is Pipelex's
-    own (`get_markdown_parser`) unless another is given: the count is that of the parser the text is then parsed with.
+    wherever the block is. The count stops past `max_cells`, what the caller affords, and the bound is then the one taken
+    from the lines, larger still. The parser is Pipelex's own (`get_markdown_parser`) unless another is given: the count
+    is that of the parser the text is then parsed with.
     It takes about as long as the parse, so a caller bounds the text's length first.
     """
     lines_bound = table_lines_bound(markdown_text=markdown_text)
@@ -378,6 +378,7 @@ def table_cells_bound(*, markdown_text: str, parser: MarkdownIt | None = None) -
         return 0
     parser = parser or get_markdown_parser()
     state = _CellCountingState(LINE_ENDING.sub("\n", markdown_text), parser, {}, [])
+    state.max_cells = max_cells
     try:
         parser.block.tokenize(state, state.line, state.lineMax)
     except _TooManyCellsError:

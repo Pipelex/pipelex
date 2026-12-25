@@ -155,6 +155,10 @@ class _LayoutMeter:
         self.text_bytes = 0
         self.input_name = ""
 
+    @property
+    def remaining_cells(self) -> int:
+        return self._limits.max_layout_cells - self.cells
+
     def charge_cells(self, *, cell_count: int) -> None:
         self.cells += cell_count
         if self.cells > self._limits.max_layout_cells:
@@ -318,8 +322,12 @@ def _html_paragraphs(*, html: str, meter: _LayoutMeter) -> ParagraphsBlock:
 def _markdown(*, markdown: str, meter: _LayoutMeter) -> MarkdownBlock:
     """A Markdown text, charged a cell for itself and one for every cell its tables parse into, padded rows included."""
     meter.charge_text(text=markdown)
-    count_cells = table_cells_bound if meter.text_bytes <= _MAX_COUNTED_TEXT_BYTES else table_lines_bound
-    meter.charge_cells(cell_count=1 + count_cells(markdown_text=markdown))
+    meter.charge_cells(cell_count=1)
+    if meter.text_bytes <= _MAX_COUNTED_TEXT_BYTES:
+        table_cells = table_cells_bound(markdown_text=markdown, max_cells=meter.remaining_cells)
+    else:
+        table_cells = table_lines_bound(markdown_text=markdown)
+    meter.charge_cells(cell_count=table_cells)
     return MarkdownBlock(markdown=markdown)
 
 
