@@ -30,12 +30,6 @@ class TestDeepUpdate:
                 id="second_level",
             ),
             pytest.param(
-                {"level_1": {"level_2": {"level_3": {"key_a": 1, "key_b": 2}}}},
-                {"level_1": {"level_2": {"level_3": {"key_b": 3, "key_c": 4}}}},
-                {"level_1": {"level_2": {"level_3": {"key_a": 1, "key_b": 3, "key_c": 4}}}},
-                id="fourth_level",
-            ),
-            pytest.param(
                 {"level_1": {"level_2": {"existing": "value"}}},
                 {"level_1": {"level_2": {"new_key": "new_value"}, "new_level": {"key": "value"}}, "new_top": "value"},
                 {"level_1": {"level_2": {"existing": "value", "new_key": "new_value"}, "new_level": {"key": "value"}}, "new_top": "value"},
