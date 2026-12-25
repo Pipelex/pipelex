@@ -635,7 +635,8 @@ class ValueFormRenderable(Protocol):
 
     A `Text`, `Html` or `JSON` content held in storage is one: its fields are a reference, while a rendering reads its
     value, so it answers the dict its inline form holds, the stored value read in place of the reference. A `Composite`
-    is the other: its components are not declared fields, so it answers them by name.
+    is the other: its components are not declared fields, so it answers them by name. The dict holds the parts as the
+    model holds them, and the reader renders each in turn, so a part held in several places is still seen as one.
     """
 
     def rendered_value_form(self) -> dict[str, Any]: ...
@@ -687,7 +688,10 @@ def serialize_model(
 
     # A model that renders as another dict than its fields, such as a stored text, answers that dict.
     if isinstance(obj, ValueFormRenderable):
-        return obj.rendered_value_form()
+        return {
+            part_name: serialize_model(obj=part, field_visibility=field_visibility, is_stringify_enums=is_stringify_enums)
+            for part_name, part in obj.rendered_value_form().items()
+        }
 
     # Identify which fields should be excluded
     fields_to_exclude: set[str] = set()

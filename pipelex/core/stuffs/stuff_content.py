@@ -4,6 +4,7 @@ from kajson import kajson
 from mthds.protocol.stuff import StuffContentAbstract
 from typing_extensions import override
 
+from pipelex.tools.markdown.markdown_parser import sharing_markdown_allowance
 from pipelex.tools.misc.pretty import PrettyPrinter, PrettyPrintMode, PrettyRenderable, pretty_print, require_rich_for_rendering
 from pipelex.tools.templating.text_format import TextFormat
 from pipelex.tools.typing.pydantic_utils import CustomBaseModel
@@ -146,6 +147,8 @@ class StuffContent(PrettyRenderable, CustomBaseModel, StuffContentAbstract):
             case PrettyPrintMode.POOR:
                 pretty_print(self.rendered_plain(), title=title)
             case PrettyPrintMode.RICH:
-                pretty = self.rendered_pretty()
+                # The texts of one content are formatted as Markdown under one allowance, those past it shown as written.
+                with sharing_markdown_allowance():
+                    pretty = self.rendered_pretty()
                 width = PrettyPrinter.pretty_width()
                 pretty_print(pretty, title=title, width=width)

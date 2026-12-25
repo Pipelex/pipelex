@@ -321,7 +321,7 @@ A main output may hold a `Text`, `Markdown`, `Html` or `JSON` value that lives i
 
 ### Long Markdown in the main output
 
-A local run formats the `Markdown` values of its main output as HTML up to the limit `[runtime.markdown_conversion]` sets, about 500,000 characters by default (see [MarkdownContent](../../building-methods/concepts/native-concepts.md#markdowncontent)). Past it, the run still succeeds and saves every file: `main_stuff.html` and the HTML tab of `main_stuff_viewer.html` show the output's Markdown as plain text, with a line saying so, and the output printed in the terminal shows a `Text` or `Markdown` value past the limit as written. `pipelex-agent run` does the same with the `html` it returns.
+A local run formats the `Markdown` values of its main output as HTML up to the limit `[runtime.markdown_conversion]` sets, about 500,000 characters by default (see [MarkdownContent](../../building-methods/concepts/native-concepts.md#markdowncontent)). Past it, the run still succeeds and saves every file: `main_stuff.html` and the HTML tab of `main_stuff_viewer.html` show the output's Markdown as plain text, with a line saying so, and the output printed in the terminal shows as written a `Text` or `Markdown` value that passes the limit with the values printed before it. `pipelex-agent run` does the same with the `html` it returns.
 
 ### Absent main output
 

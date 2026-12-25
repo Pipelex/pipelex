@@ -7,7 +7,7 @@ from typing_extensions import override
 from pipelex.core.stuffs.html_rendering import render_value_html
 from pipelex.core.stuffs.stuff_content import StuffContent
 from pipelex.tools.misc.markdown_utils import convert_to_markdown
-from pipelex.tools.typing.pydantic_utils import clean_model_to_dict, serialize_model
+from pipelex.tools.typing.pydantic_utils import clean_model_to_dict
 
 
 class CompositeContent(StuffContent):
@@ -43,15 +43,8 @@ class CompositeContent(StuffContent):
         return f"composite of {component_names}"
 
     def rendered_value_form(self) -> dict[str, Any]:
-        """The components by name, each as a structure's field renders (`ValueFormRenderable`).
-
-        A stored text is read in place of its reference, and a structure holding this composite renders its components,
-        which are not declared fields.
-
-        Raises:
-            StoredValueNotLoadedError: A component holds a reference to its value that was never loaded.
-        """
-        return {component_name: serialize_model(obj=component) for component_name, component in self.components.items()}
+        """The components by name, as they are held, for a rendering to read in place of the declared fields, of which there are none."""
+        return self.components
 
     @override
     def rendered_markdown(self, *, level: int = 1, is_pretty: bool = False) -> str:

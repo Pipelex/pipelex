@@ -3,12 +3,16 @@ from pytest_mock import MockerFixture
 from rich.markdown import Markdown
 from rich.text import Text
 
+from pipelex.config import get_config
+from pipelex.core.stuffs import stuff_content as stuff_content_module
+from pipelex.core.stuffs.list_content import ListContent
 from pipelex.core.stuffs.markdown_content import MarkdownContent
 from pipelex.core.stuffs.text_content import TextContent
 from pipelex.tools.markdown import pretty_markdown as pretty_markdown_module
+from pipelex.tools.markdown.exceptions import MarkdownTooLargeError
 from pipelex.tools.markdown.markdown_parser import MarkdownAllowance, sharing_markdown_allowance
 from pipelex.tools.markdown.pretty_markdown import pretty_markdown
-from pipelex.tools.misc.pretty import PrettyPrinter
+from pipelex.tools.misc.pretty import PrettyPrinter, PrettyPrintMode
 from tests.helpers.markdown_documents import long_report, reused_reference, wide_tables
 
 
@@ -39,3 +43,14 @@ class TestPrettyMarkdown:
         with sharing_markdown_allowance(allowance=MarkdownAllowance(max_characters=10_000, setting="a test")):
             assert isinstance(pretty_markdown(markdown_text=notes), Markdown)
             assert isinstance(pretty_markdown(markdown_text=notes), Text)
+
+    def test_the_texts_of_a_printed_output_share_one_allowance(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(PrettyPrinter, "mode", PrettyPrintMode.RICH)
+        print_spy = mocker.patch.object(stuff_content_module, "pretty_print")
+        mocker.patch.object(get_config().runtime.markdown_conversion, "max_characters", 10_000)
+        notes = MarkdownContent(text=long_report(length=6_000))
+        parse_spy = mocker.spy(MarkdownAllowance, "parse")
+        ListContent[MarkdownContent](items=[notes, notes]).pretty_print_content()
+        assert print_spy.call_count == 1
+        assert parse_spy.call_count == 2
+        assert isinstance(parse_spy.spy_exception, MarkdownTooLargeError)
