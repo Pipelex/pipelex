@@ -20,8 +20,9 @@ two disagree in two places, deliberately, and the corpus records each one:
 
 A list renders one example element whatever count it declares, as the engine's own template does: the
 template shows what one element looks like, its size follows the method's text rather than a number
-written in it, and the slot's `# concept: Concept[N]` comment states the count. Whoever fills in a
-`Concept[N]` slot repeats the element, since `InputShaper` takes back exactly `N`.
+written in it. The `# concept: Concept[N]` comment of the compact TOML states the count, and the other
+renderings leave it to the descriptor's `item_count`. Whoever fills in a `Concept[N]` slot repeats the
+element, since `InputShaper` takes back exactly `N`.
 
 Two further rules are the descriptor's, not the engine's, because the engine has no equivalent:
 an `enum` takes its first choice (the engine picks at random, which no committed template can

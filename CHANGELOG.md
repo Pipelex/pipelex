@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **`pipelex-dev generate-projection-corpus` writes one example element for a `Concept[N]` slot**: the reference inputs templates wrote the element N times, and now write it once whatever count the slot declares, as `pipelex codegen inputs` does. The manifest declares a template holding such a slot as refused by the input shaper until its element is repeated.
+
 ## [v0.146.1] - 2026-12-23
 
 ### Changed
