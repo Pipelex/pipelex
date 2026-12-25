@@ -37,6 +37,7 @@ class RepairTicket(StructuredContent):
     annotated_dict: Annotated[dict[str, str], "by part"] | None = Field(default=None, description="An annotated dict")
     texts: list[str] | None = Field(default=None, description="A list of texts")
     slips: list[RepairSlip] | None = Field(default=None, description="A list of structures")
+    slips_by_part: dict[str, RepairSlip] | None = Field(default=None, description="A dict of structures")
     anything: Any = Field(default=None, description="Any value")
     slip_or_receipt: RepairSlip | RepairReceipt | None = Field(default=None, description="One structure or another")
 
@@ -80,6 +81,7 @@ class TestComposerNestedFieldType:
             ("annotated_dict", "`dict[str, str]`"),
             ("texts", "`list[str]`"),
             ("slips", "`list[RepairSlip]`"),
+            ("slips_by_part", "`dict[str, RepairSlip]`"),
             ("anything", "`Any`"),
             ("slip_or_receipt", "`RepairSlip | RepairReceipt | None`"),
         ],
