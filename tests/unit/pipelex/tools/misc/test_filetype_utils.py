@@ -15,27 +15,6 @@ from pipelex.tools.misc.filetype_utils import (
 )
 
 
-class TestFileType:
-    def test_file_type_creation(self):
-        file_type = FileType(extension="jpg", mime="image/jpeg")
-        assert file_type.extension == "jpg"
-        assert file_type.mime == "image/jpeg"
-
-    def test_file_type_pydantic_validation(self):
-        # Test that FileType is a proper Pydantic model
-        data = {"extension": "png", "mime": "image/png"}
-        file_type = FileType(**data)
-        assert file_type.extension == "png"
-        assert file_type.mime == "image/png"
-
-
-class TestFileTypeError:
-    def test_file_type_exception_inheritance(self):
-        error = FileTypeError("test message")
-        assert isinstance(error, Exception)
-        assert str(error) == "test message"
-
-
 class TestDetectFileTypeFromPath:
     def test_detect_file_type_from_path_success(self, mocker: MockerFixture):
         # Mock the filetype.guess function

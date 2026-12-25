@@ -2,6 +2,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import pytest
 from pytest_mock import MockerFixture
 from rich.console import Group
 from rich.text import Text
@@ -10,60 +11,34 @@ from pipelex.tools.misc.diff import diff_dirs, diff_files, has_diff_dirs, make_d
 
 
 class TestDiff:
-    def test_has_diff_dirs_no_differences(self):
-        """Test that identical directories return False."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            dir1 = Path(temp_dir) / "dir1"
-            dir2 = Path(temp_dir) / "dir2"
-            dir1.mkdir()
-            dir2.mkdir()
+    @pytest.mark.parametrize(
+        ("left", "right", "expected"),
+        [
+            pytest.param({"file1.txt": "content"}, {"file1.txt": "content"}, False, id="no_differences"),
+            pytest.param({"only_left.txt": "content", "common.txt": "content"}, {"common.txt": "content"}, True, id="file_only_in_left"),
+            pytest.param({"common.txt": "content"}, {"only_right.txt": "content", "common.txt": "content"}, True, id="file_only_in_right"),
+            pytest.param({"file.txt": "content1"}, {"file.txt": "content2"}, True, id="different_content"),
+            pytest.param(
+                {"file.txt": "content", "subdir/different.txt": "content1"},
+                {"file.txt": "content", "subdir/different.txt": "content2"},
+                True,
+                id="different_content_in_a_subdirectory",
+            ),
+            pytest.param({}, {}, False, id="empty_directories"),
+        ],
+    )
+    def test_has_diff_dirs(self, tmp_path: Path, left: dict[str, str], right: dict[str, str], expected: bool):
+        """Test that two directories differ when a file is on one side only or its content differs, at any depth."""
+        dir1 = tmp_path / "dir1"
+        dir2 = tmp_path / "dir2"
+        for directory, files in ((dir1, left), (dir2, right)):
+            directory.mkdir()
+            for name, content in files.items():
+                file_path = directory / name
+                file_path.parent.mkdir(exist_ok=True)
+                file_path.write_text(content)
 
-            # Create identical files
-            (dir1 / "file1.txt").write_text("content")
-            (dir2 / "file1.txt").write_text("content")
-
-            assert has_diff_dirs(dir1=dir1, dir2=dir2) is False
-
-    def test_has_diff_dirs_file_only_in_left(self):
-        """Test that file only in left directory returns True."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            dir1 = Path(temp_dir) / "dir1"
-            dir2 = Path(temp_dir) / "dir2"
-            dir1.mkdir()
-            dir2.mkdir()
-
-            (dir1 / "only_left.txt").write_text("content")
-            (dir1 / "common.txt").write_text("content")
-            (dir2 / "common.txt").write_text("content")
-
-            assert has_diff_dirs(dir1=dir1, dir2=dir2) is True
-
-    def test_has_diff_dirs_file_only_in_right(self):
-        """Test that file only in right directory returns True."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            dir1 = Path(temp_dir) / "dir1"
-            dir2 = Path(temp_dir) / "dir2"
-            dir1.mkdir()
-            dir2.mkdir()
-
-            (dir2 / "only_right.txt").write_text("content")
-            (dir1 / "common.txt").write_text("content")
-            (dir2 / "common.txt").write_text("content")
-
-            assert has_diff_dirs(dir1=dir1, dir2=dir2) is True
-
-    def test_has_diff_dirs_different_content(self):
-        """Test that files with different content return True."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            dir1 = Path(temp_dir) / "dir1"
-            dir2 = Path(temp_dir) / "dir2"
-            dir1.mkdir()
-            dir2.mkdir()
-
-            (dir1 / "file.txt").write_text("content1")
-            (dir2 / "file.txt").write_text("content2")
-
-            assert has_diff_dirs(dir1=dir1, dir2=dir2) is True
+        assert has_diff_dirs(dir1=dir1, dir2=dir2) is expected
 
     def test_has_diff_dirs_pattern_excluded_file_only_in_left(self):
         """A left-only file matching an exclude pattern does not count as a difference."""
@@ -121,36 +96,6 @@ class TestDiff:
 
             assert isinstance(result, Text)
             assert "No differences found" in result.plain
-
-    def test_has_diff_dirs_recursive(self):
-        """Test that subdirectory differences are detected."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            dir1 = Path(temp_dir) / "dir1"
-            dir2 = Path(temp_dir) / "dir2"
-            dir1.mkdir()
-            dir2.mkdir()
-
-            # Create identical top-level files
-            (dir1 / "file.txt").write_text("content")
-            (dir2 / "file.txt").write_text("content")
-
-            # Create subdirectories with differences
-            (dir1 / "subdir").mkdir()
-            (dir2 / "subdir").mkdir()
-            (dir1 / "subdir" / "different.txt").write_text("content1")
-            (dir2 / "subdir" / "different.txt").write_text("content2")
-
-            assert has_diff_dirs(dir1=dir1, dir2=dir2) is True
-
-    def test_has_diff_dirs_empty_directories(self):
-        """Test that two empty directories return False."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            dir1 = Path(temp_dir) / "dir1"
-            dir2 = Path(temp_dir) / "dir2"
-            dir1.mkdir()
-            dir2.mkdir()
-
-            assert has_diff_dirs(dir1=dir1, dir2=dir2) is False
 
     def test_diff_files_basic(self):
         """Test basic file diff functionality."""

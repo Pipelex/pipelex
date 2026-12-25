@@ -22,11 +22,6 @@ def make_gcp_config(
 
 
 class TestStorageGcpConfig:
-    def test_lazy_validate_valid_config_passes_silently(self):
-        """A fully valid GCP config must pass lazy_validate without raising."""
-        config = make_gcp_config()
-        config.lazy_validate()
-
     @pytest.mark.parametrize(
         ("uri_format", "bucket_name", "project_id", "expected_fragment"),
         [

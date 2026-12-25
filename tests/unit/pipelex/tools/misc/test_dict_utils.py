@@ -318,19 +318,10 @@ class TestDictUtils:
         assert "foo" in exc_info.value.message
         assert "immutable" in exc_info.value.message
 
-    def test_substitute_nested_in_context_none_extra_params(self) -> None:
-        """Test function works when extra_params is None."""
+    @pytest.mark.parametrize("extra_params", [pytest.param(None, id="none"), pytest.param({}, id="empty")])
+    def test_substitute_nested_in_context_without_extra_params(self, extra_params: dict[str, Any] | None) -> None:
+        """Test function leaves the context as it is when extra_params is None or empty."""
         context: dict[str, Any] = {"existing": "value"}
-
-        result = substitute_nested_in_context(context, extra_params=None)
-
-        assert result is context
-        assert context == {"existing": "value"}
-
-    def test_substitute_nested_in_context_empty_extra_params(self) -> None:
-        """Test function works with empty extra_params."""
-        context: dict[str, Any] = {"existing": "value"}
-        extra_params: dict[str, Any] = {}
 
         result = substitute_nested_in_context(context, extra_params=extra_params)
 
