@@ -48,6 +48,7 @@ from packaging.version import InvalidVersion, Version
 
 from pipelex.core.exceptions import PipelexBundleBlueprintValidationErrorData
 from pipelex.core.method_trees.requirements_file import (
+    MAX_REQUIREMENTS_FILE_BYTES,
     REQUIREMENTS_FILE_NAME,
     RefusedRequirementsLine,
     RequirementLine,
@@ -317,11 +318,19 @@ def _read_requirements_text(*, judged: JudgedMethod) -> str:
     """The text of a tree's `requirements.txt`, read against the hash the tree's listing recorded.
 
     Raises:
-        MethodRequirementsFileError: The file is not UTF-8 text.
+        MethodRequirementsFileError: The file is larger than `MAX_REQUIREMENTS_FILE_BYTES`, or is not UTF-8 text.
         MethodTreeChangedError: The file is no longer the one the tree's listing hashed, or can no longer be read.
     """
     source = judged.requirements_source
     data = read_tree_file_as_listed(tree=judged.tree, tree_path=REQUIREMENTS_FILE_NAME)
+    if len(data) > MAX_REQUIREMENTS_FILE_BYTES:
+        msg = (
+            f"{judged.method_name} declares its packages in a {REQUIREMENTS_FILE_NAME} of {len(data)} bytes, "
+            f"past the {MAX_REQUIREMENTS_FILE_BYTES} bytes the file may hold."
+        )
+        raise MethodRequirementsFileError(msg, items=[PipelexBundleBlueprintValidationErrorData(source=source, message=msg)]).with_params(
+            **_REQUIREMENTS_INVALID_PARAMS
+        )
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -345,7 +354,7 @@ def _unmet_requirement_params(*, unmet_requirement: UnmetRequirement) -> dict[st
 
 
 def _raise_refused_lines(*, judged: JudgedMethod, refused_lines: list[RefusedRequirementsLine]) -> None:
-    """Refuse the file for its lines the standard refuses, naming each.
+    """Refuse the file for its lines the standard refuses, or longer than this runtime reads, naming each.
 
     Raises:
         MethodRequirementsFileError: Always.
@@ -363,8 +372,8 @@ def _raise_refused_lines(*, judged: JudgedMethod, refused_lines: list[RefusedReq
             )
         )
     msg = (
-        f"{judged.method_name} declares its packages in a {REQUIREMENTS_FILE_NAME} holding lines the MTHDS standard "
-        f"refuses, where each line is blank, a comment, or exactly one PEP 508 requirement: {'; '.join(line_texts)}."
+        f"{judged.method_name} declares its packages in a {REQUIREMENTS_FILE_NAME} holding lines that are refused, "
+        f"where each line is blank, a comment, or exactly one PEP 508 requirement: {'; '.join(line_texts)}."
     )
     raise MethodRequirementsFileError(msg, items=items).with_params(**_REQUIREMENTS_INVALID_PARAMS)
 

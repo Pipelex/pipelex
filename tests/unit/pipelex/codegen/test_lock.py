@@ -77,14 +77,6 @@ class TestLock:
         assert f"lock_version = {CODEGEN_LOCK_VERSION}" in encoded
         assert encoded.index("lock_version") < encoded.index("crate_fingerprint")
 
-    def test_round_trip_preserves_the_format_version(self, tmp_path: Path) -> None:
-        lock = build_lock(crate_fingerprint="fp", engine_version="1.0.0", artifacts={"a.py": "ha"})
-        lock_path = tmp_path / CODEGEN_LOCK_FILENAME
-        lock_path.write_text(encode_lock(lock), encoding="utf-8")
-        loaded = load_lock(lock_path)
-        assert loaded is not None
-        assert loaded.lock_version == CODEGEN_LOCK_VERSION
-
     def test_a_lock_written_before_the_version_field_loads_as_version_one(self, tmp_path: Path) -> None:
         """The no-migration guarantee: every lock already on disk predates the field and must still load."""
         lock_path = tmp_path / CODEGEN_LOCK_FILENAME

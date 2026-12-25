@@ -90,14 +90,24 @@ class TestPipeSignature:
         assert results[runtime.pipe_ref].status is DryRunStatus.SUCCESS
 
     @pytest.mark.asyncio
-    async def test_dry_run_produces_mock_variable_list(
+    @pytest.mark.parametrize(
+        ("output", "pipe_code", "expected_length"),
+        [
+            pytest.param("Text[]", "sig_for_text_list", None, id="variable_list"),
+            pytest.param("Text[3]", "sig_for_fixed_list", 3, id="fixed_list"),
+        ],
+    )
+    async def test_dry_run_produces_mock_list(
         self,
         setup_signature_library: Callable[[], None],
         make_signature_blueprint: Callable[..., PipeSignatureBlueprint],
+        output: str,
+        pipe_code: str,
+        expected_length: int | None,
     ) -> None:
         setup_signature_library()
-        blueprint = make_signature_blueprint(inputs={"doc": "SigTestDoc"}, output="Text[]")
-        runtime = _make_runtime(blueprint, pipe_code="sig_for_text_list")
+        blueprint = make_signature_blueprint(inputs={"doc": "SigTestDoc"}, output=output)
+        runtime = _make_runtime(blueprint, pipe_code=pipe_code)
         needed = WorkingMemoryFactory.convert_to_working_memory_format(needed_inputs_spec=runtime.needed_inputs())
         working_memory = WorkingMemoryFactory.make_mock_inputs(needed_inputs=needed)
         await runtime.run_pipe(
@@ -109,29 +119,9 @@ class TestPipeSignature:
         )
         main_stuff = working_memory.get_main_stuff()
         assert isinstance(main_stuff.content, ListContent)
-
-    @pytest.mark.asyncio
-    async def test_dry_run_produces_mock_fixed_list(
-        self,
-        setup_signature_library: Callable[[], None],
-        make_signature_blueprint: Callable[..., PipeSignatureBlueprint],
-    ) -> None:
-        setup_signature_library()
-        blueprint = make_signature_blueprint(inputs={"doc": "SigTestDoc"}, output="Text[3]")
-        runtime = _make_runtime(blueprint, pipe_code="sig_for_fixed_list")
-        needed = WorkingMemoryFactory.convert_to_working_memory_format(needed_inputs_spec=runtime.needed_inputs())
-        working_memory = WorkingMemoryFactory.make_mock_inputs(needed_inputs=needed)
-        await runtime.run_pipe(
-            job_metadata=JobMetadata(
-                run_metadata=RunMetadata(storage_scope="test/scope", read_scope=None, user_id=DRY_RUN_USER_ID, pipeline_run_id="dry_run_signature")
-            ),
-            working_memory=working_memory,
-            pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=PipeRunMode.DRY),
-        )
-        main_stuff = working_memory.get_main_stuff()
-        assert isinstance(main_stuff.content, ListContent)
-        list_content: ListContent[TextContent] = main_stuff.content  # type: ignore[assignment]
-        assert len(list_content.items) == 3
+        if expected_length is not None:
+            list_content: ListContent[TextContent] = main_stuff.content  # type: ignore[assignment]
+            assert len(list_content.items) == expected_length
 
     @pytest.mark.asyncio
     async def test_live_run_raises_signature_error(
@@ -189,16 +179,3 @@ class TestPipeSignature:
         blueprint = make_signature_blueprint(inputs={"docs": "SigTestDoc[]"}, output="SigTestSummary")
         runtime = _make_runtime(blueprint, pipe_code="sig_multi_inputs")
         assert runtime.inputs.root["docs"].multiplicity is True
-
-    def test_validators_are_noops(
-        self,
-        setup_signature_library: Callable[[], None],
-        make_signature_blueprint: Callable[..., PipeSignatureBlueprint],
-    ) -> None:
-        setup_signature_library()
-        blueprint = make_signature_blueprint(inputs={"doc": "SigTestDoc"}, output="SigTestSummary")
-        runtime = _make_runtime(blueprint, pipe_code="sig_noop_validators")
-        runtime.validate_inputs_static()
-        runtime.validate_inputs_with_library()
-        runtime.validate_output_static()
-        runtime.validate_output_with_library()

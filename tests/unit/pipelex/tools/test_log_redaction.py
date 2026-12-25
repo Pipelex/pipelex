@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -28,6 +29,7 @@ from pipelex.tools.log.log_redaction import (
     REDACTED_TEXT,
     UNRENDERABLE_PREFIX,
     make_redaction_processor,
+    scrub_secrets,
 )
 from pipelex.tools.log.log_sink import LogSink
 from pipelex.tools.misc.toml_utils import load_toml_from_path
@@ -662,3 +664,20 @@ class TestLogRedaction:
         message = delivered.getMessage()
         assert "hunter2-cyclic" not in message
         assert f"({{'password': '{REDACTED_TEXT}'}},)" in message
+
+    def test_a_cookie_with_a_long_name_is_scrubbed(self) -> None:
+        """A sign-in framework may write a token into the cookie's name, which makes it hundreds of characters long."""
+        long_name = "nonce!" * 100
+        message, _ = _redact(text=f"Cookie: {long_name}=N; theme=light")
+
+        assert message == f"Cookie: {REDACTED_TEXT}"
+
+    def test_a_long_text_repeating_the_word_cookie_is_scrubbed_in_a_time_that_follows_its_length(self) -> None:
+        text = "cookie:" * 100_000
+        started_at = time.process_time()
+
+        scrubbed = scrub_secrets(text=text)
+
+        assert scrubbed == text
+        # Well above what it takes, so that a busy machine passes.
+        assert time.process_time() - started_at < 10

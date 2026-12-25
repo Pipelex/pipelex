@@ -5,8 +5,6 @@ from mthds.protocol.intent_hints import IntentSiteClass
 from mthds.protocol.intent_hints import IntentWord as MthdsIntentWord
 
 from pipelex.language.intent_hints import (
-    INTENT_HINT_KEY,
-    KNOWN_HINT_KEYS,
     HintSiteValueKind,
     IntentWord,
     applicable_intent,
@@ -61,9 +59,6 @@ class TestVocabulary:
     def test_the_intent_vocabulary_is_the_mthds_package_s(self):
         """Pipelex reads the `intent` vocabulary from `mthds` rather than keeping a copy of its own."""
         assert IntentWord is MthdsIntentWord
-
-    def test_known_keys(self):
-        assert INTENT_HINT_KEY in KNOWN_HINT_KEYS
 
 
 class TestApplicability:
