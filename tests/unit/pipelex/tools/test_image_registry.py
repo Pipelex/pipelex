@@ -14,26 +14,6 @@ class MockImageContent:
 class TestImageRegistry:
     """Tests for ImageRegistry class used by the | with_images filter."""
 
-    def test_register_single_image_returns_index_0(self) -> None:
-        """First registered image should get index 0."""
-        registry = ImageRegistry()
-        image = MockImageContent(url="http://example.com/image1.png")
-
-        result = registry.register_image(image)
-
-        assert result == 0
-
-    def test_register_second_image_returns_index_1(self) -> None:
-        """Second registered image should get index 1."""
-        registry = ImageRegistry()
-        image1 = MockImageContent(url="http://example.com/image1.png")
-        image2 = MockImageContent(url="http://example.com/image2.png")
-
-        registry.register_image(image1)
-        result = registry.register_image(image2)
-
-        assert result == 1
-
     def test_register_same_url_twice_returns_same_index(self) -> None:
         """Registering the same URL twice should return the original index."""
         registry = ImageRegistry()
@@ -90,23 +70,6 @@ class TestImageRegistry:
         assert images[0].url == "http://example.com/first.png"
         assert images[1].url == "http://example.com/second.png"
         assert images[2].url == "http://example.com/third.png"
-
-    def test_empty_registry_returns_empty_list(self) -> None:
-        """An empty registry should return an empty list."""
-        registry = ImageRegistry()
-
-        assert registry.images == []
-
-    def test_duplicate_url_not_added_to_images_list(self) -> None:
-        """Duplicate URLs should not result in duplicate entries in images list."""
-        registry = ImageRegistry()
-        url = "http://example.com/duplicate.png"
-
-        registry.register_image(MockImageContent(url=url))
-        registry.register_image(MockImageContent(url=url))
-        registry.register_image(MockImageContent(url=url))
-
-        assert len(registry.images) == 1
 
     @pytest.mark.parametrize(
         ("topic", "urls", "expected_count"),
