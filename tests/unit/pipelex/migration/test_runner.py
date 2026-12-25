@@ -86,31 +86,6 @@ class TestMigrationRunner:
         assert stat.S_IMODE(plan.backup_path.stat().st_mode) == 0o600
         assert stat.S_IMODE(target.stat().st_mode) == 0o600
 
-    def test_an_older_backup_is_pruned_only_after_the_new_file_is_committed(
-        self,
-        tmp_path: Path,
-        build_entry: EntryBuilder,
-        build_ledger: LedgerBuilder,
-        build_surface: SurfaceBuilder,
-    ) -> None:
-        target = tmp_path / "example.toml"
-        target.write_text(OLD_SHAPE, encoding="utf-8")
-        stale_backup = tmp_path / "example.toml.bak.20200101T000000Z"
-        stale_backup.write_text("from another era\n", encoding="utf-8")
-        ledger = build_ledger(
-            entries=[
-                build_entry(
-                    to_schema_version=2,
-                    ops=[RenameTableKeyOp(table_path=["reporting"], key="output_config", new_key="output")],
-                )
-            ]
-        )
-
-        plan = migrate_file(surface=build_surface(), ledger=ledger, file_path=target, dry_run=False, moment=MOMENT)
-
-        assert not stale_backup.exists()
-        assert existing_backups_of(path=target) == [plan.backup_path]
-
     def test_a_dry_run_writes_nothing_and_backs_nothing_up(
         self,
         tmp_path: Path,

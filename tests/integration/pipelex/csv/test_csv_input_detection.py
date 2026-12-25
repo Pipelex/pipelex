@@ -133,30 +133,25 @@ class TestCsvInputDetection:
         # The unparseable url can't be sanitized, so it is not echoed at all — the token must not leak.
         assert "token=abc" not in message
 
-    def test_non_csv_url_stays_record(self, load_test_library: Callable[[list[Path]], None]) -> None:
+    @pytest.mark.parametrize(
+        "url",
+        [
+            # Not a tabular suffix: an ordinary single record, not a CSV table.
+            pytest.param("https://example.com", id="non_tabular_suffix"),
+            # Sibling keys beside a `.csv` url: detection is gated to the bare {"url": ...} wrapper, so they are never dropped.
+            pytest.param("report.csv", id="csv_suffix_with_sibling_keys"),
+        ],
+    )
+    def test_record_with_a_url_field_stays_record(self, load_test_library: Callable[[list[Path]], None], url: str) -> None:
         load_test_library([URL_FIELD_DIR])
-        # url field value that is NOT a tabular suffix → ordinary single record, not a CSV table.
-        inputs: PipelineInputs = {"link": {"concept": "url_field_concept.Link", "content": {"label": "Home", "url": "https://example.com"}}}
+        inputs: PipelineInputs = {"link": {"concept": "url_field_concept.Link", "content": {"label": "Home", "url": url}}}
         working_memory = WorkingMemoryFactory.make_from_pipeline_inputs(inputs, concept_provider=get_concept_library(), read_scope=None)
 
         content = working_memory.get_stuff("link").content
         assert not isinstance(content, ListContent)
         record = content.model_dump()
         assert record["label"] == "Home"
-        assert record["url"] == "https://example.com"
-
-    def test_record_with_csv_url_field_and_siblings_stays_record(self, load_test_library: Callable[[list[Path]], None]) -> None:
-        load_test_library([URL_FIELD_DIR])
-        # A record that has sibling keys alongside a .csv-suffixed `url` is NOT a table reference:
-        # detection is gated to the bare {"url": ...} wrapper, so the siblings are never dropped.
-        inputs: PipelineInputs = {"link": {"concept": "url_field_concept.Link", "content": {"label": "Home", "url": "report.csv"}}}
-        working_memory = WorkingMemoryFactory.make_from_pipeline_inputs(inputs, concept_provider=get_concept_library(), read_scope=None)
-
-        content = working_memory.get_stuff("link").content
-        assert not isinstance(content, ListContent)
-        record = content.model_dump()
-        assert record["label"] == "Home"
-        assert record["url"] == "report.csv"
+        assert record["url"] == url
 
     def test_csv_with_url_column_reads(self, load_test_library: Callable[[list[Path]], None]) -> None:
         load_test_library([URL_FIELD_DIR])

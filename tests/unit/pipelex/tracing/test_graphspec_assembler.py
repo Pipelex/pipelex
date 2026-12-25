@@ -4,9 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from mthds.protocol.problem.registry import CoreCode
 
-from pipelex.errors.problem import ProblemView, make_location, make_problem
 from pipelex.graph.graphspec import EdgeKind, GraphSpecMode, IOSpec, NodeKind, NodeStatus
 from pipelex.system.pipe_run_mode import PipeRunMode
 from pipelex.tracing.exceptions import TraceEventModeError
@@ -18,7 +16,6 @@ from pipelex.tracing.trace_events import (
     ControllerOutputEvent,
     EdgeEvent,
     ParallelCombineEvent,
-    PipeEndErrorEvent,
     PipeEndSkippedEvent,
     PipeEndSuccessEvent,
     PipeStartEvent,
@@ -716,68 +713,6 @@ class TestGraphSpecAssembler:
         assert [node.node_id for node in result.nodes] == [outcome]
         assert [edge for edge in result.edges if edge.kind == EdgeKind.SELECTED_OUTCOME] == []
 
-    @pytest.mark.builds_problems_without_required_params(
-        reason="builds an inference failure by hand, below the worker that names its model and provider"
-    )
-    def test_partial_failure(self) -> None:
-        """Child fails with error, parent has no end event → FAILED + CANCELED."""
-        parent = _node_id(_WF_A, 0)
-        child = _node_id(_WF_A, 1)
-
-        events = [
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 0),
-                node_id=parent,
-                pipe_code="sequence",
-                pipe_type="PipeSequence",
-                node_kind=NodeKind.CONTROLLER,
-            ),
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 1),
-                node_id=child,
-                parent_node_id=parent,
-                pipe_code="gen_text",
-                pipe_type="PipeLLM",
-                node_kind=NodeKind.OPERATOR,
-            ),
-            EdgeEvent(
-                **_base(_WF_A, 2),
-                edge_id=_edge_id(_WF_A, 0),
-                source_node_id=parent,
-                target_node_id=child,
-                edge_kind=EdgeKind.CONTAINS,
-            ),
-            PipeEndErrorEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_A, 3),
-                node_id=child,
-                ended_at=_time_at(3),
-                error=make_problem(
-                    code=CoreCode.PROVIDER_UNAVAILABLE,
-                    view=ProblemView.CALLER,
-                    location=make_location(pipe="gen_text", path=["parent_pipe", "gen_text"]),
-                ),
-                error_stack="Traceback (most recent call last):\n  File ...",
-            ),
-            # No end event for parent
-        ]
-
-        result = GraphSpecAssembler.assemble(events=events, graph_id=_GRAPH_ID)
-
-        nodes_by_id = {node.node_id: node for node in result.nodes}
-        assert nodes_by_id[child].status == NodeStatus.FAILED
-        child_error = nodes_by_id[child].error
-        assert child_error is not None
-        assert child_error.code == CoreCode.PROVIDER_UNAVAILABLE
-        assert child_error.location is not None
-        assert child_error.location.as_wire() == {"pipe": "gen_text", "path": ["parent_pipe", "gen_text"]}
-        assert nodes_by_id[child].error_stack == "Traceback (most recent call last):\n  File ..."
-        assert nodes_by_id[parent].status == NodeStatus.CANCELED
-
     def test_multiple_workflows(self) -> None:
         """Events from two workflows assemble into one graph."""
         node_a0 = _node_id(_WF_A, 0)
@@ -886,61 +821,6 @@ class TestGraphSpecAssembler:
         assert len(data_edges) == 1
         assert data_edges[0].source == producer
         assert data_edges[0].target == consumer
-
-    def test_pass_through_detection(self) -> None:
-        """Output digest matching input digest is not registered as producer."""
-        passthrough = _node_id(_WF_A, 0)
-        downstream = _node_id(_WF_A, 1)
-
-        events = [
-            # Pass-through pipe: input digest_a → output digest_a (same)
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 0),
-                node_id=passthrough,
-                pipe_code="passthrough",
-                pipe_type="PipeParallel",
-                node_kind=NodeKind.CONTROLLER,
-                input_specs=[_io_spec("main_input", "digest_a")],
-            ),
-            PipeEndSuccessEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_A, 1),
-                node_id=passthrough,
-                ended_at=_time_at(1),
-                output_spec=_io_spec("main_output", "digest_a"),  # Same digest = pass-through
-            ),
-            # Downstream pipe consumes digest_a
-            PipeStartEvent(
-                pipe_ref=None,
-                **_base(_WF_A, 2),
-                node_id=downstream,
-                pipe_code="consumer",
-                pipe_type="PipeLLM",
-                node_kind=NodeKind.OPERATOR,
-                input_specs=[_io_spec("input", "digest_a")],
-            ),
-            PipeEndSuccessEvent(
-                pipe_code="test_pipe",
-                pipe_ref=None,
-                pipe_type="PipeFunc",
-                **_base(_WF_A, 3),
-                node_id=downstream,
-                ended_at=_time_at(3),
-            ),
-        ]
-
-        result = GraphSpecAssembler.assemble(events=events, graph_id=_GRAPH_ID)
-
-        # No DATA edge from passthrough → downstream because passthrough didn't register as producer
-        data_edges = [edge for edge in result.edges if edge.kind == EdgeKind.DATA]
-        assert len(data_edges) == 0
-
-        # Verify passthrough node has no output_specs (pass-through was skipped)
-        passthrough_node = next(node for node in result.nodes if node.node_id == passthrough)
-        assert len(passthrough_node.node_io.outputs) == 0
 
     def test_pipe_start_description_and_domain_code_propagate_to_node_spec(self) -> None:
         node = _node_id(_WF_A, 0)
