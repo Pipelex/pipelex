@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A download ends within one overall deadline**: fetching the file at a URL a value carries, from resolving its host to the last byte, redirects included, is given `[runtime.network] fetch_timeout_seconds` as a whole, 300 seconds by default. The request's own timeouts bound each step and each wait for more of the body, not the whole. A download past the deadline fails with `input.file_unreadable`, whose reason names the limit, its connection is closed, and it is not retried.
+- **The threads that resolve host names are shared out between runs**: a run holds at most `[runtime.network] name_resolution_threads_per_run` of the threads that resolve host names, 8 by default out of 32, a thread counting until its resolution returns even when the request gave up. Its further names wait for one of its own threads, and its requests for one host share one resolution. The deployment's own webhooks, such as the API server's completion callback, resolve on `callback_name_resolution_threads` threads of their own, 8 by default.
+
 ## [v0.146.1] - 2026-12-23
 
 ### Changed

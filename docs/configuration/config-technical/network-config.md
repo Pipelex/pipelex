@@ -1,5 +1,5 @@
 ---
-description: "Configure how Pipelex fetches the documents and images a method points at — the SSRF guard that refuses private destinations, the cap on how many bytes a download reads, and when a self-hosted deployment changes them."
+description: "Configure how Pipelex fetches the documents and images a method points at — the SSRF guard that refuses private destinations, the cap on how many bytes a download reads, the longest it may take, and when a self-hosted deployment changes them."
 ---
 
 # Network Configuration
@@ -8,15 +8,18 @@ Configuration section: `[runtime.network]`
 
 ## Overview
 
-A method's values can carry `http://` and `https://` URLs: an image input, a PDF to extract, a document a model reads, a file an image-generation provider hands back. When a model or an extractor needs the bytes rather than the link, Pipelex downloads them itself, following redirects. Since a method, a model's structured output or a function can produce any URL, the download is guarded: Pipelex refuses to connect to any destination that is not a public internet address, and it refuses to read more than a set number of bytes from any of them.
+A method's values can carry `http://` and `https://` URLs: an image input, a PDF to extract, a document a model reads, a file an image-generation provider hands back. When a model or an extractor needs the bytes rather than the link, Pipelex downloads them itself, following redirects. Since a method, a model's structured output or a function can produce any URL, the download is guarded: Pipelex refuses to connect to any destination that is not a public internet address, it refuses to read more than a set number of bytes from any of them, and it stops a download that takes longer than a set time.
 
 ```toml
 [runtime.network]
 is_fetch_ssrf_guard_enabled = true
 max_fetch_bytes = 100_000_000
+fetch_timeout_seconds = 300.0
 max_run_url_text_bytes = 500_000_000
 max_prompt_media_bytes = 500_000_000
 name_resolution_threads = 32
+name_resolution_threads_per_run = 8
+callback_name_resolution_threads = 8
 name_resolution_timeout_seconds = 10.0
 ```
 
@@ -73,6 +76,19 @@ max_fetch_bytes = 500_000_000
 
 Every download holds its whole body in memory, and most are then encoded once more to be sent to a model, so leave the process room for several downloads of that size at once.
 
+## How long a download may take
+
+`fetch_timeout_seconds` is the longest one download may take as a whole, 300 seconds by default: resolving the host's name, connecting, following every redirect and reading the body, all together. It must be greater than 0. Each of these steps also has a timeout of its own, and so has each wait for the next piece of the body, but none of those bounds the whole. When the deadline passes, Pipelex ends the request and closes its connection.
+
+The default leaves room for a large file on a slow link: a 100 MB file, the default `max_fetch_bytes`, arrives in time at about 2.7 Mbit/s, and a 30 MB PDF at about 0.8 Mbit/s. A download past it raises `RemoteFileFetchError` and fails the pipe that needed the bytes with the code `input.file_unreadable`, whose reason says the download did not finish within that many seconds. It is not retried, since the same file over the same link would take as long. Reading only the first bytes of a file, to judge its format, is held to the same deadline.
+
+Raise it on a self-hosted deployment whose methods read large files over slow links, and with it when you raise `max_fetch_bytes`:
+
+```toml
+[runtime.network]
+fetch_timeout_seconds = 900.0
+```
+
 ## How much text a run loads from URLs
 
 A `Text`, `Markdown`, `Html` or `JSON` value can be given as a URL, read when a step first reads it and then kept for the rest of the run. Each such text is read under `max_fetch_bytes`, and all the texts one run loads are held together to `max_run_url_text_bytes`, 500 MB by default, so that a list naming many URLs, or one URL many times, cannot make a single run hold more text than the deployment allows. It must be at least 1.
@@ -103,7 +119,13 @@ max_prompt_media_bytes = 2_000_000_000
 
 Every outbound connection to a URL the runtime did not choose, a download of a value's URL as well as a webhook delivery, resolves its host name on a thread pool of its own, `name_resolution_threads` threads, rather than on the threads the process shares for storage reads and other work done off its event loop. The operating system's resolver cannot be interrupted once it starts, so a name whose name servers are slow to answer holds its thread until the resolver gives up; on its own pool, it holds one of these threads and nothing else waits on it. The pool takes the thread count of the configuration loaded when it resolves, so a process that resolved a name before loading its configuration, or that loads another, resizes it then, and a process forked from one that had resolved names makes its own.
 
-Each resolution is given at most `name_resolution_timeout_seconds`, a wait for a free resolver thread included, or less when the request's own connect timeout is shorter. A resolution that runs out of time fails the request as a connection timeout, and one still waiting for a thread is dropped without taking one. Raise the thread count on a deployment that makes many outbound requests at once.
+One run holds at most `name_resolution_threads_per_run` of these threads at a time, 8 by default, so that a run whose names are slow to resolve leaves the others to every other run. A thread counts against its run until the resolver really returns, even when the request that asked for the name has given up. The run's further names wait for one of its own threads, so a run naming many hosts at once still resolves them all, in turn, and requests of one run that name the same host at the same time share one resolution. Keep this setting well below `name_resolution_threads`, so that other runs always have threads left. The run is the one the process's log records name with `pipeline_run_id`; work done for an API request before its run has an id is counted against the request, and work outside both, such as a script's own download, shares one count.
+
+The limit applies per run, in each process. The runtime knows runs and not customers, so a deployment that serves several customers limits in front of it how many runs each has going at once, and sizes `name_resolution_threads` for the runs a process serves together.
+
+The deployment's own webhooks, such as the API server's completion callback, resolve their host names on `callback_name_resolution_threads` threads apart, 8 by default, so that the end of a run is notified however many runs wait on slow names. A webhook a run's caller registered resolves on the runs' threads and counts against its run.
+
+Each resolution is given at most `name_resolution_timeout_seconds`, a wait for a free resolver thread included, or less when the request's own connect timeout is shorter. A resolution that runs out of time fails the request as a connection timeout, and one still waiting for a thread is dropped without taking one. Raise the thread counts on a deployment that makes many outbound requests at once.
 
 ## What the switch does not cover
 

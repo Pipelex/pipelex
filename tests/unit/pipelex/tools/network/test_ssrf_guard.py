@@ -10,8 +10,10 @@ import pytest
 from pytest_mock import MockerFixture
 
 from pipelex.errors.security_target import SecurityTargetClass
+from pipelex.tools.network import name_resolver as name_resolver_module
 from pipelex.tools.network import ssrf_guard as ssrf_guard_module
 from pipelex.tools.network.exceptions import SsrfBlockedError
+from pipelex.tools.network.name_resolver import NameOwner, ProcessResolvers, name_resolver_for
 from pipelex.tools.network.ssrf_guard import SsrfGuardedBackend, SsrfGuardedTransport, resolve_to_allowed_ips
 
 
@@ -134,9 +136,8 @@ class TestSsrfGuard:
             return _addrinfo("93.184.216.34", 80)
 
         mocker.patch("socket.getaddrinfo", side_effect=stalled)
-        mocker.patch.object(ssrf_guard_module, "name_resolution_threads", return_value=2)
-        mocker.patch.object(ssrf_guard_module, "_resolver_pool", None)
-        mocker.patch.object(ssrf_guard_module, "_resolver_pool_threads", 0)
+        mocker.patch.object(name_resolver_module, "name_resolution_threads", return_value=2)
+        mocker.patch.object(name_resolver_module, "_process_resolvers", ProcessResolvers())
         loop = asyncio.get_running_loop()
         try:
             resolutions = [
@@ -150,35 +151,36 @@ class TestSsrfGuard:
             release_resolutions.set()
         assert default_executor_answer == "free"
 
-    async def test_the_resolver_pool_follows_the_configured_thread_count(self, mocker: MockerFixture) -> None:
-        """A pool made before the configuration was loaded, or under another one, is made again with the configured count."""
-        mocker.patch.object(ssrf_guard_module, "_resolver_pool", None)
-        mocker.patch.object(ssrf_guard_module, "_resolver_pool_threads", 0)
-        threads_mock = mocker.patch.object(ssrf_guard_module, "name_resolution_threads", return_value=3)
-        first_pool = ssrf_guard_module.name_resolver_pool()
-        assert ssrf_guard_module.name_resolver_pool() is first_pool
+    @pytest.mark.parametrize(
+        ("name_owner", "setting"),
+        [
+            (NameOwner.RUN, "name_resolution_threads"),
+            (NameOwner.RUN, "name_resolution_threads_per_run"),
+            (NameOwner.DEPLOYMENT, "callback_name_resolution_threads"),
+        ],
+    )
+    async def test_the_resolver_follows_the_configured_thread_counts(self, name_owner: NameOwner, setting: str, mocker: MockerFixture) -> None:
+        """A resolver made before the configuration was loaded, or under another one, is made again with the configured counts."""
+        mocker.patch.object(name_resolver_module, "_process_resolvers", ProcessResolvers())
+        setting_mock = mocker.patch.object(name_resolver_module, setting, return_value=3)
+        first_resolver = name_resolver_for(name_owner=name_owner)
+        assert name_resolver_for(name_owner=name_owner) is first_resolver
 
-        threads_mock.return_value = 5
-        second_pool = ssrf_guard_module.name_resolver_pool()
+        setting_mock.return_value = 5
+        second_resolver = name_resolver_for(name_owner=name_owner)
 
-        assert second_pool is not first_pool
-        assert second_pool._max_workers == 5  # ruff: ignore[private-member-access] # pyright: ignore[reportPrivateUsage]
-        second_pool.shutdown(wait=False)
+        assert second_resolver is not first_resolver
+        assert 5 in {second_resolver.threads, second_resolver.threads_per_run}
 
-    async def test_a_forked_child_makes_its_own_resolver_pool(self, mocker: MockerFixture) -> None:
-        """A forked child, which has none of its parent's threads, drops the parent's pool and makes its own."""
-        mocker.patch.object(ssrf_guard_module, "_resolver_pool", None)
-        mocker.patch.object(ssrf_guard_module, "_resolver_pool_threads", 0)
-        mocker.patch.object(ssrf_guard_module, "_resolver_pool_lock", threading.Lock())
-        mocker.patch.object(ssrf_guard_module, "name_resolution_threads", return_value=2)
-        parent_pool = ssrf_guard_module.name_resolver_pool()
+    async def test_a_forked_child_makes_its_own_resolvers(self, mocker: MockerFixture) -> None:
+        """A forked child, which has none of its parent's threads, drops the parent's resolvers and makes its own."""
+        process_resolvers = ProcessResolvers()
+        mocker.patch.object(name_resolver_module, "_process_resolvers", process_resolvers)
+        parent_resolver = name_resolver_for(name_owner=NameOwner.RUN)
 
-        ssrf_guard_module.forget_parent_resolver_pool()
-        child_pool = ssrf_guard_module.name_resolver_pool()
+        process_resolvers.forget()
 
-        assert child_pool is not parent_pool
-        parent_pool.shutdown(wait=False)
-        child_pool.shutdown(wait=False)
+        assert name_resolver_for(name_owner=NameOwner.RUN) is not parent_resolver
 
     async def test_connect_falls_back_across_vetted_ips(self, mocker: MockerFixture) -> None:
         # First vetted IP is unreachable; the guard must fall back to the next vetted IP.

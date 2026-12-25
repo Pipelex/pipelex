@@ -18,20 +18,17 @@ the backend therefore vets the destination IP without disturbing TLS or routing.
 from __future__ import annotations
 
 import asyncio
-import os
 import socket
-import threading
-from concurrent.futures import ThreadPoolExecutor
-from functools import partial
 from typing import TYPE_CHECKING
 
 import httpcore
 import httpx
 from typing_extensions import override
 
-from pipelex.config import name_resolution_threads, name_resolution_timeout_seconds
+from pipelex.config import name_resolution_timeout_seconds
 from pipelex.tools.network.exceptions import SsrfBlockedError
 from pipelex.tools.network.host_rules import classify_disallowed_host, is_disallowed_host, is_disallowed_ip
+from pipelex.tools.network.name_resolver import NameOwner, current_run_key, name_resolver_for
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -39,51 +36,12 @@ if TYPE_CHECKING:
     from httpcore import SOCKET_OPTION
 
 
-_resolver_pool: ThreadPoolExecutor | None = None
-_resolver_pool_threads = 0
-_resolver_pool_lock = threading.Lock()
-
-
-def forget_parent_resolver_pool() -> None:
-    """In a forked child, drop the parent's pool, whose threads the child does not have, so its first resolution makes one."""
-    global _resolver_pool, _resolver_pool_threads, _resolver_pool_lock  # ruff: ignore[global-statement] - the process's one pool, reset in a forked child
-    _resolver_pool = None
-    _resolver_pool_threads = 0
-    _resolver_pool_lock = threading.Lock()
-
-
-if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=forget_parent_resolver_pool)
-
-
-def name_resolver_pool() -> ThreadPoolExecutor:
-    """The process's pool for resolving outbound host names, with the number of threads the loaded configuration sets.
-
-    ``socket.getaddrinfo`` blocks its thread until the system resolver answers or gives up, and nothing can stop it
-    early: a deadline on the await frees the request, never the thread. On the event loop's default executor, which
-    ``loop.getaddrinfo`` uses, a name whose servers stall would hold a thread that storage reads and worker-thread work
-    wait on; on a pool of its own it holds one of these threads alone. One pool serves every event loop of the process.
-
-    The pool is made on first use and made again when the configured number of threads changes, as when a host boots
-    the runtime after a first resolution or boots it again with another configuration; the pool it replaces finishes
-    the resolutions it holds, and its threads end once nothing refers to it. A forked child makes its own (:func:`forget_parent_resolver_pool`).
-    """
-    global _resolver_pool, _resolver_pool_threads  # ruff: ignore[global-statement] - the process's one pool, made on first use
-    threads = name_resolution_threads()
-    with _resolver_pool_lock:
-        if _resolver_pool is None or _resolver_pool_threads != threads:
-            # A pool replaced is left to finish what it holds and to end its threads once nothing refers to it: shutting it
-            # down here would refuse a resolution another event loop is just handing it.
-            _resolver_pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="pipelex-name-resolution")
-            _resolver_pool_threads = threads
-        return _resolver_pool
-
-
 async def resolve_to_allowed_ips(
     host: str,
     *,
     port: int,
     timeout: float | None = None,  # ruff: ignore[async-function-with-timeout] — propagates httpcore's connect timeout to bound DNS resolution
+    name_owner: NameOwner = NameOwner.RUN,
 ) -> list[str]:
     """Resolve ``host`` and return every IP that passes the disallowed-host rule.
 
@@ -103,28 +61,27 @@ async def resolve_to_allowed_ips(
     name_resolution_timeout_seconds`` bounds it as well, so a resolution with no
     connect timeout still ends.
 
-    The name is resolved on a thread pool of its own (:func:`name_resolver_pool`),
-    never on the event loop's default executor.
+    The name is resolved on the threads kept for the names ``name_owner`` gives
+    (:mod:`pipelex.tools.network.name_resolver`), never on the event loop's default
+    executor, and a run's names hold only so many of them at a time.
     """
     # No message names the host: it is part of a URL the runtime did not choose, a run's input or a callback the caller
     # gave, and a message reaches the operator's diagnostics and the logs. The refusal's code says what was refused.
     if is_disallowed_host(host):
         msg = "Refusing to connect: the destination is a disallowed (private/loopback/metadata) address."
         raise SsrfBlockedError(msg).with_security_target_class(classify_disallowed_host(host))
-    loop = asyncio.get_running_loop()
-    # Every resolution has a deadline, the smaller of the connect timeout and the configured one, and runs on the
-    # resolver's own pool: one still waiting for a thread when its deadline passes is dropped without taking one.
+    # Every resolution has a deadline, the smaller of the connect timeout and the configured one: one still waiting for a
+    # thread when its deadline passes is given up on without taking one.
     resolution_timeout = name_resolution_timeout_seconds() if timeout is None else min(timeout, name_resolution_timeout_seconds())
-    getaddrinfo_future = loop.run_in_executor(name_resolver_pool(), partial(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM))
+    answer = name_resolver_for(name_owner=name_owner).look_up(run=current_run_key(), host=host, port=port)
     try:
-        addr_infos = await asyncio.wait_for(getaddrinfo_future, timeout=resolution_timeout)
+        resolved_ips = await asyncio.wait_for(asyncio.wrap_future(answer), timeout=resolution_timeout)
     except socket.gaierror as exc:
         msg = "Could not resolve the destination host."
         raise httpcore.ConnectError(msg) from exc
     except TimeoutError as exc:
         msg = "Timed out resolving the destination host."
         raise httpcore.ConnectTimeout(msg) from exc
-    resolved_ips = [str(addr_info[4][0]) for addr_info in addr_infos]
     # Fail closed: if resolution yielded no address to vet, refuse rather than
     # fall through. getaddrinfo raises on failure today, but the guard's contract
     # is "return vetted IPs or raise" — never return an unvetted destination.
@@ -148,8 +105,9 @@ class SsrfGuardedBackend(httpcore.AsyncNetworkBackend):
     delegate unchanged.
     """
 
-    def __init__(self, inner: httpcore.AsyncNetworkBackend) -> None:
+    def __init__(self, inner: httpcore.AsyncNetworkBackend, *, name_owner: NameOwner = NameOwner.RUN) -> None:
         self._inner = inner
+        self._name_owner = name_owner
 
     @override
     async def connect_tcp(
@@ -166,7 +124,7 @@ class SsrfGuardedBackend(httpcore.AsyncNetworkBackend):
         # monotonic deadline and hand each step only the time left in the budget.
         loop = asyncio.get_running_loop()
         deadline = None if timeout is None else loop.time() + timeout
-        vetted_ips = await resolve_to_allowed_ips(host, port=port, timeout=timeout)
+        vetted_ips = await resolve_to_allowed_ips(host, port=port, timeout=timeout, name_owner=self._name_owner)
         # Every IP is pre-vetted, so dialing any literal is rebind-safe (getaddrinfo
         # on an IP literal does no DNS). Try them in order and fall back on connect
         # failure, restoring the multi-address resilience (dual-stack / multiple A
@@ -215,10 +173,14 @@ class SsrfGuardedTransport(httpx.AsyncHTTPTransport):
     Passing a transport to an httpx client turns off its ``HTTP(S)_PROXY``
     handling. The guard needs that: through a proxy it would only ever see the
     proxy's own address.
+
+    ``name_owner`` says who gave the URLs the transport is used for, which decides the
+    threads their host names are resolved on: a run by default, and the deployment for a
+    webhook of the host's own.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, name_owner: NameOwner = NameOwner.RUN) -> None:
         super().__init__()
         # httpx 0.28.1 exposes no public seam to inject a network backend, so wrap
         # the connection pool's backend in place (before any connection is built).
-        self._pool._network_backend = SsrfGuardedBackend(self._pool._network_backend)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
+        self._pool._network_backend = SsrfGuardedBackend(self._pool._network_backend, name_owner=name_owner)  # ruff: ignore[private-member-access]  # pyright: ignore[reportPrivateUsage]
