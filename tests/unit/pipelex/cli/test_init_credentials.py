@@ -77,6 +77,17 @@ class TestInitCredentials:
         result = read_env_file(env_path)
         assert result == entries
 
+    def test_write_env_file_merges_with_existing(self, tmp_path: Path) -> None:
+        """Writing merges: new keys added, existing keys updated."""
+        env_path = tmp_path / ".env"
+        write_env_file(env_path, entries={"OLD": "original", "SHARED": "old_val"})
+        existing = read_env_file(env_path)
+        existing["SHARED"] = "new_val"
+        existing["NEW"] = "fresh"
+        write_env_file(env_path, entries=existing)
+        result = read_env_file(env_path)
+        assert result == {"OLD": "original", "SHARED": "new_val", "NEW": "fresh"}
+
     def testget_required_vars_for_enabled_backends(self, tmp_path: Path) -> None:
         """Extract vars from enabled backends, ignoring disabled ones."""
         backends_toml = tmp_path / "backends.toml"

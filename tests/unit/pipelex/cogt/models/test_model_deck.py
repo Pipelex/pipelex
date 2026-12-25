@@ -289,6 +289,7 @@ class TestModelDeckGetOptionalInferenceModel:
             "",  # empty string
             "   ",  # whitespace only
             "model-with-special-chars!@#",  # special characters
+            "UPPERCASE-MODEL",  # uppercase
         ],
     )
     def test_edge_case_llm_handles(self, llm_handle: str):

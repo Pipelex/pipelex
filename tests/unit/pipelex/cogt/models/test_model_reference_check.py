@@ -18,7 +18,7 @@ from pipelex.cogt.model_backends.model_spec_index import ModelSpecIndex
 from pipelex.cogt.model_backends.model_type import ModelType
 from pipelex.cogt.models.model_deck import ModelDeck
 from pipelex.cogt.models.model_deck_check import check_llm_choice_with_deck
-from pipelex.cogt.models.model_reference import ModelReference
+from pipelex.cogt.models.model_reference import ModelReference, ModelReferenceKind
 from pipelex.cogt.models.model_reference_check import (
     AliasMatch,
     HandleMatch,
@@ -599,3 +599,27 @@ class TestModelReferenceCheck:
         assert model_deck.unresolved_handle_sentence(name="gpt-6-luna", model_type=ModelType.IMG_GEN) == (
             "Model handle 'gpt-6-luna' is served by the model deck, but not as an image-generation model"
         )
+
+    def test_a_model_of_another_category_does_not_make_a_bare_handle_resolve(self) -> None:
+        verdict = _check("gpt-4o-mini", category=ModelCheckCategory.IMG_GEN)
+
+        _assert_not_found(verdict)
+        assert verdict.kind == ModelReferenceKind.HANDLE
+        assert verdict.category == ModelCheckCategory.IMG_GEN
+        assert verdict.other_categories == [ModelCheckCategory.LLM]
+
+    @pytest.mark.parametrize(
+        ("reference", "match_keys"),
+        [
+            pytest.param("$premium", {"category", "resolves_to", "target", "description"}, id="preset"),
+            pytest.param("@unserved-alias", {"category", "resolves_to", "target"}, id="alias"),
+            pytest.param("~none-served", {"category", "resolves_to", "fallbacks"}, id="waterfall"),
+            pytest.param("claude-x", {"category", "resolves_to", "via"}, id="handle"),
+        ],
+    )
+    def test_a_match_carries_the_fields_of_its_kind_and_nulls_only_where_they_apply(self, reference: str, match_keys: set[str]) -> None:
+        dumped = _check(reference, category=ModelCheckCategory.LLM).model_dump(mode="json")
+
+        assert set(dumped) == {"reference", "kind", "name", "category", "resolution", "matches", "suggestions", "other_kinds", "other_categories"}
+        (match,) = dumped["matches"]
+        assert set(match) == match_keys

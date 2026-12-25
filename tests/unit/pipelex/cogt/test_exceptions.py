@@ -159,6 +159,14 @@ class TestErrorCategoryInfrastructure:
         assert find_inference_error_category_in_chain(err) is None
         assert err.advised_action() is None
 
+    def test_to_problem_with_category(self) -> None:
+        """The category stays on the chain, and a content failure with no code keeps its class's fallback."""
+        err = LLMCompletionError("oops", error_category=InferenceErrorCategory.CONTENT)
+        problem = err.to_problem(view=ProblemView.CALLER)
+        assert find_inference_error_category_in_chain(err) == InferenceErrorCategory.CONTENT
+        assert problem.code == CoreCode.RUNTIME_UNEXPECTED
+        assert problem.is_retryable is False
+
     @pytest.mark.builds_problems_without_required_params(
         reason="builds an inference failure by hand, below the worker that names its model and provider"
     )

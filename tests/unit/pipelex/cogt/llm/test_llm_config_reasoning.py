@@ -177,6 +177,10 @@ class TestLLMConfigReasoning:
     def test_an_anthropic_effort_reads_its_level_in_the_map(self):
         assert _make_llm_config().anthropic.get_reasoning_level(ReasoningEffort.HIGH) == "high"
 
+    def test_mistral_turns_reasoning_off_at_effort_none(self):
+        config = _make_llm_config()
+        assert config.mistral.get_reasoning_level(effort=ReasoningEffort.NONE, inference_model=_spec_declaring_no_levels()) is None
+
     @pytest.mark.parametrize(
         ("level_map", "error_match"),
         [
