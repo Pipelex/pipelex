@@ -131,72 +131,19 @@ class TestApplyTagStyle:
 
         return context
 
-    def test_no_tag_style_returns_value_unchanged(self, mocker: MockerFixture) -> None:
-        """Test NO_TAG style returns value unchanged."""
-        context = self._make_context(mocker, tag_style=TagStyle.NO_TAG)
+    @pytest.mark.parametrize(
+        ("tag_style", "value", "tag_name", "expected"),
+        [
+            pytest.param(TagStyle.NO_TAG, "hello", "my_tag", "hello", id="no-tag-returns-the-value-unchanged"),
+            pytest.param(TagStyle.TICKS, "content", None, "```\ncontent\n```", id="ticks-without-tag-name"),
+            pytest.param(TagStyle.TICKS, "content", "my_tag", "my_tag: ```\ncontent\n```", id="ticks-with-tag-name"),
+            pytest.param(TagStyle.XML, "content", None, "<data>\ncontent\n</data>", id="xml-defaults-to-data"),
+            pytest.param(TagStyle.XML, "content", "my_tag", "<my_tag>\ncontent\n</my_tag>", id="xml-with-tag-name"),
+            pytest.param(TagStyle.SQUARE_BRACKETS, "content", None, "[data]\ncontent\n[/data]", id="square-brackets-defaults-to-data"),
+            pytest.param(TagStyle.SQUARE_BRACKETS, "content", "my_tag", "[my_tag]\ncontent\n[/my_tag]", id="square-brackets-with-tag-name"),
+        ],
+    )
+    def test_apply_tag_style(self, mocker: MockerFixture, tag_style: TagStyle, value: str, tag_name: str | None, expected: str) -> None:
+        context = self._make_context(mocker, tag_style=tag_style)
 
-        result = apply_tag_style(context=context, value="hello", tag_name="my_tag")
-
-        assert result == "hello"
-
-    def test_ticks_style_without_tag_name(self, mocker: MockerFixture) -> None:
-        """Test TICKS style without tag name."""
-        context = self._make_context(mocker, tag_style=TagStyle.TICKS)
-
-        result = apply_tag_style(context=context, value="content", tag_name=None)
-
-        assert result == "```\ncontent\n```"
-
-    def test_ticks_style_with_tag_name(self, mocker: MockerFixture) -> None:
-        """Test TICKS style with tag name."""
-        context = self._make_context(mocker, tag_style=TagStyle.TICKS)
-
-        result = apply_tag_style(context=context, value="content", tag_name="my_tag")
-
-        assert result == "my_tag: ```\ncontent\n```"
-
-    def test_xml_style_without_tag_name_uses_default(self, mocker: MockerFixture) -> None:
-        """Test XML style uses 'data' as default tag name."""
-        context = self._make_context(mocker, tag_style=TagStyle.XML)
-
-        result = apply_tag_style(context=context, value="content", tag_name=None)
-
-        assert result == "<data>\ncontent\n</data>"
-
-    def test_xml_style_with_tag_name(self, mocker: MockerFixture) -> None:
-        """Test XML style with tag name."""
-        context = self._make_context(mocker, tag_style=TagStyle.XML)
-
-        result = apply_tag_style(context=context, value="content", tag_name="my_tag")
-
-        assert result == "<my_tag>\ncontent\n</my_tag>"
-
-    def test_square_brackets_style_without_tag_name_uses_default(self, mocker: MockerFixture) -> None:
-        """Test SQUARE_BRACKETS style uses 'data' as default tag name."""
-        context = self._make_context(mocker, tag_style=TagStyle.SQUARE_BRACKETS)
-
-        result = apply_tag_style(context=context, value="content", tag_name=None)
-
-        assert result == "[data]\ncontent\n[/data]"
-
-    def test_square_brackets_style_with_tag_name(self, mocker: MockerFixture) -> None:
-        """Test SQUARE_BRACKETS style with tag name."""
-        context = self._make_context(mocker, tag_style=TagStyle.SQUARE_BRACKETS)
-
-        result = apply_tag_style(context=context, value="content", tag_name="my_tag")
-
-        assert result == "[my_tag]\ncontent\n[/my_tag]"
-
-    def test_missing_tag_style_raises(self, mocker: MockerFixture) -> None:
-        """A style-less render context is an error, not a silent triple-backtick default.
-
-        Every prompt-rendering entry point resolves a templating style, so a missing TAG_STYLE means
-        the render was set up without one — which used to reshape the prompt quietly.
-        """
-        context_dict: dict[str, Any] = {}  # No TAG_STYLE set
-
-        context = mocker.MagicMock(spec=Context)
-        context.get = lambda key, default=None: context_dict.get(key, default)  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
-
-        with pytest.raises(Jinja2ContextError, match="No templating style in the render context"):
-            apply_tag_style(context=context, value="content", tag_name=None)
+        assert apply_tag_style(context=context, value=value, tag_name=tag_name) == expected

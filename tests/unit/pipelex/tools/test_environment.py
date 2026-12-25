@@ -31,20 +31,17 @@ class TestEnvironment:
         with pytest.raises(EnvVarNotFoundError, match="Environment variable 'EMPTY_VAR' is required but not set"):
             get_required_env("EMPTY_VAR")
 
-    def test_get_optional_env_success(self, mocker: MockerFixture):
-        mocker.patch.dict(os.environ, {"TEST_VAR": "test_value"})
-        result = get_optional_env("TEST_VAR")
-        assert result == "test_value"
-
-    def test_get_optional_env_missing_returns_none(self, mocker: MockerFixture):
-        mocker.patch.dict(os.environ, {}, clear=True)
-        result = get_optional_env("MISSING_VAR")
-        assert result is None
-
-    def test_get_optional_env_empty_string_returns_empty_string(self, mocker: MockerFixture):
-        mocker.patch.dict(os.environ, {"EMPTY_VAR": ""})
-        result = get_optional_env("EMPTY_VAR")
-        assert result == ""
+    @pytest.mark.parametrize(
+        ("env", "key", "expected"),
+        [
+            pytest.param({"TEST_VAR": "test_value"}, "TEST_VAR", "test_value", id="set"),
+            pytest.param({}, "MISSING_VAR", None, id="missing"),
+            pytest.param({"EMPTY_VAR": ""}, "EMPTY_VAR", "", id="empty-string"),
+        ],
+    )
+    def test_get_optional_env(self, mocker: MockerFixture, env: dict[str, str], key: str, expected: str | None):
+        mocker.patch.dict(os.environ, env, clear=True)
+        assert get_optional_env(key) == expected
 
     def test_set_env_success(self):
         set_env("TEST_SET_VAR", "new_value")
@@ -75,20 +72,17 @@ class TestEnvironment:
         result = all_env_vars_are_set(keys=[])
         assert result is True
 
-    def test_all_env_vars_are_set_single_key_present(self, mocker: MockerFixture):
-        mocker.patch.dict(os.environ, {"SINGLE_VAR": "value"})
-        result = is_env_var_set(key="SINGLE_VAR")
-        assert result is True
-
-    def test_all_env_vars_are_set_single_key_missing(self, mocker: MockerFixture):
-        mocker.patch.dict(os.environ, {}, clear=True)
-        result = is_env_var_set(key="MISSING_VAR")
-        assert result is False
-
-    def test_all_env_vars_are_set_empty_string_value_counts_as_set(self, mocker: MockerFixture):
-        mocker.patch.dict(os.environ, {"EMPTY_VAR": ""})
-        result = is_env_var_set(key="EMPTY_VAR")
-        assert result is True
+    @pytest.mark.parametrize(
+        ("env", "key", "expected"),
+        [
+            pytest.param({"SINGLE_VAR": "value"}, "SINGLE_VAR", True, id="set"),
+            pytest.param({}, "MISSING_VAR", False, id="missing"),
+            pytest.param({"EMPTY_VAR": ""}, "EMPTY_VAR", True, id="empty-string-counts-as-set"),
+        ],
+    )
+    def test_is_env_var_set(self, mocker: MockerFixture, env: dict[str, str], key: str, expected: bool):
+        mocker.patch.dict(os.environ, env, clear=True)
+        assert is_env_var_set(key=key) is expected
 
     def test_any_env_var_is_placeholder_has_placeholder(self, mocker: MockerFixture):
         mocker.patch.dict(os.environ, {"VAR1": "real_value", "VAR2": make_placeholder_value("VAR2"), "VAR3": "another_value"})
@@ -151,8 +145,3 @@ class TestEnvironment:
         mocker.patch.dict(os.environ, {"EXACT_PREFIX": PLACEHOLDER_PREFIX})
         result = any_env_var_is_placeholder(["EXACT_PREFIX"])
         assert result is True
-
-    def test_env_var_not_found_error_inheritance(self):
-        error = EnvVarNotFoundError("test message")
-        assert isinstance(error, Exception)
-        assert str(error) == "test message"

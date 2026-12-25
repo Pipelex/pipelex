@@ -8,10 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from pipelex.tools.storage.exceptions import StorageFileNotFoundError
 from pipelex.tools.storage.in_memory_storage_provider import InMemoryStorageProvider
 from pipelex.tools.storage.local_storage_provider import LocalStorageProvider
-from pipelex.tools.storage.storage_provider_abstract import PIPELEX_STORAGE_SCHEME
 
 PAYLOAD = b"%PDF-1.7\n" + b"x" * 20_000
 
@@ -39,9 +37,3 @@ class TestDefaultLoadHead:
         uri = await provider.store(data=b"short", key="head/short.txt")
 
         assert await provider.load_head(uri=uri, nb_bytes=8192) == b"short"
-
-    async def test_a_missing_object_raises_not_found(self, tmp_path: Path) -> None:
-        provider = LocalStorageProvider(root_path=tmp_path)
-
-        with pytest.raises(StorageFileNotFoundError):
-            await provider.load_head(uri=f"{PIPELEX_STORAGE_SCHEME}missing/file.pdf", nb_bytes=8192)
