@@ -170,3 +170,4 @@ class TestBlueprintValidationErrorCategorizer:
         (syntax_error,) = exc_info.value.validation_errors
         assert (syntax_error.line, syntax_error.column) == (2, 28)
         assert syntax_error.source == "notes.mthds"
+        assert "TOML syntax error" in syntax_error.message

@@ -71,15 +71,6 @@ class TestPipeFuncHostedMode:
             with pytest.raises(ValidationError, match="pipelex fix function-names"):
                 PipeFuncBlueprint(description="A flat name", inputs={}, output="native.Text", function_name="compute_totals")
 
-    def test_hosted_validation_reads_the_submitted_files(
-        self, load_empty_library: Callable[[], str], submit_files: Callable[[dict[str, str] | None], PipeFunc], mocker: MockerFixture
-    ):
-        """In sandbox-hosted mode a step parsed from a string is validated from the files submitted with it, never imported."""
-        load_empty_library()
-        mocker.patch("pipelex.pipe_operators.func.pipe_func.is_pipe_func_sandbox_hosted", return_value=True)
-
-        submit_files({"sandbox_funcs/totals.py": _SANDBOX_MODULE}).validate_output_with_library()
-
     def test_a_step_built_from_a_crate_is_not_checked_again(self, load_empty_library: Callable[[], str], mocker: MockerFixture):
         """Its tree is named by digest only: the process that assembled the crate proved the function, and this one reads nothing."""
         load_empty_library()

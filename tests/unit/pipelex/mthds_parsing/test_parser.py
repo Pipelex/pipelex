@@ -43,20 +43,6 @@ class TestMthdsParser:
         assert blueprint.mthds_text == text
         assert "a comment no field carries" not in blueprint.model_dump_json()
 
-    def test_toml_syntax_error_carries_mthds_source(self):
-        """Parse-level errors must still expose the caller-supplied logical source."""
-        with pytest.raises(MthdsParserError) as exc_info:
-            MthdsParser.make_pipelex_bundle_blueprint(
-                mthds_content='domain = "broken" trailing',
-                mthds_source="broken.mthds",
-            )
-
-        err = exc_info.value
-        assert err.validation_errors is not None
-        assert len(err.validation_errors) == 1
-        assert err.validation_errors[0].source == "broken.mthds"
-        assert "TOML syntax error" in err.validation_errors[0].message
-
     def test_a_bundle_read_from_a_path_is_named_by_its_source_when_given(self, tmp_path: Path):
         """A host reading a tree it wrote out names each bundle by its tree path, never by the file it wrote."""
         bundle_path = tmp_path / "written" / "methods" / "greet.mthds"

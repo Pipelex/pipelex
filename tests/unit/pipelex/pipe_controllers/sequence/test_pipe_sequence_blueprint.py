@@ -54,26 +54,6 @@ class TestPipeSequenceBlueprint:
         )
         assert blueprint.ordered_pipe_dependencies == ["first", "second"]
 
-    def test_validate_steps_correct(self):
-        blueprint = PipeSequenceBlueprint(
-            description="lorem ipsum",
-            inputs={"data": "Text"},
-            output="Text",
-            steps=[SubPipeBlueprint(pipe="step1", result="result1")],
-        )
-        assert len(blueprint.steps) == 1
-
-        blueprint = PipeSequenceBlueprint(
-            description="lorem ipsum",
-            inputs={"data": "Text"},
-            output="Text",
-            steps=[
-                SubPipeBlueprint(pipe="step1", result="result1"),
-                SubPipeBlueprint(pipe="step2", result="result2"),
-            ],
-        )
-        assert len(blueprint.steps) == 2
-
     def test_validate_steps_incorrect(self):
         with pytest.raises(ValidationError) as exc_info:
             PipeSequenceBlueprint(

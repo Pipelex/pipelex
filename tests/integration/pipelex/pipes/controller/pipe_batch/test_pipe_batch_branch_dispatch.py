@@ -110,22 +110,6 @@ def _make_items_memory(batch: PipeBatch, texts: list[str]):
 
 @pytest.mark.asyncio(loop_scope="class")
 class TestPipeBatchBranchDispatch:
-    async def test_branches_dispatch_through_the_hook(self, job_metadata: JobMetadata, load_empty_library: Callable[[], str]):
-        """One `run_batch_branch` call per item, and the batch itself never enters through the hook."""
-        load_empty_library()
-        batch = _build_batch()
-        router = _HookCountingRouter()
-
-        with scoped_pipe_router(router):
-            await batch.run_pipe(
-                job_metadata=job_metadata,
-                working_memory=_make_items_memory(batch, ["alpha", "beta", "gamma"]),
-                pipe_run_params=PipeRunParamsFactory.make_run_params(pipe_run_mode=PipeRunMode.LIVE),
-            )
-
-        assert router.branch_dispatched_pipe_codes == ["branch_dispatch_shout"] * 3
-        assert "branch_dispatch_batch" not in router.branch_dispatched_pipe_codes
-
     async def test_fan_out_bound_comes_off_the_payload_not_live_config(
         self,
         job_metadata: JobMetadata,

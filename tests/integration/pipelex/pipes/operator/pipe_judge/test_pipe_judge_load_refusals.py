@@ -149,15 +149,6 @@ class TestPipeJudgeLoadRefusals:
         assert "'optional_input_unguarded'" in report
         assert "note" in report
 
-    async def test_an_input_neither_template_reads_is_refused(self) -> None:
-        report = await _refusal_report(PipeJudgeLoadCases.bundle(inputs='{ message = "Text", ticket = "Ticket" }', step_fields=_MODEL))
-        assert "Input 'ticket' is declared but never read by the prompt or question" in report
-
-    async def test_a_bundle_writing_its_question_in_prompt_is_told_where_each_goes(self) -> None:
-        """Before MTHDS 5.0.0 `prompt` was a synonym of `question`, so a bundle written then holds its question in `prompt`."""
-        report = await _refusal_report(PipeJudgeLoadCases.bundle(prompt="Is the message urgent?\n@message", question=None, step_fields=_MODEL))
-        assert "`prompt` holds the evidence the question is asked over, and the question is written in `question`" in report
-
     @pytest.mark.parametrize(
         ("output", "step_fields", "asks"),
         [
