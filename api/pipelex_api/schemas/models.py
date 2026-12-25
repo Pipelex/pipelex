@@ -50,6 +50,16 @@ def _ensure_mthds_file_within_bytes_limit(content: str) -> None:
         raise ValueError(msg)
 
 
+def _bound_each_mthds_file(contents: list[str]) -> list[str]:
+    for content in contents:
+        _ensure_mthds_file_within_bytes_limit(content)
+    return contents
+
+
+InlineMthdsContents = Annotated[list[str], Field(max_length=MAX_MTHDS_FILES_PER_REQUEST), AfterValidator(_bound_each_mthds_file)]
+"""A method's `.mthds` files sent inline, within the file-count and file-size limits of every route that takes them."""
+
+
 class Base64FileEntry(BaseModel):
     """A file entry carrying the file's bytes in canonical padded standard Base64."""
 
@@ -174,7 +184,7 @@ class RunRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     pipe_code: str | None = None
-    mthds_contents: list[str] | None = Field(
+    mthds_contents: InlineMthdsContents | None = Field(
         default=None,
         description=(
             f"{MTHDS_CONTENTS_RETIRING_NOTE} The method's `.mthds` files as raw strings, always an array, even for a single "
@@ -809,6 +819,9 @@ class PipeOutputWire(PipeOutput):
     The route applies pipelex's `apply_tokens_usage_wire_shape` to the response dump, so
     `tokens_usages` carries flat `TokensUsageRecord`s — not the internal usage models with
     their `job_metadata` plumbing and `unit_costs` rate table.
+
+    Its `*_error` fields, the notes on the parts the run could not build, are worded for the
+    reader: the operator reads the failure's own message, a caller a sentence naming the part.
     """
 
     # Narrows the inherited `list[AnyTokensUsage] | None`. `list` is invariant, so neither
@@ -961,10 +974,9 @@ class MthdsContentsRequest(BaseModel):
     belongs here (the hosted-only `method_id` does not).
     """
 
-    mthds_contents: list[str] | None = Field(
+    mthds_contents: InlineMthdsContents | None = Field(
         default=None,
         min_length=1,
-        max_length=MAX_MTHDS_FILES_PER_REQUEST,
         description=(
             f"{MTHDS_CONTENTS_RETIRING_NOTE} MTHDS contents to load (always an array, even for a single file). "
             "Exactly one of `mthds_contents` / `files` / `method_ref`."
@@ -993,13 +1005,6 @@ class MthdsContentsRequest(BaseModel):
         ),
     )
     allow_signatures: bool = Field(default=False, description=ALLOW_SIGNATURES_DESCRIPTION)
-
-    @field_validator("mthds_contents")
-    @classmethod
-    def _bound_each_file(cls, value: list[str] | None) -> list[str] | None:
-        for content in value or []:
-            _ensure_mthds_file_within_bytes_limit(content)
-        return value
 
     @model_validator(mode="after")
     def _exactly_one_content_selector(self) -> Self:
