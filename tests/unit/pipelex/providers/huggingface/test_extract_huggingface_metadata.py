@@ -7,7 +7,7 @@ Distills an ``HfHubHTTPError`` / ``InferenceTimeoutError`` into a
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import httpx2
@@ -16,6 +16,9 @@ from huggingface_hub.errors import HfHubHTTPError, InferenceTimeoutError
 from huggingface_hub.utils._http import hf_raise_for_status
 
 from pipelex.cogt.inference.error_classification import extract_huggingface_metadata
+
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
 
 
 def _make_hf_http_error(status_code: int, headers: dict[str, str] | None = None, body_text: str = "") -> HfHubHTTPError:
@@ -94,6 +97,14 @@ class TestExtractHuggingFaceMetadata:
         assert metadata.retry_after_seconds == 7.0
         assert metadata.body is None
         assert metadata.provider_error_code is None
+
+    def test_another_error_reading_the_body_is_not_hidden(self, mocker: MockerFixture) -> None:
+        """Only the clients' own unread-body errors count as a response with no text."""
+        exc = _make_hf_http_error(503)
+        exc.response = mocker.MagicMock(status_code=503, headers={})
+        type(exc.response).text = mocker.PropertyMock(side_effect=RuntimeError("unrelated"))
+        with pytest.raises(RuntimeError, match="unrelated"):
+            extract_huggingface_metadata(exc)
 
     def test_inference_timeout_has_no_status(self) -> None:
         exc = InferenceTimeoutError("timed out")

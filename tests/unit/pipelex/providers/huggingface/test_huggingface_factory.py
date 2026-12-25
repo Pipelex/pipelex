@@ -2,6 +2,7 @@
 
 import pytest
 from huggingface_hub.inference._providers import PROVIDERS
+from pytest_mock import MockerFixture
 
 from pipelex.providers.huggingface.huggingface_exceptions import HuggingFaceProviderUnknownError
 from pipelex.providers.huggingface.huggingface_factory import HuggingFaceFactory
@@ -16,8 +17,13 @@ class TestHuggingFaceFactory:
         for provider in PROVIDERS:
             assert HuggingFaceFactory.make_huggingface_inference_provider(provider_str=provider) == provider
 
-    @pytest.mark.parametrize("provider_str", ["no-such-provider", "nebius"])
-    def test_a_provider_the_client_cannot_call_is_refused(self, provider_str: str) -> None:
-        """`nebius` was a provider of earlier clients, which the installed one no longer calls."""
+    def test_a_provider_no_client_knows_is_refused(self) -> None:
         with pytest.raises(HuggingFaceProviderUnknownError):
-            HuggingFaceFactory.make_huggingface_inference_provider(provider_str=provider_str)
+            HuggingFaceFactory.make_huggingface_inference_provider(provider_str="no-such-provider")
+
+    def test_a_provider_the_installed_client_dropped_is_refused(self, mocker: MockerFixture) -> None:
+        mocker.patch.dict("pipelex.providers.huggingface.huggingface_factory.PROVIDERS", {"replicate": {}}, clear=True)
+
+        assert HuggingFaceFactory.make_huggingface_inference_provider(provider_str="replicate") == "replicate"
+        with pytest.raises(HuggingFaceProviderUnknownError):
+            HuggingFaceFactory.make_huggingface_inference_provider(provider_str="fal-ai")
